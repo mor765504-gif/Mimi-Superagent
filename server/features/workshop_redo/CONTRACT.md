@@ -7,6 +7,17 @@ stage counters. `projectTasks`, `tasksHTML`, `taskSummary`, `taskDetail`, `taskH
 are named exports from `web/shared/workshop/tasks.js`; `createWorkshopActions`
 from `web/shared/workshop/collect.js` owns UI send receipts only.
 
+The native task detail keeps `task:redo` as same-brief redo. Its visible
+“换思路重派” editor uses `workshop:redo-revised` to read user text into the
+existing TaskSpec `goal`, retaining all other fields from the authoritative
+task snapshot. Blank/unchanged input and `workshop:redo-cancel` do not send.
+Cancel closes/reset the editor only; it does not cancel an already sent request.
+Pending redo shows its retained goal and a continuation label; a competing
+revised spec is rejected locally until that intent resolves. Continuation
+reuses the exact request body/key. Linked results show native task/attempt IDs
+and offer navigation between the original and new task with old result refs.
+No new host fields or routes are introduced by this editor.
+
 Python `register(app)` adds actual local routes:
 
 - GET `/api/features/workshop_redo/tasks`

@@ -1,0 +1,91 @@
+{
+  "heads_read_without_git_commands": {
+    "lab": "ab3eac366ea438c79c6a29c431fe5817867efe7b",
+    "backend": "75492eeecb7d2a85dfe061968f5cbb42f66c138c",
+    "I0": "86ba4fc0ad3d0dda5fa85462c60ab925caf45962",
+    "U17": "b965876ec1f94f3e1bcf5385ad27542c7b94495b"
+  },
+  "original_evidence_file_checks": {
+    "web/features/workshop_redo/feature.js": {
+      "before": "6fc6154724cb2119746a47a381bd1ffe0ed7e00feb3b9888beb761c716dbfe45",
+      "after": "ed98931bd8f3034af2d8564a865122676505d050f3bc288b773abc94029da4e2",
+      "changed": true
+    },
+    "web/shared/workshop/collect.js": {
+      "before": "415dbd3482b264fb5ba864f31cd6f3d6b77f2cc40c027e92b531ae0f02d60004",
+      "after": "bae8696dffee4654a595f0764eea3aa2f91e1f14501200c6b4fde91f4d8442ae",
+      "changed": true
+    },
+    "web/shared/workshop/tasks.js": {
+      "before": "33a73cc2611fb48ccec04b3de06dc31ab6ce771ec4cea0b86e16cbf4778c3e17",
+      "after": "2e05ed8c6709c19aa04fb6ec3b08841071f5c62268c0e658af5984a060410275",
+      "changed": true
+    },
+    "server/features/workshop_redo/CONTRACT.md": {
+      "before": "c332bd603aa4fe33a6252b49f182167e2ef2b505b7c422d8af21417ceb7b2456",
+      "after": "02ba95282ccf53d5713e861152f2f5bb4be0e39822aa4d9f6ce6aef95ce2598b",
+      "changed": true
+    },
+    "server/features/workshop_redo/feature.py": {
+      "before": "b25a3baaf860d6104ca461dc0d4b91f0af912911a1f6b3ad894dab4a337967fe",
+      "after": "b25a3baaf860d6104ca461dc0d4b91f0af912911a1f6b3ad894dab4a337967fe",
+      "changed": false
+    },
+    ".local/backend/engineering/parallel_control/ui26_workshop_redo.py": {
+      "before": "8286d9d73ec95130178ee1f16dd28c5c115d4c90f7db099f49333b06c2392327",
+      "after": "8286d9d73ec95130178ee1f16dd28c5c115d4c90f7db099f49333b06c2392327",
+      "changed": false
+    },
+    ".local/backend/tests/ui26/workshop_redo/test_fixture.py": {
+      "before": "b0ffc47d12a814e89c2e0c1ce8e4d01ebe1f8ee59adac2517174aa486f4f588e",
+      "after": "b0ffc47d12a814e89c2e0c1ce8e4d01ebe1f8ee59adac2517174aa486f4f588e",
+      "changed": false
+    },
+    ".local/backend/tests/ui26/workshop_redo/test_redo.py": {
+      "before": "12c2865e9f7c8987f4fb972be603753f810f737b5cfef25254f8b4ab55c4bcdc",
+      "after": "12c2865e9f7c8987f4fb972be603753f810f737b5cfef25254f8b4ab55c4bcdc",
+      "changed": false
+    },
+    "tests/features/workshop_redo/test_adapter.py": {
+      "before": "99db19df9b4a9fd42e2e438484310662970def6ce7edf97aab6842a43bcebd00",
+      "after": "99db19df9b4a9fd42e2e438484310662970def6ce7edf97aab6842a43bcebd00",
+      "changed": false
+    },
+    "tests/features/workshop_redo/application_smoke.py": {
+      "before": "a51eb1307379b5357911170b6c552d0224f60123d55d91ae2146d881f1a82e69",
+      "after": "a51eb1307379b5357911170b6c552d0224f60123d55d91ae2146d881f1a82e69",
+      "changed": false
+    },
+    "tests/features/workshop_redo/ui.test.mjs": {
+      "before": "cfaa0cdb7bc50620d8ef2312f1a7d0c45348583bc296334f4f084ab2da9f52f3",
+      "after": "2aad008d70c1f661ef1d4631c91f43177f66feb9cf76daed5414137c80aedb7b",
+      "changed": true
+    },
+    "tests/features/workshop_redo/u17-companion-registration.patch": {
+      "before": "37e10b27f981fcd254eb2a0995114e4a415d799ec8768ac6509336a0a97b63a8",
+      "after": "37e10b27f981fcd254eb2a0995114e4a415d799ec8768ac6509336a0a97b63a8",
+      "changed": false
+    }
+  },
+  "dependency_files_post_run": {
+    "I0": {
+      "index.html": "8a4c4d8310c7eea75835213524fc9cc09f5b89969b66a0351efd06b82814b828",
+      "web/styles/base.css": "aa8bfbc3e3f296a65122227eb6e64253d01108b027d98f473a0a4fde81e3d279",
+      "web/shell/main.js": "d534e9424f22c0b206a6109846ac1e6db58d878d5e3e056e61ffff09ab9b0959",
+      "web/shell/runtime.js": "ebafc1548138be5c7f2a86b623e59b5dce80edc80fdaaad606abe4bd94d20760",
+      "web/shell/prototype.js": "f0e7cdf08e3155b377e5c9043ee702b0068a935ab19ba71c4009e3ddcf9cdcf7",
+      "web/shell/action-map.js": "63aa19623197161f0c36657b4a9f399dca9b971f81ead680350abaaa1e7a6be3",
+      "web/shared/http.js": "d651386ddc7b8324fcda10c3d1ed1ebf68de7c4e5f32cdcf9c964798dd72bcc2",
+      "web/shared/ui/events.js": "977d7d3304447aefd678e3b5a173b5ebcfd99fc206a25f946b5439da900984a2",
+      "server/app.py": "38d774c8fbdc80fff2ea25e6ca05faf19c87caeb740c4cfdfa4f0bf50aeb7573"
+    },
+    "U17": {
+      "server/shared/workshop_control.py": "4fa5fcce662a3a1e927aa90de16ce70550c0c0b4ea4e81b599c48695993d380c"
+    }
+  },
+  "new_test_sources_sha256": {
+    "tests/features/workshop_redo/revised-ui.test.mjs": "c85e457796d5e1edbfaf66eb59661f8f15bc0f841a18a9f8c3c0b0f2c5602b98",
+    "tests/features/workshop_redo/browser-a2.mjs": "f8fcc9e6b71d7b307849b96100ff00852d034f24b2af94e1f516818500625abd",
+    "tests/features/workshop_redo/browser_a2.py": "760bc46a489cff952dc6a478d8a959e763b7e1b03388513d6064a8ec6f782830"
+  }
+}

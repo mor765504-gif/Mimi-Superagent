@@ -14,6 +14,7 @@ export function createWorkshopActions(ctx, { storage = globalThis.sessionStorage
   } catch { /* corrupt local UI receipts never authorize a host operation */ }
   return {
     setTasks(value) { tasks = value; },
+    pendingRedo(id) { return receipts.get(`redo:${id}`); },
     async run(kind, payload = {}) {
       if (!ctx.auth.authenticated || !ctx.auth.principal) throw new Error('可信工坊身份尚未连接');
       const id = payload.task_id ?? payload.dataset?.taskId ?? payload.id ?? payload.args?.[0];
@@ -28,6 +29,10 @@ export function createWorkshopActions(ctx, { storage = globalThis.sessionStorage
       }
       if (!task) throw new Error('找不到对应的权威 task_id，请刷新任务记录');
       const slot = `${kind}:${task.id}`;
+      const retained = receipts.get(slot);
+      if (payload.task_spec && retained && JSON.stringify(payload.task_spec) !== JSON.stringify(retained.task_spec)) {
+        throw new Error('上一次重派尚未确认，请先继续查询该次重派');
+      }
       if (inFlight.has(slot)) return inFlight.get(slot);
       let body = receipts.get(slot);
       if (!body) {

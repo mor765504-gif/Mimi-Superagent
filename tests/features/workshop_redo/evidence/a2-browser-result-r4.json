@@ -1,0 +1,1464 @@
+{
+  "status": "PASS",
+  "evidence_level": "isolated_real_application_with_proposed_U17_extension",
+  "goal": "先对照旧失败证据，比较两个实现方案，再选择最小修复。",
+  "initial": {
+    "repo_id": "r",
+    "revision": 5,
+    "tasks": [
+      {
+        "spec": {
+          "task_id": "task",
+          "repo_id": "r",
+          "goal": "original goal",
+          "acceptance_refs": [
+            "gate"
+          ],
+          "base_sha": "fixed",
+          "dependency_versions": [],
+          "dependencies": [],
+          "read_set": [],
+          "write_set": [
+            "src/owned"
+          ],
+          "resource_claims": [],
+          "auth_refs": [],
+          "budget_ref": null,
+          "lane": "ordinary",
+          "priority_class": "normal",
+          "decision_refs": [],
+          "assumption_status": "unverified"
+        },
+        "state": "RUNNING",
+        "current_attempt_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d"
+      }
+    ],
+    "attempts": [
+      {
+        "attempt_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+        "task_id": "task",
+        "generation": 1,
+        "state": "RUNNING",
+        "runner_ref": "runner",
+        "process_ref": {
+          "start_token": "fdcb39ec0dc34acea8da7950ab87127c",
+          "pid": 68352,
+          "start_identity": "1792958531:251269",
+          "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+          "runner_ref": "runner"
+        },
+        "result_refs": []
+      }
+    ],
+    "claims": [
+      {
+        "repo_id": "r",
+        "owner_ref": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+        "claim": {
+          "resource_id": "path:src/owned",
+          "mode": "exclusive",
+          "scope": "r",
+          "generation": 1
+        }
+      }
+    ],
+    "events": [
+      {
+        "event_id": "02a858b8c3ba48549f34397b3011e005",
+        "seq": 1,
+        "event_type": "register_task",
+        "occurred_at": null,
+        "observed_at": 1792958529.887636,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "b1dc7b16fe1d1a80a6206bbc",
+        "payload": {
+          "action": "register_task",
+          "payload": {
+            "task": {
+              "acceptance_refs": [
+                "gate"
+              ],
+              "assumption_status": "unverified",
+              "auth_refs": [],
+              "base_sha": "fixed",
+              "budget_ref": null,
+              "decision_refs": [],
+              "dependencies": [],
+              "dependency_versions": [],
+              "goal": "original goal",
+              "lane": "ordinary",
+              "priority_class": "normal",
+              "read_set": [],
+              "repo_id": "r",
+              "resource_claims": [],
+              "task_id": "task",
+              "write_set": [
+                "src/owned"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "event_id": "17a8255bd5034a5794ed54e3ac2d8cee",
+        "seq": 2,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958530.025749,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "a40ffbcd5f86fdbd1c1b7dff",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "task",
+            "entity_kind": "task",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "READY"
+          }
+        }
+      },
+      {
+        "event_id": "cac75e27ebd94b7c98a650357d392a6a",
+        "seq": 3,
+        "event_type": "claim",
+        "occurred_at": null,
+        "observed_at": 1792958530.19583,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "1c08f9725ccc2e40d93e1112",
+        "payload": {
+          "action": "claim",
+          "payload": {
+            "runner_ref": "runner",
+            "task_id": "task"
+          }
+        }
+      },
+      {
+        "event_id": "8aeb1069ce7e4bbeae1a9c1f1f90ace4",
+        "seq": 4,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958530.245099,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "start-fdcb39ec0dc34acea8da7950ab87127c",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "STARTING"
+          }
+        }
+      },
+      {
+        "event_id": "d69079fc7d4442d1bec7d1db61033afd",
+        "seq": 5,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958532.771592,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "running-fdcb39ec0dc34acea8da7950ab87127c",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": {
+              "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+              "pid": 68352,
+              "runner_ref": "runner",
+              "start_identity": "1792958531:251269",
+              "start_token": "fdcb39ec0dc34acea8da7950ab87127c"
+            },
+            "result_refs": [],
+            "state": "RUNNING"
+          }
+        }
+      }
+    ],
+    "links": []
+  },
+  "same": {
+    "repo_id": "r",
+    "revision": 13,
+    "tasks": [
+      {
+        "spec": {
+          "task_id": "task",
+          "repo_id": "r",
+          "goal": "original goal",
+          "acceptance_refs": [
+            "gate"
+          ],
+          "base_sha": "fixed",
+          "dependency_versions": [],
+          "dependencies": [],
+          "read_set": [],
+          "write_set": [
+            "src/owned"
+          ],
+          "resource_claims": [],
+          "auth_refs": [],
+          "budget_ref": null,
+          "lane": "ordinary",
+          "priority_class": "normal",
+          "decision_refs": [],
+          "assumption_status": "unverified"
+        },
+        "state": "RUNNING",
+        "current_attempt_id": "attempt-f90efdefada44f2e8756a5af0dda0a03"
+      }
+    ],
+    "attempts": [
+      {
+        "attempt_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+        "task_id": "task",
+        "generation": 1,
+        "state": "CANCELLED",
+        "runner_ref": "runner",
+        "process_ref": {
+          "start_token": "fdcb39ec0dc34acea8da7950ab87127c",
+          "pid": 68352,
+          "start_identity": "1792958531:251269",
+          "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+          "runner_ref": "runner"
+        },
+        "result_refs": [
+          "/private/tmp/u18-jjeug6f3/processes/attempt-726bfb47ac124dfbb47ecafa6489dc9d/stdout.log",
+          "/private/tmp/u18-jjeug6f3/processes/attempt-726bfb47ac124dfbb47ecafa6489dc9d/stderr.log",
+          "/private/tmp/u18-jjeug6f3/processes/attempt-726bfb47ac124dfbb47ecafa6489dc9d/terminal.json"
+        ]
+      },
+      {
+        "attempt_id": "attempt-f90efdefada44f2e8756a5af0dda0a03",
+        "task_id": "task",
+        "generation": 2,
+        "state": "RUNNING",
+        "runner_ref": "runner",
+        "process_ref": {
+          "start_token": "093f4b2ae39c4f3c8f21830cbd46dc49",
+          "pid": 68439,
+          "start_identity": "1792958539:55473",
+          "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+          "runner_ref": "runner"
+        },
+        "result_refs": []
+      }
+    ],
+    "claims": [
+      {
+        "repo_id": "r",
+        "owner_ref": "attempt-f90efdefada44f2e8756a5af0dda0a03",
+        "claim": {
+          "resource_id": "path:src/owned",
+          "mode": "exclusive",
+          "scope": "r",
+          "generation": 2
+        }
+      }
+    ],
+    "events": [
+      {
+        "event_id": "02a858b8c3ba48549f34397b3011e005",
+        "seq": 1,
+        "event_type": "register_task",
+        "occurred_at": null,
+        "observed_at": 1792958529.887636,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "b1dc7b16fe1d1a80a6206bbc",
+        "payload": {
+          "action": "register_task",
+          "payload": {
+            "task": {
+              "acceptance_refs": [
+                "gate"
+              ],
+              "assumption_status": "unverified",
+              "auth_refs": [],
+              "base_sha": "fixed",
+              "budget_ref": null,
+              "decision_refs": [],
+              "dependencies": [],
+              "dependency_versions": [],
+              "goal": "original goal",
+              "lane": "ordinary",
+              "priority_class": "normal",
+              "read_set": [],
+              "repo_id": "r",
+              "resource_claims": [],
+              "task_id": "task",
+              "write_set": [
+                "src/owned"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "event_id": "17a8255bd5034a5794ed54e3ac2d8cee",
+        "seq": 2,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958530.025749,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "a40ffbcd5f86fdbd1c1b7dff",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "task",
+            "entity_kind": "task",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "READY"
+          }
+        }
+      },
+      {
+        "event_id": "cac75e27ebd94b7c98a650357d392a6a",
+        "seq": 3,
+        "event_type": "claim",
+        "occurred_at": null,
+        "observed_at": 1792958530.19583,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "1c08f9725ccc2e40d93e1112",
+        "payload": {
+          "action": "claim",
+          "payload": {
+            "runner_ref": "runner",
+            "task_id": "task"
+          }
+        }
+      },
+      {
+        "event_id": "8aeb1069ce7e4bbeae1a9c1f1f90ace4",
+        "seq": 4,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958530.245099,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "start-fdcb39ec0dc34acea8da7950ab87127c",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "STARTING"
+          }
+        }
+      },
+      {
+        "event_id": "d69079fc7d4442d1bec7d1db61033afd",
+        "seq": 5,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958532.771592,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "running-fdcb39ec0dc34acea8da7950ab87127c",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": {
+              "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+              "pid": 68352,
+              "runner_ref": "runner",
+              "start_identity": "1792958531:251269",
+              "start_token": "fdcb39ec0dc34acea8da7950ab87127c"
+            },
+            "result_refs": [],
+            "state": "RUNNING"
+          }
+        }
+      },
+      {
+        "event_id": "82ee1b3c9e4c4862b0b604c8896e279a",
+        "seq": 6,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958538.178912,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "cancel-fdcb39ec0dc34acea8da7950ab87127c",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": {
+              "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+              "pid": 68352,
+              "runner_ref": "runner",
+              "start_identity": "1792958531:251269",
+              "start_token": "fdcb39ec0dc34acea8da7950ab87127c"
+            },
+            "result_refs": [],
+            "state": "CANCEL_REQUESTED"
+          }
+        }
+      },
+      {
+        "event_id": "dcaca6b258bc40ae912ad7e87d4c291c",
+        "seq": 7,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958538.596552,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "observe-fdcb39ec0dc34acea8da7950ab87127c-CANCELLED",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": {
+              "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+              "pid": 68352,
+              "runner_ref": "runner",
+              "start_identity": "1792958531:251269",
+              "start_token": "fdcb39ec0dc34acea8da7950ab87127c"
+            },
+            "result_refs": [
+              "/private/tmp/u18-jjeug6f3/processes/attempt-726bfb47ac124dfbb47ecafa6489dc9d/stdout.log",
+              "/private/tmp/u18-jjeug6f3/processes/attempt-726bfb47ac124dfbb47ecafa6489dc9d/stderr.log",
+              "/private/tmp/u18-jjeug6f3/processes/attempt-726bfb47ac124dfbb47ecafa6489dc9d/terminal.json"
+            ],
+            "state": "CANCELLED"
+          }
+        }
+      },
+      {
+        "event_id": "8fd1a756b1784e8b8cd662fbdac149d0",
+        "seq": 8,
+        "event_type": "release_resources",
+        "occurred_at": null,
+        "observed_at": 1792958538.629633,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "u18-79db98f5d5cb40128844b1ca23266a54",
+        "payload": {
+          "action": "release_resources",
+          "payload": {
+            "owner_ref": "attempt-726bfb47ac124dfbb47ecafa6489dc9d"
+          }
+        }
+      },
+      {
+        "event_id": "f43c34d4139149a589588c24186ee4ea",
+        "seq": 9,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958538.659882,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "u18-ffc954113bc44c3ea6b8168459ad6a89",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "task",
+            "entity_kind": "task",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "BLOCKED"
+          }
+        }
+      },
+      {
+        "event_id": "b33fd741f963474e89177828ef4bd488",
+        "seq": 10,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958538.6898298,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "u18-bbec866613f24aa79c41546689cadddc",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "task",
+            "entity_kind": "task",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "READY"
+          }
+        }
+      },
+      {
+        "event_id": "cdeb717a426946889d8096a43041e84a",
+        "seq": 11,
+        "event_type": "claim",
+        "occurred_at": null,
+        "observed_at": 1792958538.7162812,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "u18-247fa61630364e52932fc8c101dd3117",
+        "payload": {
+          "action": "claim",
+          "payload": {
+            "runner_ref": "runner",
+            "task_id": "task"
+          }
+        }
+      },
+      {
+        "event_id": "768e227d62ab47b3a124759522322dba",
+        "seq": 12,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958538.746061,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "start-093f4b2ae39c4f3c8f21830cbd46dc49",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-f90efdefada44f2e8756a5af0dda0a03",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "STARTING"
+          }
+        }
+      },
+      {
+        "event_id": "c5864b93efa44395bed2ed7f9b790ce9",
+        "seq": 13,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958539.121268,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "running-093f4b2ae39c4f3c8f21830cbd46dc49",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-f90efdefada44f2e8756a5af0dda0a03",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": {
+              "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+              "pid": 68439,
+              "runner_ref": "runner",
+              "start_identity": "1792958539:55473",
+              "start_token": "093f4b2ae39c4f3c8f21830cbd46dc49"
+            },
+            "result_refs": [],
+            "state": "RUNNING"
+          }
+        }
+      }
+    ],
+    "links": [
+      {
+        "source_task_id": "task",
+        "old_attempt_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+        "task_id": "task",
+        "linked": false,
+        "attempt_id": "attempt-f90efdefada44f2e8756a5af0dda0a03"
+      }
+    ]
+  },
+  "result": {
+    "repo_id": "r",
+    "revision": 22,
+    "tasks": [
+      {
+        "spec": {
+          "task_id": "task",
+          "repo_id": "r",
+          "goal": "original goal",
+          "acceptance_refs": [
+            "gate"
+          ],
+          "base_sha": "fixed",
+          "dependency_versions": [],
+          "dependencies": [],
+          "read_set": [],
+          "write_set": [
+            "src/owned"
+          ],
+          "resource_claims": [],
+          "auth_refs": [],
+          "budget_ref": null,
+          "lane": "ordinary",
+          "priority_class": "normal",
+          "decision_refs": [],
+          "assumption_status": "unverified"
+        },
+        "state": "BLOCKED",
+        "current_attempt_id": "attempt-f90efdefada44f2e8756a5af0dda0a03"
+      },
+      {
+        "spec": {
+          "task_id": "redo-2d0ac53bc901fbe6139d06d8d58d9629afd4a430",
+          "repo_id": "r",
+          "goal": "先对照旧失败证据，比较两个实现方案，再选择最小修复。",
+          "acceptance_refs": [
+            "gate"
+          ],
+          "base_sha": "fixed",
+          "dependency_versions": [],
+          "dependencies": [],
+          "read_set": [],
+          "write_set": [
+            "src/owned"
+          ],
+          "resource_claims": [],
+          "auth_refs": [],
+          "budget_ref": null,
+          "lane": "ordinary",
+          "priority_class": "normal",
+          "decision_refs": [],
+          "assumption_status": "unverified"
+        },
+        "state": "RUNNING",
+        "current_attempt_id": "attempt-a4bb39b05d3d4798b279787ff7a5dce4"
+      }
+    ],
+    "attempts": [
+      {
+        "attempt_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+        "task_id": "task",
+        "generation": 1,
+        "state": "CANCELLED",
+        "runner_ref": "runner",
+        "process_ref": {
+          "start_token": "fdcb39ec0dc34acea8da7950ab87127c",
+          "pid": 68352,
+          "start_identity": "1792958531:251269",
+          "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+          "runner_ref": "runner"
+        },
+        "result_refs": [
+          "/private/tmp/u18-jjeug6f3/processes/attempt-726bfb47ac124dfbb47ecafa6489dc9d/stdout.log",
+          "/private/tmp/u18-jjeug6f3/processes/attempt-726bfb47ac124dfbb47ecafa6489dc9d/stderr.log",
+          "/private/tmp/u18-jjeug6f3/processes/attempt-726bfb47ac124dfbb47ecafa6489dc9d/terminal.json"
+        ]
+      },
+      {
+        "attempt_id": "attempt-f90efdefada44f2e8756a5af0dda0a03",
+        "task_id": "task",
+        "generation": 2,
+        "state": "CANCELLED",
+        "runner_ref": "runner",
+        "process_ref": {
+          "start_token": "093f4b2ae39c4f3c8f21830cbd46dc49",
+          "pid": 68439,
+          "start_identity": "1792958539:55473",
+          "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+          "runner_ref": "runner"
+        },
+        "result_refs": [
+          "/private/tmp/u18-jjeug6f3/processes/attempt-f90efdefada44f2e8756a5af0dda0a03/stdout.log",
+          "/private/tmp/u18-jjeug6f3/processes/attempt-f90efdefada44f2e8756a5af0dda0a03/stderr.log",
+          "/private/tmp/u18-jjeug6f3/processes/attempt-f90efdefada44f2e8756a5af0dda0a03/terminal.json"
+        ]
+      },
+      {
+        "attempt_id": "attempt-a4bb39b05d3d4798b279787ff7a5dce4",
+        "task_id": "redo-2d0ac53bc901fbe6139d06d8d58d9629afd4a430",
+        "generation": 1,
+        "state": "RUNNING",
+        "runner_ref": "runner",
+        "process_ref": {
+          "start_token": "ff27f98c8acb45079807892da7dd2524",
+          "pid": 68474,
+          "start_identity": "1792958540:529151",
+          "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+          "runner_ref": "runner"
+        },
+        "result_refs": []
+      }
+    ],
+    "claims": [
+      {
+        "repo_id": "r",
+        "owner_ref": "attempt-a4bb39b05d3d4798b279787ff7a5dce4",
+        "claim": {
+          "resource_id": "path:src/owned",
+          "mode": "exclusive",
+          "scope": "r",
+          "generation": 1
+        }
+      }
+    ],
+    "events": [
+      {
+        "event_id": "02a858b8c3ba48549f34397b3011e005",
+        "seq": 1,
+        "event_type": "register_task",
+        "occurred_at": null,
+        "observed_at": 1792958529.887636,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "b1dc7b16fe1d1a80a6206bbc",
+        "payload": {
+          "action": "register_task",
+          "payload": {
+            "task": {
+              "acceptance_refs": [
+                "gate"
+              ],
+              "assumption_status": "unverified",
+              "auth_refs": [],
+              "base_sha": "fixed",
+              "budget_ref": null,
+              "decision_refs": [],
+              "dependencies": [],
+              "dependency_versions": [],
+              "goal": "original goal",
+              "lane": "ordinary",
+              "priority_class": "normal",
+              "read_set": [],
+              "repo_id": "r",
+              "resource_claims": [],
+              "task_id": "task",
+              "write_set": [
+                "src/owned"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "event_id": "17a8255bd5034a5794ed54e3ac2d8cee",
+        "seq": 2,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958530.025749,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "a40ffbcd5f86fdbd1c1b7dff",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "task",
+            "entity_kind": "task",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "READY"
+          }
+        }
+      },
+      {
+        "event_id": "cac75e27ebd94b7c98a650357d392a6a",
+        "seq": 3,
+        "event_type": "claim",
+        "occurred_at": null,
+        "observed_at": 1792958530.19583,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "1c08f9725ccc2e40d93e1112",
+        "payload": {
+          "action": "claim",
+          "payload": {
+            "runner_ref": "runner",
+            "task_id": "task"
+          }
+        }
+      },
+      {
+        "event_id": "8aeb1069ce7e4bbeae1a9c1f1f90ace4",
+        "seq": 4,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958530.245099,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "start-fdcb39ec0dc34acea8da7950ab87127c",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "STARTING"
+          }
+        }
+      },
+      {
+        "event_id": "d69079fc7d4442d1bec7d1db61033afd",
+        "seq": 5,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958532.771592,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "running-fdcb39ec0dc34acea8da7950ab87127c",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": {
+              "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+              "pid": 68352,
+              "runner_ref": "runner",
+              "start_identity": "1792958531:251269",
+              "start_token": "fdcb39ec0dc34acea8da7950ab87127c"
+            },
+            "result_refs": [],
+            "state": "RUNNING"
+          }
+        }
+      },
+      {
+        "event_id": "82ee1b3c9e4c4862b0b604c8896e279a",
+        "seq": 6,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958538.178912,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "cancel-fdcb39ec0dc34acea8da7950ab87127c",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": {
+              "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+              "pid": 68352,
+              "runner_ref": "runner",
+              "start_identity": "1792958531:251269",
+              "start_token": "fdcb39ec0dc34acea8da7950ab87127c"
+            },
+            "result_refs": [],
+            "state": "CANCEL_REQUESTED"
+          }
+        }
+      },
+      {
+        "event_id": "dcaca6b258bc40ae912ad7e87d4c291c",
+        "seq": 7,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958538.596552,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "observe-fdcb39ec0dc34acea8da7950ab87127c-CANCELLED",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": {
+              "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+              "pid": 68352,
+              "runner_ref": "runner",
+              "start_identity": "1792958531:251269",
+              "start_token": "fdcb39ec0dc34acea8da7950ab87127c"
+            },
+            "result_refs": [
+              "/private/tmp/u18-jjeug6f3/processes/attempt-726bfb47ac124dfbb47ecafa6489dc9d/stdout.log",
+              "/private/tmp/u18-jjeug6f3/processes/attempt-726bfb47ac124dfbb47ecafa6489dc9d/stderr.log",
+              "/private/tmp/u18-jjeug6f3/processes/attempt-726bfb47ac124dfbb47ecafa6489dc9d/terminal.json"
+            ],
+            "state": "CANCELLED"
+          }
+        }
+      },
+      {
+        "event_id": "8fd1a756b1784e8b8cd662fbdac149d0",
+        "seq": 8,
+        "event_type": "release_resources",
+        "occurred_at": null,
+        "observed_at": 1792958538.629633,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "u18-79db98f5d5cb40128844b1ca23266a54",
+        "payload": {
+          "action": "release_resources",
+          "payload": {
+            "owner_ref": "attempt-726bfb47ac124dfbb47ecafa6489dc9d"
+          }
+        }
+      },
+      {
+        "event_id": "f43c34d4139149a589588c24186ee4ea",
+        "seq": 9,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958538.659882,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "u18-ffc954113bc44c3ea6b8168459ad6a89",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "task",
+            "entity_kind": "task",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "BLOCKED"
+          }
+        }
+      },
+      {
+        "event_id": "b33fd741f963474e89177828ef4bd488",
+        "seq": 10,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958538.6898298,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "u18-bbec866613f24aa79c41546689cadddc",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "task",
+            "entity_kind": "task",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "READY"
+          }
+        }
+      },
+      {
+        "event_id": "cdeb717a426946889d8096a43041e84a",
+        "seq": 11,
+        "event_type": "claim",
+        "occurred_at": null,
+        "observed_at": 1792958538.7162812,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "u18-247fa61630364e52932fc8c101dd3117",
+        "payload": {
+          "action": "claim",
+          "payload": {
+            "runner_ref": "runner",
+            "task_id": "task"
+          }
+        }
+      },
+      {
+        "event_id": "768e227d62ab47b3a124759522322dba",
+        "seq": 12,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958538.746061,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "start-093f4b2ae39c4f3c8f21830cbd46dc49",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-f90efdefada44f2e8756a5af0dda0a03",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "STARTING"
+          }
+        }
+      },
+      {
+        "event_id": "c5864b93efa44395bed2ed7f9b790ce9",
+        "seq": 13,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958539.121268,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "running-093f4b2ae39c4f3c8f21830cbd46dc49",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-f90efdefada44f2e8756a5af0dda0a03",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": {
+              "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+              "pid": 68439,
+              "runner_ref": "runner",
+              "start_identity": "1792958539:55473",
+              "start_token": "093f4b2ae39c4f3c8f21830cbd46dc49"
+            },
+            "result_refs": [],
+            "state": "RUNNING"
+          }
+        }
+      },
+      {
+        "event_id": "b5de66d8ef624ade902ab2f4c11761f0",
+        "seq": 14,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958539.751652,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "cancel-093f4b2ae39c4f3c8f21830cbd46dc49",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-f90efdefada44f2e8756a5af0dda0a03",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": {
+              "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+              "pid": 68439,
+              "runner_ref": "runner",
+              "start_identity": "1792958539:55473",
+              "start_token": "093f4b2ae39c4f3c8f21830cbd46dc49"
+            },
+            "result_refs": [],
+            "state": "CANCEL_REQUESTED"
+          }
+        }
+      },
+      {
+        "event_id": "d7da02d965ba49858c7c11bbff8aacb9",
+        "seq": 15,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958540.0341,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "observe-093f4b2ae39c4f3c8f21830cbd46dc49-CANCELLED",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-f90efdefada44f2e8756a5af0dda0a03",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": {
+              "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+              "pid": 68439,
+              "runner_ref": "runner",
+              "start_identity": "1792958539:55473",
+              "start_token": "093f4b2ae39c4f3c8f21830cbd46dc49"
+            },
+            "result_refs": [
+              "/private/tmp/u18-jjeug6f3/processes/attempt-f90efdefada44f2e8756a5af0dda0a03/stdout.log",
+              "/private/tmp/u18-jjeug6f3/processes/attempt-f90efdefada44f2e8756a5af0dda0a03/stderr.log",
+              "/private/tmp/u18-jjeug6f3/processes/attempt-f90efdefada44f2e8756a5af0dda0a03/terminal.json"
+            ],
+            "state": "CANCELLED"
+          }
+        }
+      },
+      {
+        "event_id": "4f1ecd81b4ca4a1586a38c08fcad8c8e",
+        "seq": 16,
+        "event_type": "release_resources",
+        "occurred_at": null,
+        "observed_at": 1792958540.05972,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "u18-33da7903c8f942b4b42e2c80461aedc2",
+        "payload": {
+          "action": "release_resources",
+          "payload": {
+            "owner_ref": "attempt-f90efdefada44f2e8756a5af0dda0a03"
+          }
+        }
+      },
+      {
+        "event_id": "17ec771ac90046279772c2be4dad2874",
+        "seq": 17,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958540.0915961,
+        "task_id": "task",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "u18-dd4437e116c64057894ae2878481e2a9",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "task",
+            "entity_kind": "task",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "BLOCKED"
+          }
+        }
+      },
+      {
+        "event_id": "ff4466e5254d40c387ea0d4142afd45d",
+        "seq": 18,
+        "event_type": "register_task",
+        "occurred_at": null,
+        "observed_at": 1792958540.123584,
+        "task_id": "redo-2d0ac53bc901fbe6139d06d8d58d9629afd4a430",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "u18-f2f9719250f946a787b0ff04cbfda108",
+        "payload": {
+          "action": "register_task",
+          "payload": {
+            "task": {
+              "acceptance_refs": [
+                "gate"
+              ],
+              "assumption_status": "unverified",
+              "auth_refs": [],
+              "base_sha": "fixed",
+              "budget_ref": null,
+              "decision_refs": [],
+              "dependencies": [],
+              "dependency_versions": [],
+              "goal": "先对照旧失败证据，比较两个实现方案，再选择最小修复。",
+              "lane": "ordinary",
+              "priority_class": "normal",
+              "read_set": [],
+              "repo_id": "r",
+              "resource_claims": [],
+              "task_id": "redo-2d0ac53bc901fbe6139d06d8d58d9629afd4a430",
+              "write_set": [
+                "src/owned"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "event_id": "0a1bfcaf519c4156bee1fe9ec8f82187",
+        "seq": 19,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958540.17469,
+        "task_id": "redo-2d0ac53bc901fbe6139d06d8d58d9629afd4a430",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "u18-6b662475ba7341268dc1e7f61e03f865",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "redo-2d0ac53bc901fbe6139d06d8d58d9629afd4a430",
+            "entity_kind": "task",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "READY"
+          }
+        }
+      },
+      {
+        "event_id": "0cf4bc488a254b57a4c26ad39133fcf4",
+        "seq": 20,
+        "event_type": "claim",
+        "occurred_at": null,
+        "observed_at": 1792958540.2166111,
+        "task_id": "redo-2d0ac53bc901fbe6139d06d8d58d9629afd4a430",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "u18-420f039cee0344dca100dcd61d2d88d7",
+        "payload": {
+          "action": "claim",
+          "payload": {
+            "runner_ref": "runner",
+            "task_id": "redo-2d0ac53bc901fbe6139d06d8d58d9629afd4a430"
+          }
+        }
+      },
+      {
+        "event_id": "070c361d9bea46b8b1696083887aa088",
+        "seq": 21,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958540.247682,
+        "task_id": "redo-2d0ac53bc901fbe6139d06d8d58d9629afd4a430",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "start-ff27f98c8acb45079807892da7dd2524",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-a4bb39b05d3d4798b279787ff7a5dce4",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": null,
+            "result_refs": [],
+            "state": "STARTING"
+          }
+        }
+      },
+      {
+        "event_id": "41ab477d62a348dcb44b374d04d435c7",
+        "seq": 22,
+        "event_type": "transition",
+        "occurred_at": null,
+        "observed_at": 1792958540.599037,
+        "task_id": "redo-2d0ac53bc901fbe6139d06d8d58d9629afd4a430",
+        "attempt_id": null,
+        "controller_epoch": 1,
+        "op_id": null,
+        "incident_id": null,
+        "payload_ref": "running-ff27f98c8acb45079807892da7dd2524",
+        "payload": {
+          "action": "transition",
+          "payload": {
+            "entity_id": "attempt-a4bb39b05d3d4798b279787ff7a5dce4",
+            "entity_kind": "attempt",
+            "evidence_refs": [],
+            "process_ref": {
+              "boot_identity": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+              "pid": 68474,
+              "runner_ref": "runner",
+              "start_identity": "1792958540:529151",
+              "start_token": "ff27f98c8acb45079807892da7dd2524"
+            },
+            "result_refs": [],
+            "state": "RUNNING"
+          }
+        }
+      }
+    ],
+    "links": [
+      {
+        "source_task_id": "task",
+        "old_attempt_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+        "task_id": "task",
+        "linked": false,
+        "attempt_id": "attempt-f90efdefada44f2e8756a5af0dda0a03"
+      },
+      {
+        "source_task_id": "task",
+        "old_attempt_id": "attempt-f90efdefada44f2e8756a5af0dda0a03",
+        "task_id": "redo-2d0ac53bc901fbe6139d06d8d58d9629afd4a430",
+        "linked": true,
+        "attempt_id": "attempt-a4bb39b05d3d4798b279787ff7a5dce4"
+      }
+    ]
+  },
+  "posts": [
+    {
+      "url": "http://127.0.0.1:18480/api/features/workshop_redo/redo",
+      "body": {
+        "task_id": "task",
+        "attempt_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+        "expected_version": 5,
+        "request_key": "0d9b7a2c-d7dd-4c9b-a5d1-d5f1cd2c9526"
+      }
+    },
+    {
+      "url": "http://127.0.0.1:18480/api/features/workshop_redo/redo",
+      "body": {
+        "task_id": "task",
+        "attempt_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+        "expected_version": 5,
+        "request_key": "0d9b7a2c-d7dd-4c9b-a5d1-d5f1cd2c9526"
+      }
+    },
+    {
+      "url": "http://127.0.0.1:18480/api/features/workshop_redo/redo",
+      "body": {
+        "task_id": "task",
+        "attempt_id": "attempt-726bfb47ac124dfbb47ecafa6489dc9d",
+        "expected_version": 5,
+        "request_key": "0d9b7a2c-d7dd-4c9b-a5d1-d5f1cd2c9526"
+      }
+    },
+    {
+      "url": "http://127.0.0.1:18480/api/features/workshop_redo/redo",
+      "body": {
+        "task_id": "task",
+        "attempt_id": "attempt-f90efdefada44f2e8756a5af0dda0a03",
+        "expected_version": 13,
+        "request_key": "b95eb0ef-0bcd-4696-bec4-53787b759568",
+        "task_spec": {
+          "task_id": "task",
+          "repo_id": "r",
+          "goal": "先对照旧失败证据，比较两个实现方案，再选择最小修复。",
+          "acceptance_refs": [
+            "gate"
+          ],
+          "base_sha": "fixed",
+          "dependency_versions": [],
+          "dependencies": [],
+          "read_set": [],
+          "write_set": [
+            "src/owned"
+          ],
+          "resource_claims": [],
+          "auth_refs": [],
+          "budget_ref": null,
+          "lane": "ordinary",
+          "priority_class": "normal",
+          "decision_refs": [],
+          "assumption_status": "unverified"
+        }
+      }
+    },
+    {
+      "url": "http://127.0.0.1:18480/api/features/workshop_redo/redo",
+      "body": {
+        "task_id": "task",
+        "attempt_id": "attempt-f90efdefada44f2e8756a5af0dda0a03",
+        "expected_version": 13,
+        "request_key": "b95eb0ef-0bcd-4696-bec4-53787b759568",
+        "task_spec": {
+          "task_id": "task",
+          "repo_id": "r",
+          "goal": "先对照旧失败证据，比较两个实现方案，再选择最小修复。",
+          "acceptance_refs": [
+            "gate"
+          ],
+          "base_sha": "fixed",
+          "dependency_versions": [],
+          "dependencies": [],
+          "read_set": [],
+          "write_set": [
+            "src/owned"
+          ],
+          "resource_claims": [],
+          "auth_refs": [],
+          "budget_ref": null,
+          "lane": "ordinary",
+          "priority_class": "normal",
+          "decision_refs": [],
+          "assumption_status": "unverified"
+        }
+      }
+    }
+  ],
+  "errors": []
+}

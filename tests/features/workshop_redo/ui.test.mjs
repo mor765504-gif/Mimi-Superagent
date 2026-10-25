@@ -63,7 +63,7 @@ test('unknown startup is displayed truthfully and does not clear receipt',async(
   actions.setTasks(projectTasks(snapshot()));
   assert.equal((await actions.run('redo',{id:'t'})).status,'unknown');
   await actions.run('redo',{id:'t'}); assert.equal(calls,1);
-  assert.deepEqual(Object.keys(feature.actions).sort(),['task:collect','task:redo','workshop:refresh']);
+  assert.deepEqual(Object.keys(feature.actions).sort(),['task:collect','task:redo','workshop:redo-cancel','workshop:redo-revised','workshop:refresh']);
 });
 
 test('mount preserves prototype renderer ports, projects c0 panel and clears fake tasks on errors',async()=>{
