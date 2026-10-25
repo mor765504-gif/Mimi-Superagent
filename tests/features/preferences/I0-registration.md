@@ -61,61 +61,38 @@ comes from `request.auth`; timezone is resolved by the Core selector binding.
 
 ## Source consumers and scheduler
 
-`deploy/mimi-bili/` was absent from fixed backend main. These are new concrete
-HTTP consumers, not a claimed transplant of the unavailable independent bili
-candidate. `BiliAPI` implements search, favorite and follow; external protocol
-and account/live verification remain required. Never replace favorite/follow
-with comments or U24 votes. No network request happens on import/construction.
+Attempt 3 restores the actual pinned legacy Bili job/API; the old a1/a2 report
+statements about an unavailable legacy source describe those earlier attempts.
+Current exact producer contracts are in
+[U08-a3-producer-contract.md](U08-a3-producer-contract.md).
 
-U22 calls the actual functions in `deploy/mimi-bili/bili_job.py`:
+- Existing Bili `main` retains keyword rotation, three-video round, digest,
+  job-run count, rotating top/reply comment cadence and report. It checks current
+  trusted identity, persisted preference version and U07 browse grant before
+  cursor mutation and the round. Host supplies the installed absolute sibling
+  `bili_round.py` and Python composition factory. The historical `/tmp` path is
+  removed. The native job is not run against a live account in this attempt.
+- Legacy API `client`, `aid_of`, `top_comments`, `post` remain; feature search,
+  favorite, follow and native identity-resolution APIs are additive. CookieStore
+  dependencies are loaded only when legacy `client` is actually called.
+- `rated_video` receives separate video/author numeric scores and thresholds.
+  `None` reports explicit pending policy/source. There is no numeric scorer or
+  accepted threshold in legacy digest/round data; U24 votes are not converted.
+  Actual `view` metadata must match native bvid/aid/MID before any action. Source
+  authorization and preference are rechecked before writes. Stable rating event
+  IDs preserve Core deduplication; unknown effects are never automatically resent.
+- U22 owns native producer installation. Additive `ProactiveJobHook.run_native_job`
+  wraps the pinned `_run_one_job_body` `run_job` invocation and calls the actual
+  `ProactiveConsumer`. It preserves the original native tuple/options and leaves
+  output/delivery/teardown to native code. On denied/replay, U22 must terminalize
+  an explicit policy skip; it must never execute or deliver again. This native
+  installation is not applied to shared/native files by U08.
+- Existing direct Session API consumer and its accepted malformed/rotated receipt,
+  restart/unknown reservation and daily quota behavior remain unchanged.
 
-```python
-run_automatic(preferences_client, bili_api,
-    principal=trusted_principal, profile=trusted_profile, keyword=source_keyword,
-    threshold=source_rule_threshold, folder_id=authorized_favorite_folder,
-    authorized=source_authorization_check)
-
-rated_video(preferences_client, bili_api,
-    principal=trusted_principal, profile=trusted_profile,
-    video={'content_id': 'bilibili:' + actual_bvid, 'bvid': actual_bvid,
-           'aid': actual_aid, 'mid': actual_uploader_mid},
-    score=actual_source_numeric_score, rating_id=stable_source_rating_event,
-    threshold=source_rule_threshold, folder_id=authorized_favorite_folder,
-    authorized=source_authorization_check)
-```
-
-`preferences_client` is the implemented `assisthub_core.preferences.PreferencesClient`
-over existing `CoreClient(owner_only_socket)`. Alternatively consumers hosted
-inside Core can use `PreferencesService(existing_store)` without another writer.
-`source_authorization_check(principal, operation)` must consult the actual U07
-binding for `browse`, `collect`, `follow` and return an explicit boolean; the source supplies keyword, favorite
-folder and numeric rule threshold. Neither a source scorer nor numeric threshold
-exists in the supplied main snapshot. U24 up/down is deliberately not mapped.
-U06 must supply native bvid/aid/uploader mid and align the stable provider+native
-identity with this exact adapter contract (or request its owner-scoped mapping).
-
-The three windows are local `[00:00,09:00)`, `[12:00,14:00)`, `[18:00,24:00)`;
-defaults are browsing=true, collect/follow=true, proactive=false.
-
-For proactive suggestions, U22 calls:
-
-```python
-ProactiveConsumer(preferences_client, HermesSessionClient(configured_hermes_base,
-    headers=host_headers)).propose(trusted_identity,
-        proposal_id=stable_scheduler_proposal_id,
-        session_id=actual_allowed_session_id, prompt=actual_suggestion_prompt)
-```
-
-Import from `deploy/hermes/ui26_proactive.py`. `trusted_identity` uses mount-v1
-`authenticated`, `principal`, `profile`, `allowed_sessions`; session identity
-remains Hermes-owned. The client calls the fixed native
-`POST /api/sessions/{session_id}/chat` with `{message: prompt}` and retains its
-native completion receipt. No Runs API or invented session POST idempotency.
-Stable proposal IDs must come from U22; reattempts use the same ID. Daily quota
-includes pending/unknown calls, preserving the cap after a crash/timeout;
-automatic retries of uncertain external effects are intentionally suppressed.
-Known Bili refusals have separate failed action receipts. There is no invented
-external cancellation/compensation or accounting reset.
+I0 retains Core migrations/registration and current host binding configuration.
+Cross-machine and real account execution, plus independent Luna high, are C0's
+responsibility. No extra scheduler or generic proactive chat sender is added.
 
 ## Required joint acceptance (not run)
 
