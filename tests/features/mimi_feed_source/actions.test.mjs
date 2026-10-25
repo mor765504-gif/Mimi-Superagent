@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import feature from '../../../web/features/mimi_feed_source/feature.js';
 import { contentId, detailHTML, listHTML, prototypeItem, feedItem } from '../../../web/shared/feed/content.js';
 
@@ -9,13 +10,13 @@ const item = {
   summary: 'actual summary', author: null, published_at: null, points: [], freshness: 'unknown',
   fetched_at: null, as_of: '2026-10-26T00:00:00Z', provenance: { provider: 'ai_daily', issue_url: 'https://daily.juya.uk/issues/test/' },
 };
-function setup(dispatch) {
+function setup(dispatch, sourceItem = item) {
   const values = { FEED: [{ id: 'sample-must-go' }], panelSub: null, view: 'mimi' };
   const emissions = [], calls = [];
   const ctx = {
     auth: { authenticated: true, principal: 'test-alice', allowed_sessions: ['session-1'] },
     slots: {}, root: { ownerDocument: { defaultView: {} } },
-    async http(path) { calls.push(path); return path.endsWith('/items') ? { items: [item], sources: [] } : { item }; },
+    async http(path) { calls.push(path); return path.endsWith('/items') ? { items: [sourceItem], sources: [] } : { item: sourceItem }; },
     prototype: { get: name => values[name], set(name, value) { values[name] = value; }, call(name) { return name === 'isMimiView' ? true : undefined; } },
     dispatch, emit(name, payload) { emissions.push({ name, payload }); }, on() { return () => {}; },
   };
@@ -97,5 +98,43 @@ test('detail result does not hijack navigation after switching views', async () 
   values.view = 'different-session-view';
   resolveDetail({ item }); await operation;
   assert.equal(values.panelSub, null);
+  cleanup();
+});
+
+test('actual producer-shaped projection keeps Bilibili provenance through detail and U01 share boundary', async () => {
+  const result = spawnSync('python3', ['-c', `
+import json, sys, tempfile
+sys.path[:0] = ['.local/backend', '.local/backend/tests/ui26/mimi_feed_source']
+from producer_artifacts import VERSION, write_artifacts
+from adapters.ai_daily.ui26_feed import configured_service
+with tempfile.TemporaryDirectory() as root:
+    report, digest, text = write_artifacts(root)
+    service = configured_service({'UI26_BILI_REPORTS_FILE': str(report),
+        'UI26_BILI_RUNTIME_VERSION': VERSION, 'UI26_BILI_ARTIFACT_ROOT': root})
+    print(json.dumps(service.snapshot({'authenticated': True, 'principal': 'action-test'})['items'][0]))
+`], { cwd: new URL('../../../', import.meta.url), encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+  assert.equal(result.status, 0, result.stderr);
+  const projected = JSON.parse(result.stdout);
+  assert.equal(projected.title, '可复现研究方法');
+  assert.equal(projected.author, '研究者甲');
+  let sent;
+  const { ctx, values, emissions } = setup(async (name, payload) => {
+    assert.equal(name, 'chat:send'); sent = payload;
+    throw new Error('isolated boundary: no send');
+  }, projected);
+  const cleanup = await feature.mount(ctx);
+  await feature.actions.feed({ id: projected.content_id }, ctx);
+  assert.deepEqual(values.FEED[0].provenance, projected.provenance);
+  assert.deepEqual(values.FEED[0].points, ['保留失败证据', '标注来源范围']);
+  await assert.rejects(feature.actions.share({ id: projected.content_id }, ctx), /isolated boundary/);
+  assert.equal(sent.view, 'mimi');
+  assert.equal(sent.references[0].content_id, 'feed:bilibili:BV1test123');
+  assert.equal(sent.references[0].url, projected.url);
+  assert.deepEqual(sent.references[0].provenance, projected.provenance);
+  assert.equal(sent.references[0].provenance.artifact, 'digests/first.md');
+  assert.equal(sent.references[0].provenance.report, 'reports.md');
+  assert.ok(sent.value.includes(projected.url));
+  assert.ok(sent.value.includes(projected.content_id));
+  assert.equal(emissions.filter(e => e.name === 'feed:shared').length, 0);
   cleanup();
 });

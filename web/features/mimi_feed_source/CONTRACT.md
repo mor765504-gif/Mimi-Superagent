@@ -59,12 +59,27 @@ C0/I0 binding: put the selected backend root on PYTHONPATH and set
 `UI26_AI_DAILY_FEED_FILE` to an explicitly selected saved RSS artifact, or explicitly
 set `UI26_AI_DAILY_ALLOW_NETWORK=1` for the existing public RSS fetcher. For Bilibili,
 both `UI26_BILI_REPORTS_FILE` and `UI26_BILI_RUNTIME_VERSION` are required.
+For cumulative reports, also set `UI26_BILI_ARTIFACT_ROOT` to the explicitly
+selected read-only artifact directory containing the report and its digests.
+The reader does not chmod/mount it; the host supplies read-only filesystem access.
+Absolute digest references must already be within that root; relative references
+resolve from the report's directory. Traversal, symlink escapes and URL references
+fail before reading the referenced file. No basename rebasing or external fetch.
 No network happens at startup. Never run bili_job.main for reading.
 Saved artifact mtime is `as_of`, never a fabricated network `fetched_at`.
-Markdown records require original BV video links; following summary/bullets are
-retained. Structured controlled export schema is documented in the backend
-Bilibili adapter. Compatibility with the external Bilibili branch's actual output
-requires C0's selected runtime/artifact; this has not been live-accepted.
+Pinned producer-shaped digests use `## title`, `- 作者：…`, `- 链接：…` and
+optional `字幕段：N` followed by transcript/points. The reader retains title,
+author, original BV URL, prose and bullets, excluding those metadata lines from
+summary/points. Cumulative reports' `- 看过：…摘要：\`path\`` references are read
+in append order; later rounds replace details by BV ID. A missing/invalid digest
+fails the snapshot and retains only the last good stale cache. Item provenance
+includes relative `artifact` and `report` paths, reader/runtime/native ID/original
+URL. `as_of` is the digest's mtime; report round time is neither publication nor
+fetch time. Legacy inline links and explicit JSON exports remain supported.
+The controlled fixtures were checked by pinned `sections()` and the actual
+report-format AST from C0's materialized `e49f38b…` source. The external digest
+writer/live files were not run or captured. Deployed compatibility still requires
+C0 to compare the selected VPS runtime/artifacts; this has not been live-accepted.
 
 For private per-user source bindings, inject
 `FeedService(lambda principal: provider_map_for_verified_principal)`; cache keys

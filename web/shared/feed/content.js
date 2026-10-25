@@ -36,7 +36,7 @@ export function listHTML(items, sources = [], error = '') {
   return `<div class="label"><span>来源内容</span><span><button data-act="feed-refresh">刷新</button>${items.length ? '<button data-act="mark-read">全部已读</button>' : ''}</span></div>` +
     (error ? `<p class="ro" role="status">${e(error)}</p>` : '') +
     sources.map(s => `<p class="d-meta" data-source="${e(s.provider)}">${e(names[s.provider] || s.provider)} · ${e(s.status === 'unavailable' ? '来源不可用' : freshness[s.freshness] || freshness.unknown)} · ${e(s.fetched_at || s.as_of || '采集时间未知')}</p>`).join('') +
-    items.map(f => `<button class="item" data-act="feed" data-id="${e(f.content_id)}">${f.unread === true ? '<i class="unread" aria-label="未读"></i>' : '<i class="unread read"></i>'}<span class="t"><b>${e(f.title || '来源未提供标题')}</b><span>${e(names[f.provider])} · ${e(f.author || '作者未知')}</span><span>${e(freshnessText(f))}</span></span><span class="time">${e(freshnessBadge[f.freshness])}</span></button>`).join('') +
+    items.map(f => `<button class="item" data-act="feed" data-id="${e(f.content_id)}">${f.unread === true ? '<i class="unread" role="img" aria-label="未读"></i>' : f.unread === false ? '<i class="unread read" role="img" aria-label="已读"></i>' : ''}<span class="t"><b>${e(f.title || '来源未提供标题')}</b><span>${e(names[f.provider])} · ${e(f.author || '作者未知')}</span><span>${e(freshnessText(f))}</span>${typeof f.unread === 'boolean' ? '' : '<span data-read-state="unknown" role="img" aria-label="已读状态未知">已读状态未知</span>'}</span><span class="time">${e(freshnessBadge[f.freshness])}</span></button>`).join('') +
     (!items.length ? '<p class="empty-line">没有可用来源内容</p>' : '');
 }
 export function detailHTML(f, { pending = false, error = '' } = {}) {
