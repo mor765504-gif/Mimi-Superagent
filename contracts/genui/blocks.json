@@ -1,0 +1,18 @@
+{
+  "contract_version": "mimi-ui-blocks/1",
+  "catalog_module": "web/shared/genui/catalog.js",
+  "catalog_exports": ["GU_CAT", "CATALOG_VERSION"],
+  "catalog_version": "mimi-ui/1",
+  "envelope": "A Markdown fenced code block whose info string is exactly mimi-ui. Its contents use the sixteen native catalog tags.",
+  "block_id": "ui_<zero-based mimi-ui fence ordinal within the native message>",
+  "identity": ["session_id", "message_id", "block_id"],
+  "stored_fields": ["session_id", "message_id", "run_id", "block_id", "raw_markup", "catalog_version", "status", "state", "state_revision", "closed"],
+  "statuses": ["streaming", "complete", "invalid", "incomplete", "failed", "cancelled", "interrupted"],
+  "action_gate": "closed && valid && assistant.completed received && successful run.completed && !failure",
+  "action_identity": ["session_id", "message_id", "block_id", "state_revision"],
+  "consumer_events": {"chat:event": "U01 {name,payload}; native payload retains session_id/message_id/run_id/seq", "chat:history": "{session_id,messages}; optional message.ui_record is a trusted Core record", "genui:restore": "trusted Core message record"},
+  "producer_events": {"genui:message": "complete message projection with blocks; action map values retain native turn/copy", "genui:ready": "{store}; U14 can also import getRenderer(ctx)"},
+  "history_rule": "Raw native history without a stored successful terminal remains inert. Persisted terminal and state come from the server-side U01 observer and Core, never client completion flags.",
+  "revision_rule": "state_revision increases only on a persisted control change; expected_version must equal current state_revision",
+  "plain_fallback": "Native diagnostics plus escaped raw markup, visibly labelled 纯文本降级; actions disabled"
+}
