@@ -1,0 +1,134 @@
+{
+  "line": 4,
+  "feature_id": "mimi_tasks",
+  "name": "待办列表、完成与续费提醒",
+  "original_group": "必须补代码逻辑",
+  "owner": "U04 负责人",
+  "branch": "feat/ui26-u04-mimi_tasks",
+  "worktree": "../ui26-worktrees/u04-mimi_tasks",
+  "bounded_deliverable": "将 TRACK 拆为任务、等待、日程与订阅提醒的展示投影；接完成、稍后、改期等现有任务命令，保留现有待办列表和展开。维护直接复用的 waiting 适配。 核对原UI双向勾选承诺对应的领域类型；缺少恢复命令时在同线补最小reopen/恢复能力，保留完整交互。",
+  "proposed_owned_paths": [
+    "web/features/mimi_tasks/",
+    "server/features/mimi_tasks/",
+    "tests/features/mimi_tasks/",
+    "web/shared/tracking/waiting.js"
+  ],
+  "minimum_acceptance": "完成同一任务重试不重复生效；原UI承诺可撤销的类型完成后可真实恢复，刷新与回读一致；任务、等待、事件、续费按各自领域命令处理；版本冲突不会覆盖新状态。",
+  "implementation_start_condition": "task/subscription/waiting 真实字段及 expected_version/request_key 固定后即可开发。",
+  "live_acceptance_condition": "Core 命令可通过可信入口调用；owner/scope 绑定和任务、等待、订阅读权限可用。",
+  "parallel_start": true,
+  "original_index": 6,
+  "reused_ui": {
+    "objects": [
+      "TRACK",
+      "showAllTrack"
+    ],
+    "functions": [
+      "todayHTML",
+      "mimiPanel",
+      "renderPanel"
+    ],
+    "actions": [
+      "track",
+      "more-track"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "原型 done 双向切换需改成领域回执驱动，会议、待办与续费提醒必须按类型分别处理。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "core/assisthub_core/tasks.py",
+      "symbol": "record_task / complete_task / snooze / reschedule_task / update_task / open_tasks",
+      "api": "Core task commands；expected_version、request_key",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tasks.py",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "core/assisthub_core/tools/registry.py",
+      "symbol": "_dispatch_get_tasks",
+      "api": "get_tasks：overdue/today/upcoming/undated/snoozed",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tools/registry.py",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "core/assisthub_core/subscriptions/tools.py",
+      "symbol": "NAMES / TOOL_SPECS / spec",
+      "api": "get_subscriptions / record_subscription / record_subscription_observation / manage_subscription_reminder 是工具声明名；真实实现见 subscriptions/service.py。",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/subscriptions/tools.py",
+      "branch": "main",
+      "note": "TRACK 的 VPN 续费可取 renewal_at；提醒不等于购买或续费。"
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U04",
+  "cross_feature_final_acceptance": [
+    "connections"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/assisthub",
+    "proposed_paths": [
+      "core/assisthub_core/tasks.py（补缺失最小reopen能力）",
+      "core/assisthub_core/tools/registry.py（完成/恢复工具接点）",
+      "core/assisthub_core/subscriptions/（原UI承诺类型所需恢复语义）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "task/waiting/event/subscription命令",
+    "版本/幂等",
+    "按类型恢复命令",
+    "task/waiting/event/reminder 的处理与恢复分别映射；不能将会议勾选映射为 cancel_event，也不能把 complete_task 套给全部种类。"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U04/IMPLEMENTATION.md",
+  "start_requires": "task/waiting/subscription 字段、版本/请求键和各类型处理/恢复契约冻结即可，可用 fixture 并行。",
+  "integration_requires": "U07/I0 的可信 Core 调用、同线 reopen/恢复差量、U03 event 契约和实际后端命令可用。",
+  "acceptance_requires": "隔离 Core 持久数据与真实 owner/scope；所有承诺可恢复类型获得回读，外部投影仅约束对应节点。",
+  "direct_reuse_owned": [
+    {
+      "feature_id": "mimi_waiting",
+      "name": "等待回复与追踪状态",
+      "owner_line": 4,
+      "owner_feature_id": "mimi_tasks",
+      "owned_path": "web/shared/tracking/waiting.js",
+      "scope": "waiting五类分组及record/update回执",
+      "backend_evidence": [
+        {
+          "repo": "mor765504-gif/assisthub",
+          "path": "core/assisthub_core/waiting.py",
+          "symbol": "record_waiting / update_waiting / open_waiting",
+          "api": "Core waiting commands；waiting/needs_more/received/done/cancelled",
+          "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/waiting.py",
+          "branch": "main",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/assisthub",
+          "path": "core/assisthub_core/tools/registry.py",
+          "symbol": "get_waiting",
+          "api": "get_waiting：overdue/quiet/waiting/needs_more/received",
+          "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/core/assisthub_core/tools/registry.py",
+          "branch": "main",
+          "note": ""
+        }
+      ],
+      "minimum_acceptance": "读取 counterparty、channel、since、expect_by、last_event_at 与五类等待分组。 record_waiting 与 update_waiting 已实现；更新携带 expected_version 和 request_key。",
+      "count_as_feature_line": false
+    }
+  ],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}
