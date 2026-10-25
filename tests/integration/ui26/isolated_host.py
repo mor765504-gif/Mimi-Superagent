@@ -25,7 +25,8 @@ MARKUP = '```mimi-ui\n<Card title="Isolated protocol output"><Slider name="hours
 
 class NativeProtocol:
     """Hermes boundary fixture ONLY, never an application/business substitute."""
-    def __init__(self):
+    def __init__(self, session_db=None):
+        self.session_db = session_db
         self.messages = {sid: [] for sid in AUTH['allowed_sessions']}
         self.calls = []
         self.job = dict(id='morning', name='Isolated morning', enabled=True,
@@ -62,6 +63,8 @@ class NativeProtocol:
                 if path=='/api/sessions':
                     sid=body.get('id') or 'session-'+secrets.token_hex(8)
                     native.messages[sid]=[]
+                    if native.session_db is not None:
+                        native.session_db.create_session(sid,source='api_server',profile_name=SCOPE[1])
                     return self.reply(dict(session=dict(id=sid,title=body.get('title',sid))),201)
                 if path in ('/api/jobs/morning/pause','/api/jobs/morning/resume'):
                     native.job['enabled']=path.endswith('/resume');return self.reply(dict(job=native.job))
@@ -94,7 +97,7 @@ class NativeProtocol:
         self.server.shutdown();self.server.server_close();self.thread.join(timeout=5)
 
 
-def build(core_host, root, state_root):
+def build(core_host, root, state_root, *, host_ports=None):
     from assisthub_core.memory_service import bind_host_memory, MemoryService
     from adapters.ui26_connections import Source
     from adapters.ai_daily.ui26_feed import AiDailyProvider
@@ -118,7 +121,8 @@ def build(core_host, root, state_root):
     core_host.memory=MemoryService(core_host.store,{
         MEMORY_GRANT['selector']:{k:MEMORY_GRANT[k] for k in ('owner_ref','scope','read','write')}},
         lambda:datetime.now(timezone.utc),recovery_guard=guard)
-    native=NativeProtocol();client=HermesClient(native.url)
+    session_db=(host_ports or {}).get('native_session_stores',{}).get(SCOPE)
+    native=NativeProtocol(session_db);client=HermesClient(native.url)
     identities={SELECTOR:dict(AUTH)}
     def resolve(selector):
         return identities.get(selector)
@@ -150,7 +154,7 @@ def build(core_host, root, state_root):
     control_client=WorkshopControlClient(control_service.socket_path,authority.bind_channel('c0'))
     control=WorkshopControl({(SCOPE[0],'isolated'):HostBinding(control_client)})
     try:
-        app=create_application(core_host,root=root,identity_for=resolve,verify_session=verify,
+        app=create_application(core_host,root=root,identity_for=resolve,verify_session=verify,**(host_ports or {}),
             native_for=lambda identity:client,selectors={SCOPE:SELECTOR},legacy_scopes=[SCOPE],
             source_objects=source_objects,source_grants=source_grants,
             feed_providers={SCOPE:{'ai_daily':AiDailyProvider.from_file(

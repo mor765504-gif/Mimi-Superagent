@@ -20,13 +20,14 @@ from isolated_host import build, AUTH, SCOPE, SELECTOR, MEMORY_GRANT
 
 
 class CandidateCase(unittest.TestCase):
+    build = staticmethod(build)
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(prefix='u26-a5-',dir='/tmp')
         self.state=Path(self.tmp.name).resolve()
         self.store=Store(self.state/'core.db',self.state/'blobs')
         self.host=CoreServiceHost(self.store,scopes={})
         try:
-            self.app,self.cleanup=build(self.host,ROOT,self.state)
+            self.app,self.cleanup=self.build(self.host,ROOT,self.state)
         except BaseException:
             self.host.material_authority.close();self.store.close();self.tmp.cleanup();raise
         self.server=create_server(self.app,0)
@@ -39,7 +40,8 @@ class CandidateCase(unittest.TestCase):
         failed=any(case is self for case,_ in self._outcome.result.failures+self._outcome.result.errors)
         self.cleanup();self.host.material_authority.close();self.store.close()
         if failed:
-            evidence=ROOT/'.local/i0-attempt5/failed-states';evidence.mkdir(parents=True,exist_ok=True)
+            import os
+            evidence=ROOT/os.environ.get('UI26_EVIDENCE_DIR','.local/i0-attempt5')/'failed-states';evidence.mkdir(parents=True,exist_ok=True)
             destination=Path(tempfile.mkdtemp(prefix=self._testMethodName+'-',dir=evidence))
             shutil.copytree(self.state,destination,dirs_exist_ok=True)
             (destination/'native-protocol-calls.json').write_text(json.dumps(self.app.test_boundary['native'].calls,indent=2)+'\n')

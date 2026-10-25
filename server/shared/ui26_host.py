@@ -21,13 +21,15 @@ class PrivilegedClient:
 
 def create_application(core_host, *, root, identity_for, verify_session,
                        native_for, selectors, target_role=None,
+                       native_session_stores=None,
                        preference_profiles=None, memory_grants=(),
                        genui_capability_provider=None, services=None, **ports):
-    from deploy.mimi_cli.ui26_host import compose, MemoryPort
+    from deploy.mimi_cli.ui26_host import compose, MemoryPort, NativeSessionOwnership
     from server.features.mimi_today_brief.adapter import BoundCoreTools
     from server.features.mimi_memory.feature import MemoryBackend
     from server.features.preferences.core_client import CorePreferences
     app = App(root=Path(root), fixture=False)
+    ownership = NativeSessionOwnership(native_session_stores) if native_session_stores else None
     selector_scopes = {}
     for scope, selector in selectors.items():
         if selector in selector_scopes and selector_scopes[selector] != scope:
@@ -37,6 +39,10 @@ def create_application(core_host, *, root, identity_for, verify_session,
         facts = identity_for(selector)
         if not facts or selector_scopes.get(selector) != (facts.get('principal'), facts.get('profile')):
             return None
+        if ownership is not None and facts.get('authenticated') is True:
+            facts = {**facts, 'allowed_sessions': list(dict.fromkeys([
+                *(facts.get('allowed_sessions') or []), *ownership.sessions(facts),
+            ]))}
         groups = app.services.get('groups', {}).get('core')
         if facts.get('authenticated') is True and groups is not None:
             # U02 owns durable group/side session mappings. Project only this
@@ -73,6 +79,10 @@ def create_application(core_host, *, root, identity_for, verify_session,
         app.services['genui_capability_provider'] = genui_capability_provider
     config = dict(target_role or {})
     config['hermes_for'] = native_for
+    if ownership is not None:
+        if 'grant_session' in config:
+            raise ValueError('duplicate_native_session_ownership')
+        config['grant_session'] = ownership.grant_session
     from server.features.groups.feature import authorize_session
     config['authorize_session'] = lambda auth, sid: authorize_session(app, auth, sid)
     if 'registry' not in config and app.services.get('org_formal'):
