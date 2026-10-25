@@ -1,0 +1,38 @@
+{
+  "status": "FAIL",
+  "message": "Error: existing worker layout and mascot retained\n    at assert (http://127.0.0.1:18510/:1185:48)\n    at http://127.0.0.1:18510/:1213:2",
+  "errors": [
+    {
+      "message": "先按原决定查询或继续重派：decision-69ae28a26bb048bb83ddd6d7c1547f06",
+      "code": "REDO_UNRESOLVED",
+      "status": 409
+    }
+  ],
+  "requests": [
+    {
+      "path": "/api/features/workshop_flags/corrections",
+      "body": {
+        "request_key": "3f4dd848-5095-46b8-8370-6478d26277f6",
+        "incident_id": "incident-1",
+        "expected_version": 1,
+        "supersedes": "decision-69ae28a26bb048bb83ddd6d7c1547f06",
+        "reason": "用户撤销决定"
+      }
+    },
+    {
+      "path": "/api/features/workshop_flags/decisions",
+      "body": {
+        "request_key": "0c08284e-c478-4a6e-87e8-f67317b83d02",
+        "incident_id": "incident-1",
+        "expected_version": 2,
+        "action": "redo"
+      }
+    },
+    {
+      "path": "/api/features/workshop_flags/redo",
+      "body": {
+        "decision_ref": "decision-69ae28a26bb048bb83ddd6d7c1547f06"
+      }
+    }
+  ]
+}

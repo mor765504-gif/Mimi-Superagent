@@ -83,5 +83,22 @@ class AdapterTests(fixture.IsolatedFlagsCase):
             self.request('POST', 'decisions', dict(request_key='spoof', incident_id='incident-2', expected_version=0, action='ok', principal='other'))
         self.assertEqual(raised.exception.code, 'INVALID_REQUEST')
 
+    def test_unresolved_history_conflict_is_409_and_original_recovery_remains_routed(self):
+        self.redo.timeout = True
+        first = self.request('POST', 'decisions', dict(request_key='unknown-route', incident_id='incident-1',
+            expected_version=0, action='redo'))[1]
+        ref = first['decision']['decision_ref']
+        self.assertEqual(first['effects'][ref]['status'], 'unknown')
+        self.request('POST', 'corrections', dict(request_key='correct-route', incident_id='incident-1',
+            expected_version=1, supersedes=ref, reason='更正'))
+        with self.assertRaises(ApiError) as raised:
+            self.request('POST', 'decisions', dict(request_key='blocked-route', incident_id='incident-1',
+                expected_version=2, action='redo'))
+        self.assertEqual((raised.exception.status, raised.exception.code), (409, 'REDO_UNRESOLVED'))
+        self.assertEqual(raised.exception.details['effects'][ref]['status'], 'unknown')
+        recovered = self.request('POST', 'redo', {'decision_ref':ref})[1]
+        self.assertEqual((recovered['status'], recovered['decision_ref']), ('accepted', ref))
+        self.assertEqual(len(self.redo.submissions), 1)
+
 if __name__ == '__main__':
     unittest.main()

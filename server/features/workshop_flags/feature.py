@@ -3,7 +3,7 @@ from server.shared.transport import ApiError
 
 PREFIX = '/api/features/workshop_flags'
 ERROR_STATUS = {'DENIED': 403, 'STALE': 409, 'VERSION_CONFLICT': 409,
-                'IDEMPOTENCY_CONFLICT': 409, 'NOT_FOUND': 404,
+                'IDEMPOTENCY_CONFLICT': 409, 'REDO_UNRESOLVED': 409, 'NOT_FOUND': 404,
                 'INVALID_REQUEST': 400, 'INVALID_SOURCE': 502}
 
 
