@@ -1,0 +1,17 @@
+{
+  "package_id": "U11",
+  "status": "PASS",
+  "stage": "bounded_source_and_local_verification",
+  "expected": "Approval/request mapping, authorization/result separation, cancellation-before-execution, compensation preserving original fact, original-run stop, scoped identity and persistent dedupe",
+  "actual": "Six bounded check commands exited 0. Real Core Store temporary DB and isolated file effects exercised through actual I0 HTTP host/U11 routes. Hermes is a protocol fixture; not live or final acceptance.",
+  "evidence": ["tests/features/approval/verification.json", "tests/features/approval/http.txt", "tests/features/approval/core-red.txt", "tests/features/approval/core.txt"],
+  "suspected_class": null,
+  "reproducibility": "python3 tests/features/approval/verify.py",
+  "downstream_impact": ["I0 Core migration and host composition", "Hermes pending enrollment and guarded execution continuation", "U01 native message/event identity", "U07 trusted host identity", "U18 task redo cancellation/compensation binding"],
+  "not_run": [
+    {"stage":"browser_final_recheck","status":"NOT_RUN","actual":"Initial browser reached native approval fixture then hung in busy-control DOM reserialization. Rendering cache fixed and regression checked; final browser PASS was not observed. CUA CDP attempts timed out, IAB unavailable.","suspected_class":"ENVIRONMENT","evidence":["tests/features/approval/browser-attempts.txt","tests/features/approval/node.txt"]},
+    {"stage":"real_hermes_integration","status":"NOT_RUN","actual":"Supplied source delegates to api_server_runs.py which is not present. I0 must enroll native pending requests and replace actual dispatch with execute(approval_id); patch main only localizes cards.","suspected_class":"ENVIRONMENT","evidence":["tests/features/approval/I0-INTEGRATION.md"]},
+    {"stage":"independent_acceptance","status":"NOT_RUN","actual":"C0 owns gpt-6-luna high acceptance. No recursive delegation or native sub-agent was launched.","suspected_class":"ENVIRONMENT","evidence":[]},
+    {"stage":"publication","status":"NOT_RUN","actual":"Git commands, commits, pushes and merges prohibited for this worker; C0 collects and publishes.","suspected_class":"ACCEPTED_EXCEPTION","evidence":[]}
+  ]
+}

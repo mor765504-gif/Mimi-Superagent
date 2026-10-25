@@ -1,0 +1,23 @@
+`feature.py:register(app)` registers real U11 adapter routes:
+
+- GET `/api/features/approval/items?session_id=...&run_id=...` (run optional).
+- GET `/api/features/approval/items/<approval_id>?session_id=...&run_id=...`.
+- POST `/api/features/approval/items/<approval_id>/{decision,undo,stop}`.
+
+POST JSON: `session_id,run_id,request_id,request_key,expected_version`; decision
+also has `choice`. Browser principal/profile/executor/compensation fields reject.
+Identity comes exclusively from request.auth. Missing Core service is a visible
+503, including fixture mode; no sample fallback exists in the feature.
+
+I0 injects `app.services['approval']` with a Core-owned service exposing
+`call(operation,payload,identity)`. Concrete implementation is
+`deploy.hermes.patch_hermes_approval.ApprovalAuthority`, composed by
+`create_core_approval_service(existing_core_store, profile_scoped_transport,
+action_bindings)`. It reuses Store.conn/Store._lock, never opens a lab DB. For a
+separate Core process, I0 must expose this same service over its existing trusted
+host IPC; browser JSON must never set principal or enrollment/execution callbacks.
+
+The companion NativeHermesApproval uses actual native `/v1/runs/{id}/approval`
+with `{choice,request_id}`, `/stop`, and GET run; no invented Hermes undo endpoint.
+Cancellation/compensation is implemented in the Core-owned authority, not Hermes.
+See `tests/features/approval/I0-INTEGRATION.md` for mandatory execution wiring.

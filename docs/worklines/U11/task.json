@@ -1,0 +1,86 @@
+{
+  "line": 11,
+  "feature_id": "approval",
+  "name": "等待点头、批准与停止",
+  "original_group": "必须补代码逻辑",
+  "owner": "U11 负责人",
+  "branch": "feat/ui26-u11-approval",
+  "worktree": "../ui26-worktrees/u11-approval",
+  "bounded_deliverable": "将现有ask/批准/停止/撤销卡片接真实approval_id、期限和选择；撤销在未执行时取消/撤回，已发生动作按该动作可支持的补偿或更正回执处理；本线补齐原UI承诺所需最小后端逻辑，不用隐藏撤销替代实现。",
+  "proposed_owned_paths": [
+    "web/features/approval/",
+    "server/features/approval/",
+    "tests/features/approval/"
+  ],
+  "minimum_acceptance": "对同一审批重复点击不会双执行；过期显示未执行；批准先显示已授权，收到动作结果后才显示完成；停止绑定真实 run。 原型承诺的撤销在规定状态下真实生效；已执行且不可逆的事实不能伪造回滚，界面如实说明结果。",
+  "implementation_start_condition": "固定 run/approval 事件、允许选项和 action receipt；可独立重放批准、拒绝、过期、失败样例。",
+  "live_acceptance_condition": "Hermes approval/stop 端点与 approval patch 在宿主生效，审批事件与会话身份可追溯。",
+  "parallel_start": true,
+  "original_index": 19,
+  "reused_ui": {
+    "objects": [
+      "THREADS"
+    ],
+    "functions": [
+      "renderThread",
+      "reply"
+    ],
+    "actions": [
+      "decide",
+      "undo"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需替换 ask.doneYes 的本地成功文案并按真实 approval_id 接线，undo 只能在领域支持取消或补偿时启用。",
+  "backend_evidence": [
+    {
+      "repo": "NousResearch/hermes-agent",
+      "path": "gateway/platforms/api_server_runs.py",
+      "symbol": "_handle_run_approval / _handle_stop_run / _handle_run_events",
+      "api": "POST /v1/runs/{run_id}/approval（choice, request_id）；POST /v1/runs/{run_id}/stop；GET /v1/runs/{run_id}/events",
+      "ref": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+      "url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/api_server_runs.py#L1072",
+      "branch": "上游固定版本",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "deploy/hermes/patch_hermes_approval.py",
+      "symbol": "_describe_gated_call / _build_resolved_approval_card",
+      "api": "外发动作摘要、once/session/always/deny 选择、deadline 与超时未执行",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/patch_hermes_approval.py",
+      "branch": "main",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U11",
+  "cross_feature_final_acceptance": [
+    "target_role",
+    "connections"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/assisthub",
+    "proposed_paths": [
+      "deploy/hermes/patch_hermes_approval.py"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "session_id/run_id、原生 request_id、UI approval_id 映射、choice/deadline",
+    "action receipt",
+    "取消/补偿语义"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U11/IMPLEMENTATION.md",
+  "start_requires": "原 run/approval 事件、request_id 映射和 action receipt 契约冻结即可独立开工。",
+  "integration_requires": "U01 会话事件、U07 身份与宿主 approval patch；本线撤销接点需要相同候选的 companion PR。",
+  "acceptance_requires": "真实 Hermes approval/stop 可访问，测试动作能产生可追溯执行结果，原承诺撤销路径已实现。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}
