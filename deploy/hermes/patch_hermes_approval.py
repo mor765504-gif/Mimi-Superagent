@@ -200,6 +200,303 @@ I18N_EDITS = {
 }
 
 
+# U11 runtime companion. The Core host supplies its existing Store (connection
+# and writer lock); this module never opens a second domain database. Kept in the
+# allocated patch file so I0 can expose it without editing shared owners' files.
+import contextlib
+import hashlib
+import json
+import math
+import threading
+import time
+import uuid
+from urllib.parse import quote
+
+
+class ApprovalError(Exception):
+    def __init__(self, status, code, message):
+        super().__init__(message)
+        self.status, self.code = status, code
+
+
+class NativeHermesApproval:
+    """Concrete existing Hermes routes. transport is trusted/profile-scoped.
+
+    No credential is accepted from browser fields; I0 binds the configured
+    transport to the same profile as the Core authority instance.
+    """
+    def __init__(self, transport, service='hermes'):
+        self.transport, self.service = transport, service
+
+    def approve(self, run_id, choice, request_id):
+        return self.transport.request(self.service, '/v1/runs/'+quote(run_id, safe='')+'/approval',
+                                      method='POST', body={'choice': choice, 'request_id': request_id})
+
+    def stop(self, run_id):
+        return self.transport.request(self.service, '/v1/runs/'+quote(run_id, safe='')+'/stop',
+                                      method='POST', body={})
+
+    def run(self, run_id):
+        return self.transport.request(self.service, '/v1/runs/'+quote(run_id, safe=''))
+
+
+class ApprovalAuthority:
+    """Core-owned, persistent authorization/action/compensation state machine.
+
+    Approval events MUST be enrolled by the trusted Hermes producer. Actual
+    gated tool execution MUST pass execute(), whose atomic claim competes with
+    undo. Browser JSON cannot enroll actions or supply execution callbacks.
+    Uncertain side effects are never replayed on restart.
+    """
+    def __init__(self, store, *, approve, stop, read_run=None, clock=time.time):
+        self.conn = getattr(store, 'conn', store)
+        self.lock = getattr(store, '_lock', None) or threading.RLock()
+        self.approve, self.stop, self.read_run, self.clock = approve, stop, read_run, clock
+        self.actions = {}
+
+    @contextlib.contextmanager
+    def _transaction(self):
+        with self.lock:
+            # The Core host calls this outside Store.command; nested transaction
+            # would violate its single-writer contract and is rejected.
+            if self.conn.in_transaction:
+                raise ApprovalError(503, 'CORE_TRANSACTION_BUSY', 'Approval needs the Core writer boundary')
+            self.conn.execute('BEGIN IMMEDIATE')
+            try:
+                yield
+                self.conn.commit()
+            except BaseException:
+                self.conn.rollback()
+                raise
+
+    def bind_action(self, kind, execute, compensate=None):
+        if not kind or not callable(execute) or (compensate is not None and not callable(compensate)):
+            raise ValueError('Invalid action binding')
+        self.actions[kind] = (execute, compensate)
+
+    def _identity(self, identity, session_id):
+        if identity.get('authenticated') is not True or not isinstance(identity.get('principal'),str) or not identity['principal'] or not isinstance(identity.get('profile'),str) or not identity['profile']:
+            raise ApprovalError(401, 'AUTH_REQUIRED', 'Trusted host identity required')
+        if session_id not in identity.get('allowed_sessions', []):
+            raise ApprovalError(403, 'SESSION_FORBIDDEN', 'Session not granted by the host')
+        return identity['principal'], identity['profile']
+
+    def _row(self, approval_id, identity=None):
+        row = self.conn.execute('SELECT principal,profile,document,status,version FROM ui26_approvals WHERE approval_id=?',
+                                (approval_id,)).fetchone()
+        if row is None:
+            raise ApprovalError(404, 'APPROVAL_NOT_FOUND', 'Approval does not exist')
+        a = json.loads(row[2]);a.update(status=row[3], version=row[4])
+        if identity is not None and self._identity(identity,a['session_id']) != (row[0],row[1]):
+            raise ApprovalError(403, 'APPROVAL_FORBIDDEN', 'Approval belongs to a different identity')
+        return a
+
+    def _save(self, a):
+        a['version'] += 1
+        self.conn.execute('UPDATE ui26_approvals SET document=?,status=?,version=? WHERE approval_id=?',
+                          (json.dumps(a, ensure_ascii=False),a['status'],a['version'],a['approval_id']))
+        return a
+
+    def _expire(self, a):
+        if a['status']=='pending' and self.clock() >= a['deadline']:
+            a['status']='expired';self._save(a)
+        return a
+
+    @staticmethod
+    def _public(a):
+        return {k:v for k,v in a.items() if k not in ('action_args','action_kind','room')}
+
+    def register_pending(self, identity, *, approval_id, request_id, session_id, run_id, message_id,
+                         summary, allowed_choices, deadline, action_kind, action_args, room=False):
+        owner,profile = self._identity(identity,session_id)
+        if any(not isinstance(x,str) or not x for x in (approval_id,request_id,session_id,run_id,message_id,summary,action_kind)):
+            raise ApprovalError(400,'INVALID_APPROVAL','Real approval/run/request/message identity is required')
+        if not isinstance(deadline,(int,float)) or isinstance(deadline,bool) or not math.isfinite(deadline):
+            raise ApprovalError(400,'INVALID_DEADLINE','An absolute finite deadline is required')
+        if not allowed_choices or len(set(allowed_choices))!=len(allowed_choices) or any(c not in ('once','session','always','deny') for c in allowed_choices):
+            raise ApprovalError(400,'INVALID_CHOICES','Producer choices are invalid')
+        if room and any(c not in ('once','deny') for c in allowed_choices):
+            raise ApprovalError(400,'ROOM_CHOICE_FORBIDDEN','Room permits once/deny only')
+        if action_kind not in self.actions or not isinstance(action_args,dict):
+            raise ApprovalError(503,'ACTION_UNBOUND','Trusted action executor must be bound before enrollment')
+        a=dict(approval_id=approval_id,request_id=request_id,session_id=session_id,run_id=run_id,message_id=message_id,
+               summary=summary,allowed_choices=list(allowed_choices),deadline=deadline,action_kind=action_kind,
+               action_args=action_args,room=bool(room),status='pending',version=1,receipt=None,undo=None,
+               authorization=None,run_status=None)
+        with self._transaction():
+            existing = self.conn.execute('SELECT approval_id FROM ui26_approvals WHERE approval_id=? OR (principal=? AND profile=? AND run_id=? AND request_id=?)',
+                                         (approval_id,owner,profile,run_id,request_id)).fetchone()
+            if existing:
+                old = self._row(existing[0],identity)
+                fields=('approval_id','request_id','session_id','run_id','message_id','action_kind','action_args','allowed_choices','deadline','room')
+                if any(old[k]!=a[k] for k in fields):
+                    raise ApprovalError(409,'APPROVAL_ID_CONFLICT','Pending approval identity or payload changed')
+                return self._public(self._expire(old))
+            self.conn.execute('INSERT INTO ui26_approvals VALUES(?,?,?,?,?,?,?,?,?,?)',
+                              (approval_id,owner,profile,session_id,run_id,request_id,message_id,json.dumps(a,ensure_ascii=False),'pending',1))
+            return self._public(self._expire(a))
+
+    def read(self, approval_id, identity):
+        with self._transaction():
+            return self._public(self._expire(self._row(approval_id,identity)))
+
+    def list(self, identity, session_id, run_id=None):
+        owner,profile = self._identity(identity,session_id)
+        with self._transaction():
+            rows=self.conn.execute('SELECT approval_id FROM ui26_approvals WHERE principal=? AND profile=? AND session_id=?',
+                                   (owner,profile,session_id)).fetchall()
+            result=[]
+            for row in rows:
+                a=self._expire(self._row(row[0],identity))
+                if run_id is None or a['run_id']==run_id:result.append(self._public(a))
+            return {'items':result}
+
+    def call(self, operation, payload, identity):
+        if operation=='list':return self.list(identity,payload['session_id'],payload.get('run_id'))
+        if operation=='read':
+            a=self.read(payload['approval_id'],identity)
+            self._check_target(a,payload)
+            if self.read_run and a.get('run_status')=='stopping':
+                result=self.read_run(a['run_id'])
+                with self._transaction():
+                    a=self._row(a['approval_id'],identity)
+                    self._run_result(a,result);self._save(a)
+                return self._public(a)
+            return a
+        if operation not in ('decision','undo','stop'):
+            raise ApprovalError(400,'INVALID_OPERATION','Unknown approval operation')
+        key=payload.get('request_key');version=payload.get('expected_version')
+        if not isinstance(key,str) or not key or len(key)>200 or type(version) is not int:
+            raise ApprovalError(400,'REQUEST_IDENTITY_REQUIRED','request_key and expected_version required')
+        fingerprint=hashlib.sha256(json.dumps([operation,payload],sort_keys=True,separators=(',',':')).encode()).hexdigest()
+        with self._transaction():
+            a=self._row(payload['approval_id'],identity);self._check_target(a,payload,request=True)
+            owner,profile=self._identity(identity,a['session_id'])
+            replay=self.conn.execute('SELECT fingerprint,approval_id FROM ui26_approval_requests WHERE principal=? AND profile=? AND request_key=?',
+                                     (owner,profile,key)).fetchone()
+            if replay:
+                if tuple(replay)!=(fingerprint,a['approval_id']):raise ApprovalError(409,'REQUEST_KEY_CONFLICT','Request key has different content')
+                return self._public(self._expire(a))
+            if a['version']!=version:raise ApprovalError(409,'VERSION_CONFLICT','Approval changed; re-read its current state')
+            # Validate the choice even when the deadline has just elapsed.
+            if operation=='decision' and payload.get('choice') not in a['allowed_choices']:
+                raise ApprovalError(400,'CHOICE_FORBIDDEN','Choice is not allowed for this approval')
+            self._expire(a)
+            effect=None
+            if operation=='decision':
+                if a['status']=='expired':pass
+                elif a['status']!='pending':raise ApprovalError(409,'APPROVAL_RESOLVED','Approval is no longer pending')
+                else:
+                    choice=payload['choice'];a['status']='denied' if choice=='deny' else 'authorized'
+                    a['authorization']={'choice':choice,'status':'submitting'};effect='approve';self._save(a)
+            elif operation=='undo':
+                if a['status'] in ('pending','authorized'):
+                    was_pending=a['status']=='pending';a['status']='cancelled'
+                    detail='执行前撤回；执行门已关闭'
+                    if (a.get('authorization') or {}).get('choice') in ('session','always'):
+                        detail+='；仅撤回本次动作，会话/长期许可仍由 Hermes 管理'
+                    a['undo']={'status':'cancelled','detail':detail}
+                    effect='deny' if was_pending else None;self._save(a)
+                elif a['status']=='executing':
+                    a['undo']={'status':'in_progress','detail':'动作已开始，等待结果后判断可补偿性'};self._save(a)
+                elif a['status']=='unknown':
+                    a['undo']={'status':'unknown','detail':'原动作结果待核实，不会伪造撤回'};self._save(a)
+                elif a['status'] in ('succeeded','failed') and not a.get('undo',{}):
+                    compensate=self.actions.get(a['action_kind'],(None,None))[1]
+                    if compensate and a['receipt'] and a['status']!='unknown':
+                        a['undo']={'status':'pending'};effect='compensate'
+                    else:a['undo']={'status':'irreversible','detail':'原动作的效果无法确认撤回；原回执保留'}
+                    self._save(a)
+                elif (a.get('undo') or {}).get('status')=='in_progress' and a['status'] in ('succeeded','failed'):
+                    compensate=self.actions.get(a['action_kind'],(None,None))[1]
+                    a['undo']={'status':'pending' if compensate else 'irreversible'}
+                    effect='compensate' if compensate else None;self._save(a)
+            else:
+                effect='stop';a['run_status']='stop_requested';self._save(a)
+            self.conn.execute('INSERT INTO ui26_approval_requests VALUES(?,?,?,?,?)',(owner,profile,key,fingerprint,a['approval_id']))
+        # Persist intent before invoking external/native code. No DB transaction is
+        # held over effects. Retrying the same key reads state and never resends.
+        if effect:
+            try:
+                if effect in ('approve','deny'):
+                    result=self.approve(a['run_id'],payload.get('choice') if effect=='approve' else 'deny',a['request_id'])
+                    with self._transaction():
+                        current=self._row(a['approval_id'])
+                        current['authorization']={'choice':payload.get('choice') if effect=='approve' else 'deny','status':'accepted','native':result}
+                        self._save(current)
+                elif effect=='stop':
+                    result=self.stop(a['run_id'])
+                    with self._transaction():
+                        current=self._row(a['approval_id']);self._run_result(current,result);self._save(current)
+                else:
+                    result=self.actions[a['action_kind']][1](a['action_args'],a['receipt'])
+                    if not isinstance(result,dict) or result.get('status') not in ('compensated','corrected') or not result.get('receipt_id'):
+                        raise ValueError('Compensation did not return a verifiable receipt')
+                    with self._transaction():
+                        current=self._row(a['approval_id']);current['undo']=result;self._save(current)
+            except Exception as error:
+                with self._transaction():
+                    current=self._row(a['approval_id'])
+                    if effect=='compensate':current['undo']={'status':'unknown','detail':'补偿结果待核实，不会自动重放','error_type':type(error).__name__}
+                    elif effect=='stop':current['run_status']='stop_unknown'
+                    else:
+                        current['authorization']={'status':'unknown','detail':'原生审批结果待核实，不会自动重放','error_type':type(error).__name__}
+                        # May have run before native ACK failed. Preserve any receipt.
+                        if current['status']=='authorized':current['status']='unknown'
+                    self._save(current)
+                raise ApprovalError(503,'NATIVE_OUTCOME_UNKNOWN','Read current approval; do not repeat the effect with a new identity') from error
+        return self.read(a['approval_id'],identity)
+
+    @staticmethod
+    def _check_target(a,payload,request=False):
+        fields=('session_id','run_id','request_id') if request else ('session_id','run_id')
+        if any(payload.get(k)!=a[k] for k in fields):
+            raise ApprovalError(403,'TARGET_MISMATCH','Approval target differs from its original session/run/request')
+
+    @staticmethod
+    def _run_result(a,result):
+        if not isinstance(result,dict) or result.get('run_id',a['run_id'])!=a['run_id'] or result.get('status') not in ('stopping','cancelled','completed','failed','interrupted'):
+            raise ApprovalError(502,'INVALID_RUN_RESULT','Native stop must return its original run state')
+        a['run_status']=result['status']
+
+    def execute(self, approval_id):
+        """Trusted execution hook: exactly one claim; cancellation wins before claim.
+
+        An executing/unknown row after restart is deliberately not auto-retried.
+        I0 must bind the tool runner to this hook, not call the tool separately.
+        """
+        with self._transaction():
+            a=self._expire(self._row(approval_id))
+            if a['status']!='authorized':return self._public(a)
+            binding=self.actions.get(a['action_kind'])
+            if not binding:raise ApprovalError(503,'ACTION_UNBOUND','Executor missing; action was not started')
+            a['status']='executing';self._save(a)
+        try:
+            result=binding[0](a['action_args'])
+            if not isinstance(result,dict) or not result.get('receipt_id') or result.get('status','succeeded') not in ('succeeded','failed','unknown'):
+                raise ValueError('Action needs a traceable receipt_id and outcome')
+            status=result.get('status','succeeded');receipt={**result,'status':status}
+        except Exception as error:
+            receipt={'receipt_id':'receipt_'+uuid.uuid4().hex,'status':'failed','detail':'动作执行报错；可能存在部分效果','error_type':type(error).__name__};status='failed'
+        with self._transaction():
+            current=self._row(approval_id);current['status']=status;current['receipt']=receipt;self._save(current)
+        return self._public(current)
+
+
+def create_core_approval_service(store, transport, action_bindings, *, hermes_service='hermes', clock=time.time):
+    """I0 composition with existing Core Store and real profile-bound transport.
+
+    action_bindings maps a host-registered kind to (execute, compensate_or_None).
+    This constructor does not enroll sample actions or make outbound calls.
+    """
+    native = NativeHermesApproval(transport, hermes_service)
+    authority = ApprovalAuthority(store, approve=native.approve, stop=native.stop,
+                                  read_run=native.run, clock=clock)
+    for kind, binding in action_bindings.items():
+        authority.bind_action(kind, *binding)
+    return authority
+
+
 def main(root):
     planned = {}
     for rel, edits in EDITS.items():
