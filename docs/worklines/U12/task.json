@@ -1,0 +1,118 @@
+{
+  "line": 12,
+  "feature_id": "notifications",
+  "name": "通知排队、投递与回执",
+  "original_group": "必须补代码逻辑",
+  "owner": "U12 负责人",
+  "branch": "feat/ui26-u12-notifications",
+  "worktree": "../ui26-worktrees/u12-notifications",
+  "bounded_deliverable": "在现有消息与Feed入口展示通知队列/回执，补通知中心读模型与通知已读状态；外发仅接已明确触发的分享/通知动作。",
+  "proposed_owned_paths": [
+    "web/features/notifications/",
+    "server/features/notifications/",
+    "tests/features/notifications/"
+  ],
+  "minimum_acceptance": "排队只显示 queued；失败、delivery_unknown 与 sent 分开；只有有效 remote ACK 显示送达；重复请求按 dedupe_key 合并，已读刷新后保留。",
+  "implementation_start_condition": "notification_id、outbox_id、receipt、read_at 契约确定后可回放各状态开发。",
+  "live_acceptance_condition": "真实 outbox/consumer 与回执可读；严格 remote ACK 验收需包含 PR369 修复版本及可用通道。",
+  "parallel_start": true,
+  "original_index": 20,
+  "reused_ui": {
+    "objects": [
+      "FEED",
+      "THREADS"
+    ],
+    "functions": [
+      "renderThread",
+      "mimiPanel"
+    ],
+    "actions": [
+      "share",
+      "mark-read"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需绑定通知中心投影和未读状态，严格 remote ACK 修复仍在 PR369，不能将 queued 显示为 delivered。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "adapters/notify/factory.py",
+      "symbol": "get_notifier",
+      "api": "现有通知 factory",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/notify/factory.py",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "adapters/notify/outbox.py",
+      "symbol": "WecomOutboxNotifier",
+      "api": "markdown/template_card/file/image 队列；dedupe_key / after / sensitive",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/notify/outbox.py",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "deploy/hermes/plugins/wecom_outbox/consumer.py",
+      "symbol": "OutboxConsumer",
+      "api": "sent/deduplicated/failed/rejected/delivery_unknown 终态与重试",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/deploy/hermes/plugins/wecom_outbox/consumer.py",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "adapters/notify/receipts.py",
+      "symbol": "read_receipt",
+      "api": "投递回执读取",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/adapters/notify/receipts.py",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "adapters/notify/receipts.py",
+      "symbol": "successful_receipt",
+      "api": "sent + remote_receipt_id 与 dedupe alias 校验",
+      "ref": "dbb2856a91266847e2d4f10c726ed036f702a28b",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/dbb2856a91266847e2d4f10c726ed036f702a28b/adapters/notify/receipts.py",
+      "branch": "PR 369；open，未合入 main",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U12",
+  "cross_feature_final_acceptance": [
+    "connections",
+    "target_role"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/assisthub",
+    "proposed_paths": [
+      "adapters/notify/",
+      "deploy/hermes/plugins/wecom_outbox/"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "notification/outbox/receipt ID",
+    "remote ACK",
+    "read_at"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U12/IMPLEMENTATION.md",
+  "start_requires": "notification/outbox/receipt/read_at 契约固定即可 fixture 开工，不等待通知通道上线。",
+  "integration_requires": "原 outbox/consumer 可读、U07 可信通道绑定和本线读模型/已读 companion PR 完成接线。",
+  "acceptance_requires": "严格送达需要包含 PR369 修复的测试宿主及有效 remote ACK；已读持久化必须通过真实应用入口。",
+  "direct_reuse_owned": [],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}

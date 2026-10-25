@@ -1,0 +1,15 @@
+{
+  "candidate": "Uncommitted U12 working-tree files; no Git operations performed",
+  "supplied_feature_head": "b8a37cbf648f21c38f8fc9d5c5062f7a73529a91",
+  "supplied_main_base": "9ae1cf96d2100e85f8e58ef78d535088d339df36",
+  "supplied_backend_base": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+  "sha256": {
+    "web/features/notifications/feature.js": "2a5a4e2b5f07193d4424fe162f731f1f8e4a4f8cbfacf35bad18fd5c25cc586d",
+    "server/features/notifications/feature.py": "291195a65ffcdb965a9cc52df1b34315b60aef520fc4ca6260018496eee44f6d",
+    "server/features/notifications/core_client.py": "e12c5dd295aa12f71ea71bafbb45f3d35e2b1ea4760117af1c2335fe332fc2f8",
+    ".local/backend/adapters/notify/ui26_notifications.py": "7976e98b6fb92ec8f1984bbeedb464a1badd884353362301680d31833915e728",
+    ".local/backend/deploy/hermes/plugins/wecom_outbox/ui26_read_model.py": "ee08675b0ba240391a17ba411172e3b440e212c4307797bec92dfd4cbedf7e35",
+    ".local/backend/core/assisthub_core/ui26_schema_notifications.sql": "3faf34c02993bdd86f872ce029b87f17036660eed5d68d46bd70f7e2dc8b9330",
+    ".local/backend/core/tests/test_ui26_notifications.py": "2dd5a95fb875cdff352fe258985c3744e7f735b358bbed506e1a861a35a12ea9"
+  }
+}
