@@ -27,7 +27,7 @@ from .store import open_reader
 from .tasks import parse_due
 
 
-READ_OPERATIONS = frozenset(('get_context', 'get_memory_snapshot'))
+READ_OPERATIONS = frozenset(('get_context', 'get_memory_snapshot', 'replay_status'))
 WRITE_OPERATIONS = frozenset(context.COMMANDS)
 OPERATIONS = READ_OPERATIONS | WRITE_OPERATIONS
 
@@ -57,6 +57,7 @@ def validate_memory_bindings(bindings):
 def _validate_arguments(operation, args):
     fields = {
         'get_context': {'include_historical'}, 'get_memory_snapshot': set(),
+        'replay_status': {'idempotency_key', 'payload_digest'},
         'upsert_context': {'subject_key', 'summary', 'domain', 'lifecycle', 'importance',
                            'valid_until', 'request_key', 'expected_version', 'source', 'source_ref', 'expected_scope_revision'},
         'close_context': {'subject_key', 'request_key', 'expected_version', 'expected_scope_revision'},
@@ -66,6 +67,12 @@ def _validate_arguments(operation, args):
         raise ContractError('invalid_memory_arguments')
     if operation == 'get_context':
         if 'include_historical' in args and type(args['include_historical']) is not bool:
+            raise ContractError('invalid_memory_arguments')
+        return
+    if operation == 'replay_status':
+        digest = args.get('payload_digest')
+        if (not _text(args.get('idempotency_key')) or not isinstance(digest, str)
+                or len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest)):
             raise ContractError('invalid_memory_arguments')
         return
     if operation == 'get_memory_snapshot':
@@ -1013,12 +1020,13 @@ class MemoryService:
                     if guard.authority.store is not self.store:
                         raise ServiceUnavailable('memory_current_authority_unavailable')
                     command_args = dict(args)
-                    expected = command_args.pop('expected_scope_revision', None)
-                    if expected is not None and expected != decision.scope_revision:
+                    replay = context.replay_context(self.store.conn, operation, command_args, **binding)
+                    expected = command_args.get('expected_scope_revision')
+                    if replay is None and expected is not None and expected != decision.scope_revision:
                         guard.assert_current(decision)
                         return {'applied': False, 'reason': 'version_conflict', 'context': None}
                     guard.assert_current(decision)
-                    receipt = self.store.command(operation, command_args, now, **binding)
+                    receipt = replay if replay is not None else self.store.command(operation, command_args, now, **binding)
                     try:
                         # Re-issue a decision for our committed scope revision while
                         # STILL holding the original authority/Store boundary.
@@ -1037,7 +1045,9 @@ class MemoryService:
                     return receipt
                 reader = open_reader(self.store.db_path)
                 try:
-                    if operation == 'get_memory_snapshot':
+                    if operation == 'replay_status':
+                        result = context.replay_status(reader, **args, **binding)
+                    elif operation == 'get_memory_snapshot':
                         result = context.get_memory_snapshot(reader, now=now, **binding)
                         if (result['owner_ref'], result['scope']) != (decision.owner_ref, decision.scope):
                             _binding_mismatch()

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from pathlib import Path
 from typing import Protocol
 
@@ -13,17 +14,43 @@ class CoreContextPort(Protocol):
         """owner_ref/scope envelope, scope_revision, facts and metadata-only tombstones."""
         ...
 
+    def replay_status(self, idempotency_key: str, payload_digest: str) -> dict:
+        """Read-only owner/scope-bound lookup: recorded, conflict, or unknown."""
+        ...
+
     def upsert_context(self, subject_key: str, summary: str, domain: str | None = None,
                        lifecycle: str = 'active', importance: str = 'medium',
                        valid_until: str | None = None, request_key: str | None = None,
                        expected_version: int | None = None, source: str = 'hermes',
-                       source_ref: str | None = None) -> dict: ...
+                       source_ref: str | None = None,
+                       expected_scope_revision: str | None = None) -> dict: ...
 
     def close_context(self, subject_key: str, request_key: str | None = None,
                       *, expected_version: int | None = None) -> dict: ...
 
     def withdraw_context(self, subject_key: str, *, expected_version: int,
-                         request_key: str | None = None) -> dict: ...
+                         request_key: str | None = None,
+                         expected_scope_revision: str | None = None) -> dict: ...
+
+
+def memory_payload_digest(operation: str, payload: dict, *, owner_ref: str, scope: str) -> str:
+    """Core replay commitment for the provider's fixed write vocabulary.
+
+    Sorted compact ASCII JSON / UTF-8 / lowercase SHA-256.
+    Both the original row CAS and scope CAS are part of replay identity.
+    The provider restores the original row CAS from its request metadata.
+    """
+    fields = {'subject_key': payload['subject_key']}
+    if operation == 'upsert_context':
+        fields.update(summary=payload['summary'], domain=None, lifecycle='active',
+                      importance='medium', valid_until=None,
+                      source='hermes:mimi_memory', source_ref=None)
+    revision = payload.get('expected_scope_revision')
+    normalized = dict(operation=operation, payload=fields,
+                      expected_version=payload.get('expected_version'),
+                      expected_scope_revision=revision, owner_ref=owner_ref, scope=scope)
+    return hashlib.sha256(json.dumps(normalized, sort_keys=True, separators=(',', ':'),
+                                     ensure_ascii=True).encode('utf-8')).hexdigest()
 
 
 def validate_scope(scope: str, profile: str) -> None:
@@ -130,21 +157,25 @@ class SocketCoreContextPort:
     def get_memory_snapshot(self):
         return self._call('get_memory_snapshot', {})
 
+    def replay_status(self, idempotency_key, payload_digest):
+        return self._call('replay_status', dict(idempotency_key=idempotency_key, payload_digest=payload_digest))
+
     def upsert_context(self, subject_key, summary, domain=None, lifecycle='active',
                        importance='medium', valid_until=None, request_key=None,
-                       expected_version=None, source='hermes', source_ref=None):
+                       expected_version=None, source='hermes', source_ref=None, expected_scope_revision=None):
         return self._call('upsert_context', dict(subject_key=subject_key, summary=summary,
             domain=domain, lifecycle=lifecycle, importance=importance, valid_until=valid_until,
             request_key=request_key, expected_version=expected_version, source=source,
-            source_ref=source_ref), write=True)
+            source_ref=source_ref, expected_scope_revision=expected_scope_revision), write=True)
 
     def close_context(self, subject_key, request_key=None, *, expected_version=None):
         return self._call('close_context', dict(subject_key=subject_key, request_key=request_key,
                                                expected_version=expected_version), write=True)
 
-    def withdraw_context(self, subject_key, *, expected_version, request_key=None):
+    def withdraw_context(self, subject_key, *, expected_version, request_key=None, expected_scope_revision=None):
         return self._call('withdraw_context', dict(subject_key=subject_key,
-            expected_version=expected_version, request_key=request_key), write=True)
+            expected_version=expected_version, request_key=request_key,
+            expected_scope_revision=expected_scope_revision), write=True)
 
 
 def socket_port_factory(binding: dict, scope: str) -> CoreContextPort:

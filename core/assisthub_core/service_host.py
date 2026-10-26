@@ -21,6 +21,9 @@ from .interpretation import MailInterpretationService, StudentDeadlineService, v
 
 SERVICE_OPS = ('research', 'resources', 'learning', 'skills_release', 'promotions', 'learning_host', 'materials', 'memory', 'state_interpretation', 'student_admin', 'material_authority')
 HOST_ONLY_OPS = ('learning_host', 'skills_release', 'materials', 'memory', 'state_interpretation', 'student_admin', 'material_authority')
+from .core_protocol import UI26_HOST_OPS
+SERVICE_OPS += UI26_HOST_OPS
+HOST_ONLY_OPS += UI26_HOST_OPS
 RESEARCH_OPERATIONS = frozenset(('create_research_request', 'begin_attempt',
     'cancel_research_request', 'attempt_active', 'record_research_result',
     'record_usage_refs', 'read_research_result'))
@@ -60,10 +63,13 @@ def _invoke(service, operation, args):
 
 
 class CoreServiceHost:
-    def __init__(self, store, scopes=None, release_factory=None, clock=None, p34_key=None, memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None, moodle_identity=None, material_turn_verifier=None, memory_guard=None):
+    def __init__(self, store, scopes=None, release_factory=None, clock=None, p34_key=None, memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None, moodle_identity=None, material_turn_verifier=None, memory_guard=None, ui26_hosts=None):
         memory_bindings = validate_memory_bindings(memory_bindings)
         mail_bindings = validate_mail_bindings(mail_bindings)
         self.store = store
+        self.ui26_hosts = dict(ui26_hosts or {})
+        if set(self.ui26_hosts) - set(UI26_HOST_OPS):
+            raise ValueError("unknown_ui26_host_domain")
         from .material_authority import MaterialAuthority
         self.material_authority = MaterialAuthority(material_turn_verifier)
         self.material_staging_dir = os.environ.get('ASSISTHUB_MATERIAL_STAGING_DIR')
@@ -120,9 +126,20 @@ class CoreServiceHost:
         """Host-only: authenticated gateway event, never model-provided identity."""
         return self._scoped(self.learning, scope).trusted_enrollment(**args)
 
+    def bind_ui26(self, domain, handler):
+        """Privileged root composition only; never a socket/tool operation."""
+        if domain not in UI26_HOST_OPS or domain in self.ui26_hosts or not callable(handler):
+            raise ValueError('invalid_or_duplicate_ui26_host_binding')
+        self.ui26_hosts[domain] = handler
+
     def call(self, domain, request, *, privileged=False, p34_authenticated=False, connection=None):
         if domain in HOST_ONLY_OPS and not privileged:
             raise ServiceRejected("host_channel_required")
+        if domain in UI26_HOST_OPS:
+            handler = self.ui26_hosts.get(domain)
+            if handler is None:
+                raise ServiceUnavailable('ui26_host_unconfigured:' + domain)
+            return handler(request)
         if domain == 'material_authority':
             if connection is None:
                 raise ServiceRejected('held_material_host_connection_required')

@@ -138,14 +138,15 @@ def cost_section(response, ledger_ever_used=True):
             "unknown_cost_calls": data.get("unknown_cost_calls", 0)}
 
 
-def tasks_section(groups, *, include_moodle=False):
+def tasks_section(groups):
     """Open tasks from tasks.open_tasks: overdue and today listed, the rest counted.
-    Tasks projected from Moodle are left out here because the deadlines section already
-    lists that assignment; showing both would read as two separate things to do."""
+    Exclude retired Moodle-origin tasks before dropping producer metadata, in
+    canonical and legacy mode alike. Other origins and their titles are retained;
+    this read projection never deletes or changes the underlying Core records."""
     if groups is None:
         return _section_from_error("tasks unreadable")
-    brief_fields = ("task_id", "title", "due_at", "due_kind")
-    groups = {k: [t for t in (v or []) if include_moodle or t.get("origin") != "moodle"] for k, v in groups.items()}
+    brief_fields = ("task_id", "title", "due_at", "due_kind", "status", "version")
+    groups = {k: [t for t in (v or []) if t.get("origin") != "moodle"] for k, v in groups.items()}
     listed = {k: [{f: t.get(f) for f in brief_fields} for t in groups.get(k) or []] for k in ("overdue", "today")}
     status = "ok" if (listed["overdue"] or listed["today"]) else "empty"
     return {"status": status, **listed, "upcoming_count": len(groups.get("upcoming") or []),
@@ -158,7 +159,8 @@ def waiting_section(groups):
     the user has not said whether it settles the matter."""
     if groups is None:
         return _section_from_error("waiting unreadable")
-    fields = ("waiting_id", "subject", "counterparty", "expect_by", "last_event_at")
+    fields = ("waiting_id", "subject", "counterparty", "expect_by", "expect_kind", "last_event_at",
+              "status", "version")
     listed = {k: [{f: i.get(f) for f in fields} for i in groups.get(k) or []]
               for k in ("overdue", "quiet", "received")}
     status = "ok" if any(listed.values()) else "empty"
@@ -179,6 +181,7 @@ def schedule_section(schedule):
     return {'status': 'ok' if commitments or work or unfinished or unplaced else 'empty',
             'today_commitments': commitments, 'today_work': work, 'unfinished_yesterday': unfinished,
             'unplaced': unplaced, 'changed_locked_days': schedule.get('changed_locked_days') or [],
+            'last_plan_run': schedule.get('last_plan_run'),
             'lock_conflicts':schedule.get('lock_conflicts') or [],
             'gaps':['locked assignment conflicts with current constraints: %s on %s' %
                     (c['task_id'],c['plan_date']) for c in schedule.get('lock_conflicts') or []]}
@@ -348,7 +351,7 @@ def get_brief(now, moodle_rows, attendance_response, overview_response, cost_res
     system = system_section(overview_response)
     sections = {
         "schedule": schedule_section(schedule),
-        "tasks": tasks_section(task_groups, include_moodle=canonical_inputs is not None),
+        "tasks": tasks_section(task_groups),
         "waiting": waiting_section(waiting_groups),
         "actions": actions_section(actions),
         "attendance": attendance_section(attendance_response, today),

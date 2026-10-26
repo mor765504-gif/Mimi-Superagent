@@ -75,6 +75,24 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
         for mid in ids:
             self.assertTrue((self.root/'sent'/f'{mid}.json').exists())
             self.assertEqual(self.receipt(mid)['status'], 'sent')
+            self.assertEqual(self.receipt(mid)['remote_receipt_id'], 'remote-id')
+
+    async def test_ambiguous_acks_are_unknown_and_never_retried_after_reconstruction(self):
+        from unittest.mock import AsyncMock
+        for response in ({}, None, {'errcode':None}, {'errcode':False}, {'errcode':'0'},
+                         {'errcode':0}, {'errcode':0, 'headers':{'req_id':''}}):
+            with self.subTest(response=response):
+                mid = self.writer.send_markdown('ambiguous')
+                with patch.object(self.adapter, '_send_proactive_markdown',
+                                  new=AsyncMock(return_value=response)) as send:
+                    await self.consumer.process_once()
+                    self.consumer = self.make_consumer()
+                    self.now += 60
+                    await self.consumer.process_once()
+                    send.assert_awaited_once()
+                receipt = self.receipt(mid, 'failed')
+                self.assertEqual(receipt['status'], 'delivery_unknown')
+                self.assertNotIn('remote_receipt_id', receipt)
 
     async def test_disconnected_is_queued_without_attempts(self):
         mid = self.writer.send_markdown('queued')
@@ -308,7 +326,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.adapter.calls, [])
         self.assertEqual(len(list((self.root/'new').glob('*.json'))), 1)
 
-    async def test_send_exception_retries_and_failure_receipt_has_no_secrets(self):
+    async def test_send_exception_is_unknown_without_retry_and_has_no_secrets(self):
         mid = self.writer.send_markdown('one')
         async def explode(*args):
             raise RuntimeError('secret-do-not-record')
@@ -317,7 +335,8 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             await self.consumer.process_once()
             self.now += 60
         receipt = self.receipt(mid, 'failed')
-        self.assertEqual(receipt['attempts'], 4)
+        self.assertEqual(receipt['attempts'], 1)
+        self.assertEqual(receipt['status'], 'delivery_unknown')
         self.assertNotIn('secret-do-not-record', json.dumps(receipt))
 
 

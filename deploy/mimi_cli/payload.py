@@ -201,6 +201,59 @@ FOUNDATION_CORE_FILES = (
     'core/assisthub_core/usage/hooks.py',
     'core/assisthub_core/usage/normalize.py',
 )
+# Current Store registration and tasks' direct import closure. This is a new
+# foundation dependency set, not a change to the fixed Student entry baseline.
+# Shipping these bytes supplies existing CLI lifecycle imports/migrations only;
+# it neither installs a UI host binding nor expands finite entry capabilities.
+REGISTERED_CORE_FILES = (
+    'core/assisthub_core/ui26_task_restore.py',
+    'core/assisthub_core/schema_v20.sql',
+    'core/assisthub_core/schema_v21.sql',
+    'core/assisthub_core/schema_v22.sql',
+    'core/assisthub_core/schema_v23.sql',
+    'core/assisthub_core/schema_v24.sql',
+    'core/assisthub_core/schema_v25.sql',
+    'core/assisthub_core/schema_v26.sql',
+    'core/assisthub_core/schema_v27.sql',
+    'core/assisthub_core/schema_v28.sql',
+    'core/assisthub_core/schema_v29.sql',
+    'core/assisthub_core/schema_v30.sql',
+    'core/assisthub_core/schema_v31.sql',
+    'core/assisthub_core/schema_v32.sql',
+    'core/assisthub_core/schema_v33.sql',
+    'core/assisthub_core/schema_v34.sql',
+    'core/assisthub_core/schema_v35.sql',
+)
+
+# Known UI26 source siblings outside that lifecycle closure. Recognize only these
+# literal paths in a source checkout; do not include them in the distribution.
+# In particular pending schema fragments duplicate registered versioned SQL.
+KNOWN_UI26_SOURCE_FILES = (
+    'core/assisthub_core/chat_feedback.py',
+    'core/assisthub_core/feed_state.py',
+    'core/assisthub_core/goals.py',
+    'core/assisthub_core/groups.py',
+    'core/assisthub_core/preferences.py',
+    'core/assisthub_core/ui26_material_authority.py',
+    'core/assisthub_core/ui26_routines.py',
+    'core/assisthub_core/ui26_schema_approval.sql',
+    'core/assisthub_core/ui26_schema_asr.sql',
+    'core/assisthub_core/ui26_schema_attachments.sql',
+    'core/assisthub_core/ui26_schema_chat_feedback.sql',
+    'core/assisthub_core/ui26_schema_connections.sql',
+    'core/assisthub_core/ui26_schema_groups.sql',
+    'core/assisthub_core/ui26_schema_gu_actions.sql',
+    'core/assisthub_core/ui26_schema_gu_renderer.sql',
+    'core/assisthub_core/ui26_schema_mimi_feed_state.sql',
+    'core/assisthub_core/ui26_schema_mimi_goals.sql',
+    'core/assisthub_core/ui26_schema_mimi_tasks.sql',
+    'core/assisthub_core/ui26_schema_notifications.sql',
+    'core/assisthub_core/ui26_schema_org_actual.sql',
+    'core/assisthub_core/ui26_schema_preferences.sql',
+    'core/assisthub_core/ui26_schema_routines_guard.sql',
+    'core/assisthub_core/ui26_schema_workshop_flags.sql',
+    'core/assisthub_core/ui26_schema_workshop_hold_stop.sql',
+)
 LARK_STATUS_FILES = (
     'adapters/lark_status/__init__.py',
     'adapters/lark_status/__main__.py',
@@ -232,7 +285,7 @@ WECOM_CARD_FILES = ('deploy/hermes/wecom_cards.py',)
 # below are the existing canonical MM read guard's import closure, not providers.
 # Inline literal membership keeps the trusted static extractor finite without
 # teaching it to accept arbitrary package discovery or a source-owned manifest.
-DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES
+DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + REGISTERED_CORE_FILES + LARK_STATUS_FILES
                       + NOTIFY_FILES + WECOM_CARD_FILES + (
     'deploy/hermes/plugins/school_ingress/__init__.py',
     'deploy/hermes/plugins/school_ingress/plugin.yaml',
@@ -286,7 +339,7 @@ def payload(root, profile):
         if source.suffix not in ('.py', '.sql') or any(
                 p.startswith('.') or p in ('tests', '__pycache__') for p in relative.parts):
             continue
-        if str(source.relative_to(distribution)) not in DISTRIBUTION_FILES:
+        if str(source.relative_to(distribution)) not in DISTRIBUTION_FILES + KNOWN_UI26_SOURCE_FILES:
             raise ValueError('payload_core_source_unrecognized')
     result = {}
 

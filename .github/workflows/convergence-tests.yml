@@ -38,6 +38,19 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0  # flight_compare persona tests read a base commit with git show
+      - name: Check out accepted UI26 test dependency
+        uses: actions/checkout@v4
+        with:
+          repository: mor765504-gif/mimi-ui-integration-lab
+          ref: 1e9e47f43be13a103df52e544c2fa810c91683f7
+          path: .local/ui26-ci
+          ssh-key: ${{ secrets.UI26_CI_READ_KEY }}
+          persist-credentials: false
+      - name: Pair UI26 tests with this backend checkout
+        run: |
+          test -f "$GITHUB_WORKSPACE/.local/ui26-ci/web/shared/genui/validate.mjs"
+          mkdir -p "$GITHUB_WORKSPACE/.local/ui26-ci/.local"
+          ln -s "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.local/ui26-ci/.local/backend"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -116,6 +129,9 @@ jobs:
       - name: Required suites
         env:
           LINK12_NATIVE_CORE: '1'
+          UI26_LAB_ROOT: ${{ github.workspace }}/.local/ui26-ci
+          UI26_U13_ROOT: ${{ github.workspace }}/.local/ui26-ci
+          UI26_I0_ROOT: ${{ github.workspace }}/.local/ui26-ci
         run: |
           # Match hosted-runner file modes for synthetic service-permission fixtures.
           umask 0022

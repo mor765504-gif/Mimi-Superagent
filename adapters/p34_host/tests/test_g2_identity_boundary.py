@@ -86,7 +86,7 @@ class G2IdentityBoundaryTests(unittest.TestCase):
                 return {'media_id':'fixture-media'}
             async def _send_media_message(self, chat, kind, media_id):
                 sends.append((chat,kind,media_id))
-                return {'errcode':0}
+                return {'errcode':0, 'headers':{'req_id':'FIXTURE-ONLY-G2-ACK'}}
         consumer = OutboxConsumer(self.root/'spool',lambda:Adapter())
         with patch.dict(os.environ,{'ASSISTHUB_WECOM_OWNER_USERID':self.wecom['sender_id']}):
             asyncio.run(consumer.process_once())
@@ -94,7 +94,8 @@ class G2IdentityBoundaryTests(unittest.TestCase):
         self.assertEqual(sends,[(self.wecom['sender_id'],'file','fixture-media')])
         path = self.root/'spool/sent'/f"{envelope['id']}.receipt.json"
         receipt = json.loads(path.read_text())
-        self.assertEqual(set(receipt),{'v','id','status','at','attempts','chat_id','to','dedupe_key','source'})
+        self.assertEqual(set(receipt),{'v','id','status','at','attempts','chat_id','to','dedupe_key','source','remote_receipt_id'})
+        self.assertEqual(receipt['remote_receipt_id'], 'FIXTURE-ONLY-G2-ACK')
         self.assertEqual((receipt['to'],receipt['chat_id'],receipt['attempts']),('owner','fixture-wecom-owner',1))
         self.assertNotEqual(receipt['chat_id'],self.wecom['chat_id'])
         return path,receipt

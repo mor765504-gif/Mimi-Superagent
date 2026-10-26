@@ -8,10 +8,18 @@ from pathlib import Path
 import stat
 from typing import Any, Protocol, runtime_checkable
 import uuid
+from copy import copy
+import hashlib
 
 DEFAULT_SPOOL = '/var/spool/assisthub/wecom-outbox'
 MEDIA_LIMITS = {'file': 20 * 1024 * 1024, 'image': 10 * 1024 * 1024}
 MAX_ENVELOPE_BYTES = 1024 * 1024
+
+
+def envelope_digest(message):
+    """Bind a guarded queue item to the exact bytes approved by its producer."""
+    return hashlib.sha256(json.dumps(message, sort_keys=True, ensure_ascii=False,
+        separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
 
 
 def prepare_spool(root: Path) -> None:
@@ -93,6 +101,11 @@ def validate_message(message: dict) -> None:
     sensitive = message.get('sensitive', False)
     if not isinstance(sensitive, bool):
         raise ValueError('sensitive must be a boolean')
+    if 'release_binding' in message:
+        from adapters.share_intake.delivery_recovery import ReleaseBinding
+        binding = ReleaseBinding(**message['release_binding'])
+        if binding.operation != 'deliver' or binding.destination != target:
+            raise ValueError('release_destination_mismatch')
     kind, body = message.get('kind'), message.get('body')
     if not isinstance(body, dict):
         raise ValueError('body must be an object')
@@ -124,6 +137,12 @@ class WecomOutboxNotifier:
         self.source = source
         prepare_spool(self.spool_dir)
 
+    def with_release(self, binding, journal):
+        # Invocation-local copy: never mutate the shared channel notifier.
+        scoped = copy(self)
+        scoped._release = (binding, journal)
+        return scoped
+
     def _enqueue(self, kind: str, body: dict, to: str, dedupe_key: str | None,
                  after: str | None, sensitive: bool) -> str:
         if not isinstance(sensitive, bool):
@@ -136,7 +155,15 @@ class WecomOutboxNotifier:
             message['after'] = after
         if sensitive:
             message['sensitive'] = True
+        release = getattr(self, '_release', None)
+        if release is not None:
+            binding, journal = release
+            message['release_binding'] = binding.to_dict()
         validate_message(message)
+        if release is not None:
+            # Register before publishing; a crash or ambiguous enqueue can only
+            # lead to reconciliation of these ids, never another dispatch.
+            journal.attach_outbox(binding, message['id'], envelope_digest(message))
         atomic_json(self.spool_dir, self.spool_dir / 'new' / f"{message['id']}.json", message)
         return message['id']
 

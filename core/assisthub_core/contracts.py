@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 CONTRACT_VERSION = "1.0"
-SCHEMA_VERSION = 19  # SQLite canonical schema; ordered deltas recorded in schema_meta
+SCHEMA_VERSION = 35  # SQLite canonical schema; ordered deltas recorded in schema_meta
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {
@@ -231,6 +231,7 @@ CAPABILITY_OUTCOMES = ("ok", "partial", "empty", "unavailable",
 _NO_CAPABILITY_OUTCOME = object()
 
 NAMED_TOOLS = {
+    "get_task_tracking": "P0", "reopen_task": "P0", "manage_event_tracking": "P0",
     "get_subscriptions": "P0", "record_subscription": "P0",
     "record_subscription_observation": "P0", "manage_subscription_reminder": "P1",
     # Profile adapters own orchestration/ingress; envelope registration does not

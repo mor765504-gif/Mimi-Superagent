@@ -16,6 +16,7 @@ import json
 import math
 import os
 import pathlib
+import re
 import stat
 import time
 import uuid
@@ -372,6 +373,29 @@ class ShareReceiptJournal:
     def begin(self, binding: ReleaseBinding) -> None:
         with _locked(self.root) as dfd:
             _atomic_json(dfd, _intent(binding), dict(status='pending', binding=binding.to_dict()), absent=True)
+
+    def attach_outbox(self, binding: ReleaseBinding, message_id: str, digest: str) -> None:
+        if str(uuid.UUID(message_id)) != message_id or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
+            raise ValueError('outbox_identity_invalid')
+        with _locked(self.root) as dfd:
+            row = self._lookup(dfd, binding)
+            if row['status'] not in ('pending', 'unknown') or row['binding'] != binding.to_dict():
+                raise ValueError('outbox_intent_not_pending')
+            items = row.setdefault('outbox', [])
+            if any(item['id'] == message_id for item in items):
+                raise ValueError('outbox_already_attached')
+            items.append(dict(id=message_id, sha256=digest))
+            _atomic_json(dfd, _intent(binding), row)
+
+    def seal_outbox(self, binding: ReleaseBinding, message_id: str) -> None:
+        """All parts of this logical dispatch have been durably enqueued."""
+        with _locked(self.root) as dfd:
+            row = self._lookup(dfd, binding)
+            if (row['status'] not in ('pending', 'unknown')
+                    or not row.get('outbox') or row['outbox'][-1]['id'] != message_id):
+                raise ValueError('outbox_dispatch_incomplete')
+            row['outbox_complete'] = True
+            _atomic_json(dfd, _intent(binding), row)
 
     def confirm(self, binding: ReleaseBinding, receipt_id: str, **transport) -> None:
         if not _text(receipt_id):

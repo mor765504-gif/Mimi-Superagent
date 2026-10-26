@@ -1,0 +1,43 @@
+diff --git a/adapters/notify/receipts.py b/adapters/notify/receipts.py
+index 590f4d744..4735801b2 100644
+--- a/adapters/notify/receipts.py
++++ b/adapters/notify/receipts.py
+@@ -12,6 +12,38 @@
+ STATUSES = {'sent', 'deduplicated', 'failed', 'rejected', 'delivery_unknown'}
+ 
+ 
++def successful_receipt(message_id, spool_dir=None, *, expected=None):
++    """Resolve a terminal ACK, including aliases; absence/ambiguity is not success.
++
++    The returned id is the remote acknowledgement, never the queue UUID.
++    Each dedupe hop must retain the same target and logical key.
++    """
++    seen = set()
++    identity = None
++    while message_id not in seen and len(seen) < 64:
++        seen.add(message_id)
++        row = read_receipt(message_id, spool_dir)
++        if row is None:
++            return None
++        if expected and any(row.get(key) != value for key, value in expected.items()):
++            raise ValueError('receipt_intent_mismatch')
++        if identity is None:
++            identity = (row.get('to'), row.get('dedupe_key'))
++        elif identity != (row.get('to'), row.get('dedupe_key')):
++            raise ValueError('dedupe_intent_mismatch')
++        if row['status'] == 'deduplicated':
++            message_id = row.get('duplicate_of')
++            expected = None
++            continue
++        if row['status'] != 'sent':
++            return None
++        remote = row.get('remote_receipt_id')
++        if not isinstance(remote, str) or not remote.strip():
++            raise ValueError('remote_receipt_required')
++        return row
++    raise ValueError('dedupe_cycle_or_limit')
++
++
+ def read_receipt(message_id, spool_dir=None):
+     try:
+         if str(uuid.UUID(message_id)) != message_id: raise ValueError()

@@ -75,6 +75,43 @@ class DaemonNotifierTests(unittest.TestCase):
 
 
 class SensitiveApprovalArchiveTests(unittest.IsolatedAsyncioTestCase):
+    def fixture_ops(self, notifier):
+        # Exercise the real scrubber without loading server credential files.
+        guard = daemon.collect.redact.SecretGuard()
+        guard.add_raw('FIXTURE-ONLY-SECRET-123456789')
+        return daemon.Ops(notifier=notifier, guard=lambda: guard)
+
+    async def test_missing_approval_ack_never_creates_sent_archive_or_resends(self):
+        from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
+        from adapters.notify.factory import get_notifier
+        from unittest.mock import patch
+
+        class Adapter:
+            is_connected = True
+            _ws = type('Socket', (), {'closed': False})()
+            calls = 0
+            async def _send_proactive_markdown(self, chat, content):
+                self.calls += 1
+                return {'errcode': 0}  # Missing remote request id is UNKNOWN.
+
+        with tempfile.TemporaryDirectory() as td, patch.dict('os.environ', {
+                'ASSISTHUB_WECOM_OWNER_USERID': 'owner-id'}):
+            notifier = get_notifier(environ={
+                'ASSISTHUB_NOTIFY_BACKEND': 'wecom', 'ASSISTHUB_WECOM_OUTBOX': td,
+            }, source='sre-agent')
+            self.fixture_ops(notifier).op_request_action(
+                {'action': 'restart_service', 'unit': 'caddy.service'})
+            queued = next((Path(td) / 'new').glob('*.json'))
+            adapter = Adapter()
+            await OutboxConsumer(td, lambda: adapter).process_once()
+            receipt = json.loads((Path(td) / 'failed' / (queued.stem + '.receipt.json')).read_text())
+            self.assertEqual(receipt['status'], 'delivery_unknown')
+            self.assertNotIn('remote_receipt_id', receipt)
+            self.assertFalse((Path(td) / 'sent' / queued.name).exists())
+            self.assertEqual(json.loads((Path(td) / 'failed' / queued.name).read_text())['body']['redacted'], True)
+            await OutboxConsumer(td, lambda: adapter).process_once()
+            self.assertEqual(adapter.calls, 1)
+
     async def test_approval_code_is_redacted_from_wecom_sent_spool(self):
         from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
         from adapters.notify.factory import get_notifier
@@ -87,22 +124,26 @@ class SensitiveApprovalArchiveTests(unittest.IsolatedAsyncioTestCase):
 
             async def _send_proactive_markdown(self, chat, content):
                 self.content = content
-                return {'errcode': 0}
+                return {'errcode': 0, 'headers': {'req_id': 'FIXTURE-ONLY-APPROVAL-ACK'}}
 
         with tempfile.TemporaryDirectory() as td, patch.dict('os.environ', {
                 'ASSISTHUB_WECOM_OWNER_USERID': 'owner-id'}):
             notifier = get_notifier(environ={
                 'ASSISTHUB_NOTIFY_BACKEND': 'wecom', 'ASSISTHUB_WECOM_OUTBOX': td,
             }, source='sre-agent')
-            daemon.Ops(notifier=notifier).op_request_action(
+            self.fixture_ops(notifier).op_request_action(
                 {'action': 'restart_service', 'unit': 'caddy.service'})
             queued = next((Path(td) / 'new').glob('*.json'))
             message = json.loads(queued.read_text())
             approval_code = re.search(r'审批码 (\d{6})', message['body']['content']).group(1)
 
+            self.assertFalse((Path(td) / 'sent' / queued.name).exists())
             adapter = Adapter()
             await OutboxConsumer(td, lambda: adapter).process_once()
 
+            receipt = json.loads((Path(td) / 'sent' / (queued.stem + '.receipt.json')).read_text())
+            self.assertEqual(receipt['status'], 'sent')
+            self.assertEqual(receipt['remote_receipt_id'], 'FIXTURE-ONLY-APPROVAL-ACK')
             archived = (Path(td) / 'sent' / queued.name).read_text()
             self.assertNotIn(approval_code, archived)
             stored = json.loads(archived)

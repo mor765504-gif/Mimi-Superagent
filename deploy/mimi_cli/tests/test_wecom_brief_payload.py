@@ -53,6 +53,80 @@ print(json.dumps({'text': text, 'origins': [cli.__file__, wecom_markdown.__file_
             self.assertEqual([Path(p) for p in result['origins']],
                              [root/'app/adapters/lark_status/cli.py', root/'app'/relative])
 
+    def test_installed_brief_core_socket_host_consumer_terminal_readback(self):
+        """Installed producer/reconciler; gateway consumer is a separate host service."""
+        import os
+        from assisthub_core.server import CoreServer
+        root = self.base/'install'
+        for target, content in payload(root, 'synthetic').items():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        previous = Path.cwd()
+        os.chdir(self.base)
+        self.addCleanup(os.chdir, previous)
+        server = CoreServer(self.base/'core.sqlite3', self.base/'blobs', 'core.sock')
+        server.start(); self.addCleanup(server.stop)
+        self.installed_roundtrip(root, use_socket=True)
+
+    def test_installed_brief_fixture_core_host_consumer_terminal_readback(self):
+        """No socket privileges required; fixture Core is not a socket claim."""
+        root = self.base/'install'
+        for target, content in payload(root, 'synthetic').items():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        self.installed_roundtrip(root, use_socket=False)
+
+    def installed_roundtrip(self, root, *, use_socket):
+        import asyncio
+        from unittest.mock import patch
+        from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
+        from deploy.hermes.plugins.wecom_outbox.tests.test_consumer import FakeAdapter
+        home = self.base/'home'; home.mkdir(mode=0o700)
+        code = '''
+import json, sys
+from pathlib import Path
+from datetime import datetime, timezone
+app, base = map(Path, sys.argv[1:3])
+sys.path[:0] = [str(app/'core'), str(app)]
+from adapters.lark_status.cli import run_brief
+from adapters.lark_status.state import StateStore
+from adapters.notify import WecomOutboxNotifier
+from assisthub_core.core_protocol import CoreClient
+class FixtureCore:
+    def tool(self, name, args=None):
+        return {'status':'unavailable', 'data':{'revision':'a'*64}}
+core = CoreClient('core.sock') if sys.argv[3]=='socket' else FixtureCore()
+result = run_brief(core, WecomOutboxNotifier(base/'spool', source='lark_status'),
+    StateStore(base/'state.json'), 'owner', datetime(2026,10,23,0,15,tzinfo=timezone.utc))
+print(json.dumps({'result':result, 'state':json.loads((base/'state.json').read_text()),
+                  'origin':sys.modules['adapters.lark_status.cli'].__file__}))
+'''
+        def invoke():
+            child = subprocess.run([sys.executable, '-I', '-B', '-c', code,
+                str(root/'app'), str(self.base), 'socket' if use_socket else 'fixture'],
+                cwd=self.base, env=dict(PATH='/usr/bin:/bin', HOME=str(home), TMPDIR=str(self.base)),
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+            self.assertEqual(child.returncode, 0, child.stdout+child.stderr)
+            return json.loads(child.stdout)
+        first = invoke()
+        self.assertEqual(first['result']['brief'], 'queued')
+        record = next(iter(first['state']['briefs'].values()))
+        self.assertIsNone(record['message_id'])
+        self.assertNotIn('owner', first['state'].get('brief_last_success', {}))
+        self.assertEqual(invoke()['result']['brief'], 'queued')
+        self.assertEqual(len(list((self.base/'spool/new').glob('*.json'))), 1)
+        adapter = FakeAdapter()
+        with patch.dict('os.environ', {'ASSISTHUB_WECOM_OWNER_USERID':'synthetic-owner'}):
+            asyncio.run(OutboxConsumer(self.base/'spool', lambda:adapter).process_once())
+        delivered = invoke()
+        self.assertEqual(delivered['result']['brief'], 'ok')
+        success = delivered['state']['brief_last_success']['owner']
+        self.assertEqual(success['revision'], record['revision'])
+        self.assertEqual(success['message_id'], 'remote-id')
+        self.assertEqual(invoke()['result']['brief'], 'already_sent')
+        self.assertEqual(len(adapter.calls), 1)
+        self.assertEqual(Path(delivered['origin']), root/'app/adapters/lark_status/cli.py')
+
 
 if __name__ == '__main__':
     unittest.main()

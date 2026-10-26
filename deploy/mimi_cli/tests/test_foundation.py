@@ -70,7 +70,7 @@ class ConfigTests(Sandbox):
         cfg['memory']['bindings'] = dict(reversed(list(grants.items())))
         second = projections(self.root, cfg)
         self.assertEqual(first, second)
-        binding = first[self.root/'profiles/synthetic/mimi_memory.json'][0]
+        binding = first[(self.root/'profiles/synthetic/mimi_memory.json').resolve()][0]
         self.assertEqual(binding['read_scopes'], ['work:synthetic', 'shared:preferences', 'shared:accent'])
         self.assertEqual(binding['write_scopes'], ['work:synthetic', 'shared:bracket', 'shared:accent'])
         self.assertEqual(before['memory']['bindings'], grants)
@@ -83,7 +83,7 @@ class ConfigTests(Sandbox):
             'a-later': dict(scope='shared:preferences', read=True, write=False),
             'Z-priority': dict(scope='work:synthetic', read=True, write=True),
         }
-        path = self.root/'profiles/synthetic/mimi_memory.json'
+        path = (self.root/'profiles/synthetic/mimi_memory.json').resolve()
         value, replacements = projections(self.root, cfg)[path]
         write_projection(path, value, expected_revision=None, replace_objects=replacements)
         env = dict(self.env, HERMES_HOME=str(path.parent), PYTHONPATH=os.pathsep.join((

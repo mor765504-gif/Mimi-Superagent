@@ -15,6 +15,7 @@ import uuid
 
 from adapters.notify.outbox import (
     DEFAULT_SPOOL, MAX_ENVELOPE_BYTES, atomic_json, media_path, prepare_spool, validate_message,
+    envelope_digest,
 )
 
 log = logging.getLogger(__name__)
@@ -34,10 +35,20 @@ def connected(adapter) -> bool:
             getattr(adapter, '_ws', None) is not None and not adapter._ws.closed)
 
 
+class RejectedAck(RuntimeError):
+    """An explicit negative platform ACK permits the existing bounded retry."""
+
+
 def checked(response):
-    if not isinstance(response, dict) or response.get('errcode', 0) != 0:
-        raise RuntimeError('WeCom rejected outbound message')
-    return response
+    if not isinstance(response, dict) or type(response.get('errcode')) is not int:
+        raise RuntimeError('WeCom acknowledgement unknown')
+    if response['errcode'] != 0:
+        raise RejectedAck('WeCom rejected outbound message')
+    remote = ((response.get('headers') or {}).get('req_id')
+              if isinstance(response.get('headers'), dict) else None)
+    if not isinstance(remote, str) or not remote.strip():
+        raise RuntimeError('WeCom acknowledgement has no request id')
+    return remote
 
 
 def body_length(value):
@@ -62,10 +73,13 @@ async def disk(function, *args, **kwargs):
 
 
 class OutboxConsumer:
-    def __init__(self, spool_dir=None, adapter_provider=None, *, clock=time.time):
+    def __init__(self, spool_dir=None, adapter_provider=None, *, clock=time.time,
+                 release_authority=None, receipt_journal=None):
         self.root = Path(spool_dir or os.environ.get('ASSISTHUB_WECOM_OUTBOX') or DEFAULT_SPOOL)
         self.adapter_provider = adapter_provider
         self.clock = clock
+        self.release_authority = release_authority
+        self.receipt_journal = receipt_journal
         # Known acknowledgements survive failed writes for the lifetime of this consumer.
         # The pre-send journal independently protects against resend after a restart.
         self._completed = {}
@@ -143,6 +157,8 @@ class OutboxConsumer:
                    'dedupe_key':message.get('dedupe_key'), 'source':message.get('source')}
         if duplicate_of:
             receipt['duplicate_of'] = duplicate_of
+        if 'release_binding' in message:
+            receipt['envelope_sha256'] = envelope_digest(message)
         return receipt
 
     def _begin_send(self, receipt):
@@ -235,19 +251,53 @@ class OutboxConsumer:
             raise ValueError('media grew beyond size limit')
         return data
 
+    def _authorize_release(self, message):
+        """Trusted host configuration supplies authority paths, never the envelope."""
+        if 'release_binding' not in message:
+            if message.get('source') == 'share_intake':
+                raise PermissionError('share_release_binding_required')
+            return
+        from adapters.share_intake.delivery_recovery import ReleaseBinding, require_current
+        from adapters.share_intake.release_authority import (
+            ShareAuthorityState, ShareReleaseAuthority, ShareReceiptJournal)
+        from adapters.share_intake.cache import SnapshotStore
+        binding = ReleaseBinding(**message['release_binding'])
+        authority, journal = self.release_authority, self.receipt_journal
+        if authority is None:
+            # Same host-fixed configuration as the intake daemon. Do not
+            # bootstrap missing authority state from a queued message.
+            store = SnapshotStore(os.environ['SHARE_INTAKE_ROOT'])
+            root = store.root.parent
+            if not (root/'authority'/'state.json').is_file():
+                raise PermissionError('share_authority_unavailable')
+            authority = ShareReleaseAuthority(ShareAuthorityState(root/'authority',
+                principal=os.environ['SHARE_INTAKE_PRINCIPAL']), store=store,
+                channels={'secretary':'owner', 'link':'owner'})
+            journal = ShareReceiptJournal(root/'receipts')
+        row = journal.lookup(binding)
+        if (row['binding'] != binding.to_dict() or binding.destination != message['to']
+                or row['status'] not in ('pending', 'unknown', 'confirmed')
+                or dict(id=message['id'], sha256=envelope_digest(message)) not in row.get('outbox', [])):
+            raise PermissionError('outbox_release_intent_mismatch')
+        require_current(authority, binding, operation='deliver')
+
     async def _send(self, adapter, message, chat):
         kind, body = message['kind'], message['body']
         if kind == 'markdown':
-            checked(await adapter._send_proactive_markdown(chat, body['content']))
+            self._authorize_release(message)
+            return checked(await adapter._send_proactive_markdown(chat, body['content']))
         elif kind == 'template_card':
-            checked(await adapter._send_request('aibot_send_msg', {
+            self._authorize_release(message)
+            return checked(await adapter._send_request('aibot_send_msg', {
                 'chatid':chat, 'msgtype':'template_card', 'template_card':body['template_card']}))
         else:
             data = await disk(self._read_media, body, kind)
+            self._authorize_release(message)
             upload = await adapter._upload_media_bytes(data, kind, body['filename'])
             if not isinstance(upload, dict) or not upload.get('media_id'):
                 raise RuntimeError('upload returned no media id')
-            checked(await adapter._send_media_message(chat, kind, upload['media_id']))
+            self._authorize_release(message)
+            return checked(await adapter._send_media_message(chat, kind, upload['media_id']))
 
     def _acquire(self):
         prepare_spool(self.root)
@@ -385,6 +435,13 @@ class OutboxConsumer:
         if message is None:
             await self._complete(path, self._receipt(path, invalid, 'rejected'), state)
             return
+        try:
+            await disk(self._authorize_release, message)
+        except Exception:
+            receipt = self._receipt(path, message, 'rejected')
+            receipt['reason'] = 'current_release_authority_required'
+            await self._complete(path, receipt, state)
+            return
         if message.get('after'):
             predecessor, cycle_key = await disk(self._predecessor_status, message['after'], path.stem)
             if predecessor == 'missing':
@@ -394,7 +451,10 @@ class OutboxConsumer:
                 return
             if predecessor == 'failed':
                 chain_head = cycle_key or message['after']
-                await disk(self._queue_predecessor_alert, message, chain_head)
+                # A guarded intent must not create an unguarded later send.
+                # Its canonical failure is reported through reconciliation.
+                if 'release_binding' not in message:
+                    await disk(self._queue_predecessor_alert, message, chain_head)
                 receipt = self._receipt(path, message, 'failed')
                 receipt['reason'] = 'predecessor_failed'
                 receipt['predecessor_chain_head'] = chain_head
@@ -432,8 +492,13 @@ class OutboxConsumer:
         receipt = self._receipt(path, message, 'sent', attempts=pending['attempts'], chat=chat)
         await disk(self._begin_send, receipt)
         try:
-            await self._send(adapter, message, chat)
-        except Exception:
+            receipt['remote_receipt_id'] = await self._send(adapter, message, chat)
+        except PermissionError:
+            receipt['status'] = 'rejected'
+            receipt['reason'] = 'current_release_authority_required'
+            await self._complete(path, receipt, state)
+            return
+        except RejectedAck:
             # An adapter failure follows the existing retry contract. A failure
             # to clear the journal stops retries conservatively, never blindly sends.
             await disk(self._forget_failed_send, path.stem)
@@ -442,6 +507,12 @@ class OutboxConsumer:
                 await self._complete(path, receipt, state)
             else:
                 log.warning('WeCom outbox attempt failed for %s (attempt %s)', path.stem, pending['attempts'])
+            return
+        except Exception:
+            # Timeout, malformed/missing ACK or lost response can follow a
+            # successful effect. Keep the durable tombstone; never retry it.
+            receipt['status'] = 'delivery_unknown'
+            await self._complete(path, receipt, state)
             return
         # No await between successful acknowledgement and the in-memory guard.
         await self._complete(path, receipt, state)

@@ -14,6 +14,8 @@ shaped like the task ones: {"applied": bool, "reason": str|None, "context": {...
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
 from datetime import datetime, timezone
 
@@ -53,7 +55,7 @@ def _replayed(conn, request_key, owner_ref, scope):
     """Original durable event plus the current item, or None when the key is new."""
     if not request_key:
         return None
-    fields = ("context_id", "command", "summary", "lifecycle", "version")
+    fields = ("context_id", "command", "summary", "lifecycle", "version", "request_digest")
     row = conn.execute("SELECT %s FROM context_events WHERE request_key = ? AND owner_ref = ? AND scope = ?" %
                        ", ".join(fields),
                        (request_key, owner_ref, scope)).fetchone()
@@ -64,11 +66,70 @@ def _replayed(conn, request_key, owner_ref, scope):
     return event
 
 
-def _log(conn, item, command, request_key, now):
-    conn.execute("INSERT INTO context_events (context_id, command, summary, lifecycle, request_key, version, at, owner_ref, scope) "
-                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                 (item["context_id"], command, item["summary"], item["lifecycle"], request_key or None,
-                  item["version"], _utc(now), item["owner_ref"], item["scope"]))
+def request_digest(operation, args, *, owner_ref, scope):
+    """SHA-256 of the complete normalized request, excluding its replay key.
+
+    Wire contract: sorted compact ASCII JSON, UTF-8, lowercase hex SHA-256.
+    Omitted and explicit defaults/nulls normalize alike. CAS and host binding
+    are part of identity. Only this commitment is persisted, so withdrawal
+    does not retain a second plaintext copy of forgotten content.
+    """
+    _binding(args, owner_ref, scope)
+    if operation not in COMMANDS:
+        raise TaskInputError("unknown_context_operation")
+    payload = {"subject_key": _subject_key(args)}
+    if operation == "upsert_context":
+        payload.update(
+            summary=" ".join(str(args.get("summary") or "").split()),
+            domain=args.get("domain") or None,
+            lifecycle=_choice(args, "lifecycle", tuple(v for v in LIFECYCLES if v != "withdrawn"), "active"),
+            importance=_choice(args, "importance", IMPORTANCE, "medium"),
+            valid_until=parse_due(args.get("valid_until"))[0],
+            source=args.get("source") or "hermes", source_ref=args.get("source_ref") or None)
+    normalized = {"operation": operation, "payload": payload,
+                  "expected_version": args.get("expected_version"),
+                  "expected_scope_revision": args.get("expected_scope_revision"),
+                  "owner_ref": owner_ref, "scope": scope}
+    return hashlib.sha256(json.dumps(normalized, sort_keys=True, separators=(",", ":"),
+                                     ensure_ascii=True).encode("utf-8")).hexdigest()
+
+
+def replay_status(conn, idempotency_key, payload_digest, *, owner_ref, scope):
+    """Host-bound durable lookup; old events without a commitment fail closed.
+
+    A withdrawn subject cannot acknowledge an old create/correct/close as a
+    successful replay. The withdrawal request itself remains replayable.
+    """
+    _binding({}, owner_ref, scope)
+    event = _replayed(conn, idempotency_key, owner_ref, scope)
+    if event is None:
+        return {"state": "unknown"}
+    matches = event["request_digest"] is not None and event["request_digest"] == payload_digest
+    if event["context"]["lifecycle"] == "withdrawn" and event["command"] != "withdraw":
+        matches = False
+    return {"state": "recorded" if matches else "conflict"}
+
+
+def replay_context(conn, operation, args, *, owner_ref, scope):
+    """Return a no-effect replay/withdrawal receipt before revision or row CAS."""
+    item = _by_subject(conn, _subject_key(args), owner_ref, scope)
+    if operation != "withdraw_context" and item is not None and item["lifecycle"] == "withdrawn":
+        return {"applied": False, "reason": "withdrawn", "context": item}
+    event = _replayed(conn, args.get("request_key"), owner_ref, scope)
+    if event is None:
+        return None
+    digest = request_digest(operation, args, owner_ref=owner_ref, scope=scope)
+    matches = event["request_digest"] is not None and event["request_digest"] == digest
+    return {"applied": False, "reason": "already_recorded" if matches else "idempotency_conflict",
+            "context": event["context"]}
+
+
+def _log(conn, item, command, args, now, operation):
+    conn.execute("INSERT INTO context_events (context_id, command, summary, lifecycle, request_key, version, at, owner_ref, scope, request_digest) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (item["context_id"], command, item["summary"], item["lifecycle"], args.get("request_key") or None,
+                  item["version"], _utc(now), item["owner_ref"], item["scope"],
+                  request_digest(operation, args, owner_ref=item["owner_ref"], scope=item["scope"])))
 
 
 def _subject_key(args):
@@ -98,21 +159,9 @@ def upsert_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     if len(summary) > MAX_SUMMARY:
         raise TaskInputError("summary is longer than %d characters" % MAX_SUMMARY)
     lifecycle = _choice(args, "lifecycle", tuple(v for v in LIFECYCLES if v != "withdrawn"), "active")
-    request_key = args.get("request_key") or None
-    replayed = _replayed(conn, request_key, owner_ref, scope)
+    replayed = replay_context(conn, "upsert_context", args, owner_ref=owner_ref, scope=scope)
     if replayed is not None:
-        # The current row may have changed since this event; it cannot prove the
-        # original payload. Events omit these optional fields, so non-default
-        # values (including hermes:mimi_memory source) cannot be safely replayed.
-        unrepresented = (args.get("domain") or args.get("valid_until") or args.get("source_ref") or
-                         (args.get("importance") or "medium") != "medium" or
-                         (args.get("source") or "hermes") != "hermes")
-        matches = (replayed["command"] in ("create", "update") and
-                   replayed["context"]["subject_key"] == subject_key and
-                   (replayed["summary"], replayed["lifecycle"]) == (summary, lifecycle) and
-                   not unrepresented)
-        return {"applied": False, "reason": "already_recorded" if matches else "idempotency_conflict",
-                "context": replayed["context"]}
+        return replayed
     importance = _choice(args, "importance", IMPORTANCE, "medium")
     valid_until, _ = parse_due(args.get("valid_until"))
     stamp = _utc(now)
@@ -128,7 +177,7 @@ def upsert_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
             (context_id, subject_key, args.get("domain") or None, summary, lifecycle, importance, valid_until,
              args.get("source") or "hermes", args.get("source_ref") or None, stamp, stamp, owner_ref, scope))
         item = _row(conn, context_id)
-        _log(conn, item, "create", request_key, now)
+        _log(conn, item, "create", args, now, "upsert_context")
         return {"applied": True, "reason": None, "context": item}
     expected = args.get("expected_version")
     if expected is not None and int(expected) != item["version"]:
@@ -145,7 +194,7 @@ def upsert_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
         (args.get("domain") or None, summary, lifecycle, importance, valid_until, args.get("source") or "hermes",
          args.get("source_ref") or None, item["version"] + 1, stamp, item["context_id"], item["version"]))
     item = _row(conn, item["context_id"])
-    _log(conn, item, "update", request_key, now)
+    _log(conn, item, "update", args, now, "upsert_context")
     return {"applied": True, "reason": None, "context": item}
 
 
@@ -157,12 +206,9 @@ def close_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
         return {"applied": False, "reason": "not_found", "context": None}
     if item["lifecycle"] == "withdrawn":
         return {"applied": False, "reason": "withdrawn", "context": item}
-    request_key = args.get("request_key") or None
-    replayed = _replayed(conn, request_key, owner_ref, scope)
+    replayed = replay_context(conn, "close_context", args, owner_ref=owner_ref, scope=scope)
     if replayed is not None:
-        matches = replayed["command"] == "close" and replayed["context_id"] == item["context_id"]
-        return {"applied": False, "reason": "already_recorded" if matches else "idempotency_conflict",
-                "context": replayed["context"]}
+        return replayed
     expected = args.get("expected_version")
     if expected is not None and int(expected) != item["version"]:
         return {"applied": False, "reason": "version_conflict", "context": item}
@@ -172,7 +218,7 @@ def close_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
                  "WHERE context_id = ? AND version = ?",
                  (item["version"] + 1, _utc(now), item["context_id"], item["version"]))
     item = _row(conn, item["context_id"])
-    _log(conn, item, "close", request_key, now)
+    _log(conn, item, "close", args, now, "close_context")
     return {"applied": True, "reason": None, "context": item}
 
 
@@ -180,15 +226,10 @@ def withdraw_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
     """Forget content permanently, retaining only the scoped revision/replay tombstone."""
     _binding(args, owner_ref, scope)
     item = _by_subject(conn, _subject_key(args), owner_ref, scope)
-    request_key = args.get("request_key") or None
     expected = args.get("expected_version")
-    replayed = _replayed(conn, request_key, owner_ref, scope)
+    replayed = replay_context(conn, "withdraw_context", args, owner_ref=owner_ref, scope=scope)
     if replayed is not None:
-        matches = (item is not None and replayed["command"] == "withdraw" and
-                   replayed["context_id"] == item["context_id"] and
-                   (expected is None or (type(expected) is int and expected == replayed["version"] - 1)))
-        return {"applied": False, "reason": "already_recorded" if matches else "idempotency_conflict",
-                "context": replayed["context"]}
+        return replayed
     if expected is None:
         raise TaskInputError("expected_version_required")
     if item is None:
@@ -205,7 +246,7 @@ def withdraw_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
                  (_utc(now), item["context_id"], expected))
     conn.execute("UPDATE context_events SET summary='[withdrawn]' WHERE context_id=?", (item["context_id"],))
     item = _row(conn, item["context_id"])
-    _log(conn, item, "withdraw", request_key, now)
+    _log(conn, item, "withdraw", args, now, "withdraw_context")
     return {"applied": True, "reason": None, "context": item}
 
 
@@ -259,4 +300,4 @@ def get_memory_snapshot(conn, *, owner_ref, scope, now=None):
 
 
 __all__ = ["COMMANDS", "close_context", "withdraw_context", "get_context", "get_memory_snapshot",
-           "upsert_context", "LIFECYCLES", "IMPORTANCE"]
+           "upsert_context", "request_digest", "replay_status", "LIFECYCLES", "IMPORTANCE"]

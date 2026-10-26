@@ -5,7 +5,9 @@ Native Hermes `MemoryProvider` bridge using `adapters.capability_contracts`
 `c07501ec411b5364e5b12b7258c25a6a4c758545`.
 The native registration and default constructor use a concrete CoreClient factory
 over the existing privileged AF_UNIX host socket. Memory content stays in Core;
-the plugin creates no local memory files, migrations or background threads.
+the plugin creates no local fact store, migrations or background threads.
+It persists only hashed replay identity and original row CAS metadata in HOME
+when a write carries a scope revision (see replay behavior below).
 No profile configuration is changed or enabled by this package.
 
 ## Host binding and D006 port
@@ -29,7 +31,8 @@ Read scopes must be nonempty; empty write scopes permit read-only use. HOME itse
 and the binding cannot be symlinks; nested HOME directories, mismatched HOME,
 gateway user or profile identity fail closed. Another HOME is detected by an
 ancestor's `mimi_memory.json` or `config.yaml` (only existence checks).
-The provider never chmods or writes files; deployment owns binding permissions.
+The provider never changes binding permissions or contents; deployment owns them.
+Its separate replay metadata file and lock are created with mode `0600`.
 
 `MimiMemoryProvider(port_factory=None)` defaults to `socket_port_factory` and
 accepts an injected host factory with signature
@@ -42,11 +45,14 @@ connecting. `CoreContextPort` is a Protocol implemented by `SocketCoreContextPor
 ```python
 get_context(include_historical=False) -> list[dict]
 get_memory_snapshot() -> dict
+replay_status(idempotency_key, payload_digest) -> dict  # state: recorded/conflict/unknown
 upsert_context(subject_key, summary, domain=None, lifecycle="active",
                importance="medium", valid_until=None, request_key=None,
-               expected_version=None, source="hermes", source_ref=None) -> dict
+               expected_version=None, source="hermes", source_ref=None,
+               expected_scope_revision=None) -> dict
 close_context(subject_key, request_key=None, *, expected_version=None) -> dict
-withdraw_context(subject_key, *, expected_version, request_key=None) -> dict
+withdraw_context(subject_key, *, expected_version, request_key=None,
+                 expected_scope_revision=None) -> dict
 ```
 
 ## Trusted transport configuration
@@ -95,8 +101,8 @@ operation, even reads. There is no generic memory MCP tool or model multi-scope
 service registration.
 
 `CoreClient.memory(operation, args=None, *, selector)` sends socket-v1 `op=memory`
-with exactly `{selector, operation, args}`. The finite operations are the five
-port methods above. Unknown operations/selectors/fields, owner/scope arguments,
+with exactly `{selector, operation, args}`. The finite operations are the six
+port methods above (including the R3A read-only replay lookup). Unknown operations/selectors/fields, owner/scope arguments,
 untrusted clocks and malformed argument types are rejected before data I/O.
 Missing selectors return `SERVICE_UNAVAILABLE`; denied channel/grants return
 `SERVICE_REJECTED`; malformed requests return `BAD_REQUEST`. Writes call
@@ -156,9 +162,29 @@ Write receipt handling refreshes the affected scope and rebuilds the prompt, so
 same-session remember/correct/forget changes appear in the next-turn prompt.
 If post-write refresh fails, the receipt is retained with `revision: null`, the
 affected observed scope is dropped and the prompt is cleared to prevent stale
-content on the next turn. Recall refreshes the separate observed view without
-rebuilding the prompt. `on_turn_start` checks authorship, without polling Core.
-Reset reloads the snapshot; ordinary session switches retain the current prompt.
+content on the next turn. Recall synchronously refreshes all permitted read scopes and rebuilds the prompt.
+Both `on_turn_start` and `system_prompt_block` refresh the complete read set;
+any unavailable or malformed scope clears the entire observed set and prompt.
+A later successful read can recover. Reset reloads the snapshot; ordinary session
+switches cannot bypass refresh at the next request.
+
+Pinned Hermes caches its full system prompt per session. The repository patch
+`deploy/hermes/patch_hermes_memory_prompt.py` rebuilds the full system prompt at
+`build_api_messages` for Mimi sessions, clearing both prompt caches first. It
+retains the caller's system-message override. This covers ordinary turns, resumed
+stored prompts and intra-turn request assembly. Other providers retain native
+caching. Apply this patch only as part of an authorized runtime installation:
+
+```sh
+python3 deploy/hermes/patch_hermes_memory_prompt.py /path/to/hermes-agent
+```
+
+The patch checks exact anchors, resulting syntax and its complete payload when
+reapplied. Tests compile the patched pinned function without editing the installed
+checkout, run native request assembly/cache handling and ChatCompletions conversion,
+and inspect the complete request body. This does not erase user/assistant history
+that independently contains a fact, or establish native incremental server context
+invalidation; the boundary here is the memory snapshot in a full request.
 
 Tools: `mimi_memory_recall(scope)`,
 `mimi_memory_remember(scope, subject_key, summary, expected_revision?)`,
@@ -173,13 +199,34 @@ Core reasons such as `version_conflict`, `withdrawn`, `unchanged`, and
 active/corrected/withdrawn validity. Read/receipt owner/scope are checked.
 
 Trusted host `request_key` kwargs take precedence over the fallback digest of
-session/tool/scope/subject/summary/expected revision. A same-session exact replay
-passes the original write payload to Core; a changed intent under the same key
-is rejected locally. Withdrawal replay returns `already_recorded` for the same
-subject/CAS payload. Remember uses `source="hermes:mimi_memory"`; current Core
-events do not record that source, so Core rejects its replay with
-`idempotency_conflict` rather than acknowledging an unprovable payload.
-Request payload caching is in memory, not a persisted delivery ledger.
+session/tool/scope/subject/summary/expected revision. The host must reuse that key
+across process restarts (fallback keys also work when the session ID is retained).
+Before local revision/CAS fences, the provider queries bound Core `replay_status`.
+`recorded` returns `applied: false`, `reason: already_recorded`, `success: true` and
+performs no write; `conflict` rejects; `unknown` continues through normal CAS.
+Unavailable/malformed lookup never dispatches a write. Core write receipts with
+`already_recorded` also count as success, while retaining `applied: false`.
+The lookup does not provide an original context, so its success result has
+`context: null`. Withdrawal still wins over any old remember replay.
+
+The digest matches R3A's complete normalized request: compact sorted ASCII JSON,
+UTF-8, SHA-256 lowercase hex, operation, all fixed payload fields, host owner/scope,
+original row `expected_version` and original `expected_scope_revision`. Remember
+sends `source="hermes:mimi_memory"`. The public digest helper is intentionally
+limited to the provider's fixed remember/forget payload vocabulary.
+
+A restarted provider cannot derive an old row CAS from the current scope revision.
+Before dispatching a revision-bearing write it therefore atomically reserves the
+original CAS in `$HERMES_HOME/mimi_memory_replay.json`, under a sibling `.lock`.
+Entries contain only a hash of owner/scope/request key, a canonical intent digest
+and original row version. No summary, subject, raw key, binding, receipt or fact is
+stored. The file is locked, merged and replaced atomically, with file/directory
+fsync; symlinked metadata/locks are refused. Failed reservation prevents dispatch.
+A first remember without a scope revision always uses version zero and needs no
+sidecar. This file is transport metadata, never a success authority: only Core's
+current durable replay lookup can acknowledge a replay. Missing old metadata
+cannot reconstruct pre-upgrade correction/forget CAS; these requests fail closed.
+Keep the metadata with the same HOME while outstanding host keys may be replayed.
 
 Inherited pinned ABC hooks are inert: `prefetch` returns `""`, `on_pre_compress`
 returns `""`, `backup_paths` returns `[]`; `sync_turn`, `queue_prefetch`,
@@ -228,16 +275,16 @@ contexts, grant/configuration refusals, isolation, CAS and private tombstones.
   No legacy-row import or identity inference is performed.
 - AUTH-5 must identify allowed shared scopes and separately approve any legacy
   import. AUTH-6 gates deployment. Nothing here enables either operation.
-- R5's event-based revision, snapshot envelope and withdrawal CAS now cross the
-  real socket unchanged. Unrepresented nondefault-source upsert replay remains
-  `idempotency_conflict`; no context-event schema expansion is introduced.
-- Cross-process request replay recovery is not established. Local revision checks
-  may reject a replay after restart. There is no durable receipt lookup or new
-  replay ledger in this package. Do not automatically
-  retry unknown writes. If post-write readback fails, preserve the write receipt
-  with `revision: null` and clear the stale prompt; no success is inferred for
-  snapshot refresh. There is no automatic background refresh/recovery or polling
-  of other sessions' changes.
+- R3B requires the companion R3A Core replay API, full payload commitments and
+  `expected_scope_revision` write argument. Install both together; the baseline
+  Core cannot acknowledge the new operation. The legacy Core replay test is an
+  `expectedFailure` only when that API is absent, and is a normal test after R3A.
+- There is no background polling or automatic retry of unknown writes. Prompt
+  reads refresh synchronously; explicit replays consult Core. Post-write readback
+  failure retains the receipt with `revision: null` and clears the stale prompt.
+- The Hermes patch is supplied here but has not been applied to any real profile.
+  Unix-socket tests must run on a host permitting AF_UNIX bind. Offline full-request
+  tests use the frozen fake Core contract; they do not replace that socket gate.
 - Synthetic real socket/native-loader acceptance is local evidence only.
   Profile activation, deployed/live socket transport, production persistence,
   real-account owner isolation, deployed Hermes/Lark delivery, binding filesystem

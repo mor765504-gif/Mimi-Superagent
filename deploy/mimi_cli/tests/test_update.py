@@ -193,9 +193,25 @@ class UpdateTests(unittest.TestCase):
                 'opaque':dict(scope='work:synthetic', read=True, write=True)}), search_backend='disabled', packs=[])))
         result = self.cli('install')
         self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
-        # Actual accepted Core initialization, synthetic database only.
+        # Provision a genuinely new synthetic host through the current lifecycle,
+        # before test data. Never adopt an existing Store or hand-write controls.
         result = self.process([sys.executable, '-c',
-            'from assisthub_core.store import Store; import sys; Store(sys.argv[1],sys.argv[2]).close()',
+            '''
+import sys
+from pathlib import Path
+from assisthub_core.store import Store
+from assisthub_core.memory_service import preflight_host_memory, bind_host_memory, host_memory_paths
+db, blobs = map(Path, sys.argv[1:])
+assert not db.exists()
+provision = preflight_host_memory(db, blobs)
+assert provision is True
+with Store(db, blobs) as store:
+    guard = bind_host_memory(store, provision=provision)
+    assert guard.status()['state'] == 'READY'
+controls = {path: path.read_bytes() for path in host_memory_paths(db)}
+assert preflight_host_memory(db, blobs) is False
+assert {path: path.read_bytes() for path in controls} == controls
+''',
             str(self.root/'data/core.sqlite3'), str(self.root/'data/blobs')], installed=True)
         self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
         self.blob = b'synthetic reference blob'
