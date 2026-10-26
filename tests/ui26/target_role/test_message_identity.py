@@ -228,7 +228,7 @@ class IdentityTests(unittest.IsolatedAsyncioTestCase):
         await self.consume_and_verify('native-success.json')
 
     async def consume_and_verify(self, name):
-        path=ROOT/'tests/features/target_role/evidence/repair-attempt3'/name
+        path=Path(os.environ.get('U01_EVIDENCE_DIR',str(ROOT/'tests/features/target_role/evidence/repair-attempt3')))/name
         process=await asyncio.create_subprocess_exec('node',str(ROOT/'tests/features/target_role/native-consume.mjs'),str(path),
             stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT)
         stdout,_=await process.communicate()
@@ -294,7 +294,7 @@ class IdentityTests(unittest.IsolatedAsyncioTestCase):
 
     def last_id(self):return self.db._read_one('SELECT max(id) AS id FROM messages')['id']
     def write(self,name,payload):
-        out=ROOT/'tests/features/target_role/evidence/repair-attempt3';out.mkdir(parents=True,exist_ok=True)
+        out=Path(os.environ.get('U01_EVIDENCE_DIR',str(ROOT/'tests/features/target_role/evidence/repair-attempt3')));out.mkdir(parents=True,exist_ok=True)
         (out/name).write_text(json.dumps(payload,indent=2))
 
     async def test_rotation_and_wrong_row_identity_fail_closed(self):

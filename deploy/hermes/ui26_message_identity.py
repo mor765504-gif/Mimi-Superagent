@@ -96,6 +96,12 @@ def patched_sources(sources):
     finalizer = 'agent/turn_finalizer.py'
     context = 'agent/turn_context.py'
     api_edits = [
+      ('        result, usage = await self._run_agent(conversation_history=history, **ctx["run_kwargs"])',
+       '        ui26_turn = {"origin_session_id":request.match_info["session_id"], "run_id":f"run_{uuid.uuid4().hex}", "stream_message_id":f"msg_{uuid.uuid4().hex}"}  # ui26-chat-identity-v1\n        result, usage = await self._run_agent(conversation_history=history, ui26_identity=ui26_turn, **ctx["run_kwargs"])'),
+      ('                conversation_history=history, resume_unanswered_turn=True, **ctx["run_kwargs"])',
+       '                conversation_history=history, resume_unanswered_turn=True, ui26_identity=ui26_turn, **ctx["run_kwargs"])  # ui26-chat-identity-v1'),
+      ('             "runtime": self._effective_turn_runtime(ctx["runtime_request"], result, usage)},',
+       '             "runtime": self._effective_turn_runtime(ctx["runtime_request"], result, usage),\n             "native_message_identity":result.get("native_message_identities", {}).get("assistant") if is_dict else None,\n             "native_user_message_identity":result.get("native_message_identities", {}).get("user") if is_dict else None,\n             "ui26_terminal_fields":{k:bool(result[k]) for k in ("cancelled","interrupted","unfinished","failed","error") if k in result} if is_dict else {}},  # ui26-chat-identity-v1'),
       ('        return {key: message.get(key) for key in safe_keys if key in message}',
        '        from ui26_message_identity import project_identity  '+MARK+'\n        return {**{key: message.get(key) for key in safe_keys if key in message}, **project_identity(message)}'),
       ('                    active_run_id=run_id, **ctx["run_kwargs"])',
