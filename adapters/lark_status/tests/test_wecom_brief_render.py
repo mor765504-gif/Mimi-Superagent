@@ -152,11 +152,36 @@ class WecomBriefRenderTests(unittest.TestCase):
             store = StateStore(root / "state.json")
             result = run_brief(FakeCore(response), notifier, store, "owner", NOW, test=True)
             packets = [json.loads(p.read_text()) for p in (root / "outbox/new").glob("*.json")]
-            self.assertEqual(result["brief"], "ok")  # Local enqueue only, no phone claim.
+            self.assertEqual(result["brief"], "queued")
             self.assertEqual(len(packets), 1)
             self.assertEqual(packets[0]["kind"], "markdown")
             self.assertEqual(packets[0]["body"]["content"], _card_markdown(original_card))
             self.assertEqual(store.load()["brief_tests"]["owner"]["card"], original_card)
+            # Reconcile the actual current consumer receipt. As in U12 a4,
+            # only this platform ACK is synthetic; no phone delivery claim.
+            import asyncio
+            from types import SimpleNamespace
+            from unittest.mock import patch
+            from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
+            calls = []
+            class Adapter:
+                is_connected = True
+                _ws = SimpleNamespace(closed=False)
+                async def _send_proactive_markdown(adapter, chat, content):
+                    calls.append((chat, content))
+                    return {'errcode': 0, 'headers': {'req_id': 'FIXTURE-ONLY-BRIEF-ACK'}}
+            consumer = OutboxConsumer(root / 'outbox', Adapter)
+            self.assertEqual(run_brief(FakeCore(response), notifier, store, 'owner', NOW, test=True)['brief'], 'queued')
+            self.assertEqual(len(list((root / 'outbox/new').glob('*.json'))), 1)
+            with patch.dict('os.environ', {'ASSISTHUB_WECOM_OWNER_USERID': 'fixture-owner'}):
+                asyncio.run(consumer.process_once())
+                result = run_brief(FakeCore(response), notifier, store, 'owner', NOW, test=True)
+                self.assertEqual(result['brief'], 'ok')
+                self.assertEqual(store.load()['brief_tests']['owner']['message_id'], 'FIXTURE-ONLY-BRIEF-ACK')
+                self.assertEqual(run_brief(FakeCore(response), notifier, store, 'owner', NOW, test=True)['brief'], 'already_sent')
+                asyncio.run(consumer.process_once())
+            self.assertEqual(calls, [('fixture-owner', _card_markdown(original_card))])
+            self.assertEqual(store.load()['brief_tests']['owner']['card'], original_card)
 
 
 if __name__ == "__main__":

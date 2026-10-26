@@ -53,7 +53,10 @@ class NotificationTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.store = Store(self.root/'core.sqlite3', self.root/'blobs')
         self.addCleanup(lambda: self.store.close())
-        self.store.conn.executescript((Path(__file__).parents[1]/'assisthub_core/ui26_schema_notifications.sql').read_text())
+        # Older feature branches predate I0's registered migration. Current
+        # Store already installs it; never execute non-idempotent DDL twice.
+        if self.store.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ui26_notifications'").fetchone() is None:
+            self.store.conn.executescript((Path(__file__).parents[1]/'assisthub_core/ui26_schema_notifications.sql').read_text())
         self.auth = deepcopy(AUTH)
         self.hermes, self.connections = HermesFixture(), ConnectionsFixture()
         self.channels = TrustedChannels(self.connections, {
@@ -83,7 +86,7 @@ class NotificationTests(unittest.TestCase):
     def current(self):
         return self.service.list(self.auth)['items'][0]
 
-    def test_queued_then_real_consumer_without_pr369_is_sent_unconfirmed(self):
+    def test_queued_then_strict_consumer_ack_is_delivered_without_resend(self):
         item = self.submit()
         self.assertEqual(item['status'], 'queued')
         self.assertFalse(item['delivered'])
@@ -91,9 +94,24 @@ class NotificationTests(unittest.TestCase):
         asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter).process_once())
         self.assertEqual(len(adapter.calls), 1)
         self.assertEqual(self.current()['status'], 'sent')
-        self.assertFalse(self.current()['delivered'])
+        self.assertTrue(self.current()['delivered'])
+        self.assertEqual(self.current()['remote_receipt_id'], 'fixture-remote-ack')
         replay = self.submit()
         self.assertEqual(replay['outbox_id'], item['outbox_id'])
+        asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter).process_once())
+        self.assertEqual(len(adapter.calls), 1)
+
+    def test_missing_remote_ack_stays_unknown_without_resend(self):
+        item = self.submit()
+        adapter = AdapterFixture()
+        async def missing_ack(chat, content):
+            adapter.calls.append((chat, content))
+            return dict(errcode=0)
+        adapter._send_proactive_markdown = missing_ack
+        asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter).process_once())
+        self.assertEqual(self.current()['status'], 'delivery_unknown')
+        self.assertFalse(self.current()['delivered'])
+        self.assertEqual(self.submit()['outbox_id'], item['outbox_id'])
         asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter).process_once())
         self.assertEqual(len(adapter.calls), 1)
 
