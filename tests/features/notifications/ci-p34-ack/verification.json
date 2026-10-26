@@ -1,0 +1,32 @@
+{
+  "status": "PASS",
+  "stop_requested": false,
+  "owner_heads_unchanged": true,
+  "owner_source_unchanged_from_initial_working_overlay": true,
+  "fixed_combined_helper_consumer_boundary_hashes_match": true,
+  "raw_log_hashes_match": true,
+  "report_links_pass": true,
+  "static_parse_pass": true,
+  "scoped_diff_check": {
+    "command": [
+      "git",
+      "-C",
+      ".local/backend",
+      "diff",
+      "--check",
+      "--",
+      "adapters/p34_host/tests/test_g2_identity_boundary.py"
+    ],
+    "exit": 0
+  },
+  "deliverable_sha256": {
+    "REPORT.md": "1180b349ed6a374e199c6202f57b95a4364864b2711cf0a1ce11278e95d0788c",
+    "backend.patch": "524a036cb0a2c80442a15fc221698859d3cce1ed831b9ae3076449cccb5763af",
+    "boundaries.json": "0703af3edf4e62e178815f04b0874968e407ae63c4069db98abb37a6fa0c352e",
+    "green.json": "c9c9d11208ca1824a4ae08a3303272f6b6b983a5de95c0de3e7cc1ccfc951cd3",
+    "inputs.json": "ba3258622e39ab4c1b1aac5dc0c91d2379a2b982c08bae4acdaf2910d1e1090f",
+    "original-failures.json": "fa7013c3c8c1ed242fd2ec3a89fa2e60f55a568987cd20d90eacf36170bd0ca1",
+    "red.json": "d3f0e236fb2e09e2f5654dc026a11b9e2299ba2ff75506799f537bba380f38a8",
+    "repro.py": "0cc090a91bd05acd1ecb49ae8a21a6289fe159439a3b0f2bb4a49ef0fa579b89"
+  }
+}
