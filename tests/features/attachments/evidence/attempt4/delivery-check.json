@@ -1,0 +1,8 @@
+{
+  "status": "PASS",
+  "report_links": "all local targets exist",
+  "result_consistency": "7 U09 PASS, 2 combined-shell FAIL; overall FAIL",
+  "prior_evidence_preserved": true,
+  "stop_requested": false,
+  "owned_ports_closed": true
+}

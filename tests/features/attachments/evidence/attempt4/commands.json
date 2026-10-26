@@ -1,0 +1,95 @@
+[
+  {
+    "command": [
+      "env",
+      "UI26_U09_BACKEND_ROOT=.local/rc-a10/I0/.local/backend",
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      "tests/features/attachments/reproduce_candidate_schema.py"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 1,
+    "output": "tests/features/attachments/evidence/attempt4/candidate-old-sql.txt"
+  },
+  {
+    "command": [
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      "tests/features/attachments/test_candidate_harness.py"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 0,
+    "output": "tests/features/attachments/evidence/attempt4/schema-paths.txt"
+  },
+  {
+    "command": [
+      "node",
+      "tests/features/attachments/browser-links-check.mjs",
+      "rc-a10-final",
+      "--candidate-root",
+      ".local/rc-a10/I0",
+      "--backend-root",
+      ".local/rc-a10/I0/.local/backend",
+      "--evidence-dir",
+      "tests/features/attachments/evidence/attempt4"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 1,
+    "output": "tests/features/attachments/evidence/attempt4/final-candidate-browser.txt"
+  },
+  {
+    "command": [
+      "node",
+      "tests/features/attachments/browser-links-check.mjs",
+      "rc-a10-scenarios",
+      "--candidate-root",
+      ".local/rc-a10/I0",
+      "--backend-root",
+      ".local/rc-a10/I0/.local/backend",
+      "--evidence-dir",
+      "tests/features/attachments/evidence/attempt4"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 1,
+    "output": "tests/features/attachments/evidence/attempt4/final-candidate-scenarios.txt"
+  },
+  {
+    "command": [
+      "node",
+      "tests/features/attachments/browser-links-check.mjs",
+      "rc-a10-local-only",
+      "--candidate-root",
+      ".local/rc-a10/I0",
+      "--backend-root",
+      ".local/rc-a10/I0/.local/backend",
+      "--evidence-dir",
+      "tests/features/attachments/evidence/attempt4"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 1,
+    "output": "tests/features/attachments/evidence/attempt4/final-local-only.txt"
+  },
+  {
+    "command": [
+      "node",
+      "tests/features/attachments/browser-links-check.mjs",
+      "rc-a10-recorded-source",
+      "--candidate-root",
+      ".local/rc-a10/I0",
+      "--backend-root",
+      ".local/rc-a10/I0/.local/backend",
+      "--evidence-dir",
+      "tests/features/attachments/evidence/attempt4"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 1,
+    "output": "tests/features/attachments/evidence/attempt4/final-recorded-source.txt"
+  },
+  {
+    "command": [
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      "tests/features/attachments/audit_attempt4.py"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 0,
+    "output": "tests/features/attachments/evidence/attempt4/final-audit.txt"
+  }
+]

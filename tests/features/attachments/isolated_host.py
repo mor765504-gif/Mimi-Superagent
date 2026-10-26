@@ -3,6 +3,7 @@
 No Hermes, no external services, no private data. This is NOT live acceptance.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -13,10 +14,16 @@ import tempfile
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[3]
-I0=ROOT.parent/'I0'
-sys.path[:0]=[str(ROOT),str(I0),str(ROOT/'.local/backend'),str(ROOT/'.local/backend/core')]
+sys.dont_write_bytecode=True
+CANDIDATE=os.environ.get('UI26_U09_CANDIDATE_ROOT')
+BACKEND_SELECTION=os.environ.get('UI26_U09_BACKEND_ROOT')
+if bool(CANDIDATE) != bool(BACKEND_SELECTION):
+    raise ValueError('Explicit candidate and backend roots must be selected together')
+I0=Path(CANDIDATE).resolve() if CANDIDATE else ROOT.parent/'I0'
+BACKEND=Path(BACKEND_SELECTION).resolve() if BACKEND_SELECTION else ROOT/'.local/backend'
+sys.path[:0]=[str(I0 if CANDIDATE else ROOT),str(I0),str(BACKEND),str(BACKEND/'core')]
 from adapters.multimodal.ui26_materials import AttachmentMaterials
-from assisthub_core.store import Store
+from assisthub_core.store import Store, MIGRATIONS
 from assisthub_core.service_host import CoreServiceHost
 from server.features.attachments.feature import register
 from server.app import App,create_server,Request
@@ -24,18 +31,49 @@ from server.app import App,create_server,Request
 AUTH=dict(authenticated=True,principal='isolated-owner',profile='isolated-u09',
           allowed_sessions=['session-a'],allowed_seats=[])
 
+def initialize_attachment_schema(store):
+    """Use Store-owned migrations; apply the pending fragment only on old leaves."""
+    registered=[(version,path) for version,path in MIGRATIONS
+                if 'CREATE TABLE ui26_attachment_uploads' in path.read_text()]
+    present=store.conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='ui26_attachment_uploads'").fetchone()
+    schema_version=store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0]
+    if registered:
+        if not present:
+            raise AssertionError('Registered attachment migration did not create its table')
+        mode='store_registered_migration'
+        scripts=[dict(version=v,path=str(p),sha256=hashlib.sha256(p.read_bytes()).hexdigest()) for v,p in registered]
+    else:
+        if CANDIDATE:
+            raise AssertionError('Final candidate must register its own attachment migration')
+        if present:
+            raise AssertionError('Unregistered attachment table already exists')
+        fragment=BACKEND/'core/assisthub_core/ui26_schema_attachments.sql'
+        store.conn.executescript(fragment.read_text())
+        mode='legacy_leaf_pending_fragment'
+        scripts=[dict(path=str(fragment),sha256=hashlib.sha256(fragment.read_bytes()).hexdigest())]
+    return dict(mode=mode,schema_version=schema_version,scripts=scripts)
+
 class IsolatedHost:
     def __init__(self,port=18390):
         self.temp=tempfile.TemporaryDirectory(prefix='ui26-u09-')
         self.root=Path(self.temp.name).resolve()
         stage=self.root/'staging';stage.mkdir(mode=0o700)
         self.store=Store(self.root/'core.db',self.root/'blobs')
-        self.store.conn.executescript((ROOT/'.local/backend/core/assisthub_core/ui26_schema_attachments.sql').read_text())
+        self.schema_initialization=initialize_attachment_schema(self.store)
         with patch.dict(os.environ,{'ASSISTHUB_MATERIAL_STAGING_DIR':str(stage),'ASSISTHUB_MATERIAL_MAX_BYTES':'1048576'}):
             self.core=CoreServiceHost(self.store,scopes={})
         self.service=AttachmentMaterials(self.core,registry_root=self.root/'registry',
             allowed_mimes=['application/pdf','image/png','audio/wav','text/plain'])
-        static=self.root/'static';static.mkdir()
+        static=I0 if CANDIDATE else self.root/'static'
+        if not CANDIDATE:
+            self._legacy_static(static)
+        self.app=App(root=static,fixture=True,services={'attachments':self.service})
+        self.app.set_auth_provider(lambda request:dict(AUTH))
+        register(self.app);self.app.features.append('attachments')
+        self.server=create_server(self.app,port)
+
+    def _legacy_static(self,static):
+        static.mkdir()
         # Copy only the actual fixed shell and direct dependencies. No shared edits.
         for relative in ['index.html','web/styles','web/shell','web/shared/ui','web/shared/http.js']:
             source=I0/relative;target=static/relative;target.parent.mkdir(parents=True,exist_ok=True)
@@ -46,10 +84,6 @@ class IsolatedHost:
             shutil.copytree(ROOT/relative,target)
         (static/'web/shell/feature-registry.generated.js').write_text(
             "export const featureEntries=[{id:'attachments',owner:'U09',load:()=>import('../features/attachments/feature.js')}];\n")
-        self.app=App(root=static,fixture=True,services={'attachments':self.service})
-        self.app.set_auth_provider(lambda request:dict(AUTH))
-        register(self.app);self.app.features.append('attachments')
-        self.server=create_server(self.app,port)
 
     def close(self):
         self.server.server_close();self.store.close();self.temp.cleanup()
