@@ -1,0 +1,35 @@
+{
+  "observed_at": "2026-10-26T00:13:44.483471+00:00",
+  "environment": "macOS-15.3.1-arm64-arm-64bit",
+  "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]",
+  "checks": [
+    {
+      "command": [
+        "python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/routines_guard",
+        "-p",
+        "test_linux_disposable_timer_harness.py",
+        "-v"
+      ],
+      "exit": 0,
+      "log": "harness-final-persisted.log",
+      "scope": "local config and explicit command fixtures only"
+    },
+    {
+      "command": "ast.parse + compile (no bytecode writes) for two changed Python files",
+      "exit": 0,
+      "scope": "local Python syntax only"
+    },
+    {
+      "command": "SHA256 compare capture wrapper, four product/schema files, existing Core test and original private Linux logs against baseline.json",
+      "exit": 0,
+      "scope": "unchanged bytes; no product suite rerun"
+    }
+  ],
+  "linux_execution": "NOT_RUN: C0 target required",
+  "independent_luna": "NOT_RUN: C0 dispatch required"
+}

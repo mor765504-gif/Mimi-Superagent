@@ -1,0 +1,47 @@
+{
+  "lab": "6bf7caadd979de2d43b938377b5dec7099d24e1b",
+  "backend": "bd76f9350bdc1cba93ff37e0392522cc20507834",
+  "identity_source": "C0 fixed inputs; no Git verification",
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]",
+  "preimages": [
+    {
+      "path": ".local/backend/tests/ui26/routines_guard/linux_disposable_timer.py",
+      "sha256": "6100c1cbb7c16afe08e61475c58207785be1d2fac607f00eb9057fe204815b1b"
+    },
+    {
+      "path": ".local/backend/tests/ui26/routines_guard/capture_disposable_timer.py",
+      "sha256": "5ae3eb44d18cf84c6b38bc9c9a145c44285aa7261a9c32cea6d3be64e8a9f024"
+    },
+    {
+      "path": ".local/backend/core/assisthub_core/ui26_routines.py",
+      "sha256": "41830554d17edae1f03fac26c375b70ae8c9d26c3da1b50df57e3aa009e1c110"
+    },
+    {
+      "path": ".local/backend/deploy/hermes/ui26_routines.py",
+      "sha256": "a54a547cebcea73ed8249233fef196ee703d0f0b56746432278734ec79e6e9a9"
+    },
+    {
+      "path": ".local/backend/deploy/hermes/ui26_routines_hook.py",
+      "sha256": "144d54a0e34f5ed10c633a3e24e7f6452092a4cff7015fd220ad129d89f9c38f"
+    },
+    {
+      "path": ".local/backend/core/assisthub_core/ui26_schema_routines_guard.sql",
+      "sha256": "92368a21cc00dae6935b5c013fa029c2de86b100ccaf2dd34690ae5598829eac"
+    },
+    {
+      "path": ".local/backend/core/tests/test_ui26_routines_guard.py",
+      "sha256": "77764ef4840125d692b23859315588aa657dc897dea2e8041f63aec607dfd1ca"
+    }
+  ],
+  "original_linux_evidence": [
+    {
+      "path": "/Users/run176504/.control-plane/lanes/ui26/results/private/U22-a3-linux-failure-details.log",
+      "sha256": "e31ecdbef0fe4e9b3276e1304b078e4e67859019fbb104bf9a576a67e286974b"
+    },
+    {
+      "path": "/Users/run176504/.control-plane/lanes/ui26/results/private/U22-a3-linux-timer.log",
+      "sha256": "22dcd8ba99e1c28d5ff19d72e39c6e28438af00cbb2d6f72eb06de4e42d8b396"
+    }
+  ]
+}
