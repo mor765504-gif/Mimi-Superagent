@@ -198,6 +198,7 @@ def prepare_native_sources(root):
     from deploy.hermes import ui26_message_identity as identity
     from deploy.hermes import patch_hermes_memory_prompt as memory
     from deploy.hermes import patch_hermes_approval as approval
+    from deploy.hermes import ui26_connections_bridge as connections
     root = Path(root).resolve()
     if not (root/'.ui26-isolated-native').is_file():
         raise ValueError('explicit_isolated_native_source_marker_required')
@@ -213,6 +214,9 @@ def prepare_native_sources(root):
     ):
         planned[path] = patch((root/path).read_text())
     planned['ui26_message_identity.py'] = Path(identity.__file__).read_text()
+    for path, kind in (('gateway/run_startup.py', 'startup'), ('gateway/run_shutdown.py', 'shutdown')):
+        planned[path] = connections.patched_source((root/path).read_text(), kind)
+    planned['gateway/ui26_connections_bridge.py'] = Path(connections.__file__).read_text()
     for path, source in planned.items():
         compile(source, path, 'exec')
     from deploy.hermes.ui26_routines_hook import patch_native
@@ -240,7 +244,7 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
             legacy_scopes=(), tool_env=None, source_objects=None, source_grants=None,
             feed_providers=None, preference_profiles=None, routine_providers=None,
             routine_bindings=(), memory_grants=(), registry=None, observations=None,
-            materials=None, material_registry_factory=None, asr_executor=None, mm_bindings=None, notification=None, approval=None,
+            materials=None, material_registry_factory=None, asr_executor=None, mm_bindings=None, native_asr=None, notification=None, approval=None,
             clock=None, source_bindings=None, routine_producer_selectors=None):
     """Return concrete services for App, reusing exactly core_host.store.
 
@@ -264,6 +268,8 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
     service = {}
     if mm_bindings is not None and not materials:
         raise ValueError('mm_host_requires_actual_attachments')
+    if native_asr is not None and (not materials or not mm_bindings):
+        raise ValueError('native_asr_requires_existing_mm_bindings')
     if source_bindings is not None:
         if source_objects is not None:
             raise ValueError('duplicate_source_bindings')
@@ -302,6 +308,19 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
     if materials:
         from adapters.multimodal.ui26_materials import AttachmentMaterials, HermesMessageReader
         service['attachments'] = AttachmentMaterials(core_host, **materials)
+        if native_asr is not None:
+            from deploy.mimi_cli.ui26_asr_authority import NativeASRAuthority, NativeASRScopeVerifier
+            # The verifier is installed at Core construction, never swapped on
+            # an already live MaterialAuthority. Its resolver rechecks native
+            # ownership; shared/browser/group session grants cannot sign ASR.
+            if not isinstance(core_host.material_authority.verifier, NativeASRScopeVerifier):
+                raise ValueError('native_asr_requires_constructed_scope_verifier')
+            if any(set(binding) != {'store'} for binding in mm_bindings.values()):
+                raise ValueError('duplicate_native_asr_authority_ports')
+            authority = NativeASRAuthority(core_host, service['attachments'], **native_asr)
+            mm_bindings = {scope: dict(binding, context_factory=authority.context,
+                grants=authority.grants) for scope, binding in mm_bindings.items()}
+            service['ui26.asr_authority'] = authority
         if mm_bindings is not None:
             if material_registry_factory is not None or asr_executor is not None:
                 raise ValueError('duplicate_mm_host_binding')
@@ -316,7 +335,9 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
         if 'attachments' not in service:
             raise ValueError('asr_requires_actual_materials')
         from adapters.multimodal.ui26_asr import ASRService
-        service['asr'] = ASRService(store, service['attachments'], asr_executor)
+        authority = service.get('ui26.asr_authority')
+        service['asr'] = ASRService(store, service['attachments'], asr_executor,
+            request_authority=authority.request if authority is not None else None)
     if notification:
         from adapters.notify.ui26_notifications import (NotificationService, NotificationSources,
             TrustedChannels, ReservedOutbox, NotificationHost)
