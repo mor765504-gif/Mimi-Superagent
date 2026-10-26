@@ -6,8 +6,11 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-const {values:args}=parseArgs({options:{'external-base-url':{type:'string'},'token-input-fd':{type:'string'},'remote-ui-input':{type:'string'},'remote-backend-input':{type:'string'}}});
+const {values:args}=parseArgs({options:{'external-base-url':{type:'string'},'token-input-fd':{type:'string'},'remote-ui-input':{type:'string'},'remote-backend-input':{type:'string'},'readiness-timeout-ms':{type:'string'}}});
 const external=!!args['external-base-url'];
+// Bootstrap budget only; generation/turn limits and product assertions stay fixed.
+const readinessTimeoutMs=Number(args['readiness-timeout-ms']??(external?120000:20000));
+if(!Number.isInteger(readinessTimeoutMs)||readinessTimeoutMs<=0||readinessTimeoutMs>300000)throw Error('readiness-timeout-ms must be an integer from 1 through 300000');
 let base='http://127.0.0.1:18265',sessionToken;
 if(external){
  const url=new URL(args['external-base-url']);
@@ -37,6 +40,23 @@ const processes=[],logs={},checks=[],exceptions=[],consoleErrors=[];
 const childEnv=Object.fromEntries(['PATH','LANG','LC_ALL','TZ','TMPDIR'].filter(key=>process.env[key]).map(key=>[key,process.env[key]]));
 Object.assign(childEnv,{HOME:path.join(state,'home'),HERMES_HOME:path.join(state,'hermes'),PYTHONNOUSERSITE:'1',PYTHONDONTWRITEBYTECODE:'1'});
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const bootstrap=[];
+async function waitForReady(phase){
+ const started=performance.now();
+ while(performance.now()-started<readinessTimeoutMs){
+  if(await evaluate('window.ui26?.ready===true')){
+   bootstrap.push({phase,status:'PASS',elapsedMs:Math.round(performance.now()-started),observed:{ready:true}});
+   return;
+  }
+  await delay(Math.min(100,Math.max(0,readinessTimeoutMs-(performance.now()-started))));
+ }
+ const observation={phase,status:'FAIL',elapsedMs:Math.round(performance.now()-started)};
+ try{
+  observation.observed=await evaluate(`({documentReadyState:document.readyState,ui26Present:!!window.ui26,ready:window.ui26?.ready===true,mounted:window.ui26?.mounted??null,failed:window.ui26?.failed??null,shellError:document.querySelector('#app')?.getAttribute('data-shell-error')??null,completedModules:performance.getEntriesByType('resource').map(r=>new URL(r.name).pathname).filter(p=>p.startsWith('/web/')&&p.endsWith('.js'))})`);
+ }catch(error){observation.observationError=error.message;}
+ bootstrap.push(observation);
+ throw Error(`TEST_HARNESS bootstrap readiness timeout (${phase}, ${readinessTimeoutMs} ms): window.ui26.ready was not true; stopped before further ctx/use/chat actions`);
+}
 function start(name,cmd,args){const p=spawn(cmd,args,{cwd:root,env:childEnv,stdio:['ignore','pipe','pipe']});processes.push(p);logs[name]='';for(const stream of [p.stdout,p.stderr])stream.on('data',b=>logs[name]+=b);p.on('error',e=>logs[name]+=e.message);return p;}
 async function waitFor(url){for(let i=0;i<150;i++){try{const r=await fetch(url);if(r.ok)return r;}catch{}await delay(100);}throw Error('startup timeout '+url);}
 let socket,cdp,evaluate,failure;
@@ -95,7 +115,7 @@ try{
  sessionToken=undefined;
  await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
  await cdp('Page.navigate',{url:base+'/'});
- for(let i=0;i<200;i++){if(await evaluate('window.ui26?.ready===true'))break;await delay(100);}
+ await waitForReady('initial');
  const check=async(name,expression)=>{try{const actual=await evaluate(expression);checks.push({name,status:actual===true?'PASS':'FAIL',actual});}catch(e){checks.push({name,status:'FAIL',error:e.message});}};
  const shot=async name=>{const r=await cdp('Page.captureScreenshot',{format:'png'});await writeFile(path.join(out,name),Buffer.from(r.data,'base64'));};
  await check('all 25 features mount on full-native host',`window.ui26?.mounted.length===25 && window.ui26.failed.length===0`);
@@ -123,7 +143,7 @@ try{
  await check('iPad native layout remains in viewport',`document.documentElement.scrollWidth<=innerWidth+1`);
  await shot('native-ipad.png');
  await cdp('Page.reload');
- for(let i=0;i<150;i++){if(await evaluate('window.ui26?.ready===true'))break;await delay(100);}
+ await waitForReady('reload');
  await evaluate(`window.ui26.ctx.dispatch('chat:open',{session_id:'session-a'}).then(()=>true)`);await delay(300);
  await check('native history restores persisted control',`document.querySelector('[data-gu-slider]')?.value==='5'`);
  await shot('native-history.png');
@@ -135,7 +155,7 @@ finally{
  for(const [name,log]of Object.entries(logs))await writeFile(path.join(out,name+'.log'),log);
  const sourceAfter=await sources();
  if(JSON.stringify(sourceBefore)!==JSON.stringify(sourceAfter))failure=(failure||'')+' source changed during browser verification';
- const report={boundary:external?'FULL_NATIVE_EXTERNAL_SERVER_PROVIDER_UNVERIFIED':'FULL_NATIVE_HOST_WITH_LOCAL_MODEL_HTTP_LEAF',externalServer:external?{baseURL:base,backendStarted:false,modelStarted:false,remoteFixedInputsSuppliedByC0:{ui:args['remote-ui-input'],backend:args['remote-backend-input']},remoteInputsVerifiedByDriver:false}:null,max_output_tokens:4096,max_iterations:4,childEnvironmentKeys:Object.keys(childEnv),sourceScope:external?'LOCAL_HARNESS_ONLY_REMOTE_IDS_RECORDED_SEPARATELY':'LOCAL_CANDIDATE',sourceBefore,sourceAfter,checks,exceptions,consoleErrors,failure,state,profile};
+ const report={boundary:external?'FULL_NATIVE_EXTERNAL_SERVER_PROVIDER_UNVERIFIED':'FULL_NATIVE_HOST_WITH_LOCAL_MODEL_HTTP_LEAF',externalServer:external?{baseURL:base,backendStarted:false,modelStarted:false,remoteFixedInputsSuppliedByC0:{ui:args['remote-ui-input'],backend:args['remote-backend-input']},remoteInputsVerifiedByDriver:false}:null,max_output_tokens:4096,max_iterations:4,bootstrap:{timeoutMs:readinessTimeoutMs,observations:bootstrap},childEnvironmentKeys:Object.keys(childEnv),sourceScope:external?'LOCAL_HARNESS_ONLY_REMOTE_IDS_RECORDED_SEPARATELY':'LOCAL_CANDIDATE',sourceBefore,sourceAfter,checks,exceptions,consoleErrors,failure,state,profile};
  await writeFile(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
  console.log(JSON.stringify({checks,exceptions:exceptions.length,failure,out},null,2));
  if(failure||checks.some(x=>x.status==='FAIL')||exceptions.length)process.exitCode=1;
