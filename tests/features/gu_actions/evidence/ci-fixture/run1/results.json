@@ -1,0 +1,185 @@
+{
+  "frozen_manifest": {
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+    "ui": "1e9e47f43be13a103df52e544c2fa810c91683f7",
+    "scope": "C0 immutable Git archives for isolated CI failure reproduction; never write these inputs"
+  },
+  "actual_owner_heads": {
+    "ui": "039b9fb253666b71f00caf2357bb273de12fc33b",
+    "backend": "102588b0128bf66920cc7c40c865e1ebb7b3ac71"
+  },
+  "workspace": "/private/tmp/ui26-u14-ci-fixture-hulniqy0",
+  "lab": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e",
+  "backend": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32",
+  "claim": "fresh immutable frozen applications plus explicit test-only deltas and pairing link; not unchanged SHA",
+  "python": "/private/tmp/ui26-i0-a5-runtime/bin/python",
+  "runtime": "Python 3.11.16",
+  "node": "v26.10.0",
+  "inputs": {
+    "/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/evidence/ci-fixture/run1/test_ui26_gu_actions.before.py": "d464d10d9a1f58bc3e018bca6b529434998515814b287f6b18307c34aeb777a5",
+    "/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/evidence/ci-fixture/run1/test_ui26_gu_actions.after.py": "fb4abdc21320f6a97f2f79b1fb40dd41ad07aba1cc45aa15dac0283a0d8467c0",
+    "/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/evidence/ci-fixture/run1/test_ui26_gu_renderer.paired.py": "e674fd4ef8fffcce52403da26a672d723857c4b8eaecbb744c070a186a936f03"
+  },
+  "u13_source": "/Users/run176504/Documents/Codex/ui26/U13/.local/backend/core/tests/test_ui26_gu_renderer.py",
+  "original_assertions": 39,
+  "revised_assertions": 49,
+  "commands": [
+    {
+      "label": "red-original-u14",
+      "cwd": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-B",
+        "-m",
+        "unittest",
+        "-v",
+        "core.tests.test_ui26_gu_actions"
+      ],
+      "environment": {
+        "UI26_LAB_ROOT": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e",
+        "UI26_U13_ROOT": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e",
+        "UI26_I0_ROOT": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e",
+        "PYTHONPATH": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32/core:/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "TMPDIR": "/private/tmp"
+      },
+      "exit": 1,
+      "log": "/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/evidence/ci-fixture/run1/red-original-u14.log",
+      "log_sha256": "c57da4ec2737d969c9405e5ce10d3e4ba7b60d1c62ab0480caaf450c1d488939",
+      "summary": [
+        "ERROR: test_channel_projection_has_real_turn_copy_and_current_values_without_sending (core.tests.test_ui26_gu_actions.ActionTests.test_channel_projection_has_real_turn_copy_and_current_values_without_sending)",
+        "ERROR: test_controls_then_current_state_one_ordinary_turn_and_reopen_dedup (core.tests.test_ui26_gu_actions.ActionTests.test_controls_then_current_state_one_ordinary_turn_and_reopen_dedup)",
+        "ERROR: test_failed_or_incomplete_generation_copy_and_conflict_never_send (core.tests.test_ui26_gu_actions.ActionTests.test_failed_or_incomplete_generation_copy_and_conflict_never_send)",
+        "ERROR: test_malformed_native_receipt_is_unknown_and_never_sample_success (core.tests.test_ui26_gu_actions.ActionTests.test_malformed_native_receipt_is_unknown_and_never_sample_success)",
+        "ERROR: test_mount_routes_bind_host_auth_and_refuse_client_identity (core.tests.test_ui26_gu_actions.ActionTests.test_mount_routes_bind_host_auth_and_refuse_client_identity)",
+        "ERROR: test_request_key_collision_does_not_rebind_to_other_action (core.tests.test_ui26_gu_actions.ActionTests.test_request_key_collision_does_not_rebind_to_other_action)",
+        "ERROR: test_unknown_never_resends_even_after_revision_change_and_history_is_read (core.tests.test_ui26_gu_actions.ActionTests.test_unknown_never_resends_even_after_revision_change_and_history_is_read)",
+        "ERROR: test_untrusted_fields_stale_revision_and_scope_rejected (core.tests.test_ui26_gu_actions.ActionTests.test_untrusted_fields_stale_revision_and_scope_rejected)",
+        "Ran 8 tests in 1.137s",
+        "FAILED (errors=8)"
+      ]
+    },
+    {
+      "label": "green-u14",
+      "cwd": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-B",
+        "-m",
+        "unittest",
+        "-v",
+        "core.tests.test_ui26_gu_actions"
+      ],
+      "environment": {
+        "UI26_LAB_ROOT": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e",
+        "UI26_U13_ROOT": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e",
+        "UI26_I0_ROOT": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e",
+        "PYTHONPATH": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32/core:/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "TMPDIR": "/private/tmp"
+      },
+      "exit": 0,
+      "log": "/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/evidence/ci-fixture/run1/green-u14.log",
+      "log_sha256": "4752f66cdc5526585be44545e091d1b85bd3ee01149e1f987d90d1bc8e183396",
+      "summary": [
+        "Ran 8 tests in 1.704s",
+        "OK"
+      ]
+    },
+    {
+      "label": "combined-direct13",
+      "cwd": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-B",
+        "-m",
+        "unittest",
+        "-v",
+        "core.tests.test_ui26_gu_actions",
+        "core.tests.test_ui26_gu_renderer.BlocksTest.test_native_observer_core_state_history_and_conflict",
+        "core.tests.test_ui26_gu_renderer.BlocksTest.test_failure_cannot_be_reported_as_complete",
+        "core.tests.test_ui26_gu_renderer.BlocksTest.test_owner_profile_and_session_are_trusted_host_bound",
+        "core.tests.test_ui26_gu_renderer.BlocksTest.test_existing_core_client_adapter_over_isolated_unix_ipc",
+        "core.tests.test_ui26_gu_renderer.BlocksTest.test_missing_catalog_validator_never_claims_success"
+      ],
+      "environment": {
+        "UI26_LAB_ROOT": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e",
+        "UI26_U13_ROOT": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e",
+        "UI26_I0_ROOT": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e",
+        "PYTHONPATH": "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32/core:/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "TMPDIR": "/private/tmp"
+      },
+      "exit": 0,
+      "log": "/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/evidence/ci-fixture/run1/combined-direct13.log",
+      "log_sha256": "1edea0232b251af30e19a14d30d802e80eee6ca298912405cff53ba96bd15d8c",
+      "summary": [
+        "Ran 13 tests in 2.775s",
+        "OK"
+      ]
+    }
+  ],
+  "consumer_sha256": {
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32/deploy/hermes/ui26_actions.py": "9ec4ee550d1580b330b0a3a356d678697775de017951b969bc9aaef03b87ed14",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32/deploy/hermes/ui26_blocks.py": "290772244378d89c90f7ba5c18f3d89239848e4f465bef93310b168f18b4174a",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32/core/assisthub_core/store.py": "bb2e8aba57ee6602cff5293e7363303eb31869809000424bd52da70d06a1da0a",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32/core/assisthub_core/chat_feedback.py": "e563a55ce4d43f7f42e51eb1fb1579294781e6f8e5aae0d607b65435b82975de",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32/core/assisthub_core/ui26_schema_gu_renderer.sql": "df92b977f47537e8298c0d120871d97ed5fd7dd2105b2720cd8dd4ce28b51884",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32/core/assisthub_core/ui26_schema_gu_actions.sql": "42dca31d177354c2a8a33f683112c8aaf0d1c78bbbc05926e6b5e337407c365f",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e/server/app.py": "35dbf9c35b405da855099d008a0c12c270b3fbe8930e1d273f97aef9e7f58689",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e/server/features/gu_actions/feature.py": "889d9ff3c125f18bfa951b7f0cae31e370c2bdb91d01fb6053c4a30ebe1f06ed",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e/server/shared/transport.py": "74e9e33f519ee45eba9c977222d5787b87a9227c2ac247e50979f4effde21da4",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e/web/shared/genui/validate.mjs": "f0e212999c4b70d8445ccbfa666aea479968a25ad253d86a201dde0adf8277ff",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e/web/shared/genui/blocks.js": "ded2e7e9353f0269fdc2f89224c8d17d30bfcd239b996e05bdc030e5bc2be1c6",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e/web/shared/genui/renderer.js": "037324b1f4a7283046bafb2e28e859cd27bfe9ed986d9c0d14b18a2b8b3d0731",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e/web/shared/genui/catalog.js": "ace8061728fb0021eb66dc0a000decb80204f98ea1a0c8c17c7b7a8ff45ebdd4",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e/web/shared/genui-state.js": "8cc5717c91afcc71fbb1572c37618db5e47619dd906cd85ff36165e856945395",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/ui-1e9e/web/features/gu_actions/actions.js": "0bd481300a039655ac301a30d1be2ef67a97f89b3b99014abd98439f527ff73c"
+  },
+  "stop_requested_present": false,
+  "product_consumers_unchanged": true,
+  "test_overlay_sha256": {
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32/core/tests/test_ui26_gu_actions.py": "fb4abdc21320f6a97f2f79b1fb40dd41ad07aba1cc45aa15dac0283a0d8467c0",
+    "/private/tmp/ui26-u14-ci-fixture-hulniqy0/backend-9f32/core/tests/test_ui26_gu_renderer.py": "e674fd4ef8fffcce52403da26a672d723857c4b8eaecbb744c070a186a936f03"
+  },
+  "assertion_retention": "all 39 original test-method assertion calls retained; only m1-to-NATIVE_MESSAGE ID normalization",
+  "support_sha256": "5b20db2be4669f6c059020b0fdea381e359e64e071ad200627a18fd9ca962eaf",
+  "u13_owner_source_still_matches_capture": true,
+  "scope_audit": {
+    "backend-diff-check": {
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U14/.local/backend",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit": 0,
+      "output": ""
+    },
+    "ui-diff-check": {
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U14",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit": 0,
+      "output": ""
+    },
+    "backend-write-scope": {
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U14/.local/backend",
+      "command": [
+        "git",
+        "status",
+        "--porcelain",
+        "--untracked-files=no"
+      ],
+      "exit": 0,
+      "output": " M core/tests/test_ui26_gu_actions.py\n"
+    },
+    "git_mutations": false,
+    "native_recursive_delegation": false,
+    "product_state_workflow_mutations": false,
+    "external_actions": false
+  }
+}
