@@ -393,9 +393,9 @@ class SchoolInputClosureTests(unittest.TestCase):
             report = check.extract_payload(REPO,extracted,profile='synthetic')
             self.assertEqual(report['state'],'extracted',report)
             paths = report['relative_paths']
-            from deploy.mimi_cli.payload import (STUDENT_FILES, FOUNDATION_CORE_FILES,
+            from deploy.mimi_cli.payload import (STUDENT_FILES, FOUNDATION_CORE_FILES, REGISTERED_CORE_FILES,
                 LARK_STATUS_FILES, NOTIFY_FILES, WECOM_CARD_FILES, CLI_FILES, PLUGIN_FILES)
-            baseline = (STUDENT_FILES + FOUNDATION_CORE_FILES + LARK_STATUS_FILES +
+            baseline = (STUDENT_FILES + FOUNDATION_CORE_FILES + REGISTERED_CORE_FILES + LARK_STATUS_FILES +
                 NOTIFY_FILES + WECOM_CARD_FILES + tuple('deploy/mimi_cli/'+n for n in CLI_FILES) +
                 tuple('deploy/hermes/plugins/mimi_memory/'+n for n in PLUGIN_FILES) + (
                     'deploy/hermes/plugins/school_ingress/__init__.py',

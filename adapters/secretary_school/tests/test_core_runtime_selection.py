@@ -32,7 +32,7 @@ class FiniteSelectionRuntimeTests(unittest.TestCase):
                     values[node.targets[0].id] = ast.literal_eval(node.value)
                 except (ValueError, TypeError):
                     pass
-        names = sum((values[k] for k in ('STUDENT_FILES', 'FOUNDATION_CORE_FILES',
+        names = sum((values[k] for k in ('STUDENT_FILES', 'FOUNDATION_CORE_FILES', 'REGISTERED_CORE_FILES',
             'LARK_STATUS_FILES', 'NOTIFY_FILES', 'WECOM_CARD_FILES')), ())
         for name in names:
             target = cls.app/name

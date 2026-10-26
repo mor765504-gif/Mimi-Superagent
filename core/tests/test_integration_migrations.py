@@ -2,6 +2,7 @@
 import sqlite3
 import tempfile
 import unittest
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -44,6 +45,14 @@ CONTEXT_V17_SQL = {
 }
 
 
+@contextmanager
+def historical_store_version(version):
+    """Run the real Store migrator against exactly the named historical registry."""
+    with patch('assisthub_core.store.MIGRATIONS', [(v, p) for v, p in MIGRATIONS if v <= version]), \
+            patch.object(contracts, 'SCHEMA_VERSION', version):
+        yield
+
+
 def seed_legacy_context(conn):
     """Exercise populated context tables on each historical baseline."""
     conn.execute("INSERT INTO context_items VALUES "
@@ -53,11 +62,19 @@ def seed_legacy_context(conn):
                  "(7,'context-fixture','update','fixture summary','active','fixture-key',4,'updated')")
 
 
-def assert_v17_context_upgrade(case, conn, table, old_sql, old_rows):
-    """Pin the intentional v17/v18 DDL changes and preserve every legacy field/row/FK."""
+def assert_context_upgrade(case, conn, table, old_sql, old_rows, target_version):
+    """Pin v17/v18 scope DDL and the sole v20 event commitment delta separately."""
     actual_sql = conn.execute('SELECT sql FROM sqlite_master WHERE name=?', (table,)).fetchone()[0]
+    digest = table == 'context_events' and target_version >= 20
+    with sqlite3.connect(':memory:') as expected:
+        expected.execute(CONTEXT_V17_SQL[table])
+        if digest:
+            expected.execute("ALTER TABLE context_events ADD COLUMN request_digest TEXT "
+                             "CHECK (request_digest IS NULL OR (length(request_digest) = 64 "
+                             "AND request_digest NOT GLOB '*[^0-9a-f]*'))")
+        expected_sql = expected.execute('SELECT sql FROM sqlite_master WHERE name=?', (table,)).fetchone()[0]
     # Whitespace is formatting; every column, CHECK, FK and UNIQUE must match.
-    case.assertEqual(' '.join(actual_sql.split()), ' '.join(CONTEXT_V17_SQL[table].split()))
+    case.assertEqual(' '.join(actual_sql.split()), ' '.join(expected_sql.split()))
     with sqlite3.connect(':memory:') as old:
         old.execute(old_sql)
         old_columns = old.execute('PRAGMA table_info("'+table+'")').fetchall()
@@ -66,10 +83,10 @@ def assert_v17_context_upgrade(case, conn, table, old_sql, old_rows):
     case.assertEqual(columns, old_columns + [
         (len(old_columns), 'owner_ref', 'TEXT', 1, "'legacy'", 0),
         (len(old_columns) + 1, 'scope', 'TEXT', 1, "'shared'", 0),
-    ])
+    ] + ([(len(old_columns) + 2, 'request_digest', 'TEXT', 0, None, 0)] if digest else []))
     case.assertEqual([tuple(r) for r in conn.execute('PRAGMA foreign_key_list("'+table+'")')], old_fks)
     case.assertEqual([tuple(r) for r in conn.execute('SELECT * FROM "'+table+'"')],
-                     [tuple(r) + ('legacy', 'shared') for r in old_rows])
+                     [tuple(r) + ('legacy', 'shared') + ((None,) if digest else ()) for r in old_rows])
 
 
 def source_v18_sql(old_sql):
@@ -95,8 +112,13 @@ class IntegrationMigrations(unittest.TestCase):
             waiting.record_waiting(conn, {"subject": "old waiting", "request_key": "waiting-old"}, now)
             events.record_event(conn, {"title": "old event", "starts_at": "2026-10-08T01:00:00+00:00",
                 "ends_at": "2026-10-08T02:00:00+00:00", "request_key": "event-old"}, now)
-            context.upsert_context(conn, {"subject_key": "old", "summary": "old scoped context",
-                "request_key": "context-old"}, now, owner_ref="fixture", scope="private")
+            # Historical v18 rows have no v20 request commitment. A failed Store
+            # migration does not make current digest-requiring APIs valid here.
+            conn.execute("INSERT INTO context_items VALUES ('context-v18','old',NULL,"
+                         "'old scoped context','active','medium',NULL,'fixture',NULL,1,"
+                         "'created','updated','fixture','private')")
+            conn.execute("INSERT INTO context_events VALUES (1,'context-v18','create',"
+                         "'old scoped context','active','context-old',1,'created','fixture','private')")
             conn.execute("INSERT INTO blobs VALUES ('fixture','text/plain',1,'today')")
             definitions = dict(conn.execute("SELECT name,sql FROM sqlite_master WHERE type='table'"))
             rows = {t: [tuple(r) for r in conn.execute('SELECT * FROM "'+t+'"')]
@@ -104,8 +126,8 @@ class IntegrationMigrations(unittest.TestCase):
         return definitions, rows
 
     def test_v18_to_v19_preserves_all_tables_rows_and_foreign_keys(self):
-        self.assertEqual(contracts.SCHEMA_VERSION, 19)
-        with tempfile.TemporaryDirectory() as td:
+        with historical_store_version(19), tempfile.TemporaryDirectory() as td:
+            self.assertEqual(contracts.SCHEMA_VERSION, 19)
             db = Path(td)/'db'
             definitions, rows = self.seed_v18(db)
             with Store(db, Path(td)/'blobs') as st:
@@ -142,19 +164,29 @@ class IntegrationMigrations(unittest.TestCase):
     def test_v18_supported_reader_and_writer_refuse_v19_without_writes(self):
         with tempfile.TemporaryDirectory() as td:
             db = Path(td)/'db'
-            with Store(db, Path(td)/'blobs') as st:
+            with historical_store_version(19), Store(db, Path(td)/'blobs') as st:
                 self.assertEqual(st.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '19')
+            before = db.read_bytes()
             with patch.object(contracts, 'SCHEMA_VERSION', 18):
                 with self.assertRaises(SchemaError):
                     open_reader(db)
                 with self.assertRaises(SchemaError):
                     Store(db, Path(td)/'blobs')
+            self.assertEqual(db.read_bytes(), before)
             with sqlite3.connect(db) as conn:
                 self.assertEqual(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '19')
 
     def test_zero_and_existing_baselines(self):
+        # Both the exact historical scope DDL and the current registry upgrade
+        # remain covered. Do not label current Store as a v18 runtime.
+        with historical_store_version(18):
+            self.check_zero_and_existing_baselines(18)
+        self.assertEqual(MIGRATIONS[-1][0], contracts.SCHEMA_VERSION)
+        self.check_zero_and_existing_baselines(contracts.SCHEMA_VERSION)
+
+    def check_zero_and_existing_baselines(self, target_version):
         for baseline in (0, 8, 9):
-            with self.subTest(baseline=baseline), tempfile.TemporaryDirectory() as td:
+            with self.subTest(baseline=baseline, target=target_version), tempfile.TemporaryDirectory() as td:
                 db = Path(td) / 'core.db'
                 definitions, rows = {}, {}
                 if baseline:
@@ -180,7 +212,7 @@ class IntegrationMigrations(unittest.TestCase):
                     self.assertEqual(st.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], str(contracts.SCHEMA_VERSION))
                     for table, sql in definitions.items():
                         if table in CONTEXT_V17_SQL:
-                            assert_v17_context_upgrade(self, st.conn, table, sql, rows[table])
+                            assert_context_upgrade(self, st.conn, table, sql, rows[table], target_version)
                             continue
                         if table == 'source_events':
                             # v18 appends only these three nullable columns; pin

@@ -374,6 +374,8 @@ class ContextMigrationTests(unittest.TestCase):
                 self.assertEqual(store.conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
 
     def test_v19_upgrade_retains_unprovable_events_without_inventing_request(self):
+        from assisthub_core import contracts
+        from core.tests.test_integration_migrations import historical_store_version
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             db = root/'db'
@@ -387,7 +389,9 @@ class ContextMigrationTests(unittest.TestCase):
                 conn.execute("INSERT INTO context_events VALUES(8,'c','update','latest','active','later-key',2,'now','alice','shared')")
                 rows = conn.execute('SELECT * FROM context_items').fetchall()
                 events = conn.execute('SELECT * FROM context_events').fetchall()
-            with Store(db, root/'blobs') as store:
+            # Scope this version-specific fixture to the real v20 registry;
+            # current context operations require the commitment introduced here.
+            with historical_store_version(20), Store(db, root/'blobs') as store:
                 self.assertEqual(store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '20')
                 self.assertEqual([tuple(r) for r in store.conn.execute('SELECT * FROM context_items')], rows)
                 self.assertEqual([tuple(r) for r in store.conn.execute('SELECT * FROM context_events')], [r+(None,) for r in events])
@@ -401,6 +405,7 @@ class ContextMigrationTests(unittest.TestCase):
                 new = dict(subject_key='subject', summary='new', expected_version=2, request_key='new')
                 self.assertTrue(store.command('upsert_context', new, NOW, owner_ref='alice')['applied'])
             with Store(db, root/'blobs') as store:
+                self.assertEqual(store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], str(contracts.SCHEMA_VERSION))
                 self.assertEqual(store.command('upsert_context', new, NOW, owner_ref='alice')['reason'], 'already_recorded')
 
     def test_failed_v20_migration_rolls_back_column_and_version(self):

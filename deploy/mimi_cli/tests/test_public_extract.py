@@ -39,6 +39,34 @@ class PublicExtractTests(unittest.TestCase):
             shutil.copyfile(REPO/name, target)
         return source
 
+    def test_current_core_foundation_closure_is_finite_without_ui_activation(self):
+        from assisthub_core.store import MIGRATIONS
+        from deploy.mimi_cli.payload import (
+            STUDENT_FILES, FOUNDATION_CORE_FILES, REGISTERED_CORE_FILES,
+            KNOWN_UI26_SOURCE_FILES,
+        )
+        expected = ('core/assisthub_core/ui26_task_restore.py',) + tuple(
+            'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 36))
+        self.assertEqual(REGISTERED_CORE_FILES, expected)
+        self.assertEqual(len(STUDENT_FILES), 173)
+        self.assertEqual(len(FOUNDATION_CORE_FILES), 10)
+        self.assertFalse(set(REGISTERED_CORE_FILES) & set(STUDENT_FILES + FOUNDATION_CORE_FILES))
+        self.assertFalse(set(KNOWN_UI26_SOURCE_FILES) & set(DISTRIBUTION_FILES))
+        for _, sql in MIGRATIONS:
+            self.assertIn(sql.relative_to(REPO).as_posix(), DISTRIBUTION_FILES)
+        compiled = payload(self.base/'installed', 'synthetic')
+        self.assertFalse(any('ui26_schema_' in str(p) for p in compiled))
+        for name in KNOWN_UI26_SOURCE_FILES:
+            self.assertNotIn(self.base/'installed/app'/name, compiled)
+        # The real source checkout has known UI siblings; an unknown sibling
+        # still refuses before any installation plan is returned.
+        source = self.source_fixture()
+        unknown = source/'core/assisthub_core/unknown_ui26.py'
+        unknown.write_text('# unknown fixture source\n')
+        with patch('deploy.mimi_cli.payload.__file__', str(source/'deploy/mimi_cli/payload.py')):
+            with self.assertRaisesRegex(ValueError, '^payload_core_source_unrecognized$'):
+                payload(self.base/'refused', 'synthetic')
+
     def test_exact_payload_source_layout_and_generated_plugin_mapping(self):
         expected_lark = (
             'adapters/lark_status/__init__.py',
@@ -119,10 +147,11 @@ print(json.dumps(origins, sort_keys=True))
             self.base/'install/profiles/synthetic/plugins'/plugin/name:
                 (self.destination/'deploy/hermes/plugins'/plugin/name).read_bytes()
             for plugin,name in profile_members})
-        # B15 plus the 24 School leaves not already in its Student baseline.
-        self.assertEqual(len(PATHS), 243)
+        # B15 + 24 School leaves + 17 current Core lifecycle dependencies.
+        # Student's accepted 173-path baseline remains fixed above.
+        self.assertEqual(len(PATHS), 260)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 249)
+        self.assertEqual(len(compiled), 266)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
