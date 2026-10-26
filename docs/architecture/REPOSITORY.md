@@ -97,7 +97,7 @@ Acceptance DAG 是独立于 Build DAG 的第二条依赖图，节点映射到 bu
 
 按范围选择可并行验收面：contract/API、state/persistence、migration、permissions/security、usage/cost、live read-only path、deployment/drift、UX/Lark。它们是可选验收面，不是每次改动都必须跑一遍的清单。
 
-acceptance worker 默认只读，不改产品代码。便宜模型适合大规模 evidence collection、acceptance 和 triage；强模型用于设计、根因综合和真正施工。需要写入才能证明的持久化、迁移、权限或外发检查，须使用已授权的隔离环境或明确授权范围，并保留 readback、idempotency 和 rollback；“验收”不新增生产或外发授权。
+acceptance worker 默认只读，不改产品代码。总控依据各任务所需能力、风险、延迟和实际可用资源，动态指定所有角色的模型、推理强度与服务档位；不按角色预设型号或高低档。完整规则见 [PRO_FIRST_ENGINEERING.md](PRO_FIRST_ENGINEERING.md#4-current-orchestration)。需要写入才能证明的持久化、迁移、权限或外发检查，须使用已授权的隔离环境或明确授权范围，并保留 readback、idempotency 和 rollback；“验收”不新增生产或外发授权。
 
 每个 acceptance worker 统一返回下列字段，不能只报“测试通过”：
 
@@ -129,7 +129,7 @@ acceptance worker 默认只读，不改产品代码。便宜模型适合大规�
 
 不要发现一个 FAIL 就立即启动一条串行修复链。总控先合并可收集的独立验收证据，按共同 root cause 聚类多个症状，区分产品、环境、harness、外部暂态、过期状态与已接受例外，再形成 Repair Wave；仍可执行的独立验收继续，不必等待阻塞节点。
 
-每个 repair package 绑定根因假设和证据、owner、允许路径、受影响 acceptance node 及 downstream dependency、修复验收与 rollback。互不冲突的 root cause 可由强施工 worker 并行修复；共享文件/接口仍保持单一 owner。acceptance worker 提交证据和 triage，不转身修改产品代码。
+每个 repair package 绑定根因假设和证据、owner、允许路径、受影响 acceptance node 及 downstream dependency、修复验收与 rollback。互不冲突的 root cause 可由按任务选定的施工 worker 并行修复；共享文件/接口仍保持单一 owner。acceptance worker 提交证据和 triage，不转身修改产品代码。
 
 修复后只重跑受影响 acceptance node 及其下游依赖闭包，不机械重跑整个验收树；接口或数据语义变化时据此更新影响范围。若证据推翻根因假设，先重新聚类，不把多个同源症状各开一条修复链。同一失败两轮无新证据仍按 BLOCKED 处理。
 

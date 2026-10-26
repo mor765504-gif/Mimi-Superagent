@@ -1,6 +1,6 @@
 # vNext18：D0.2 未完成能力的重启与修复计划
 
-日期：2026-10-18；口径更正与 PR 映射截至 2026-10-19。
+日期：2026-10-18；范围口径与 PR 映射截至 2026-10-19；模型路由更正于 2026-10-27。
 
 当前唯一入口为 [docs/program/NEXT.md](../../program/NEXT.md)。本页固定范围、工作包、依赖和验收口径，不创建第二个任务队列，也不存放运行时快照。
 
@@ -14,9 +14,9 @@
 
 ## 编排与运行时账本
 
-依用户 2026-10-02 / 2026-10-19 决定，Claude Opus 任 C0，T1-Core / T1-MM / T1-Ingest 为三个域分总控；Sol 6.1 High 通过无头 `codex exec` 施工，`features.multi_agent=false`，不用 Codex 原生 `spawn_agent` 编排。每个就绪包一个 worker，按 DAG 与写集 ownership 并行；共享 Core 接线由 I0 单一 owner 处理。审查由 Haiku 或 Sol read-only 执行，便宜杂活由 Gemini 3.8（agy）或 Haiku 承担；Chat Pro 可用时用于判断、设计和复核。
+依用户 2026-10-27 决定，总控、施工、审查、验收、杂务和接续的模型、推理强度、服务档位均不预设，由总控按任务明确指定并记入原任务/attempt。C0、T1-Core / T1-MM / T1-Ingest、I0 保留原职责；施工使用无头 `codex exec`，`features.multi_agent=false`，不用 Codex 原生 `spawn_agent` 编排。每个就绪包一个 worker，按 DAG、写集 ownership 与实际容量并行；共享 Core 接线仍由 I0 单一 owner 处理。审查和验收保持产品源码只读，权限不从模型名推导。
 
-Claude 五小时额度撞墙时 Sol 自动接续总控、恢复后交回；机制在控制平面，不在本仓库。总控约 300k 当前上下文交接，保持单一任务状态、原 owner 和唯一集成权威。例行命令和状态采集交确定性程序。完整现行规则见 [PRO_FIRST_ENGINEERING](../../architecture/PRO_FIRST_ENGINEERING.md#4-现行编排用户-2026-10-02--2026-10-19-决定)。
+配额、可用性或上下文边界触发接续时，显式选择后继的模型、推理强度和服务档位，或沿用该 run 已显式登记的后继选择，不使用固定替代型号。总控约 300k 当前上下文交接，模型容量要求更早时提前；保持单一任务状态、原 owner、deadline、累计预算和唯一集成权威。例行命令与状态采集交确定性程序。完整规则见 [PRO_FIRST_ENGINEERING](../../architecture/PRO_FIRST_ENGINEERING.md#4-current-orchestration)；仓库发布不证明外部控制平面已执行这些设置。
 
 运行时唯一可变账本：分支 `codex/vnext18-c0-20261018` 的 `work/vnext18/STATE.json`，由 C0 维护；同目录 `README.md` 是其只读投影。当前 owner、attempt、head、CI、阻塞和证据位置以该账本为准，本页不复制这些易变字段。计划编制只读该目录 README、STATE 的 `packages / build_dag / acceptance_dag / requirements / gates`，以及用户提供素材的第五至七节；本页 PR 表只保留带日期映射。
 

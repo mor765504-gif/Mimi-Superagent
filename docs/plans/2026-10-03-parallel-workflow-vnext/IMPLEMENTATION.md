@@ -1,9 +1,11 @@
 # 并行工程控制层 Implementation Plan
 
-> **For agentic workers:** 使用 superpowers:subagent-driven-development 或在无子代理能力时使用 superpowers:executing-plans。保持用户确定的 C0/C1、Sol High 实现和 Luna High 独立验收分工；不要假装派工。下列步骤和命令均为待执行项，不是本次测试结果。
+2026-10-27 路由更正：总控、施工、审查、验收、杂务和接续的模型、推理强度、服务档位均由总控按任务动态指定，无角色默认值。现行规则见 [工程执行原则](../../architecture/PRO_FIRST_ENGINEERING.md#4-current-orchestration)。下文原实验规模、阈值与已发生的结果不因此改写；它们不构成当前模型分配。
+
+> **For agentic workers:** 使用 superpowers:subagent-driven-development 或在无子代理能力时使用 superpowers:executing-plans。保持用户确定的 C0/C1、动态选型的施工与独立验收分工；不要假装派工。下列步骤和命令均为待执行项，不是本次测试结果。
 
 **Goal:** 在现有 CLI/Git 之上交付单机、可换班、资源感知且证据可追溯的薄工程控制层。
-**Architecture:** 本地独立 supervisor 与事务状态负责确定性准入，C0/C1提出受控请求，Sol只写包内源码，Luna不参与施工。GitHub仍是代码集成真相，产品Core与人物不改。先用受控进程与临时Git证明边界，再经授权连接本人CLI，最后才考虑生产入口。
+**Architecture:** 本地独立 supervisor 与事务状态负责确定性准入，C0/C1提出受控请求，施工 worker 只写包内源码，验收者不参与施工。GitHub仍是代码集成真相，产品Core与人物不改。先用受控进程与临时Git证明边界，再经授权连接本人CLI，最后才考虑生产入口。
 **Tech Stack:** Python 3.11+ 标准库、SQLite本地事务、Git worktree、现有Node/Python测试；Linux目标侧守卫与macOS控制机分别验证，不假设二者进程/锁语义完全相同。
 **Spec:** [WORKFLOW](WORKFLOW.md)、[CONTRACTS](CONTRACTS.md)、[VALIDATION](VALIDATION.md)、[CONTROL](CONTROL.md)。
 
@@ -13,7 +15,7 @@
 - 不改 `core/`、秘秘人物、Hermes运行时路由、Moodle功能、VPN或生产DB；工程状态与产品状态分开。
 - 当前工程先用已存在的调度方法实施新控制器，未验证的新控制器不能控制自己的生产合并/部署。
 - 不运行 `deploy/gha/RUN`、`ops/mimi-deploy` push、生产SSH、真实外发或私有记忆迁移。
-- 3普通Sol+1集成位、普通上限6、积压>2背压；350K/400K/450K/500K换班参数是试行值。
+- 3普通执行+1集成位、普通上限6、积压>2背压；350K/400K/450K/500K换班参数是试行值。
 - 旧C0 epoch与有效worker attempt分开；已接受效果不因租约到期重发或强杀；同UID绕过路径未关闭不宣称ENFORCED。
 - 所有测试先RED再GREEN，产品/环境/测试错误分开；必需测试0收集、skip或fixture缺失不能PASS。审查只覆盖受影响对象。
 - 一个包一个隔离写集；一次有意义的逻辑变更一个可回退提交。接口变化先更新本契约再继续。
@@ -45,7 +47,7 @@
 
 P8/I0独占 `.gitignore`、`.github/scripts/run_required_tests.py`、`.github/workflows/convergence-tests.yml`（仅必要时）、`.github/workflows/vps-run.yml`、新`deploy/gha/controlled-run.sh`和入口测试。必须先读当前文件；其它deploy脚本仅在P0确认显式handoff后接入，不能擅自全量替换。不能修改 `deploy/gha/RUN` 或推送触发部署的分支。
 
-P1接口文件若需调整，其他包交需求，P1 owner按版本变更；P8可在交接后注册，但不与P1同时写。P9新增验收驱动属于独立工程测试实现，由Sol编写，实际验收由新Luna执行；Luna不改驱动/断言/产品来消除FAIL。
+P1接口文件若需调整，其他包交需求，P1 owner按版本变更；P8可在交接后注册，但不与P1同时写。P9新增验收驱动属于独立工程测试实现，由施工 worker 编写，实际验收由独立验收者执行；验收者不改驱动/断言/产品来消除FAIL。
 
 ## 2. Build / Acceptance DAG
 
@@ -93,13 +95,13 @@ P2/P3可以在P1契约稳定后并行。P7的样例和指标可早做，真实�
   - test_atomic_claim：两个并发客户端认领同task，只产生一个有效attempt/资源预留；另一方不启动。
   - test_resources_and_auth：相交write_set或相同服务exclusive冲突；独立环境并行；已决定地区可由decision_refs读取但不生成额外授权。
   - test_event_transaction：状态和事件原子提交；同request_id同payload幂等，不同payload拒绝；DB重启保留seq/epoch，损坏时停写而非清库。
-  - test_principal_not_payload：自报C0/epoch无效；只读Luna不能claim/merge；C1只可处理原范围grant。
+  - test_principal_not_payload：自报C0/epoch无效；只读监工/验收者不能claim/merge；C1只可处理原范围grant。
 - [ ] **运行RED。** `python -m unittest discover -s engineering/parallel_control/tests -p 'test_store.py' -v && python -m unittest discover -s engineering/parallel_control/tests -p 'test_authority.py' -v && python -m unittest discover -s engineering/parallel_control/tests -p 'test_resources.py' -v`；保存目标断言的预期失败，不以缺环境/拼错路径代替。
 - [ ] **实现最小行为。** 采用单控制进程+Unix本地socket/显式受控入口，SQLite短事务。类型/命令白名单与数据迁移只属于工程库。原操作被取消但执行未停，资源不自动释放。
 - [ ] **运行GREEN与首次跨边界smoke。** 重跑上述命令并验证实际连接；exit0且必需断言全过，未执行的live另列。
 - [ ] **提交与交回。** 只交P1写集、测试与回退；C1复核后由I0/C0集成，worker不merge。
 
-### P2：独立supervisor与Sol/Luna runner适配
+### P2：独立supervisor与动态模型 runner 适配
 
 **Files:** 新增 `engineering/parallel_control/supervisor.py, runners.py`；测试 `engineering/parallel_control/tests/test_supervisor.py, tests/test_runners.py`。P8共享路径另见§1。
 
@@ -111,7 +113,7 @@ P2/P3可以在P1契约稳定后并行。P7的样例和指标可早做，真实�
   - test_parent_exit_survival：关闭模拟C0后受托进程不重启，输出回执只收一次；supervisor重启先inspect再决定。
   - test_spawn_uncertainty：STARTING后崩溃/返回丢失不二次spawn，缺可核对启动身份时UNKNOWN。
   - test_cancel_reap：取消请求不等于退出；只清理属于本attempt的进程树，不误杀PID复用进程。
-  - test_runner_binding：关闭stdin、argv不经shell插值、敏感env最小化；模型/effort变化被报告，不静默换账号；Luna产品工作树只读。
+  - test_runner_binding：关闭stdin、argv不经shell插值、敏感env最小化；模型/effort/service_tier 变化被报告，不静默换账号；验收者产品工作树只读。
 - [ ] **运行RED。** `python -m unittest discover -s engineering/parallel_control/tests -p 'test_supervisor.py' -v && python -m unittest discover -s engineering/parallel_control/tests -p 'test_runners.py' -v`；保存目标断言的预期失败，不以缺环境/拼错路径代替。
 - [ ] **实现最小行为。** sup由操作系统认可的独立启动方式托管，不假设start_new_session就一定穿过CLI沙箱。先合成进程，再经授权的真实CLI能力测试。worker不给GitHub主干/SSH/控制socket写凭据；做不到即ADVISORY。
 - [ ] **运行GREEN与首次跨边界smoke。** 重跑上述命令并验证实际连接；exit0且必需断言全过，未执行的live另列。
@@ -195,11 +197,11 @@ P2/P3可以在P1契约稳定后并行。P7的样例和指标可早做，真实�
 **Files:** 新增 `engineering/parallel_control/monitor.py, metrics.py, evaluator.py, eval_cases.json`；测试 `engineering/parallel_control/tests/test_monitor.py, tests/test_metrics.py, tests/test_evaluator.py`。P8共享路径另见§1。
 
 **Interfaces:**
-- Consumes：P1事件和决定索引；P6 EvidenceRecord接口；Luna仅分析受限证据。
+- Consumes：P1事件和决定索引；P6 EvidenceRecord接口；监工仅分析受限证据。
 - Produces：`classify_event/verify_receipt/summarize_metrics`（精确类型见CONTRACTS）。
 
 - [ ] **写行为失败测试。**
-  - test_incident_dedup：同故障同证据10次只通知一次；新证据更新同incident，不启动10个Luna。
+  - test_incident_dedup：同故障同证据10次只通知一次；新证据更新同incident，不启动10个监工会话。
   - test_receipt_tampering：worker修改断言或虚报PASS不能晋级；跳过/0tests/旧CI/未知回执被识别。
   - test_metrics_cost：累计usage按session/attempt去重求差，缺字段unknown；所有失败/评审/接班计入，不把订阅换算成API价。
   - test_decisions_and_counterexamples：已给地区不再问；成对有错/无错样例区分误放行与误阻断，不以多数票验真。
@@ -240,13 +242,13 @@ P2/P3可以在P1契约稳定后并行。P7的样例和指标可早做，真实�
   - test_budget_and_failures：无BudgetGrant只允许dry-run；超预算停新任务，保留失败/超时，不挑最佳样本。
   - test_report_boundaries：报告已接受工作、时间/成本/人工介入与不确定；不能由24次pilot输出T0排名或虚构加速。
 - [ ] **运行RED。** `python -m unittest discover -s engineering/parallel_control/acceptance -v`；保存目标断言的预期失败，不以缺环境/拼错路径代替。
-- [ ] **实现最小行为。** Sol写测试/实验驱动，新Luna只执行对应验收节点；修复交回Sol。故障先绿再真人CLI pilot，再经独立批准做模型性能24次。验收后按受影响断言复验，不重标旧证据。
+- [ ] **实现最小行为。** 施工 worker 写测试/实验驱动，独立验收者只执行对应验收节点；修复交回施工 worker。故障先绿再真人CLI pilot，再经独立批准做模型性能24次。验收后按受影响断言复验，不重标旧证据。
 - [ ] **运行GREEN与首次跨边界smoke。** 重跑上述命令并验证实际连接；exit0且必需断言全过，未执行的live另列。
 - [ ] **提交与交回。** 只交P9写集、测试与回退；C1复核后由I0/C0集成，worker不merge。
 
 ## 4. 收尾与真实启用
 
-先冻结RC，然后按VALIDATION映射派临时Luna。不同端口/目录/DB可并行，同生产目标绝不靠不同worktree允许并发。验收失败先归PRODUCT_DEFECT、ENVIRONMENT、TEST_HARNESS、EXTERNAL_TRANSIENT、STALE_STATE；同失败两轮无新证据只阻塞相应节点。
+先冻结RC，然后按VALIDATION映射派临时验收者。不同端口/目录/DB可并行，同生产目标绝不靠不同worktree允许并发。验收失败先归PRODUCT_DEFECT、ENVIRONMENT、TEST_HARNESS、EXTERNAL_TRANSIENT、STALE_STATE；同失败两轮无新证据只阻塞相应节点。
 
 至少运行：
 

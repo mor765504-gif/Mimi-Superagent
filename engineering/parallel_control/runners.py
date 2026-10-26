@@ -6,6 +6,7 @@ Same-UID access and native CLI parent survival remain ADVISORY / COLD.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 from typing import Protocol
@@ -21,6 +22,24 @@ _ENV_KEYS = frozenset(('PATH', 'HOME', 'CODEX_HOME', 'TMPDIR', 'LC_ALL',
                        'SSL_CERT_FILE', 'SSL_CERT_DIR', 'PYTHONDONTWRITEBYTECODE'))
 
 
+def _explicit_choice(value: object) -> bool:
+    # Availability belongs to the host/CLI. Only reject malformed or option-like
+    # tokens here; never infer a model, effort, tier or permission from a role.
+    return (isinstance(value, str) and bool(value) and value.isprintable()
+            and not any(char.isspace() for char in value) and not value.startswith('-'))
+
+
+def _codex_argv(*, cli_path: str, cwd: Path, model_id: str, effort: str,
+                service_tier: str, sandbox: str, prompt: str,
+                acceptance: bool) -> tuple[str, ...]:
+    # Fixed keys plus TOML-compatible string encoding prevent config injection.
+    return (cli_path, 'exec', '--model', model_id,
+            '-c', 'model_reasoning_effort=' + json.dumps(effort, ensure_ascii=False),
+            '-c', 'service_tier=' + json.dumps(service_tier, ensure_ascii=False),
+            '--sandbox', sandbox, *(_ACCEPTANCE_POLICY if acceptance else ()),
+            '--cd', str(cwd), '--json', '--', prompt)
+
+
 @dataclass(frozen=True, kw_only=True)
 class RunnerBinding:
     runner_ref: str
@@ -28,6 +47,8 @@ class RunnerBinding:
     cwd: Path
     model_id: str
     effort: str
+    service_tier: str | None = None
+    sandbox: str | None = None
     kind: str = 'synthetic'
     cancel_grants: tuple[str, ...] = ()
     environment: tuple[tuple[str, str], ...] = ()
@@ -50,22 +71,27 @@ class RunnerBinding:
             raise ValueError('environment must be explicitly bound without credentials')
         if not isinstance(self.cancel_grants, tuple) or any(not isinstance(g, str) or not g for g in self.cancel_grants):
             raise ValueError('cancel grants must be immutable host references')
+        if self.kind == 'codex':
+            if (not all(_explicit_choice(value) for value in (self.model_id, self.effort, self.service_tier))
+                    or self.sandbox not in ('read-only', 'workspace-write')
+                    or not self.argv[-1] or self.argv[-1] == '-'):
+                raise ValueError('explicit model, effort, service tier, sandbox and literal prompt required')
         if self.acceptance_source is not None:
+            if not isinstance(self.acceptance_source, str):
+                raise ValueError('acceptance source must be an absolute path')
             source = Path(self.acceptance_source)
             workspace = self.cwd.resolve()
-            if (self.kind != 'codex' or self.model_id != 'gpt-6-luna'
+            if (self.kind != 'codex' or self.sandbox != 'workspace-write'
                     or not source.is_absolute() or not source.is_dir()
                     or source.resolve().is_relative_to(workspace)
                     or workspace.is_relative_to(source.resolve())):
                 raise ValueError('acceptance source must be outside writable workspace')
         if self.kind == 'codex':
-            sandbox = ('read-only' if self.model_id == 'gpt-6-luna' and self.acceptance_source is None
-                       else 'workspace-write')
-            if (self.model_id not in ('gpt-6.1-sol', 'gpt-6-luna') or self.effort != 'high'
-                    or self.argv != (self.argv[0], 'exec', '--model', self.model_id,
-                        '-c', 'model_reasoning_effort="high"', '--sandbox', sandbox,
-                        *(_ACCEPTANCE_POLICY if self.acceptance_source is not None else ()), '--cd', str(self.cwd), '--json', '--', self.argv[-1])):
-                raise ValueError('model, effort or sandbox binding mismatch')
+            if self.argv != _codex_argv(cli_path=self.argv[0], cwd=self.cwd,
+                    model_id=self.model_id, effort=self.effort, service_tier=self.service_tier,
+                    sandbox=self.sandbox, prompt=self.argv[-1],
+                    acceptance=self.acceptance_source is not None):
+                raise ValueError('model, effort, service tier or sandbox binding mismatch')
 
     def env(self) -> dict[str, str]:
         return dict({'PATH': os.defpath, 'LC_ALL': 'C', 'PYTHONDONTWRITEBYTECODE': '1'}, **dict(self.environment))
@@ -99,24 +125,25 @@ class RunnerPort(Protocol):
 
 
 def codex_binding(*, cli_path: Path, cwd: Path, runner_ref: str, model_id: str,
-                  effort: str, prompt: str, cancel_grants: tuple[str, ...] = (),
+                  effort: str, service_tier: str, sandbox: str, prompt: str,
+                  cancel_grants: tuple[str, ...] = (),
                   environment: tuple[tuple[str, str], ...] = (),
                   acceptance_source: Path | None = None) -> RunnerBinding:
-    """CLI 0.160.0 argv (locally verified help); no model call or account fallback.
+    """Explicit task choices for the host-approved CLI; no model/account fallback.
 
     Existing CLI configuration remains enabled: provider, upstream URL and account
     are left to the host-approved route. Snapshot HOME/CODEX_HOME path selectors
     so environment scrubbing does not redirect config/auth lookup. Explicit host
     environment selectors take precedence; no config/auth file is read or copied.
     Scrubbing is not evidence that the upstream route/account is known or isolated.
-    Host must verify the configured route and actual model/version/support before
-    enabling a real run. This remains ADVISORY / COLD.
+    Host must verify the configured route and actual model/version/effort/tier
+    support before enabling a real run. Unsupported choices must surface through
+    the host/CLI, never a silent substitute. This remains ADVISORY / COLD.
     """
-    if (model_id not in ('gpt-6.1-sol', 'gpt-6-luna') or effort != 'high'
+    if (not all(_explicit_choice(value) for value in (model_id, effort, service_tier))
+            or sandbox not in ('read-only', 'workspace-write')
             or not isinstance(prompt, str) or not prompt or prompt == '-'):
-        raise ValueError('unsupported explicit model/effort or empty prompt')
-    sandbox = ('read-only' if model_id == 'gpt-6-luna' and acceptance_source is None
-               else 'workspace-write')
+        raise ValueError('explicit model, effort, service tier, sandbox and literal prompt required')
     if not isinstance(environment, tuple):
         raise ValueError('explicit host environment must be immutable')
     # Preserve only existing configuration-location selectors by default. Do not
@@ -127,11 +154,11 @@ def codex_binding(*, cli_path: Path, cwd: Path, runner_ref: str, model_id: str,
     explicit_keys = {key for key, _ in environment}
     environment = tuple((key, value) for key, value in selected.items()
                         if key not in explicit_keys) + environment
-    argv = (str(cli_path), 'exec', '--model', model_id,
-            '-c', 'model_reasoning_effort="high"', '--sandbox', sandbox,
-            *(_ACCEPTANCE_POLICY if acceptance_source is not None else ()),
-            '--cd', str(cwd), '--json', '--', prompt)
+    argv = _codex_argv(cli_path=str(cli_path), cwd=cwd, model_id=model_id,
+        effort=effort, service_tier=service_tier, sandbox=sandbox, prompt=prompt,
+        acceptance=acceptance_source is not None)
     return RunnerBinding(runner_ref=runner_ref, argv=argv, cwd=cwd,
-                         model_id=model_id, effort=effort, kind='codex',
+                         model_id=model_id, effort=effort, service_tier=service_tier,
+                         sandbox=sandbox, kind='codex',
                          cancel_grants=cancel_grants, environment=environment,
                          acceptance_source=None if acceptance_source is None else str(acceptance_source.resolve()))

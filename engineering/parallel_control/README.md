@@ -24,6 +24,38 @@ counts. It omits tokens, configuration, task text, operation identities and raw
 output references. `capabilities` is a static inventory and does not load host code.
 Denied commands return nonzero and omit private exception details.
 
+## Explicit task routing
+
+The controller chooses `model_id`, `effort`, and `service_tier` for each task,
+including review, acceptance and succession. `codex_binding()` requires all three
+plus an explicit `sandbox` (`read-only` or `workspace-write`). There is no model
+allowlist, fixed effort/tier, or model-name-to-permission mapping. Missing,
+malformed, or mismatched binding fields fail before process launch; the binding
+never chooses a fallback model or account. Host code must supply every field when
+upgrading an existing Codex caller. Synthetic test bindings keep their existing
+non-model behavior and may omit the new fields.
+
+The factory passes the chosen model through `--model`, and the chosen effort and
+tier as separate `-c model_reasoning_effort=...` and `-c service_tier=...` string
+values. The complete argv must match the immutable binding. Existing configured
+provider/account routing and the explicit environment allowlist remain intact.
+The [Codex configuration reference](https://developers.openai.com/codex/config-reference)
+defines effort and tier as model/client-dependent strings; validate actual host
+support before a live run. A constructed argv proves requested settings only.
+Trusted runtime observation is separate; absent observed values remain UNKNOWN.
+
+Acceptance may use any explicitly chosen supported model. If test artifacts need
+a writable workspace, pass `acceptance_source` outside that workspace together
+with `sandbox='workspace-write'`; the source/workspace separation and exclusions
+for ambient temporary write roots remain enforced by this binding contract.
+
+Existing persisted Codex bindings without explicit tier/sandbox must be
+reconciled through their original host before upgrading that host's active runs.
+Do not edit an in-flight manifest, fabricate a missing selection or replay an
+UNKNOWN attempt. This package does not modify the external Mac control-plane
+`dispatch.sh` or `controller_failover.py`, discover model availability, or enable
+autonomous succession. Live host acceptance remains separate.
+
 ## Host binding and approved effects
 
 The CLI loads only `<state-root>/host_binding.py`, whose `bind(state_root)` returns

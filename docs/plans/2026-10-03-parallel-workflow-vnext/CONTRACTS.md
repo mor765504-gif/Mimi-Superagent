@@ -1,5 +1,7 @@
 # 并行控制接口约定 v1
 
+2026-10-27 路由更正：总控、施工、审查、验收、杂务和接续的模型、推理强度、服务档位均由总控按任务动态指定，无角色默认值。现行规则见 [工程执行原则](../../architecture/PRO_FIRST_ENGINEERING.md#4-current-orchestration)。下文原实验规模、阈值与已发生的结果不因此改写；它们不构成当前模型分配。
+
 状态：实施契约；各接口的实际完成度以 DELIVERY 为准，未验收扩展不视为可用 API。只用于开发侧，绝不映射成秘秘产品 Core 的新增业务状态。
 
 ## 1. 数据与信任
@@ -11,7 +13,7 @@
 | TaskSpec | `task_id, repo_id, goal, acceptance_refs, base_sha, dependency_versions, dependencies, read_set, write_set, resource_claims, auth_refs, budget_ref, lane, priority_class`；追加 `decision_refs` 和 `assumption_status`（observed/documented/unverified） |
 | Attempt | `attempt_id, task_id, generation, state, runner_ref, process_ref, result_refs`；task 稳定，attempt 重试才递增 |
 | ControlRequest | `request_id, expected_revision, action, payload`；认证 principal、epoch、权限来自调用通道的 HostContext，不相信 payload 自述 |
-| HostContext | `principal_ref, role, controller_epoch, grant_ref, repo_id`；仅受控入口可创建，Luna 只有观测/验收提交范围 |
+| HostContext | `principal_ref, role, controller_epoch, grant_ref, repo_id`；仅受控入口可创建，验收者只有观测/验收提交范围 |
 | ResourceClaim | `resource_id, mode(shared/exclusive), scope, generation`；代码路径与效果目标分开，部署默认主机级 exclusive |
 | Operation | `op_id, kind, target_ref, payload_digest, expected_target_version, grant_ref, state, executor_ref, result_refs`；同 op_id 不接受不同 digest |
 | EvidenceRecord | `evidence_id, producer, candidate_sha, target_sha, environment_ref, dependency_digest, fixture_digest, assertion_digest, command_ref, observed_at, outcome, output_refs, valid_until`；旧证据不改标新提交 |
@@ -38,7 +40,7 @@ C0：`ACTIVE → PREPARING → DRAINING → RETIRED`；successor先READ_ONLY。h
 签名均为Python；`Store`为P1内部状态事务对象，跨进程调用通过 `ControlClient`。宿主适配器可实现相同Protocol，不复制业务状态。
 
 - P1 `dispatch(request: ControlRequest, ctx: HostContext) -> ControlResult`；`snapshot(repo_id: str) -> StateView`；`events(after_seq: int, limit: int) -> list[Event]`。action白名单：register_task、claim、transition、reserve_resources、release_resources、accept_operation、settle_operation、record_evidence、append_observation、prepare_handoff、activate_successor、set_capacity。各action有typed payload，不是任意SQL或shell。
-- P2 `RunnerPort.start(attempt: Attempt, binding: RunnerBinding) -> ProcessRef`、`inspect(process: ProcessRef) -> ProcessObservation`、`cancel(process: ProcessRef, grant_ref: str) -> CancelReceipt`。stdin关闭，输出进入私有文件；模型ID/effort为启动时绑定，不静默fallback。普通C0关闭不能杀独立supervisor。
+- P2 `RunnerPort.start(attempt: Attempt, binding: RunnerBinding) -> ProcessRef`、`inspect(process: ProcessRef) -> ProcessObservation`、`cancel(process: ProcessRef, grant_ref: str) -> CancelReceipt`。stdin关闭，输出进入私有文件；模型ID/effort/service_tier为总控逐任务显式选择并在启动时绑定，sandbox独立指定，不静默fallback。`codex_binding()` 的这四个参数必填；synthetic runner 不调用模型，新增字段可为 None。现有 RuntimeCapabilities 仍只提供已实现的 model_id/effort 观测，服务档位只由可信回执证明，缺失保持 UNKNOWN，不把请求值当实际观测。普通C0关闭不能杀独立supervisor。
 - P3 `EffectPort.prepare(op: Operation, ctx: HostContext) -> PreparedEffect`、`execute(prepared_ref: str) -> EffectReceipt`、`reconcile(op_id: str) -> EffectReceipt`。只执行宿主审核的named action和argv，不从模型接受shell串。接受与实际执行前都查有效授权、目标版本及fencing状态；无法核实拒绝新动作。
 - P4 `prepare_successor(ctx: HostContext) -> Checkpoint`、`reconcile_successor(checkpoint_id: str, observations: list[Observation]) -> Readiness`、`activate_successor(checkpoint_id: str, expected_epoch: int, new_principal: str) -> Lease`。新C0写权仅在全部已启用sink承认新epoch或唯一执行端完成切换后开放；合法worker attempt与C1范围grant另行检查，不随epoch误废弃。
 - P4 `context_action(sample: ContextSample, policy: ContextPolicy) -> ContextAction`。`ContextSample`区分current_tokens与cumulative_tokens；前者unknown则返回需阶段核对，不用后者代替。

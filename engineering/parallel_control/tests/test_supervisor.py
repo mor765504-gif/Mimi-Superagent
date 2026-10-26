@@ -52,6 +52,30 @@ class SupervisorTests(unittest.TestCase):
         restarted=Supervisor(supervisor.root,bindings=(binding,))
         self.assertEqual(restarted.start(attempt,binding),process)
         self.assertEqual(restarted.inspect(process).state,'RUNNING')
+    def test_legacy_synthetic_receipt_keeps_restart_and_cancel_binding(self):
+        supervisor,binding,attempt,process=self.start()
+        receipt=supervisor.root/attempt.attempt_id/'starting.json'
+        output=supervisor.root/attempt.attempt_id/'stdout.log'
+        self.until(lambda: output.exists() and output.read_text().strip()=='ready')
+        original=receipt.read_text()
+        legacy=json.loads(original)
+        legacy['binding'].pop('service_tier',None)
+        legacy['binding'].pop('sandbox',None)
+        receipt.write_text(json.dumps(legacy))
+        try:
+            restarted=Supervisor(supervisor.root,bindings=(binding,))
+            # The legacy receipt must still authorize this exact runner's grant.
+            self.assertEqual(restarted.cancel(process,'cancel-test').state,'CANCEL_REQUESTED')
+            self.until(lambda: restarted.inspect(process).state=='CANCELLED')
+            self.assertEqual(restarted.reserve(attempt,binding),process.start_token)
+            self.assertEqual(restarted.start(attempt,binding),process)
+            for changed in (replace(binding,service_tier='fast'),
+                            replace(binding,sandbox='read-only')):
+                owner=Supervisor(supervisor.root,bindings=(changed,))
+                with self.assertRaises(ValueError): owner.reserve(attempt,changed)
+                self.assertEqual(owner.cancel(process,'cancel-test').reason,'cancel_grant_denied')
+        finally:
+            receipt.write_text(original)
     def test_starting_without_identity_never_respawns(self):
         from unittest.mock import patch
         supervisor,binding,attempt=self.setup_runner()

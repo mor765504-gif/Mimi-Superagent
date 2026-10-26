@@ -152,6 +152,12 @@ def _signal_checked(pid: int, identity: str, sig: int):
 
 def _manifest(binding: RunnerBinding):
     data = asdict(binding)
+    # Preserve legacy synthetic receipts without weakening exact comparisons.
+    # Codex choices are mandatory and must always remain in the manifest.
+    if binding.kind == 'synthetic':
+        for name in ('service_tier', 'sandbox'):
+            if data[name] is None:
+                data.pop(name)
     data['cwd'] = str(binding.cwd)
     return json.loads(json.dumps(data))
 
