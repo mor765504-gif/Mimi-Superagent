@@ -82,7 +82,8 @@ class BiliPreferencesConsumer:
                                       'version': current['version']}
                 continue
             if operation == 'collect' and self.folder_id is None:
-                raise ValueError('Host-authorized favorite folder required')
+                results[operation] = {'allowed': False, 'reason': 'favorite_folder_pending', 'version': current['version']}
+                continue
             payload = {**video, 'score': value, 'threshold': threshold}
             if operation == 'collect':
                 payload['folder_id'] = self.folder_id
@@ -106,6 +107,7 @@ class BiliPreferencesConsumer:
                 if self.authorized(principal, operation) is not True:
                     raise BiliAPIError('SOURCE_GRANT_REVOKED')
                 latest = self.preferences.get(principal, profile)
+                results[operation].update(effect_version=decision['version'], version=latest['version'])
                 if not latest['values']['auto_collect_follow_enabled']:
                     raise BiliAPIError('PREFERENCE_REVOKED')
                 receipt = self.api.collect(video['aid'], self.folder_id) if operation == 'collect' else self.api.follow(video['mid'])
