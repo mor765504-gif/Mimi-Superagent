@@ -4,6 +4,7 @@ Apply ui26_schema_asr.sql through I0 migration registration, not from this modul
 No provider call on construction/import. No browser-granted identity or consent.
 """
 from copy import deepcopy
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
 import uuid
@@ -152,8 +153,9 @@ class ASRService:
     materials is U09 AttachmentMaterials; executor is NativeASRExecutor. No second
     database, copied job runner or private lab state store is introduced.
     """
-    def __init__(self, core_store, materials, executor):
+    def __init__(self, core_store, materials, executor, *, request_authority=None):
         self.store, self.materials, self.executor = core_store, materials, executor
+        self.request_authority = request_authority
 
     def _row(self, binding, key):
         with self.store._lock:
@@ -188,6 +190,17 @@ class ASRService:
         if operation == 'prepare':
             return self._prepare(binding, key, payload, identity)
         row = self._row(binding, key)
+        try:
+            gate = (self.request_authority(operation, deepcopy(row), deepcopy(identity))
+                    if self.request_authority is not None else nullcontext())
+            with gate:
+                return self._execute(operation, binding, key, row, identity)
+        except PermissionError:
+            capability = dict(status='needs_authorization', data=None, gaps=['current_processing_authority_required'],
+                evidence_refs=[], usage_refs=[], job_ref=row['attempt_id'])
+            return self._receipt(dict(row, state='needs_authorization'), capability)
+
+    def _execute(self, operation, binding, key, row, identity):
         resume = True
         if operation == 'submit':
             # Commit this claim BEFORE any external work. A lost acknowledgement

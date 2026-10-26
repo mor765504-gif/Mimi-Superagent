@@ -41,15 +41,18 @@ def load_key(path):
 
 
 class TurnSigner:
-    def __init__(self, key, *, owner, chat, clock=time.time):
-        if not isinstance(key, bytes) or len(key) != 32 or not owner or not chat:
+    def __init__(self, key, *, owner, chat, clock=time.time, profile='secretary-school'):
+        # Explicit trusted-host opt-in; omitted profile preserves the school gate.
+        if (not isinstance(key, bytes) or len(key) != 32 or not owner or not chat or
+                type(profile) is not str or not profile.strip() or profile != profile.strip()):
             raise ValueError('turn_binding_required')
         self.key, self.owner, self.chat, self.clock = key, owner, chat, clock
+        self.profile = profile
 
     def check_event(self, event):
         if (not isinstance(event, dict) or set(event)-{'sender','chat','profile','event_id','text','upload'} or
             event.get('sender') != self.owner or event.get('chat') != self.chat or
-            event.get('profile') != 'secretary-school' or not isinstance(event.get('event_id'),str) or
+            event.get('profile') != self.profile or not isinstance(event.get('event_id'),str) or
             not 0 < len(event['event_id']) <= 256 or not isinstance(event.get('text'),str) or len(event['text']) > 24000):
             raise ValueError('untrusted_school_turn')
         upload=event.get('upload')
