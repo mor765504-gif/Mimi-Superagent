@@ -1,0 +1,256 @@
+{
+  "created_at": "2026-10-26T00:45:02.625605+00:00",
+  "scope": "Fixed a8 construction candidate; U13 supplemental absent at one read; not RC accepted",
+  "manifest": {
+    "path": ".local/integration-inputs-a8.json",
+    "sha256": "43457af5f52d4a0fdf65d7948a15e94e80670c57f00222b5cec47c6304619ca4"
+  },
+  "inputs": [
+    {
+      "id": "U01",
+      "feature_id": "target_role",
+      "lab_head": "2c34c86b2aab81b7f75ff54fbabf2b443be63514",
+      "backend_head": "679dad33c6dbf9c481f721aef30203584ab2e34f"
+    },
+    {
+      "id": "U02",
+      "feature_id": "groups",
+      "lab_head": "07e7f68d39ba5429d8c972b1c503debf51a666ba",
+      "backend_head": "71a508929e94eaf649b7feb64e579cd94d2a1c2b"
+    },
+    {
+      "id": "U03",
+      "feature_id": "mimi_today_brief",
+      "lab_head": "846001ef0921a7844104a87cd993130b8d8fc92b",
+      "backend_head": "29228778ec9a56d65ab446b30df97166ac15d4da"
+    },
+    {
+      "id": "U04",
+      "feature_id": "mimi_tasks",
+      "lab_head": "6da6e2c6cfe40cc12cc1864680a16730342a637a",
+      "backend_head": "2711a7572ab56ee08a8f92b436d7b38478ca2ada"
+    },
+    {
+      "id": "U05",
+      "feature_id": "mimi_memory",
+      "lab_head": "bd5e547168b0306da100ec8cf96dc34651469e98",
+      "backend_head": "c64f9c74a24073a6d9695dbaf3458706710c27a8"
+    },
+    {
+      "id": "U06",
+      "feature_id": "mimi_feed_source",
+      "lab_head": "102ab413849c49cc2ad69c3ef96ccf7362646e09",
+      "backend_head": "ed471ba0a4e2466754091b203d9528b3db2d4767"
+    },
+    {
+      "id": "U07",
+      "feature_id": "connections",
+      "lab_head": "4169249fff6f5bafb13c090a7b2208bb59a2478c",
+      "backend_head": "1caa5f2251cbe88cee5d6194fd9d6fa75b2e2444"
+    },
+    {
+      "id": "U08",
+      "feature_id": "preferences",
+      "lab_head": "527e72aac947397d0f7ed2f978d91bd41cc9858b",
+      "backend_head": "d84b82efc6b71e23e2ee31a903d1692e731d5bb4"
+    },
+    {
+      "id": "U09",
+      "feature_id": "attachments",
+      "lab_head": "0d91bb21ebabae685401b2e40e740e480a41b54e",
+      "backend_head": "d77f3da6a0187a3f7c14cc515b23e3587f74f4ca"
+    },
+    {
+      "id": "U10",
+      "feature_id": "asr",
+      "lab_head": "10cb68313f20fc0d1f2bad7d82220ce71a0e4143",
+      "backend_head": "1dfdd015e6db92783e90b3bc0b90e01babf54622"
+    },
+    {
+      "id": "U11",
+      "feature_id": "approval",
+      "lab_head": "926bc6f28619ceb3ea47b3b0981fcb20d2a15bfc",
+      "backend_head": "4d91031f4c8151fcea4f13ceb8ba2d2053069bae"
+    },
+    {
+      "id": "U12",
+      "feature_id": "notifications",
+      "lab_head": "438fedc0f84931cd812143aadb43311b500d2479",
+      "backend_head": "30feeb7a471fc83171d628ca0198facc8cd2ff38"
+    },
+    {
+      "id": "U13",
+      "feature_id": "gu_renderer",
+      "lab_head": "6d0f1b65a7c6e46cc59cfec7ddbbeb932be1cc1f",
+      "backend_head": "c04408dedaee7cace8de8c5bc3eea24a32c2f6e9"
+    },
+    {
+      "id": "U14",
+      "feature_id": "gu_actions",
+      "lab_head": "00ab13cc10e0356843aeddd85084eb711bc874a5",
+      "backend_head": "102588b0128bf66920cc7c40c865e1ebb7b3ac71"
+    },
+    {
+      "id": "U15",
+      "feature_id": "org_formal",
+      "lab_head": "812c7eb8b73eb52a1e9dc62cfcba44863fe4696c",
+      "backend_head": "e42b527934ecdf7548ba4a0cde56e50a47466d04"
+    },
+    {
+      "id": "U16",
+      "feature_id": "org_actual",
+      "lab_head": "15b1e2a4386013203c02832cc5ccb1cbfd08c16e",
+      "backend_head": "88ae2090e2f487218a361c7158b05a0dce371360"
+    },
+    {
+      "id": "U17",
+      "feature_id": "workshop_hold_stop",
+      "lab_head": "1e2e34de2f01fd10430912137d494b2781540ade",
+      "backend_head": "a792bf0c858619a47d514c377f22da65977dc0b2"
+    },
+    {
+      "id": "U18",
+      "feature_id": "workshop_redo",
+      "lab_head": "284264f161a03368b9b1179aebfb351945801640",
+      "backend_head": "75492eeecb7d2a85dfe061968f5cbb42f66c138c"
+    },
+    {
+      "id": "U19",
+      "feature_id": "workshop_accept",
+      "lab_head": "7efcdf8d4391947e48792de5329b4a9f6d439b12",
+      "backend_head": "64e5ed536a0656a45d8a50dc57b71cf5cc468857"
+    },
+    {
+      "id": "U20",
+      "feature_id": "workshop_deliver",
+      "lab_head": "0820c4f7e7ecc49733a84074c72d4cb596771bb8",
+      "backend_head": "fe52d57f622c58a830537baadfdde4bddce0ea97"
+    },
+    {
+      "id": "U21",
+      "feature_id": "workshop_flags",
+      "lab_head": "3c42329064ba421230d51b3f48515b07bf323b80",
+      "backend_head": "89090e7cff99044ad1e1a17d5a4c2121194253e8"
+    },
+    {
+      "id": "U22",
+      "feature_id": "routines_guard",
+      "lab_head": "20e044403ad51e4ddc155c3a0179b4dcbf0ec493",
+      "backend_head": "64c6e9712dd5d3d51aa168363150a02950fa8b11"
+    },
+    {
+      "id": "U23",
+      "feature_id": "mimi_goals",
+      "lab_head": "c9a598358e2632a345897ebf8f34806fde41d7e8",
+      "backend_head": "b139587bcdcef8917e00fb86d1c67ad30d584529"
+    },
+    {
+      "id": "U24",
+      "feature_id": "mimi_feed_state",
+      "lab_head": "55e246d6cc38dad993855b33813b4fbe444e7a43",
+      "backend_head": "4867db4e5ff4e773d722e249cd9f49e6ddb831e0"
+    },
+    {
+      "id": "U25",
+      "feature_id": "chat_feedback",
+      "lab_head": "4e409d5cc90cd8138c95ec1e8f0d053bccf07b29",
+      "backend_head": "487c06c57e6e81a278b096aa293f5fb6d281202d"
+    },
+    {
+      "id": "U26",
+      "feature_id": "gu_injection",
+      "lab_head": "ede34ac717abc332020a27edbec2194d16c2dbfe",
+      "backend_head": "607e393841a0c95b84774e0b30cfa3dc587c899d"
+    }
+  ],
+  "all_52_frozen_inputs_are_ancestors": true,
+  "repos": {
+    "ui": {
+      "start": "cd29db5cb60d532191c480ef204ba85fab34e2b6",
+      "merged_head": "102059736e7f1220fe7b0e7f63d058e8c1a3585e",
+      "new_shared_files_committed": false,
+      "working_sha256": "3c3fe9e7fdbe450e1a1e8cc06f77817f00b7d8f5e2266c9aad94944d04a1d00d",
+      "working_files": {
+        "tests/integration/ui26/asr-browser-check.mjs": "1d949b14eb9a3e0e0fa07b54a64b5588c8241ac2f7be8e3217936f0553d456ce",
+        "tests/integration/ui26/asr_candidate.py": "d35e892df8e0b4ea38eb07bd3bc96564be3f9afddd769f646c5cf1b3418263df",
+        "tests/integration/ui26/native_asr_checks.py": "261390730a19b63e6cea2bc2032c35b8c3b522ac45cbac46bc9c9166945f7ec7",
+        "tests/integration/vps/run-collected.sh": "1704c7dfec8a68b7e9c04f9028bc68ace38930fd24c539351e4e96879f654897",
+        "tests/integration/ui26/credential_handle_check.py": "4a0ebe75819edd9129167355fd150a051e3077327f0fb2caa1b08cfddc19f894",
+        "tests/integration/ui26/model_host.py": "88e6d5ce85948d2043e75c24ebe2ec7406b77ced4dec353fef7139ee6aa484b2",
+        "tests/integration/vps/stage-native.sh": "0cd90f709c020e35a37a966d0e7beda8d3a3649dfa0ccb592db5fcca3ce3506f",
+        "tools/run-ui26-model.py": "97312891c1c65f0ab921791c83fc6f6f82539f92de9efdd9f66417e46dc22fe6"
+      },
+      "local_exact_input_merges": [
+        "102059736e7f1220fe7b0e7f63d058e8c1a3585e Merge commit '20e044403ad51e4ddc155c3a0179b4dcbf0ec493' into codex/ui26-i0",
+        "0a47e44b060865deb1d475cd503c252cb493ddd4 Merge commit '926bc6f28619ceb3ea47b3b0981fcb20d2a15bfc' into codex/ui26-i0",
+        "41157c86137490d021c165c8c0f5b0b0be3e026d Merge commit '10cb68313f20fc0d1f2bad7d82220ce71a0e4143' into codex/ui26-i0",
+        "8dbf46afbc4f79c629ab52827d7bed3aa3b8dc86 Merge commit '4169249fff6f5bafb13c090a7b2208bb59a2478c' into codex/ui26-i0"
+      ]
+    },
+    "backend": {
+      "start": "07bc5c711e53807421b7fc5ee4dd2d7b5df1945b",
+      "merged_head": "7f91141b005846f1522e2c6875c5aa5e9b2e0d29",
+      "new_shared_files_committed": false,
+      "working_sha256": "0769bbaa850e2e6972136ac59a708ee8e2ffd0849486cead886f049b90517afe",
+      "working_files": {
+        "deploy/mimi_cli/ui26_host.py": "38c6af4fe36461280b40a06a5355ed76ce81730c9b95816ca7b8f4447861ee98"
+      },
+      "local_exact_input_merges": [
+        "7f91141b005846f1522e2c6875c5aa5e9b2e0d29 Merge commit '64c6e9712dd5d3d51aa168363150a02950fa8b11' into codex/ui26-i0-backend",
+        "375040691f1deb7c343300041bbf59a0afe0a828 Merge commit '4d91031f4c8151fcea4f13ceb8ba2d2053069bae' into codex/ui26-i0-backend",
+        "5c9b586e55ced737ebe3557b71510f2068e42692 Merge commit '1dfdd015e6db92783e90b3bc0b90e01babf54622' into codex/ui26-i0-backend",
+        "e05786f1f5241249ed6594c1bd031e3e7d218838 Merge commit '1caa5f2251cbe88cee5d6194fd9d6fa75b2e2444' into codex/ui26-i0-backend"
+      ]
+    }
+  },
+  "supplemental": {
+    "path": ".local/integration-inputs-a8b.json",
+    "observed_at": 1792975343.91694,
+    "present": false
+  },
+  "native": {
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "archive_sha256": "400f709e740521c52f78c5af8e1360016319b0d74d633ff7c70fddc473831ba2",
+    "patched_files": {
+      "gateway/platforms/api_server.py": "7013142419ed033bc1a2b6869302702df5cd5c381870f05979775a7c0c2cd532",
+      "agent/turn_finalizer.py": "5e3735c2651bedcd757d559eb2215233efa1f4c7e03caf08081407b5d64d8300",
+      "agent/turn_context.py": "d7246df8b2b821040602b90f26c5ca36970004e3c379d44a31aa0c61c215d60d",
+      "gateway/platforms/api_server_runs.py": "970e6a4b6ea2ea599ebc2800c9b503f0d614c9ce29b97e0557e671661989268f",
+      "agent/tool_executor.py": "515676a9173e0ff4c7475d87ff2783a81f60bec00165650f34635a259ff2c981",
+      "tools/approval_gateway_wait.py": "1c08bc976f30c4a8f0d0f6ed5b5cccaea5858dea71c8b08e07c3c0ff0cc2d716",
+      "tools/terminal_tool.py": "abaaa92f9a31a20c5665da435fcc5cc5b0704c541def895f576c4abffeaea555",
+      "ui26_message_identity.py": "a6759ec403ef6b85b033d9c98d18470b62ef9ac8a396c11b422847e5c4082077",
+      "gateway/run_startup.py": "f896d496a28eee30bcd24b399508669b23c8b751635120fcd733b0428da43e41",
+      "gateway/run_shutdown.py": "80061330cb53f4e3623dddfc2fd30b3c11e754417511abb132128e03fa004877",
+      "gateway/ui26_connections_bridge.py": "294ed8e6b799858d1e60d9c7c7459abd18582ee0a5f569c4e92e1b70841382ba",
+      "cron/executions.py": "b86f5b88e2081e133f96bac039c1e2b882b3975a5c72a1384630b484e653fd31",
+      "cron/scheduler.py": "088704cc3447bb87514d1568ae5fc2a401e4e6ba966bc8c297a65377dc500851",
+      "cron/scheduler_tick.py": "4a6a1e08d772869393d1e15347560a5fd8f2da8c1fb4c882898f8a0d03c62504"
+    },
+    "bridge_matches_exact_frozen_backend": true
+  },
+  "preserved_original_gates": {
+    "tests/integration/ui26/native-browser-check.mjs": "34ae1af266269037cbc34bc699a89ceea7adcfb6bba37ccf48e234a645c0b2a0",
+    "tests/integration/ui26/test_owner_gates.py": "6fa4c3836886065fd22ced414fe3db38aa308c3075a0d8241fbdee9e07cd9701"
+  },
+  "unchanged_backend_producers": {
+    "core/assisthub_core/processing_authority.py": "a78ab54093775d6bead2f7c5260cd377665c70a6bfbc9eabf7b9189cf9e43f8a",
+    "adapters/multimodal/ui26_materials.py": "e8289f455e5be456720846149f5172b80083a50cec0ec3071389ff048ce79d19"
+  },
+  "state_observation": {
+    "sha256": "6778835c88d55d2e28207f6c5507ab01947b986e9b81663265a60e4ce50bc028",
+    "milestones": {
+      "CODE_INTEGRATED": false,
+      "RC_ACCEPTED": false,
+      "PRODUCTION_ACCEPTED": false
+    },
+    "edited": false
+  },
+  "publication": {
+    "new_shared_commit_push": false,
+    "reserved_owner": "C0",
+    "floating_main_fetched_or_merged": false,
+    "updated_base_supplied": false,
+    "production": false
+  }
+}

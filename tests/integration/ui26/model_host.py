@@ -21,7 +21,7 @@ MEMORY_SCOPE='shared:preferences'
 
 
 class NativeRuntime:
-    def __init__(self, core_host, root, state, *, model, provider, base_url, credential, context_length):
+    def __init__(self, core_host, root, state, *, model, provider, base_url, credential, context_length, session_db=None):
         from gateway.config import PlatformConfig
         from gateway.platforms.api_server import APIServerAdapter
         from run_agent import AIAgent
@@ -72,7 +72,7 @@ class NativeRuntime:
             def _create_agent(self, **kwargs):
                 callbacks={k:kwargs.get(k) for k in ('stream_delta_callback','tool_progress_callback','tool_start_callback','tool_complete_callback','interim_assistant_callback','reasoning_callback','status_callback')}
                 agent=ModelOnlyAgent(model=model,provider=provider,base_url=base_url,api_key=credential,api_mode='chat_completions',
-                    enabled_toolsets=[],max_iterations=4,quiet_mode=True,verbose_logging=False,
+                    enabled_toolsets=[],max_iterations=4,max_tokens=4096,quiet_mode=True,verbose_logging=False,
                     ephemeral_system_prompt=kwargs.get('ephemeral_system_prompt'),session_id=kwargs.get('session_id'),
                     gateway_session_key=kwargs.get('gateway_session_key'),platform='api_server',session_db=self._ensure_session_db(),
                     skip_context_files=True,skip_memory=True,skip_background_review=True,fallback_model=None,
@@ -88,7 +88,8 @@ class NativeRuntime:
                 native.agent_checks.append(dict(type=type(agent).__module__+'.'+type(agent).__name__,native_AIAgent=isinstance(agent,AIAgent),toolsets=list(agent.enabled_toolsets),tools=len(agent.tools),memory=memory.name))
                 return agent
         self.agent_checks=[]
-        self.db=SessionDB(db_path=state/'native-sessions.db')
+        self.owns_db=session_db is None
+        self.db=session_db if session_db is not None else SessionDB(db_path=state/'native-sessions.db')
         self.key=secrets.token_hex(32)
         self.adapter=ModelOnlyAdapter(PlatformConfig(enabled=True,extra={'host':'127.0.0.1','port':0,'key':self.key}))
         self.adapter._session_db=self.db
@@ -103,10 +104,11 @@ class NativeRuntime:
     def close(self):
         try:asyncio.run_coroutine_threadsafe(self.adapter.disconnect(),self.loop).result(20)
         finally:
-            self.loop.call_soon_threadsafe(self.loop.stop);self.thread.join(5);self.db.close()
+            self.loop.call_soon_threadsafe(self.loop.stop);self.thread.join(5)
+            if self.owns_db: self.db.close()
 
 
-def build(core_host, root, state_root, *, model, provider, base_url, credential, context_length):
+def build(core_host, root, state_root, *, model, provider, base_url, credential, context_length, asr_candidate=None):
     from assisthub_core.memory_service import bind_host_memory,MemoryService,host_memory_paths
     from deploy.mimi_cli.ui26_host import NativeSessionOwnership,NativeTransport
     from server.shared.ui26_host import create_application
@@ -116,7 +118,8 @@ def build(core_host, root, state_root, *, model, provider, base_url, credential,
     guard=core_host.memory.recovery_guard or bind_host_memory(core_host.store,provision=not authority.exists() and not control.exists())
     grant=dict(principal=SCOPE[0],profile=SCOPE[1],owner_ref='synthetic-owner',scope=MEMORY_SCOPE,selector='integration-memory',read=True,write=True)
     core_host.memory=MemoryService(core_host.store,{'integration-memory':{k:grant[k] for k in ('owner_ref','scope','read','write')}},lambda:datetime.now(timezone.utc),recovery_guard=guard)
-    native=NativeRuntime(core_host,root,state,model=model,provider=provider,base_url=base_url,credential=credential,context_length=context_length)
+    native=NativeRuntime(core_host,root,state,model=model,provider=provider,base_url=base_url,credential=credential,context_length=context_length,
+        session_db=asr_candidate.db if asr_candidate is not None else None)
     ownership=NativeSessionOwnership({SCOPE:native.db})
     identity=dict(authenticated=True,principal=SCOPE[0],profile=SCOPE[1],allowed_sessions=[],allowed_seats=[])
     def resolve(selector):return dict(identity) if selector==SELECTOR else None
@@ -129,13 +132,19 @@ def build(core_host, root, state_root, *, model, provider, base_url, credential,
             selectors={SCOPE:SELECTOR},native_session_stores={SCOPE:native.db},legacy_scopes=[SCOPE],memory_grants=[grant],
             genui_capability_provider=lambda auth,sid:dict(channel='ui26',supports_ui=True,supports_app=True),
             preference_profiles={SELECTOR:dict(principal=SCOPE[0],profile=dict(timezone='Asia/Shanghai'))},
+            **(asr_candidate.ports(core_host) if asr_candidate is not None else {}),
             approval=dict(transport=NativeTransport(native.client),
                 action_bindings={},native_adapter=native.adapter,identity_for_run=lambda run:dict(identity,allowed_sessions=ownership.sessions(identity))))
         for sid in ('session-a','session-b'):
-            native.db.create_session(sid,source='api_server',profile_name=SCOPE[1])
+            if native.db.get_session(sid) is None:
+                native.db.create_session(sid,source='api_server',profile_name=SCOPE[1])
             ownership.grant_session(identity,sid)
+        if asr_candidate is not None: asr_candidate.start(app)
         app.test_boundary=dict(native=native,token=token,identity=identity,memory_grant=grant)
     except BaseException:
         native.close();guard.retire();raise
-    def close():native.close();guard.retire()
+    def close():
+        native.close()
+        if asr_candidate is not None: asr_candidate.close()
+        guard.retire()
     return app,close

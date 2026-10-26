@@ -21,6 +21,7 @@ def main():
     p.add_argument('--state-root',type=Path,required=True);p.add_argument('--python',required=True)
     p.add_argument('--context-length',type=int,help='Actual host/model context capacity, at least native 64000 minimum');p.add_argument('--model');p.add_argument('--provider');p.add_argument('--base-url');p.add_argument('--credential-fd',type=int)
     p.add_argument('--fake-model',action='store_true');p.add_argument('--self-check',action='store_true')
+    p.add_argument('--fake-asr',action='store_true',help='Actual native ASR authority with synthetic audio/provider leaf; no external ASR')
     p.add_argument('--port',type=int,default=18265);p.add_argument('--_child',action='store_true',help=argparse.SUPPRESS)
     a=p.parse_args();state=a.state_root.resolve();native=a.native.resolve();backend=a.backend.resolve()
     if not state.is_relative_to(Path('/tmp').resolve()) or state==Path('/tmp').resolve():p.error('new /tmp state directory required')
@@ -55,9 +56,15 @@ def main():
         model,provider,base_url=a.model,a.provider,a.base_url
         with os.fdopen(a.credential_fd,'r') as handle:credential=handle.read(16385).strip()
         if not credential or len(credential)>16384:raise ValueError('credential handle is empty or oversized')
-    store=Store(state/'core.db',state/'blobs');host=CoreServiceHost(store,scopes={})
+    asr_candidate=None
+    if a.fake_asr:
+        from asr_candidate import ASRCandidate
+        asr_candidate=ASRCandidate(state)
+    store=Store(state/'core.db',state/'blobs');host=CoreServiceHost(store,scopes={},
+        **(dict(material_turn_verifier=asr_candidate.verifier) if asr_candidate is not None else {}))
     try:
-        app,cleanup=build(host,ROOT,state,model=model,provider=provider,base_url=base_url,credential=credential,context_length=128000 if a.fake_model else a.context_length)
+        app,cleanup=build(host,ROOT,state,model=model,provider=provider,base_url=base_url,credential=credential,context_length=128000 if a.fake_model else a.context_length,
+            asr_candidate=asr_candidate)
         server=create_server(app,a.port)
         if a.fake_model:
             (state/'browser-session-token').write_text(app.test_boundary['token']);(state/'browser-session-token').chmod(0o600)

@@ -43,6 +43,10 @@ run() {
 final_status=0
 run patch -c 'from pathlib import Path; import os; from deploy.mimi_cli.ui26_host import prepare_native_sources; print(prepare_native_sources(Path(os.environ["UI26_NATIVE_ROOT"])))'
 [[ $(cat "$stage/logs/patch.exit") = 0 ]] || exit 1
+if [[ ${UI26_STAGE_ONLY:-0} = 1 ]]; then
+  printf 'Collected candidate staged at %s; no acceptance gates executed.\n' "$stage"
+  exit 0
+fi
 run identity tests/integration/ui26/native_checks.py identity --original "$stage/native-original" --patched "$stage/native-patched" --output "$stage/lab/.local/native-evidence/identity"
 run approval tests/integration/ui26/native_checks.py approval --original "$stage/native-original" --patched "$stage/native-patched" --output "$stage/lab/.local/native-evidence/approval"
 run native-host tests/integration/ui26/native_host_checks.py -v
