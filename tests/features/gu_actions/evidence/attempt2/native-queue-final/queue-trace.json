@@ -1,0 +1,145 @@
+{
+  "versions": [
+    0,
+    1
+  ],
+  "readVersions": [
+    1,
+    2
+  ],
+  "completed": [
+    1,
+    2
+  ],
+  "turns": [
+    {
+      "kind": "turn",
+      "session_id": "session-a",
+      "message_id": "2",
+      "block_id": "ui_0",
+      "state_revision": 2,
+      "action_key": "k.0.1.0",
+      "request_key": "[\"session-a\",\"2\",\"ui_0\",2,\"k.0.1.0\",\"turn\"]"
+    }
+  ],
+  "puts": [
+    {
+      "status": 200,
+      "body": {
+        "record": {
+          "origin_session_id": "session-a",
+          "session_id": "session-a",
+          "message_id": "2",
+          "stream_message_id": "msg_b6ec569c276242478e9b0d1a5ca87867",
+          "native_identity": "verified",
+          "presentation_key": "[\"session-a\",[\"run_9818857c444f4ddb994a437440def90b\",\"msg_b6ec569c276242478e9b0d1a5ca87867\"]]",
+          "run_id": "run_9818857c444f4ddb994a437440def90b",
+          "content": "```mimi-ui\n<Card title=\"Native isolated generation\"><Slider name=\"hours\" label=\"Hours\" min=\"1\" max=\"8\" value=\"2\"/><Actions><Button turn=\"Use {hours} hours\">Continue</Button></Actions><App height=\"90\"><button onclick=\"this.textContent=Number(this.textContent)+1\">0</button><script>window.ticks=0;const boot=Math.random().toString(36);setInterval(()=>parent.postMessage({ui26_native_app:boot,tick:++window.ticks},'*'),50)</script></App></Card>\n```",
+          "text": "",
+          "blocks": [
+            {
+              "block_id": "ui_0",
+              "raw_markup": "<Card title=\"Native isolated generation\"><Slider name=\"hours\" label=\"Hours\" min=\"1\" max=\"8\" value=\"2\"/><Actions><Button turn=\"Use {hours} hours\">Continue</Button></Actions><App height=\"90\"><button onclick=\"this.textContent=Number(this.textContent)+1\">0</button><script>window.ticks=0;const boot=Math.random().toString(36);setInterval(()=>parent.postMessage({ui26_native_app:boot,tick:++window.ticks},'*'),50)</script></App></Card>\n",
+              "closed": true,
+              "session_id": "session-a",
+              "message_id": "2",
+              "run_id": "run_9818857c444f4ddb994a437440def90b",
+              "stream_message_id": "msg_b6ec569c276242478e9b0d1a5ca87867",
+              "native_identity": "verified",
+              "presentation_key": "[\"session-a\",[\"run_9818857c444f4ddb994a437440def90b\",\"msg_b6ec569c276242478e9b0d1a5ca87867\"]]",
+              "catalog_version": "mimi-ui/1",
+              "status": "complete",
+              "state_revision": 1,
+              "state": {
+                "__cl": {},
+                "hours": 4
+              },
+              "valid": true,
+              "actions_enabled": true,
+              "diagnostics": [],
+              "html": "<div class=\"gu\" data-gu=\"[&quot;[\\&quot;session-a\\&quot;,[\\&quot;run_9818857c444f4ddb994a437440def90b\\&quot;,\\&quot;msg_b6ec569c276242478e9b0d1a5ca87867\\&quot;]]&quot;,&quot;ui_0&quot;]\"><section class=\"gu-card\" data-k=\"k.0\" data-tone=\"plain\"><header><b>Native isolated generation</b></header><label class=\"gu-slider\" data-k=\"k.0.0\"><span>Hours</span><input type=\"range\" min=\"1\" max=\"8\" step=\"1\" value=\"4\" data-gu-slider data-mid=\"[&quot;[\\&quot;session-a\\&quot;,[\\&quot;run_9818857c444f4ddb994a437440def90b\\&quot;,\\&quot;msg_b6ec569c276242478e9b0d1a5ca87867\\&quot;]]&quot;,&quot;ui_0&quot;]\" data-session-id=\"session-a\" data-message-id=\"2\" data-block-id=\"ui_0\" data-state-revision=\"1\" data-name=\"hours\" aria-label=\"Hours\"><output>4</output></label><div class=\"gu-acts\" data-k=\"k.0.1\"><button type=\"button\" class=\"gu-btn\" data-k=\"k.0.1.0\" data-act=\"gu-btn\" data-mid=\"[&quot;[\\&quot;session-a\\&quot;,[\\&quot;run_9818857c444f4ddb994a437440def90b\\&quot;,\\&quot;msg_b6ec569c276242478e9b0d1a5ca87867\\&quot;]]&quot;,&quot;ui_0&quot;]\" data-session-id=\"session-a\" data-message-id=\"2\" data-block-id=\"ui_0\" data-state-revision=\"1\">Continue</button></div><iframe class=\"gu-app\" data-k=\"k.0.2\" title=\"秘秘写的小工具\" sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" style=\"height:90px\" srcdoc=\"&lt;!doctype html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;meta http-equiv=&quot;Content-Security-Policy&quot; content=&quot;default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; script-src &#39;unsafe-inline&#39;; img-src data:&quot;&gt;&lt;style&gt;:root{--ink:;--ink-2:;--ink-3:;--sheet:;--mist:;--mist-2:;--line:;--font:}html,body{margin:0;background:transparent;color:var(--ink);font-family:var(--font)}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;button onclick=&quot;this.textContent=Number(this.textContent)+1&quot;&gt;0&lt;/button&gt;&lt;script&gt;window.ticks=0;const boot=Math.random().toString(36);setInterval(()=&gt;parent.postMessage({ui26_native_app:boot,tick:++window.ticks},&#39;*&#39;),50)&lt;/script&gt;&lt;script&gt;new ResizeObserver(()=&gt;parent.postMessage({gu:&#39;h&#39;,h:document.documentElement.scrollHeight},&#39;*&#39;)).observe(document.documentElement)&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;\"></iframe></section></div>",
+              "plain_text": "**Native isolated generation**\nHours：4\n可以回我：「Continue」\n（这里有个小工具，要在面板里打开才能用）\n\n（在面板里打开可以直接点）",
+              "actions": {
+                "k.0.1.0": {
+                  "turn": "Use 4 hours",
+                  "copy": null
+                }
+              }
+            }
+          ],
+          "final_received": true,
+          "terminal": "completed",
+          "failure": null,
+          "last_seq": 6
+        }
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "record": {
+          "origin_session_id": "session-a",
+          "session_id": "session-a",
+          "message_id": "2",
+          "stream_message_id": "msg_b6ec569c276242478e9b0d1a5ca87867",
+          "native_identity": "verified",
+          "presentation_key": "[\"session-a\",[\"run_9818857c444f4ddb994a437440def90b\",\"msg_b6ec569c276242478e9b0d1a5ca87867\"]]",
+          "run_id": "run_9818857c444f4ddb994a437440def90b",
+          "content": "```mimi-ui\n<Card title=\"Native isolated generation\"><Slider name=\"hours\" label=\"Hours\" min=\"1\" max=\"8\" value=\"2\"/><Actions><Button turn=\"Use {hours} hours\">Continue</Button></Actions><App height=\"90\"><button onclick=\"this.textContent=Number(this.textContent)+1\">0</button><script>window.ticks=0;const boot=Math.random().toString(36);setInterval(()=>parent.postMessage({ui26_native_app:boot,tick:++window.ticks},'*'),50)</script></App></Card>\n```",
+          "text": "",
+          "blocks": [
+            {
+              "block_id": "ui_0",
+              "raw_markup": "<Card title=\"Native isolated generation\"><Slider name=\"hours\" label=\"Hours\" min=\"1\" max=\"8\" value=\"2\"/><Actions><Button turn=\"Use {hours} hours\">Continue</Button></Actions><App height=\"90\"><button onclick=\"this.textContent=Number(this.textContent)+1\">0</button><script>window.ticks=0;const boot=Math.random().toString(36);setInterval(()=>parent.postMessage({ui26_native_app:boot,tick:++window.ticks},'*'),50)</script></App></Card>\n",
+              "closed": true,
+              "session_id": "session-a",
+              "message_id": "2",
+              "run_id": "run_9818857c444f4ddb994a437440def90b",
+              "stream_message_id": "msg_b6ec569c276242478e9b0d1a5ca87867",
+              "native_identity": "verified",
+              "presentation_key": "[\"session-a\",[\"run_9818857c444f4ddb994a437440def90b\",\"msg_b6ec569c276242478e9b0d1a5ca87867\"]]",
+              "catalog_version": "mimi-ui/1",
+              "status": "complete",
+              "state_revision": 2,
+              "state": {
+                "__cl": {},
+                "hours": 5
+              },
+              "valid": true,
+              "actions_enabled": true,
+              "diagnostics": [],
+              "html": "<div class=\"gu\" data-gu=\"[&quot;[\\&quot;session-a\\&quot;,[\\&quot;run_9818857c444f4ddb994a437440def90b\\&quot;,\\&quot;msg_b6ec569c276242478e9b0d1a5ca87867\\&quot;]]&quot;,&quot;ui_0&quot;]\"><section class=\"gu-card\" data-k=\"k.0\" data-tone=\"plain\"><header><b>Native isolated generation</b></header><label class=\"gu-slider\" data-k=\"k.0.0\"><span>Hours</span><input type=\"range\" min=\"1\" max=\"8\" step=\"1\" value=\"5\" data-gu-slider data-mid=\"[&quot;[\\&quot;session-a\\&quot;,[\\&quot;run_9818857c444f4ddb994a437440def90b\\&quot;,\\&quot;msg_b6ec569c276242478e9b0d1a5ca87867\\&quot;]]&quot;,&quot;ui_0&quot;]\" data-session-id=\"session-a\" data-message-id=\"2\" data-block-id=\"ui_0\" data-state-revision=\"2\" data-name=\"hours\" aria-label=\"Hours\"><output>5</output></label><div class=\"gu-acts\" data-k=\"k.0.1\"><button type=\"button\" class=\"gu-btn\" data-k=\"k.0.1.0\" data-act=\"gu-btn\" data-mid=\"[&quot;[\\&quot;session-a\\&quot;,[\\&quot;run_9818857c444f4ddb994a437440def90b\\&quot;,\\&quot;msg_b6ec569c276242478e9b0d1a5ca87867\\&quot;]]&quot;,&quot;ui_0&quot;]\" data-session-id=\"session-a\" data-message-id=\"2\" data-block-id=\"ui_0\" data-state-revision=\"2\">Continue</button></div><iframe class=\"gu-app\" data-k=\"k.0.2\" title=\"秘秘写的小工具\" sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" style=\"height:90px\" srcdoc=\"&lt;!doctype html&gt;&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;meta http-equiv=&quot;Content-Security-Policy&quot; content=&quot;default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; script-src &#39;unsafe-inline&#39;; img-src data:&quot;&gt;&lt;style&gt;:root{--ink:;--ink-2:;--ink-3:;--sheet:;--mist:;--mist-2:;--line:;--font:}html,body{margin:0;background:transparent;color:var(--ink);font-family:var(--font)}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;&lt;button onclick=&quot;this.textContent=Number(this.textContent)+1&quot;&gt;0&lt;/button&gt;&lt;script&gt;window.ticks=0;const boot=Math.random().toString(36);setInterval(()=&gt;parent.postMessage({ui26_native_app:boot,tick:++window.ticks},&#39;*&#39;),50)&lt;/script&gt;&lt;script&gt;new ResizeObserver(()=&gt;parent.postMessage({gu:&#39;h&#39;,h:document.documentElement.scrollHeight},&#39;*&#39;)).observe(document.documentElement)&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;\"></iframe></section></div>",
+              "plain_text": "**Native isolated generation**\nHours：5\n可以回我：「Continue」\n（这里有个小工具，要在面板里打开才能用）\n\n（在面板里打开可以直接点）",
+              "actions": {
+                "k.0.1.0": {
+                  "turn": "Use 5 hours",
+                  "copy": null
+                }
+              }
+            }
+          ],
+          "final_received": true,
+          "terminal": "completed",
+          "failure": null,
+          "last_seq": 6
+        }
+      }
+    }
+  ],
+  "results": [
+    {
+      "status": "fulfilled",
+      "revision": 1
+    },
+    {
+      "status": "fulfilled",
+      "revision": 2
+    },
+    {
+      "status": "fulfilled"
+    },
+    {
+      "status": "fulfilled"
+    }
+  ]
+}
