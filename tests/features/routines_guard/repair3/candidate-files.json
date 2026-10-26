@@ -1,0 +1,43 @@
+{
+  "fixed_lab": "be2c5d1c7e0c628d138639efdc45340331979e9a",
+  "fixed_backend": "88936bd7168cabc2f154bfa63f002d2b483c3c94",
+  "files": [
+    {
+      "path": ".local/backend/core/assisthub_core/ui26_routines.py",
+      "sha256": "41830554d17edae1f03fac26c375b70ae8c9d26c3da1b50df57e3aa009e1c110"
+    },
+    {
+      "path": ".local/backend/deploy/hermes/ui26_routines_hook.py",
+      "sha256": "144d54a0e34f5ed10c633a3e24e7f6452092a4cff7015fd220ad129d89f9c38f"
+    },
+    {
+      "path": "web/shared/workshop/quota.js",
+      "sha256": "58365e1d13a9bfe254b73bbdf6d78de14104c4b480aff185b95ecd6a72b729e7"
+    },
+    {
+      "path": "tests/features/routines_guard/frontend.test.mjs",
+      "sha256": "47fd866cf7cbb2a1ff3efb6a58b590b4fd830fd38f6a7e1d5b76450f81c85854"
+    },
+    {
+      "path": ".local/backend/tests/ui26/routines_guard/capture_disposable_timer.py",
+      "sha256": "5ae3eb44d18cf84c6b38bc9c9a145c44285aa7261a9c32cea6d3be64e8a9f024"
+    },
+    {
+      "path": ".local/backend/tests/ui26/routines_guard/test_source_timer.py",
+      "sha256": "8d7314e3caf62eac51157f460e1fb0eb4aead0c1f2872bb2d8d398f9de5ee91d"
+    },
+    {
+      "path": ".local/backend/tests/ui26/routines_guard/linux_disposable_timer.py",
+      "sha256": "6100c1cbb7c16afe08e61475c58207785be1d2fac607f00eb9057fe204815b1b"
+    },
+    {
+      "path": ".local/backend/tests/ui26/routines_guard/test_native_hooks.py",
+      "sha256": "298eaed8ed98f252e121e6ffc785f258d0beb485907e1a4d0bd41ee880a488f0"
+    },
+    {
+      "path": ".local/backend/tests/ui26/routines_guard/ATTEMPT3.md",
+      "sha256": "ddc194f32e55763fca916a8bfe36e8a4aaf51b6fdf524d70b2a7dc6bb2a8e5ee",
+      "kind": "post-test prose handoff"
+    }
+  ]
+}

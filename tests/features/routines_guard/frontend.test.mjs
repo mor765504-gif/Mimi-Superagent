@@ -22,6 +22,16 @@ test('quota unknown/stale/age/lower-bound stay distinct; no currency inference',
   assert.doesNotMatch(html,/0 USD/);
 });
 
+test('native audit uses execution/fire identity and leaves missing accounting unknown',()=>{
+  const html=quotaHTML([],{usage:{items:[],native_items:[{provider:'hermes',job_id:'native-job',
+    execution_id:'execution-1',fire_id:'fire-2',prompt_tokens:17,completion_tokens:null,
+    ts:'2026-01-01T00:00:00Z'}]}});
+  assert.match(html,/execution-1/);assert.match(html,/fire-2/);
+  assert.match(html,/输入 17 \/ 输出 未知/);assert.match(html,/费用未知/);
+  assert.match(html,/审计下界/);assert.match(html,/Core attempt 关联未知/);
+  assert.doesNotMatch(html,/0 USD|费用 0/);
+});
+
 function setup() {
   // Actual frozen prototype renderers, not duplicated UI implementation.
   const source=fs.readFileSync(new URL('../../../../sources/workshop-panel.html',import.meta.url),'utf8');

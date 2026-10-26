@@ -1,0 +1,18 @@
+{
+  "command": [
+    "/Users/run176504/.local/bin/python3.11",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/u22-unwired-negative-2uja4ta6",
+    "-p",
+    "test_unwired.py",
+    "-k",
+    "test_native_lifecycle_result_failure_replay_restart_tick",
+    "-v"
+  ],
+  "exit": 1,
+  "input": "exact pinned Hermes without U22 patches; same Core candidate; real native worker body",
+  "expected": "native execution completed, projection missing at assertion run_count == 1"
+}

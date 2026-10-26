@@ -31,5 +31,6 @@ export function quotaHTML(items, {execution, usage} = {}) {
   const counts = execution?.counts;
   const capacity = counts ? `<p class="ro">执行者计数 ${esc(JSON.stringify(counts))}${execution.lower_bound || counts.lower_bound ? ' · 下界，非完整容量' : ''}</p>` : '';
   const ledger = usage?.items?.length ? usage.items.map(r => `<p class="ro">${esc(r.provider)} · ${esc(r.billing_mode)} · ${esc(r.attempt_id)}：${r.cost == null ? '费用未知' : esc(`${r.cost} ${usage.currency} (${r.cost_status})`)} · 输入 ${r.input_tokens == null ? '未知' : esc(r.input_tokens)} / 输出 ${r.output_tokens == null ? '未知' : esc(r.output_tokens)} token · ${esc(r.observed_at)} · ${esc(usage.counter_scope)} · ${esc(usage.coverage)}</p>`).join('') : '<p class="ro">用量覆盖未知，未提供可见账本记录。</p>';
-  return rows + capacity + ledger;
+  const native = (usage?.native_items ?? []).map(r => `<p class="ro">${esc(r.provider)} · ${esc(r.job_id)} · 运行 ${esc(r.execution_id)} · fire ${esc(r.fire_id)}：费用未知 · 输入 ${r.prompt_tokens == null ? '未知' : esc(r.prompt_tokens)} / 输出 ${r.completion_tokens == null ? '未知' : esc(r.completion_tokens)} token · ${esc(r.ts)} · 原生审计下界，Core attempt 关联未知</p>`).join('');
+  return rows + capacity + ledger + native;
 }
