@@ -1,0 +1,89 @@
+{
+  "package": "U11",
+  "attempt": 4,
+  "scope": "original Session approval producer + host-read cards with empty native chat projection",
+  "worker_result": "bounded repair implemented; local checks PASS; not self-final acceptance",
+  "fixed_inputs": {
+    "lab": "bdbe31aa51aa6e85c21fa7a623e6ee061118d5a3",
+    "backend": "4e9f90bcbc68c2ef3c8fcbf00a5318547e63ce91",
+    "native": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "origin": "C0 supplied; no Git revalidation or new commit; tested working content hashes below"
+  },
+  "checks": [
+    {
+      "stage": "native_session",
+      "status": "PASS",
+      "command": [
+        "/Users/run176504/.local/bin/python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/approval",
+        "-p",
+        "test_native_session.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "actual Session SSE/worker/queue/stop/approval + real Core/file + six patch orders",
+      "output": "tests/features/approval/a4-native_session-run2.txt"
+    },
+    {
+      "stage": "native_terminal_compatibility",
+      "status": "PASS",
+      "command": [
+        "/Users/run176504/.local/bin/python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/approval",
+        "-p",
+        "test_native_call_path.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "existing a3 concrete terminal/native assertions, not an arbitrary tool matrix",
+      "output": "tests/features/approval/a4-native_terminal_compatibility-run2.txt"
+    },
+    {
+      "stage": "frontend",
+      "status": "PASS",
+      "command": [
+        "node",
+        "--test",
+        "tests/features/approval/approval.test.mjs"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "existing frontend assertions",
+      "output": "tests/features/approval/a4-frontend-run2.txt"
+    },
+    {
+      "stage": "mounted_browser",
+      "status": "PASS",
+      "command": [
+        "node",
+        "tests/features/approval/browser-a4.mjs"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "actual U01 normalmode + native Session method source + Core + CDP; fake external conversation and explicit ancillary leaves",
+      "output": "tests/features/approval/a4-mounted_browser-run2.txt"
+    }
+  ],
+  "source_unchanged_during_final_checks": true,
+  "report": "tests/features/approval/U11-a4.md",
+  "integration_contract": "tests/features/approval/I0-INTEGRATION-a4.md",
+  "delivery_manifest": "tests/features/approval/delivery-manifest-a4.json",
+  "stop_requested": false,
+  "remaining_gates": [
+    "C0 collect scoped files and assign exact new lab/backend heads for subsequent manifest",
+    "subsequent independent gpt-6-luna high",
+    "I0/C0 final real candidate with trusted U01/U07/Core IPC and native runtime"
+  ],
+  "prohibited_actions_executed": [],
+  "new_git_head": null
+}

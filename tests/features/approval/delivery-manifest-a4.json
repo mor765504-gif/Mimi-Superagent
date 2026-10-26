@@ -1,0 +1,294 @@
+{
+  "package": "U11",
+  "attempt": 4,
+  "new_git_head": null,
+  "head_note": "No Git commands authorized; C0 assigns exact new heads after collection.",
+  "fixed_inputs": {
+    "lab": "bdbe31aa51aa6e85c21fa7a623e6ee061118d5a3",
+    "backend": "4e9f90bcbc68c2ef3c8fcbf00a5318547e63ce91",
+    "native": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "origin": "C0 supplied; no Git revalidation or new commit; tested working content hashes below"
+  },
+  "lab": [
+    {
+      "path": "server/features/approval/README.md",
+      "sha256": "bf9e8bbe26502adde66aff331fc9f8a58516bd4c8ec2c16c5021a593563ff80b",
+      "bytes": 2615
+    },
+    {
+      "path": "tests/features/approval/I0-INTEGRATION-a4.md",
+      "sha256": "63eff92265f4367750b6a8547a57ac4bf4478226de3a7a2b86651d6bcb75ea3b",
+      "bytes": 7104
+    },
+    {
+      "path": "tests/features/approval/U11-a4.md",
+      "sha256": "5de731d84559308b0bf216f00537d61aa511914a8d6c4a11b99e2cfcc0c9e40b",
+      "bytes": 8543
+    },
+    {
+      "path": "tests/features/approval/a4-browser-attempt1.json",
+      "sha256": "f8cdff07d4ecbde5f7038b0d55b49dc9ac60f2c0857ebca9cb393343d65604ba",
+      "bytes": 3525
+    },
+    {
+      "path": "tests/features/approval/a4-browser-attempt1.txt",
+      "sha256": "4104b7a58a65e9a9e901ae825cbeab8e3d062dce7f0179911bacc09564b2901f",
+      "bytes": 3511
+    },
+    {
+      "path": "tests/features/approval/a4-browser-attempt2.json",
+      "sha256": "3cf3b122ae581c6bafe0a1e29ea860a3acc054fa19c58bcbb09cd94206827f14",
+      "bytes": 6320
+    },
+    {
+      "path": "tests/features/approval/a4-browser-attempt2.txt",
+      "sha256": "1289dee981fb7b877ef41a754fde42b5f710f1940e10eb4e4ba9a73a3a9748e2",
+      "bytes": 6261
+    },
+    {
+      "path": "tests/features/approval/a4-browser-attempt3.json",
+      "sha256": "1620cff18ea67a9e4dbe5cb867912b722c5498de7f5773d06d6584c4508999ee",
+      "bytes": 25578
+    },
+    {
+      "path": "tests/features/approval/a4-browser-attempt3.txt",
+      "sha256": "1620cff18ea67a9e4dbe5cb867912b722c5498de7f5773d06d6584c4508999ee",
+      "bytes": 25578
+    },
+    {
+      "path": "tests/features/approval/a4-browser-empty-pending-verify1.png",
+      "sha256": "48418eea2df27f82945e7aa3b04e3db0663b814d3e010debac6afb41e5940c84",
+      "bytes": 164899
+    },
+    {
+      "path": "tests/features/approval/a4-browser-empty-pending-verify2.png",
+      "sha256": "1e21fd5bdcfd1cf5f0b9573c320e2a76f8d1fb74f3e75f6f64016951d7d95c08",
+      "bytes": 165296
+    },
+    {
+      "path": "tests/features/approval/a4-browser-first-attempt3.png",
+      "sha256": "a9e59c62f251018f85540e81e8af87f43ad3040ca0b22889377e9c2adc0ac3cc",
+      "bytes": 213738
+    },
+    {
+      "path": "tests/features/approval/a4-browser-first-verify1.png",
+      "sha256": "13ee2da9bf65e82a74fc4b8ebc0bffa5bd7a278a355eb99b885d08ba873e9acf",
+      "bytes": 214032
+    },
+    {
+      "path": "tests/features/approval/a4-browser-first-verify2.png",
+      "sha256": "8ad073c27ad1aa07fe2d1f69f1c7635a813cfcc87d7d261f410577e4c497c1a8",
+      "bytes": 214525
+    },
+    {
+      "path": "tests/features/approval/a4-browser-reload-attempt3.png",
+      "sha256": "70a30b4ecddb68f703cd02f2bd3725323c515cbab5216dbddf5a8ffd7ff129ad",
+      "bytes": 205930
+    },
+    {
+      "path": "tests/features/approval/a4-browser-reload-verify1.png",
+      "sha256": "279d134e290f6be6947ee17742be9f5585ae98ffcebd5ffe86f6f8fc3ecd1344",
+      "bytes": 204593
+    },
+    {
+      "path": "tests/features/approval/a4-browser-reload-verify2.png",
+      "sha256": "a62f30af5085456c457e74dc43501ecfefafc1a95535ef06fbe05a9f68aaa8b0",
+      "bytes": 205185
+    },
+    {
+      "path": "tests/features/approval/a4-browser-server-attempt1.txt",
+      "sha256": "9858c85b34c00ead8f20e3833d2934a1a046b3ab8b64bdb4bfb10529fc3c96e4",
+      "bytes": 2302
+    },
+    {
+      "path": "tests/features/approval/a4-browser-server-attempt2.txt",
+      "sha256": "a1f0ff0df47be7f5a5aa5052dd33d752e96ac272c7285bc0b7ea53bfc8e8bdad",
+      "bytes": 4709
+    },
+    {
+      "path": "tests/features/approval/a4-browser-server-attempt3.txt",
+      "sha256": "420ab4b699b2e6765889a8ccda56ac7c04b2833f12f97d2b9eceb3d57e959de7",
+      "bytes": 2584
+    },
+    {
+      "path": "tests/features/approval/a4-browser-server-verify1.txt",
+      "sha256": "b0cf604250f17ddf366e5a1fa608c33e3b5805fbacbf44ebf2c3a70d8d8eba44",
+      "bytes": 2584
+    },
+    {
+      "path": "tests/features/approval/a4-browser-server-verify2.txt",
+      "sha256": "c778495b25938176811f0f1ea3aa7d9d74c10d96031cad45f1419f56b23928d6",
+      "bytes": 2584
+    },
+    {
+      "path": "tests/features/approval/a4-browser-verify1.json",
+      "sha256": "6633eb7768e15bc0b9680696f44133630c16ea1752e77bd5468f69d78b4af94c",
+      "bytes": 25580
+    },
+    {
+      "path": "tests/features/approval/a4-browser-verify2.json",
+      "sha256": "4f93baf28c2e46a7bbc295328fe91d9436114f3c637d34b4e164cef05130535b",
+      "bytes": 25576
+    },
+    {
+      "path": "tests/features/approval/a4-dependency-attempt2.txt",
+      "sha256": "dc1b19762b825ca904f342ee1030110cc76774c3ae28c6e9e4d8d5820c1bcbf7",
+      "bytes": 283
+    },
+    {
+      "path": "tests/features/approval/a4-dependency.txt",
+      "sha256": "c29c6cd4faf2857ca039492d887e81e271e92fbb9c7ea64f0b63e25aeb1aed3e",
+      "bytes": 41562
+    },
+    {
+      "path": "tests/features/approval/a4-frontend-run2.txt",
+      "sha256": "97bf82eb176c1c52521cda5f87d17a9e04290f60e3598e98afa0f5f927c332b5",
+      "bytes": 542
+    },
+    {
+      "path": "tests/features/approval/a4-frontend.txt",
+      "sha256": "07a496c095e6dd51a63a063899e9849d3085155ad5debad41f6f74fee1a1f873",
+      "bytes": 544
+    },
+    {
+      "path": "tests/features/approval/a4-mounted_browser-run2.txt",
+      "sha256": "4f93baf28c2e46a7bbc295328fe91d9436114f3c637d34b4e164cef05130535b",
+      "bytes": 25576
+    },
+    {
+      "path": "tests/features/approval/a4-mounted_browser.txt",
+      "sha256": "6633eb7768e15bc0b9680696f44133630c16ea1752e77bd5468f69d78b4af94c",
+      "bytes": 25580
+    },
+    {
+      "path": "tests/features/approval/a4-native-compat-attempt1.txt",
+      "sha256": "58d39e6e7643c54d04efe124ca628731319cbcdcd4afa0ce33f595f1067ccc49",
+      "bytes": 12222
+    },
+    {
+      "path": "tests/features/approval/a4-native-red.txt",
+      "sha256": "1e848d544f63e83d2f758e2d87fe4cd3aff0622c801f83c24a043ec4714a72ec",
+      "bytes": 3222
+    },
+    {
+      "path": "tests/features/approval/a4-native_session-run2.txt",
+      "sha256": "6083db6e7983c402b9832d21bbbb9a530f16b2957642eed13655e5db7eb09cc4",
+      "bytes": 7987
+    },
+    {
+      "path": "tests/features/approval/a4-native_session.txt",
+      "sha256": "776b949c591fda4a4fd744104bddbfa7de01e7f835d45680abfc032bcae8cdb3",
+      "bytes": 7988
+    },
+    {
+      "path": "tests/features/approval/a4-native_terminal_compatibility-run2.txt",
+      "sha256": "4b740399074199b74d0171f0df0bd95a5373889d5f8f2bed82afc5b5ede95fee",
+      "bytes": 12223
+    },
+    {
+      "path": "tests/features/approval/a4-native_terminal_compatibility.txt",
+      "sha256": "7b381f2990e87b8be524e24aad684d17a216856db30cfce788171ac0d480d563",
+      "bytes": 12222
+    },
+    {
+      "path": "tests/features/approval/a4-node-attempt1.txt",
+      "sha256": "108453b69c61d4123fbf03441fbb2ee01ae11db7c6c788de53d0c51ed902c800",
+      "bytes": 543
+    },
+    {
+      "path": "tests/features/approval/a4-red.txt",
+      "sha256": "ae5d86220719329db75b903178ff82a267691e8f245461f3c9fa7e708bf56bc0",
+      "bytes": 2696
+    },
+    {
+      "path": "tests/features/approval/a4-session-attempt1.txt",
+      "sha256": "f953d5d3547b5ee663743a628a3ac5250b1acfc1534dd276565eda4021cfa453",
+      "bytes": 26165
+    },
+    {
+      "path": "tests/features/approval/a4-session-attempt2.txt",
+      "sha256": "3e9fc3734d6567362a748752dbe1f019691d6a6c07ee7bd0d425bfd245b6e56c",
+      "bytes": 7988
+    },
+    {
+      "path": "tests/features/approval/browser-a4.mjs",
+      "sha256": "13c28d1280866c4a994ffc7349abb6c5c72cd5cf2b5f05d321681680d0ca0c20",
+      "bytes": 5282
+    },
+    {
+      "path": "tests/features/approval/receipt-a4.json",
+      "sha256": "67ddf240168c1849300398497b6c4741ae99e97bb9ea70e5f26a7131c4e68265",
+      "bytes": 3175
+    },
+    {
+      "path": "tests/features/approval/reproduce-a4.py",
+      "sha256": "4e8d2ee194d1d1357558875b2b960b7fe2702bf32187801cf7654b653436b872",
+      "bytes": 681
+    },
+    {
+      "path": "tests/features/approval/session_app_a4.py",
+      "sha256": "583b83088830b7bc574c184d5abb7190e4f9b181759421f097a9cab44ea9e186",
+      "bytes": 4873
+    },
+    {
+      "path": "tests/features/approval/session_browser_a4.js",
+      "sha256": "b2f354cdc8fb03d76a54fa870c0094be8fe467bf5e87d1b344fa410408945c62",
+      "bytes": 5264
+    },
+    {
+      "path": "tests/features/approval/verification-a4-run2.json",
+      "sha256": "49499dc1fae5d4e8a4ca0901f6740266843c0f38996c5be38c0e8ea07cf449bd",
+      "bytes": 5445
+    },
+    {
+      "path": "tests/features/approval/verification-a4.json",
+      "sha256": "61e371cfde692eaf5fd6184dab6cb42ed19bbb2b1fda64f31bb348aa37bc974a",
+      "bytes": 5425
+    },
+    {
+      "path": "tests/features/approval/verify-a4-run2.txt",
+      "sha256": "13fac345d6f5ced9d907cc4db7f4f50f2a73e51ed513696efc5f76e7f4b4001e",
+      "bytes": 1612
+    },
+    {
+      "path": "tests/features/approval/verify-a4.py",
+      "sha256": "12d98affdd47f382e3a7afa5b8d709260724028f60269dba7ff19865a4285a4e",
+      "bytes": 4300
+    },
+    {
+      "path": "tests/features/approval/verify-a4.txt",
+      "sha256": "f5362ab5070d28a7566ac90ed16f3bc10d4f4218cbd89be4f51a2f5d8b6d79a7",
+      "bytes": 1592
+    },
+    {
+      "path": "web/features/approval/README.md",
+      "sha256": "2d8d4cc07f866ebf33a0cdd058200f5a3c30e1f2e4c59bc762dc8fe7e250a50e",
+      "bytes": 2211
+    },
+    {
+      "path": "web/features/approval/feature.js",
+      "sha256": "9b165f2914853c4846f5e283538e2dc1c5b85bf3fd22bdeedf3a85a6b54bb5d6",
+      "bytes": 12316
+    }
+  ],
+  "backend": [
+    {
+      "path": "deploy/hermes/patch_hermes_approval.py",
+      "sha256": "1f550edc35fa72705a0170f8ff2ae9eb481de92a18cb6b2b182d1975fc09450c",
+      "bytes": 63630
+    },
+    {
+      "path": "tests/ui26/approval/test_native_call_path.py",
+      "sha256": "2169588a57e5b61a7dde9214c4f28f38c3e3ae6ff47548f840c4dc966616a281",
+      "bytes": 34267
+    },
+    {
+      "path": "tests/ui26/approval/test_native_session.py",
+      "sha256": "caee383857c522baef1e232bb59205f132856c72035a9688f20f9be626d76d15",
+      "bytes": 13899
+    }
+  ],
+  "final_verification": "tests/features/approval/verification-a4-run2.json",
+  "independent_review": "NOT_RUN",
+  "real_candidate": "NOT_RUN"
+}

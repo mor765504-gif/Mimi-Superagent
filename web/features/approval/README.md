@@ -1,24 +1,34 @@
-U11 exports `feature.js` default `{id:'approval',mount,actions}`. Actions own the
-existing `decide`/`undo`; `approval-stop` and `approval-refresh` are rendered beside
-the existing ask controls. Uses the original renderer through prototype THREADS;
-only replaces a message's ask controls. No second chat/SSE transport or catalog.
+U11 exports `feature.js` default `{id:'approval',mount,actions}`. It owns
+`decide`, `undo`, `approval-stop`, and `approval-refresh`. Domain facts always
+come from authenticated host reads of the Core approval authority.
 
-Producer binding: U01 messages must retain `message_id`, `session_id`, and `ask`.
-The trusted backend enrolls `{approval_id,request_id,session_id,run_id,message_id,
-summary,allowed_choices,deadline}`; deadline is Unix seconds, absolute and finite.
-The UI approval id is opaque; `request_id` is the exact native approval parameter.
-U01 emits `approval:pending`/`approval:updated` with `{session_id,run_id}` and
-`session:event` with `{name,payload}` preserving native session-stream identity.
-These events trigger an authenticated server read; event payloads do not grant
-permissions or claim action success. Existing approved sessions are loaded on mount.
-`tool.completed`/`run.completed` alone never mark a particular approved action done.
+Actual cards mount as `.guard.approval-card[data-approval-host-card]` inside the
+original thread slot, preserving the native mascot and layout. They are separate
+approval objects, never `.bub` message rows or entries in `THREADS`. Zero chat
+messages, zero `ask` fields and zero pre-existing decide/undo controls are valid.
+Historical prototype ask decoration remains compatible.
 
-Server records add `status`, positive monotonic `version`, `authorization`, `receipt`,
-`undo`, `run_status`. Pending choices come only from the producer; room allows only
-once/deny. Local click dedupe, stable request keys and server version checks are
-independent. Authorization, action success, run terminal, and compensation remain
-separate facts. Expiry timer re-reads the backend; no local invented expiry receipt.
+U01 publishes `chat:session` and `chat:projection` with `{view,session_id}`.
+U11 binds each view to that exact session and reloads on selection; inactive
+session cards are removed. `session:event` with `{name,payload}` triggers a
+scoped host read for approval/run/tool boundaries. Existing U01 `chat:event`
+is also consumed directly, with the same envelope. No new sender or stream is
+opened. Events never confer permission or manufacture an execution receipt.
 
-`createApprovalController`, `statusText`, `approvalMarkup` are named test/consumer
-exports. Disposal removes event subscriptions, observer and expiry timers. Unknown
-or mismatched identity leaves controls visible and rejects actions.
+The server supplies `approval_id,request_id,session_id,run_id`, summary,
+allowed_choices, absolute Unix deadline, monotonic version, status, authorization,
+receipt, undo, and run_status. The legacy `message_id` slot can be a UI-only card
+key (`message_id_source='ui_only'`); no native row identity is inferred from it.
+Every card carries its exact run/request/session attributes and visible run label.
+Terminal native events also re-read cards whose original run is stopping, using
+the host authority's original-run reader.
+
+Local in-flight dedupe, stable request keys, server version checks and conflict
+readback are independent. Authorization, execution, run termination and supported
+compensation remain separate facts. Expiry is re-read from the native authority.
+Disposal removes subscriptions, observers, timers and mounted host cards, and
+prevents a late list response from repopulating the disposed controller.
+
+See `tests/features/approval/I0-INTEGRATION-a4.md` and `U11-a4.md` for install,
+producer boundaries, scoped evidence and the remaining independent/real-candidate
+gates. Historical a1/a2/a3 reports and failed logs remain intact.
