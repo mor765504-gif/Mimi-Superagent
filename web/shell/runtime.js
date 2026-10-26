@@ -15,6 +15,29 @@ export class FeatureUnavailable extends Error {
 
 export function createRuntime({ http, auth, fixture = false, root, ui }) {
   const handlers = new Map(), mounted = new Set(), scopes = new Set(), events = createEvents();
+  let currentAuth = auth;
+  function freeze(value) {
+    if (value && typeof value === 'object') { Object.values(value).forEach(freeze); Object.freeze(value); }
+    return value;
+  }
+  async function boundHttp(path, options = {}) {
+    const result = await http(path, options);
+    const method = (options.method || 'GET').toUpperCase();
+    // These actual owners change native/Core session scope. Refresh BEFORE
+    // returning to their consumers (chat:session is a synchronous event).
+    // Only /api/context supplies grants; returned IDs never authorize access.
+    const changesScope = (method === 'POST' && path === '/api/features/target_role/sessions') ||
+      (method === 'POST' && ['/api/features/groups/items', '/api/features/groups/sides'].includes(path)) ||
+      (['PATCH', 'DELETE'].includes(method) && /^\/api\/features\/groups\/items\/[^/?]+$/.test(path));
+    if (changesScope) {
+      try { currentAuth = freeze((await http('/api/context')).auth); }
+      catch (error) {
+        currentAuth = freeze({ authenticated: false, allowed_sessions: [], allowed_seats: [] });
+        throw error;
+      }
+    }
+    return result;
+  }
   const actionOwners = new Map();
   // Both owners export a refresh action for their own real read models.
   const jointActions = { 'workshop:refresh': new Set(['workshop_hold_stop', 'workshop_redo']) };
@@ -36,7 +59,7 @@ export function createRuntime({ http, auth, fixture = false, root, ui }) {
   let disposed = false;
   let prototype;
   const ctx = {
-    root, fixture, auth, http, ...events, emit, ui, runtimeKey,
+    root, fixture, get auth() { return currentAuth; }, http: boundHttp, ...events, emit, ui, runtimeKey,
     slots: Object.fromEntries([...root.querySelectorAll('[id]'), root].map(el => [el.id, el])),
     prototype: {
       get: name => prototype.get(name), set: (name, value) => prototype.set(name, value),
@@ -84,7 +107,7 @@ export function createRuntime({ http, auth, fixture = false, root, ui }) {
       }
       const subscriptions = new Set();
       let active = true, cleanup;
-      const featureCtx = Object.freeze({ ...ctx, on(name, fn) {
+      const featureCtx = Object.freeze({ ...ctx, get auth() { return currentAuth; }, on(name, fn) {
         if (!active) return () => {};
         // A unique wrapper keeps identical callbacks owned by separate mounts.
         const unsubscribe = events.on(name, detail => fn(detail));

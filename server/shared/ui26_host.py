@@ -64,6 +64,9 @@ def create_application(core_host, *, root, identity_for, verify_session,
         native_for=native_for, u01_request=u01_request,
         preference_profiles=preference_profiles, **ports))
     app.services['connections_auth'] = current
+    # Host-only resolver for native callbacks: use the same current native/Core
+    # scope as browser admission, including revocable group/side mappings.
+    app.services['ui26.identity_for'] = current_identity
     app.services['ui26.core_tools'] = BoundCoreTools(app.services['ui26.tool_contexts'])
     client = PrivilegedClient(core_host)
     # U08's exact client is principal-keyed, with profiles verified by the host.

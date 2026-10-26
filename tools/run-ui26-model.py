@@ -22,9 +22,12 @@ def main():
     p.add_argument('--context-length',type=int,help='Actual host/model context capacity, at least native 64000 minimum');p.add_argument('--model');p.add_argument('--provider');p.add_argument('--base-url');p.add_argument('--credential-fd',type=int)
     p.add_argument('--session-token-output-fd',type=int,help='Inherited writable FD for the fresh isolated UI token; distinct from credential input, never stdout')
     p.add_argument('--fake-model',action='store_true');p.add_argument('--self-check',action='store_true')
+    p.add_argument('--isolated-test-roles',action='store_true',help='Trusted synthetic test registry + actual U01/P1 dispatcher; same selected model')
+    p.add_argument('--role-group-check',action='store_true',help='Bounded native role/group API check instead of the existing model journey')
     p.add_argument('--fake-asr',action='store_true',help='Actual native ASR authority with synthetic audio/provider leaf; no external ASR')
     p.add_argument('--port',type=int,default=18265);p.add_argument('--_child',action='store_true',help=argparse.SUPPRESS)
     a=p.parse_args();state=a.state_root.resolve();native=a.native.resolve();backend=a.backend.resolve()
+    if a.role_group_check and not (a.self_check and a.isolated_test_roles):p.error('role-group-check requires self-check and isolated-test-roles')
     if not state.is_relative_to(Path('/tmp').resolve()) or state==Path('/tmp').resolve():p.error('new /tmp state directory required')
     if not (native/'.ui26-isolated-native').is_file():p.error('marked isolated pinned native source copy required')
     if (native/'.ui26-isolated-native').read_text().strip()!='c07501ec411b5364e5b12b7258c25a6a4c758545':p.error('native pin mismatch')
@@ -69,7 +72,7 @@ def main():
         **(dict(material_turn_verifier=asr_candidate.verifier) if asr_candidate is not None else {}))
     try:
         app,cleanup=build(host,ROOT,state,model=model,provider=provider,base_url=base_url,credential=credential,context_length=128000 if a.fake_model else a.context_length,
-            asr_candidate=asr_candidate)
+            asr_candidate=asr_candidate,isolated_roles=a.isolated_test_roles)
         server=create_server(app,a.port)
         if a.session_token_output_fd is not None:
             with os.fdopen(a.session_token_output_fd,'w') as handle:handle.write(app.test_boundary['token']+'\n')
@@ -78,13 +81,17 @@ def main():
         if a.self_check:
             import threading
             thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
-            from model_journey import check
+            if a.role_group_check:
+                from role_group_journey import check
+            else:
+                from model_journey import check
             report=check(app,server.server_port,fake)
             if any(credential.encode() in file.read_bytes() for file in state.rglob('*') if file.is_file()):
                 raise AssertionError('model credential persisted in isolated state')
             report['model_credential_persisted']=False
             (state/'model-report.json').write_text(json.dumps(report,indent=2)+'\n')
             print(json.dumps(report));server.shutdown();thread.join(5)
+            if report.get('status')!='PASS':raise SystemExit(1)
         else:
             print(json.dumps(dict(url='http://127.0.0.1:'+str(a.port),mode='FULL_NATIVE_WITH_LOCAL_MODEL_LEAF' if fake else 'FULL_NATIVE_HOST_MODEL_ONLY',effective_toolsets=[],provider=provider,model=model)),flush=True)
             server.serve_forever()
