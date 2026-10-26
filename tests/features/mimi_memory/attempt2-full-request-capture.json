@@ -1,0 +1,79 @@
+{
+  "layer": "isolated real Core socket / actual Hermes assembly / controlled SDK capture; no network",
+  "installed_source": "/Users/run176504/.hermes/hermes-agent",
+  "installed_sha256": {
+    "turn_context.py": "2298b5475fb872100c8ce3213955b06842144b122e9a75f70b4fcf2cf0a34923",
+    "turn_request_assembly.py": "13d696c214a2ed2712b1404b11e9e5239715e80f6415c9de057643c554b9363c"
+  },
+  "isolated_sha256": {
+    "turn_context.py": "c686b8cd65d3b87d5def68b77092919116a07430589407dd0634d4a17a3e3b5e",
+    "turn_request_assembly.py": "13d696c214a2ed2712b1404b11e9e5239715e80f6415c9de057643c554b9363c"
+  },
+  "patch_sha256": "0a7d6cd311cf2145bb9b2946b40d5961feffb345c772ea602da160aa6693f8ad",
+  "patch_outputs": [
+    "patched: agent/turn_context.py",
+    "already patched: agent/turn_context.py"
+  ],
+  "requests": [
+    {
+      "model": "synthetic-capture",
+      "messages": [
+        {
+          "role": "system",
+          "content": "STATIC_POLICY\n\nYou run on Hermes Agent (by Nous Research). When the user needs help with Hermes itself \u2014 configuring, setting up, using, extending, or troubleshooting it \u2014 or when you need to understand your own features, tools, or capabilities, the documentation at https://hermes-agent.nousresearch.com/docs is the authoritative reference and always holds the latest, most up-to-date information. Point the user there (or read it yourself if you have a way to fetch web content).\n\nYou run on Hermes Agent (by Nous Research). When the user needs help with Hermes itself \u2014 configuring, setting up, using, extending, or troubleshooting it \u2014 or when you need to understand your own features, tools, or capabilities, the documentation at https://hermes-agent.nousresearch.com/docs is the authoritative reference and always holds the latest, most up-to-date information. Point the user there (or read it yourself if you have a way to fetch web content).\n\nCALLER_POLICY\n\nmimi_memory session snapshot\n{\"owner_ref\": \"owner\", \"profile\": \"default\", \"revision\": {\"shared:preferences\": \"1\"}}\n{\"scope\": \"shared:preferences\", \"subject_key\": \"style\", \"summary\": \"FULL_REQUEST_FORGOTTEN_SENTINEL\", \"version\": 1}\n\nTEST_TIME\n\nEPHEMERAL_POLICY"
+        },
+        {
+          "role": "user",
+          "content": "next complete request"
+        }
+      ]
+    },
+    {
+      "model": "synthetic-capture",
+      "messages": [
+        {
+          "role": "system",
+          "content": "STATIC_POLICY\n\nYou run on Hermes Agent (by Nous Research). When the user needs help with Hermes itself \u2014 configuring, setting up, using, extending, or troubleshooting it \u2014 or when you need to understand your own features, tools, or capabilities, the documentation at https://hermes-agent.nousresearch.com/docs is the authoritative reference and always holds the latest, most up-to-date information. Point the user there (or read it yourself if you have a way to fetch web content).\n\nCALLER_POLICY\n\nmimi_memory session snapshot\n{\"owner_ref\": \"owner\", \"profile\": \"default\", \"revision\": {\"shared:preferences\": \"1\"}}\n{\"scope\": \"shared:preferences\", \"subject_key\": \"style\", \"summary\": \"FULL_REQUEST_FORGOTTEN_SENTINEL\", \"version\": 1}\n\nTEST_TIME\n\nEPHEMERAL_POLICY"
+        },
+        {
+          "role": "user",
+          "content": "next complete request"
+        }
+      ]
+    },
+    {
+      "model": "synthetic-capture",
+      "messages": [
+        {
+          "role": "system",
+          "content": "STATIC_POLICY\n\nYou run on Hermes Agent (by Nous Research). When the user needs help with Hermes itself \u2014 configuring, setting up, using, extending, or troubleshooting it \u2014 or when you need to understand your own features, tools, or capabilities, the documentation at https://hermes-agent.nousresearch.com/docs is the authoritative reference and always holds the latest, most up-to-date information. Point the user there (or read it yourself if you have a way to fetch web content).\n\nYou run on Hermes Agent (by Nous Research). When the user needs help with Hermes itself \u2014 configuring, setting up, using, extending, or troubleshooting it \u2014 or when you need to understand your own features, tools, or capabilities, the documentation at https://hermes-agent.nousresearch.com/docs is the authoritative reference and always holds the latest, most up-to-date information. Point the user there (or read it yourself if you have a way to fetch web content).\n\nYou run on Hermes Agent (by Nous Research). When the user needs help with Hermes itself \u2014 configuring, setting up, using, extending, or troubleshooting it \u2014 or when you need to understand your own features, tools, or capabilities, the documentation at https://hermes-agent.nousresearch.com/docs is the authoritative reference and always holds the latest, most up-to-date information. Point the user there (or read it yourself if you have a way to fetch web content).\n\nCALLER_POLICY\n\nmimi_memory session snapshot\n{\"owner_ref\": \"owner\", \"profile\": \"default\", \"revision\": {\"shared:preferences\": \"2\"}}\n\nTEST_TIME\n\nEPHEMERAL_POLICY"
+        },
+        {
+          "role": "user",
+          "content": "next complete request"
+        }
+      ]
+    },
+    {
+      "model": "synthetic-capture",
+      "messages": [
+        {
+          "role": "system",
+          "content": "STATIC_POLICY\n\nYou run on Hermes Agent (by Nous Research). When the user needs help with Hermes itself \u2014 configuring, setting up, using, extending, or troubleshooting it \u2014 or when you need to understand your own features, tools, or capabilities, the documentation at https://hermes-agent.nousresearch.com/docs is the authoritative reference and always holds the latest, most up-to-date information. Point the user there (or read it yourself if you have a way to fetch web content).\n\nYou run on Hermes Agent (by Nous Research). When the user needs help with Hermes itself \u2014 configuring, setting up, using, extending, or troubleshooting it \u2014 or when you need to understand your own features, tools, or capabilities, the documentation at https://hermes-agent.nousresearch.com/docs is the authoritative reference and always holds the latest, most up-to-date information. Point the user there (or read it yourself if you have a way to fetch web content).\n\nYou run on Hermes Agent (by Nous Research). When the user needs help with Hermes itself \u2014 configuring, setting up, using, extending, or troubleshooting it \u2014 or when you need to understand your own features, tools, or capabilities, the documentation at https://hermes-agent.nousresearch.com/docs is the authoritative reference and always holds the latest, most up-to-date information. Point the user there (or read it yourself if you have a way to fetch web content).\n\nYou run on Hermes Agent (by Nous Research). When the user needs help with Hermes itself \u2014 configuring, setting up, using, extending, or troubleshooting it \u2014 or when you need to understand your own features, tools, or capabilities, the documentation at https://hermes-agent.nousresearch.com/docs is the authoritative reference and always holds the latest, most up-to-date information. Point the user there (or read it yourself if you have a way to fetch web content).\n\nCALLER_POLICY\n\nTEST_TIME\n\nEPHEMERAL_POLICY"
+        },
+        {
+          "role": "user",
+          "content": "next complete request"
+        }
+      ]
+    }
+  ],
+  "withdrawal": {
+    "applied": true,
+    "reason": null,
+    "context": null,
+    "success": true,
+    "revision": "2",
+    "validity": "corrected"
+  }
+}

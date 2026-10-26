@@ -1,0 +1,22 @@
+{
+  "core/tests/test_ui26_mimi_memory.py": {
+    "original_sha256": "be3b31e5d0b9be758fdf9a55e0693aa1d0d694a6c2148589433a430b84473d49",
+    "delivered_sha256": "d84dac056e139d869d1ef8eff9ce16aa65891e7e6a17d394229a389c237b72e1"
+  },
+  "tests/ui26/mimi_memory/test_native_interface.py": {
+    "original_sha256": null,
+    "delivered_sha256": "6645e8f7805b2690fb5ebf1d51f3cb2ec7de2b898c9bd89ee7dbe71a5315d6ce"
+  },
+  "tests/ui26/mimi_memory/native_interface/memory_provider.py": {
+    "original_sha256": null,
+    "delivered_sha256": "578ee5a3a03ad5b71538f9256b2bc28582d5d5570cb6edf7847fc4340de40a06"
+  },
+  "tests/ui26/mimi_memory/native_interface/LICENSE": {
+    "original_sha256": null,
+    "delivered_sha256": "821556e6336796450ab852d375117b48a4887e71d255794fd6318d99982a5ab6"
+  },
+  "tests/ui26/mimi_memory/native_interface/PROVENANCE.json": {
+    "original_sha256": null,
+    "delivered_sha256": "74f23a65c6c318a13d1120810142225bffc69521d1006f0e4c24121f3ff2ac4b"
+  }
+}
