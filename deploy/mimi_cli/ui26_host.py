@@ -203,6 +203,7 @@ def prepare_native_sources(root):
         raise ValueError('explicit_isolated_native_source_marker_required')
     paths = ('gateway/platforms/api_server.py', 'agent/turn_finalizer.py', 'agent/turn_context.py')
     planned = identity.patched_sources({path: (root/path).read_text() for path in paths})
+    planned['gateway/platforms/api_server.py'] = approval.patch_native_session_source(planned['gateway/platforms/api_server.py'])
     planned['agent/turn_context.py'] = memory.patched_source(planned['agent/turn_context.py'])
     for path, patch in (
         ('gateway/platforms/api_server_runs.py', approval.patch_native_runs_source),
@@ -214,6 +215,22 @@ def prepare_native_sources(root):
     planned['ui26_message_identity.py'] = Path(identity.__file__).read_text()
     for path, source in planned.items():
         compile(source, path, 'exec')
+    from deploy.hermes.ui26_routines_hook import patch_native
+    import tempfile
+    # Owner's exact hash validator runs on staged bytes before ANY target write;
+    # remove only our own exact call-site to permit byte-identical reapplication.
+    with tempfile.TemporaryDirectory(prefix='ui26-native-plan-',dir='/tmp') as directory:
+        staged=Path(directory)
+        for path in ('cron/executions.py','cron/scheduler.py','cron/scheduler_tick.py'):
+            target=staged/path;target.parent.mkdir(parents=True,exist_ok=True)
+            source=(root/path).read_text()
+            target.write_text(_without_proactive(source) if path=='cron/scheduler.py' else source)
+        patch_native(staged,apply=True)
+        for path in ('cron/executions.py','cron/scheduler.py','cron/scheduler_tick.py'):
+            planned[path]=(staged/path).read_text()
+        planned['cron/scheduler.py']=_with_proactive(planned['cron/scheduler.py'])
+    for path, source in planned.items():
+        compile(source,path,'exec')
     for path, source in planned.items():
         (root/path).write_text(source)
     return tuple(planned)
@@ -224,7 +241,7 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
             feed_providers=None, preference_profiles=None, routine_providers=None,
             routine_bindings=(), memory_grants=(), registry=None, observations=None,
             materials=None, material_registry_factory=None, asr_executor=None, mm_bindings=None, notification=None, approval=None,
-            clock=None):
+            clock=None, source_bindings=None, routine_producer_selectors=None):
     """Return concrete services for App, reusing exactly core_host.store.
 
     legacy_scopes explicitly authorizes access to the WHOLE legacy Core store:
@@ -247,6 +264,10 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
     service = {}
     if mm_bindings is not None and not materials:
         raise ValueError('mm_host_requires_actual_attachments')
+    if source_bindings is not None:
+        if source_objects is not None:
+            raise ValueError('duplicate_source_bindings')
+        source_objects = bind_connection_sources(source_bindings)
     service['connections'] = connections(store, sources=source_objects or {}, grants=source_grants or {}, clock=clock)
     service['groups'] = {'core': GroupsService(store)}
     service['mimi_goals'] = GoalsService(store)
@@ -330,7 +351,20 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
             raise ServiceRejected('preferences_identity_unavailable')
         return preference_host.call(request, privileged=True)
     core_host.bind_ui26('ui26_preferences', preferences)
-    core_host.bind_ui26('ui26_routines', lambda r: dispatch_host(service['routines_guard'], _IdentityMap(identity_for), r, privileged=True))
+    producers = dict(routine_producer_selectors or {})
+    if any(not isinstance(k, str) or not k or identity_for(k) is not None
+           or not isinstance(v, str) or identity_for(v) is None for k, v in producers.items()):
+        raise ValueError('distinct_bound_routine_producer_selector_required')
+    def routine_identity(selector):
+        if selector in producers:
+            current = identity_for(producers[selector])
+            return dict(current, routine_producer=True) if current and current.get('authenticated') is True else None
+        current = identity_for(selector)
+        if current and current.get('routine_producer'):
+            raise ServiceRejected('browser_selector_cannot_be_routine_producer')
+        return current
+    core_host.bind_ui26('ui26_routines', lambda r: dispatch_host(service['routines_guard'], _IdentityMap(routine_identity), r, privileged=True))
+    service['ui26.routine_identity'] = routine_identity
     feedback_host = ChatFeedbackHost(service['chat_feedback'], identities_get)
     core_host.bind_ui26('ui26_chat_feedback', feedback_host.call)
     block_host = CoreBlocksHost(service['gu_renderer'], identities_get)
@@ -379,3 +413,150 @@ class _IdentityMap:
     def get(self, selector, default=None):
         result = self.resolve(selector)
         return result if result is not None else default
+
+
+def bind_connection_sources(bindings):
+    """Actual U07 constructors, host-only exact config; never probe on install.
+
+    Bridge UID/GID facts are existing host grants. This factory does not alter
+    memberships, service identities, sockets or production configuration.
+    Bili's declared write capabilities are the installed same-account methods;
+    source_grants remain a separate current Core permission map.
+    """
+    from adapters.ui26_connections import RemoteWecomSource, BilibiliSource
+    from deploy.hermes.ui26_connections_bridge import BridgeClient
+    sources = {}
+    for scope, config in bindings.items():
+        entries = {}
+        if set(config) - {'wecom', 'bilibili'}:
+            raise ValueError('unknown_host_source_binding')
+        if 'wecom' in config:
+            args = dict(config['wecom'])
+            if set(args) != {'path','selector','profile','bot_id','trusted_server_uids','socket_group_gid'} or args['profile'] != scope[1]:
+                raise ValueError('exact_cross_uid_bridge_binding_required')
+            entries['wecom'] = RemoteWecomSource(BridgeClient(**args))
+        if 'bilibili' in config:
+            args = dict(config['bilibili'])
+            required = {'cookie_reader','account_id','api','api_account_id','lifecycle'}
+            if required - args.keys() or args.keys() - required - {'http'}:
+                raise ValueError('exact_bilibili_account_binding_required')
+            api, account = args.pop('api'), str(args.pop('api_account_id'))
+            if account != str(args['account_id']):
+                raise ValueError('bilibili_installed_account_mismatch')
+            operations = {name:getattr(api,name) for name in ('collect','follow')}
+            entries['bilibili'] = BilibiliSource(**args, installed_operations=operations)
+        sources[scope] = entries
+    return sources
+
+
+def native_routine_hook(services, *, producer_selector, home, job_ids, source_timer=None):
+    """Bind the actual existing service/producer identity; never create a ticker.
+
+    Job IDs and results are native, with coverage initially lower-bound. No
+    guessed Core attempt/usage price or session/seat mapping is introduced.
+    """
+    from deploy.hermes.ui26_routines import RoutineConsumer
+    from deploy.hermes.ui26_routines_hook import NativeServicePort,NativeRoutineHook
+    identity = services['ui26.routine_identity'](producer_selector)
+    if not identity or identity.get('routine_producer') is not True:
+        raise ValueError('native_routine_producer_selector_required')
+    service = services['routines_guard']
+    if any(('hermes',job_id) not in service.bindings for job_id in job_ids):
+        raise ValueError('native_job_binding_required')
+    # Resolve current identity on every callback, including revocation/rotation.
+    class CurrentPort:
+        def _port(self):
+            current=services['ui26.routine_identity'](producer_selector)
+            if not current or current.get('routine_producer') is not True:
+                raise PermissionError('native_routine_producer_revoked')
+            return NativeServicePort(service,current)
+        def observe(self,*args):return self._port().observe(*args)
+        def record_terminal(self,*args,**kwargs):return self._port().record_terminal(*args,**kwargs)
+        def poll(self,identity):return self._port().poll(self._port().identity)
+    current=CurrentPort()
+    return NativeRoutineHook(RoutineConsumer(current,[identity]),current,home,job_ids,source_timer)
+
+
+def bili_job_factory(services, *, preferences, identity_provider, account_mid, round_path):
+    """U08 restored main kwargs, with its current U07 same-account grant.
+
+    Merely constructs the published factory; never runs a round or reads cookies.
+    No numeric score/threshold is supplied while user policy/source are pending.
+    """
+    import importlib.util
+    path=Path(__file__).resolve().parents[1]/'mimi-bili/ui26_preferences.py'
+    # Legacy producer modules use their published sibling import names.
+    import sys
+    directory=str(path.parent)
+    if directory not in sys.path:sys.path.insert(0,directory)
+    spec=importlib.util.spec_from_file_location('ui26_bili_preferences',path)
+    module=importlib.util.module_from_spec(spec);sys.modules[spec.name]=module;spec.loader.exec_module(module)
+    round_path=Path(round_path)
+    if not round_path.is_absolute() or not round_path.is_file() or round_path.name!='bili_round.py':
+        raise ValueError('explicit_installed_bili_round_required')
+    grant=module.U07BiliGrant(services['connections'],identity_provider,account_mid=account_mid)
+    return dict(preferences=preferences,identity_provider=identity_provider,authorized=grant,round_path=round_path)
+
+
+_PROACTIVE = None
+
+
+def configure_proactive_jobs(preferences, *, identities, target_sessions):
+    """Trusted bootstrap of U08's real wrapper; no scheduler or sender added."""
+    from deploy.hermes.ui26_proactive_hook import ProactiveJobHook
+    global _PROACTIVE
+    if _PROACTIVE is not None:
+        raise ValueError('proactive_native_host_already_bound')
+    if set(identities) != set(target_sessions) or any(not callable(fn) for fn in identities.values()):
+        raise ValueError('exact_proactive_identity_session_bindings_required')
+    _PROACTIVE = (ProactiveJobHook(preferences,dict(identities)),dict(target_sessions))
+    return _PROACTIVE[0]
+
+
+def run_proactive_native_job(job, *, scheduler, **options):
+    """Called in place of the ONE native run_job call; preserve its tuple/options."""
+    if _PROACTIVE is None or job['id'] not in _PROACTIVE[1]:
+        return dict(native_result=scheduler.run_job(job,**options),decision=None)
+    hook, sessions = _PROACTIVE
+    return hook.run_native_job(job,scheduler=scheduler,target_session_id=sessions[job['id']],**options)
+
+
+_PROACTIVE_OLD = '            success, output, final_response, error = run_job(job, **_run_kwargs)\n'
+_PROACTIVE_NEW = '''            # ui26-native-proactive-v1: U08 gates the single original call.
+            from deploy.mimi_cli.ui26_host import run_proactive_native_job
+            job["execution_id"] = execution_id
+            _ui26_proposal = run_proactive_native_job(job, scheduler=__import__(__name__, fromlist=["run_job"]), **_run_kwargs)
+            if _ui26_proposal["native_result"] is None:
+                # Native schema has no skip terminal. Persist a non-success with
+                # explicit policy status, without output or any delivery call.
+                _teardown_deferred()
+                if _fire_claim_ownership_lost():
+                    _record_fire_ownership_lost(job["id"], fire_owner, execution_id)
+                    return True
+                _ui26_reason = "ui26_policy_skip:" + str((_ui26_proposal["decision"] or {}).get("reason", "reserved_or_denied"))
+                _ui26_mark = {"expected_fire_owner": fire_owner} if fire_owner is not None else {}
+                _ui26_marked = mark_job_run(job["id"], False, _ui26_reason, status="policy_skipped", **_ui26_mark)
+                if fire_owner is not None and not _ui26_marked:
+                    _record_fire_ownership_lost(job["id"], fire_owner, execution_id)
+                    return True
+                finish_execution(execution_id, success=False, error=_ui26_reason, delivery_outcome="suppressed_policy")
+                return True
+            success, output, final_response, error = _ui26_proposal["native_result"]
+'''
+
+
+def _without_proactive(source):
+    if '# ui26-native-proactive-v1' not in source:
+        return source
+    if source.count(_PROACTIVE_NEW) != 1:
+        raise ValueError('changed_native_proactive_patch')
+    return source.replace(_PROACTIVE_NEW,_PROACTIVE_OLD,1)
+
+
+def _with_proactive(source):
+    source=_without_proactive(source)
+    if source.count(_PROACTIVE_OLD)!=1:
+        raise ValueError('native_proactive_anchor_mismatch')
+    source=source.replace(_PROACTIVE_OLD,_PROACTIVE_NEW,1)
+    compile(source,'cron/scheduler.py','exec')
+    return source
