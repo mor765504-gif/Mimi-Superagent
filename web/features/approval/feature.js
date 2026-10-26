@@ -30,7 +30,7 @@ export function approvalMarkup(a, busy=false) {
 }
 export function createApprovalController(ctx) {
  const records=new Map(),inflight=new Map(),keys=new Map(),renderedMarkup=new WeakMap(),expiryTimers=new Map();
- let watching=false;
+ const sessions=new Map();let watching=false,disposed=false;
  function armExpiry(a){
   clearTimeout(expiryTimers.get(a.approval_id));expiryTimers.delete(a.approval_id);
   if(!watching||a.status!=='pending')return;
@@ -82,7 +82,7 @@ export function createApprovalController(ctx) {
   // Original messages/mascot/markup remain with the native renderer. Replace only
   // the ask controls that already carry the original message's id.
   for(const [view,messages] of Object.entries(threads||{}))for(const m of messages) {
-   if(!m.ask)continue;
+   if(!m.ask)continue; // Historical prototype-only decoration, never a producer requirement.
    const a=[...records.values()].find(x=>x.message_id===(m.message_id||m.id)&&m.session_id===x.session_id);
    const nodes=[...ctx.root.querySelectorAll('[data-act="decide"], [data-act="undo"], [data-approval-id], [data-approval-message]')];
    const found=nodes.find(n=>a?n.dataset.approvalId===a.approval_id||n.dataset.approvalMessage===m.id||n.dataset.id===m.id:n.dataset.approvalMessage===m.id||n.dataset.id===m.id);
@@ -94,13 +94,30 @@ export function createApprovalController(ctx) {
    if(a)box.dataset.approvalId=a.approval_id;
    if(renderedMarkup.get(box)!==html){renderedMarkup.set(box,html);box.innerHTML=html;}
   }
+  // Host facts have their own presentation region INSIDE the native thread.
+  // These are approval objects, never canonical chat messages or U01 .bub rows.
+  const thread=ctx.slots?.thread || ctx.root.querySelector?.('#thread');
+  if(!thread?.ownerDocument)return;
+  const session=sessions.get(ctx.prototype.get('view'));
+  const visible=[...records.values()].filter(a=>a.session_id===session&&permitted(a.session_id));
+  const old=[...thread.querySelectorAll('[data-approval-host-card]')];
+  for(const node of old)if(!visible.some(a=>a.approval_id===node.dataset.approvalId))node.remove();
+  for(const a of visible){
+   let card=old.find(n=>n.dataset.approvalId===a.approval_id);
+   if(!card){card=thread.ownerDocument.createElement('section');card.className='guard approval-card';card.dataset.approvalHostCard='';thread.append(card);}
+   card.dataset.approvalId=a.approval_id;card.dataset.sessionId=a.session_id;card.dataset.runId=a.run_id;card.dataset.requestId=a.request_id;
+   card.setAttribute('aria-label','审批 '+a.summary);
+   const html=approvalMarkup(a,inflight.has(a.approval_id))+`<p>运行：${esc(a.run_id)} · 请求：${esc(a.request_id)}</p>`;
+   if(renderedMarkup.get(card)!==html){renderedMarkup.set(card,html);card.innerHTML=html;}
+  }
  }
  async function load(session_id,run_id) {
   if(!permitted(session_id))throw new Error('会话未授权');
   const result=await ctx.http('/api/features/approval/items?session_id='+encodeURIComponent(session_id)+(run_id?'&run_id='+encodeURIComponent(run_id):''));
-  result.items.forEach(ingest);return result.items;
+  if(!disposed)result.items.forEach(ingest);return result.items;
  }
- return {ingest,get:id=>records.get(id),decide,undo:p=>mutate(p,'undo'),stop:p=>mutate(p,'stop'),refresh,load,render,watchExpiry(){watching=true;records.forEach(armExpiry)},dispose(){watching=false;expiryTimers.forEach(clearTimeout);expiryTimers.clear()}};
+ function bindSession({view,session_id}){if(typeof view!=='string'||!permitted(session_id))throw new Error('会话未授权');sessions.set(view,session_id);render();}
+ return {ingest,get:id=>records.get(id),decide,undo:p=>mutate(p,'undo'),stop:p=>mutate(p,'stop'),refresh,load,render,bindSession,watchExpiry(){watching=true;records.forEach(armExpiry)},dispose(){disposed=true;watching=false;expiryTimers.forEach(clearTimeout);expiryTimers.clear();ctx.root?.querySelectorAll?.('[data-approval-host-card]').forEach(n=>n.remove())}};
 }
 function controller(ctx){if(!controllers.has(ctx))controllers.set(ctx,createApprovalController(ctx));return controllers.get(ctx);}
 export default {
@@ -108,10 +125,16 @@ export default {
  async mount(ctx) {
   const c=controller(ctx),cleanups=[];c.watchExpiry();
   cleanups.push(ctx.on('shell:render-thread',()=>c.render()));
+  cleanups.push(ctx.on('shell:view',()=>c.render()));
+  cleanups.push(ctx.on('chat:session',p=>{try{c.bindSession(p);void c.load(p.session_id).catch(e=>ctx.ui.toast(e.message));}catch(e){ctx.ui.toast(e.message)}}));
+  cleanups.push(ctx.on('chat:projection',p=>{try{c.bindSession(p);}catch(e){ctx.ui.toast(e.message)}}));
   // U01 supplies native session events; no second stream is opened here.
   cleanups.push(ctx.on('approval:pending',a=>{void c.load(a.session_id,a.run_id).catch(e=>ctx.ui.toast(e.message));}));
   cleanups.push(ctx.on('approval:updated',a=>{void c.load(a.session_id,a.run_id).catch(e=>ctx.ui.toast(e.message));}));
-  cleanups.push(ctx.on('session:event',e=>{if(e.name?.startsWith('run.')||['tool.completed','tool.failed'].includes(e.name))void c.load(e.payload.session_id,e.payload.run_id).catch(err=>ctx.ui.toast(err.message));}));
+  const nativeEvent=e=>{if(e.name?.startsWith('approval.')||e.name?.startsWith('run.')||['tool.completed','tool.failed'].includes(e.name)){const p=e.payload||e.data||{};if(permittedEvent(p))void c.load(p.session_id,p.run_id).then(items=>Promise.all(items.filter(a=>a.run_status==='stopping').map(a=>c.refresh({id:a.approval_id})))).catch(err=>ctx.ui.toast(err.message));}};
+  const permittedEvent=p=>ctx.auth?.allowed_sessions?.includes(p.session_id)&&typeof p.run_id==='string';
+  cleanups.push(ctx.on('session:event',nativeEvent));
+  cleanups.push(ctx.on('chat:event',nativeEvent));
   if(ctx.root && globalThis.MutationObserver){const observer=new MutationObserver(()=>c.render());observer.observe(ctx.root,{childList:true,subtree:true});cleanups.push(()=>observer.disconnect());}
   c.render();
   for(const session of ctx.auth?.allowed_sessions||[])void c.load(session).catch(e=>ctx.ui.toast(e.message));

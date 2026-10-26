@@ -29,3 +29,12 @@ legacy UI message slot explicitly labelled `message_id_source='ui_only'`.
 Native-managed deadlines and expiry follow the actual waiter, including its
 first-settlement race. See `tests/features/approval/U11-a3.md` for executed native
 methods, bounded evidence and remaining combined-host/live limits.
+
+Attempt 4 adds the original native Session SSE producer path to the same atomic
+patch operation. The UI can mount host-read cards with empty native chat history;
+it no longer requires a U01 ask row. The native Session route retains its original
+run ownership and uses its existing ordered event queue. The bridge supplies the
+existing original-run status reader when the host has not already configured one.
+See `tests/features/approval/I0-INTEGRATION-a4.md` for the exact new installation,
+U01 event contract and independent/final-candidate gates. No shared registration
+or middleware file was edited by U11.
