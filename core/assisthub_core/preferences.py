@@ -178,7 +178,7 @@ class PreferencesService:
             flag = 'proactive_suggestions_enabled' if consumer == 'proactive' else 'auto_collect_follow_enabled'
             reason = 'allowed'
             day = local_time(profile, now).date().isoformat()
-            if not current['values'][flag]:
+            if consumer != 'mimi_rating' and not current['values'][flag]:
                 reason = 'disabled'
             elif consumer == 'proactive':
                 used = conn.execute("SELECT COUNT(*) FROM ui26_preference_effects WHERE principal=? AND "

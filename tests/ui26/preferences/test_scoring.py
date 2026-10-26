@@ -94,6 +94,8 @@ class ScoringTests(unittest.TestCase):
             def do_POST(self):
                 request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 cls.requests.append(request)
+                if cls.on_model_request:
+                    cls.on_model_request()
                 user = next(m['content'] for m in reversed(request['messages']) if m['role'] == 'user')
                 # Hermes can prepend its current-turn timestamp; locate the JSON data object.
                 data = json.loads(user[user.index('{'):])
@@ -124,6 +126,7 @@ class ScoringTests(unittest.TestCase):
 
     def setUp(self):
         type(self).reply_mode = 'valid'
+        type(self).on_model_request = None
         self.request_start = len(self.requests)
         self.tmp = tempfile.TemporaryDirectory(); self.root = Path(self.tmp.name)
         self.store = Store(self.root / 'core.db', self.root / 'blobs')
@@ -223,8 +226,13 @@ class ScoringTests(unittest.TestCase):
 
     def test_preference_version_grant_and_invalid_sources(self):
         self.save(False)
-        self.assertEqual(self.scorer.consume(SOURCE)['reason'], 'disabled')
-        self.assertEqual(len(self.requests), self.request_start)
+        result = self.scorer.consume(SOURCE)
+        self.assertEqual(result['reason'], 'analyzed')
+        self.assertEqual(result['analysis_status'], 'succeeded')
+        self.assertEqual({v['reason'] for v in result['effects'].values()}, {'disabled'})
+        self.assertTrue(all(v['allowed'] is False and v['version'] == 1 for v in result['effects'].values()))
+        self.assertEqual(len(self.requests), self.request_start + 1)
+        self.assertEqual(self.wire, [])
         self.save(True)
         result = self.scorer.consume(SOURCE)
         self.assertEqual(result['effects']['collect']['version'], 2)
@@ -249,6 +257,91 @@ class ScoringTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.scorer.consume(self.event('empty', content=[]))
         self.identity['allowed_sessions'] = []
         with self.assertRaises(PermissionError): self.scorer.consume(SOURCE)
+
+    def assert_actions_disabled(self, result, version):
+        self.assertEqual(result['analysis_status'], 'succeeded')
+        self.assertEqual(set(result['effects']), {'collect', 'follow'})
+        for effect in result['effects'].values():
+            self.assertIs(effect['allowed'], False)
+            self.assertEqual(effect['reason'], 'disabled')
+            self.assertEqual(effect['version'], version)
+        self.assertEqual(self.wire, [])
+        rows = self.store.conn.execute('SELECT consumer,status FROM ui26_preference_effects').fetchall()
+        self.assertEqual([tuple(r) for r in rows], [('mimi_rating', 'succeeded')])
+
+    def test_actions_off_native_analysis_cached_and_no_bili(self):
+        self.save(False)
+        # Both synthetic scores exceed these configured action thresholds.
+        scorer = self.make_scorer(author_threshold=3)
+        source = self.event('actions-off')
+        first = scorer.consume(source)
+        self.assertEqual(first['reason'], 'analyzed')
+        self.assert_actions_disabled(first, 1)
+        self.assertEqual(len(self.requests) - self.request_start, 1)
+        self.assertFalse(self.requests[-1].get('tools'))
+        self.assertFalse(self.requests[-1].get('functions'))
+        self.assertEqual(first['native']['tools'], [])
+        self.assertIs(first['native']['completed'], True)
+        bound = RatingInput.bind(source, self.identity, self.interests)
+        persisted = self.store.conn.execute("SELECT receipt_json FROM ui26_preference_effects WHERE consumer='mimi_rating' AND request_key=?", (bound.key,)).fetchone()[0]
+        self.assertEqual(json.loads(persisted), {'rating': first['rating'], 'native': first['native']})
+        self.store.close(); self.store = Store(self.root / 'core.db', self.root / 'blobs')
+        host = CorePreferencesHost(self.store, self.bindings, clock=self.clock)
+        self.prefs.client.call = lambda op, args: host.call(args, privileged=True)
+        self.save(True)
+        self.save(False)
+        replay = scorer.consume(source)
+        self.assertEqual(replay['reason'], 'cached')
+        self.assert_actions_disabled(replay, 3)
+        self.assertEqual((replay['rating'], replay['native']), (first['rating'], first['native']))
+        self.assertEqual(len(self.requests) - self.request_start, 1)
+        print('ACTIONS_OFF_NATIVE_RECEIPT=' + canonical(first['native']))
+
+    def test_actions_off_after_reservation_still_analyzes(self):
+        begin = self.prefs.begin_effect
+        def disable_after_reserve(*args, **kwargs):
+            decision = begin(*args, **kwargs)
+            if args[2] == 'mimi_rating' and decision['allowed']:
+                self.save(False)
+            return decision
+        with patch.object(self.prefs, 'begin_effect', side_effect=disable_after_reserve):
+            result = self.make_scorer(author_threshold=3).consume(self.event('off-after-reserve'))
+        self.assertEqual(result['reason'], 'analyzed')
+        self.assert_actions_disabled(result, 1)
+        self.assertEqual(len(self.requests) - self.request_start, 1)
+
+    def test_actions_off_during_native_analysis_blocks_both(self):
+        # The native model HTTP request has arrived, and no response exists yet.
+        type(self).on_model_request = lambda: self.save(False)
+        scorer = self.make_scorer(author_threshold=3)
+        source = self.event('off-during-native')
+        first = scorer.consume(source)
+        self.assertEqual(first['reason'], 'analyzed')
+        self.assert_actions_disabled(first, 1)
+        replay = scorer.consume(source)
+        self.assertEqual(replay['reason'], 'cached')
+        self.assert_actions_disabled(replay, 1)
+        self.assertEqual((replay['rating'], replay['native']), (first['rating'], first['native']))
+        self.assertEqual(len(self.requests) - self.request_start, 1)
+
+    def test_legacy_pre_call_veto_unknown_is_never_reset_or_rekeyed(self):
+        source = self.event('legacy-pre-call-veto')
+        bound = RatingInput.bind(source, self.identity, self.interests)
+        self.prefs.begin_effect(self.identity['principal'], self.identity['profile'],
+                               'mimi_rating', bound.key, bound.binding)
+        self.prefs.finish_effect(self.identity['principal'], 'mimi_rating', bound.key, 'unknown',
+                                {'code': 'MIMI_ANALYSIS_UNCERTAIN_OR_INVALID', 'native': None})
+        original = tuple(self.store.conn.execute('SELECT * FROM ui26_preference_effects').fetchone())
+        self.save(False)
+        for enabled in (False, True):
+            if enabled:
+                self.save(True)
+            replay = self.scorer.consume(source)
+            self.assertEqual(replay['status'], 'unknown')
+            self.assertEqual(replay['receipt'], {'code': 'MIMI_ANALYSIS_UNCERTAIN_OR_INVALID', 'native': None})
+            self.assertEqual([tuple(r) for r in self.store.conn.execute('SELECT * FROM ui26_preference_effects')], [original])
+        self.assertEqual(len(self.requests), self.request_start)
+        self.assertEqual(self.wire, [])
 
     def test_wrong_output_uncertain_native_and_bili_never_resend_after_reopen(self):
         for mode in ['malformed', 'wrong-source', 'extra-action']:

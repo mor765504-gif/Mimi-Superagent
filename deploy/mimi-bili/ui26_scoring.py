@@ -59,9 +59,6 @@ class MimiBiliScoring:
                 rebound = RatingInput.bind(captured_source, current, self.interests_provider(current))
                 if rebound.binding != source.binding or self.authorized(principal, 'browse') is not True:
                     raise PermissionError('Analysis source scope changed before native invocation')
-                latest = self.preferences.get(principal, profile)
-                if not latest['values']['auto_collect_follow_enabled']:
-                    raise PermissionError('Rating preference disabled before native invocation')
                 raw = self.analysis.analyze(source)
                 native = self.analysis.last_receipt
                 rating = MimiRating.parse(raw, source)
