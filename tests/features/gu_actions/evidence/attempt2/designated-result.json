@@ -1,0 +1,12 @@
+{
+  "command": [
+    "python3",
+    "-c",
+    "from pathlib import Path; src=Path('/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/U14-a2.md'); dst=Path('/Users/run176504/.control-plane/lanes/ui26/results/U14-a2.md'); f=dst.open('x'); f.write(src.read_text()); f.close(); assert dst.read_bytes()==src.read_bytes(); print('designated result written and byte-verified: '+str(dst))"
+  ],
+  "exit": 0,
+  "source": "/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/U14-a2.md",
+  "destination": "/Users/run176504/.control-plane/lanes/ui26/results/U14-a2.md",
+  "stdout": "designated result written and byte-verified: /Users/run176504/.control-plane/lanes/ui26/results/U14-a2.md\n",
+  "stderr": ""
+}

@@ -1,0 +1,73 @@
+{
+  "fixed_refs_from_user": {
+    "lab": "00ab13cc10e0356843aeddd85084eb711bc874a5",
+    "backend": "102588b0128bf66920cc7c40c865e1ebb7b3ac71"
+  },
+  "refs_verified": "not queried; no Git; hashes bind actual consumed bytes",
+  "inputs": {
+    "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui/blocks.js": {
+      "copy": "web/shared/genui/blocks.js",
+      "sha256": "ded2e7e9353f0269fdc2f89224c8d17d30bfcd239b996e05bdc030e5bc2be1c6"
+    },
+    "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui/catalog.js": {
+      "copy": "web/shared/genui/catalog.js",
+      "sha256": "ace8061728fb0021eb66dc0a000decb80204f98ea1a0c8c17c7b7a8ff45ebdd4"
+    },
+    "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui/renderer.js": {
+      "copy": "web/shared/genui/renderer.js",
+      "sha256": "037324b1f4a7283046bafb2e28e859cd27bfe9ed986d9c0d14b18a2b8b3d0731"
+    },
+    "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui/validate.mjs": {
+      "copy": "web/shared/genui/validate.mjs",
+      "sha256": "f0e212999c4b70d8445ccbfa666aea479968a25ad253d86a201dde0adf8277ff"
+    },
+    "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui-state.js": {
+      "copy": "web/shared/genui-state.js",
+      "sha256": "8cc5717c91afcc71fbb1572c37618db5e47619dd906cd85ff36165e856945395"
+    },
+    "/Users/run176504/Documents/Codex/ui26/U13/web/features/gu_renderer/feature.js": {
+      "copy": "web/features/gu_renderer/feature.js",
+      "sha256": "8b8942f67c602e55720b4b545c79477888d6576262e9f2c8042ae812f19fa97e"
+    },
+    "/Users/run176504/Documents/Codex/ui26/U13/tests/features/gu_renderer/identity-fixture.mjs": {
+      "copy": "tests/features/gu_renderer/identity-fixture.mjs",
+      "sha256": "017380b210dd5428f5969ac259b45ff208df8837b5bd29fdb55314680046f440"
+    },
+    "/Users/run176504/Documents/Codex/ui26/U13/tests/features/gu_renderer/restore-consumer.test.mjs": {
+      "copy": "tests/features/gu_renderer/restore-consumer.test.mjs",
+      "sha256": "c885945db1e6f0f7de50246a0c66bc1383bc5d4c6675408ec6c33ad8d5e233ed"
+    },
+    "/Users/run176504/Documents/Codex/ui26/I0/web/shell/runtime.js": {
+      "copy": "web/shell/runtime.js",
+      "sha256": "02f6e3b664b5cf2d29e59e9dc3557f7cdaab537a85df026fefec8ccb7d48b8db"
+    },
+    "/Users/run176504/Documents/Codex/ui26/I0/web/shell/action-map.js": {
+      "copy": "web/shell/action-map.js",
+      "sha256": "63aa19623197161f0c36657b4a9f399dca9b971f81ead680350abaaa1e7a6be3"
+    },
+    "/Users/run176504/Documents/Codex/ui26/I0/web/shared/ui/events.js": {
+      "copy": "web/shared/ui/events.js",
+      "sha256": "977d7d3304447aefd678e3b5a173b5ebcfd99fc206a25f946b5439da900984a2"
+    },
+    "/Users/run176504/Documents/Codex/ui26/U14/web/features/gu_actions/feature.js": {
+      "copy": "web/features/gu_actions/feature.js",
+      "sha256": "2da7d3ce1a6641eee35d0df31edb69d5b6a7a8ab1a56e658fcad0ab0f1db9058"
+    },
+    "/Users/run176504/Documents/Codex/ui26/U14/web/features/gu_actions/actions.js": {
+      "copy": "web/features/gu_actions/actions.js",
+      "sha256": "0bd481300a039655ac301a30d1be2ef67a97f89b3b99014abd98439f527ff73c"
+    },
+    "/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/actions.test.mjs": {
+      "copy": "tests/features/gu_actions/actions.test.mjs",
+      "sha256": "4685963db41cbd9e8e47447b1003d45f306167bd65394c2e970c5d27595911b7"
+    },
+    "/Users/run176504/Documents/Codex/ui26/U13/tests/features/gu_renderer/U13-a4-I0-contract.md": {
+      "copy": "U13-a4-I0-contract.md",
+      "sha256": "9a06224156e0b7f8e73b64b32766866656ae34dc00f3b24a9b2674a93b5acdcd"
+    },
+    "/Users/run176504/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/green-unit.log": {
+      "copy": "U13-a4-queue-evidence.log",
+      "sha256": "45f2fe61c1960373c26fbf36bd8355656469f85a133f72089d8c487c51c61fb8"
+    }
+  }
+}
