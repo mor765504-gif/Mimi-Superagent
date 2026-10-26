@@ -1,0 +1,211 @@
+{
+  "status": "PASS",
+  "stage": "BOUNDED_LOCAL_FAKE_TRANSPORT_INTEGRATION_ONLY",
+  "fixed_baseline": {
+    "ui": "4ad8b04c944545f835eb7ce53178258bdbbc9eb2",
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+    "native": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "u10_lab": "2f34ecc95109eab25b81891fe3e74f3a385a7dc5",
+    "u10_lab_backend_label_only_not_loaded": "1dfdd015e6db92783e90b3bc0b90e01babf54622"
+  },
+  "environment": {
+    "platform": "macOS-15.3.1-arm64-arm-64bit",
+    "python": "3.11.16",
+    "node": "v26.10.0"
+  },
+  "baseline_file_hashes": {
+    "tests/integration/ui26/asr_candidate.py": "d35e892df8e0b4ea38eb07bd3bc96564be3f9afddd769f646c5cf1b3418263df",
+    "tools/run-ui26-model.py": "013380fc20b4845191070ad0c04bdccd4e22edeba9db4989698e78a8fa80bd12"
+  },
+  "working_sha256": {
+    "tests/integration/ui26/asr_candidate.py": "2b95d73d6c5fccd68344b309320bd0eea97f2c86eddad1b08c28129584843da2",
+    "tools/run-ui26-model.py": "3077e7cfe91353d56669e3ef833c8523e9be19bf27aee12a47b5f3c2d5744096",
+    "tools/tests/native/asr-browser.mjs": "1e22c854435635da2fc1f3b60a6c9a2ec95a089a45b40e9705142b8cd0131ff4",
+    "tools/tests/native/asr_a5_source.py": "172db1e182178ea7dd4e273f2b0d280c3470ec4add272ceaeb42247dea9702f1",
+    "tools/tests/native/asr_fake_transport.py": "404ce3a5b3244ee4bc764f957af81ead97d5a62e1e4c142e2fa65f5b8656c18e",
+    "tools/tests/native/check_asr_a13.py": "5f751c0ee6799f8b6909a30ac7d92ffb4766543d123b76e9c1a5993c84afcd7f",
+    "tools/tests/native/test_asr_a13.py": "4e121beebceb272220aaa50e821fc275fe516ded192910a0756c8c77269e2cd0"
+  },
+  "source_closure": "contracts/common/i0-attempt13-source-closure.json",
+  "u10_helper_sha256": {
+    "tests/features/asr/attempt5/account_usage.py": "28103eb67f0a0a6416954f0a7312a11b231553048c0469ea600445d91ae79760",
+    "tests/features/asr/attempt5/live_candidate.py": "b6004baf0c821079207840550a87afd06acaa34b136a622a73a9e93eb524d074",
+    "tests/features/asr/attempt5/real_provider.py": "87760665fffd3a358e2770980b3cdb9ec7dbb399fc53ffcdee7188993628fbd7",
+    "tests/features/asr/attempt5/browser_adapter.mjs": "3755e387c6203f1bf6c978ffebd4c3eefde5ed4f718256436323ddba4ea49bb3"
+  },
+  "commands": [
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python -s tools/tests/native/check_asr_a13.py --output .local/i0-attempt13/local-final --u10-source ../U10 --native-original .local/i0-attempt6/native-original",
+      "exit": 0
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python -s tools/tests/native/check_asr_a13.py --output .local/i0-attempt13/final-positive --u10-source ../U10 --native-original .local/i0-attempt6/native-original --outcomes completed",
+      "exit": 0
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python -s tools/tests/native/test_asr_a13.py",
+      "exit": 0,
+      "tests": 3,
+      "evidence": ".local/i0-attempt13/guards-final.log"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 UI26_NATIVE_ROOT=\"$PWD/.local/i0-attempt6/native-original\" HERMES_HOME=\"/tmp/ui26-a13-regression-final-home\" /private/tmp/ui26-i0-a5-runtime/bin/python -s tests/integration/ui26/native_asr_checks.py",
+      "exit": 0,
+      "tests": 4,
+      "evidence": ".local/i0-attempt13/native-regression-final.log"
+    },
+    {
+      "command": "node --check tools/tests/native/asr-browser.mjs",
+      "exit": 0
+    },
+    {
+      "command": "git diff --check",
+      "exit": 0
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python -s tools/tests/native/check_asr_a13.py --output .local/i0-attempt13/final-u01-dedup --u10-source ../U10 --native-original .local/i0-attempt6/native-original --outcomes completed",
+      "exit": 0
+    },
+    {
+      "command": "AST parse all six scoped Python files",
+      "exit": 0
+    }
+  ],
+  "browser_checks": [
+    {
+      "suite": "final-positive",
+      "outcome": "completed",
+      "status": "PASS",
+      "browser_exit": 0,
+      "host_exit": 0,
+      "assertions": 14,
+      "fixture_counts": {
+        "key_calls": 1,
+        "transport_calls": 1,
+        "boundary": "FAKE_TRANSPORT_KEY_ACCOUNT"
+      },
+      "native_messages": 0,
+      "native_agents": 0,
+      "evidence": ".local/i0-attempt13/final-positive/completed/report.json",
+      "runtime_sources": "private state/asr-runtime-sources.json; state map in .local/i0-attempt13/final-positive/local-result.json"
+    },
+    {
+      "suite": "local-final",
+      "outcome": "completed",
+      "status": "PASS",
+      "browser_exit": 0,
+      "host_exit": 0,
+      "assertions": 14,
+      "fixture_counts": {
+        "key_calls": 1,
+        "transport_calls": 1,
+        "boundary": "FAKE_TRANSPORT_KEY_ACCOUNT"
+      },
+      "native_messages": 0,
+      "native_agents": 0,
+      "evidence": ".local/i0-attempt13/local-final/completed/report.json",
+      "runtime_sources": "private state/asr-runtime-sources.json; state map in .local/i0-attempt13/local-final/local-result.json"
+    },
+    {
+      "suite": "local-final",
+      "outcome": "unknown",
+      "status": "PASS",
+      "browser_exit": 0,
+      "host_exit": 0,
+      "assertions": 13,
+      "fixture_counts": {
+        "key_calls": 1,
+        "transport_calls": 1,
+        "boundary": "FAKE_TRANSPORT_KEY_ACCOUNT"
+      },
+      "native_messages": 0,
+      "native_agents": 0,
+      "evidence": ".local/i0-attempt13/local-final/unknown/report.json",
+      "runtime_sources": "private state/asr-runtime-sources.json; state map in .local/i0-attempt13/local-final/local-result.json"
+    },
+    {
+      "suite": "local-final",
+      "outcome": "denied",
+      "status": "PASS",
+      "browser_exit": 0,
+      "host_exit": 0,
+      "assertions": 13,
+      "fixture_counts": {
+        "key_calls": 0,
+        "transport_calls": 0,
+        "boundary": "FAKE_TRANSPORT_KEY_ACCOUNT"
+      },
+      "native_messages": 0,
+      "native_agents": 0,
+      "evidence": ".local/i0-attempt13/local-final/denied/report.json",
+      "runtime_sources": "private state/asr-runtime-sources.json; state map in .local/i0-attempt13/local-final/local-result.json"
+    },
+    {
+      "suite": "final-u01-dedup",
+      "outcome": "completed",
+      "status": "PASS",
+      "browser_exit": 0,
+      "host_exit": 0,
+      "assertions": 14,
+      "fixture_counts": {
+        "key_calls": 1,
+        "transport_calls": 1,
+        "boundary": "FAKE_TRANSPORT_KEY_ACCOUNT"
+      },
+      "native_messages": 0,
+      "native_agents": 0,
+      "actual_u01_duplicate_inserted": false,
+      "evidence": ".local/i0-attempt13/final-u01-dedup/completed/report.json",
+      "runtime_sources": "private state/asr-runtime-sources.json; state map in .local/i0-attempt13/final-u01-dedup/local-result.json"
+    }
+  ],
+  "final_positive_runtime_matches_current": {
+    "tests/integration/ui26/asr_candidate.py": true,
+    "tools/run-ui26-model.py": true,
+    "tools/tests/native/asr_a5_source.py": true,
+    "tools/tests/native/asr_fake_transport.py": true
+  },
+  "boundaries": {
+    "real_provider": "NOT_RUN: C0 only",
+    "vps": "NOT_RUN",
+    "independent_integration_review": "NOT_RUN: C0 gate",
+    "rc_acceptance": "NOT_RUN; not self-accepted",
+    "git_mutations": false,
+    "delegation": false,
+    "ssh": false,
+    "production_changes": false,
+    "existing_credentials_or_config_read": false,
+    "state_edited": false,
+    "source_scope_review": "PASS",
+    "stop_requested": "absent at start and final check"
+  },
+  "prior_failures": [
+    {
+      "evidence": ".local/i0-attempt13/local1",
+      "status": "FAIL",
+      "reason": "fake account nested under state; disjoint-root invariant refused startup; initial sanitizer logged only ValueError"
+    },
+    {
+      "evidence": ".local/i0-attempt13/local2",
+      "status": "FAIL",
+      "reason": "same synthetic account placement; detailed disjoint-root refusal preserved"
+    },
+    {
+      "evidence": ".local/i0-attempt13/local3",
+      "status": "FAIL",
+      "reason": "mock fixture inherited international binding; exact Beijing URL assertion returned UNKNOWN; no real calls"
+    }
+  ],
+  "notes": [
+    "Completed final-positive run matches current runtime source hashes.",
+    "local-final UNKNOWN/deny preserve earlier exact runtime manifests, not relabelled final-positive bytes.",
+    "UNKNOWN gaps may converge on resume; all original outputs preserved, no new attempt/refund/retry.",
+    "Public source manifest contains relative source paths/hashes only; actual host/account/binding paths are not included.",
+    "C0 collects source ancestry and publication separately; no upload was attempted.",
+    "Final-u01-dedup explicitly dispatches the original attempt to actual U01 a second time; inserted=false, identical text/revision. Prior reports retained."
+  ],
+  "final_browser_evidence": ".local/i0-attempt13/final-u01-dedup/completed/report.json",
+  "final_browser_driver_sha256": "1e22c854435635da2fc1f3b60a6c9a2ec95a089a45b40e9705142b8cd0131ff4",
+  "source_closure_sha256": "3c245c2df70807a0872c85ce26940ab4283cd43837592462175daf4c5b71453d",
+  "report_sha256": "8b78c1308124e73ba9266d869bac6af530760066bfd12b70f38f7f9cbc310556"
+}
