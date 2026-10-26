@@ -44,6 +44,7 @@ jobs:
           repository: mor765504-gif/mimi-ui-integration-lab
           ref: 1e9e47f43be13a103df52e544c2fa810c91683f7
           path: .local/ui26-ci
+          ssh-key: ${{ secrets.UI26_CI_READ_KEY }}
           persist-credentials: false
       - name: Pair UI26 tests with this backend checkout
         run: |
