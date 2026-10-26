@@ -1,0 +1,417 @@
+{
+  "scope": "I0 a14 isolated shared model-host materials repair; NOT RC",
+  "ui_start": "51203c1b0297bcd879ade280e9bfef9931dd5758",
+  "ui_assembled": "d3d4ea9614a027b372e1e76c625d0e1d7d77f31e",
+  "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+  "working_source_sha256": {
+    "tests/integration/ui26/model_host.py": "cb95cadf95315e9175099e41c90e1b1c65b2cca461a9d95b03bfe131de02ec9d",
+    "tools/run-ui26-model.py": "5301929d3fc5adce0f75654b3c9da2df0d4ddf30debe7ce054768fc3c3245bdf",
+    "tests/integration/ui26/check_materials_a14.py": "ad680af7ec9fafb032205e3eeea296ab96538eabc952e398174bed626aa5ac32",
+    "tests/integration/ui26/materials-browser.mjs": "14e5c1138b1e46a64f384b379a2ca345dccd1ea4183e50848883b8e349742c17",
+    "tools/tests/native/check_asr_a13.py": "ae1d282e0f97cb49e94d6fce14d489371abd9d39a004069259bd51e619fa4d89"
+  },
+  "exact_merge_manifest": {
+    "inputs": [
+      {
+        "id": "U09",
+        "lab_head": "33acd6c0fd57715a50c07fd30c883d5d94bec279",
+        "lab_already_ancestor": false,
+        "backend_head": "d77f3da6a0187a3f7c14cc515b23e3587f74f4ca",
+        "backend_already_ancestor": true
+      },
+      {
+        "id": "U10",
+        "lab_head": "2f34ecc95109eab25b81891fe3e74f3a385a7dc5",
+        "lab_already_ancestor": false,
+        "backend_head": "1dfdd015e6db92783e90b3bc0b90e01babf54622",
+        "backend_already_ancestor": true
+      },
+      {
+        "id": "U12",
+        "lab_head": "6957865872ed40c6b6d02f233b91aefe71aa64a6",
+        "lab_already_ancestor": false,
+        "backend_head": "30feeb7a471fc83171d628ca0198facc8cd2ff38",
+        "backend_already_ancestor": true
+      }
+    ],
+    "scope": "Exact latest test-owned U09a6/U10a5/U12a4 updates; existing U09a6 failure preserved, not accepted; normal local merges only, no main/push"
+  },
+  "checks": [
+    {
+      "name": "materials-native",
+      "status": "FAIL",
+      "scope": "7 PASS shared native attachment checks; 1 retained U09 owner projection failure",
+      "command": {
+        "state_parent": "/private/tmp/i0-a14-materials-spj_lkut",
+        "command": [
+          "/private/tmp/ui26-i0-a5-runtime/bin/python",
+          "-s",
+          "/Users/run176504/Documents/Codex/ui26/I0/tools/run-ui26-model.py",
+          "--python",
+          "/private/tmp/ui26-i0-a5-runtime/bin/python",
+          "--backend",
+          "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+          "--native",
+          "/private/tmp/i0-a14-materials-spj_lkut/native-source",
+          "--state-root",
+          "/private/tmp/i0-a14-materials-spj_lkut/state",
+          "--session-token-output-fd",
+          "4",
+          "--fake-model",
+          "--generic-materials"
+        ],
+        "fixture_sha256": {
+          "synthetic.txt": "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99",
+          "synthetic.png": "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef"
+        },
+        "runner_command": [
+          "/private/tmp/ui26-i0-a5-runtime/bin/python",
+          "tests/integration/ui26/check_materials_a14.py",
+          "--candidate",
+          ".",
+          "--backend",
+          ".local/backend",
+          "--native-original",
+          ".local/i0-attempt6/native-original",
+          "--output",
+          ".local/i0-attempt14/materials-native"
+        ],
+        "candidate": "/Users/run176504/Documents/Codex/ui26/I0",
+        "backend": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+        "native_original": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt6/native-original",
+        "model_boundary": "EXPLICIT_FAKE_MODEL_HTTP",
+        "ui_head": "d3d4ea9614a027b372e1e76c625d0e1d7d77f31e",
+        "backend_head": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+        "browser_command": [
+          "node",
+          "/Users/run176504/Documents/Codex/ui26/I0/tests/integration/ui26/materials-browser.mjs",
+          "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt14/materials-native",
+          "3",
+          "/private/tmp/i0-a14-materials-spj_lkut/synthetic.txt",
+          "/private/tmp/i0-a14-materials-spj_lkut/synthetic.png"
+        ],
+        "browser_exit": 1,
+        "host_exit": 0
+      },
+      "observation": {
+        "boundary": "ISOLATED_SHARED_MATERIALS_WITH_NATIVE_READER",
+        "same_core_store": true,
+        "allowed_mimes": [
+          "image/png",
+          "text/plain"
+        ],
+        "reader_type": "HermesMessageReader",
+        "all_message_rows": [
+          {
+            "id": 1,
+            "session_id": "session-a",
+            "role": "user"
+          },
+          {
+            "id": 2,
+            "session_id": "session-a",
+            "role": "assistant"
+          }
+        ],
+        "agents": [
+          {
+            "type": "model_host.ModelOnlyAgent",
+            "native_AIAgent": true,
+            "toolsets": [],
+            "tools": 0,
+            "memory": "mimi_memory",
+            "model": "gpt-4o-mini",
+            "provider": "custom",
+            "requested_model": null
+          }
+        ],
+        "model_calls": 1
+      },
+      "browser_checks": [
+        {
+          "name": "normal bootstrap preserves complete candidate registry",
+          "status": "PASS"
+        },
+        {
+          "name": "actual file inputs privately upload two complete MaterialRefs in A",
+          "status": "PASS"
+        },
+        {
+          "name": "one actual native user message carries exact refs and A identity",
+          "status": "PASS"
+        },
+        {
+          "name": "actual U01 completion commits every upload to original native message",
+          "status": "PASS"
+        },
+        {
+          "name": "reload actual native and attachment history retain exact message/session/refs",
+          "status": "PASS"
+        },
+        {
+          "name": "after reload authenticated actual U09 originals match selected byte hashes",
+          "status": "PASS"
+        },
+        {
+          "name": "original route rejects unauthenticated read",
+          "status": "PASS"
+        },
+        {
+          "name": "reload renders original attachment controls without test invoking renderer",
+          "status": "FAIL",
+          "error": "Expected values to be strictly equal:\n\n0 !== 2\n"
+        }
+      ],
+      "source_closure": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt14/materials-native/materials-runtime-sources.json"
+    },
+    {
+      "name": "materials-with-asr",
+      "status": "FAIL",
+      "scope": "7 PASS shared native attachment checks; 1 retained U09 owner projection failure",
+      "command": {
+        "state_parent": "/private/tmp/i0-a14-materials-8v0hcf2h",
+        "command": [
+          "/private/tmp/ui26-i0-a5-runtime/bin/python",
+          "-s",
+          "/Users/run176504/Documents/Codex/ui26/I0/tools/run-ui26-model.py",
+          "--python",
+          "/private/tmp/ui26-i0-a5-runtime/bin/python",
+          "--backend",
+          "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+          "--native",
+          "/private/tmp/i0-a14-materials-8v0hcf2h/native-source",
+          "--state-root",
+          "/private/tmp/i0-a14-materials-8v0hcf2h/state",
+          "--session-token-output-fd",
+          "4",
+          "--fake-model",
+          "--generic-materials",
+          "--fake-asr"
+        ],
+        "fixture_sha256": {
+          "synthetic.txt": "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99",
+          "synthetic.png": "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef"
+        },
+        "runner_command": [
+          "/private/tmp/ui26-i0-a5-runtime/bin/python",
+          "tests/integration/ui26/check_materials_a14.py",
+          "--candidate",
+          ".",
+          "--backend",
+          ".local/backend",
+          "--native-original",
+          ".local/i0-attempt6/native-original",
+          "--output",
+          ".local/i0-attempt14/materials-with-asr",
+          "--fake-asr"
+        ],
+        "candidate": "/Users/run176504/Documents/Codex/ui26/I0",
+        "backend": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+        "native_original": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt6/native-original",
+        "model_boundary": "EXPLICIT_FAKE_MODEL_HTTP",
+        "ui_head": "d3d4ea9614a027b372e1e76c625d0e1d7d77f31e",
+        "backend_head": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+        "browser_command": [
+          "node",
+          "/Users/run176504/Documents/Codex/ui26/I0/tests/integration/ui26/materials-browser.mjs",
+          "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt14/materials-with-asr",
+          "3",
+          "/private/tmp/i0-a14-materials-8v0hcf2h/synthetic.txt",
+          "/private/tmp/i0-a14-materials-8v0hcf2h/synthetic.png"
+        ],
+        "browser_exit": 1,
+        "host_exit": 0
+      },
+      "observation": {
+        "boundary": "ISOLATED_SHARED_MATERIALS_WITH_NATIVE_READER",
+        "same_core_store": true,
+        "allowed_mimes": [
+          "audio/wav",
+          "image/png",
+          "text/plain"
+        ],
+        "reader_type": "HermesMessageReader",
+        "all_message_rows": [
+          {
+            "id": 1,
+            "session_id": "session-a",
+            "role": "user"
+          },
+          {
+            "id": 2,
+            "session_id": "session-a",
+            "role": "assistant"
+          }
+        ],
+        "agents": [
+          {
+            "type": "model_host.ModelOnlyAgent",
+            "native_AIAgent": true,
+            "toolsets": [],
+            "tools": 0,
+            "memory": "mimi_memory",
+            "model": "gpt-4o-mini",
+            "provider": "custom",
+            "requested_model": null
+          }
+        ],
+        "model_calls": 1,
+        "same_asr_mm_guard": true,
+        "same_asr_request_authority": true
+      },
+      "browser_checks": [
+        {
+          "name": "normal bootstrap preserves complete candidate registry",
+          "status": "PASS"
+        },
+        {
+          "name": "actual file inputs privately upload two complete MaterialRefs in A",
+          "status": "PASS"
+        },
+        {
+          "name": "one actual native user message carries exact refs and A identity",
+          "status": "PASS"
+        },
+        {
+          "name": "actual U01 completion commits every upload to original native message",
+          "status": "PASS"
+        },
+        {
+          "name": "reload actual native and attachment history retain exact message/session/refs",
+          "status": "PASS"
+        },
+        {
+          "name": "after reload authenticated actual U09 originals match selected byte hashes",
+          "status": "PASS"
+        },
+        {
+          "name": "original route rejects unauthenticated read",
+          "status": "PASS"
+        },
+        {
+          "name": "reload renders original attachment controls without test invoking renderer",
+          "status": "FAIL",
+          "error": "Expected values to be strictly equal:\n\n0 !== 2\n"
+        }
+      ],
+      "source_closure": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt14/materials-with-asr/materials-runtime-sources.json"
+    },
+    {
+      "name": "combined generic materials + completed ASR fake transport",
+      "status": "PASS",
+      "exit": 0,
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "/Users/run176504/Documents/Codex/ui26/I0/tools/run-ui26-model.py",
+        "--python",
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "--backend",
+        "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+        "--native",
+        "/private/tmp/u26-a13-u2xu6aae/native-source",
+        "--state-root",
+        "/private/tmp/u26-a13-u2xu6aae/completed",
+        "--fake-model",
+        "--fake-asr",
+        "--asr-source-root",
+        "/Users/run176504/Documents/Codex/ui26/I0",
+        "--asr-fixture",
+        "completed",
+        "--session-token-output-fd",
+        "4",
+        "--port",
+        "18265",
+        "--generic-materials"
+      ],
+      "browser_command": [
+        "node",
+        "tools/tests/native/asr-browser.mjs",
+        "--external-base-url",
+        "http://127.0.0.1:18265/",
+        "--token-input-fd",
+        "3",
+        "--audio",
+        "/private/tmp/u26-a13-u2xu6aae/FAKE-synthetic-2.254.wav",
+        "--submit-once",
+        "--remote-ui-input",
+        "d3d4ea9614a027b372e1e76c625d0e1d7d77f31e+working-a14",
+        "--remote-backend-input",
+        "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+        "--expect-fixture",
+        "completed"
+      ],
+      "evidence": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt14/asr-combined/local-result.json",
+      "observation": {
+        "boundary": "ISOLATED_SHARED_MATERIALS_WITH_NATIVE_READER",
+        "same_core_store": true,
+        "allowed_mimes": [
+          "audio/wav",
+          "image/png",
+          "text/plain"
+        ],
+        "reader_type": "HermesMessageReader",
+        "all_message_rows": [],
+        "agents": [],
+        "model_calls": 0,
+        "same_asr_mm_guard": true,
+        "same_asr_request_authority": true
+      },
+      "helpers": {
+        "dependency_hashes": {
+          "tests/features/asr/attempt5/account_usage.py": "28103eb67f0a0a6416954f0a7312a11b231553048c0469ea600445d91ae79760",
+          "tests/features/asr/attempt5/live_candidate.py": "b6004baf0c821079207840550a87afd06acaa34b136a622a73a9e93eb524d074",
+          "tests/features/asr/attempt5/real_provider.py": "87760665fffd3a358e2770980b3cdb9ec7dbb399fc53ffcdee7188993628fbd7",
+          "tests/features/asr/attempt5/browser_adapter.mjs": "3755e387c6203f1bf6c978ffebd4c3eefde5ed4f718256436323ddba4ea49bb3"
+        },
+        "standalone_bootstrap": false,
+        "frozen_overlays": false,
+        "evidence": "FAKE_TRANSPORT_KEY_ACCOUNT"
+      }
+    }
+  ],
+  "original_missing_port": {
+    "command": [
+      "/private/tmp/ui26-i0-a5-runtime/bin/python",
+      "-s",
+      "tools/run-ui26-model.py",
+      "--backend",
+      ".local/backend",
+      "--native",
+      ".local/i0-attempt6/native-original",
+      "--state-root",
+      "/tmp/i0-a14-red-never-created",
+      "--python",
+      "/private/tmp/ui26-i0-a5-runtime/bin/python",
+      "--fake-model",
+      "--generic-materials"
+    ],
+    "exit": 2,
+    "state_created": false
+  },
+  "original_u09_a6": "tests/features/attachments/evidence/attempt6/result.json",
+  "prior_evidence_preserved": true,
+  "owner_product_unchanged": true,
+  "helper_source_root": "/Users/run176504/Documents/Codex/ui26/I0",
+  "helper_bytes_match_owner_head": true,
+  "syntax_and_diff_check": "PASS",
+  "asr_guard_tests": {
+    "observed_output": "Ran 3 tests / OK",
+    "log": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt14/asr-guards.log",
+    "child_exit_captured_separately": false
+  },
+  "owned_ports_closed": {
+    "18265": true,
+    "18268": true,
+    "18391": true
+  },
+  "STOP_REQUESTED": false,
+  "not_run": [
+    "U09a7 owner projection repair acceptance",
+    "independent LunaHigh review",
+    "C0 cross-machine execution",
+    "real model/ASR/provider/source/channel/production",
+    "publication/push"
+  ],
+  "git_mutations": "three authorized exact-manifest normal local merges only; no scoped commit or push"
+}

@@ -113,7 +113,13 @@ class NativeRuntime:
             if self.owns_db: self.db.close()
 
 
-def build(core_host, root, state_root, *, model, provider, base_url, credential, context_length, asr_candidate=None, isolated_roles=False):
+def build(core_host, root, state_root, *, model, provider, base_url, credential, context_length, asr_candidate=None, isolated_roles=False, materials=None):
+    """Compose trusted materials policy with the actual native reader.
+
+    materials accepts registry_root/allowed_mimes (root defaults to private
+    state/materials). With ASR, retain its root and audio policy and let the
+    existing composition bind the SAME MM registry/guard and request authority.
+    """
     from assisthub_core.memory_service import bind_host_memory,MemoryService,host_memory_paths
     from deploy.mimi_cli.ui26_host import NativeSessionOwnership,NativeTransport
     from server.shared.ui26_host import create_application
@@ -143,12 +149,30 @@ def build(core_host, root, state_root, *, model, provider, base_url, credential,
         cookie=SimpleCookie();cookie.load(request.headers.get('Cookie',''));actual=cookie.get('ui26_test_session')
         return SELECTOR if actual and secrets.compare_digest(actual.value,token) else None
     try:
+        ports=asr_candidate.ports(core_host) if asr_candidate is not None else {}
+        if materials is not None:
+            from adapters.multimodal.ui26_materials import HermesMessageReader
+            if set(materials)-{'registry_root','allowed_mimes'} or not materials.get('allowed_mimes'):
+                raise ValueError('explicit_materials_policy_required')
+            existing=ports.get('materials',{})
+            registry_root=Path(materials.get('registry_root',existing.get('registry_root',state/'materials'))).resolve()
+            if not registry_root.is_relative_to(state) or registry_root==state:
+                raise ValueError('materials_root_must_be_private_state')
+            if existing and registry_root!=Path(existing['registry_root']).resolve():
+                raise ValueError('materials_must_retain_asr_registry')
+            stage=state/'staging';stage.mkdir(mode=0o700,exist_ok=True)
+            if core_host.material_staging_dir is not None and Path(core_host.material_staging_dir).resolve()!=stage:
+                raise ValueError('materials_must_retain_private_staging')
+            core_host.material_staging_dir=str(stage)
+            ports['materials']=dict(registry_root=registry_root,
+                allowed_mimes=sorted(set(materials['allowed_mimes'])|set(existing.get('allowed_mimes',()))),
+                message_reader=HermesMessageReader(native.client.open))
         app=create_application(core_host,root=root,identity_for=resolve,verify_session=verify,native_for=lambda auth:native.client,
             selectors={SCOPE:SELECTOR},native_session_stores={SCOPE:native.db},legacy_scopes=[SCOPE],memory_grants=[grant],
             genui_capability_provider=lambda auth,sid:dict(channel='ui26',supports_ui=True,supports_app=True),
             preference_profiles={SELECTOR:dict(principal=SCOPE[0],profile=dict(timezone='Asia/Shanghai'))},
             **(dict(target_role=roles.target_config(),registry=roles.registry) if roles else {}),
-            **(asr_candidate.ports(core_host) if asr_candidate is not None else {}),
+            **ports,
             approval=dict(transport=NativeTransport(native.client),
                 action_bindings={},native_adapter=native.adapter,identity_for_run=lambda run:app.services['ui26.identity_for'](SELECTOR)))
         for sid in ('session-a','session-b'):

@@ -22,6 +22,7 @@ def main():
     p.add_argument('--context-length',type=int,help='Actual host/model context capacity, at least native 64000 minimum');p.add_argument('--model');p.add_argument('--provider');p.add_argument('--base-url');p.add_argument('--credential-fd',type=int)
     p.add_argument('--session-token-output-fd',type=int,help='Inherited writable FD for the fresh isolated UI token; distinct from credential input, never stdout')
     p.add_argument('--fake-model',action='store_true');p.add_argument('--self-check',action='store_true')
+    p.add_argument('--generic-materials',action='store_true',help='Trusted isolated text/plain + image/png uploads and native history reader; retains selected ASR audio authority')
     p.add_argument('--isolated-test-roles',action='store_true',help='Trusted synthetic test registry + actual U01/P1 dispatcher; same selected model')
     p.add_argument('--role-group-check',action='store_true',help='Bounded native role/group API check instead of the existing model journey')
     asr=p.add_mutually_exclusive_group()
@@ -73,7 +74,7 @@ def main():
     from assisthub_core.store import Store
     from assisthub_core.service_host import CoreServiceHost
     from server.app import create_server
-    from model_host import build
+    from model_host import build,SCOPE
     fake=None;credential=None;server=None;cleanup=None
     if a.fake_model:
         from model_leaf import ModelLeaf
@@ -107,7 +108,8 @@ def main():
         **(dict(material_turn_verifier=asr_candidate.verifier) if asr_candidate is not None else {}))
     try:
         app,cleanup=build(host,ROOT,state,model=model,provider=provider,base_url=base_url,credential=credential,context_length=128000 if a.fake_model else a.context_length,
-            asr_candidate=asr_candidate,isolated_roles=a.isolated_test_roles)
+            asr_candidate=asr_candidate,isolated_roles=a.isolated_test_roles,
+            materials=dict(allowed_mimes=['text/plain','image/png']) if a.generic_materials else None)
         server=create_server(app,a.port)
         if a.session_token_output_fd is not None:
             with os.fdopen(a.session_token_output_fd,'w') as handle:handle.write(app.test_boundary['token']+'\n')
@@ -134,6 +136,30 @@ def main():
     finally:
         credential=None
         if server:server.server_close()
+        if a.generic_materials and cleanup:
+            import hashlib
+            native_runtime=app.test_boundary['native']
+            attachment=app.services['attachments']
+            observation=dict(boundary='ISOLATED_SHARED_MATERIALS_WITH_NATIVE_READER',
+                same_core_store=attachment.store is store,
+                allowed_mimes=sorted(attachment.allowed_mimes),
+                reader_type=type(attachment.message_reader).__name__,
+                all_message_rows=[dict(row) for row in native_runtime.db._read_all('SELECT id,session_id,role FROM messages')],
+                agents=native_runtime.agent_checks,model_calls=len(fake.calls) if fake else None)
+            if asr_candidate is not None:
+                registry=attachment._registry(*SCOPE,mime='audio/wav')
+                observation['same_asr_mm_guard']=registry.state.guard is asr_candidate.mm.guard
+                observation['same_asr_request_authority']=app.services['asr'].request_authority==app.services['ui26.asr_authority'].request
+            (state/'materials-observation.json').write_text(json.dumps(observation,indent=2)+'\n')
+            files={}
+            for module in tuple(sys.modules.values()):
+                file=getattr(module,'__file__',None)
+                if not file:continue
+                path=Path(file).resolve()
+                for label,source in (('native',native),('backend',backend),('ui',ROOT)):
+                    if path.is_relative_to(source) and path.is_file() and path.suffix=='.py':
+                        files[label+'/'+str(path.relative_to(source))]=hashlib.sha256(path.read_bytes()).hexdigest();break
+            (state/'materials-runtime-sources.json').write_text(json.dumps(files,indent=2)+'\n')
         if cleanup:cleanup()
         host.material_authority.close();store.close()
         if fake:fake.close()

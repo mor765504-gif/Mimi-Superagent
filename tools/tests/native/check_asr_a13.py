@@ -26,6 +26,7 @@ def main():
     p.add_argument('--output', required=True, type=Path)
     p.add_argument('--u10-source', required=True, type=Path)
     p.add_argument('--native-original', required=True, type=Path)
+    p.add_argument('--generic-materials', action='store_true', help='Check ASR with the shared generic materials policy enabled')
     p.add_argument('--outcomes', nargs='+', choices=('completed','unknown','denied'), default=['completed','unknown','denied'])
     args = p.parse_args()
     output = args.output.resolve(); output.mkdir(parents=True, exist_ok=False)
@@ -50,6 +51,7 @@ def main():
             '--backend', str(ROOT/'.local/backend'), '--native', str(native), '--state-root', str(state),
             '--fake-model', '--fake-asr', '--asr-source-root', str(args.u10_source.resolve()),
             '--asr-fixture', outcome, '--session-token-output-fd', str(writer), '--port', '18265']
+        if args.generic_materials:command.append('--generic-materials')
         with (evidence/'host.log').open('wb') as host_log:
             host = subprocess.Popen(command, cwd=ROOT, env=env, pass_fds=(writer,), stdout=host_log, stderr=host_log)
             os.close(writer)
@@ -65,7 +67,7 @@ def main():
                     time.sleep(.1)
                 browser = ['node', 'tools/tests/native/asr-browser.mjs', '--external-base-url', 'http://127.0.0.1:18265/',
                     '--token-input-fd', str(reader), '--audio', str(audio_file), '--submit-once',
-                    '--remote-ui-input', '4ad8b04c944545f835eb7ce53178258bdbbc9eb2+working-a13',
+                    '--remote-ui-input', subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()+'+working-a14' if args.generic_materials else '4ad8b04c944545f835eb7ce53178258bdbbc9eb2+working-a13',
                     '--remote-backend-input', '9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146', '--expect-fixture', outcome]
                 with (evidence/'browser.log').open('wb') as browser_log:
                     result = subprocess.run(browser,cwd=ROOT,env=dict(env,UI26_EVIDENCE_DIR=str(evidence)),
