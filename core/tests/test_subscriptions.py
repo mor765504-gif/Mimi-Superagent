@@ -199,6 +199,9 @@ class SubscriptionMigrations(unittest.TestCase):
                     self.assertEqual(st.conn.execute('SELECT sql FROM sqlite_master WHERE name=?', (table,)).fetchone()[0], sql)
                 for table, rows in before.items():
                     expected = [tuple(r) + ('legacy', 'shared') for r in rows] if table in CONTEXT_V17_SQL else rows
+                    if table == 'context_events':
+                        # v20 leaves legacy events without an original request digest.
+                        expected = [tuple(r) + (None,) for r in expected]
                     self.assertEqual([tuple(r) for r in st.conn.execute('SELECT * FROM "'+table+'"')], expected)
                 self.assertEqual(st.conn.execute('PRAGMA foreign_key_check').fetchall(), [])
                 self.assertEqual(st.conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
