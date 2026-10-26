@@ -498,7 +498,8 @@ def native_routine_hook(services, *, producer_selector, home, job_ids, source_ti
     return NativeRoutineHook(RoutineConsumer(current,[identity]),current,home,job_ids,source_timer)
 
 
-def bili_job_factory(services, *, preferences, identity_provider, account_mid, round_path):
+def bili_job_factory(services, *, preferences, identity_provider, account_mid, round_path,
+                     scoring_setup=None):
     """U08 restored main kwargs, with its current U07 same-account grant.
 
     Merely constructs the published factory; never runs a round or reads cookies.
@@ -515,6 +516,15 @@ def bili_job_factory(services, *, preferences, identity_provider, account_mid, r
     round_path=Path(round_path)
     if not round_path.is_absolute() or not round_path.is_file() or round_path.name!='bili_round.py':
         raise ValueError('explicit_installed_bili_round_required')
+    if scoring_setup is not None:
+        # Explicit host-only opt-in; existing timer main receives paired capture
+        # runner/reader and the concrete U08 scorer, before its final report.
+        from deploy.mimi_cli.ui26_bili_scoring_host import build_scoring_job
+        hermes=str(path.parents[1]/'hermes')
+        if hermes not in sys.path:sys.path.insert(0,hermes)
+        return build_scoring_job(services,preferences=preferences,
+            identity_provider=identity_provider,account_mid=account_mid,
+            round_path=round_path,**scoring_setup)
     grant=module.U07BiliGrant(services['connections'],identity_provider,account_mid=account_mid)
     return dict(preferences=preferences,identity_provider=identity_provider,authorized=grant,round_path=round_path)
 
