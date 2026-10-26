@@ -88,6 +88,58 @@ class RoutineService:
         rows = self.conn.execute('SELECT run_id,terminal_at,status,result_ref FROM ui26_routine_runs WHERE provider=? AND job_id=? ORDER BY terminal_at DESC,run_id DESC', key).fetchall()
         return [dict(zip(('run_id', 'terminal_at', 'status', 'result_ref'), r)) for r in rows]
 
+    def native(self, operation, payload, identity):
+        """Owner-socket ingress for the installed native producer, never a UI op.
+
+        I0 binds a separate selector with routine_producer=True. All observations
+        stay in the existing Core Store and inherit the current source scope.
+        """
+        if identity.get('routine_producer') is not True:
+            raise RoutineError('PRODUCER_REQUIRED', 'Native producer selector required', 403)
+        if operation == 'native_terminal':
+            # Store's writer lock is deliberately non-reentrant. Resolve scoped
+            # evidence under it, then use record_terminal's own locked ingress.
+            with self.store._lock:
+                key, _ = self._binding(payload, identity)
+                evidence = self._load(key).get('native_evidence', {}).get(payload.get('run_id'), {})
+            return {'inserted': self.record_terminal(
+                *key, payload.get('run_id'), payload.get('status'), payload.get('terminal_at'),
+                evidence.get('result_ref'))}
+        with self.store._lock:
+            key, binding = self._binding(payload, identity)
+            state = self._load(key)
+            if operation == 'native_evidence':
+                run_id = payload.get('run_id')
+                if not isinstance(run_id, str) or not run_id:
+                    raise RoutineError('INVALID_TERMINAL', 'Native execution ID required', 400)
+                evidence = state.setdefault('native_evidence', {}).setdefault(run_id, {})
+                for field in ('result_ref', 'usage'):
+                    if field not in payload:
+                        continue
+                    value = payload[field]
+                    if (field == 'result_ref' and not isinstance(value, str)) or (
+                            field == 'usage' and (not isinstance(value, dict) or set(value) != {
+                                'fire_id', 'ts', 'model', 'prompt_tokens', 'completion_tokens', 'total_tokens', 'error'})):
+                        raise RoutineError('INVALID_EVIDENCE', 'Exact native artifact/audit fields required', 400)
+                    if field in evidence and evidence[field] != value:
+                        raise RoutineError('EVIDENCE_CONFLICT', 'Native evidence is immutable')
+                    evidence[field] = value
+                self._save(key, state)
+                return dict(evidence)
+            if operation == 'native_history':
+                completed = payload.get('completed')
+                ids = payload.get('terminal_ids', [])
+                observed = {r['run_id'] for r in self._runs(key)}
+                complete = bool(payload.get('eligible') is True and type(completed) is int
+                    and completed >= 0 and isinstance(ids, list)
+                    and all(isinstance(i, str) and i for i in ids)
+                    and set(ids) <= observed and len(observed) == completed)
+                state['native_history'] = {'complete': complete,
+                    'native_completed': completed, 'observed_at': iso(self._now())}
+                self._save(key, state)
+                return dict(state['native_history'])
+            raise RoutineError('UNKNOWN_OPERATION', 'Unknown native observation', 400)
+
     def record_terminal(self, provider, job_id, run_id, status, terminal_at, result_ref=None):
         """Trusted host event ingress; duplicates do not count, failure counts too."""
         key = (provider, job_id)
@@ -101,12 +153,17 @@ class RoutineService:
                     raise RoutineError('TERMINAL_CONFLICT', 'Run identity already has a different terminal result')
                 return False
             self.conn.execute('INSERT INTO ui26_routine_runs VALUES (?,?,?,?,?,?)', (*key, run_id, stamp, status, result_ref))
+            state = self._load(key)
+            if 'native_history' in state:
+                state['native_history']['complete'] = False
+                self._save(key, state)
             self.conn.commit()
             return True
 
     def _view(self, key, b, state, source):
         runs = self._runs(key)
-        count = len(runs) if b.get('history_complete') is True else None
+        complete = state.get('native_history', {}).get('complete', b.get('history_complete'))
+        count = len(runs) if complete is True else None
         guard = state['guard']
         now = self._now()
         suppress = bool(guard and (
@@ -148,7 +205,10 @@ class RoutineService:
                 payload = {'provider': key[0], 'job_id': key[1], 'mode': 'pause',
                            'expected_version': state['version'], 'request_key': 'auto:' + state['prompt']['opened_at']}
                 return self._change('set_guard', key, b, payload, identity)
-        elif state['prompt']:
+        elif state['prompt'] and (view['run_count'] is not None or not source['enabled']):
+            # Native replay may temporarily make coverage unknown between a
+            # terminal and its reconciled snapshot. Preserve an already opened
+            # deadline; an observation gap must not restart its 24-hour window.
             state['prompt'] = None
             self._save(key, state)
         return self._view(key, b, state, source)
@@ -323,13 +383,25 @@ class RoutineService:
                 continue
             allowed.update(b.get('usage_attempt_ids', []))
         records = []
+        native_records = []
         with self.store._lock:
+            for key, b in self.bindings.items():
+                try:
+                    self._binding({'provider': key[0], 'job_id': key[1]}, identity)
+                except RoutineError:
+                    continue
+                for execution_id, evidence in self._load(key).get('native_evidence', {}).items():
+                    if evidence.get('usage'):
+                        native_records.append({'provider': key[0], 'job_id': key[1],
+                            'execution_id': execution_id, 'core_attempt_id': None,
+                            'cost': None, 'cost_status': 'unknown', **evidence['usage']})
             for attempt_id in sorted(allowed):
                 row = self.conn.execute('SELECT attempt_id,provider,billing_mode,started_at,input_tokens,output_tokens,cost_usd,cost_status FROM usage_ledger WHERE attempt_id=?', (attempt_id,)).fetchone()
                 if row:
                     records.append(dict(zip(('attempt_id', 'provider', 'billing_mode', 'observed_at', 'input_tokens', 'output_tokens', 'cost', 'cost_status'), row)))
         return {'source': 'core.usage_ledger', 'counter_scope': 'host_bound_attempt_ids',
-                'currency': 'USD', 'coverage': 'bound_attempts_only', 'items': records}
+                'currency': 'USD', 'coverage': 'bound_attempts_only', 'items': records,
+                'native_items': native_records, 'native_coverage': 'lower_bound'}
 
 
 def dispatch_host(service, identities, request, *, privileged=False):
@@ -349,6 +421,8 @@ def dispatch_host(service, identities, request, *, privileged=False):
             raise RoutineError('ROUTINE_FORBIDDEN', 'Routine selector is not configured', 403)
         if request['operation'] == 'usage':
             return service.usage(identity)
+        if request['operation'].startswith('native_'):
+            return service.native(request['operation'], request['args'], identity)
         return service.call(request['operation'], request['args'], identity)
     except RoutineError as error:
         return {'routine_error': {'status': error.status, 'code': error.code, 'message': str(error)}}
