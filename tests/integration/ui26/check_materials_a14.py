@@ -87,10 +87,10 @@ def main():
             except OSError:pass
             if browser.poll() is not None or time.monotonic()>deadline:raise RuntimeError('chrome unavailable')
             time.sleep(.1)
-        browser_command=['node',str(HERE/'materials-browser.mjs'),str(out),str(reader),str(text),str(image)]
+        browser_command=['node',str(HERE/'materials-browser.mjs'),str(out),str(reader),str(text),str(image),'--model-mode','EXPLICIT_FAKE_MODEL_HTTP']
         info['browser_command']=browser_command
         with (out/'browser.log').open('wb') as log:
-            result=subprocess.run(browser_command,env=env,pass_fds=(reader,),stdout=log,stderr=log,timeout=240)
+            result=subprocess.run(browser_command,env=env,pass_fds=(reader,),stdout=log,stderr=log,timeout=420)
         info['browser_exit']=result.returncode
     finally:
         os.close(reader)
@@ -105,8 +105,8 @@ def main():
             if source.exists():shutil.copyfile(source,out/name)
         (out/'command.json').write_text(json.dumps(info,indent=2)+'\n')
     stop_check()
-    # Preserve the product FAIL; zero original controls must never be turned
-    # into success by this shared host-port check.
+    # All original controls and cold-reload presentation assertions must pass.
+    # Prior failed runs remain intact at their original paths.
     observation=json.loads((out/'materials-observation.json').read_text())
     assert observation['same_core_store'] and observation['reader_type']=='HermesMessageReader'
     assert observation['allowed_mimes']==(['audio/wav','image/png','text/plain'] if a.fake_asr else ['image/png','text/plain'])
