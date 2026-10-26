@@ -1,0 +1,58 @@
+[
+  {
+    "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python tests/features/asr/attempt5/test_live_candidate.py > tests/features/asr/evidence/attempt5/local-first.log 2>&1",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+    "exit": 1,
+    "log": "local-first.log",
+    "scope": "intermediate diagnostic; not final-candidate evidence"
+  },
+  {
+    "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python tests/features/asr/attempt5/test_live_candidate.py > tests/features/asr/evidence/attempt5/local-second.log 2>&1",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+    "exit": 1,
+    "log": "local-second.log",
+    "scope": "intermediate diagnostic; not final-candidate evidence"
+  },
+  {
+    "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python tests/features/asr/attempt5/test_live_candidate.py > tests/features/asr/evidence/attempt5/local-third.log 2>&1",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+    "exit": 1,
+    "log": "local-third.log",
+    "scope": "intermediate diagnostic; not final-candidate evidence"
+  },
+  {
+    "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python tests/features/asr/attempt5/test_live_candidate.py > tests/features/asr/evidence/attempt5/local-fourth.log 2>&1",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+    "exit": 0,
+    "log": "local-fourth.log",
+    "scope": "intermediate diagnostic; not final-candidate evidence"
+  },
+  {
+    "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python tests/features/asr/attempt5/test_live_candidate.py > tests/features/asr/evidence/attempt5/local-final.log 2>&1",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+    "exit": 0,
+    "log": "local-final.log",
+    "scope": "intermediate diagnostic; not final-candidate evidence"
+  },
+  {
+    "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python tests/features/asr/check_attempt5.py --python /private/tmp/ui26-i0-a5-runtime/bin/python --output tests/features/asr/evidence/attempt5/verification",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+    "exit": 1,
+    "receipt": "verification/commands.json",
+    "scope": "intermediate evidence preserved; see verification-closure for final bytes"
+  },
+  {
+    "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python tests/features/asr/check_attempt5.py --python /private/tmp/ui26-i0-a5-runtime/bin/python --output tests/features/asr/evidence/attempt5/verification-final",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+    "exit": 0,
+    "receipt": "verification-final/commands.json",
+    "scope": "intermediate evidence preserved; see verification-closure for final bytes"
+  },
+  {
+    "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python tests/features/asr/check_attempt5.py --python /private/tmp/ui26-i0-a5-runtime/bin/python --output tests/features/asr/evidence/attempt5/verification-delivery",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+    "exit": 0,
+    "receipt": "verification-delivery/commands.json",
+    "scope": "intermediate evidence preserved; see verification-closure for final bytes"
+  }
+]
