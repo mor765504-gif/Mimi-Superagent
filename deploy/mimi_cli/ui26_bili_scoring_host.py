@@ -428,9 +428,6 @@ def build_scoring_job(services, *, preferences, identity_provider, account_mid,
         identity = current()
         if grant(identity['principal'], 'browse') is not True:
             raise PermissionError('current_native_analysis_source_grant_required')
-        policy = preferences.get(identity['principal'], identity['profile'])
-        if policy.get('values', {}).get('auto_collect_follow_enabled') is not True:
-            raise PermissionError('current_native_analysis_preference_required')
 
     scoped = ScopedAnalysis(analysis, native_scope, invocation_gate)
     scoring = MimiBiliScoring(preferences, api, scoped, identity_provider=current,

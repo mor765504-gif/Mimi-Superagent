@@ -422,7 +422,7 @@ class FactoryTests(CaptureTests):
         from adapters.ui26_connections import ConnectionService
         self.h.batch = True
         patch_stopped_copy(self.h.source)
-        trace, factory_calls, consumes = [], [], []
+        trace, factory_calls, consumes, after_wait = [], [], [], []
         class NativeHost:
             def _profile_scope(inner, profile):
                 self.assertEqual(profile, IDENTITY['profile_id'])
@@ -465,7 +465,12 @@ class FactoryTests(CaptureTests):
         constants = types.ModuleType('hermes_constants'); constants.get_hermes_home = lambda: self.h.root
         @contextmanager
         def admitted():
-            trace.append('existing-host-admit'); yield; trace.append('existing-host-release')
+            trace.append('existing-host-admit')
+            # Simulate authority changing while the existing admission guard waits.
+            if after_wait:
+                after_wait.pop(0)()
+            yield
+            trace.append('existing-host-release')
         store = Store(self.h.root / 'core.db', self.h.root / 'blobs')
         binding = {'owner-selector': dict(principal=IDENTITY['principal'], profile=IDENTITY['profile'])}
         core_prefs = CorePreferencesHost(store, binding)
@@ -549,20 +554,38 @@ class FactoryTests(CaptureTests):
                 version = preferences.get(IDENTITY['principal'], IDENTITY['profile'])['version']
                 preferences.save(IDENTITY['principal'], IDENTITY['profile'],
                     {'auto_collect_follow_enabled': False}, expected_version=version, request_key='disable-before-native')
-                with self.assertRaises(PermissionError): kwargs['scoring'].analysis.analyze(None)
+                self.assertEqual(kwargs['scoring'].analysis.analyze(None), 'NO_MODEL_CALL')
+                calls_before += 1
                 self.assertEqual(trace.count('declared-native-analysis-port'), calls_before)
-                version = preferences.get(IDENTITY['principal'], IDENTITY['profile'])['version']
-                preferences.save(IDENTITY['principal'], IDENTITY['profile'],
-                    {'auto_collect_follow_enabled': True}, expected_version=version, request_key='enable-before-native')
+                # Action preference OFF neither denies analysis nor grants writes.
+                for operation in ('collect', 'follow'):
+                    with self.assertRaises(ConnectionError):
+                        kwargs['authorized'](IDENTITY['principal'], operation)
                 grants[scope_key]['bilibili'].clear()
                 with self.assertRaises(ConnectionError): kwargs['scoring'].analysis.analyze(None)
                 self.assertEqual(trace.count('declared-native-analysis-port'), calls_before)
                 grants[scope_key]['bilibili'].add('read')
+                after_wait.append(lambda: grants[scope_key]['bilibili'].clear())
+                with self.assertRaises(ConnectionError): kwargs['scoring'].analysis.analyze(None)
+                grants[scope_key]['bilibili'].add('read')
+                for changes in ({'principal': 'other-owner'}, {'profile_id': 'other-profile'},
+                                {'profile': {'timezone': 'Asia/Shanghai'}}, {'allowed_sessions': []}):
+                    after_wait.append(lambda changes=changes: self.h.identity.update(changes))
+                    with self.assertRaises(PermissionError): kwargs['scoring'].analysis.analyze(None)
+                    self.h.identity = deepcopy(IDENTITY)
                 for key in ('user_id', 'profile_name', 'session_key', 'model'):
                     good = row[key]; row[key] = None
                     with self.assertRaises((PermissionError, ValueError)):
                         kwargs['scoring'].analysis.analyze(None)
                     row[key] = good
+                    after_wait.append(lambda key=key: row.update({key: None}))
+                    with self.assertRaises((PermissionError, ValueError)):
+                        kwargs['scoring'].analysis.analyze(None)
+                    row[key] = good
+                self.assertEqual(trace.count('declared-native-analysis-port'), calls_before)
+                self.assertEqual(grants[scope_key]['bilibili'], {'read'})
+                self.assertFalse(preferences.get(IDENTITY['principal'], IDENTITY['profile'])
+                                 ['values']['auto_collect_follow_enabled'])
                 self.h.identity.pop('allowed_sessions')
                 with self.assertRaises(PermissionError): kwargs['identity_provider']()
                 self.h.identity = deepcopy(IDENTITY)
