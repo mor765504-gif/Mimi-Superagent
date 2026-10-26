@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from assisthub_core import day_plans, tasks
-from assisthub_core.store import Store
+from assisthub_core.store import MIGRATIONS, Store
 from assisthub_core.ui26_task_restore import TrackingCore
 
 NOW = datetime(2026, 10, 26, tzinfo=timezone.utc)
@@ -16,7 +16,19 @@ class TaskRestoreTests(unittest.TestCase):
         self.db = Path(self.tmp.name) / 'core.db'
         self.store = Store(self.db, Path(self.tmp.name) / 'blobs')
         schema = Path(tasks.__file__).with_name('ui26_schema_mimi_tasks.sql').read_text()
-        self.store.conn.executescript(schema)  # explicit pending migration, no version claim
+        # I0 registers this fragment as schema_vN.sql. Match the actual SQL,
+        # not a fixed version or table name, and let Store own registered DDL.
+        registered = [version for version, path in MIGRATIONS
+                      if path.read_text().strip() == schema.strip()]
+        if registered:
+            applied = int(self.store.conn.execute(
+                "SELECT value FROM schema_meta WHERE key='schema_version'"
+            ).fetchone()[0])
+            self.assertGreaterEqual(applied, max(registered))
+        else:
+            # Feature-only baseline: apply the unregistered pending fragment
+            # without changing Store's real schema version or masking errors.
+            self.store.conn.executescript(schema)
         self.core = TrackingCore({('owner-a', 'personal'): self.store}, clock=lambda: NOW)
 
     def tearDown(self):
