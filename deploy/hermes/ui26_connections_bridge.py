@@ -231,9 +231,18 @@ class NativeBridge:
         self.handlers.add(task)
         try:
             try:
-                if peer_uid(writer.get_extra_info('socket')) not in self.allowed_peer_uids:
+                authorized = peer_uid(writer.get_extra_info('socket')) in self.allowed_peer_uids
+                try:
+                    # Authenticate first, then consume one bounded opaque frame.
+                    # Closing a Linux stream with the client's request unread can
+                    # reset it before the client receives the peer-denied frame.
+                    raw = await asyncio.wait_for(reader.readline(), timeout=5)
+                except (asyncio.TimeoutError, ValueError):
+                    if not authorized:
+                        raise BridgeError('wecom_bridge_peer_denied', 403) from None
+                    raise
+                if not authorized:
                     raise BridgeError('wecom_bridge_peer_denied', 403)
-                raw = await asyncio.wait_for(reader.readline(), timeout=5)
                 if not raw.endswith(b'\n') or len(raw) > LIMIT:
                     raise BridgeError('wecom_bridge_request_invalid', 400)
                 request = json.loads(raw)
