@@ -1,0 +1,21 @@
+{
+  "operator_baseline": {
+    "lab": "0d91bb21ebabae685401b2e40e740e480a41b54e",
+    "backend": "d77f3da6a0187a3f7c14cc515b23e3587f74f4ca"
+  },
+  "candidate_identity_source": ".local/rc-a10/inputs.json",
+  "candidate": {
+    "lab": "b6b28fc35e035b56656332f2ba93baf89ccf1b31",
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146"
+  },
+  "git_verification": "NOT_RUN by instruction",
+  "inputs_sha256": "3ba84a35b1bbe53565144d19ee3a1f66b3e379def3f127372d021b0ac632464d",
+  "harness": {
+    "isolated_host.py": "9a5961f54473b93fa2c37d878d67468b16bb548db071b92e6d7727d8e761be91",
+    "isolated_links_host.py": "c8edcfe10491b37e822d54090469bb9ef496b4ca73c72d12c4c7e8f9c9c08610",
+    "browser-links-check.mjs": "b10d195ba7563edc5db7fbb1a69fda2647b7de8103640b96f6f069b4e2985a3e",
+    "test_candidate_harness.py": "3b706c66d562ed4316910fad58c841940c8fb4871cf5072ccc926b9af159eb3b",
+    "reproduce_candidate_schema.py": "aa9506dcb33e8fb07960cf67e18c9fd4c123de3831c99441642085c55abfdba2",
+    "run_attempt4.py": "9516d089d7dfc75101f96e9b8c63a5298ba5649ba7bb2ecd7497c06e4e6a3c82"
+  }
+}

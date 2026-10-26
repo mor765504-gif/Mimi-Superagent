@@ -1,0 +1,28 @@
+{
+  "package": "U09",
+  "attempt": 4,
+  "status": "FAIL",
+  "stage": "bounded_candidate_replay_no_self_acceptance",
+  "harness_adaptation": "PASS",
+  "candidate_link_scenarios": "PASS",
+  "candidate_combined_shell_mount": "FAIL",
+  "independent_luna_high": "NOT_RUN",
+  "real_linkhost_provider_delivery": "NOT_RUN",
+  "native_u01_history": "NOT_RUN",
+  "production": "NOT_RUN",
+  "publication": "NOT_RUN",
+  "candidate": {
+    "lab": "b6b28fc35e035b56656332f2ba93baf89ccf1b31",
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146"
+  },
+  "report": "tests/features/attachments/U09-a4.md",
+  "browser_report": "tests/features/attachments/evidence/attempt4/browser-links-rc-a10-recorded-source-report.json",
+  "commands": "tests/features/attachments/evidence/attempt4/commands.json",
+  "integration_contract": "tests/features/attachments/U09-a4.md#combined-startup-failure-and-exact-i0-contract",
+  "remaining": [
+    "I0 combined refresh/render fixture-versus-real wiring investigation",
+    "C0 focused independent gpt-6-luna high review",
+    "C0 final real-candidate acceptance"
+  ],
+  "rollback": "Scoped test-only revert by C0; preserve evidence and data"
+}

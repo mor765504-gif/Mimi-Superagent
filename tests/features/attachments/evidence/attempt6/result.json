@@ -1,0 +1,198 @@
+{
+  "status": "FAIL",
+  "scope": "U09 a6 bounded closure; no acceptance promotion",
+  "counts": {
+    "PASS": 10,
+    "FAIL": 1
+  },
+  "checks": [
+    {
+      "name": "normal bootstrap preserves complete candidate registry",
+      "status": "PASS"
+    },
+    {
+      "name": "actual file inputs privately upload two complete MaterialRefs in A",
+      "status": "PASS"
+    },
+    {
+      "name": "one actual native user message carries exact refs and A identity",
+      "status": "PASS"
+    },
+    {
+      "name": "actual U01 completion commits every upload to original native message",
+      "status": "PASS"
+    },
+    {
+      "name": "reload actual native and attachment history retain exact message/session/refs",
+      "status": "PASS"
+    },
+    {
+      "name": "after reload authenticated actual U09 originals match selected byte hashes",
+      "status": "PASS"
+    },
+    {
+      "name": "original route rejects unauthenticated read",
+      "status": "PASS"
+    },
+    {
+      "name": "reload renders original attachment controls without test invoking renderer",
+      "status": "FAIL",
+      "error": "Expected values to be strictly equal:\n\n0 !== 2\n"
+    },
+    {
+      "name": "actual LinkHost adopts public source original and never claims delivery",
+      "status": "PASS"
+    },
+    {
+      "name": "current signed preview + authenticated existing HTTP original download",
+      "status": "PASS"
+    },
+    {
+      "name": "actual U09 receipt renders a valid signed original link",
+      "status": "PASS"
+    }
+  ],
+  "native_message": {
+    "session_id": "session-a",
+    "message_id": "1",
+    "run_id": "run_1c291ebba2e845baafdf4b9f235410fd",
+    "native_rows": [
+      {
+        "id": 1,
+        "session_id": "session-a",
+        "role": "user"
+      },
+      {
+        "id": 2,
+        "session_id": "session-a",
+        "role": "assistant"
+      }
+    ],
+    "fake_model_calls": 1
+  },
+  "uploads": [
+    {
+      "request_key": "a60fb082-54d1-449d-9476-c38105c96f49",
+      "sha256": "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99",
+      "bytes": 40,
+      "ref": {
+        "source_ref": {
+          "request_key": "a60fb082-54d1-449d-9476-c38105c96f49",
+          "session_id": "session-a",
+          "surface": "ui26-attachments"
+        },
+        "revision": "a60fb082-54d1-449d-9476-c38105c96f49",
+        "sha256": "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99",
+        "mime": "text/plain",
+        "original_name": "synthetic.txt",
+        "blob_ref": "blob:ui26-attachments/ac2d6899748a9a7026ab786fe23244a749f057523d5b288a2b27db6880b9b45c",
+        "fetched_at": "2026-10-26T07:18:00.803000+00:00",
+        "locators": [],
+        "kind": "original"
+      }
+    },
+    {
+      "request_key": "c0857d50-f4bc-4aaf-8710-631c7b0bc5ca",
+      "sha256": "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef",
+      "bytes": 75,
+      "ref": {
+        "source_ref": {
+          "request_key": "c0857d50-f4bc-4aaf-8710-631c7b0bc5ca",
+          "session_id": "session-a",
+          "surface": "ui26-attachments"
+        },
+        "revision": "c0857d50-f4bc-4aaf-8710-631c7b0bc5ca",
+        "sha256": "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef",
+        "mime": "image/png",
+        "original_name": "synthetic.png",
+        "blob_ref": "blob:ui26-attachments/34174e523f6a412ac284a480dbca5cb14167050e3e9f4dee3034ad5915a357bc",
+        "fetched_at": "2026-10-26T07:18:00.909111+00:00",
+        "locators": [],
+        "kind": "original"
+      }
+    }
+  ],
+  "signed": {
+    "status": 200,
+    "sha256": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+    "bytes": 420,
+    "expires": "2026-10-26T08:18:04+00:00",
+    "anonymous_status": 403
+  },
+  "link_status": "partial",
+  "link_original": {
+    "snapshot_id": "si_9114f98f0c101dbc",
+    "filename": "claude-artifact-11111111-2222-4333-8444-555555555555.html",
+    "mime": "text/html",
+    "size_bytes": 420,
+    "download_url": "http://127.0.0.1:18266/share-intake/download/si_9114f98f0c101dbc?exp=1793002684&sig=f0d6306001aa32155b2e32b0e900ea7e33f4dac12c25f899f6810387f8a0d61d",
+    "download_expires_at": "2026-10-26T08:18:04+00:00",
+    "material_ref": {
+      "source_ref": {
+        "access": "public",
+        "source": "claude_artifact",
+        "source_id": "11111111-2222-4333-8444-555555555555",
+        "url": "https://claude.ai/public/artifacts/11111111-2222-4333-8444-555555555555"
+      },
+      "revision": null,
+      "sha256": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+      "mime": "text/html",
+      "original_name": "claude-artifact-11111111-2222-4333-8444-555555555555.html",
+      "blob_ref": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+      "fetched_at": "2026-10-26T07:18:04.059886+00:00",
+      "locators": [],
+      "kind": "original"
+    },
+    "delivery_message_id": null,
+    "sha256": "9402e525beae09cfe2021d2edf2549cb49bced9b06c3628f110f7824bfe4ed8f",
+    "representation": "original_source",
+    "rendered": false,
+    "asset_role": "evidence"
+  },
+  "source_capture": "PASS/controlled public transport fixture through actual SecureFetcher/LinkHost/Core",
+  "external_source": "NOT_RUN/C0 real SecureFetcher command required",
+  "actual_selected_model": "NOT_RUN/C0 existing model FD",
+  "delivery": "NOT_RUN/needs_authorization; actual authority refused all dispatches",
+  "preserved_old_files": 149,
+  "old_files_changed": [],
+  "registered_schema": {
+    "user_version": 0,
+    "schema_meta": [
+      [
+        "schema_version",
+        "35"
+      ],
+      [
+        "sqlite_version",
+        "3.53.1"
+      ]
+    ],
+    "mechanism": "unmodified Store.MIGRATIONS, from-zero normal bootstrap; no manual DDL"
+  },
+  "actual_core_upload_rows": [
+    [
+      "c0857d50-f4bc-4aaf-8710-631c7b0bc5ca",
+      "session-a",
+      "1",
+      "bound",
+      "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef"
+    ],
+    [
+      "a60fb082-54d1-449d-9476-c38105c96f49",
+      "session-a",
+      "1",
+      "bound",
+      "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99"
+    ]
+  ],
+  "closed_ports": {
+    "18265": 61,
+    "18266": 61,
+    "18391": 61
+  },
+  "STOP_REQUESTED": false,
+  "state_preserved": "/private/tmp/u09-a6-z33167az",
+  "precise_handoff": "Wire canonical native message DOM nodes to existing attachments:history-render; keep session/message identity and repeated projection semantics. No permitted product path can add the missing U01/shared projection call.",
+  "source_manifest": "source-manifest.json",
+  "evidence": "final-bounded/browser-report.json"
+}

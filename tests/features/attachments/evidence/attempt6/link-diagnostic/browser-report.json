@@ -1,0 +1,156 @@
+{
+  "checks": [
+    {
+      "name": "normal bootstrap preserves complete candidate registry",
+      "status": "PASS"
+    }
+  ],
+  "served": {
+    "web/features/attachments/feature.js": "d971a9c11fdf02d73c24ba22b541e064b120079fa8cb88082211aec5d4a2381b",
+    "web/shared/materials/client.js": "76b050fb50ff5aae347bdf5350283e7e228de3884cc5b9b0ad53f6eb250314b7",
+    "web/shared/materials/links.js": "03589da05d8e2bf2ed52c6f4407c30cf965185c21c2fbb202708d778bd7b84f5",
+    "web/features/target_role/feature.js": "c135410a18c5e6242ec799fed6598fdf656e575b1115e4fe175c7c0170a0dd86",
+    "web/shared/chat/send.js": "365de5ee532422da2bcfea609b3ca3edaf4f316acd2bcea23829414b0e770f8d",
+    "web/shared/chat/session.js": "573f352d1b2542e2eca635a8cf40750dffa904840935774bd564b5664ff6245a",
+    "web/shared/chat/stream.js": "635f33c9075f2d778ea2c9f23c0471352164881a0839de39ad2a16a8bbae74a1",
+    "web/shell/runtime.js": "65fe0f5336498e8ca9a1adf679ffb2e4c1d81f702c7739c235abfdf3e313e8fe",
+    "web/shell/feature-registry.generated.js": "7ed8019242cab3b3dc21ed66cbf73d45092b76e3daef4d65425faf1733581bc8"
+  },
+  "boundary": "ACTUAL_CANDIDATE_NATIVE_WITH_EXPLICIT_HOST_DI_MODEL_AND_SOURCE_FIXTURES",
+  "exceptions": [],
+  "requests": [
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/sessions",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/sessions/session-b/messages",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/target_role/targets",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/org_formal/registry",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/groups/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_today_brief/today",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_tasks/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_feed_source/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/connections/sources",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/preferences",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-b",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-a",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/notifications/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/org_formal/registry",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/org_actual/snapshot",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_redo/tasks",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/workshop_flags/incidents",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/routines_guard/items",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/routines_guard/quota",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/routines_guard/usage",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_goals/items?include_deleted=1",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/mimi_today_brief/today",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/asr/jobs?session_id=session-b",
+      "method": "GET"
+    },
+    {
+      "url": "http://127.0.0.1:18265/api/features/approval/items?session_id=session-b",
+      "method": "GET"
+    }
+  ],
+  "boot": {
+    "mounted": [
+      "target_role",
+      "groups",
+      "mimi_today_brief",
+      "mimi_tasks",
+      "mimi_memory",
+      "mimi_feed_source",
+      "connections",
+      "preferences",
+      "attachments",
+      "asr",
+      "approval",
+      "notifications",
+      "gu_renderer",
+      "gu_actions",
+      "org_formal",
+      "org_actual",
+      "workshop_hold_stop",
+      "workshop_redo",
+      "workshop_accept",
+      "workshop_deliver",
+      "workshop_flags",
+      "routines_guard",
+      "mimi_goals",
+      "mimi_feed_state",
+      "chat_feedback"
+    ],
+    "failed": [],
+    "fixture": false
+  },
+  "source": {
+    "url": "https://claude.ai/public/artifacts/11111111-2222-4333-8444-555555555555",
+    "boundary": "CONTROLLED_PUBLIC_FETCH_TRANSPORT_FIXTURE"
+  },
+  "status": "FAIL",
+  "error": "AssertionError [ERR_ASSERTION]: {\"error\":{\"code\":\"materials_host_unavailable\",\"message\":\"materials_host_unavailable\"}}\n\n503 !== 200\n\n    at call (file:///Users/run176504/Documents/Codex/ui26/U09/tests/features/attachments/a6_browser.mjs:25:244)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async file:///Users/run176504/Documents/Codex/ui26/U09/tests/features/attachments/a6_browser.mjs:69:14"
+}
