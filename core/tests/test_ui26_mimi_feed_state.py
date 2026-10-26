@@ -3,7 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from assisthub_core.store import Store
+from assisthub_core.store import MIGRATIONS, Store
 from assisthub_core.feed_state import FeedStateService, FeedStateError
 
 AUTH = {'authenticated': True, 'principal': 'alice', 'profile': 'default'}
@@ -20,7 +20,19 @@ class FeedStateTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = Path(self.tmp.name)
         self.store = Store(self.path/'core.db', self.path/'blobs')
-        self.store.conn.executescript((Path(__file__).parents[1]/'assisthub_core/ui26_schema_mimi_feed_state.sql').read_text())
+        pending = Path(__file__).resolve().parents[1]/'assisthub_core/ui26_schema_mimi_feed_state.sql'
+        pending_sql = pending.read_text()
+        # I0 may register this fragment under an allocated schema_v<N> name.
+        registered = [version for version, path in MIGRATIONS
+                      if path.resolve() == pending or path.read_text() == pending_sql]
+        if registered:
+            applied = int(self.store.conn.execute(
+                "SELECT value FROM schema_meta WHERE key='schema_version'"
+            ).fetchone()[0])
+            self.assertGreaterEqual(applied, max(registered),
+                                    'Store did not apply the registered Feed state migration')
+        else:
+            self.store.conn.executescript(pending_sql)
         self.service = FeedStateService(self.store, ContentFixture())
 
     def tearDown(self):
