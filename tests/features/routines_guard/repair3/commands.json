@@ -1,0 +1,6 @@
+[
+  {"command":"PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend/core python3.11 -m unittest discover -s .local/backend/core/tests -p test_ui26_routines_guard.py -v","exit":0,"tests":18,"log":"core.log"},
+  {"command":"PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend/core python3.11 -m unittest discover -s tests/features/routines_guard -p 'test_*.py' -v","exit":0,"tests":5,"log":"api.log"},
+  {"command":"node --test tests/features/routines_guard/frontend.test.mjs","exit":0,"tests":3,"log":"frontend.log"},
+  {"command":"PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s .local/backend/tests/ui26/routines_guard -p test_source_timer.py -v","exit":0,"tests":2,"log":"source-timer.log"}
+]
