@@ -54,6 +54,8 @@ class IsolatedLinksHost(IsolatedHost):
                        if name.startswith(('adapters.','assisthub_core.')))
         return dict(candidate_root=str(I0) if CANDIDATE else None,backend_root=str(BACKEND),
                     static_root=str(self.app.root),source_overlay=False if CANDIDATE else 'legacy_leaf_shell_registry',
+                    bootstrap=dict(app_fixture=self.app.fixture,
+                        mode='normal_without_demo_domain_records' if CANDIDATE else 'legacy_leaf_fixture'),
                     schema_initialization=self.schema_initialization,sources=sources,
                     fixture_inputs=dict(auth=self.auth,source_url='https://chatgpt.com/share/68d1c492-1540-8006-aa29-ee2e0a831385',
                         page_sha256=hashlib.sha256(PAGE.encode() if isinstance(PAGE,str) else PAGE).hexdigest(),

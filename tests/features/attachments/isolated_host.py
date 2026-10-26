@@ -67,7 +67,9 @@ class IsolatedHost:
         static=I0 if CANDIDATE else self.root/'static'
         if not CANDIDATE:
             self._legacy_static(static)
-        self.app=App(root=static,fixture=True,services={'attachments':self.service})
+        # Match I0 create_application's normal bootstrap for complete candidates.
+        # Synthetic boundary services/auth remain explicitly labelled separately.
+        self.app=App(root=static,fixture=not bool(CANDIDATE),services={'attachments':self.service})
         self.app.set_auth_provider(lambda request:dict(AUTH))
         register(self.app);self.app.features.append('attachments')
         self.server=create_server(self.app,port)
