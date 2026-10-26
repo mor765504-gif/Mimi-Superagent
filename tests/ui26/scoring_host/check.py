@@ -22,6 +22,7 @@ import tempfile
 import types
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parents[2]
@@ -35,6 +36,7 @@ PRIVATE_SOURCE = None
 OUTPUT = None
 OBSERVATIONS = []
 BV = 'BV1xx411c7mD'
+BATCH_VIDEOS = {BV: (71, 83), 'BV1yy411c7mD': (72, 83), 'BV1zz411c7mD': (73, 94)}
 IDENTITY = dict(authenticated=True, principal='synthetic-owner', profile_id='synthetic-profile',
                 profile={'timezone': 'UTC'}, allowed_sessions=['synthetic-analysis'])
 
@@ -55,11 +57,14 @@ class SourceHarness:
         self.artifacts.mkdir(mode=0o700)
         self.identity = deepcopy(IDENTITY)
         self.http = []
+        self.batch = False
         def opener(request, timeout):
             self.http.append((request.method, request.full_url))
             assert request.method == 'GET' and '/x/web-interface/view?' in request.full_url
-            return io.BytesIO(json.dumps({'code': 0, 'data': {'bvid': BV, 'aid': 71,
-                                         'owner': {'mid': 83}}}).encode())
+            bvid = parse_qs(urlparse(request.full_url).query)['bvid'][0]
+            aid, mid = BATCH_VIDEOS[bvid]
+            return io.BytesIO(json.dumps({'code': 0, 'data': {'bvid': bvid, 'aid': aid,
+                                         'owner': {'mid': mid}}}).encode())
         self.api = BiliAPI(cookie='SYNTHETIC_NOT_A_CREDENTIAL', csrf='SYNTHETIC', opener=opener)
         self.allow = True
         self.runner_calls = 0
@@ -67,6 +72,8 @@ class SourceHarness:
 
     def run_process(self, argv, **kwargs):
         self.runner_calls += 1
+        kwargs['env'] = {**kwargs.get('env', os.environ),
+                         'SCORING_CAPTURE_BATCH': '1' if self.batch else '0'}
         result = subprocess.run([sys.executable, str(HERE / 'round_entry.py'), argv[1],
             str(self.runtime), *argv[2:]], **kwargs)
         self.last_result = result
@@ -153,6 +160,108 @@ class CaptureTests(unittest.TestCase):
         OBSERVATIONS.append(dict(check='actual-round-full-capture', characters=len(text),
             source=source, provenance=provenance, stdout=result.stdout,
             native_transport='actual BiliAPI with authored in-memory GET response'))
+
+    def test_batch_distinct_author_work_canonical_retry_and_digest(self):
+        self.h.batch = True
+        patch_stopped_copy(self.h.source)
+        # Same real round without capture opt-in supplies the human digest baseline.
+        env = dict(os.environ); env.pop(host.ENV, None)
+        baseline = self.h.run_process([sys.executable, str(self.h.source / 'bili_round.py'),
+            '["learning"]', '3', '3', '--force'], capture_output=True, text=True, timeout=15, env=env)
+        self.assertEqual(baseline.returncode, 0)
+        human_before = next((self.h.runtime / 'digests').glob('*')).read_text().split('\n', 1)[1]
+        seen_before = json.loads((self.h.runtime / 'state/seen.json').read_text())
+        port, md, _ = self.h.run()
+        self.assertEqual(md.read_text().split('\n', 1)[1], human_before)
+        self.assertEqual(set(json.loads((self.h.runtime / 'state/seen.json').read_text())), set(seen_before))
+        artifact_path = self.h.artifacts / host.CAPTURE_FILE
+        raw = artifact_path.read_bytes()
+        artifact = json.loads(raw)
+        sources = list(port.captured_sources(md))
+        by_bvid = {s['video']['bvid']: s for s in sources}
+        self.assertEqual(set(by_bvid), set(BATCH_VIDEOS))
+        self.assertEqual(len(self.h.http), 3)  # only existing authenticated resolve_video reads
+        self.assertNotEqual(sources[0]['video']['bvid'], BV)
+        for record in artifact['records']:
+            bvid = record['bvid']; source = by_bvid[bvid]
+            self.assertEqual(source['source_event_id'], host.event_id(port.context, bvid))
+            self.assertEqual(source['content'], [{'ref': record['source_event_id'] + ':transcript',
+                                                  'text': record['text']}])
+            self.assertIn('尾部 unique captured tail for ' + bvid, record['text'])
+            self.assertEqual(host.digest(record['text'].encode()), record['provenance']['text_sha256'])
+            watch_path = self.h.root / ('reference-' + bvid + '.json')
+            subprocess.run([sys.executable, str(HERE / 'fake_watch.py'), bvid, str(watch_path)],
+                           env={**os.environ, 'SCORING_CAPTURE_BATCH': '1'}, check=True)
+            self.assertEqual(record['provenance']['watch_sha256'], host.digest(watch_path.read_bytes()))
+            self.assertEqual(record['provenance']['watch_bytes'], watch_path.stat().st_size)
+            self.assertNotIn('unique captured tail', md.read_text())
+        other = by_bvid['BV1yy411c7mD']
+        self.assertEqual(by_bvid[BV]['author_evidence'], [{
+            'ref': other['source_event_id'] + ':author-work:transcript',
+            'text': other['content'][0]['text']}])
+        self.assertEqual(other['author_evidence'], [])
+        self.assertEqual(by_bvid['BV1zz411c7mD']['author_evidence'], [])
+        author_refs = {e['ref'] for s in sources for e in s['author_evidence']}
+        self.assertFalse(author_refs & {e['ref'] for s in sources for e in s['content']})
+        retry, retry_md, _ = self.h.run()
+        self.assertEqual(artifact_path.read_bytes(), raw)
+        self.assertEqual(list(retry.captured_sources(retry_md)), sources)
+        # Canonical event does not depend on capture-record iteration order.
+        artifact['records'].reverse()
+        artifact_path.write_text(json.dumps(artifact, ensure_ascii=False))
+        self.assertEqual({s['video']['bvid']: s for s in port.captured_sources(md)}, by_bvid)
+        artifact_path.write_bytes(raw)
+        self.assertEqual(port.context['capture_id'], 'existing-attempt-7')
+        self.assertEqual(list((self.h.runtime / 'scratch-root').iterdir()), [])
+        shutil.copytree(self.h.artifacts, OUTPUT / 'synthetic-author-batch', dirs_exist_ok=True)
+        OBSERVATIONS.append(dict(check='same-batch-author-evidence', canonical_bvid=BV,
+            sources=sources, capture_id=port.context['capture_id'], immutable_retry=True,
+            human_digest_unchanged=True, provenance=artifact['records']))
+
+    def test_batch_invalid_or_revoked_never_emits_partial_author_data(self):
+        self.h.batch = True
+        patch_stopped_copy(self.h.source)
+        port, md, _ = self.h.run()
+        path = self.h.artifacts / host.CAPTURE_FILE
+        raw = path.read_bytes()
+        for mutate in (
+            lambda a: a['context']['scope'].update(principal='foreign-owner'),
+            lambda a: a['context']['scope'].update(profile_id='foreign-profile'),
+            lambda a: a.update(schema='mimi.bili.capture.v0'),
+            lambda a: a['records'][-1].pop('text'),
+            lambda a: a['records'][-1].update(text='X' * (host.MAX_TEXT + 1)),
+            lambda a: a['records'][-1].update(source_event_id='foreign-event'),
+            lambda a: a['records'][-1]['provenance'].update(text_sha256='0' * 64),
+        ):
+            artifact = json.loads(raw); mutate(artifact)
+            path.write_text(json.dumps(artifact))
+            with self.assertRaises((ValueError, PermissionError)):
+                next(port.captured_sources(md))
+        path.write_bytes(raw)
+        resolve = self.h.api.resolve_video
+        def mismatched_mid(bvid):
+            video = resolve(bvid)
+            if bvid == 'BV1yy411c7mD': video['mid'] = 101
+            return video
+        with patch.object(self.h.api, 'resolve_video', side_effect=mismatched_mid):
+            sources = list(port.captured_sources(md))
+            self.assertTrue(all(s['author_evidence'] == [] for s in sources))
+        for mode in ('missing-mid', 'mismatched-bvid', 'duplicate-aid', 'revoke', 'profile-change'):
+            def invalid_video(bvid):
+                video = resolve(bvid)
+                if bvid == BV:  # last record: no earlier source may escape
+                    if mode == 'missing-mid': video.pop('mid')
+                    if mode == 'mismatched-bvid': video['bvid'] = 'BV1yy411c7mD'
+                    if mode == 'duplicate-aid': video['aid'] = 72
+                    if mode == 'revoke': self.h.allow = False
+                    if mode == 'profile-change': self.h.identity['profile_id'] = 'foreign'
+                return video
+            with self.subTest(mode=mode), patch.object(self.h.api, 'resolve_video', side_effect=invalid_video):
+                with self.assertRaises((ValueError, PermissionError)):
+                    next(port.captured_sources(md))
+            self.h.allow = True; self.h.identity = deepcopy(IDENTITY)
+        path.unlink()
+        with self.assertRaises(FileNotFoundError): next(port.captured_sources(md))
 
     def test_no_opt_in_original_behavior_and_seen_semantics(self):
         root = self.h.source
@@ -311,6 +420,7 @@ class FactoryTests(CaptureTests):
         from assisthub_core.store import Store
         from deploy.mimi_cli.ui26_host import bind_connection_sources
         from adapters.ui26_connections import ConnectionService
+        self.h.batch = True
         patch_stopped_copy(self.h.source)
         trace, factory_calls, consumes = [], [], []
         class NativeHost:
@@ -407,7 +517,14 @@ class FactoryTests(CaptureTests):
                 kwargs = job_kwargs[0]
                 self.assertEqual(set(kwargs), {'preferences', 'identity_provider', 'authorized', 'round_path',
                                               'runner', 'scoring', 'captured_sources'})
-                self.assertEqual(len(consumes), 1)
+                self.assertEqual(len(consumes), 3)
+                self.assertEqual({s['video']['bvid'] for s in consumes}, set(BATCH_VIDEOS))
+                author_inputs = [s for s in consumes if s['author_evidence']]
+                self.assertEqual([s['video']['bvid'] for s in author_inputs], [BV])
+                self.assertEqual(author_inputs[0]['author_evidence'], [{
+                    'ref': host.event_id(kwargs['runner'].__self__.context, 'BV1yy411c7mD') + ':author-work:transcript',
+                    'text': next(s['content'][0]['text'] for s in consumes if s['video']['bvid'] == 'BV1yy411c7mD')}])
+                self.assertTrue(all(len(s['content']) == 1 for s in consumes))
                 self.assertLess(trace.index('consume'), trace.index('final-job-report-port'))
                 self.assertNotIn('declared-native-analysis-port', trace)
                 self.assertEqual(factory_calls, [dict(session_id='synthetic-analysis',
@@ -466,7 +583,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--private-source', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--case', choices=['all', 'factory', 'u07'], default='all')
+    parser.add_argument('--case', choices=['all', 'factory', 'u07', 'author-batch'], default='all')
     args = parser.parse_args()
     PRIVATE_SOURCE = args.private_source.resolve(); OUTPUT = args.output.resolve()
     OUTPUT.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -476,7 +593,14 @@ def main():
     suite = unittest.TestSuite()
     if args.case == 'all':
         suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(CaptureTests))
-    if args.case in ('all', 'factory'):
+    if args.case == 'author-batch':
+        for name in ('test_batch_distinct_author_work_canonical_retry_and_digest',
+                     'test_batch_invalid_or_revoked_never_emits_partial_author_data',
+                     'test_actual_hook_full_artifact_reader_native_ids_and_private',
+                     'test_identity_profile_event_and_hash_fail_before_scoring',
+                     'test_oversize_and_missing_truthful_rejection_keeps_digest'):
+            suite.addTest(CaptureTests(name))
+    if args.case in ('all', 'factory', 'author-batch'):
         suite.addTest(FactoryTests('test_shared_factory_exact_ports_current_identity_before_report'))
     if args.case in ('all', 'u07'):
         suite.addTest(FactoryTests('test_actual_current_u07_read_binding_and_denied_writes'))

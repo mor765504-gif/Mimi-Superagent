@@ -258,7 +258,7 @@ class CaptureRoundPort:
         records = artifact['records']
         if not isinstance(records, list) or not records or len(records) > 100:
             raise ValueError('capture_records_missing_or_oversize')
-        sources, seen = [], set()
+        sources, seen, seen_aids = [], set(), set()
         for record in records:
             exact(record, ('bvid', 'source_event_id', 'text', 'segments', 'provenance'))
             bvid = record['bvid']
@@ -294,9 +294,23 @@ class CaptureRoundPort:
                     or any(type(video[k]) is not int or video[k] <= 0 for k in ('aid', 'mid'))):
                 raise ValueError('authenticated_native_video_invalid')
             self.current()
+            if video['aid'] in seen_aids:
+                raise ValueError('capture_native_video_alias')
+            seen_aids.add(video['aid'])
             sources.append({'source_event_id': event, 'video': video,
                             'content': [{'ref': event + ':transcript', 'text': transcript}],
                             'author_evidence': []})
+        # Only actual other works in this fully validated batch establish author
+        # data. One stable event per authenticated MID receives it; every video
+        # retains its own independent content input. No author history lookup.
+        by_mid = {}
+        for source in sorted(sources, key=lambda s: s['video']['bvid']):
+            by_mid.setdefault(source['video']['mid'], []).append(source)
+        for works in by_mid.values():
+            works[0]['author_evidence'] = [
+                {'ref': other['source_event_id'] + ':author-work:transcript',
+                 'text': other['content'][0]['text']}
+                for other in works[1:]]
         # Resolve all before emitting any. Scope is rechecked even between yields.
         for source in sources:
             self.current()

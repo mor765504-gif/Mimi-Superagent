@@ -14,6 +14,32 @@ round/storage are copied into disposable private test roots; never add them to
 Git. The actual copied round executes its own search/Sess/watch/digest/seen and
 cleanup. Native U08 analysis/scorer/job remain declared-port fakes until C0's
 accepted manifest. `--case factory` or `--case u07` runs only that changed edge.
+For the attempt17 reader repair, `--case author-batch` runs six direct checks:
+three authored canonical videos (two with the same verified MID), canonical
+other-work evidence and retry/digest parity, whole-batch refusal, single-video
+unknown input, owner/profile/event/hash rejection, missing/oversize rejection,
+and the shared factory's declared scorer delivery. Native analysis and actual
+effects remain NOT_RUN, including duplicate-effect suppression owned by U08.
+
+After validating ALL raw records and authenticated native IDs under the current
+owner/profile/read permission, the reader groups this one capture by native MID.
+Only the smallest BVID event per MID receives other captured works as author
+data, sorted by BVID. Each `{ref,text}` is
+`<other-source-event-id>:author-work:transcript` plus that other record's EXACT
+full transcript, linked to the original record's watch/text hashes and byte
+length in the unchanged capture artifact. Each video's own content remains
+`<own-source-event-id>:transcript`; author refs occupy a separate namespace.
+Different BVIDs resolving to the same aid reject before any source is yielded.
+No digest text, cross-MID records, filesystem history or profile metrics enter
+author data. Single-video authors and noncanonical events receive `[]`, requiring
+strict U08 unknown author/no-follow. Availability permits analysis, never forces
+a known score. This selection is batch-local, not a claim of historical coverage.
+
+Immutable new-reader retries produce the same payload. If an event was ALREADY
+reserved using the previous empty-author payload, the changed content hash must
+retain U08's existing conflict/completed/unknown behavior; this repair never
+rekeys, clears reservations or forces a new analysis to bypass that fence.
+The full delta contract is `contracts/common/i0-attempt17-contract.md` in I0.
 
 For C0's explicit **stopped isolated** staged source copy, from an integrated
 backend root:
