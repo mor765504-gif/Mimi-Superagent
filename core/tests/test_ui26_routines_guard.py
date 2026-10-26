@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from assisthub_core.store import Store
+from assisthub_core.store import Store, MIGRATIONS
 from assisthub_core.ui26_routines import RoutineService, RoutineError
 
 spec = importlib.util.spec_from_file_location('ui26_adapters', Path(__file__).resolve().parents[2] / 'deploy/hermes/ui26_routines.py')
@@ -56,7 +56,18 @@ class RoutineTests(unittest.TestCase):
     def open_store(self, migrate=False):
         self.store = Store(Path(self.tmp.name)/'core.db', Path(self.tmp.name)/'blobs')
         if migrate:
-            self.store.conn.executescript((Path(__file__).resolve().parents[1]/'assisthub_core/ui26_schema_routines_guard.sql').read_text())
+            schema = (Path(__file__).resolve().parents[1]/'assisthub_core/ui26_schema_routines_guard.sql').read_text()
+            # I0 may register this exact fragment under a versioned filename.
+            # Let the real Store apply it; only the unregistered owner baseline
+            # needs explicit pending SQL. Never infer migration from table presence.
+            registered = [version for version, path in MIGRATIONS if path.read_text() == schema]
+            if registered:
+                applied = int(self.store.conn.execute(
+                    "SELECT value FROM schema_meta WHERE key='schema_version'"
+                ).fetchone()[0])
+                self.assertGreaterEqual(applied, max(registered))
+            else:
+                self.store.conn.executescript(schema)
         self.service = RoutineService(self.store, {'hermes':self.provider}, [self.binding], lambda:self.now)
 
     def tearDown(self):
