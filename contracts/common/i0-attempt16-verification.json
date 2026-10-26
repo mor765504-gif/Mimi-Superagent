@@ -1,0 +1,176 @@
+{
+  "package": "I0-attempt16-shared-capture",
+  "scope_result": "IMPLEMENTED_LOCAL_PORT_VERIFIED",
+  "status": "PASS",
+  "tests": 11,
+  "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python .local/backend/tests/ui26/scoring_host/check.py --private-source .local/capture-producer-ref --output .local/i0-attempt16/final-verified",
+  "exit_code": 0,
+  "baseline": {
+    "ui": "1e9e47f43be13a103df52e544c2fa810c91683f7",
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+    "working_files_sha256": {
+      ".local/backend/deploy/mimi_cli/ui26_host.py": "ffa07fc65432aacc29cae269d5303ac06e9380236f315fd46a8c1b9df7053d5c",
+      ".local/backend/deploy/mimi_cli/ui26_bili_scoring_host.py": "7c59c4323044ddcd2e155f438f77401307aeb38ecf2d7a1058470b111e715c68",
+      ".local/backend/deploy/mimi_cli/patch_bili_round_scoring.py": "f11381f1dd3b506bc10b0ffb12f4ff7a7b1cdf09d778465dfe2e458385da1700",
+      ".local/backend/tests/ui26/scoring_host/README.md": "d892fee860bc3f4792076152ef554020b74c83f0fd2ecdade4b89d93ab3e63af",
+      ".local/backend/tests/ui26/scoring_host/check.py": "8f76e8d536638abfc1078d5eef43068a95fe8cb69ed980a98bfab86022bcac2d",
+      ".local/backend/tests/ui26/scoring_host/fake_mcp.py": "6953bf6dc52b27f464c78afb9ba871b6e58fe1d9f021f37e64a4f3dbb760eaf2",
+      ".local/backend/tests/ui26/scoring_host/fake_watch.py": "6b052409d98f2e84047bea19c95f361e9495144b5dc7af6f793f6bae4b0a5ee4",
+      ".local/backend/tests/ui26/scoring_host/round_entry.py": "7dff173b2dc10a78026fbfce2a1dd8710d18967110e435c92ae47b447b73c468"
+    }
+  },
+  "producer": {
+    "original_round_sha256": "cbc1136bc8dc6d3bfe0975d0fe85ba8c098fd9a8e8ed1bc2cf8d36e9abc9cf01",
+    "patched_round_sha256": "88151ed9ab94303ab3af122280f74a7dd4dde74f45d0d1bbc77032f5ad434848",
+    "storage_sha256": "cd06f8643335516f2c633f8fe80a048de4b98ebf57cc590cada7ed03f641f4fc",
+    "private_source_modified": false,
+    "patch_scope": "test STOPPED ISOLATED disposable copies only"
+  },
+  "artifact_contract": {
+    "context_schema": "mimi.bili.capture.context.v1",
+    "capture_schema": "mimi.bili.capture.v1",
+    "rejected_schema": "mimi.bili.capture.rejected.v1",
+    "file": "capture-v1.json",
+    "max_bytes": 4194304,
+    "max_text_characters": 200000,
+    "raw_watch_bytes_retained": false,
+    "event_key": "SHA256(canonical([existing_job_id,existing_capture_id,native_bvid]))",
+    "author_evidence": []
+  },
+  "evidence": {
+    "log": ".local/i0-attempt16/final-verified.log",
+    "checks": ".local/i0-attempt16/final-verified/checks.json",
+    "synthetic_capture": ".local/i0-attempt16/final-verified/synthetic-capture/",
+    "source_audit": ".local/i0-attempt16/source-audit.json",
+    "report": "contracts/common/i0-attempt16-results.md",
+    "early_contract": "contracts/common/i0-attempt16-contract.md",
+    "backend_entry_documentation": ".local/backend/tests/ui26/scoring_host/README.md"
+  },
+  "checks": [
+    {
+      "name": "actual_source_precleanup_capture_reader_native_IDs",
+      "status": "PASS"
+    },
+    {
+      "name": "exact_unknown_partial_idempotent_patcher",
+      "status": "PASS"
+    },
+    {
+      "name": "serialized_byte_bound_no_oversize_write",
+      "status": "PASS"
+    },
+    {
+      "name": "no_opt_in_original_digest_seen_cleanup",
+      "status": "PASS"
+    },
+    {
+      "name": "missing_oversize_reject_no_grade",
+      "status": "PASS"
+    },
+    {
+      "name": "owner_profile_event_hash_native_ID_negatives",
+      "status": "PASS"
+    },
+    {
+      "name": "retry_identity_and_immutable_capture",
+      "status": "PASS"
+    },
+    {
+      "name": "current_Core_U07_BiliAPI_same_instance_factory",
+      "status": "PASS"
+    },
+    {
+      "name": "current_policy_and_grant_before_native_port",
+      "status": "PASS"
+    },
+    {
+      "name": "exact_U08_native_method_signature_readonly_audit",
+      "status": "PASS"
+    },
+    {
+      "name": "scoped_syntax_whitespace_ownership_review",
+      "status": "PASS"
+    }
+  ],
+  "boundaries": {
+    "U08_analysis_scorer_job": "DECLARED_PORT_FAKES_ONLY",
+    "native_profile_DB_api_host": "DECLARED_NATIVE_HOST_PORT_FAKE; actual method signatures inspected",
+    "Core": "actual current Store/PreferencesClient/CorePreferencesHost",
+    "U07": "actual ConnectionService/BilibiliSource/bind_connection_sources/U07BiliGrant",
+    "Bili": "actual BiliAPI isolated in-memory protocol opener",
+    "producer": "actual exact private source copy; authored MCP/watch process ports",
+    "ports_opened": []
+  },
+  "remaining": [
+    {
+      "name": "accepted_U08_code_actual_job_native_integration",
+      "status": "NOT_RUN",
+      "reason": "No C0 accepted manifest; owner writer still active; no source merge"
+    },
+    {
+      "name": "read_only_U07_denied_action_receipt",
+      "status": "NOT_RUN",
+      "owner": "U08/C0",
+      "observed": "Actual U07 read_binding throws typed 403 source_permission_denied for collect/follow; U08 grant propagates before threshold-None branch; owner resolution required before final job acceptance"
+    },
+    {
+      "name": "actual_selected_Mimi_synthetic_capture_fake_Bili_effect_probe",
+      "status": "NOT_RUN",
+      "owner": "C0"
+    },
+    {
+      "name": "independent_Luna_review_normal_integration_publication",
+      "status": "NOT_RUN",
+      "owner": "C0"
+    }
+  ],
+  "unchanged": [
+    "U08-owned source files",
+    "schema/migrations",
+    "attachment_joint_and_final_VPS_10_checks",
+    "prior_proofs_and_states",
+    "STATE",
+    "Git HEADs"
+  ],
+  "actions": {
+    "git_mutations": false,
+    "recursive_or_native_agents": false,
+    "production": false,
+    "SSH": false,
+    "provider_calls": false,
+    "credential_reads": false,
+    "real_outbound": false,
+    "real_collect_or_follow": false
+  },
+  "stop_requested": false,
+  "source_audit_sha256": "706486a7c4837e5be40ae0bfd327e17714ce6d272ca7a2678945a3bbe6543d0f",
+  "existing_factory_regression": {
+    "status": "PASS",
+    "tests": 1,
+    "exit_code": 0,
+    "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python tests/integration/ui26/test_source_factory.py",
+    "evidence": ".local/i0-attempt16/existing-source-factory.log"
+  },
+  "scope_audit": {
+    "status": "PASS",
+    "backend_tracked_changed": [
+      "deploy/mimi_cli/ui26_host.py"
+    ],
+    "backend_new": [
+      "deploy/mimi_cli/patch_bili_round_scoring.py",
+      "deploy/mimi_cli/ui26_bili_scoring_host.py",
+      "tests/ui26/scoring_host/README.md",
+      "tests/ui26/scoring_host/check.py",
+      "tests/ui26/scoring_host/fake_mcp.py",
+      "tests/ui26/scoring_host/fake_watch.py",
+      "tests/ui26/scoring_host/round_entry.py"
+    ],
+    "lab_new": [
+      "contracts/common/i0-attempt16-contract.md",
+      "contracts/common/i0-attempt16-results.md",
+      "contracts/common/i0-attempt16-verification.json"
+    ],
+    "no_owner_files_changed": true,
+    "no_PRIVATE_source_in_write_set": true
+  }
+}
