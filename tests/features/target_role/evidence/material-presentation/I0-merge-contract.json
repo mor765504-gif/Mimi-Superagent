@@ -1,0 +1,31 @@
+{
+  "status": "U01_FALLBACK_IMPLEMENTED; REQUIRED_NORMAL_RELOAD_FAIL",
+  "own_ui_head": "2c34c86b2aab81b7f75ff54fbabf2b443be63514",
+  "own_backend_head": "679dad33c6dbf9c481f721aef30203584ab2e34f",
+  "input": {
+    "ui": "18351e92c0be9fa5a3f0070718f1f1e9f405eb02",
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+    "u09_leaf": "5da9f8193beb5ef4adc8dd4457633509912e9f52",
+    "boundary": "C0 provisional composition, not unmodified I0 SHA"
+  },
+  "product_paths": ["web/features/target_role/feature.js", "web/features/target_role/material-presentation.js"],
+  "patch": "u01-product.patch",
+  "patch_sha256": "cee613beeae885b3a0dcb96f530ef3a6c8b5a4c4bb3b93a6286d9ecc068230b0",
+  "working_inventory_sha256": "5b1ac2e9ffd2a31472f3d77c0e4411ce4627a9ed8b8147c26e4c297863fe2efa",
+  "u09_contract": "No change. Reuse attachments:history-render({session_id,message_id,element}) and getAttachments(ctx).historyError(error), sharing U09 canonical-key request/error coalescing. Existing chat:projection subscription and generation invalidation remain U09-owned.",
+  "required_u13_handoff": {
+    "path": "web/features/gu_renderer/feature.js",
+    "lines": [91, 92],
+    "trigger": "Normal bootstrap after real reload; U01 native user has role=user and who=mimi",
+    "observed": "U13 OR guard admits user and rewrites supplied restore role to assistant; user obtains ui.record with full envelope, so U01 correctly yields fallback ownership",
+    "minimal_contract": "Only native assistant-role history can enter initial renderer restore. Keep native role; do not infer assistant from who=mimi. Match restoreNativeHistory assistant-only semantics.",
+    "owner_action": "C0 requests bounded U13 owner repair and combines it normally; U01 has not edited U13 or modified renderer records"
+  },
+  "remaining_gates": [
+    "Normal native send AND full reload show exact user prefix plus 2 usable original buttons and no JSON dump in actual C0 collected candidate",
+    "Direct model HTTP payload observation of exact envelope/refs (read-only a7 host currently records count only)",
+    "Joint independent Luna U01/U09/I0 review"
+  ],
+  "merge_authority": "C0/I0 only; reconcile changed leaves normally; no Git mutations performed by U01",
+  "rollback": "Normal scoped revert of U01 presentation leaves; retain failed states and native/Core data. No DB or model-content rewrite."
+}

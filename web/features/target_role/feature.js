@@ -1,6 +1,7 @@
 import {ChatSender} from '../../shared/chat/send.js';
 import {CHAT_BASE, chatError} from '../../shared/chat/session.js';
 import {createDrafts} from './drafts.js';
+import {createMaterialPresentation} from './material-presentation.js';
 const mounted = new WeakMap();
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const labels = {idle:'就绪',submitting:'正在提交',running:'运行中',completed:'已完成',failed:'失败',cancelled:'已取消',unknown:'结果未知，请回读',rejected:'未派出'};
@@ -55,6 +56,7 @@ function project(ctx, session, redraw = false) {
       if (hero) { const title=hero.querySelector('b'),sub=hero.querySelector('span'); if(title)title.textContent='秘秘';if(sub)sub.textContent=''; }
     }
     const nodes = [...(thread?.querySelectorAll('.mine,.grp .bub') || [])];
+    const materialPresentations=[];
     projected.forEach((m,i) => {
       const node=nodes[i];if(!node)return;
       node.dataset.sessionId=session.session_id;if(m.message_id!=null)node.dataset.messageId=m.message_id;else delete node.dataset.messageId;
@@ -70,12 +72,19 @@ function project(ctx, session, redraw = false) {
       const native=session.messages.find(x=>x.presentation_key===m.presentation_key);
       const content=m.ui?.record?.text ?? native.content;
       text.textContent=typeof content==='string'?content:JSON.stringify(content);
+      materialPresentations.push({node,text,message:m,content,session_id:session.session_id,current:()=>{
+        const binding=s.bindings.get(view),current=session.messages.find(x=>x.presentation_key===m.presentation_key);
+        return !s.disposed&&getView(ctx)===view&&binding&&s.sender.get(binding.session_id)===session&&
+          session.session_id===m.session_id&&current?.session_id===m.session_id&&current?.native_identity===m.native_identity&&
+          current?.message_id===m.message_id&&current?.content===content&&!current?.ui?.record;
+      }});
     });
     let toolbar = thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]');
     if (!toolbar && thread) { toolbar=thread.ownerDocument.createElement('div');toolbar.className='stamp';toolbar.dataset.chatToolbar='';thread.parentElement.insertBefore(toolbar,thread); }
     if(toolbar) toolbar.innerHTML=`<span role="status">${esc(labels[session.status] || session.status)}${session.error?' · '+esc(session.error):''}${session.target?' · '+esc(session.target.seat_id):''}${session.run_id?' · '+esc(session.run_id):''}</span> <button data-act="chat:recover">回读</button> <button data-act="chat:sessions">会话</button> <button data-act="chat:new">新会话</button>`;
     const subtitle=ctx.slots.ident?.querySelector('small');if(subtitle)subtitle.textContent=`${labels[session.status] || session.status} · ${session.session_id}`;
     ctx.emit('chat:projection',{view,session_id:session.session_id,messages:projected,status:session.status});
+    for(const presentation of materialPresentations)s.presentMaterials(presentation);
   }
 }
 function ensureBot(ctx,target){
@@ -113,6 +122,7 @@ export default {
  id:'target_role',
  async mount(ctx){
   const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),outgoing:new Map(),disposed:false};mounted.set(ctx,s);
+  s.presentMaterials=createMaterialPresentation(ctx);
   s.draftStore=createDrafts(ctx.root.ownerDocument?.defaultView?.sessionStorage,ctx.auth);
   s.sender=new ChatSender({http:ctx.http,emit:(name,event)=>{
    ctx.emit(name,event);const session=s.sender.get(event.origin_session_id || event.session_id);

@@ -1,0 +1,92 @@
+{
+  "history": {
+    "object": "list",
+    "session_id": "session-a",
+    "data": [
+      {
+        "id": 1,
+        "session_id": "session-a",
+        "role": "user",
+        "content": "U09 a6 synthetic attachment history check. Do not call tools.\n\n```mimi-materials\n[{\"blob_ref\": \"blob:ui26-attachments/65809fff5ee4b0661b1af341cc7c368577640e76ef6e7af261d4395179f791b6\", \"fetched_at\": \"2026-10-26T08:05:45.715068+00:00\", \"kind\": \"original\", \"locators\": [], \"mime\": \"text/plain\", \"original_name\": \"synthetic.txt\", \"revision\": \"4d01291c-13f7-4892-87ef-75757d65e40a\", \"sha256\": \"04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99\", \"source_ref\": {\"request_key\": \"4d01291c-13f7-4892-87ef-75757d65e40a\", \"session_id\": \"session-a\", \"surface\": \"ui26-attachments\"}}, {\"blob_ref\": \"blob:ui26-attachments/09bad5536836d5e1c091b0748d64e567595d67739820e2beac19c812dcdde7b9\", \"fetched_at\": \"2026-10-26T08:05:45.819862+00:00\", \"kind\": \"original\", \"locators\": [], \"mime\": \"image/png\", \"original_name\": \"synthetic.png\", \"revision\": \"ed38ff11-6797-4b29-87d5-6e22f6039213\", \"sha256\": \"e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef\", \"source_ref\": {\"request_key\": \"ed38ff11-6797-4b29-87d5-6e22f6039213\", \"session_id\": \"session-a\", \"surface\": \"ui26-attachments\"}}]\n```",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1793001946.994869,
+        "token_count": null,
+        "finish_reason": null,
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null,
+        "native_message_identity": {
+          "origin_session_id": "session-a",
+          "run_id": "run_71c4e985369e45eab0b45b50fd47b2b0",
+          "stream_message_id": "msg_578b5f6e3e3a411fa7b9ce7ddd8e68fc",
+          "session_id": "session-a",
+          "message_id": 1,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "completed"
+        }
+      },
+      {
+        "id": 2,
+        "session_id": "session-a",
+        "role": "assistant",
+        "content": "```mimi-ui\n<Card title=\"Native isolated generation\"><Slider name=\"hours\" label=\"Hours\" min=\"1\" max=\"8\" value=\"2\"/><Actions><Button turn=\"Use {hours} hours\">Continue</Button></Actions><App height=\"90\"><button onclick=\"this.textContent=Number(this.textContent)+1\">0</button><script>window.ticks=0;const boot=Math.random().toString(36);setInterval(()=>parent.postMessage({ui26_native_app:boot,tick:++window.ticks},'*'),50)</script></App></Card>\n```",
+        "tool_call_id": null,
+        "tool_calls": null,
+        "tool_name": null,
+        "timestamp": 1793001948.0591419,
+        "token_count": null,
+        "finish_reason": "stop",
+        "reasoning": null,
+        "reasoning_content": null,
+        "display_kind": null,
+        "native_message_identity": {
+          "origin_session_id": "session-a",
+          "run_id": "run_71c4e985369e45eab0b45b50fd47b2b0",
+          "stream_message_id": "msg_578b5f6e3e3a411fa7b9ce7ddd8e68fc",
+          "session_id": "session-a",
+          "message_id": 2,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "completed"
+        }
+      }
+    ],
+    "pagination": {
+      "limit": 500,
+      "offset": 0,
+      "order": "oldest",
+      "returned": 2
+    }
+  },
+  "agents": [
+    {
+      "type": "model_host.ModelOnlyAgent",
+      "native_AIAgent": true,
+      "toolsets": [],
+      "tools": 0,
+      "memory": "mimi_memory",
+      "model": "gpt-4o-mini",
+      "provider": "custom",
+      "requested_model": null
+    }
+  ],
+  "all_message_rows": [
+    {
+      "id": 1,
+      "session_id": "session-a",
+      "role": "user"
+    },
+    {
+      "id": 2,
+      "session_id": "session-a",
+      "role": "assistant"
+    }
+  ],
+  "model_calls": 1,
+  "source_transport_calls": 0,
+  "fixture_source": true,
+  "delivery": "NOT_RUN/needs_authorization"
+}
