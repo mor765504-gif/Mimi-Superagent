@@ -1,0 +1,56 @@
+{
+  "state_parent": "/private/tmp/u09-a7-z7sv0u0y",
+  "command": [
+    "/private/tmp/ui26-i0-a5-runtime/bin/python",
+    "-s",
+    "/Users/run176504/Documents/Codex/ui26/U09/tests/features/attachments/a6_host.py",
+    "--candidate",
+    "/Users/run176504/Documents/Codex/ui26/U09/.local/u09-a7-working-candidate-v2",
+    "--backend",
+    "/Users/run176504/Documents/Codex/ui26/U09/.local/u09-a7-working-candidate-v2/.local/backend",
+    "--native",
+    "/private/tmp/u09-a7-z7sv0u0y/native-source",
+    "--state-root",
+    "/private/tmp/u09-a7-z7sv0u0y/state",
+    "--token-output-fd",
+    "4",
+    "--fake-model",
+    "--dependency-root",
+    "/private/tmp/u09-a6-offline-deps"
+  ],
+  "fixture_sha256": {
+    "synthetic.txt": "04ae7ec5b45978192b8aead6a1536a219c6d1701850188419fa5472cb50a5f99",
+    "synthetic.png": "e6d66889131220f931fddfb05730d647a0992456c63ae0a8154b4ae32ff219ef"
+  },
+  "runner_command": [
+    "/private/tmp/ui26-i0-a5-runtime/bin/python",
+    "tests/features/attachments/a7_run.py",
+    "--candidate",
+    ".local/u09-a7-working-candidate-v2",
+    "--backend",
+    ".local/u09-a7-working-candidate-v2/.local/backend",
+    "--native-original",
+    "../I0/.local/i0-attempt6/native-original",
+    "--fake-model",
+    "--dependency-root",
+    "/private/tmp/u09-a6-offline-deps",
+    "--output",
+    "tests/features/attachments/evidence/attempt7/working-run1"
+  ],
+  "candidate": "/Users/run176504/Documents/Codex/ui26/U09/.local/u09-a7-working-candidate-v2",
+  "backend": "/Users/run176504/Documents/Codex/ui26/U09/.local/u09-a7-working-candidate-v2/.local/backend",
+  "native_original": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt6/native-original",
+  "model_boundary": "EXPLICIT_FAKE_MODEL_HTTP",
+  "source_boundary": "CONTROLLED_PUBLIC_FETCH_TRANSPORT_FIXTURE",
+  "delivery": "NOT_RUN/needs_authorization",
+  "browser_command": [
+    "node",
+    "/Users/run176504/Documents/Codex/ui26/U09/tests/features/attachments/a7_browser.mjs",
+    "/Users/run176504/Documents/Codex/ui26/U09/tests/features/attachments/evidence/attempt7/working-run1",
+    "3",
+    "/private/tmp/u09-a7-z7sv0u0y/synthetic.txt",
+    "/private/tmp/u09-a7-z7sv0u0y/synthetic.png"
+  ],
+  "browser_exit": 0,
+  "host_exit": 0
+}

@@ -1,0 +1,41 @@
+[
+  {
+    "command": "node --test tests/features/attachments/a7_projection.test.mjs",
+    "exit": 0,
+    "evidence": "projection-late-error.log",
+    "result": "7 PASS"
+  },
+  {
+    "command": "node --test --test-name-pattern='bound history|real controller uploads|unknown send binding' tests/features/attachments/controller.test.mjs",
+    "exit": 0,
+    "evidence": "existing-affected.log",
+    "result": "3 PASS"
+  },
+  {
+    "command": "python3 tests/features/attachments/a7_prepare.py",
+    "exit": 0,
+    "evidence": "prepare-v3.log"
+  },
+  {
+    "command": "/private/tmp/ui26-i0-a5-runtime/bin/python -s tests/features/attachments/a7_audit.py",
+    "exit": 0,
+    "evidence": "audit.log"
+  },
+  {
+    "command": "node --check web/features/attachments/feature.js",
+    "exit": 0
+  },
+  {
+    "command": "node --check tests/features/attachments/a7_browser.mjs",
+    "exit": 0
+  },
+  {
+    "command": "git diff --check",
+    "exit": 0
+  },
+  {
+    "command": "LC_ALL=C shasum -a 256 web/features/attachments/feature.js",
+    "exit": 0,
+    "sha256": "77c1e952ade2bc4b9aa7eb4a61d8fa7ba1afde595dfc9408bb5a6f018370bc95"
+  }
+]

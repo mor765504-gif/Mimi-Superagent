@@ -1,0 +1,133 @@
+diff --git a/web/features/attachments/feature.js b/web/features/attachments/feature.js
+index c3d0103..57eb8e3 100644
+--- a/web/features/attachments/feature.js
++++ b/web/features/attachments/feature.js
+@@ -8,7 +8,15 @@ const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&
+ 
+ export function createAttachmentController(ctx,{client=createMaterialsClient(ctx.http),url=globalThis.URL}={}) {
+   const drafts=new Map(), tokens=new Map(), originalURLs=new Set();
+-  let active=null;
++  const historyRequests=new Map(), historyErrors=new Set();
++  let active=null, disposed=false, historyEpoch=0, projection=null;
++  const historyKey=(session_id,message_id)=>JSON.stringify([session_id,String(message_id)]);
++  function historyError(error) {
++    if(disposed||historyErrors.has(error))return;
++    historyErrors.add(error);
++    ctx.ui?.toast(error.message);
++    ctx.emit('shell:error',{action:'attachments:history-render',error});
++  }
+   const get=name=>ctx.prototype.get(name);
+   function session(explicit) {
+     const id=explicit??active;
+@@ -42,7 +50,11 @@ export function createAttachmentController(ctx,{client=createMaterialsClient(ctx
+     });
+     ctx.emit('attachments:changed',{session_id:active,attachments:projected});
+   }
+-  function setSession(session_id) {active=session(session_id);render();return active;}
++  function setSession(session_id) {
++    const id=session(session_id);
++    if(active!==id){historyEpoch++;historyRequests.clear();historyErrors.clear();projection=null;}
++    active=id;render();return active;
++  }
+   function find(key,id=active) {
+     const item=list(id).find(x=>x.request_key===key);
+     if(!item)throw new Error('附件不存在');
+@@ -125,7 +137,12 @@ export function createAttachmentController(ctx,{client=createMaterialsClient(ctx
+           state.files.some(x=>!receipt.attachments.some(a=>a.request_key===x.request_key&&a.status==='bound')))
+         throw new Error('消息附件绑定回执不完整');
+       state.items.forEach(x=>{x.status='bound';x.message_id=String(message_id);revoke(x);});
+-      tokens.delete(token);render();return receipt;
++      tokens.delete(token);render();
++      // A projection can precede Core's binding commit. Never retain that
++      // initial empty history after our actual successful commit.
++      historyRequests.delete(historyKey(state.id,message_id));
++      if(projection?.session_id===state.id)void projectHistory(projection).catch(historyError);
++      return receipt;
+     } catch(error){state.items.forEach(x=>{x.status='binding_unknown';x.error=error.message;});render();throw error;}
+   }
+   function releaseSend(token,{rejected=false}={}) {
+@@ -160,27 +177,62 @@ export function createAttachmentController(ctx,{client=createMaterialsClient(ctx
+     return result.ref;
+   }
+   async function renderHistory({session_id,message_id,element}) {
+-    const id=session(session_id), receipt=await client.history({session_id:id,message_id});
+-    if(receipt.session_id!==id||String(receipt.message_id)!==String(message_id))throw new Error('历史附件绑定不匹配');
+-    if(!element?.isConnected||active!==id)return receipt;
+-    element.querySelector('[data-material-history]')?.remove();
++    const id=session(session_id), key=historyKey(id,message_id), epoch=historyEpoch;
++    if(disposed)return;
++    let request=historyRequests.get(key);
++    if(!request){
++      request=Promise.resolve().then(()=>client.history({session_id:id,message_id})).then(receipt=>{
++        if(receipt.session_id!==id||String(receipt.message_id)!==String(message_id))throw new Error('历史附件绑定不匹配');
++        for(const attachment of receipt.attachments) {
++          if(attachment.status!=='bound'||attachment.session_id!==id||String(attachment.message_id)!==String(message_id))throw new Error('历史材料尚未绑定');
++          assertMaterialRef(attachment.material_ref);
++        }
++        return receipt;
++      });
++      historyRequests.set(key,request);
++    }
++    const receipt=await request;
++    if(disposed||epoch!==historyEpoch||historyRequests.get(key)!==request||!element?.isConnected||active!==id||
++        (element.dataset.sessionId!=null&&element.dataset.sessionId!==id)||
++        (element.dataset.messageId!=null&&element.dataset.messageId!==String(message_id)))return receipt;
+     const container=element.ownerDocument.createElement('span');container.dataset.materialHistory=String(message_id);
+     for(const attachment of receipt.attachments) {
+-      if(attachment.status!=='bound'||String(attachment.message_id)!==String(message_id))throw new Error('历史材料尚未绑定');
+-      const ref=assertMaterialRef(attachment.material_ref),button=element.ownerDocument.createElement('button');
++      const ref=attachment.material_ref,button=element.ownerDocument.createElement('button');
+       button.type='button';button.className='chip';button.textContent=ref.original_name||ref.mime;
+       button.dataset.act='attachment-original';button.dataset.session=id;button.dataset.key=attachment.request_key;
+       container.append(button);
+     }
++    element.querySelector('[data-material-history]')?.remove();
+     element.append(container);return receipt;
+   }
+-  return {client,setSession,select,retry,cancel,find,render,quote,prepareSend,commitSend,releaseSend,renderHistory,
++  async function projectHistory(event) {
++    if(disposed||event.session_id!==active)return;
++    const epoch=historyEpoch;
++    // Streaming deltas reuse history. Only a terminal phase transition, own
++    // commit, or a session change refreshes a canonical message's receipt.
++    if(projection?.status!==event.status&&['completed','failed','cancelled','rejected'].includes(event.status)) {
++      for(const message of event.messages)historyRequests.delete(historyKey(event.session_id,message.message_id));
++    }
++    projection=event;
++    const messages=new Set(event.messages.filter(m=>m.message_id!=null&&m.session_id===event.session_id&&
++      m.native_identity==='verified'&&m.role==='user').map(m=>String(m.message_id)));
++    const nodes=[...ctx.root.querySelectorAll('[data-session-id][data-message-id]')];
++    try {
++      await Promise.all(nodes.filter(node=>node.dataset.sessionId===event.session_id&&messages.has(node.dataset.messageId))
++        .map(element=>renderHistory({session_id:event.session_id,message_id:element.dataset.messageId,element})));
++    } catch(error) {
++      // A late failure belongs to its old session as much as a late receipt.
++      if(!disposed&&epoch===historyEpoch&&active===event.session_id)throw error;
++    }
++  }
++  return {client,setSession,select,retry,cancel,find,render,quote,prepareSend,commitSend,releaseSend,renderHistory,projectHistory,historyError,
+     openOriginal:(session_id,request_key)=>preview({session_id:session(session_id),request_key}),
+     remove: index=>cancel(list().filter(x=>!['cancelled','bound'].includes(x.status))[index]),
+     preview: key=>preview(find(key)),history:(session_id,message_id)=>client.history({session_id:session(session_id),message_id}),
+     original:(session_id,request_key)=>client.original({session_id:session(session_id),request_key}),
+     links:createLinks(client,id=>session(id)),items:()=>list(),
+-    dispose(){for(const values of drafts.values())values.forEach(revoke);originalURLs.forEach(x=>url.revokeObjectURL(x));},
++    dispose(){disposed=true;historyEpoch++;projection=null;historyRequests.clear();historyErrors.clear();
++      for(const values of drafts.values())values.forEach(revoke);originalURLs.forEach(x=>url.revokeObjectURL(x));},
+   };
+ }
+ 
+@@ -198,11 +250,12 @@ export default {
+   mount(ctx){
+     const api=createAttachmentController(ctx);controllers.set(ctx.runtimeKey??ctx,api);
+     const off=ctx.on('chat:session',event=>api.setSession(event.session_id));
++    const offProjection=ctx.on('chat:projection',event=>{void api.projectHistory(event).catch(api.historyError);});
+     // Native view identifiers are usable only if they ARE authorized native IDs.
+     const view=ctx.prototype.get('view');
+     if(ctx.auth.allowed_sessions.includes(view))api.setSession(view);
+     else if(ctx.auth.allowed_sessions.length===1)api.setSession(ctx.auth.allowed_sessions[0]);
+-    return ()=>{off();api.dispose();controllers.delete(ctx.runtimeKey??ctx);};
++    return ()=>{offProjection();off();api.dispose();controllers.delete(ctx.runtimeKey??ctx);};
+   },
+   actions:{
+     'attachment-original':(p,c)=>control(c).openOriginal(p.dataset.session,p.dataset.key),
