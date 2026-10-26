@@ -1,19 +1,50 @@
 """U05 real Core/guard/provider checks; no production data or model calls."""
 from datetime import datetime, timezone
+import importlib.util
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+from types import ModuleType
 import unittest
 from unittest.mock import patch
 
 BACKEND = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(BACKEND), str(BACKEND/'deploy/hermes/plugins'),
-               '/Users/run176504/.hermes/hermes-agent']
+sys.path.insert(0, str(BACKEND))
 from assisthub_core.store import Store
 from assisthub_core.memory_service import MemoryService, bind_host_memory
-from mimi_memory.provider import MimiMemoryProvider
+
+
+def _load_test_provider():
+    """Load production code with the pinned native ABC, scoped to this import.
+
+    The fixture is the unmodified public interface, not a replacement provider.
+    Private module names and temporary native aliases avoid contaminating other
+    tests or depending on an installed Hermes checkout. See fixture provenance.
+    """
+    fixture = BACKEND/'tests/ui26/mimi_memory/native_interface/memory_provider.py'
+    plugin = BACKEND/'deploy/hermes/plugins/mimi_memory'
+    native_name = '_ui26_u05_native_memory_interface'
+    package_name = '_ui26_u05_production_mimi_memory'
+    native_spec = importlib.util.spec_from_file_location(native_name, fixture)
+    native = importlib.util.module_from_spec(native_spec)
+    agent = ModuleType('agent')
+    agent.__path__ = []
+    agent.memory_provider = native
+    package = ModuleType(package_name)
+    package.__path__ = [str(plugin)]
+    provider_spec = importlib.util.spec_from_file_location(package_name+'.provider', plugin/'provider.py')
+    provider = importlib.util.module_from_spec(provider_spec)
+    with patch.dict(sys.modules, {native_name: native, 'agent': agent,
+            'agent.memory_provider': native, package_name: package,
+            provider_spec.name: provider}):
+        native_spec.loader.exec_module(native)
+        provider_spec.loader.exec_module(provider)
+    return provider.MimiMemoryProvider
+
+
+MimiMemoryProvider = _load_test_provider()
 
 
 class ServiceClient:
