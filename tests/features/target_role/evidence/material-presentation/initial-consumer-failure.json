@@ -1,0 +1,7 @@
+{
+  "command": "node --test tests/features/target_role/chat.test.mjs tests/features/target_role/drafts.test.mjs",
+  "exit": 1,
+  "actual": "9 PASS, 1 FAIL; ERR_MODULE_NOT_FOUND: /Users/run176504/Documents/Codex/ui26/U13/web/features/gu_actions/actions.js imported from U13/web/shared/genui/blocks.js",
+  "classification": "TEST_HARNESS: original peer checkout lacks its U14 dependency",
+  "resolution": "Unmodified assertions rerun through material-consumer-loader.mjs against frozen C0 U13/U14 modules; 10 PASS, exit 0. No product workaround."
+}
