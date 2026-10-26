@@ -1,0 +1,56 @@
+{
+  "stage": "green",
+  "label": "green-final",
+  "command": [
+    "/private/tmp/ui26-i0-a5-runtime/bin/python",
+    "-m",
+    "unittest",
+    "-v",
+    "test_scoring_permissions",
+    "test_consumers.ConsumersTests.test_unauthorized_and_source_failures_are_not_success",
+    "test_producer_paths.ProducerTests.test_exact_u07_read_binding_adapter_scope_and_read_only_capability",
+    "test_producer_paths.ProducerTests.test_permission_and_preference_rechecked_after_identity_read"
+  ],
+  "cwd": "/Users/run176504/Documents/Codex/ui26/U08/.local/backend/tests/ui26/preferences",
+  "env": {
+    "PATH": "/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/Users/run176504/.codex/tmp/arg0-macos/codex-arg0N7gwNM:/Users/run176504/.control-plane/lanes/ui26/bin:/Users/run176504/.local/bin:/Users/run176504/.local/node/bin:/Users/run176504/.codex/tmp/arg0-macos/codex-arg03ZGzbQ:/Users/run176504/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/Users/run176504/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+    "TMPDIR": "/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend"
+  },
+  "exit": 0,
+  "result": "PASS",
+  "fixed_input_labels": {
+    "own_UI": "95047f908cc439f26033eff02e380d1c0234ddf3",
+    "own_backend": "9634885ea10e88a28e7ec41dc2fe0cf8408d25b3",
+    "I0_UI_readonly": "572ca83444e34f283a7fd04857d81ac4fec7fab7",
+    "I0_backend_readonly": "24b760a78f7d2d598f68f43a7be86d9573f0f6a6"
+  },
+  "working_sha256": {
+    ".local/backend/deploy/mimi-bili/ui26_preferences.py": "e021797d5fe12d5a68dc7c5d56179154fa3f880fd615ef045f358e33a2e25aed",
+    ".local/backend/deploy/mimi-bili/ui26_scoring.py": "6d7fe4a7bee35bd9de148b7d9d12719d18a0209a7503feec0d14dacf83f824f0",
+    ".local/backend/deploy/mimi-bili/bili_job.py": "0cecfce7f96357999f9f0d2b4027016f554e297c7ecea6c9b6903621b7d81e16",
+    ".local/backend/deploy/mimi-bili/bili_api.py": "ecee8c45e784180f9f1345beabcb00944d258c773fdb76bdad43d297632b910e",
+    ".local/backend/deploy/hermes/ui26_rating.py": "9543d2d5fd26b6733fd9c73f78cf71ee5d2cec8127a543ffd5c0c27f5e99df1e",
+    ".local/backend/core/assisthub_core/preferences.py": "7ff4a32dc28ef23a88c8f8c580b66633e21b88b4a811e925b3e6187606c825f6",
+    ".local/backend/core/assisthub_core/store.py": "a17cb752cc054e13e98a56a386d6724aea93cc9f0d48c04ea0e1f1833f6fcdf2",
+    ".local/backend/core/assisthub_core/ui26_schema_preferences.sql": "14f6d3b9edb72e346337f2bc6d7dd2b41907664360c9d943ffcfd48f0abebfed",
+    "/Users/run176504/Documents/Codex/ui26/I0/.local/backend/adapters/ui26_connections.py": "0fb1aefd16b55ad2950b80f840f381a5130a432a05228c175844dde9be05a9e3",
+    "/Users/run176504/Documents/Codex/ui26/I0/.local/backend/core/assisthub_core/ui26_schema_connections.sql": "b7935779b028569ede173802e7e4a4fb96ce8b66f1af59faea8d9f98359f30e5",
+    "/Users/run176504/Documents/Codex/ui26/I0/.local/backend/tests/ui26/scoring_host/check.py": "033aff57cc0915f047ed281ec1732ffc74673c45c5c46a14af860ed18620e98e",
+    "/Users/run176504/Documents/Codex/ui26/I0/contracts/common/i0-attempt16-results.md": "80b3219ea3e82b24f92aa3b48e74311eda48cc0848c99c634e8a678c049f7023",
+    "tests/features/preferences/run_attempt5.py": "f005a2ad398dd9e65f90a8d945384ecedea5d66383cd3931a08429dbbd695548",
+    ".local/backend/tests/ui26/preferences/test_scoring_permissions.py": "eeaade4ec65a7a684a3789d2ceca7c66306c9d391954685573a67b45a9cc6f25",
+    ".local/backend/tests/ui26/preferences/test_consumers.py": "230033ff044a932d707bfbe7016d2d2920ce9fab3257f2fa25f7dd5e73aeebd3",
+    ".local/backend/tests/ui26/preferences/test_producer_paths.py": "600ca99f6f427628c63fa91ba9cf8d4e7b1220771264a6025601711654c98e83"
+  },
+  "boundary": "actual current I0 U07 BilibiliSource/ConnectionService/grant, own Core PreferencesService/Store and job/scorer/consumer; synthetic analysis port and isolated Bili protocol opener; no native/model/provider/live Bili calls",
+  "preserved": "U08-a4 native implementation/empty-tools/session proof remains on its original baseline; not rerun",
+  "remaining": [
+    "C0 independent Luna High",
+    "I0 integration",
+    "C0 actual-Mimi entry and live gates"
+  ]
+}

@@ -1,0 +1,149 @@
+{
+  "result": "PASS",
+  "stop_requested": false,
+  "final_tested_hashes_match": true,
+  "a4_unchanged_source_bytes": {
+    "deploy/hermes/ui26_rating.py": true,
+    "deploy/mimi-bili/ui26_scoring.py": true,
+    "deploy/mimi-bili/bili_job.py": true,
+    "core/assisthub_core/preferences.py": true,
+    "tests/ui26/preferences/test_scoring.py": true
+  },
+  "independent_acceptance": "NOT_RUN",
+  "links": [
+    {
+      "report": "U08-a5.md",
+      "target": "evidence/U08-a5/red.log",
+      "exists": true
+    },
+    {
+      "report": "U08-a5.md",
+      "target": "evidence/U08-a5/green-final.json",
+      "exists": true
+    },
+    {
+      "report": "U08-a5.md",
+      "target": "evidence/U08-a5/green-final.log",
+      "exists": true
+    },
+    {
+      "report": "U08-a5.md",
+      "target": "U08-a4.md",
+      "exists": true
+    },
+    {
+      "report": "U08-a5.md",
+      "target": "U08-a5-I0-contract.md",
+      "exists": true
+    },
+    {
+      "report": "U08-a5-I0-contract.md",
+      "target": "evidence/U08-a5/green-final.json",
+      "exists": true
+    },
+    {
+      "report": "U08-a5-I0-contract.md",
+      "target": "U08-a4-I0-contract.md",
+      "exists": true
+    },
+    {
+      "report": "U08-a5-I0-contract.md",
+      "target": "c0_actual_mimi_probe.py",
+      "exists": true
+    }
+  ],
+  "read_only_commands": [
+    {
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U08",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U08/.local/backend",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U08",
+      "command": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "exit": 0,
+      "stdout": "95047f908cc439f26033eff02e380d1c0234ddf3\n",
+      "stderr": ""
+    },
+    {
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U08/.local/backend",
+      "command": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "exit": 0,
+      "stdout": "9634885ea10e88a28e7ec41dc2fe0cf8408d25b3\n",
+      "stderr": ""
+    },
+    {
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "command": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "exit": 0,
+      "stdout": "572ca83444e34f283a7fd04857d81ac4fec7fab7\n",
+      "stderr": ""
+    },
+    {
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+      "command": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "exit": 0,
+      "stdout": "24b760a78f7d2d598f68f43a7be86d9573f0f6a6\n",
+      "stderr": ""
+    },
+    {
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U08",
+      "command": [
+        "git",
+        "status",
+        "--short"
+      ],
+      "exit": 0,
+      "stdout": "?? tests/features/preferences/U08-a5-I0-contract.md\n?? tests/features/preferences/U08-a5.md\n?? tests/features/preferences/evidence/U08-a2/consumers-green.log\n?? tests/features/preferences/evidence/U08-a2/consumers-red.log\n?? tests/features/preferences/evidence/U08-a2/native-source-basis.txt\n?? tests/features/preferences/evidence/U08-a3/consumers-first.log\n?? tests/features/preferences/evidence/U08-a3/focused-final.log\n?? tests/features/preferences/evidence/U08-a3/focused-first.log\n?? tests/features/preferences/evidence/U08-a4/core-final.log\n?? tests/features/preferences/evidence/U08-a4/focused-before-binding-guard.log\n?? tests/features/preferences/evidence/U08-a4/focused-before-final-status.log\n?? tests/features/preferences/evidence/U08-a4/focused-final.log\n?? tests/features/preferences/evidence/U08-a4/focused-first.log\n?? tests/features/preferences/evidence/U08-a4/focused-host.log\n?? tests/features/preferences/evidence/U08-a5/\n?? tests/features/preferences/evidence/browser/chrome.log\n?? tests/features/preferences/evidence/browser/host.log\n?? tests/features/preferences/evidence/consumers-final.log\n?? tests/features/preferences/evidence/consumers.log\n?? tests/features/preferences/evidence/core.log\n?? tests/features/preferences/evidence/frontend.log\n?? tests/features/preferences/evidence/http-final.log\n?? tests/features/preferences/evidence/http.log\n?? tests/features/preferences/run_attempt5.py\n",
+      "stderr": ""
+    },
+    {
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U08/.local/backend",
+      "command": [
+        "git",
+        "status",
+        "--short"
+      ],
+      "exit": 0,
+      "stdout": " M deploy/mimi-bili/ui26_preferences.py\n?? tests/ui26/preferences/test_scoring_permissions.py\n",
+      "stderr": ""
+    }
+  ],
+  "git_mutations": false,
+  "state_edits": false,
+  "review": "One scoped owner diff review; not independent acceptance",
+  "evidence_boundary": "actual current I0 U07 BilibiliSource/ConnectionService/grant, own Core PreferencesService/Store and job/scorer/consumer; synthetic analysis port and isolated Bili protocol opener; no native/model/provider/live Bili calls"
+}
