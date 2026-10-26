@@ -1,0 +1,344 @@
+{
+  "scope": "I0 attempt19 bounded source/fixture repair",
+  "overall": "FAIL: current-authority snapshot integration remains open",
+  "actual_own_baseline": {
+    "ui": "0183ef5954e0220274c2e282dc39e7687ae5f3b9",
+    "backend": "754dc3abb40ef8bec3c6ee859323843e95f64249"
+  },
+  "fixed_combined_inputs": "Separate; not combined or revalidated in this attempt",
+  "working_files": {
+    "deploy/mimi_cli/ui26_bili_scoring_host.py": {
+      "before_sha256": "23ef3dbf2a72a9f8a981f924a6cc20d804f7dd52fc0196751996b1e299a01c46",
+      "working_sha256": "416fd9d5e1d5ff693f1ab6456257e20472224aa376534a6be3ff1c027e63fcfa"
+    },
+    "tests/ui26/scoring_host/check.py": {
+      "before_sha256": "033aff57cc0915f047ed281ec1732ffc74673c45c5c46a14af860ed18620e98e",
+      "working_sha256": "f8d3e2943a926dba0136678241fa00bfea2630959a3d751c45bc778edd029b08"
+    },
+    "deploy/mimi_cli/tests/test_foundation.py": {
+      "before_sha256": "8ca58e6b35bd141da361c9e6ebae8e75f4895fd42ebf0800c71986ec33b7f417",
+      "working_sha256": "98f3132503e2ba4de3609810e986f03048b1dc1a051a79eabd180ee884482d68"
+    },
+    "deploy/mimi_cli/tests/test_update.py": {
+      "before_sha256": "b7ce3f5a562b5ff721cd1b03dc78487512f8e08df418bff9413ebfbfb09abb7e",
+      "working_sha256": "61d86d34f830009d1450922cefd919b633754cd67a751db43f15667f10848380"
+    }
+  },
+  "unchanged_consumed_files_sha256": {
+    "core/assisthub_core/backup.py": "37df1ccdec8c3bcaec6ce3de8e30f11604c0e9b8c6f1111bf76c13fca163230f",
+    "core/assisthub_core/memory_service.py": "98cae4ccb6be58a125bd8fdcd73bc2238e7fae80acc0babcda88696c95c132de",
+    "deploy/mimi_cli/update.py": "8708fb311371cdd769b0a087b5876420000873bc96953375a62cfb139e857ea1",
+    "deploy/mimi_cli/recovery.py": "ba355688261edb8f733923bd8f487cb4778df04802df29fec578aadbb0c0edc3",
+    ".github/workflows/convergence-tests.yml": "040570212795ddd7ecc69dc84e72970f007609497751b91fec165b5b6c04e2c1"
+  },
+  "direct_source_factory_sha256": "b73745144f7cf4ac61235e4a435eca92a812133ede323391f5fcf563b69e4d19",
+  "runs": [
+    {
+      "label": "red-cli",
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "-v",
+        "deploy.mimi_cli.tests.test_foundation.ConfigTests.test_canonical_selector_order_independent_of_insertion_and_scope_order",
+        "deploy.mimi_cli.tests.test_foundation.ConfigTests.test_native_provider_budget_uses_canonical_selector_priority",
+        "deploy.mimi_cli.tests.test_update.UpdateTests.test_failed_real_child_health_rolls_back_owned_leaves_retaining_new_db_write",
+        "deploy.mimi_cli.tests.test_update.UpdateTests.test_actual_child_health_same_fence_excludes_install_and_uninstall",
+        "deploy.mimi_cli.tests.test_update.UpdateTests.test_independent_actual_cli_addition_commits_same_receipt",
+        "deploy.mimi_cli.tests.test_update.UpdateTests.test_update_publication_after_replace_failure_restores_owned_and_prior_receipt",
+        "deploy.mimi_cli.tests.test_update.UpdateTests.test_actual_installed_cli_synthetic_core_update"
+      ],
+      "environment": {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "LANG": "en_US.UTF-8",
+        "HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_ENABLE_PROJECT_PLUGINS": "0",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "TMPDIR": "/tmp",
+        "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend/core:/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+        "MIMI_TEST_ARTIFACTS": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/update-artifacts"
+      },
+      "exit": 1,
+      "elapsed_seconds": 4.342,
+      "log": ".local/i0-attempt19/red-cli.log",
+      "log_sha256": "029408cf2e71b9a5f8e7ed3c975ebd7de8bcf283b18767e6dea23b40dd7b0b94",
+      "delivery_log": "tests/features/i0_ci_closure/i0-attempt19-logs/red-cli.log",
+      "shell_command": "/private/tmp/ui26-i0-a5-runtime/bin/python -m unittest -v deploy.mimi_cli.tests.test_foundation.ConfigTests.test_canonical_selector_order_independent_of_insertion_and_scope_order deploy.mimi_cli.tests.test_foundation.ConfigTests.test_native_provider_budget_uses_canonical_selector_priority deploy.mimi_cli.tests.test_update.UpdateTests.test_failed_real_child_health_rolls_back_owned_leaves_retaining_new_db_write deploy.mimi_cli.tests.test_update.UpdateTests.test_actual_child_health_same_fence_excludes_install_and_uninstall deploy.mimi_cli.tests.test_update.UpdateTests.test_independent_actual_cli_addition_commits_same_receipt deploy.mimi_cli.tests.test_update.UpdateTests.test_update_publication_after_replace_failure_restores_owned_and_prior_receipt deploy.mimi_cli.tests.test_update.UpdateTests.test_actual_installed_cli_synthetic_core_update"
+    },
+    {
+      "label": "red-cli-private",
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "-v",
+        "deploy.mimi_cli.tests.test_foundation.ConfigTests.test_canonical_selector_order_independent_of_insertion_and_scope_order",
+        "deploy.mimi_cli.tests.test_foundation.ConfigTests.test_native_provider_budget_uses_canonical_selector_priority",
+        "deploy.mimi_cli.tests.test_update.UpdateTests.test_failed_real_child_health_rolls_back_owned_leaves_retaining_new_db_write",
+        "deploy.mimi_cli.tests.test_update.UpdateTests.test_actual_child_health_same_fence_excludes_install_and_uninstall",
+        "deploy.mimi_cli.tests.test_update.UpdateTests.test_independent_actual_cli_addition_commits_same_receipt",
+        "deploy.mimi_cli.tests.test_update.UpdateTests.test_update_publication_after_replace_failure_restores_owned_and_prior_receipt",
+        "deploy.mimi_cli.tests.test_update.UpdateTests.test_actual_installed_cli_synthetic_core_update"
+      ],
+      "environment": {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "LANG": "en_US.UTF-8",
+        "HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_ENABLE_PROJECT_PLUGINS": "0",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "TMPDIR": "/tmp",
+        "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend/core:/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+        "MIMI_TEST_ARTIFACTS": "/private/tmp/ui26-i0-attempt19/update-artifacts"
+      },
+      "exit": 1,
+      "elapsed_seconds": 6.269,
+      "log": ".local/i0-attempt19/red-cli-private.log",
+      "log_sha256": "e8a46b055deb55de0f2bdaf66de3369fe7a850a48d09bed69798522e1d5a4461",
+      "delivery_log": "tests/features/i0_ci_closure/i0-attempt19-logs/red-cli-private.log",
+      "shell_command": "/private/tmp/ui26-i0-a5-runtime/bin/python -m unittest -v deploy.mimi_cli.tests.test_foundation.ConfigTests.test_canonical_selector_order_independent_of_insertion_and_scope_order deploy.mimi_cli.tests.test_foundation.ConfigTests.test_native_provider_budget_uses_canonical_selector_priority deploy.mimi_cli.tests.test_update.UpdateTests.test_failed_real_child_health_rolls_back_owned_leaves_retaining_new_db_write deploy.mimi_cli.tests.test_update.UpdateTests.test_actual_child_health_same_fence_excludes_install_and_uninstall deploy.mimi_cli.tests.test_update.UpdateTests.test_independent_actual_cli_addition_commits_same_receipt deploy.mimi_cli.tests.test_update.UpdateTests.test_update_publication_after_replace_failure_restores_owned_and_prior_receipt deploy.mimi_cli.tests.test_update.UpdateTests.test_actual_installed_cli_synthetic_core_update"
+    },
+    {
+      "label": "red-scoring",
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "tests/ui26/scoring_host/check.py",
+        "--private-source",
+        "/Users/run176504/Documents/Codex/ui26/I0/.local/capture-producer-ref",
+        "--output",
+        "/private/tmp/ui26-i0-attempt19/red-scoring",
+        "--case",
+        "factory"
+      ],
+      "environment": {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "LANG": "en_US.UTF-8",
+        "HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_ENABLE_PROJECT_PLUGINS": "0",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "TMPDIR": "/tmp",
+        "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend/core:/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+        "MIMI_TEST_ARTIFACTS": "/private/tmp/ui26-i0-attempt19/update-artifacts"
+      },
+      "exit": 1,
+      "elapsed_seconds": 1.742,
+      "log": ".local/i0-attempt19/red-scoring.log",
+      "log_sha256": "c01e4248fb578808226937a6ac8b3fb1fd3b5fac1050f5daed6758c68fb87978",
+      "delivery_log": "tests/features/i0_ci_closure/i0-attempt19-logs/red-scoring.log",
+      "shell_command": "/private/tmp/ui26-i0-a5-runtime/bin/python tests/ui26/scoring_host/check.py --private-source /Users/run176504/Documents/Codex/ui26/I0/.local/capture-producer-ref --output /private/tmp/ui26-i0-attempt19/red-scoring --case factory"
+    },
+    {
+      "label": "source-factory",
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "tests/integration/ui26/test_source_factory.py",
+        "-v"
+      ],
+      "environment": {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "LANG": "en_US.UTF-8",
+        "HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_ENABLE_PROJECT_PLUGINS": "0",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "TMPDIR": "/tmp",
+        "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/I0/core:/Users/run176504/Documents/Codex/ui26/I0",
+        "MIMI_TEST_ARTIFACTS": "/private/tmp/ui26-i0-attempt19/update-artifacts"
+      },
+      "exit": 0,
+      "elapsed_seconds": 0.142,
+      "log": ".local/i0-attempt19/source-factory.log",
+      "log_sha256": "be35e5ffdc3d31d0d9aec988fa12da7831a8d63c62473bb9bc013ee68b5bb58e",
+      "delivery_log": "tests/features/i0_ci_closure/i0-attempt19-logs/source-factory.log",
+      "shell_command": "/private/tmp/ui26-i0-a5-runtime/bin/python tests/integration/ui26/test_source_factory.py -v"
+    },
+    {
+      "label": "green-scoring",
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "tests/ui26/scoring_host/check.py",
+        "--private-source",
+        "/Users/run176504/Documents/Codex/ui26/I0/.local/capture-producer-ref",
+        "--output",
+        "/private/tmp/ui26-i0-attempt19/green-scoring",
+        "--case",
+        "factory"
+      ],
+      "environment": {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "LANG": "en_US.UTF-8",
+        "HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_ENABLE_PROJECT_PLUGINS": "0",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "TMPDIR": "/tmp",
+        "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend/core:/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+        "MIMI_TEST_ARTIFACTS": "/private/tmp/ui26-i0-attempt19/update-artifacts"
+      },
+      "exit": 0,
+      "elapsed_seconds": 0.753,
+      "log": ".local/i0-attempt19/green-scoring.log",
+      "log_sha256": "3940559021370d2324b692908877e6cceff02f42828c6e8d9c906f439f289016",
+      "delivery_log": "tests/features/i0_ci_closure/i0-attempt19-logs/green-scoring.log",
+      "shell_command": "/private/tmp/ui26-i0-a5-runtime/bin/python tests/ui26/scoring_host/check.py --private-source /Users/run176504/Documents/Codex/ui26/I0/.local/capture-producer-ref --output /private/tmp/ui26-i0-attempt19/green-scoring --case factory"
+    },
+    {
+      "label": "green-cli",
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "-v",
+        "deploy.mimi_cli.tests.test_foundation.ConfigTests.test_canonical_selector_order_independent_of_insertion_and_scope_order",
+        "deploy.mimi_cli.tests.test_foundation.ConfigTests.test_native_provider_budget_uses_canonical_selector_priority",
+        "deploy.mimi_cli.tests.test_update"
+      ],
+      "environment": {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "LANG": "en_US.UTF-8",
+        "HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_ENABLE_PROJECT_PLUGINS": "0",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "TMPDIR": "/tmp",
+        "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend/core:/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+        "MIMI_TEST_ARTIFACTS": "/private/tmp/ui26-i0-attempt19/update-artifacts"
+      },
+      "exit": 1,
+      "elapsed_seconds": 23.594,
+      "log": ".local/i0-attempt19/green-cli.log",
+      "log_sha256": "97e6520ca96fa7844b359f7c9b6d81275b3d5a66b6fda6357f4d838463d50795",
+      "delivery_log": "tests/features/i0_ci_closure/i0-attempt19-logs/green-cli.log",
+      "shell_command": "/private/tmp/ui26-i0-a5-runtime/bin/python -m unittest -v deploy.mimi_cli.tests.test_foundation.ConfigTests.test_canonical_selector_order_independent_of_insertion_and_scope_order deploy.mimi_cli.tests.test_foundation.ConfigTests.test_native_provider_budget_uses_canonical_selector_priority deploy.mimi_cli.tests.test_update"
+    },
+    {
+      "label": "authority-repro",
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/repro_current_authority.py"
+      ],
+      "environment": {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "LANG": "en_US.UTF-8",
+        "HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_HOME": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/home",
+        "HERMES_ENABLE_PROJECT_PLUGINS": "0",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "TMPDIR": "/tmp",
+        "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend/core:/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+        "MIMI_TEST_ARTIFACTS": "/private/tmp/ui26-i0-attempt19/update-artifacts"
+      },
+      "exit": 1,
+      "elapsed_seconds": 1.263,
+      "log": ".local/i0-attempt19/authority-repro.log",
+      "log_sha256": "cf2080dd1f1938e6a599617ba95a00228674293bb25cc21737ff328f2f7cc7d5",
+      "delivery_log": "tests/features/i0_ci_closure/i0-attempt19-logs/authority-repro.log",
+      "shell_command": "/private/tmp/ui26-i0-a5-runtime/bin/python /Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt19/repro_current_authority.py"
+    }
+  ],
+  "audit_commands": [
+    {
+      "command": [
+        "git",
+        "-C",
+        "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+        "diff",
+        "--check"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "git",
+        "-C",
+        "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+        "diff",
+        "--name-only"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "stdout": "deploy/mimi_cli/tests/test_foundation.py\ndeploy/mimi_cli/tests/test_update.py\ndeploy/mimi_cli/ui26_bili_scoring_host.py\ntests/ui26/scoring_host/check.py\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "stdout": "0183ef5954e0220274c2e282dc39e7687ae5f3b9\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "git",
+        "-C",
+        "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+        "rev-parse",
+        "HEAD"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "stdout": "754dc3abb40ef8bec3c6ee859323843e95f64249\n",
+      "stderr": ""
+    }
+  ],
+  "STOP_REQUESTED": "ABSENT at start, intermediate checks and final audit",
+  "final_targeted_result": {
+    "tests": 34,
+    "passed": 23,
+    "failed": 11,
+    "skipped": 0
+  },
+  "boundaries": {
+    "git_mutations": false,
+    "recursive_or_native_agents": false,
+    "production": false,
+    "external_actions": false,
+    "provider_or_credentials": false,
+    "STATE": false,
+    "actual_workflow": false,
+    "Core_policy_or_domain_writes": false
+  },
+  "remaining": [
+    "Independent Luna review",
+    "Current-authority snapshot port needed before update/rollback/publication assertions can execute",
+    "Other owners migration/ACK/GU identity fixes unchanged",
+    "Actual workflow YAML still requires C0 authorization",
+    "Personal account binding/threshold setup and live selected-Mimi/Bili acceptance remain later gates"
+  ],
+  "remaining_failed_cases": [
+    "test_partial_update_switch_failure_rolls_back_code_preserves_usage_and_can_retry (deploy.mimi_cli.tests.test_update.FullUpdateContractTests.test_partial_update_switch_failure_rolls_back_code_preserves_usage_and_can_retry)",
+    "test_verified_full_backup_still_requires_product_health (deploy.mimi_cli.tests.test_update.FullUpdateContractTests.test_verified_full_backup_still_requires_product_health)",
+    "test_actual_child_health_same_fence_excludes_install_and_uninstall (deploy.mimi_cli.tests.test_update.UpdateTests.test_actual_child_health_same_fence_excludes_install_and_uninstall)",
+    "test_actual_installed_cli_synthetic_core_update (deploy.mimi_cli.tests.test_update.UpdateTests.test_actual_installed_cli_synthetic_core_update)",
+    "test_failed_real_child_health_rolls_back_owned_leaves_retaining_new_db_write (deploy.mimi_cli.tests.test_update.UpdateTests.test_failed_real_child_health_rolls_back_owned_leaves_retaining_new_db_write)",
+    "test_independent_actual_cli_addition_commits_same_receipt (deploy.mimi_cli.tests.test_update.UpdateTests.test_independent_actual_cli_addition_commits_same_receipt)",
+    "test_newer_schema_is_incompatible_not_success (deploy.mimi_cli.tests.test_update.UpdateTests.test_newer_schema_is_incompatible_not_success)",
+    "test_older_schema_explicit_recovery_required_no_forward_migration (deploy.mimi_cli.tests.test_update.UpdateTests.test_older_schema_explicit_recovery_required_no_forward_migration)",
+    "test_synthetic_commit_fence_failure_invalidates (deploy.mimi_cli.tests.test_update.UpdateTests.test_synthetic_commit_fence_failure_invalidates)",
+    "test_synthetic_stop_failure_invalidates_instead_of_old_receipt (deploy.mimi_cli.tests.test_update.UpdateTests.test_synthetic_stop_failure_invalidates_instead_of_old_receipt)",
+    "test_update_publication_after_replace_failure_restores_owned_and_prior_receipt (deploy.mimi_cli.tests.test_update.UpdateTests.test_update_publication_after_replace_failure_restores_owned_and_prior_receipt)"
+  ]
+}
