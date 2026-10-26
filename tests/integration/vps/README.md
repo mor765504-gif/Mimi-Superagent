@@ -143,3 +143,92 @@ reload with stable App identity. U01a4 observation/draft and U12a3 composition
 must be present first; U17 companions and U07/U08/U22 remain their own gates.
 This model-only stage does not authorize transcription, account consumers,
 production units, deployment or real external sends.
+
+### Wave7 runnable full-native model-only host
+
+`tools/run-ui26-model.py` imports the pinned APIServerAdapter and AIAgent. It
+runs the original HTTP handlers, conversation loop, persistence/finalizer and
+SessionDB. Its trusted agent-construction hook fixes the selected runtime and
+verifies effective platform toolsets, agent tool schemas and fallback chain are
+empty. Native safe mode and an explicit empty plugin/tool/MCP/skill configuration
+apply only inside a new `/tmp` home. No gateway runner or cron scheduler starts.
+
+U05's actual MimiMemoryProvider/MemoryManager read the same synthetic Core
+memory authority. Native Hermes gates passive external-memory prompts with
+memory tools; this empty-tool factory explicitly appends that provider's current
+passive block through its prompt assembly hook. The original request refresh
+patch still rebuilds it. No memory tool or copied memory database is exposed.
+
+Install test-only dependencies from `model-requirements.txt` in the selected
+isolated interpreter. Then, from the staged lab root, run:
+
+```sh
+"$runtime" -B tools/run-ui26-model.py --python "$runtime" \
+  --backend .local/backend --native "$stage/native-patched" \
+  --state-root /tmp/ui26-model-a7-new --fake-model --self-check
+```
+
+Only the loopback OpenAI-compatible model leaf is fake. The checks traverse
+native generation -> saved canonical ID -> actual U13 control PUT -> U14's U01
+nonstream next turn -> history/U25 feedback and U05 cross-session memory. Actual
+native classes are imported; the AIAgent is not replaced by an AST stub. The
+separate `tests/integration/ui26/native-browser-check.mjs` runs the actual UI and
+App continuity assertion with `UI26_NATIVE_ROOT` pointing to that isolated copy.
+The wave7 browser FAIL after control is retained; a successful API journey does
+not close that UI gate.
+
+For C0's selected existing model-only endpoint, omit `--fake-model` and supply
+`--model`, `--provider`, `--base-url`, the actual trusted `--context-length`
+(native minimum 64000), and `--credential-fd N`. C0 opens that readable inherited
+FD from its already-held in-process secret; pass only the FD number in argv.
+The launcher scrubs inherited environment and reads/closes the handle in process.
+It never writes a credential to config/session/test reports or prints it. There
+is no default external endpoint, provider fallback or browser runtime selector.
+`--self-check` requests the same hours/turn/App specimen from the selected model;
+actual markup/semantics must satisfy its assertions. C0 can also call the
+`model_host.build` factory directly and retain the browser session token in
+process. The browser-token file is emitted only in explicit fake-model mode.
+No real endpoint call was made in worker verification.
+
+### Wave7 actual Workshop candidate and producer wiring
+
+The original U17 gate now has its required trusted factory:
+
+```sh
+PYTHONPATH=".:.local/backend:.local/backend/core:tests/integration/ui26" \
+  "$runtime" -B tests/features/workshop_hold_stop/real_candidate_gate.py \
+  --factory workshop_candidate:workshop_gate --out /tmp/ui26-a7-gate-new.json
+```
+
+It builds a disposable local repository and executes real Supervisor processes,
+U18 new-attempt/exit/collect, Integration CandidateRun and semantic file/Git
+checks, U19 acceptance and U20 atomic Git CAS/readback/reconcile on the same P5
+store/authority/socket. It preserves the actual temporary state, candidate
+worktree and evidence refs. No GitHub or project repository effect is installed.
+U20's original crash-after-CAS receipt scenario remains original-owner evidence.
+`workshop-browser-check.mjs` exercises real U19/U20/U21 UI controls against the
+same service construction; native account/chat observations there are explicitly
+protocol fixtures, and U21's incident input is explicitly synthetic.
+
+`native_producers.py` applies/compares the owner patch composition orders and
+runs real native no_agent cron scripts through the actual U08 preference wrapper
+and U22 execution/output/terminal/idle-tick hooks. A policy denial is recorded as
+native failed/policy_skipped with suppressed delivery and no second run_job;
+it is never a successful generation. Producer selectors are distinct host-only
+bindings, and the current identity is re-resolved on callbacks. Native execution
+IDs/results/coverage are retained without inventing Core attempts or prices.
+Source timer capture remains the separate systemd provider and is not executed
+by this Mac check. Run it only in a scrubbed isolated process:
+
+```sh
+UI26_NATIVE_ROOT="$stage/native-patched" \
+UI26_NATIVE_ORIGINAL="$stage/native-original" \
+  "$runtime" -B tests/integration/ui26/native_producers.py
+```
+
+U07 actual BridgeClient arguments (path/selector/profile/bot_id and existing
+trusted UID/GID grants) are accepted by `bind_connection_sources`; it makes no
+membership/service changes. Bili uses the actual same-account API collect/follow
+methods as installed capabilities, separate from current Core host grants.
+`bili_job_factory` returns the restored main's explicit preference/identity/grant/
+round_path kwargs without running it. Numeric rating policy/source stays pending.

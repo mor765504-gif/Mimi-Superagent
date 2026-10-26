@@ -70,6 +70,7 @@ def main():
     from assisthub_core.service_host import CoreServiceHost
     from assisthub_core.memory_service import preflight_host_memory, bind_host_memory
     from server.app import create_server
+    sys.path.insert(0, str(args.factory.resolve().parent))
     spec = importlib.util.spec_from_file_location('ui26_trusted_binding_factory', args.factory.resolve())
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module

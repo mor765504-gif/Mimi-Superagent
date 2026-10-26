@@ -72,18 +72,20 @@ class NativeProtocol:
                     sid=path.split('/')[3];rows=native.messages.setdefault(sid,[]);rid='run-'+secrets.token_hex(4)
                     user=dict(id='user-'+rid,session_id=sid,role='user',content=body['message'])
                     assistant=dict(id='assistant-'+rid,session_id=sid,role='assistant',content=MARKUP)
+                    link=dict(origin_session_id=sid,session_id=sid,run_id=rid,stream_message_id=assistant['id'],message_id=assistant['id'],role='assistant',native_identity='verified',run_status='completed')
+                    assistant['native_message_identity']=link
                     rows.extend([user,assistant])
                     if path.endswith('/stream'):
                         self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
                         for seq,(name,payload) in enumerate([
                             ('run.started',dict(user_message=user)),
                             ('message.started',dict(message_id=assistant['id'])),
-                            ('assistant.completed',dict(message_id=assistant['id'],content=MARKUP)),
-                            ('run.completed',{})]):
+                            ('assistant.completed',dict(message_id=assistant['id'],content=MARKUP,native_message_identity=link)),
+                            ('run.completed',dict(message_id=assistant['id'],native_message_identity=link))]):
                             payload.update(session_id=sid,run_id=rid,seq=seq)
                             self.wfile.write(('event: '+name+'\ndata: '+json.dumps(payload)+'\n\n').encode());self.wfile.flush()
                         return
-                    return self.reply(dict(object='hermes.session.chat.completion',session_id=sid,message=assistant,run_id=rid))
+                    return self.reply(dict(object='hermes.session.chat.completion',session_id=sid,message=assistant,run_id=rid,native_message_identity=link))
                 return self.reply(dict(error=dict(code='FIXTURE_PATH_NOT_IMPLEMENTED')),404)
             def do_DELETE(self):
                 sid=urlsplit(self.path).path.split('/')[-1]
@@ -97,7 +99,7 @@ class NativeProtocol:
         self.server.shutdown();self.server.server_close();self.thread.join(timeout=5)
 
 
-def build(core_host, root, state_root, *, host_ports=None):
+def build(core_host, root, state_root, *, host_ports=None, workshop_prepare=False):
     from assisthub_core.memory_service import bind_host_memory, MemoryService
     from adapters.ui26_connections import Source
     from adapters.ai_daily.ui26_feed import AiDailyProvider
@@ -106,10 +108,6 @@ def build(core_host, root, state_root, *, host_ports=None):
     from deploy.mimi_cli.ui26_host import NativeTransport
     from deploy.hermes.ui26_routines import HermesJobs
     from adapters.multimodal.ui26_materials import HermesMessageReader
-    from engineering.parallel_control.authority import Authority, PrincipalBinding, RepoBinding
-    from engineering.parallel_control.ui26_workshop_hold import WorkshopStore, WorkshopControlClient
-    from engineering.parallel_control.ui26_host import UI26ControlService
-    from server.shared.workshop_control import WorkshopControl, HostBinding
     state=Path(state_root).resolve()
     state.mkdir(mode=0o700,parents=True,exist_ok=True)
     stage=state/'staging';stage.mkdir(mode=0o700,exist_ok=True)
@@ -145,14 +143,10 @@ def build(core_host, root, state_root, *, host_ports=None):
             dict(id='mimi',name='秘秘',layer='middle',parent=None,status='active'),
             dict(id='c0',name='总控',layer='core',parent='mimi',status='active')]),ensure_ascii=False))
     observations=state/'observations.jsonl';observations.touch(exist_ok=True)
-    repo=state/'candidate-repo';repo.mkdir(exist_ok=True)
-    authority=Authority(repos=(RepoBinding(repo_id='isolated',root=repo),),principals=(
-        PrincipalBinding(principal_ref='c0',role='C0',repo_id='isolated'),))
-    authority.bootstrap('c0',controller_epoch=1)
-    control_store=WorkshopStore(state/'control',authority)
-    control_service=UI26ControlService(control_store,control_store.root/'c.sock',authority).start()
-    control_client=WorkshopControlClient(control_service.socket_path,authority.bind_channel('c0'))
-    control=WorkshopControl({(SCOPE[0],'isolated'):HostBinding(control_client)})
+    from workshop_candidate import WorkshopCandidate
+    workshop=WorkshopCandidate(state,principal=SCOPE[0],prepare=workshop_prepare)
+    control_store,control_service,control_client=workshop.store,workshop.service,workshop.client
+    control=workshop.control
     try:
         app=create_application(core_host,root=root,identity_for=resolve,verify_session=verify,**(host_ports or {}),
             native_for=lambda identity:client,selectors={SCOPE:SELECTOR},legacy_scopes=[SCOPE],
@@ -172,9 +166,9 @@ def build(core_host, root, state_root, *, host_ports=None):
             notification=dict(spool_dir=state/'outbox',hermes_get=lambda path:client.open('GET',path),channels={}),
             services=dict(workshop_control=control,workshop_redo_repo_id='isolated',workshop_accept_repo_id='isolated',
                 workshop_deliver_repo_id='isolated',workshop_flags_repo_id='isolated'))
-        app.test_boundary=dict(native=native,identities=identities,token=token,control_store=control_store,control_client=control_client)
+        app.test_boundary=dict(native=native,identities=identities,token=token,control_store=control_store,control_client=control_client,workshop=workshop)
     except BaseException:
-        control_service.close();control_store.close();native.close();raise
+        workshop.close();native.close();raise
     def cleanup():
-        guard.retire();control_service.close();control_store.close();native.close()
+        guard.retire();workshop.close();native.close()
     return app,cleanup

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 const root=process.cwd(),out=path.resolve(process.env.UI26_EVIDENCE_DIR||'.local/i0-attempt5/browser');
 await mkdir(out,{recursive:true});
-const state=await mkdtemp(path.join(tmpdir(),'u26-browser-'));
+const state=await mkdtemp(path.join('/tmp','u26-browser-'));
 const profile=await mkdtemp(path.join(tmpdir(),'u26-chrome-'));
 const python=process.env.UI26_PYTHON||'/private/tmp/ui26-i0-a5-runtime/bin/python';
 const chrome=process.env.CHROME_BIN||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';

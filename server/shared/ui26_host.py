@@ -79,6 +79,11 @@ def create_application(core_host, *, root, identity_for, verify_session,
         app.services['genui_capability_provider'] = genui_capability_provider
     config = dict(target_role or {})
     config['hermes_for'] = native_for
+    # U01 alone parses native events; publish them to the same repository and
+    # current trusted identity whose native-history verifier authorizes controls.
+    if 'observe_session_event' in config:
+        raise ValueError('duplicate_native_session_observer')
+    config['observe_session_event'] = app.services['gu_renderer'].observe
     if ownership is not None:
         if 'grant_session' in config:
             raise ValueError('duplicate_native_session_ownership')

@@ -46,7 +46,7 @@ run patch -c 'from pathlib import Path; import os; from deploy.mimi_cli.ui26_hos
 run identity tests/integration/ui26/native_checks.py identity --original "$stage/native-original" --patched "$stage/native-patched" --output "$stage/lab/.local/native-evidence/identity"
 run approval tests/integration/ui26/native_checks.py approval --original "$stage/native-original" --patched "$stage/native-patched" --output "$stage/lab/.local/native-evidence/approval"
 run native-host tests/integration/ui26/native_host_checks.py -v
-run brief-regression -m unittest discover -s .local/backend/core/tests -p test_tool_brief.py -v
+run brief-regression -m unittest discover -s .local/backend/core/tests -t .local/backend/core -p test_tool_brief.py -v
 run retired-source -m unittest discover -s .local/backend/core/tests -p test_ui26_mimi_today_brief.py -v
 run common -m unittest discover -s tests/integration/ui26 -p 'test_*.py' -v
 # Preserve original owner failures; no skip/green subset replaces this common exit.
