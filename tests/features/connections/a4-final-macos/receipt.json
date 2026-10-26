@@ -1,0 +1,50 @@
+{
+  "status": "PASS",
+  "evidence_level": "isolated local processes; pinned native lifecycle AST; loopback fake provider; actual U08 grant consumer",
+  "lab_head_supplied_by_C0": "e57db9d1c7ae414970c26ade009e134c391dd739",
+  "backend_head_supplied_by_C0": "97b14a138cdee6c55a8a351946f6124a32b3eb9f",
+  "native_commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+  "command": [
+    "/Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests/features/connections",
+    "-p",
+    "test_*.py",
+    "-v"
+  ],
+  "cwd": "/Users/run176504/Documents/Codex/ui26/U07",
+  "exit": 0,
+  "candidate_unchanged": true,
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]",
+  "aiohttp": "3.14.5",
+  "httpx": "0.28.1",
+  "input_sha256": {
+    ".local/backend/adapters/ui26_connections.py": "0fb1aefd16b55ad2950b80f840f381a5130a432a05228c175844dde9be05a9e3",
+    ".local/backend/deploy/mimi_cli/ui26_connections.py": "6264148c2f4681656b0603f670b74bfdf4d8374a00122525e02cc43d9873cdd2",
+    ".local/backend/deploy/hermes/ui26_connections_bridge.py": "b06741b1e02b5c94aaa6d7e0e91748b777eeac64dc3af3badf865fd4fb1d6d1d",
+    "tests/features/connections/test_connections.py": "1e523a8c85230e4a852d11cad98f3f2354985e936baad8a85f4e911eef1d1048",
+    "tests/features/connections/test_native_bridge.py": "39f2ef5c6fa11210908a4f9eedef9ba45911035263e0d2907c47e3a25d7ac6e2",
+    "tests/features/connections/test_access_a4.py": "c5bbf82f2ce376d1bdfee6f4c2dff29ffb36f960567917ffb52be648b867cd65",
+    "tests/features/connections/test_bili_a4.py": "2b5faee63e90624676bfcfb8c80d43a4d9dbe605fa14d4ea8ae581ba3f814623",
+    "tests/features/connections/verify_cross_uid_linux_a4.py": "98f135eabe4a65481f59e0fe31634b306d0224a3488090bb75e487e9a809e52e",
+    "tests/features/connections/stage_cross_uid_linux_a4.sh": "aa5734c04f6117836bfe2cb34c060040596fd0fdbd68026dfbfb50114fb3d897",
+    "tests/features/connections/verify_native_candidate_a4.py": "77b99026580e0a950b3fc05d893ee0e9432d3e90409916d7433e11c552affb89",
+    "../U08/tests/features/preferences/U08-a3-producer-contract.md": "d14e0c9a6bfafd05d2bd030afc9d57784e840899febdcc08d917cc21e40018b6",
+    "../U08/.local/backend/deploy/mimi-bili/bili_api.py": "ecee8c45e784180f9f1345beabcb00944d258c773fdb76bdad43d297632b910e",
+    "../U08/.local/backend/deploy/mimi-bili/ui26_preferences.py": "81924a43efc46fc68a5b4ccaa62dd0e88c809c3d33886db07306cad620154d07",
+    "tests/features/connections/native_runtime.py": "206219aed644339fca7dd655009824d4b86d35a11bbe5f1240d3bb0f8d44834a",
+    "tests/features/connections/native_c07501ec/manifest.json": "daad49dbbb5f451874ebb321774bfd598eabf807afab5d62a989de736d6418c2"
+  },
+  "stop_requested_after": false,
+  "not_run": [
+    "actual distinct service UIDs and Linux SO_PEERCRED (separate C0 script)",
+    "full native gateway boot",
+    "real provider accounts/effects",
+    "I0 running shared mount",
+    "independent Luna acceptance"
+  ]
+}
