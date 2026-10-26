@@ -6,7 +6,9 @@ executable model is the launcher's explicitly selected model, unchanged.
 """
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
+import threading
 
 SEAT_A = 'i0-test-seat-a'
 SEAT_B = 'i0-test-seat-b'
@@ -47,12 +49,62 @@ class RoleCandidate:
                         PrincipalBinding(principal_ref='i0-test-executor', role='EXECUTOR', repo_id='i0-isolated', grant_ref='i0-test-executor')),
             grants=(Grant(grant_ref='i0-test-executor', principal_ref='i0-test-executor', repo_id='i0-isolated',
                           actions=('settle_operation', 'release_resources'), resource_ids=tuple(r.resource_id for r in resources)),))
-        self.authority.bootstrap('i0-test-controller')
+        # Capture THIS controller binding before opening persisted state. Never
+        # adopt a newer epoch discovered there or through a dispatch context.
+        self._controller = self.authority.bootstrap('i0-test-controller')
+        self._lease_stop = threading.Event()
+        self._lease_thread = None
+        self.lease_failure = None
+        self.control = None
+        self._closed = False
         self.store = Store(state / 'p1', self.authority)
-        self.control = ControlService(self.store, self.store.root / 'control.sock', self.authority).start()
-        self.client = ControlClient(self.control.socket_path, self.authority.bind_channel('i0-test-executor'))
-        self.dispatcher = ControlDispatch(P1EffectAdapter(self.authority, self.client, 'i0-isolated', 'i0-test-executor'),
-            {principal: 'i0-test-controller'}, {sid: dict(target_ref='seat:' + sid) for sid in (SEAT_A, SEAT_B, UNSUPPORTED)})
+        try:
+            interval = self._renew_controller_lease()
+            self.control = ControlService(self.store, self.store.root / 'control.sock', self.authority).start()
+            self.client = ControlClient(self.control.socket_path, self.authority.bind_channel('i0-test-executor'))
+            self.dispatcher = ControlDispatch(P1EffectAdapter(self.authority, self.client, 'i0-isolated', 'i0-test-executor'),
+                {principal: 'i0-test-controller'}, {sid: dict(target_ref='seat:' + sid) for sid in (SEAT_A, SEAT_B, UNSUPPORTED)})
+            self._lease_thread = threading.Thread(target=self._maintain_controller_lease, args=(interval,),
+                name='i0-test-controller-lease', daemon=True)
+            self._lease_thread.start()
+        except BaseException:
+            self.close()
+            raise
+
+    def _renew_controller_lease(self):
+        ctx = self._controller
+        state = self.store.handoff_state(ctx.repo_id)
+        if ((state.principal_ref, state.view.controller_epoch) != (ctx.principal_ref, ctx.controller_epoch)
+                or not state.new_writes_allowed):
+            raise RuntimeError('isolated controller ownership lost or writes stopped')
+        result = self.store.renew_controller_lease(ctx.repo_id, ctx.principal_ref, ctx.controller_epoch,
+            host_authority=self.authority)
+        if result.status != 'ok':
+            raise RuntimeError('P1 ' + result.status + ': ' + str(result.reason))
+        return self.store.lease(ctx.repo_id).renew_after_seconds
+
+    def _maintain_controller_lease(self, interval):
+        # Host lifecycle only: no model polling or executor channel upgrade.
+        while not self._lease_stop.wait(interval):
+            try:
+                interval = self._renew_controller_lease()
+            except Exception as error:
+                self.lease_failure = str(error)
+                ctx = self._controller
+                try:
+                    self.store.stop_controller_writes(ctx.repo_id, ctx.principal_ref, ctx.controller_epoch,
+                        host_authority=self.authority)
+                except Exception as stop_error:
+                    logging.getLogger(__name__).error('Isolated controller write stop failed: %s', type(stop_error).__name__)
+                logging.getLogger(__name__).error('Isolated controller lease maintenance stopped: %s', self.lease_failure)
+                return
+
+    def _stop_lease_maintenance(self):
+        self._lease_stop.set()
+        if self._lease_thread is not None and self._lease_thread.ident is not None:
+            self._lease_thread.join(timeout=5)
+            if self._lease_thread.is_alive():
+                raise RuntimeError('isolated controller lease maintenance failed to stop')
 
     def target_config(self):
         return dict(roles=lambda: self.roles, dispatcher=self.dispatcher,
@@ -60,5 +112,15 @@ class RoleCandidate:
                                    for sid, suffix in ((SEAT_A, 'a'), (SEAT_B, 'b'), (UNSUPPORTED, 'unsupported'))})
 
     def close(self):
-        self.control.close()
-        self.store.close()
+        if self._closed:
+            return
+        self._stop_lease_maintenance()
+        ctx = self._controller
+        try:
+            self.store.stop_controller_writes(ctx.repo_id, ctx.principal_ref, ctx.controller_epoch,
+                host_authority=self.authority)
+        finally:
+            if self.control is not None:
+                self.control.close()
+            self.store.close()
+            self._closed = True

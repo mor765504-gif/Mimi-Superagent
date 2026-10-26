@@ -129,7 +129,12 @@ def build(core_host, root, state_root, *, model, provider, base_url, credential,
     roles=None
     if isolated_roles:
         from role_candidate import RoleCandidate, SEAT_A, SEAT_B, UNSUPPORTED
-        roles=RoleCandidate(state,model,SCOPE[0])
+        try:
+            roles=RoleCandidate(state,model,SCOPE[0])
+        except BaseException:
+            native.close()
+            guard.retire()
+            raise
     identity=dict(authenticated=True,principal=SCOPE[0],profile=SCOPE[1],allowed_sessions=[],
         allowed_seats=[SEAT_A,SEAT_B,UNSUPPORTED] if roles else [])
     def resolve(selector):return dict(identity) if selector==SELECTOR else None
@@ -153,12 +158,12 @@ def build(core_host, root, state_root, *, model, provider, base_url, credential,
         if asr_candidate is not None: asr_candidate.start(app)
         app.test_boundary=dict(native=native,token=token,identity=identity,memory_grant=grant,roles=roles)
     except BaseException:
-        native.close()
         if roles: roles.close()
+        native.close()
         guard.retire();raise
     def close():
-        native.close()
         if roles: roles.close()
+        native.close()
         if asr_candidate is not None: asr_candidate.close()
         guard.retire()
     return app,close

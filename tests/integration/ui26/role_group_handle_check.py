@@ -8,15 +8,19 @@ from pathlib import Path
 import secrets
 import select
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from model_leaf import ModelLeaf
 
 
 def main():
     root=Path(__file__).resolve().parents[3]
     native=Path(os.environ['UI26_NATIVE_ROOT']).resolve()
+    idle_seconds=int(os.environ.get('UI26_ROLE_IDLE_SECONDS','0'))
+    if idle_seconds not in (0,65):raise ValueError('local lease check supports only 0 or 65 real idle seconds')
     out=Path(os.environ.get('UI26_ROLE_EVIDENCE_DIR',root/'.local/i0-attempt11/fd-check')).resolve()
     out.mkdir(parents=True,exist_ok=False)
     state=Path(tempfile.mkdtemp(prefix='u26-role-fd-',dir='/tmp')).resolve()
@@ -47,12 +51,24 @@ def main():
         for fd in (cr,tw):os.close(fd);handles.remove(fd)
         assert select.select([tr],[],[],45)[0],'UI token FD timeout'
         token=os.read(tr,129).decode().strip();assert 24<=len(token)<=128 and token!=credential
+        with sqlite3.connect(state/'p1/state.sqlite3') as db:
+            initial_lease=json.loads(db.execute('SELECT body FROM controller_leases').fetchone()[0])
+        idle_start=time.monotonic()
+        if idle_seconds:time.sleep(idle_seconds)
+        idle_elapsed=time.monotonic()-idle_start
+        with sqlite3.connect(state/'p1/state.sqlite3') as db:
+            maintained_lease=json.loads(db.execute('SELECT body FROM controller_leases').fetchone()[0])
+        if idle_seconds:
+            assert idle_elapsed>initial_lease['ttl_seconds']
+            assert maintained_lease['issued_monotonic']>initial_lease['issued_monotonic']
+            assert (maintained_lease['principal_ref'],maintained_lease['controller_epoch'])==(initial_lease['principal_ref'],initial_lease['controller_epoch'])
+            assert maintained_lease['invalid_reason'] is None
         br,bw=os.pipe();handles.extend([br,bw]);os.write(bw,(token+'\n').encode())
         env={k:os.environ[k] for k in ('PATH','LANG','LC_ALL','TZ','TMPDIR','CHROME_BIN') if k in os.environ}
         env['UI26_EVIDENCE_DIR']=str(out/'browser')
         browser=subprocess.run(['node','tests/integration/ui26/role-group-browser.mjs',
             '--external-base-url','http://127.0.0.1:18265','--token-input-fd',str(br),
-            '--remote-ui-input','LOCAL_ADAPTER_TEST:b6b28fc35e035b56656332f2ba93baf89ccf1b31+working',
+            '--remote-ui-input','LOCAL_ADAPTER_TEST:921ea7659805085c7392a4e95f52bec095c97bdb+working',
             '--remote-backend-input','LOCAL_ADAPTER_TEST:9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146'],
             pass_fds=(br,),env=env,capture_output=True,text=True,cwd=root,timeout=240)
         assert credential not in browser.stdout+browser.stderr and token not in browser.stdout+browser.stderr
@@ -79,7 +95,8 @@ def main():
     summary=dict(status='PASS',boundary='FD_BRANCH_WITH_LOCAL_HTTP_MODEL_LEAF_ONLY',state=str(state),
         api_state=str(api_state),api_model_calls=api_calls,browser_model_calls=len(leaf.calls)-api_calls,
         model_calls=len(leaf.calls),tools=0,max_output_tokens=4096,max_iterations=4,
-        credential_persisted=False,ui_token_persisted=False,token_pipe_kept_open=True,browser_checks=len(report['journey']['checks']))
+        credential_persisted=False,ui_token_persisted=False,token_pipe_kept_open=True,browser_checks=len(report['journey']['checks']),
+        idle_seconds=idle_elapsed,initial_lease=initial_lease,maintained_lease=maintained_lease)
     (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary))
 
 
