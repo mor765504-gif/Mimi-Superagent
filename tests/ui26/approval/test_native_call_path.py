@@ -236,7 +236,7 @@ class NativeCallPathTest(unittest.IsolatedAsyncioTestCase):
         task=asyncio.create_task(asyncio.to_thread(self.runs._run_agent_sync,self.adapter,self.run,self.agent,self.notify,_api_server=self.api))
         self.tasks.append(task);return task
 
-    async def enrolled(self):
+    async def _published_pending(self):
         event=await asyncio.wait_for(self.queue.get(),5)
         while event['event']=='approval.responded':
             self.assertEqual(event['run_id'],'native-run')
@@ -249,6 +249,26 @@ class NativeCallPathTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(a['message_id_source'],'ui_only');self.assertEqual(a['message_id'],a['card_correlation_id'])
         self.assertEqual(a['receipt'],None);self.assertEqual(self.effects,[])
         return a,event
+
+    async def _stable_native_pending(self,a):
+        # Publication precedes _poll_event: its real deadline transaction advances
+        # version even though no user has decided. Select that committed pending
+        # state, rather than racing its version with the first decision. This is
+        # test setup, not a retry/409 bypass in command_for or in the authority.
+        deadline=time.monotonic()+3
+        while True:
+            current=self.authority.read(a['approval_id'],self.identity)
+            self.assertEqual(tuple(current[k] for k in ('approval_id','session_id','run_id','request_id')),
+                             tuple(a[k] for k in ('approval_id','session_id','run_id','request_id')))
+            self.assertEqual(current['status'],'pending')
+            self.assertIsNone(current['authorization']);self.assertIsNone(current['receipt'])
+            if current.get('deadline_source')=='native_poll_event':return current
+            self.assertLess(time.monotonic(),deadline,'Native waiter did not commit its deadline')
+            await asyncio.sleep(.001)
+
+    async def enrolled(self):
+        a,event=await self._published_pending()
+        return await self._stable_native_pending(a),event
 
     async def command_for(self,a,operation,key,**fields):
         payload=dict(approval_id=a['approval_id'],session_id=a['session_id'],run_id=a['run_id'],request_id=a['request_id'],expected_version=a['version'],request_key=key,**fields)
@@ -321,6 +341,46 @@ class NativeCallPathTest(unittest.IsolatedAsyncioTestCase):
         a,_=await self.command_for(a,'undo','undo')
         self.assertEqual(a['undo']['status'],'irreversible');self.assertEqual(a['receipt'],original)
         self.assertEqual(self.file.read_text(),'original\neffect\n');self.assertEqual(original['native_result'],wire)
+
+    async def test_native_enrollment_deadline_update_rejects_stale_then_fresh_decision(self):
+        # Force the exact Linux a6 window: Core read -> native deadline save ->
+        # decision using that read. No sleeps are used to create the interleaving.
+        reached=threading.Event();release=threading.Event();updated=threading.Event()
+        self.releases.append(release)
+        update=self.waiter._ui26_wait_deadline
+        def barrier(event,deadline):
+            reached.set()
+            if not release.wait(5):raise TimeoutError('Native deadline test barrier')
+            update(event,deadline)
+            updated.set()
+        self.waiter._ui26_wait_deadline=barrier
+        entered,effect_release=self.hold_effect()
+        task=self.start();stale,event=await self._published_pending()
+        self.assertTrue(await asyncio.to_thread(reached.wait,3))
+        self.assertEqual(stale['version'],1);self.assertNotIn('deadline_source',stale)
+        release.set();self.assertTrue(await asyncio.to_thread(updated.wait,3))
+        with self.assertRaises(u11.ApprovalError) as error:
+            await self.command_for(stale,'decision','same-request',choice='once')
+        self.assertEqual(error.exception.status,409);self.assertEqual(error.exception.code,'VERSION_CONFLICT')
+        self.assertEqual(self.effects,[]);self.assertEqual(self.file.read_text(),'original\n')
+        self.assertEqual(self.authority.conn.execute('SELECT count(*) FROM ui26_approval_requests').fetchone()[0],0)
+        self.assertFalse(any(name=='post_approval_response' for name,_ in self.hooks))
+        current=await self._stable_native_pending(stale)
+        self.assertGreater(current['version'],stale['version'])
+        authorized,payload=await self.command_for(current,'decision','same-request',choice='once')
+        self.assertEqual(authorized['status'],'authorized');self.assertIsNone(authorized['receipt'])
+        self.assertTrue(await asyncio.to_thread(entered.wait,3))
+        await asyncio.to_thread(self.authority.call,'decision',payload,self.identity)
+        self.assertEqual(self.file.read_text(),'original\n')
+        effect_release.set();wire,_,_=await task
+        final=self.authority.read(current['approval_id'],self.identity)
+        self.assertEqual(final['request_id'],event['request_id']);self.assertEqual(final['status'],'succeeded')
+        self.assertEqual(final['receipt']['native_result'],wire);self.assertEqual(json.loads(wire)['exit_code'],0)
+        self.assertEqual(self.file.read_text(),'original\neffect\n');self.assertEqual(len(self.effects),1)
+        self.assertEqual(self.authority.conn.execute('SELECT count(*) FROM ui26_approval_requests').fetchone()[0],1)
+        self.assertEqual(sum(name=='post_approval_response' for name,_ in self.hooks),1)
+        print(json.dumps(dict(case='deadline_version_boundary',stale_version=stale['version'],
+            stable_version=current['version'],conflict=error.exception.code,approval=final),sort_keys=True))
 
     async def test_actual_native_scope_plugin_guardrail_and_floor_blocks(self):
         for index,kind in enumerate(('scope','plugin','guardrail','deny_rule','pre_exec')):
