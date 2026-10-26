@@ -1,0 +1,277 @@
+{
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "python": "/private/tmp/ui26-i0-a5-runtime/bin/python",
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "UI26_EVIDENCE_DIR": ".local/i0-attempt6",
+    "native_host_UI26_NATIVE_ROOT": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt6/native-patched",
+    "native_root_commit": "c07501ec411b5364e5b12b7258c25a6a4c758545"
+  },
+  "results": [
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "tests.test_tool_brief",
+        "tests.test_ui26_mimi_today_brief",
+        "-v"
+      ],
+      "cwd": ".local/i0-attempt6/registry-before/core",
+      "exit": 1,
+      "observed": "12 PASS / 1 FAIL; snoozed 4 != 3",
+      "scope": "actual fixed backend merge HEAD Core before approved shared registry patch",
+      "stdout": ".local/i0-attempt6/brief13-before-core.log",
+      "stdout_sha256": "32c41f65dabdd924ccd4494c06e299a859f59bfbc83d5b617b2a53c02b028081"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "tests.test_tool_brief",
+        "tests.test_ui26_mimi_today_brief",
+        "-v"
+      ],
+      "cwd": ".local/backend/core",
+      "exit": 0,
+      "observed": "13 PASS",
+      "scope": "actual candidate Core; database dump unchanged",
+      "stdout": ".local/i0-attempt6/brief13-final.log",
+      "stdout_sha256": "8ed86136e47f6a7adff10404e963f1cad18ea9e2703c4e424d78d19414567eba"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "tests/integration/ui26/native_checks.py",
+        "identity",
+        "--original",
+        ".local/i0-attempt6/native-original",
+        "--patched",
+        ".local/i0-attempt6/native-patched",
+        "--output",
+        ".local/i0-attempt6/identity"
+      ],
+      "cwd": ".",
+      "exit": 0,
+      "observed": "5 PASS",
+      "scope": "pinned native Session/SSE/SQLite, candidate U01/U13/U25/U14; model output fixture",
+      "stdout": ".local/i0-attempt6/native-identity-run4.log",
+      "stdout_sha256": "e141568d33c31ce864339c790e7363a66be0d21e237967d28b65838b7bc060e3"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "tests/integration/ui26/native_checks.py",
+        "approval",
+        "--original",
+        ".local/i0-attempt6/native-original",
+        "--patched",
+        ".local/i0-attempt6/native-patched",
+        "--output",
+        ".local/i0-attempt6/approval"
+      ],
+      "cwd": ".",
+      "exit": 0,
+      "observed": "16 PASS",
+      "scope": "shared root approval bridge; actual native wait/guard/Core claim and owned-file subprocess; model/API/environment leaves are doubles",
+      "stdout": ".local/i0-attempt6/native-approval-run5.log",
+      "stdout_sha256": "9b69d396d4b888402577b5560b62feef2728fa95813ca0df68b96215b7a32a1c"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "tests/integration/ui26/native_host_checks.py",
+        "-v"
+      ],
+      "cwd": ".",
+      "exit": 0,
+      "observed": "2 PASS",
+      "scope": "actual app + native SessionDB ownership and MM recovery; actual Core issuer denies browser source, zero provider calls; positive ASR NOT_RUN",
+      "stdout": ".local/i0-attempt6/native-host-final.log",
+      "stdout_sha256": "1e8219fe0cce81d7fed4453e9d645125e29625d5dfcd91c1eb1fa4803d3f756c"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/integration/ui26",
+        "-p",
+        "test_*.py",
+        "-v"
+      ],
+      "cwd": ".",
+      "exit": 1,
+      "observed": "10 PASS / 2 FAIL",
+      "scope": "actual app/Core/P5; external native/model protocol fixtures",
+      "stdout": ".local/i0-attempt6/common-first.log",
+      "stdout_sha256": "4211f38c18ef56f8fce7ddfba69cd6afa4c27061529dc90159035f13e79a79de"
+    },
+    {
+      "command": [
+        "node",
+        "tests/integration/ui26/browser-check.mjs"
+      ],
+      "cwd": ".",
+      "exit": 1,
+      "observed": "8 PASS / 1 FAIL; 0 uncaught exceptions",
+      "scope": "actual browser app; GenUI nested notification button remains FAIL",
+      "stdout": ".local/i0-attempt6/browser.log",
+      "stdout_sha256": "c05510390a10fa65fcc8d9757b332b1416a3e6791af46971dae5fe1a6bcad511"
+    },
+    {
+      "command": [
+        "node",
+        "tests/features/gu_renderer/run-composed.mjs"
+      ],
+      "cwd": ".",
+      "exit": 0,
+      "observed": "34 PASS",
+      "scope": "actual U01/U13/U14/U26 modules, frozen native input; all owner roots select THIS candidate",
+      "stdout": ".local/i0-attempt6/genui-composed.log",
+      "stdout_sha256": "d729a6f4e917b06b098482c1a96568f70ef58d5ed77e731708bc67a729454187"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/features/gu_renderer",
+        "-p",
+        "test_identity_boundary.py",
+        "-v"
+      ],
+      "cwd": ".",
+      "exit": 0,
+      "observed": "6 PASS",
+      "scope": "actual U13 Core + renderer + U25 verifier; native history fixture; U25/U14 roots select THIS candidate",
+      "stdout": ".local/i0-attempt6/genui-native-verifier.log",
+      "stdout_sha256": "aa14c5c35ec45252512229bc308be41051417c5888560ee11884ae84b6052b3f"
+    },
+    {
+      "command": [
+        "node",
+        "--test",
+        "tests/integration/ui26/composition.test.mjs",
+        "tests/integration/i0/*.test.mjs"
+      ],
+      "cwd": ".",
+      "exit": 0,
+      "observed": "12 PASS",
+      "scope": "actual shell/module composition",
+      "stdout": ".local/i0-attempt6/shell-node.log",
+      "stdout_sha256": "8f88324e5e0f0d64cb273a620391150c449bec4c7838452e8162d0b8357eb029"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/integration/i0",
+        "-p",
+        "test_*.py",
+        "-v"
+      ],
+      "cwd": ".",
+      "exit": 0,
+      "observed": "10 PASS",
+      "scope": "HTTP/auth/raw response/SSE app checks",
+      "stdout": ".local/i0-attempt6/shell-http.log",
+      "stdout_sha256": "74615b8cf7cecf5089b4f6d6f758a924c58cf7cb72cb6de5bbb3e2b309bb9756"
+    },
+    {
+      "command": [
+        "python3",
+        "/Users/run176504/.control-plane/bin/parallel_gate.py",
+        "--lane",
+        "ui26"
+      ],
+      "cwd": ".",
+      "exit": 1,
+      "observed": "no READY_IDLE; owner results uncollected",
+      "scope": "scheduling only; C0 collects results; I0 no recursive dispatch",
+      "stdout": ".local/i0-attempt6/parallel-gate-final.log",
+      "stdout_sha256": "ba250f610848b545b935d585bd3ca335c5d5b17f473563c13e783b9425305c75"
+    }
+  ],
+  "preserved_failed_runs": [
+    {
+      "log": ".local/i0-attempt6/runtime-install.log",
+      "exit": 1,
+      "sha256": "7392d5ca8b7a442179e57d3aa63eb0120237ee7f5447d105c2e08cfcabbfdd80",
+      "scope": "preserved initial harness/dependency attempt; not relabelled as product acceptance"
+    },
+    {
+      "log": ".local/i0-attempt6/native-identity.log",
+      "exit": 1,
+      "sha256": "fa4d3538dcd8a2b4f1a4eaaf70641c84a61c219efdca95dff4c8506b5fd604f0",
+      "scope": "preserved initial harness/dependency attempt; not relabelled as product acceptance"
+    },
+    {
+      "log": ".local/i0-attempt6/native-approval.log",
+      "exit": 1,
+      "sha256": "6051684bd18356caeb8f7db996d381ac7355b1b5c17e886fa307a3a42619c209",
+      "scope": "preserved initial harness/dependency attempt; not relabelled as product acceptance"
+    },
+    {
+      "log": ".local/i0-attempt6/native-identity-run2.log",
+      "exit": 1,
+      "sha256": "9519b225f174210b1c0a6ce067ced1310ee660ef1dd0f303a8e5ada7bcf17a68",
+      "scope": "preserved initial harness/dependency attempt; not relabelled as product acceptance"
+    },
+    {
+      "log": ".local/i0-attempt6/native-approval-run2.log",
+      "exit": 1,
+      "sha256": "baf0f5a87c1d87690adcec64184e30ab80293b25bd4c10922cdc292367324eea",
+      "scope": "preserved initial harness/dependency attempt; not relabelled as product acceptance"
+    },
+    {
+      "log": ".local/i0-attempt6/native-identity-run3.log",
+      "exit": 1,
+      "sha256": "c9ac1a570913d782f3014ebb96bd79c5ccd37bd596664fd7a1308936d0667f8d",
+      "scope": "preserved initial harness/dependency attempt; not relabelled as product acceptance"
+    },
+    {
+      "log": ".local/i0-attempt6/native-approval-run3.log",
+      "exit": 1,
+      "sha256": "2c06cdde432afebc9ec86d730355db813225e5fdf7a38e72355220aa63f6c98d",
+      "scope": "preserved initial harness/dependency attempt; not relabelled as product acceptance"
+    },
+    {
+      "log": ".local/i0-attempt6/native-approval-run4.log",
+      "exit": 1,
+      "sha256": "5221c2080d5a6328f89bee3c69bf51b2480f35ffbf13eb7b48656ff1a7e5aba4",
+      "scope": "preserved initial harness/dependency attempt; not relabelled as product acceptance"
+    },
+    {
+      "log": ".local/i0-attempt6/native-host-first.log",
+      "exit": 1,
+      "sha256": "e5b7ec2e5879e9c95f481f1b21685cdf78127a84854d8d0ff047fc038df98b45",
+      "scope": "preserved initial harness/dependency attempt; not relabelled as product acceptance"
+    },
+    {
+      "log": ".local/i0-attempt6/native-host-run2.log",
+      "exit": 1,
+      "sha256": "2976b4d536f4db9802dfb6c29ef1269ccdffd32e2afcb168e6db42be95c13ce8",
+      "scope": "preserved initial harness/dependency attempt; not relabelled as product acceptance"
+    },
+    {
+      "log": ".local/i0-attempt6/brief13-before.log",
+      "exit": 1,
+      "sha256": "ce572d3d763a1f596af41de04100d3d3dc371ddaab8b0750273d0d2437b7d139",
+      "scope": "preserved initial harness/dependency attempt; not relabelled as product acceptance"
+    }
+  ],
+  "original_owner_gates": "UNCHANGED; no skip, disabled assertion or expected-failure marker",
+  "linux_wave6": "NOT_RUN; C0 stage-native.sh supplied",
+  "independent_luna_high": "NOT_RUN; C0 subsequent independent dispatch",
+  "live_model_provider": "NOT_RUN",
+  "production": "NOT_RUN"
+}

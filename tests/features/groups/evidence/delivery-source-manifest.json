@@ -1,0 +1,9 @@
+{
+  "web/features/groups/feature.js": "79db304af4115780936202f18128fb646efc2bd4917bc9679104734bea5743a5",
+  "web/shared/chat/sides.js": "e2478ee401e56b408c52b6b4ba898f4a0de272001201abe7a620f7d00b7186d8",
+  "server/features/groups/adapter.py": "a8eb1b6cc065efff96998e8550eaf316db0e02231a58b26175d6f2f86c1a5886",
+  "server/features/groups/feature.py": "c5e92cae25e1bdb9634aed3b4c2d442fc4585e2c5e57ef26e77e52247cc8270e",
+  ".local/backend/core/assisthub_core/groups.py": "a42b3c55976111f25419ad74b710afbc738764e5ee491b39ad2d368a06cee234",
+  ".local/backend/core/assisthub_core/ui26_schema_groups.sql": "dbdc3e979bede4e47e45e846af702842dbaaef0b733199dae2568ecc7fc400b7",
+  ".local/backend/core/tests/test_ui26_groups.py": "d6090de4c932b832ac6c25eb34ff2ef5b3e78ee04f5b52e0aa59e5088b0c73f6"
+}

@@ -1,0 +1,15 @@
+{
+  "modified_or_added_source_files": {
+    "web/features/org_formal/feature.js": "9908fa89744e5bc67d202af4f6aa688285b22610b6dd53edeb197973299024d3",
+    "web/features/org_formal/README.md": "5099596370892f802d464ebfff1ce273ccb8ef9efd79e83280ac5756649f10a3",
+    "tests/features/org_formal/feature.test.mjs": "205ff0d6deede238a083bcaca48430f53c5a0ea07f5b2d534ccd41615666a096",
+    "tests/features/org_formal/u16_host.py": "00acb9ecb221808ee121e4f0b0d51f72c4c1fd63db222852017458ab76e58500",
+    "tests/features/org_formal/u16-browser.mjs": "615b59f485eb0310f0a4ea51e2ee96628e3ca02fe5df53fb39a19c3d27b7c10b"
+  },
+  "backend_writes": [],
+  "shared_or_sibling_writes": [],
+  "local_port_cleanup_connect_ex": {
+    "18450": 61,
+    "18459": 61
+  }
+}

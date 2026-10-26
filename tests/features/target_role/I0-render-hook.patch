@@ -1,0 +1,12 @@
+--- a/web/shell/prototype.js
++++ b/web/shell/prototype.js
+@@ -899,6 +899,9 @@
+  const originalHead=renderHead;
+  renderHead=function(){ if(view==='org'){ $('#ident').innerHTML='<span class="t"><b>组织</b><small>尚未连接</small></span>'; return } originalHead(); if(isMimiView()) $('#ident small').textContent='尚未连接' };
+  renderThread=function(){
++  const projection={view,element:thread,handled:false};
++  ctx.emit('shell:before-render-thread',projection);
++  if(projection.handled){ctx.emit('shell:render-thread',projection);return;}
+   $('#app').classList.toggle('org-mode',view==='org');
+   thread.innerHTML=view==='org'?`<div class="org-tabs"><button data-act="orgmode" data-id="formal">正式组织</button><button data-act="orgmode" data-id="actual">实际协作</button></div><p class="ro">组织数据尚未连接</p>`:`<div class="hero">${dango('idle',104,96)}<b>秘秘</b><span>会话尚未连接</span></div>`;
+   ctx.emit('shell:render-thread',{view,element:thread});

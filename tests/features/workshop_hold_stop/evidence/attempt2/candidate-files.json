@@ -1,0 +1,6 @@
+{
+  "server/shared/workshop_control.py": "c4fceb759670af8ae377780c31d2bfda169722c683efd3ad484da4a15fae8403",
+  "server/features/workshop_hold_stop/CONTRACT.md": "07679fd9243ed419ac849fce4bd8a68da5a11324d577f326f754a126f3827c63",
+  "tests/features/workshop_hold_stop/test_companion_routes.py": "8280603d92f20fd9c486fa955db2d65fb7977270f9f12ac3927d90afe9a3850d",
+  "tests/features/workshop_hold_stop/real_candidate_gate.py": "c3644956b5d68ebb7ab8b6a71106b2f5267e25c3518fc1c4cb78e86bfde39aea"
+}

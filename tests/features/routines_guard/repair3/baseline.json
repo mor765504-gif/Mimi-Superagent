@@ -1,0 +1,23 @@
+{
+  "lab": "be2c5d1c7e0c628d138639efdc45340331979e9a",
+  "backend": "88936bd7168cabc2f154bfa63f002d2b483c3c94",
+  "identity_source": "C0 fixed input, no Git verification",
+  "files": [
+    {
+      "path": ".local/backend/core/assisthub_core/ui26_routines.py",
+      "sha256": "2e2333cc714c424131e1e279c6fad5b329d238becf34fa223ee17bcfc093854b"
+    },
+    {
+      "path": ".local/backend/deploy/hermes/ui26_routines.py",
+      "sha256": "a54a547cebcea73ed8249233fef196ee703d0f0b56746432278734ec79e6e9a9"
+    },
+    {
+      "path": ".local/backend/core/assisthub_core/ui26_schema_routines_guard.sql",
+      "sha256": "92368a21cc00dae6935b5c013fa029c2de86b100ccaf2dd34690ae5598829eac"
+    },
+    {
+      "path": ".local/backend/core/tests/test_ui26_routines_guard.py",
+      "sha256": "77764ef4840125d692b23859315588aa657dc897dea2e8041f63aec607dfd1ca"
+    }
+  ]
+}

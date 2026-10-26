@@ -1,0 +1,25 @@
+{
+  "working_copy": "/private/tmp/ui26-u22-ci-40315115754-a5",
+  "copy_method": "shutil.copytree(symlinks=True); fresh entire backend and UI archives",
+  "own_start": {
+    "ui": "20e044403ad51e4ddc155c3a0179b4dcbf0ec493",
+    "backend": "64c6e9712dd5d3d51aa168363150a02950fa8b11"
+  },
+  "frozen_manifest": {
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+    "ui": "1e9e47f43be13a103df52e544c2fa810c91683f7",
+    "scope": "C0 immutable Git archives for isolated CI failure reproduction; never write these inputs"
+  },
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]",
+  "input_sha256": {
+    "/Users/run176504/Documents/Codex/ui26/U22/.local/backend/core/tests/test_ui26_routines_guard.py": "77764ef4840125d692b23859315588aa657dc897dea2e8041f63aec607dfd1ca",
+    "/Users/run176504/Documents/Codex/ui26/.ci-fixed/backend-9f32/core/tests/test_ui26_routines_guard.py": "77764ef4840125d692b23859315588aa657dc897dea2e8041f63aec607dfd1ca",
+    "/Users/run176504/Documents/Codex/ui26/.ci-fixed/backend-9f32/core/assisthub_core/store.py": "bb2e8aba57ee6602cff5293e7363303eb31869809000424bd52da70d06a1da0a",
+    "/Users/run176504/Documents/Codex/ui26/.ci-fixed/backend-9f32/core/assisthub_core/contracts.py": "f28f294a3954df60425684e55bd6156a21699fa5c562444caf3d767436a97202",
+    "/Users/run176504/Documents/Codex/ui26/.ci-fixed/backend-9f32/core/assisthub_core/schema_v32.sql": "92368a21cc00dae6935b5c013fa029c2de86b100ccaf2dd34690ae5598829eac",
+    "/Users/run176504/Documents/Codex/ui26/.ci-fixed/backend-9f32/core/assisthub_core/ui26_schema_routines_guard.sql": "92368a21cc00dae6935b5c013fa029c2de86b100ccaf2dd34690ae5598829eac",
+    "/Users/run176504/.control-plane/lanes/ui26/results/private/ci-40315115754-failed.log": "e786decf079609d78d3f22e0758bfe72f7408575c3c14d155b1995857a046b7d",
+    "/Users/run176504/.control-plane/lanes/ui26/results/private/ci-40315115754-grouped.json": "54f69a760828f3a2da1c10a8a0d23a8e1f11fbb8b777a73f6534ce54ef8866c7"
+  }
+}

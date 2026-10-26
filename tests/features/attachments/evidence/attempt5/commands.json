@@ -1,0 +1,36 @@
+[
+  {
+    "command": [
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      "tests/features/attachments/prepare_attempt5.py"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 0,
+    "output": "tests/features/attachments/evidence/attempt5/prepare-inputs.txt"
+  },
+  {
+    "command": [
+      "node",
+      "tests/features/attachments/browser-links-check.mjs",
+      "rc-a10-a5-normal",
+      "--candidate-root",
+      ".local/rc-a10/I0",
+      "--backend-root",
+      ".local/rc-a10/I0/.local/backend",
+      "--evidence-dir",
+      "tests/features/attachments/evidence/attempt5"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 0,
+    "output": "tests/features/attachments/evidence/attempt5/candidate-normal-boot-links.txt"
+  },
+  {
+    "command": [
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      "tests/features/attachments/audit_attempt5.py"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 0,
+    "output": "tests/features/attachments/evidence/attempt5/final-audit.txt"
+  }
+]

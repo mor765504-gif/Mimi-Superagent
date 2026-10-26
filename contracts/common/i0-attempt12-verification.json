@@ -1,0 +1,502 @@
+{
+  "fixed_start": {
+    "ui": "921ea7659805085c7392a4e95f52bec095c97bdb",
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+    "native": "c07501ec411b5364e5b12b7258c25a6a4c758545"
+  },
+  "observed_heads": {
+    "ui": "921ea7659805085c7392a4e95f52bec095c97bdb",
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146"
+  },
+  "environment": {
+    "platform": "macOS-15.3.1-arm64-arm-64bit",
+    "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]",
+    "node": "v26.10.0",
+    "native_path": ".local/i0-attempt8/native-final",
+    "native_python_files": 7116,
+    "native_python_manifest_sha256": "576f564713055d23757a1270f75a9170c8806645c4687292878f4394e224fa11",
+    "native_python_manifest_private_path": ".local/i0-attempt12/native-python-sha256.json",
+    "model_leaf": "loopback HTTP only",
+    "external_model_calls": 0,
+    "SSH": false,
+    "linux_or_VPS_verified": false,
+    "host_clock": "native Authority.clock wall/monotonic/boot identity; no override",
+    "native_lease": {
+      "ttl_seconds": 60,
+      "renew_after_seconds": 20,
+      "short_lease_supported": false
+    }
+  },
+  "working_source_sha256": {
+    "tests/integration/ui26/role_candidate.py": "e8c50292d33a1101fd180314d7cc8ffe47a31b3cbd79cc5128e1da990617e070",
+    "tests/integration/ui26/model_host.py": "5c9602bf7ce013111c89e23b57a6cab1cf4454345c078e3be15b690dd9a4b5a9",
+    "tests/integration/ui26/role_group_handle_check.py": "a4cc507243b7d5b319bce57f8ea3b934a75df70d7795183e0795350e60fe11a2",
+    "tests/integration/ui26/test_role_lease.py": "ae96f07e5a6908d1094609750cfed1594ec68b6f370f3c68fc6e40b10f72553c",
+    "server/shared/ui26_host.py": "139a93c5dca846fb1da82f38a154f200504f71ebdf6e9aa649352f1b4f3fe062",
+    "web/shell/runtime.js": "65fe0f5336498e8ca9a1adf679ffb2e4c1d81f702c7739c235abfdf3e313e8fe",
+    "tools/run-ui26-model.py": "013380fc20b4845191070ad0c04bdccd4e22edeba9db4989698e78a8fa80bd12",
+    "tests/integration/ui26/role_group_journey.py": "897db585dbfcc179d97e6dd75003776fa93fb16fe7ae874cbafab48daf095fea",
+    "tests/integration/ui26/role-group-browser.mjs": "95694266829aa32924d6c33745a4fb95032dc92b491bf1c0feb4245ddcaf0667"
+  },
+  "readonly_owner_sources": {
+    "server/features/target_role/feature.py": {
+      "sha256": "3733ac45c480de1260fbf6488d89a9360348881766c7a1d34cf971dfe096b29b",
+      "unchanged_from_fixed_start": true
+    },
+    "server/features/groups/adapter.py": {
+      "sha256": "a8eb1b6cc065efff96998e8550eaf316db0e02231a58b26175d6f2f86c1a5886",
+      "unchanged_from_fixed_start": true
+    },
+    "server/features/groups/feature.py": {
+      "sha256": "c5e92cae25e1bdb9634aed3b4c2d442fc4585e2c5e57ef26e77e52247cc8270e",
+      "unchanged_from_fixed_start": true
+    },
+    "server/features/org_formal/registry.py": {
+      "sha256": "8731029feb6def743cbfac4da8fb0e10259a6d165de589dbb22d6d39d74462da",
+      "unchanged_from_fixed_start": true
+    },
+    "server/features/org_formal/feature.py": {
+      "sha256": "0745b7eed5eab199b8c978ab07b16dd84b50325713aa8f36a2058770ef179efd",
+      "unchanged_from_fixed_start": true
+    },
+    "web/shared/chat/send.js": {
+      "sha256": "365de5ee532422da2bcfea609b3ca3edaf4f316acd2bcea23829414b0e770f8d",
+      "unchanged_from_fixed_start": true
+    },
+    "web/shared/chat/session.js": {
+      "sha256": "573f352d1b2542e2eca635a8cf40750dffa904840935774bd564b5664ff6245a",
+      "unchanged_from_fixed_start": true
+    },
+    "web/shared/chat/sides.js": {
+      "sha256": "e2478ee401e56b408c52b6b4ba898f4a0de272001201abe7a620f7d00b7186d8",
+      "unchanged_from_fixed_start": true
+    },
+    "backend/engineering/parallel_control/ui26_dispatch.py": {
+      "sha256": "c3eab96d0177b9c30f1d8dc71de0cf7b50f61c3dc843c313981974d590430351",
+      "unchanged_from_fixed_start": true
+    },
+    "backend/adapters/capability_contracts/ui26_dispatch.py": {
+      "sha256": "cdcce3e9d47dd33e689867548c5dc19f2ab746dc83ad2c6ccf6ef8bfd0215fdc",
+      "unchanged_from_fixed_start": true
+    },
+    "backend/core/assisthub_core/groups.py": {
+      "sha256": "a42b3c55976111f25419ad74b710afbc738764e5ee491b39ad2d368a06cee234",
+      "unchanged_from_fixed_start": true
+    },
+    "backend/deploy/hermes/ui26_message_identity.py": {
+      "sha256": "a6759ec403ef6b85b033d9c98d18470b62ef9ac8a396c11b422847e5c4082077",
+      "unchanged_from_fixed_start": true
+    }
+  },
+  "readonly_p1_primitives_sha256": {
+    "engineering/parallel_control/authority.py": "75f32e49e9d104a343d208b32f652f04a6fde46dfa803c049d6bf432db4a29e9",
+    "engineering/parallel_control/store.py": "9743e6fdb906616ebf74cef9fde90418c9b99b0cf0b4f10d723eef32f407f462",
+    "engineering/parallel_control/contracts.py": "8158b88f9572e0759c84cf24c25a793611e19b295dec45928e468517ff9ec31a",
+    "engineering/parallel_control/service.py": "5dae7143c14cdd076d49dc16b9958e30091f6d47ecfc1c6e1de8c40ef4160c88",
+    "engineering/parallel_control/effects.py": "4297a115e169a551341e049d465a9faeeab28d9a0a2c26d3e47a2df82de91036",
+    "engineering/parallel_control/ui26_dispatch.py": "c3eab96d0177b9c30f1d8dc71de0cf7b50f61c3dc843c313981974d590430351"
+  },
+  "commands": [
+    {
+      "name": "fd-idle-browser-final",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tests/integration/ui26/role_group_handle_check.py"
+      ],
+      "env": {
+        "UI26_NATIVE_ROOT": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt8/native-final",
+        "UI26_ROLE_EVIDENCE_DIR": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt12/fd-idle-browser-final",
+        "UI26_ROLE_IDLE_SECONDS": "65"
+      },
+      "exit": 0,
+      "started_at": 1792991851.935195,
+      "elapsed": 81.10109901428223,
+      "hashes": {
+        "tests/integration/ui26/role_candidate.py": "e8c50292d33a1101fd180314d7cc8ffe47a31b3cbd79cc5128e1da990617e070",
+        "tests/integration/ui26/model_host.py": "5c9602bf7ce013111c89e23b57a6cab1cf4454345c078e3be15b690dd9a4b5a9",
+        "tests/integration/ui26/role_group_handle_check.py": "a4cc507243b7d5b319bce57f8ea3b934a75df70d7795183e0795350e60fe11a2",
+        "tests/integration/ui26/test_role_lease.py": "ae96f07e5a6908d1094609750cfed1594ec68b6f370f3c68fc6e40b10f72553c"
+      },
+      "log": ".local/i0-attempt12/logs/fd-idle-browser-final.log",
+      "platform": "macOS-15.3.1-arm64-arm-64bit",
+      "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]"
+    },
+    {
+      "name": "lease-final",
+      "argv": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tests/integration/ui26/test_role_lease.py"
+      ],
+      "env": {},
+      "exit": 0,
+      "started_at": 1792991851.935143,
+      "elapsed": 100.6245379447937,
+      "hashes": {
+        "tests/integration/ui26/role_candidate.py": "e8c50292d33a1101fd180314d7cc8ffe47a31b3cbd79cc5128e1da990617e070",
+        "tests/integration/ui26/model_host.py": "5c9602bf7ce013111c89e23b57a6cab1cf4454345c078e3be15b690dd9a4b5a9",
+        "tests/integration/ui26/role_group_handle_check.py": "a4cc507243b7d5b319bce57f8ea3b934a75df70d7795183e0795350e60fe11a2",
+        "tests/integration/ui26/test_role_lease.py": "ae96f07e5a6908d1094609750cfed1594ec68b6f370f3c68fc6e40b10f72553c"
+      },
+      "log": ".local/i0-attempt12/logs/lease-final.log",
+      "platform": "macOS-15.3.1-arm64-arm-64bit",
+      "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]"
+    }
+  ],
+  "syntax_diff_check": {
+    "ast_files": [
+      "tests/integration/ui26/role_candidate.py",
+      "tests/integration/ui26/model_host.py",
+      "tests/integration/ui26/role_group_handle_check.py",
+      "tests/integration/ui26/test_role_lease.py"
+    ],
+    "ast_status": "PASS",
+    "diff_check_exit": 0,
+    "output": ""
+  },
+  "observations": {
+    "lifecycle": {
+      "status": "PASS",
+      "tests": 4,
+      "log": ".local/i0-attempt12/logs/lease-final.log"
+    },
+    "api": {
+      "status": "PASS",
+      "checks": 24,
+      "native_agents": 4,
+      "model_calls": 4,
+      "rejected_checks": [
+        {
+          "name": "unsupported-role-model-denied",
+          "status": "PASS",
+          "evidence": {
+            "status": 503,
+            "code": "ROLE_UNAVAILABLE",
+            "native_admissions": 0,
+            "p1_admissions": 0
+          }
+        },
+        {
+          "name": "unknown-seat-denied",
+          "status": "PASS",
+          "evidence": {
+            "status": 403,
+            "code": "SEAT_FORBIDDEN",
+            "native_admissions": 0,
+            "p1_admissions": 0
+          }
+        },
+        {
+          "name": "current-permission-revocation",
+          "status": "PASS",
+          "evidence": {
+            "status": 403,
+            "code": "SEAT_FORBIDDEN",
+            "native_admissions": 0,
+            "p1_admissions": 0
+          }
+        },
+        {
+          "name": "mismatched-group-id",
+          "status": "PASS",
+          "evidence": {
+            "status": 403,
+            "code": "GROUP_BINDING_REQUIRED",
+            "native_admissions": 0,
+            "p1_admissions": 0
+          }
+        },
+        {
+          "name": "mismatched-group-session",
+          "status": "PASS",
+          "evidence": {
+            "status": 403,
+            "code": "GROUP_BINDING_REQUIRED",
+            "native_admissions": 0,
+            "p1_admissions": 0
+          }
+        },
+        {
+          "name": "stale-group-version",
+          "status": "PASS",
+          "evidence": {
+            "status": 409,
+            "code": "VERSION_CONFLICT",
+            "native_admissions": 0,
+            "p1_admissions": 0
+          }
+        },
+        {
+          "name": "unknown-group-member",
+          "status": "PASS",
+          "evidence": {
+            "status": 403,
+            "code": "MEMBER_REMOVED",
+            "native_admissions": 0,
+            "p1_admissions": 0
+          }
+        },
+        {
+          "name": "omitted-group-binding",
+          "status": "PASS",
+          "evidence": {
+            "status": 403,
+            "code": "GROUP_BINDING_REQUIRED",
+            "native_admissions": 0,
+            "p1_admissions": 0
+          }
+        },
+        {
+          "name": "removed-member-before-admission",
+          "status": "PASS",
+          "evidence": {
+            "status": 403,
+            "code": "MEMBER_REMOVED",
+            "native_admissions": 0,
+            "p1_admissions": 0
+          }
+        }
+      ]
+    },
+    "browser": {
+      "status": "PASS",
+      "checks": 14,
+      "backend_started": false,
+      "model_started": false
+    },
+    "fd_idle_summary": {
+      "status": "PASS",
+      "boundary": "FD_BRANCH_WITH_LOCAL_HTTP_MODEL_LEAF_ONLY",
+      "state": "/private/tmp/u26-role-fd-5sec7fe4",
+      "api_state": "/private/tmp/u26-role-api-fd-9hkzqznv",
+      "api_model_calls": 4,
+      "browser_model_calls": 2,
+      "model_calls": 6,
+      "tools": 0,
+      "max_output_tokens": 4096,
+      "max_iterations": 4,
+      "credential_persisted": false,
+      "ui_token_persisted": false,
+      "token_pipe_kept_open": true,
+      "browser_checks": 14,
+      "idle_seconds": 65.01008116704179,
+      "initial_lease": {
+        "boot_id": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+        "controller_epoch": 1,
+        "expires_at": 1792991919.638685,
+        "expires_monotonic": 410681.484217916,
+        "invalid_reason": null,
+        "issued_at": 1792991859.638685,
+        "issued_monotonic": 410621.484217916,
+        "principal_ref": "i0-test-controller",
+        "renew_after_seconds": 20.0,
+        "repo_id": "i0-isolated",
+        "ttl_seconds": 60.0
+      },
+      "maintained_lease": {
+        "boot_id": "5EC043EA-A188-4D65-93E8-238CCFDE87E3",
+        "controller_epoch": 1,
+        "expires_at": 1792991979.74155,
+        "expires_monotonic": 410741.5866975,
+        "invalid_reason": null,
+        "issued_at": 1792991919.74155,
+        "issued_monotonic": 410681.5866975,
+        "principal_ref": "i0-test-controller",
+        "renew_after_seconds": 20.0,
+        "repo_id": "i0-isolated",
+        "ttl_seconds": 60.0
+      }
+    },
+    "p1_native_readback": {
+      "api": {
+        "events": {
+          "accept_operation": 2,
+          "release_resources": 2,
+          "renew_controller_lease": 1,
+          "settle_operation": 4,
+          "stop_controller_writes": 1
+        },
+        "new_writes_stopped": 1,
+        "operations": [
+          {
+            "op_id": "ui26-f424822aa6aa4f5c95eced53c1cc969b",
+            "state": "SUCCEEDED"
+          },
+          {
+            "op_id": "ui26-8775560a106348358225984aff213a9a",
+            "state": "SUCCEEDED"
+          }
+        ]
+      },
+      "browser": {
+        "events": {
+          "accept_operation": 2,
+          "release_resources": 2,
+          "renew_controller_lease": 4,
+          "settle_operation": 4,
+          "stop_controller_writes": 1
+        },
+        "new_writes_stopped": 1,
+        "operations": [
+          {
+            "op_id": "ui26-25c991b96a2d4f5e9af4844c5886997e",
+            "state": "SUCCEEDED"
+          },
+          {
+            "op_id": "ui26-c88744263eaf437fa546c75055efc967",
+            "state": "SUCCEEDED"
+          }
+        ]
+      }
+    },
+    "source_review": {
+      "status": "PASS",
+      "scope": "complete scoped diff plus new lifecycle test; no domain owner edits or weakened journey assertions"
+    }
+  },
+  "preserved_a11": {
+    "status": "FAIL",
+    "journey_checks": [
+      {
+        "name": "trusted labelled test registry and same-model targets",
+        "status": "PASS"
+      },
+      {
+        "name": "HTTP-only session token",
+        "status": "PASS"
+      },
+      {
+        "name": "actual mention menu uses stable seat IDs",
+        "status": "PASS"
+      }
+    ],
+    "failure": "Error: {\"exceptionId\":1,\"text\":\"Uncaught (in promise) Error: P1 stale: controller lease expired\",\"lineNumber\":42,\"columnNumber\":19,\"scriptId\":\"15\",\"stackTrace\":{\"callFrames\":[{\"functionName\":\"sessionStream\",\"scriptId\":\"15\",\"url\":\"http://127.0.0.1:18265/web/shared/chat/stream.js\",\"lineNumber\":41,\"columnNumber\":18}]},\"exception\":{\"type\":\"object\",\"subtype\":\"error\",\"className\":\"Error\",\"description\":\"Error: P1 stale: controller lease expired\\n    at sessionStream (http://127.0.0.1:18265/web/shared/chat/stream.js:42:19)\\n    at async ChatSender.send (http://127.0.0.1:18265/web/shared/chat/send.js:43:24)\\n    at async chat:send (http://127.0.0.1:18265/web/features/target_role/feature.js:196:18)\\n    at async Object.dispatch (http://127.0.0.1:18265/web/shell/runtime.js:71:22)\\n    at async send (<anonymous>:14:15)\\n    at async browserJourney (<anonymous>:21:13)\",\"objectId\":\"9207277574182224284.2.1\"}}\n    at evaluate (file:///Users/run176504/Documents/Codex/ui26/I0/tests/integration/ui26/role-group-browser.mjs:93:146)\n    at async file:///Users/run176504/Documents/Codex/ui26/I0/tests/integration/ui26/role-group-browser.mjs:101:10",
+    "files": {
+      "report.json": {
+        "path": "/Users/run176504/.control-plane/lanes/ui26/results/private/I0-a11-real-browser/report.json",
+        "sha256": "e5a9f8d7b601f6614e1e5a81af225c95319eca20a7ffaed949d0718efa7c2e74"
+      },
+      "remote-host.log": {
+        "path": "/Users/run176504/.control-plane/lanes/ui26/results/private/I0-a11-real-browser/remote-host.log",
+        "sha256": "058c577d801946afa57524478ed6769454ff1cdfc165a3a3b11058759fefd5bc"
+      },
+      "remote-receipt.json": {
+        "path": "/Users/run176504/.control-plane/lanes/ui26/results/private/I0-a11-real-browser/remote-receipt.json",
+        "sha256": "0590fe62f11a614e55da912e3f79f47aabc5569aa58c2303097ec96f29a29092"
+      }
+    }
+  },
+  "preserved_local_failures": [
+    {
+      "command": "/private/tmp/ui26-i0-a5-runtime/bin/python -s tests/integration/ui26/test_role_lease.py RoleLeaseTests.test_close_joins_before_store_close_and_is_idempotent",
+      "test_exit": 1,
+      "enclosing_shell_exit": 0,
+      "reason": "AttributeError: RoleCandidate has no attribute _lease_thread",
+      "log": ".local/i0-attempt12/logs/lease-red.log"
+    },
+    {
+      "command": "/private/tmp/ui26-i0-a5-runtime/bin/python -s tests/integration/ui26/test_role_lease.py RoleLeaseTests.test_close_joins_before_store_close_and_is_idempotent",
+      "exit": 1,
+      "reason": "native sysctl kern.bootsessionuuid returned Operation not permitted; host boot identity unavailable",
+      "evidence": "tool output; subsequent direct sysctl and unchanged startup check exit 0",
+      "subsequent_log": ".local/i0-attempt12/logs/lease-startup.log"
+    }
+  ],
+  "private_log_sha256": {
+    ".local/i0-attempt12/logs/parallel-gate-final.log": "50f8b6a65b33d7b021bedc4c0bb8d403c7ef9542d9354082f8ee4e762563d60e",
+    ".local/i0-attempt12/logs/lease-close-loss.log": "ba1ce075a9f3a16a6277aea726a30fc475ee7391dc2814f33e94f31884fe32d3",
+    ".local/i0-attempt12/logs/lease-startup.log": "a9ea505e9b064c89d2116f282c1e1194441219e79a3add561c19ca9e85f304f0",
+    ".local/i0-attempt12/logs/lease-lifecycle.log": "61bf160a6ee9bf8abeb6e9eaf7041e56487991e9a66130fca683790b4c10735b",
+    ".local/i0-attempt12/logs/lease-red.log": "1e7858ac707e23d7f060f65e81a44f8e1a4e8c53d9719bcb979ea812b801f088",
+    ".local/i0-attempt12/logs/fd-idle-browser.log": "8e2b51ae8faeb6e980ea3937a66f814a334301d8c63d25e848a2a9e456aadefb",
+    ".local/i0-attempt12/logs/lease-final.log": "a9b7f60dba9a9cb66ff4d1654b5bd530697d5f5e00d0f34124aa130bb097ad06",
+    ".local/i0-attempt12/logs/fd-idle-browser-final.log": "b0e7047083468520abd81e12dfab570b3315ee8d226253382840a2f9a1fba254"
+  },
+  "backend_status": "",
+  "gates": {
+    "local": "PASS",
+    "external_a12": "NOT_RUN",
+    "independent_acceptance": "NOT_RUN",
+    "RC_self_accepted": false,
+    "production_actions": false,
+    "git_mutations": false,
+    "delegation": false,
+    "STOP_REQUESTED_present": false,
+    "coordination_gate": {
+      "command": "python3 ~/.control-plane/bin/parallel_gate.py --lane ui26",
+      "exit": 1,
+      "log": ".local/i0-attempt12/logs/parallel-gate-final.log",
+      "ready_idle": 0,
+      "result": "I0 RUNNING and no READY_IDLE; U09/U14 RESULT_UNCOLLECTED, U10 STALE_WORKER, several remote PR reads UNVERIFIED; separate C0 coordination findings",
+      "findings": [
+        {
+          "package": "U01",
+          "parallel_state": "IN_PR",
+          "finding": "UNVERIFIED",
+          "worker": "ui26-u01-a4",
+          "detail": "GitHub \u672a\u6838\u9a8c"
+        },
+        {
+          "package": "U02",
+          "parallel_state": "IN_PR",
+          "finding": "UNVERIFIED",
+          "worker": "ui26-u02-a1",
+          "detail": "GitHub \u672a\u6838\u9a8c"
+        },
+        {
+          "package": "U03",
+          "parallel_state": "IN_PR",
+          "finding": "UNVERIFIED",
+          "worker": "ui26-u03-a2",
+          "detail": "GitHub \u672a\u6838\u9a8c"
+        },
+        {
+          "package": "U06",
+          "parallel_state": "IN_PR",
+          "finding": "UNVERIFIED",
+          "worker": "ui26-u06-a3",
+          "detail": "GitHub \u672a\u6838\u9a8c"
+        },
+        {
+          "package": "U07",
+          "parallel_state": "IN_PR",
+          "finding": "UNVERIFIED",
+          "worker": "ui26-u07-a6",
+          "detail": "GitHub \u672a\u6838\u9a8c"
+        },
+        {
+          "package": "U09",
+          "parallel_state": "RUNNING",
+          "finding": "RESULT_UNCOLLECTED",
+          "worker": "ui26-u09-a5",
+          "detail": "\u6536\u7ed3\u679c\u5e76\u66f4\u65b0\u8282\u70b9\u56de\u6267"
+        },
+        {
+          "package": "U10",
+          "parallel_state": "RUNNING",
+          "finding": "STALE_WORKER",
+          "worker": "ui26-u10-a5",
+          "detail": "worker \u767b\u8bb0\u7f3a\u5931\uff1b\u8865\u6d3e\u6216\u8865 worker_id"
+        },
+        {
+          "package": "U14",
+          "parallel_state": "RUNNING",
+          "finding": "RESULT_UNCOLLECTED",
+          "worker": "ui26-u14-a2",
+          "detail": "\u6536\u7ed3\u679c\u5e76\u66f4\u65b0\u8282\u70b9\u56de\u6267"
+        }
+      ]
+    },
+    "final_report_paths_scope_diff_check": "PASS",
+    "source_changed_after_final_tests": false
+  },
+  "scoped_files": [
+    "tests/integration/ui26/role_candidate.py",
+    "tests/integration/ui26/model_host.py",
+    "tests/integration/ui26/role_group_handle_check.py",
+    "tests/integration/ui26/test_role_lease.py",
+    "contracts/common/i0-attempt12-results.md",
+    "contracts/common/i0-attempt12-verification.json"
+  ]
+}

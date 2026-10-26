@@ -1,0 +1,22 @@
+{
+  "status": "FAIL",
+  "error": "artifact is explicitly unknown freshness",
+  "checks": [
+    {
+      "name": "U06 mounted through actual I0 native runtime",
+      "status": "PASS"
+    },
+    {
+      "name": "actual RSS fixture projects four real adapter items",
+      "status": "PASS"
+    },
+    {
+      "name": "native mascot retained",
+      "status": "PASS"
+    },
+    {
+      "name": "artifact is explicitly unknown freshness",
+      "status": "FAIL"
+    }
+  ]
+}

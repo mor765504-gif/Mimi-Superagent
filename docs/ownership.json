@@ -15,7 +15,12 @@
         "tools/build-feature-registry.mjs",
         "package.json",
         "lockfile",
-        "CI config"
+        "CI config",
+        "server/shared/ui26_host.py",
+        "tools/run-ui26.py",
+        "tests/integration/ui26/**",
+        "tests/integration/vps/**",
+        "requirements.txt"
       ],
       "rule": "I0负责一次导入、最小窄拆分及根/shared接口；各线各自feature.js注册，生成器汇总，不共同编辑单文件或导入表。I0不是第27条功能。"
     },

@@ -1,0 +1,44 @@
+{
+  "original_native_test_method_bodies_unchanged": [
+    "test_actual_native_approve_once_receipt_and_compensation",
+    "test_actual_native_authorized_cancel_wins_before_effect",
+    "test_actual_native_pending_cancel_duplicate_and_deny",
+    "test_actual_native_timeout_uses_configured_waiter",
+    "test_actual_native_interruption_does_not_run",
+    "test_actual_native_irreversible_preserves_original_result",
+    "test_actual_native_scope_plugin_guardrail_and_floor_blocks",
+    "test_native_first_settlement_accepts_answer_in_timeout_drop_gap",
+    "test_two_native_prompts_share_one_effect_and_one_compensation",
+    "test_persistent_tool_identity_replay_cannot_dispatch_after_remount",
+    "test_native_failed_result_is_execution_receipt_not_authorization",
+    "test_native_session_choice_keeps_native_scope_for_new_call",
+    "test_native_room_choice_and_target_are_restricted",
+    "test_native_background_start_is_unknown_not_completed",
+    "test_native_original_exception_wire_and_failed_receipt_survive",
+    "test_source_drift_is_atomic_before_any_write"
+  ],
+  "command_for_unchanged": true,
+  "original_publication_identity_assertions_unchanged": true,
+  "preserved_a4_sources": {
+    ".local/backend/tests/ui26/approval/test_native_session.py": true,
+    ".local/backend/deploy/hermes/patch_hermes_approval.py": true,
+    "web/features/approval/feature.js": true
+  },
+  "new_native_tests": [
+    "test_native_enrollment_deadline_update_rejects_stale_then_fresh_decision"
+  ],
+  "frontend": {
+    "command": [
+      "node",
+      "--test",
+      "tests/features/approval/approval.test.mjs"
+    ],
+    "exit_status": 0,
+    "tests": 6,
+    "evidence": "a5-frontend.txt",
+    "level": "actual controller with fixed responses"
+  },
+  "independent_luna": "NOT_RUN: C0 must schedule subsequent independent gpt-6-luna high; recursive dispatch forbidden",
+  "linux_fixed_candidate": "NOT_RUN: C0 cross-machine responsibility",
+  "stop_requested": false
+}

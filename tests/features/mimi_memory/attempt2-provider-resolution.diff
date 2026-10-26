@@ -1,0 +1,82 @@
+--- C0-prepared-conflicted-provider.py
++++ resolved-provider.py
+@@ -174,38 +174,20 @@
+             snapshots = {scope: self._snapshot(scope) for scope in self._binding['read_scopes']}
+             self._known = snapshots
+             self._rebuild_prompt()
++            self._reason = ''
+             return True
+         except Exception:
+             self._known = {}
+             self._prompt = ''
++            self._reason = 'current_snapshot_unavailable'
+             return False
+ 
+     def system_prompt_block(self) -> str:
+-<<<<<<< HEAD
+-        # The prompt accessor is also used by request assembly paths that do not
+-        # invoke on_turn_start. Never hand another session's withdrawn fact to
+-        # those paths merely because this provider was initialized earlier.
+-        if not self._ready:
++        # Passive request assembly must not release an unknown write-readback.
++        # Explicit recall or the next turn's complete refresh reconciles it.
++        if not self._ready or self._write_readback_unknown:
+             return ''
+-        if self._write_readback_unknown:
+-            # A tool caller was explicitly told that post-write revision was
+-            # unknown. Keep prompt injection quarantined until explicit recall
+-            # reconciles every scope (or the provider is reinitialized).
+-            return ''
+-        try:
+-            snapshots = {scope: self._snapshot(scope) for scope in self._binding['read_scopes']}
+-            self._known = snapshots
+-            self._rebuild_prompt()
+-            self._reason = ''
+-        except Exception:
+-            # Current authority is unknown. Invalidate ALL scopes atomically;
+-            # keep the initialized binding so a subsequent read can recover.
+-            self._known = {}
+-            self._prompt = ''
+-            self._reason = 'current_snapshot_unavailable'
+-=======
+         self._refresh_prompt()
+->>>>>>> 7d00409af372d72d84f847e8b65a3c150202171c
+         return self._prompt
+ 
+     def get_tool_schemas(self) -> list[dict]:
+@@ -272,6 +254,7 @@
+         if recall:
+             if not self._refresh_prompt():
+                 return self._error('unavailable')
++            self._write_readback_unknown = False
+             return self._projection(scope, self._known[scope]).to_dict()
+         try:
+             snapshot = self._snapshot(scope)
+@@ -279,15 +262,7 @@
+             self._known = {}
+             self._prompt = ''
+             return self._error('unavailable')
+-<<<<<<< HEAD
+-        if recall:
+-            self._known[scope] = snapshot
+-            if all(scope in self._known for scope in self._binding['read_scopes']):
+-                self._write_readback_unknown = False
+-                self._rebuild_prompt()
+-            return self._projection(scope, snapshot).to_dict()
+-=======
+->>>>>>> 7d00409af372d72d84f847e8b65a3c150202171c
++
+         subject = args.get('subject_key')
+         if not isinstance(subject, str) or not subject.strip():
+             return self._error('invalid_args')
+@@ -460,7 +435,9 @@
+         return result
+ 
+     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
+-        self._refresh_prompt()
++        if self._refresh_prompt():
++            # An active turn boundary reconciles ALL read scopes before reuse.
++            self._write_readback_unknown = False
+         author = kwargs.get('author_id')
+         self._author_allowed = bool(self._binding) and (
+             author is None or author == self._binding['owner_user_id']) and not kwargs.get('author_is_bot', False)

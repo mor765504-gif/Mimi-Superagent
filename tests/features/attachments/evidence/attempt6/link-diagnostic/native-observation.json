@@ -1,0 +1,18 @@
+{
+  "history": {
+    "object": "list",
+    "session_id": "session-a",
+    "data": [],
+    "pagination": {
+      "limit": 500,
+      "offset": 0,
+      "order": "oldest",
+      "returned": 0
+    }
+  },
+  "agents": [],
+  "model_calls": 0,
+  "source_transport_calls": 0,
+  "fixture_source": true,
+  "delivery": "NOT_RUN/needs_authorization"
+}

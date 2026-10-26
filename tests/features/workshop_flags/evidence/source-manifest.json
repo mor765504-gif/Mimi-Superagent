@@ -1,0 +1,19 @@
+{
+  "observed_at": "2026-10-25T17:45:46.225304+00:00",
+  "user_assigned_feature_head": "d812385f79080ae294d90c6a4a10d7483f36cb61",
+  "git_checked": false,
+  "candidate": "uncommitted scoped files; C0 owns collection",
+  "sha256": {
+    "web/features/workshop_flags/feature.js": "f1781770c13ce50223e42bd2d06e07885bee467bdd017da006ccc1b79fd6e1d3",
+    "server/features/workshop_flags/feature.py": "8e0183ba0e26ecca7e41ff703b22375bdc265714470da3596785306a5bbda003",
+    ".local/backend/engineering/parallel_control/ui26_workshop_flags.py": "bb0017ecce21c9d29776bbe736b290469f008a2297f65bc2d45969a98a823059",
+    ".local/backend/core/assisthub_core/ui26_schema_workshop_flags.sql": "1611788714f362fc6c32b7a42fe813f1ca3e08b2fab8cb3d663a83de86f93883",
+    ".local/backend/core/tests/test_ui26_workshop_flags.py": "0c0778e96f89af6a3a513efad605b57ac615e6ba5e01e1175620df87b9a85e51",
+    ".local/backend/tests/ui26/workshop_flags/test_socket.py": "2e114f9905eceff20504e7243d873b0fd9e3042936682b874a1f083e8a642c75",
+    ".local/backend/tests/ui26/workshop_flags/test_u18_integration.py": "d49db053cf97ce1294b9d5bef79212aa93e19cf3125eb111af0f10eb4d904a7d",
+    "tests/features/workshop_flags/actions.test.mjs": "fb2e54ec15d83feff7331b336a6c9d333a8673b22208d29cfa91384b25932b57",
+    "tests/features/workshop_flags/test_contract.py": "f9f3a2119419b5d4fc87427b45052b179203d217331f508bd6b553217898d33d",
+    "tests/features/workshop_flags/test_minimum.py": "d104eb0b8081fbe6f12223449d190addfdb1a7f72981908b6925a0874ca3ba5c",
+    "tests/features/workshop_flags/browser-check.py": "19bb35c292e10c47ef9adef86ba0c6de4ded7de83dc2be393a20f03ff2c2733d"
+  }
+}

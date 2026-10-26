@@ -1,0 +1,60 @@
+--- a4/isolated_host.py
++++ a5/isolated_host.py
+@@ -67,7 +67,9 @@
+         static=I0 if CANDIDATE else self.root/'static'
+         if not CANDIDATE:
+             self._legacy_static(static)
+-        self.app=App(root=static,fixture=True,services={'attachments':self.service})
++        # Match I0 create_application's normal bootstrap for complete candidates.
++        # Synthetic boundary services/auth remain explicitly labelled separately.
++        self.app=App(root=static,fixture=not bool(CANDIDATE),services={'attachments':self.service})
+         self.app.set_auth_provider(lambda request:dict(AUTH))
+         register(self.app);self.app.features.append('attachments')
+         self.server=create_server(self.app,port)
+--- a4/isolated_links_host.py
++++ a5/isolated_links_host.py
+@@ -54,6 +54,8 @@
+                        if name.startswith(('adapters.','assisthub_core.')))
+         return dict(candidate_root=str(I0) if CANDIDATE else None,backend_root=str(BACKEND),
+                     static_root=str(self.app.root),source_overlay=False if CANDIDATE else 'legacy_leaf_shell_registry',
++                    bootstrap=dict(app_fixture=self.app.fixture,
++                        mode='normal_without_demo_domain_records' if CANDIDATE else 'legacy_leaf_fixture'),
+                     schema_initialization=self.schema_initialization,sources=sources,
+                     fixture_inputs=dict(auth=self.auth,source_url='https://chatgpt.com/share/68d1c492-1540-8006-aa29-ee2e0a831385',
+                         page_sha256=hashlib.sha256(PAGE.encode() if isinstance(PAGE,str) else PAGE).hexdigest(),
+--- a4/browser-links-check.mjs
++++ a5/browser-links-check.mjs
+@@ -22,7 +22,7 @@
+ const reportPath=path.join(evidence,`browser-links-${runName}-report.json`);
+ try{await access(reportPath);throw Error('Evidence already exists: '+reportPath);}catch(error){if(error.code!=='ENOENT')throw error;}
+ const selection={candidateRoot:candidateRoot||null,backendRoot:backendRoot||path.join(root,'.local/backend')};
+-let hostEvidence;
++let hostEvidence,boot;
+ const staticURLs=new Set();
+ const checks=[],exceptions=[],network=[],requests=[],observations=[],processes=[],consoleErrors=[],gateFailures=[],browserRequests=[];
+ let dropResponse=false;
+@@ -118,6 +118,10 @@
+  await cdp('Page.navigate',{url:'http://127.0.0.1:18390/'});
+  await until(()=>evaluate('window.ui26?.ready===true'),'shell ready');
+  const failedMounts=await evaluate('window.ui26.failed');
++ boot=await evaluate(`(()=>{const ctx=window.ui26.ctx,threads=ctx.prototype.get('THREADS'),feed=ctx.prototype.get('FEED');
++  return {fixture:ctx.fixture,mounted:window.ui26.mounted,failed:window.ui26.failed,
++   threads:Object.fromEntries(Object.entries(threads).map(([id,ms])=>[id,ms.map(m=>({id:m.id,who:m.who,links:m.links}))])),
++   feedIds:feed.map(f=>f.id)};})()`);
+  gate('original shell no-failed-mount assertion',()=>assert.deepEqual(failedMounts,[]));
+  if(candidateRoot){
+   const expected=await evaluate(`(async()=>{const {featureEntries}=await import('/web/shell/feature-registry.generated.js');return featureEntries.map(entry=>entry.id);})()`);
+@@ -216,11 +220,11 @@
+  }
+  await stopCheck();
+  assert.deepEqual(exceptions,[]);
+- report={status:gateFailures.length?'FAIL':'PASS',stage:'isolated_actual_link_consumer',selection,hostEvidence,checks,gateFailures,failedMounts,consoleErrors,served,outcomes,observations,requests,network,exceptions,browserRequests,
++ report={status:gateFailures.length?'FAIL':'PASS',stage:'isolated_actual_link_consumer',selection,hostEvidence,boot,checks,gateFailures,failedMounts,consoleErrors,served,outcomes,observations,requests,network,exceptions,browserRequests,
+   errors:await evaluate('window.linkErrors'),browser:version.Browser,
+   scope:'Actual I0 shell/runtime, U09 UI/HTTP, ShareIntake/snapshot/hash enforcement and temporary Core. Synthetic identity, fixed page/analysis and fake in-memory senders. No external fetch/provider/send or live LinkHost/U01 history.'};
+  if(gateFailures.length)process.exitCode=1;
+-}catch(error){report={status:'FAIL',selection,hostEvidence,checks,gateFailures,consoleErrors,observations,requests,network,exceptions,browserRequests,error:error.stack};process.exitCode=1;console.error(error);}
++}catch(error){report={status:'FAIL',selection,hostEvidence,boot,checks,gateFailures,consoleErrors,observations,requests,network,exceptions,browserRequests,error:error.stack};process.exitCode=1;console.error(error);}
+ finally{
+  socket?.close();
+  for(const p of processes.reverse())p.kill('SIGTERM');

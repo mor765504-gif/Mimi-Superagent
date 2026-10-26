@@ -1,0 +1,8 @@
+{
+  "operation": "initial shutil.copytree(.local/rc-a13-source, .local/u09-a7-working-candidate) with default symlink following",
+  "python_exit": 1,
+  "observed_error": "shutil.Error: Errno 2 No such file or directory for .local/backend/vps/opt-assisthub/intelligence-production/current and intelligence-v2/current",
+  "preserved_partial_copy": ".local/u09-a7-working-candidate",
+  "resolution": "new v2/v3 copies with symlinks=True; hash and link-target inventories verify exactly one leaf differs",
+  "note": "The enclosing initial shell continued through subsequent commands and returned 0; that shell status did not mean preparation succeeded. Later explicit prepare commands return 0."
+}

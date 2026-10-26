@@ -1,0 +1,117 @@
+{
+  "test": "__main__.CompanionRoutes.test_actual_delivery_routes_without_issued_candidate_never_succeed",
+  "evidence_level": "isolated_real_P5_IPC_processes_actual_owner_routes",
+  "candidate_evidence": "U19/U20 positive final candidate NOT_RUN; no Git executed",
+  "incident_input": "explicit synthetic FAIL source",
+  "observations": [
+    {
+      "feature": "workshop_deliver",
+      "route": "binding",
+      "http_status": 404,
+      "result": {
+        "error": {
+          "code": "delivery_binding_not_found",
+          "message": "delivery_binding_not_found"
+        }
+      }
+    },
+    {
+      "feature": "workshop_deliver",
+      "route": "artifacts",
+      "http_status": 404,
+      "result": {
+        "error": {
+          "code": "delivery_binding_not_found",
+          "message": "delivery_binding_not_found"
+        }
+      }
+    },
+    {
+      "feature": "workshop_deliver",
+      "route": "runs",
+      "http_status": 404,
+      "result": {
+        "error": {
+          "code": "delivery_binding_not_found",
+          "message": "delivery_binding_not_found"
+        }
+      }
+    },
+    {
+      "feature": "workshop_deliver",
+      "route": "github",
+      "http_status": 404,
+      "result": {
+        "error": {
+          "code": "delivery_binding_not_found",
+          "message": "delivery_binding_not_found"
+        }
+      }
+    },
+    {
+      "feature": "workshop_deliver",
+      "route": "artifact",
+      "http_status": 404,
+      "result": {
+        "error": {
+          "code": "authorized_artifact_not_found",
+          "message": "authorized_artifact_not_found"
+        }
+      }
+    },
+    {
+      "feature": "workshop_deliver",
+      "route": "execute",
+      "http_status": 404,
+      "result": {
+        "error": {
+          "code": "delivery_binding_not_found",
+          "message": "delivery_binding_not_found"
+        }
+      }
+    },
+    {
+      "feature": "workshop_deliver",
+      "route": "reconcile",
+      "http_status": 404,
+      "result": {
+        "error": {
+          "code": "delivery_binding_not_found",
+          "message": "delivery_binding_not_found"
+        }
+      }
+    },
+    {
+      "feature": "workshop_deliver",
+      "route": "preview",
+      "http_status": 404,
+      "result": {
+        "error": {
+          "code": "delivery_binding_not_found",
+          "message": "delivery_binding_not_found"
+        }
+      }
+    },
+    {
+      "feature": "workshop_deliver",
+      "route": "github/refresh",
+      "http_status": 404,
+      "result": {
+        "error": {
+          "code": "delivery_binding_not_found",
+          "message": "delivery_binding_not_found"
+        }
+      }
+    }
+  ],
+  "final_revision": 2,
+  "tasks": [
+    {
+      "task_id": "task",
+      "state": "READY",
+      "attempt_id": null
+    }
+  ],
+  "attempts": [],
+  "claims": []
+}

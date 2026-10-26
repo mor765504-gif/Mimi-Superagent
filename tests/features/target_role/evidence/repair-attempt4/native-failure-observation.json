@@ -1,0 +1,520 @@
+{
+  "records": [
+    {
+      "origin_session_id": "original",
+      "session_id": "original",
+      "message_id": "2",
+      "stream_message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e",
+      "native_identity": "verified",
+      "presentation_key": "[\"original\",[\"run_65090fef7bd341f2876c2421e72f8229\",\"msg_b35961b78e294ccc92e0aeb20ba7c73e\"]]",
+      "run_id": "run_65090fef7bd341f2876c2421e72f8229",
+      "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n```\nafter",
+      "text": "before\nafter",
+      "blocks": [
+        {
+          "block_id": "ui_0",
+          "raw_markup": "<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n",
+          "closed": true,
+          "session_id": "original",
+          "message_id": "2",
+          "run_id": "run_65090fef7bd341f2876c2421e72f8229",
+          "stream_message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e",
+          "native_identity": "verified",
+          "presentation_key": "[\"original\",[\"run_65090fef7bd341f2876c2421e72f8229\",\"msg_b35961b78e294ccc92e0aeb20ba7c73e\"]]",
+          "catalog_version": "mimi-ui/1",
+          "status": "failed",
+          "state_revision": 0,
+          "state": {
+            "__cl": {},
+            "h": 2
+          },
+          "valid": true,
+          "actions_enabled": false,
+          "diagnostics": [],
+          "html": "<div class=\"gu-err\" role=\"status\">\u672c\u8f6e\u751f\u6210\u5931\u8d25\uff0c\u52a8\u4f5c\u672a\u542f\u7528</div><div class=\"gu\" data-gu=\"[&quot;[\\&quot;original\\&quot;,[\\&quot;run_65090fef7bd341f2876c2421e72f8229\\&quot;,\\&quot;msg_b35961b78e294ccc92e0aeb20ba7c73e\\&quot;]]&quot;,&quot;ui_0&quot;]\"><section class=\"gu-card\" data-k=\"k.0\" data-tone=\"plain\"><label class=\"gu-slider\" data-k=\"k.0.0\"><span>h</span><input type=\"range\" min=\"0\" max=\"10\" step=\"1\" value=\"2\" data-gu-slider data-mid=\"[&quot;[\\&quot;original\\&quot;,[\\&quot;run_65090fef7bd341f2876c2421e72f8229\\&quot;,\\&quot;msg_b35961b78e294ccc92e0aeb20ba7c73e\\&quot;]]&quot;,&quot;ui_0&quot;]\" data-session-id=\"original\" data-message-id=\"2\" data-block-id=\"ui_0\" data-state-revision=\"0\" data-name=\"h\" aria-label=\"h\" disabled><output>2</output></label><div class=\"gu-acts\" data-k=\"k.0.1\"><button type=\"button\" class=\"gu-btn\" data-k=\"k.0.1.0\" data-act=\"gu-btn\" data-mid=\"[&quot;[\\&quot;original\\&quot;,[\\&quot;run_65090fef7bd341f2876c2421e72f8229\\&quot;,\\&quot;msg_b35961b78e294ccc92e0aeb20ba7c73e\\&quot;]]&quot;,&quot;ui_0&quot;]\" data-session-id=\"original\" data-message-id=\"2\" data-block-id=\"ui_0\" data-state-revision=\"0\" disabled>Continue</button></div></section><div class=\"gu-pend\" data-k=\"k.p\" aria-hidden=\"true\"></div></div>",
+          "plain_text": "****\nh\uff1a2\n\u53ef\u4ee5\u56de\u6211\uff1a\u300cContinue\u300d\n\n\uff08\u5728\u9762\u677f\u91cc\u6253\u5f00\u53ef\u4ee5\u76f4\u63a5\u70b9\uff09",
+          "actions": {}
+        }
+      ],
+      "final_received": true,
+      "terminal": "failed",
+      "failure": "failed",
+      "last_seq": 5
+    },
+    {
+      "origin_session_id": "original",
+      "session_id": "original",
+      "message_id": "4",
+      "stream_message_id": "msg_7a2bce84297c4330b242cee225585c6c",
+      "native_identity": "verified",
+      "presentation_key": "[\"original\",[\"run_13d82e7a82374f2eb6ac7b9fbe6f96e0\",\"msg_7a2bce84297c4330b242cee225585c6c\"]]",
+      "run_id": "run_13d82e7a82374f2eb6ac7b9fbe6f96e0",
+      "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n```\nafter",
+      "text": "before\nafter",
+      "blocks": [
+        {
+          "block_id": "ui_0",
+          "raw_markup": "<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n",
+          "closed": true,
+          "session_id": "original",
+          "message_id": "4",
+          "run_id": "run_13d82e7a82374f2eb6ac7b9fbe6f96e0",
+          "stream_message_id": "msg_7a2bce84297c4330b242cee225585c6c",
+          "native_identity": "verified",
+          "presentation_key": "[\"original\",[\"run_13d82e7a82374f2eb6ac7b9fbe6f96e0\",\"msg_7a2bce84297c4330b242cee225585c6c\"]]",
+          "catalog_version": "mimi-ui/1",
+          "status": "cancelled",
+          "state_revision": 0,
+          "state": {
+            "__cl": {},
+            "h": 2
+          },
+          "valid": true,
+          "actions_enabled": false,
+          "diagnostics": [],
+          "html": "<div class=\"gu-err\" role=\"status\">\u672c\u8f6e\u5df2\u53d6\u6d88\uff0c\u52a8\u4f5c\u672a\u542f\u7528</div><div class=\"gu\" data-gu=\"[&quot;[\\&quot;original\\&quot;,[\\&quot;run_13d82e7a82374f2eb6ac7b9fbe6f96e0\\&quot;,\\&quot;msg_7a2bce84297c4330b242cee225585c6c\\&quot;]]&quot;,&quot;ui_0&quot;]\"><section class=\"gu-card\" data-k=\"k.0\" data-tone=\"plain\"><label class=\"gu-slider\" data-k=\"k.0.0\"><span>h</span><input type=\"range\" min=\"0\" max=\"10\" step=\"1\" value=\"2\" data-gu-slider data-mid=\"[&quot;[\\&quot;original\\&quot;,[\\&quot;run_13d82e7a82374f2eb6ac7b9fbe6f96e0\\&quot;,\\&quot;msg_7a2bce84297c4330b242cee225585c6c\\&quot;]]&quot;,&quot;ui_0&quot;]\" data-session-id=\"original\" data-message-id=\"4\" data-block-id=\"ui_0\" data-state-revision=\"0\" data-name=\"h\" aria-label=\"h\" disabled><output>2</output></label><div class=\"gu-acts\" data-k=\"k.0.1\"><button type=\"button\" class=\"gu-btn\" data-k=\"k.0.1.0\" data-act=\"gu-btn\" data-mid=\"[&quot;[\\&quot;original\\&quot;,[\\&quot;run_13d82e7a82374f2eb6ac7b9fbe6f96e0\\&quot;,\\&quot;msg_7a2bce84297c4330b242cee225585c6c\\&quot;]]&quot;,&quot;ui_0&quot;]\" data-session-id=\"original\" data-message-id=\"4\" data-block-id=\"ui_0\" data-state-revision=\"0\" disabled>Continue</button></div></section><div class=\"gu-pend\" data-k=\"k.p\" aria-hidden=\"true\"></div></div>",
+          "plain_text": "****\nh\uff1a2\n\u53ef\u4ee5\u56de\u6211\uff1a\u300cContinue\u300d\n\n\uff08\u5728\u9762\u677f\u91cc\u6253\u5f00\u53ef\u4ee5\u76f4\u63a5\u70b9\uff09",
+          "actions": {}
+        }
+      ],
+      "final_received": true,
+      "terminal": "cancelled",
+      "failure": "cancelled",
+      "last_seq": 5
+    },
+    {
+      "origin_session_id": "original",
+      "session_id": "original",
+      "message_id": "6",
+      "stream_message_id": "msg_bce3cfff9c324063be2d6e1a743a972e",
+      "native_identity": "verified",
+      "presentation_key": "[\"original\",[\"run_3cb6b92cb3b74b59b429474ab9da23da\",\"msg_bce3cfff9c324063be2d6e1a743a972e\"]]",
+      "run_id": "run_3cb6b92cb3b74b59b429474ab9da23da",
+      "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n```\nafter",
+      "text": "before\nafter",
+      "blocks": [
+        {
+          "block_id": "ui_0",
+          "raw_markup": "<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n",
+          "closed": true,
+          "session_id": "original",
+          "message_id": "6",
+          "run_id": "run_3cb6b92cb3b74b59b429474ab9da23da",
+          "stream_message_id": "msg_bce3cfff9c324063be2d6e1a743a972e",
+          "native_identity": "verified",
+          "presentation_key": "[\"original\",[\"run_3cb6b92cb3b74b59b429474ab9da23da\",\"msg_bce3cfff9c324063be2d6e1a743a972e\"]]",
+          "catalog_version": "mimi-ui/1",
+          "status": "cancelled",
+          "state_revision": 0,
+          "state": {
+            "__cl": {},
+            "h": 2
+          },
+          "valid": true,
+          "actions_enabled": false,
+          "diagnostics": [],
+          "html": "<div class=\"gu-err\" role=\"status\">\u672c\u8f6e\u5df2\u53d6\u6d88\uff0c\u52a8\u4f5c\u672a\u542f\u7528</div><div class=\"gu\" data-gu=\"[&quot;[\\&quot;original\\&quot;,[\\&quot;run_3cb6b92cb3b74b59b429474ab9da23da\\&quot;,\\&quot;msg_bce3cfff9c324063be2d6e1a743a972e\\&quot;]]&quot;,&quot;ui_0&quot;]\"><section class=\"gu-card\" data-k=\"k.0\" data-tone=\"plain\"><label class=\"gu-slider\" data-k=\"k.0.0\"><span>h</span><input type=\"range\" min=\"0\" max=\"10\" step=\"1\" value=\"2\" data-gu-slider data-mid=\"[&quot;[\\&quot;original\\&quot;,[\\&quot;run_3cb6b92cb3b74b59b429474ab9da23da\\&quot;,\\&quot;msg_bce3cfff9c324063be2d6e1a743a972e\\&quot;]]&quot;,&quot;ui_0&quot;]\" data-session-id=\"original\" data-message-id=\"6\" data-block-id=\"ui_0\" data-state-revision=\"0\" data-name=\"h\" aria-label=\"h\" disabled><output>2</output></label><div class=\"gu-acts\" data-k=\"k.0.1\"><button type=\"button\" class=\"gu-btn\" data-k=\"k.0.1.0\" data-act=\"gu-btn\" data-mid=\"[&quot;[\\&quot;original\\&quot;,[\\&quot;run_3cb6b92cb3b74b59b429474ab9da23da\\&quot;,\\&quot;msg_bce3cfff9c324063be2d6e1a743a972e\\&quot;]]&quot;,&quot;ui_0&quot;]\" data-session-id=\"original\" data-message-id=\"6\" data-block-id=\"ui_0\" data-state-revision=\"0\" disabled>Continue</button></div></section><div class=\"gu-pend\" data-k=\"k.p\" aria-hidden=\"true\"></div></div>",
+          "plain_text": "****\nh\uff1a2\n\u53ef\u4ee5\u56de\u6211\uff1a\u300cContinue\u300d\n\n\uff08\u5728\u9762\u677f\u91cc\u6253\u5f00\u53ef\u4ee5\u76f4\u63a5\u70b9\uff09",
+          "actions": {}
+        }
+      ],
+      "final_received": true,
+      "terminal": "cancelled",
+      "failure": "cancelled"
+    }
+  ],
+  "observations": [
+    {
+      "name": "run.started",
+      "payload": {
+        "user_message": {
+          "role": "user",
+          "content": "fixed native output"
+        },
+        "runtime": {},
+        "session_id": "original",
+        "run_id": "run_65090fef7bd341f2876c2421e72f8229",
+        "seq": 1,
+        "ts": 1792972101.458271,
+        "native_identity": "pending",
+        "native_message_id": null,
+        "origin_session_id": "original",
+        "stream_message_id": null
+      },
+      "origin_session_id": "original"
+    },
+    {
+      "name": "message.started",
+      "payload": {
+        "message": {
+          "id": "msg_b35961b78e294ccc92e0aeb20ba7c73e",
+          "role": "assistant"
+        },
+        "session_id": "original",
+        "run_id": "run_65090fef7bd341f2876c2421e72f8229",
+        "seq": 2,
+        "ts": 1792972101.458279,
+        "native_identity": "pending",
+        "native_message_id": null,
+        "origin_session_id": "original",
+        "stream_message_id": null
+      },
+      "origin_session_id": "original"
+    },
+    {
+      "name": "assistant.delta",
+      "payload": {
+        "message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e",
+        "delta": "same",
+        "session_id": "original",
+        "run_id": "run_65090fef7bd341f2876c2421e72f8229",
+        "seq": 3,
+        "ts": 1792972101.493836,
+        "native_identity": "pending",
+        "native_message_id": null,
+        "origin_session_id": "original",
+        "stream_message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e"
+      },
+      "origin_session_id": "original"
+    },
+    {
+      "name": "assistant.completed",
+      "payload": {
+        "session_id": "original",
+        "message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e",
+        "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n```\nafter",
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_65090fef7bd341f2876c2421e72f8229",
+          "stream_message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e",
+          "session_id": "original",
+          "message_id": 2,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "failed"
+        },
+        "native_user_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_65090fef7bd341f2876c2421e72f8229",
+          "stream_message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e",
+          "session_id": "original",
+          "message_id": 1,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "failed"
+        },
+        "completed": false,
+        "partial": false,
+        "interrupted": false,
+        "runtime": {},
+        "run_id": "run_65090fef7bd341f2876c2421e72f8229",
+        "seq": 4,
+        "ts": 1792972101.495307,
+        "native_identity": "verified",
+        "native_message_id": "2",
+        "origin_session_id": "original",
+        "stream_message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e"
+      },
+      "origin_session_id": "original"
+    },
+    {
+      "name": "run.failed",
+      "payload": {
+        "session_id": "original",
+        "message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e",
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_65090fef7bd341f2876c2421e72f8229",
+          "stream_message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e",
+          "session_id": "original",
+          "message_id": 2,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "failed"
+        },
+        "native_user_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_65090fef7bd341f2876c2421e72f8229",
+          "stream_message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e",
+          "session_id": "original",
+          "message_id": 1,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "failed"
+        },
+        "completed": false,
+        "partial": false,
+        "interrupted": false,
+        "messages": [
+          {
+            "role": "user",
+            "content": "fixed native output",
+            "timestamp": 1792972101.4939,
+            "_db_persisted": true,
+            "_row_id": 1
+          },
+          {
+            "role": "assistant",
+            "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n```\nafter",
+            "_db_persisted": true,
+            "_row_id": 2,
+            "timestamp": 1792972101.4942782
+          }
+        ],
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0
+        },
+        "runtime": {},
+        "run_id": "run_65090fef7bd341f2876c2421e72f8229",
+        "seq": 5,
+        "ts": 1792972101.495352,
+        "native_identity": "verified",
+        "native_message_id": "2",
+        "origin_session_id": "original",
+        "stream_message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e"
+      },
+      "origin_session_id": "original"
+    },
+    {
+      "name": "run.started",
+      "payload": {
+        "user_message": {
+          "role": "user",
+          "content": "fixed native output"
+        },
+        "runtime": {},
+        "session_id": "original",
+        "run_id": "run_13d82e7a82374f2eb6ac7b9fbe6f96e0",
+        "seq": 1,
+        "ts": 1792972101.997588,
+        "native_identity": "pending",
+        "native_message_id": null,
+        "origin_session_id": "original",
+        "stream_message_id": null
+      },
+      "origin_session_id": "original"
+    },
+    {
+      "name": "message.started",
+      "payload": {
+        "message": {
+          "id": "msg_7a2bce84297c4330b242cee225585c6c",
+          "role": "assistant"
+        },
+        "session_id": "original",
+        "run_id": "run_13d82e7a82374f2eb6ac7b9fbe6f96e0",
+        "seq": 2,
+        "ts": 1792972101.9976,
+        "native_identity": "pending",
+        "native_message_id": null,
+        "origin_session_id": "original",
+        "stream_message_id": null
+      },
+      "origin_session_id": "original"
+    },
+    {
+      "name": "assistant.delta",
+      "payload": {
+        "message_id": "msg_7a2bce84297c4330b242cee225585c6c",
+        "delta": "same",
+        "session_id": "original",
+        "run_id": "run_13d82e7a82374f2eb6ac7b9fbe6f96e0",
+        "seq": 3,
+        "ts": 1792972101.9980538,
+        "native_identity": "pending",
+        "native_message_id": null,
+        "origin_session_id": "original",
+        "stream_message_id": "msg_7a2bce84297c4330b242cee225585c6c"
+      },
+      "origin_session_id": "original"
+    },
+    {
+      "name": "assistant.completed",
+      "payload": {
+        "session_id": "original",
+        "message_id": "msg_7a2bce84297c4330b242cee225585c6c",
+        "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n```\nafter",
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_13d82e7a82374f2eb6ac7b9fbe6f96e0",
+          "stream_message_id": "msg_7a2bce84297c4330b242cee225585c6c",
+          "session_id": "original",
+          "message_id": 4,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "cancelled"
+        },
+        "native_user_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_13d82e7a82374f2eb6ac7b9fbe6f96e0",
+          "stream_message_id": "msg_7a2bce84297c4330b242cee225585c6c",
+          "session_id": "original",
+          "message_id": 3,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "cancelled"
+        },
+        "completed": false,
+        "partial": false,
+        "interrupted": true,
+        "runtime": {},
+        "run_id": "run_13d82e7a82374f2eb6ac7b9fbe6f96e0",
+        "seq": 4,
+        "ts": 1792972102.002454,
+        "native_identity": "verified",
+        "native_message_id": "4",
+        "origin_session_id": "original",
+        "stream_message_id": "msg_7a2bce84297c4330b242cee225585c6c"
+      },
+      "origin_session_id": "original"
+    },
+    {
+      "name": "run.cancelled",
+      "payload": {
+        "session_id": "original",
+        "message_id": "msg_7a2bce84297c4330b242cee225585c6c",
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_13d82e7a82374f2eb6ac7b9fbe6f96e0",
+          "stream_message_id": "msg_7a2bce84297c4330b242cee225585c6c",
+          "session_id": "original",
+          "message_id": 4,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "cancelled"
+        },
+        "native_user_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_13d82e7a82374f2eb6ac7b9fbe6f96e0",
+          "stream_message_id": "msg_7a2bce84297c4330b242cee225585c6c",
+          "session_id": "original",
+          "message_id": 3,
+          "native_identity": "verified",
+          "role": "user",
+          "run_status": "cancelled"
+        },
+        "completed": false,
+        "partial": false,
+        "interrupted": true,
+        "messages": [
+          {
+            "role": "user",
+            "content": "fixed native output",
+            "_db_persisted": true,
+            "display_metadata": {
+              "ui26_chat_identity_v1": {
+                "origin_session_id": "original",
+                "run_id": "run_65090fef7bd341f2876c2421e72f8229",
+                "stream_message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e",
+                "session_id": "original",
+                "message_id": 1,
+                "native_identity": "verified",
+                "role": "user",
+                "run_status": "failed"
+              }
+            },
+            "timestamp": 1792972101.4939
+          },
+          {
+            "role": "assistant",
+            "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n```\nafter",
+            "_db_persisted": true,
+            "display_metadata": {
+              "ui26_chat_identity_v1": {
+                "origin_session_id": "original",
+                "run_id": "run_65090fef7bd341f2876c2421e72f8229",
+                "stream_message_id": "msg_b35961b78e294ccc92e0aeb20ba7c73e",
+                "session_id": "original",
+                "message_id": 2,
+                "native_identity": "verified",
+                "role": "assistant",
+                "run_status": "failed"
+              }
+            },
+            "timestamp": 1792972101.4942782
+          },
+          {
+            "role": "user",
+            "content": "fixed native output",
+            "timestamp": 1792972101.998112,
+            "_db_persisted": true,
+            "_row_id": 3
+          },
+          {
+            "role": "assistant",
+            "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n```\nafter",
+            "_db_persisted": true,
+            "_row_id": 4,
+            "timestamp": 1792972101.9986339
+          }
+        ],
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0
+        },
+        "runtime": {},
+        "run_id": "run_13d82e7a82374f2eb6ac7b9fbe6f96e0",
+        "seq": 5,
+        "ts": 1792972102.00246,
+        "native_identity": "verified",
+        "native_message_id": "4",
+        "origin_session_id": "original",
+        "stream_message_id": "msg_7a2bce84297c4330b242cee225585c6c"
+      },
+      "origin_session_id": "original"
+    },
+    {
+      "name": "assistant.completed",
+      "payload": {
+        "session_id": "original",
+        "run_id": "run_3cb6b92cb3b74b59b429474ab9da23da",
+        "message_id": "msg_bce3cfff9c324063be2d6e1a743a972e",
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_3cb6b92cb3b74b59b429474ab9da23da",
+          "stream_message_id": "msg_bce3cfff9c324063be2d6e1a743a972e",
+          "session_id": "original",
+          "message_id": 6,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "cancelled"
+        },
+        "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n```\nafter",
+        "interrupted": true,
+        "native_identity": "verified",
+        "native_message_id": "6",
+        "origin_session_id": "original",
+        "stream_message_id": "msg_bce3cfff9c324063be2d6e1a743a972e"
+      },
+      "origin_session_id": "original"
+    },
+    {
+      "name": "run.cancelled",
+      "payload": {
+        "session_id": "original",
+        "run_id": "run_3cb6b92cb3b74b59b429474ab9da23da",
+        "message_id": "msg_bce3cfff9c324063be2d6e1a743a972e",
+        "native_message_identity": {
+          "origin_session_id": "original",
+          "run_id": "run_3cb6b92cb3b74b59b429474ab9da23da",
+          "stream_message_id": "msg_bce3cfff9c324063be2d6e1a743a972e",
+          "session_id": "original",
+          "message_id": 6,
+          "native_identity": "verified",
+          "role": "assistant",
+          "run_status": "cancelled"
+        },
+        "content": "before\n```mimi-ui\n<Card><Slider name=\"h\" value=\"2\"/><Actions><Button turn=\"Read {h} hours\">Continue</Button></Actions></Card>\n```\nafter",
+        "interrupted": true,
+        "native_identity": "verified",
+        "native_message_id": "6",
+        "origin_session_id": "original",
+        "stream_message_id": "msg_bce3cfff9c324063be2d6e1a743a972e"
+      },
+      "origin_session_id": "original"
+    }
+  ]
+}

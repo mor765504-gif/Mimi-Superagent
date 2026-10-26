@@ -1,0 +1,305 @@
+{
+  "created_at": "2026-10-26T00:31:07.298515+00:00",
+  "scope": "I0 shared integration construction, not RC/production acceptance",
+  "manifest_path": ".local/integration-inputs-a7.json",
+  "manifest_sha256": "52b32d49a4bb7d199f4ae15a7d83973c32263ecf7f34e27dff027c174078bc0c",
+  "inputs": [
+    {
+      "id": "U01",
+      "feature_id": "target_role",
+      "lab_head": "2c34c86b2aab81b7f75ff54fbabf2b443be63514",
+      "backend_head": "679dad33c6dbf9c481f721aef30203584ab2e34f"
+    },
+    {
+      "id": "U02",
+      "feature_id": "groups",
+      "lab_head": "07e7f68d39ba5429d8c972b1c503debf51a666ba",
+      "backend_head": "71a508929e94eaf649b7feb64e579cd94d2a1c2b"
+    },
+    {
+      "id": "U03",
+      "feature_id": "mimi_today_brief",
+      "lab_head": "846001ef0921a7844104a87cd993130b8d8fc92b",
+      "backend_head": "29228778ec9a56d65ab446b30df97166ac15d4da"
+    },
+    {
+      "id": "U04",
+      "feature_id": "mimi_tasks",
+      "lab_head": "6da6e2c6cfe40cc12cc1864680a16730342a637a",
+      "backend_head": "2711a7572ab56ee08a8f92b436d7b38478ca2ada"
+    },
+    {
+      "id": "U05",
+      "feature_id": "mimi_memory",
+      "lab_head": "bd5e547168b0306da100ec8cf96dc34651469e98",
+      "backend_head": "c64f9c74a24073a6d9695dbaf3458706710c27a8"
+    },
+    {
+      "id": "U06",
+      "feature_id": "mimi_feed_source",
+      "lab_head": "102ab413849c49cc2ad69c3ef96ccf7362646e09",
+      "backend_head": "ed471ba0a4e2466754091b203d9528b3db2d4767"
+    },
+    {
+      "id": "U07",
+      "feature_id": "connections",
+      "lab_head": "336f59208180da5a3a29b1defdef2101dd0f799c",
+      "backend_head": "9696186e806775b7ca03746ff00e36e13dcccbb6"
+    },
+    {
+      "id": "U08",
+      "feature_id": "preferences",
+      "lab_head": "527e72aac947397d0f7ed2f978d91bd41cc9858b",
+      "backend_head": "d84b82efc6b71e23e2ee31a903d1692e731d5bb4"
+    },
+    {
+      "id": "U09",
+      "feature_id": "attachments",
+      "lab_head": "0d91bb21ebabae685401b2e40e740e480a41b54e",
+      "backend_head": "d77f3da6a0187a3f7c14cc515b23e3587f74f4ca"
+    },
+    {
+      "id": "U10",
+      "feature_id": "asr",
+      "lab_head": "71df96dac56b176833204749d85b8cbb0443398c",
+      "backend_head": "7ced75dbc25584c3d41663b783f2e7f5fd28d03c"
+    },
+    {
+      "id": "U11",
+      "feature_id": "approval",
+      "lab_head": "c553b433866b6d2249007e9b3a8f9e5637f8c1b2",
+      "backend_head": "625182bf1b2fc886604d75dcec6314b100f49544"
+    },
+    {
+      "id": "U12",
+      "feature_id": "notifications",
+      "lab_head": "438fedc0f84931cd812143aadb43311b500d2479",
+      "backend_head": "30feeb7a471fc83171d628ca0198facc8cd2ff38"
+    },
+    {
+      "id": "U13",
+      "feature_id": "gu_renderer",
+      "lab_head": "6d0f1b65a7c6e46cc59cfec7ddbbeb932be1cc1f",
+      "backend_head": "c04408dedaee7cace8de8c5bc3eea24a32c2f6e9"
+    },
+    {
+      "id": "U14",
+      "feature_id": "gu_actions",
+      "lab_head": "00ab13cc10e0356843aeddd85084eb711bc874a5",
+      "backend_head": "102588b0128bf66920cc7c40c865e1ebb7b3ac71"
+    },
+    {
+      "id": "U15",
+      "feature_id": "org_formal",
+      "lab_head": "812c7eb8b73eb52a1e9dc62cfcba44863fe4696c",
+      "backend_head": "e42b527934ecdf7548ba4a0cde56e50a47466d04"
+    },
+    {
+      "id": "U16",
+      "feature_id": "org_actual",
+      "lab_head": "15b1e2a4386013203c02832cc5ccb1cbfd08c16e",
+      "backend_head": "88ae2090e2f487218a361c7158b05a0dce371360"
+    },
+    {
+      "id": "U17",
+      "feature_id": "workshop_hold_stop",
+      "lab_head": "1e2e34de2f01fd10430912137d494b2781540ade",
+      "backend_head": "a792bf0c858619a47d514c377f22da65977dc0b2"
+    },
+    {
+      "id": "U18",
+      "feature_id": "workshop_redo",
+      "lab_head": "284264f161a03368b9b1179aebfb351945801640",
+      "backend_head": "75492eeecb7d2a85dfe061968f5cbb42f66c138c"
+    },
+    {
+      "id": "U19",
+      "feature_id": "workshop_accept",
+      "lab_head": "7efcdf8d4391947e48792de5329b4a9f6d439b12",
+      "backend_head": "64e5ed536a0656a45d8a50dc57b71cf5cc468857"
+    },
+    {
+      "id": "U20",
+      "feature_id": "workshop_deliver",
+      "lab_head": "0820c4f7e7ecc49733a84074c72d4cb596771bb8",
+      "backend_head": "fe52d57f622c58a830537baadfdde4bddce0ea97"
+    },
+    {
+      "id": "U21",
+      "feature_id": "workshop_flags",
+      "lab_head": "3c42329064ba421230d51b3f48515b07bf323b80",
+      "backend_head": "89090e7cff99044ad1e1a17d5a4c2121194253e8"
+    },
+    {
+      "id": "U22",
+      "feature_id": "routines_guard",
+      "lab_head": "da594981960f41a744758dfd6625936d367e5bf0",
+      "backend_head": "bd76f9350bdc1cba93ff37e0392522cc20507834"
+    },
+    {
+      "id": "U23",
+      "feature_id": "mimi_goals",
+      "lab_head": "c9a598358e2632a345897ebf8f34806fde41d7e8",
+      "backend_head": "b139587bcdcef8917e00fb86d1c67ad30d584529"
+    },
+    {
+      "id": "U24",
+      "feature_id": "mimi_feed_state",
+      "lab_head": "55e246d6cc38dad993855b33813b4fbe444e7a43",
+      "backend_head": "4867db4e5ff4e773d722e249cd9f49e6ddb831e0"
+    },
+    {
+      "id": "U25",
+      "feature_id": "chat_feedback",
+      "lab_head": "4e409d5cc90cd8138c95ec1e8f0d053bccf07b29",
+      "backend_head": "487c06c57e6e81a278b096aa293f5fb6d281202d"
+    },
+    {
+      "id": "U26",
+      "feature_id": "gu_injection",
+      "lab_head": "ede34ac717abc332020a27edbec2194d16c2dbfe",
+      "backend_head": "607e393841a0c95b84774e0b30cfa3dc587c899d"
+    }
+  ],
+  "repos": {
+    "ui": {
+      "start": "7aa634361c80d9e2919a7c02d61a3ad34a39b418",
+      "merged_head": "0095917d5ad89eb87d9908c17299553aaf89eae1",
+      "first_parent_input_merges": [
+        "0095917d5ad89eb87d9908c17299553aaf89eae1 Merge commit 'da594981960f41a744758dfd6625936d367e5bf0' into codex/ui26-i0",
+        "da2ee4506efabc1ac6f865989f3e0a1f6b5e4672 Merge commit '1e2e34de2f01fd10430912137d494b2781540ade' into codex/ui26-i0",
+        "aced83b15245bd1160dbf4b9fe2eaa9ca9539781 Merge commit '812c7eb8b73eb52a1e9dc62cfcba44863fe4696c' into codex/ui26-i0",
+        "09f1c8a55843ce3e1c3b6f4d0d857da9bd50d80d Merge commit '438fedc0f84931cd812143aadb43311b500d2479' into codex/ui26-i0",
+        "84c68a0f9f6f070164403ecee9e30af46d696695 Merge commit 'c553b433866b6d2249007e9b3a8f9e5637f8c1b2' into codex/ui26-i0",
+        "d44f79e8acf5bcee820277b8dedfcf61ae509165 Merge commit '527e72aac947397d0f7ed2f978d91bd41cc9858b' into codex/ui26-i0",
+        "b4bd2f7edea8b53d40def07258d097ac0a99d0a9 Merge commit '336f59208180da5a3a29b1defdef2101dd0f799c' into codex/ui26-i0",
+        "1a1155e07ff6112cb40a61f5ce1a9ba679f3b44b Merge commit '2c34c86b2aab81b7f75ff54fbabf2b443be63514' into codex/ui26-i0"
+      ],
+      "working_files": {
+        "tests/integration/ui26/credential_handle_check.py": "f85d64d6d077b3ebf517f4ffd5ffe7c6a97f603ad8125bebeaf4cbd72be69fd7",
+        "tests/integration/ui26/model_host.py": "46e18a8933f591a646f6e02298c9eba83c9d73679492e71772e4429a048d00a7",
+        "tests/integration/ui26/model_journey.py": "3f5e4797cf8c2eb5fbfc4e4c4e18c418af69d55387d5144bfba6f285dc3d0f3e",
+        "tests/integration/ui26/model_leaf.py": "8f2349871cf099957d75a2212adceff452067487f1e2a3edbe0931e900cdaaaf",
+        "tests/integration/ui26/native-browser-check.mjs": "34ae1af266269037cbc34bc699a89ceea7adcfb6bba37ccf48e234a645c0b2a0",
+        "tests/integration/ui26/native_producers.py": "156145817c431a1f37aca0252d72b07939a842d423c4ef9a97d251790218c09d",
+        "tests/integration/ui26/test_source_factory.py": "b73745144f7cf4ac61235e4a435eca92a812133ede323391f5fcf563b69e4d19",
+        "tests/integration/ui26/test_workshop.py": "6122976393a9c2f29c839414ce0bae69b326985ed1ea9ab744248b60a0b4095b",
+        "tests/integration/ui26/workshop-browser-check.mjs": "e8b5cfbeef7caefaca0749ba23a79408d8fa209f5dbf49dc680395f1087409aa",
+        "tests/integration/ui26/workshop_browser_host.py": "1477ff8d7cb6048e21245735f2a66538bf6e281d2ace170036b1f5df59d0789e",
+        "tests/integration/ui26/workshop_candidate.py": "7236b5ea9db39577eb8b215380c1388c9e24144ac00e46ae06a67f9b76bafe0d",
+        "tests/integration/vps/model-requirements.txt": "30628294bfb414e8c20076642ad05259a020c0a025ba232c84a9d4f994babeeb",
+        "tools/run-ui26-model.py": "67e65ad570660e24d401519808d668c479d8deadac769209f60df41ad2a31b9b",
+        "server/shared/ui26_host.py": "338232f091f7996d8878c3d96761781dcff5cf1335c2e03e22ed7b25cd761874",
+        "tests/integration/ui26/browser-check.mjs": "4e0d9c04fa1bd4f5af922a79846c336d1bb7305905482a0818295f09d4ff1392",
+        "tests/integration/ui26/isolated_host.py": "0fda7c6c9a43272b9a9c16000f7ab5643f7c3bc98919b899ec2e27db536e6f82",
+        "tests/integration/vps/README.md": "4b054ccbc83352390d6278d542f403debf9b8bf350504c318fe88cf78e6e2600",
+        "tests/integration/vps/stage-native.sh": "781054ee41f461324718666653faa6681cb7a695219da314f2dd5a7fa5e20bd7",
+        "tools/run-ui26.py": "b535a32f8f9b3ad1139aa7a4d3a68b2d68e1aefe18f74daab72b40a9e139f048"
+      }
+    },
+    "backend": {
+      "start": "dc938d526f9be21482c39272c8edeedade6db05d",
+      "merged_head": "b94e52af927272c0025bff2acebab32ae47c556d",
+      "first_parent_input_merges": [
+        "b94e52af927272c0025bff2acebab32ae47c556d Merge commit 'bd76f9350bdc1cba93ff37e0392522cc20507834' into codex/ui26-i0-backend",
+        "ed79bf21c751c769902124b74c667a8324cf7fd1 Merge commit '625182bf1b2fc886604d75dcec6314b100f49544' into codex/ui26-i0-backend",
+        "2a7ab2cea3c8ad8773e07cf049e89e595ba18d76 Merge commit 'd84b82efc6b71e23e2ee31a903d1692e731d5bb4' into codex/ui26-i0-backend",
+        "0f64a6dcd6676de88a61c850aac24ae0f0feffe4 Merge commit '9696186e806775b7ca03746ff00e36e13dcccbb6' into codex/ui26-i0-backend",
+        "1d899200738efbf76df9902fba513866f3538caf Merge commit '679dad33c6dbf9c481f721aef30203584ab2e34f' into codex/ui26-i0-backend"
+      ],
+      "working_files": {
+        "deploy/mimi_cli/ui26_host.py": "7e20823e03a86af02f341ba0eb97d12fab06cc85915d744b1e8b0d440eb07c96"
+      }
+    }
+  },
+  "all_52_inputs_are_ancestors": true,
+  "owner_further_committed_heads_not_consumed": [
+    {
+      "id": "U07",
+      "repository": "lab",
+      "frozen": "336f59208180da5a3a29b1defdef2101dd0f799c",
+      "committed_head_observed": "4169249fff6f5bafb13c090a7b2208bb59a2478c",
+      "consumed": false
+    },
+    {
+      "id": "U07",
+      "repository": "backend",
+      "frozen": "9696186e806775b7ca03746ff00e36e13dcccbb6",
+      "committed_head_observed": "1caa5f2251cbe88cee5d6194fd9d6fa75b2e2444",
+      "consumed": false
+    },
+    {
+      "id": "U10",
+      "repository": "lab",
+      "frozen": "71df96dac56b176833204749d85b8cbb0443398c",
+      "committed_head_observed": "10cb68313f20fc0d1f2bad7d82220ce71a0e4143",
+      "consumed": false
+    },
+    {
+      "id": "U10",
+      "repository": "backend",
+      "frozen": "7ced75dbc25584c3d41663b783f2e7f5fd28d03c",
+      "committed_head_observed": "1dfdd015e6db92783e90b3bc0b90e01babf54622",
+      "consumed": false
+    },
+    {
+      "id": "U11",
+      "repository": "lab",
+      "frozen": "c553b433866b6d2249007e9b3a8f9e5637f8c1b2",
+      "committed_head_observed": "926bc6f28619ceb3ea47b3b0981fcb20d2a15bfc",
+      "consumed": false
+    },
+    {
+      "id": "U11",
+      "repository": "backend",
+      "frozen": "625182bf1b2fc886604d75dcec6314b100f49544",
+      "committed_head_observed": "4d91031f4c8151fcea4f13ceb8ba2d2053069bae",
+      "consumed": false
+    },
+    {
+      "id": "U22",
+      "repository": "lab",
+      "frozen": "da594981960f41a744758dfd6625936d367e5bf0",
+      "committed_head_observed": "20e044403ad51e4ddc155c3a0179b4dcbf0ec493",
+      "consumed": false
+    },
+    {
+      "id": "U22",
+      "repository": "backend",
+      "frozen": "bd76f9350bdc1cba93ff37e0392522cc20507834",
+      "committed_head_observed": "64c6e9712dd5d3d51aa168363150a02950fa8b11",
+      "consumed": false
+    }
+  ],
+  "native": {
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "archive_sha256": "400f709e740521c52f78c5af8e1360016319b0d74d633ff7c70fddc473831ba2",
+    "patched_files": {
+      "gateway/platforms/api_server.py": "7013142419ed033bc1a2b6869302702df5cd5c381870f05979775a7c0c2cd532",
+      "agent/turn_finalizer.py": "5e3735c2651bedcd757d559eb2215233efa1f4c7e03caf08081407b5d64d8300",
+      "agent/turn_context.py": "d7246df8b2b821040602b90f26c5ca36970004e3c379d44a31aa0c61c215d60d",
+      "gateway/platforms/api_server_runs.py": "970e6a4b6ea2ea599ebc2800c9b503f0d614c9ce29b97e0557e671661989268f",
+      "agent/tool_executor.py": "515676a9173e0ff4c7475d87ff2783a81f60bec00165650f34635a259ff2c981",
+      "tools/approval_gateway_wait.py": "1c08bc976f30c4a8f0d0f6ed5b5cccaea5858dea71c8b08e07c3c0ff0cc2d716",
+      "tools/terminal_tool.py": "abaaa92f9a31a20c5665da435fcc5cc5b0704c541def895f576c4abffeaea555",
+      "ui26_message_identity.py": "a6759ec403ef6b85b033d9c98d18470b62ef9ac8a396c11b422847e5c4082077",
+      "cron/executions.py": "b86f5b88e2081e133f96bac039c1e2b882b3975a5c72a1384630b484e653fd31",
+      "cron/scheduler.py": "088704cc3447bb87514d1568ae5fc2a401e4e6ba966bc8c297a65377dc500851",
+      "cron/scheduler_tick.py": "4a6a1e08d772869393d1e15347560a5fd8f2da8c1fb4c882898f8a0d03c62504"
+    }
+  },
+  "unchanged_original_gates": {
+    "tests/integration/ui26/test_owner_gates.py": "6fa4c3836886065fd22ced414fe3db38aa308c3075a0d8241fbdee9e07cd9701"
+  },
+  "state_observation": {
+    "sha256": "da2d17dea257265a615d53c94ab6d68ab498551267c234acdd54a1fe9f76bcbf",
+    "milestones": {
+      "CODE_INTEGRATED": false,
+      "RC_ACCEPTED": false,
+      "PRODUCTION_ACCEPTED": false
+    },
+    "edited": false
+  },
+  "new_source_commit_push": "C0 reserved; shared source is uncommitted",
+  "local_input_merges_only": true
+}

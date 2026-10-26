@@ -1,0 +1,152 @@
+{
+  "review": "PASS",
+  "all_13_test_and_fixture_method_ASTs_unchanged": true,
+  "direct_test_counts": {
+    "_PublicExtractFixture": 0,
+    "CoreFoundationClosureTests": 1,
+    "PublicExtractTests": 10
+  },
+  "installed_student_selection": {
+    "inspection_only": true,
+    "loader": "loadTestsFromNames(expected)",
+    "expected_count": 5,
+    "names": [
+      "test_finite_distribution_inventory_preflight_installed_uninstall_retains_unowned",
+      "test_actual_installed_main_broker_replay_memory_mail_and_denials",
+      "test_installed_main_invalid_memory_mail_student_refuse_before_store",
+      "test_actual_installed_native_bytes_dates_apply_original_replay_and_unowned_deps",
+      "test_actual_installed_native_wrong_identity_and_partial_unknown_coverage_refuse"
+    ],
+    "all_selected_methods_exist": true,
+    "same_change_collection_conflict": false,
+    "execution": "NOT_RUN"
+  },
+  "lifecycle": {
+    "green": {
+      "evidence": "tests/features/i0_ci_closure/i0-attempt24-logs/green/lifecycle/test_actual_extracted_cli_installed_offline_lifecycle/public-extract-ky3fwedy/result.json",
+      "state": "passed_offline_cli",
+      "file_count": 260,
+      "steps": [
+        {
+          "actual_exit_code": 0,
+          "probe": "extracted_origins"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "install"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "installed_origins"
+        },
+        {
+          "actual_exit_code": 1,
+          "probe": "doctor"
+        },
+        {
+          "actual_exit_code": 1,
+          "probe": "status"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "seed"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "backup"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "verify"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "restore"
+        },
+        {
+          "actual_exit_code": 1,
+          "probe": "existing_target"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "uninstall"
+        }
+      ],
+      "data_preserved": true,
+      "receipt_unchanged_before_uninstall": true,
+      "source_unchanged": true,
+      "runtime_activated": false
+    },
+    "module": {
+      "evidence": "tests/features/i0_ci_closure/i0-attempt24-logs/module/lifecycle/test_actual_extracted_cli_installed_offline_lifecycle/public-extract-viiq22y4/result.json",
+      "state": "passed_offline_cli",
+      "file_count": 260,
+      "steps": [
+        {
+          "actual_exit_code": 0,
+          "probe": "extracted_origins"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "install"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "installed_origins"
+        },
+        {
+          "actual_exit_code": 1,
+          "probe": "doctor"
+        },
+        {
+          "actual_exit_code": 1,
+          "probe": "status"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "seed"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "backup"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "verify"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "restore"
+        },
+        {
+          "actual_exit_code": 1,
+          "probe": "existing_target"
+        },
+        {
+          "actual_exit_code": 0,
+          "probe": "uninstall"
+        }
+      ],
+      "data_preserved": true,
+      "receipt_unchanged_before_uninstall": true,
+      "source_unchanged": true,
+      "runtime_activated": false
+    }
+  },
+  "final_source_sha256": "ae3e9c3e7aaf2873eb51ec9d8dd8249bdf45191d623803f2bf8bf131458cee2f",
+  "head": {
+    "ui": "6bff631ad9f8b87b457c709e2a838d9c5b656403",
+    "backend": "901d2f0117e153fa518125e0681a825e4b1a3d34"
+  },
+  "diff_check": {
+    "ui": 0,
+    "backend": 0
+  },
+  "tracked_changed_paths": {
+    "ui": [],
+    "backend": [
+      "deploy/mimi_cli/tests/test_public_extract.py"
+    ]
+  },
+  "stop_requested": false
+}

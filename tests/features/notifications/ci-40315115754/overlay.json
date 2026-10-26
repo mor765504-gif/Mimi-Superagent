@@ -1,0 +1,7 @@
+{
+  "adapters/lark_status/tests/test_wecom_brief_render.py": "63f3d5fd8a53ad5fd9dc1f334a4710c56a6da721d76b9304ff8ae7066cb73c1f",
+  "adapters/p34_host/tests/test_g2_identity_boundary.py": "5b87fbd54c4af37eae86c473e683503563705017c9d4dc4f858a0db9a57fcefb",
+  "adapters/tests/test_share_intake_apply.py": "b546f996264a09a6cbcd0cae84d32c0723c139952f0eb5092aef28913b7a49be",
+  "core/tests/test_ui26_notifications.py": "6c33564286b31e700a86050268ba4a8c0bc74d4be951f5ce9c87e902b16f3558",
+  "sre/tests/test_notify_backend.py": "f09c50bd82f7f30d05208a1a490fa08be0eee7d28f9d3509751635825a99f869"
+}

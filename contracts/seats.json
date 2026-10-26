@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mimi:ui26:seats:v1",
+  "title": "U15 read-only seats registry projection",
+  "type": "object",
+  "required": ["contract_version", "source", "version", "as_of", "seats", "instances", "diagnostics"],
+  "properties": {
+    "contract_version": {"const": "seats.v1"},
+    "source": {"type": "object", "required": ["kind", "id", "readable"], "properties": {"kind": {"enum": ["registry", "fixture"]}, "id": {"type": "string", "minLength": 1}, "readable": {"const": true}}},
+    "version": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+    "as_of": {"type": "string", "format": "date-time"},
+    "seats": {"type": "array", "items": {"$ref": "#/$defs/seat"}},
+    "instances": {"oneOf": [{"type": "null"}, {"type": "array", "items": {"type": "object", "required": ["run_id", "spawned_by", "seat", "status"], "properties": {"run_id": {"type": "string"}, "spawned_by": {"type": "string"}, "seat": {"type": "string"}, "status": {"enum": ["run", "running"]}}}}]},
+    "diagnostics": {"type": "array", "items": {"type": "object", "required": ["path", "message", "severity"], "properties": {"path": {"type": "string"}, "message": {"type": "string"}, "severity": {"enum": ["error", "warning"]}}}}
+  },
+  "$defs": {
+    "seat": {
+      "type": "object",
+      "required": ["id", "seat_id", "name", "layer", "parent", "status", "runtime_availability"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$"},
+        "seat_id": {"type": "string", "description": "Exact alias of registry id; never display name. Producer enforces equality and unique IDs."},
+        "name": {"type": "string", "minLength": 1},
+        "layer": {"enum": ["apex", "middle", "core", "techno", "support"]},
+        "parent": {"type": ["string", "null"]},
+        "status": {"enum": ["active", "paused", "archived"]},
+        "called_via": {"type": ["array", "null"], "items": {"type": "string"}},
+        "runtime_availability": {"const": "unknown", "description": "Active registration is not a runtime/model health claim."},
+        "entry": {"description": "Native registry value preserved; absent/null is unconfigured."},
+        "model": {"description": "Native registry value preserved."},
+        "memory": {"description": "Native registry value preserved."},
+        "permissions": {"description": "Native registry policy for display only; host identity authorizes navigation and downstream dispatch."},
+        "spawn": {"description": "Native registry spawn policy, including temps_only; temporary executions are not formal seats."},
+        "budget": {"description": "Native registry value preserved."}
+      }
+    }
+  },
+  "x-ui26-consumers": ["U01", "U02", "U16"],
+  "x-ui26-errors": ["AUTH_REQUIRED", "SEAT_ACCESS_DENIED", "REGISTRY_NOT_CONFIGURED", "REGISTRY_UNREADABLE", "REGISTRY_INVALID", "REGISTRY_TOO_LARGE", "EXAMPLE_NOT_REGISTRY", "FIXTURE_FORBIDDEN", "YAML_RUNTIME_REQUIRED", "INSTANCES_INVALID"],
+  "x-ui26-notes": "GET /api/features/org_formal/registry is implemented by U15 register(app). source.id is a host-supplied nonsecret label, not a client file path. version hashes the actual file bytes. No browser write route. instances=null means unobserved, not zero. Display fields retain native schema values; required invalid records fail the projection with located diagnostics. This schema describes the U15 projection, not a newly invented Core persistence schema."
+}

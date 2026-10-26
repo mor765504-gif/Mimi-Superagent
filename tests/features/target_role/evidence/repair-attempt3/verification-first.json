@@ -1,0 +1,117 @@
+[
+  {
+    "command": [
+      "/Users/run176504/.local/share/uv/tools/browser-use/bin/python",
+      ".local/backend/tests/ui26/target_role/test_message_identity.py",
+      "-v"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U01",
+    "exit": 0,
+    "status": "PASS",
+    "log": "native-message-identity.log",
+    "env": {
+      "NET": "0",
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/U01/.local/backend:/Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/lib/python3.11/site-packages"
+    }
+  },
+  {
+    "command": [
+      "node",
+      "--experimental-loader",
+      "./tests/features/target_role/consumer-loader.mjs",
+      "--test",
+      "tests/features/target_role/chat.test.mjs"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U01",
+    "exit": 0,
+    "status": "PASS",
+    "log": "chat-session.log",
+    "env": {
+      "NET": "0",
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/U01/.local/backend:/Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/lib/python3.11/site-packages"
+    }
+  },
+  {
+    "command": [
+      "/Users/run176504/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/target_role",
+      "-p",
+      "test_adapter.py",
+      "-v"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U01",
+    "exit": 0,
+    "status": "PASS",
+    "log": "adapter.log",
+    "env": {
+      "NET": "0",
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/U01/.local/backend:/Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/lib/python3.11/site-packages"
+    }
+  },
+  {
+    "command": [
+      "/Users/run176504/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/target_role",
+      "-p",
+      "test_repair.py",
+      "-v"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U01",
+    "exit": 1,
+    "status": "FAIL",
+    "log": "group-injection-a2.log",
+    "env": {
+      "NET": "0",
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/U01/.local/backend:/Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/lib/python3.11/site-packages"
+    }
+  },
+  {
+    "command": [
+      "/Users/run176504/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/tests/ui26/target_role",
+      "-p",
+      "test_dispatch.py",
+      "-v"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U01",
+    "exit": 0,
+    "status": "PASS",
+    "log": "dispatch.log",
+    "env": {
+      "NET": "0",
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/U01/.local/backend:/Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/lib/python3.11/site-packages"
+    }
+  },
+  {
+    "command": [
+      "node",
+      "tests/features/target_role/run-identity-browser.mjs"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U01",
+    "exit": 0,
+    "status": "PASS",
+    "log": "identity-browser.log",
+    "env": {
+      "NET": "0",
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/U01/.local/backend:/Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/lib/python3.11/site-packages"
+    }
+  }
+]

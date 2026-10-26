@@ -1,0 +1,13 @@
+{
+  "web/features/chat_feedback/feature.js": "b42b5bef87eb0e8d789418f53cc551576c023a3c51e2d702be7dcbf22fb06724",
+  "server/features/chat_feedback/feature.py": "9ec18cb5ade18b8f93846cbb27d78c8f31d6ef1a92e92aeb860c5010fa1a97d7",
+  "server/features/chat_feedback/core_client.py": "5c008c969c50c02fadce9c0ea3f96f9491cd04a9c9f2e321b0db6201ae9645ce",
+  ".local/backend/core/assisthub_core/chat_feedback.py": "e563a55ce4d43f7f42e51eb1fb1579294781e6f8e5aae0d607b65435b82975de",
+  ".local/backend/core/assisthub_core/ui26_schema_chat_feedback.sql": "d28495849ef2ba913c22aa6cc8f2b4e1a8f9c264ef81c1d832ed1309eb5e1ef7",
+  ".local/backend/core/tests/test_ui26_chat_feedback.py": "146082c4a6e6b7f52bf313a7e23cddd8a3251b91f9e5881fd689bcc3fcb9d7c2",
+  ".local/backend/tests/ui26/chat_feedback/test_ipc.py": "22b313ef2275db35d79ad4d482ca0c8a4ea6560664b47337d47952b60b892ed6",
+  "tests/features/chat_feedback/serve_fixture.py": "8cd70412eb61b4a4e865031d77da1e52ffb6f2f215523e10ff02032968f092e6",
+  "tests/features/chat_feedback/test_contract.py": "366af0dca710ad9b4ba66e27070fc13004e925c95cb50939a4ef6f8c812ebe65",
+  "tests/features/chat_feedback/journey.spec.mjs": "e63ad8ee2ce2348a04d90c0f1fcc2ea31ad78ea07c83782f6b38e3a0892c90e3",
+  "tests/features/chat_feedback/feature.test.mjs": "9bc207c55428e8e7b71d717f50283b0fea8e7958c71a1b26c8699af4ecb9bb6c"
+}

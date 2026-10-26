@@ -1,0 +1,262 @@
+{
+  "package": "U14 attempt2",
+  "scope": "original-owner bounded producer repair candidate; not final acceptance",
+  "fixed_refs_from_user": {
+    "lab": "00ab13cc10e0356843aeddd85084eb711bc874a5",
+    "backend": "102588b0128bf66920cc7c40c865e1ebb7b3ac71"
+  },
+  "refs_verified": "not queried; no Git commands; source byte hashes bind actual test inputs",
+  "product_files": {
+    "web/features/gu_actions/feature.js": "f0622e7c3d621f03b87c3d8c39c32919a807f1b3956705c2cb45f2069ac62ead"
+  },
+  "consumer_sha256": "8b8942f67c602e55720b4b545c79477888d6576262e9f2c8042ae812f19fa97e",
+  "checks": [
+    {
+      "stage": "exact_U13_original_probe",
+      "status": "FAIL",
+      "exit": 0,
+      "actual": "expected-defect probe passes by exposing compatibility FAIL [0,0]",
+      "evidence": "probe.log"
+    },
+    {
+      "stage": "same_focused_assertions_before",
+      "status": "FAIL",
+      "exit": 1,
+      "actual": "12 pass / 8 fail",
+      "evidence": "red-final.log"
+    },
+    {
+      "stage": "focused_after",
+      "status": "PASS",
+      "exit": 0,
+      "actual": "20 pass / 0 fail; actual mounted modules, HTTP/clipboard fixtures",
+      "evidence": "green-final.log"
+    },
+    {
+      "stage": "native_original_operations",
+      "status": "PASS",
+      "exit": 0,
+      "actual": "10 pass / 0 fail; real isolated native/Core, synthetic local model leaf",
+      "evidence": "native-original-loopback/report.json"
+    },
+    {
+      "stage": "native_delayed_Core_queue",
+      "status": "PASS",
+      "exit": 0,
+      "actual": "14 pass / 0 fail; versions [0,1], readbacks [1,2], immediate turn revision 2, stable App",
+      "evidence": "native-queue-loopback/report.json"
+    },
+    {
+      "stage": "native_Core_persisted_effects",
+      "status": "PASS",
+      "exit": 0,
+      "actual": "1 accepted revision-2 claim; 1 next-command native user row; Core revision 2; DB bytes unchanged",
+      "evidence": "native-persistence.json"
+    },
+    {
+      "stage": "scoped_owner_review",
+      "status": "PASS",
+      "exit": 0,
+      "evidence": "review.json",
+      "actual": "exact two-line product edit; 15 direct inputs unchanged; original check expressions retained"
+    },
+    {
+      "stage": "independent_gpt_6_luna_high",
+      "status": "NOT_RUN",
+      "actual": "C0 schedules joint U13/U14; no recursive dispatch"
+    },
+    {
+      "stage": "final_real_candidate",
+      "status": "NOT_RUN",
+      "actual": "C0 pins next joint lab/backend manifest and executes real model/required authorized channel gates"
+    },
+    {
+      "stage": "publication",
+      "status": "NOT_RUN",
+      "actual": "No Git; C0 collection into PR 18"
+    },
+    {
+      "stage": "designated_result",
+      "status": "PASS",
+      "exit": 0,
+      "actual": "/Users/run176504/.control-plane/lanes/ui26/results/U14-a2.md",
+      "evidence": "designated-result.json"
+    }
+  ],
+  "commands": [
+    {
+      "command": [
+        "node",
+        "tests/features/gu_actions/run-await-control.mjs",
+        "green"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U14",
+      "exit": 1,
+      "evidence": "green-command.json",
+      "launcher": "node tests/features/gu_actions/run-await-control.mjs green"
+    },
+    {
+      "command": [
+        "node",
+        "tests/features/gu_actions/run-await-control.mjs",
+        "green"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U14",
+      "exit": 0,
+      "evidence": "green-final-command.json",
+      "launcher": "node tests/features/gu_actions/run-await-control.mjs green"
+    },
+    {
+      "command": [
+        "node",
+        "tests/integration/ui26/native-browser-check.mjs"
+      ],
+      "cwd": "/tmp/u14-a2-native-8uuvshu8",
+      "exit": 1,
+      "evidence": "native-original-isolated-command.json",
+      "harness_sha256": "3cb6a660ec002bf59ac829c2c873c95d834f3cd44b1b056b5fb2e41f2fab2a37",
+      "inputs_manifest_sha256": "3d36baca6c21ac8666552265f2f4d852eee527a82b054dd04fcf6f06caf90055",
+      "network_confinement": "Chrome closed loopback proxy for non-loopback, DNS deny, QUIC off; unchanged loopback native fake-model host",
+      "launcher": "python3 tests/features/gu_actions/run-native-await.py original --label original-isolated"
+    },
+    {
+      "command": [
+        "node",
+        "tests/integration/ui26/native-browser-check.mjs"
+      ],
+      "cwd": "/tmp/u14-a2-native-8uuvshu8",
+      "exit": 0,
+      "evidence": "native-original-loopback-command.json",
+      "harness_sha256": "1394a141e7da0fa3e4a53d43ff7d2553c0ec18d3923c5611bc0acf407ec5eee1",
+      "inputs_manifest_sha256": "3d36baca6c21ac8666552265f2f4d852eee527a82b054dd04fcf6f06caf90055",
+      "network_confinement": "Chrome closed loopback proxy for non-loopback, DNS deny, QUIC off; unchanged loopback native fake-model host",
+      "launcher": "python3 tests/features/gu_actions/run-native-await.py original --label original-loopback"
+    },
+    {
+      "command": [
+        "python3",
+        "tests/features/gu_actions/check-native-persistence.py",
+        "tests/features/gu_actions/evidence/attempt2/native-queue-loopback/report.json"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U14",
+      "exit": 0,
+      "evidence": "native-persistence-command.json"
+    },
+    {
+      "command": [
+        "node",
+        "tests/integration/ui26/native-browser-check.mjs"
+      ],
+      "cwd": "/tmp/u14-a2-native-8uuvshu8",
+      "exit": 1,
+      "evidence": "native-queue-command.json",
+      "harness_sha256": "183f402e7488e05c4a41e49003e9132a2817eccdca2d1bcc6670711558ccfd7c",
+      "inputs_manifest_sha256": "3d36baca6c21ac8666552265f2f4d852eee527a82b054dd04fcf6f06caf90055",
+      "launcher": "python3 tests/features/gu_actions/run-native-await.py queue"
+    },
+    {
+      "command": [
+        "node",
+        "tests/integration/ui26/native-browser-check.mjs"
+      ],
+      "cwd": "/tmp/u14-a2-native-8uuvshu8",
+      "exit": 0,
+      "evidence": "native-queue-final-command.json",
+      "harness_sha256": "e616c6ec2c876b726e61f780a9780f7a172967d8ebc6bd67cfe05bba8b72aef9",
+      "inputs_manifest_sha256": "3d36baca6c21ac8666552265f2f4d852eee527a82b054dd04fcf6f06caf90055",
+      "launcher": "python3 tests/features/gu_actions/run-native-await.py queue --label queue-final"
+    },
+    {
+      "command": [
+        "node",
+        "tests/integration/ui26/native-browser-check.mjs"
+      ],
+      "cwd": "/tmp/u14-a2-native-8uuvshu8",
+      "exit": 0,
+      "evidence": "native-queue-loopback-command.json",
+      "harness_sha256": "be3ab35ff56247785a28fc9fe841f776df2cb194da6de5695ecf622b84acd0ba",
+      "inputs_manifest_sha256": "3d36baca6c21ac8666552265f2f4d852eee527a82b054dd04fcf6f06caf90055",
+      "network_confinement": "Chrome closed loopback proxy for non-loopback, DNS deny, QUIC off; unchanged loopback native fake-model host",
+      "launcher": "python3 tests/features/gu_actions/run-native-await.py queue --label queue-loopback"
+    },
+    {
+      "command": [
+        "node",
+        "tests/features/gu_actions/run-await-control.mjs",
+        "probe"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U14",
+      "exit": 0,
+      "evidence": "probe-command.json",
+      "launcher": "node tests/features/gu_actions/run-await-control.mjs probe"
+    },
+    {
+      "command": [
+        "node",
+        "tests/features/gu_actions/run-await-control.mjs",
+        "red"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U14",
+      "exit": 1,
+      "evidence": "red-command.json",
+      "launcher": "node tests/features/gu_actions/run-await-control.mjs red"
+    },
+    {
+      "command": [
+        "node",
+        "tests/features/gu_actions/run-await-control.mjs",
+        "red"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U14",
+      "exit": 1,
+      "evidence": "red-final-command.json",
+      "launcher": "node tests/features/gu_actions/run-await-control.mjs red"
+    },
+    {
+      "command": [
+        "node",
+        "--check",
+        "web/features/gu_actions/feature.js"
+      ],
+      "exit": 0,
+      "evidence": "syntax-command.json"
+    },
+    {
+      "command": [
+        "python3",
+        "tests/features/gu_actions/run-native-await.py",
+        "prepare"
+      ],
+      "exit": 0,
+      "evidence": "native-inputs.json"
+    },
+    {
+      "command": [
+        "python3",
+        "-"
+      ],
+      "exit": 0,
+      "meaning": "scoped review, parse syntax, retained checks, input hashes and STOP check",
+      "evidence": "review.json"
+    }
+  ],
+  "designated_result": {
+    "command": [
+      "python3",
+      "-c",
+      "from pathlib import Path; src=Path('/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/U14-a2.md'); dst=Path('/Users/run176504/.control-plane/lanes/ui26/results/U14-a2.md'); f=dst.open('x'); f.write(src.read_text()); f.close(); assert dst.read_bytes()==src.read_bytes(); print('designated result written and byte-verified: '+str(dst))"
+    ],
+    "exit": 0,
+    "source": "/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/U14-a2.md",
+    "destination": "/Users/run176504/.control-plane/lanes/ui26/results/U14-a2.md",
+    "stdout": "designated result written and byte-verified: /Users/run176504/.control-plane/lanes/ui26/results/U14-a2.md\n",
+    "stderr": ""
+  },
+  "C0_contract": "../../U14-a2-I0-contract.md",
+  "backend_product_changes": false,
+  "STATE_edits": false,
+  "recursive_or_native_agents": false,
+  "Git_SSH_production_real_provider_sends": false,
+  "rollback": "scoped revert feature.delta.patch; preserve data/action claims/all evidence",
+  "STOP_REQUESTED": "absent at major steps and final check"
+}

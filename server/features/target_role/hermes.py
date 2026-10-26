@@ -1,0 +1,50 @@
+"""Concrete native Hermes HTTP adapter. URLs/headers come exclusively from host."""
+import json
+from urllib.parse import urlsplit
+import urllib.request
+import urllib.error
+from server.shared.transport import ApiError
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class HermesClient:
+    def __init__(self, base_url, headers=None, timeout=60):
+        p = urlsplit(base_url)
+        if p.scheme not in ('http','https') or not p.netloc or p.username or p.password or p.query or p.fragment:
+            raise ValueError('Trusted HTTP(S) Hermes origin required')
+        self.base_url, self.headers, self.timeout = base_url.rstrip('/'), dict(headers or {}), timeout
+        self.opener = urllib.request.build_opener(_NoRedirect())
+
+    def open(self, method, path, body=None, stream=False):
+        if not path.startswith('/') or path.startswith('//') or urlsplit(path).netloc:
+            raise ValueError('Native relative Hermes path required')
+        data = None if body is None else json.dumps(body,ensure_ascii=False).encode()
+        request = urllib.request.Request(self.base_url+path, data=data, method=method, headers={
+            'Accept':'text/event-stream' if stream else 'application/json',
+            **({'Content-Type':'application/json'} if data is not None else {}), **self.headers})
+        try:
+            response = self.opener.open(request, timeout=self.timeout)
+        except urllib.error.HTTPError as error:
+            try:
+                payload = json.loads(error.read(65536)); detail=payload.get('error',{})
+                if not isinstance(detail,dict):detail={}
+            except (ValueError,UnicodeError): detail={}
+            raise ApiError(error.code if 400 <= error.code < 600 else 502,
+                detail.get('code','HERMES_REJECTED'),detail.get('message','Hermes rejected this request'),{'status':error.code}) from error
+        except (OSError,urllib.error.URLError,TimeoutError) as error:
+            raise ApiError(503,'HERMES_UNAVAILABLE','Hermes request outcome is unknown; read back before retry') from error
+        if stream:
+            if not response.headers.get('Content-Type','').startswith('text/event-stream'):
+                response.close();raise ApiError(502,'HERMES_PROTOCOL','Expected native Session SSE')
+            return response
+        try:
+            raw=response.read(8*1024*1024+1)
+            if len(raw)>8*1024*1024:raise ApiError(502,'HERMES_PROTOCOL','Hermes JSON exceeds limit')
+            return json.loads(raw)
+        except (ValueError,UnicodeError) as error:
+            raise ApiError(502,'HERMES_PROTOCOL','Invalid Hermes JSON response') from error
+        finally:response.close()

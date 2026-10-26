@@ -1,0 +1,68 @@
+{
+  "backend": "901d2f0117e153fa518125e0681a825e4b1a3d34",
+  "source_changed": false,
+  "original_full_result": "FAIL49ERROR retained",
+  "followups": [
+    {
+      "status": "PASS",
+      "exit": 0,
+      "backend": "901d2f0117e153fa518125e0681a825e4b1a3d34",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "-v",
+        "core.tests.test_ui26_workshop_hold_stop"
+      ],
+      "environment": {
+        "PATH": "/private/tmp/ui26-i0-a5-runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": "/private/tmp/ui26-i0-attempt21/home",
+        "TMPDIR": "/private/tmp/ui26-i0-attempt21",
+        "LANG": "en_US.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend:/Users/run176504/Documents/Codex/ui26/I0/.local/backend/core",
+        "UI26_LAB_ROOT": "/Users/run176504/Documents/Codex/ui26/I0",
+        "UI26_U13_ROOT": "/Users/run176504/Documents/Codex/ui26/I0",
+        "UI26_I0_ROOT": "/Users/run176504/Documents/Codex/ui26/I0",
+        "HERMES_TELEMETRY_ENABLED": "false",
+        "PIP_NO_INDEX": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "npm_config_update_notifier": "false",
+        "npm_config_offline": "true"
+      },
+      "platform": "macOS C0 execution context; same candidate and runtime as recorded",
+      "native_sysctl_boot_uuid_read": true,
+      "host_uuid_value_not_recorded": true,
+      "scope": "Three exact U17 suite failures pass standalone without source/fixture changes. Suite child sysctl returned Operation not permitted; exact cause of context difference remains unestablished. Not a full-suite green claim."
+    },
+    {
+      "status": "PASS",
+      "exit": 0,
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        ".github/scripts/run_required_tests.py",
+        "engineering/parallel_control/tests"
+      ],
+      "backend": "901d2f0117e153fa518125e0681a825e4b1a3d34",
+      "environment": {
+        "PATH": "/private/tmp/ui26-i0-a5-runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": "/private/tmp/ui26-i0-attempt21/home",
+        "TMPDIR": "/private/tmp/ui26-i0-attempt21",
+        "LANG": "en_US.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/I0/.local/backend:/Users/run176504/Documents/Codex/ui26/I0/.local/backend/core",
+        "UI26_LAB_ROOT": "/Users/run176504/Documents/Codex/ui26/I0",
+        "UI26_U13_ROOT": "/Users/run176504/Documents/Codex/ui26/I0",
+        "UI26_I0_ROOT": "/Users/run176504/Documents/Codex/ui26/I0",
+        "HERMES_TELEMETRY_ENABLED": "false",
+        "PIP_NO_INDEX": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "npm_config_update_notifier": "false",
+        "npm_config_offline": "true"
+      },
+      "scope": "Affected engineering suite in C0 Mac context, unchanged source and existing required runner. Original full-run49errors retained; no whole-suite PASS relabelling."
+    }
+  ],
+  "status": "All previously failing host-init test selections pass standalone; not one full-suite PASS claim",
+  "required_remote_ci": "PENDING"
+}

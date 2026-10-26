@@ -1,0 +1,55 @@
+{
+  "status": "PASS",
+  "stage": "actual_I0_host_browser_with_Hermes_fixture_and_real_P1",
+  "checks": [
+    {
+      "name": "actual default feature mounts in native shell",
+      "status": "PASS"
+    },
+    {
+      "name": "native history uses authoritative message IDs",
+      "status": "PASS"
+    },
+    {
+      "name": "same-name menu retains two distinct stable IDs",
+      "status": "PASS"
+    },
+    {
+      "name": "real action carries selected seat and run receipt, accepted draft clears",
+      "status": "PASS"
+    },
+    {
+      "name": "speaker avatar is selected stable seat",
+      "status": "PASS"
+    },
+    {
+      "name": "reload restores native history and P1-confirmed target avatar",
+      "status": "PASS"
+    },
+    {
+      "name": "unavailable seat rejection keeps draft and exposes reason",
+      "status": "PASS"
+    },
+    {
+      "name": "seat navigation binds stable identity",
+      "status": "PASS"
+    },
+    {
+      "name": "iPad native layout remains within viewport",
+      "status": "PASS"
+    },
+    {
+      "name": "empty native session list keeps creation visible",
+      "status": "PASS"
+    },
+    {
+      "name": "new-session action binds actual returned native ID",
+      "status": "PASS"
+    },
+    {
+      "name": "no uncaught browser exceptions",
+      "status": "PASS"
+    }
+  ],
+  "exceptions": []
+}

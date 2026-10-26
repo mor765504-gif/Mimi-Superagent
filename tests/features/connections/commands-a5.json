@@ -1,0 +1,61 @@
+{
+  "runs": [
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/features/connections -p 'test_runtime_identity_a5.py' -v > tests/features/connections/identity-a5-red.log 2>&1",
+      "exit": 1,
+      "evidence": "tests/features/connections/identity-a5-red.log",
+      "evidence_level": "RED: missing runtime helpers before implementation"
+    },
+    {
+      "command": "PYTHONDONTWRITECODE=1 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/features/connections -p 'test_runtime_identity_a5.py' -v > tests/features/connections/identity-a5-first.log 2>&1",
+      "exit": 1,
+      "evidence": "tests/features/connections/identity-a5-first.log",
+      "evidence_level": "local fixture bug: restarted PID absent from fixture table; preserved"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 -m unittest discover -s tests/features/connections -p 'test_runtime_identity_a5.py' -v > tests/features/connections/identity-a5-second.log 2>&1",
+      "exit": 0,
+      "evidence": "tests/features/connections/identity-a5-second.log",
+      "evidence_level": "15 local fixture tests; before final --all argument"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 -m unittest discover -s tests/features/connections -p test_runtime_identity_a5.py -v",
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U07",
+      "exit": 0,
+      "expected_exit": 0,
+      "evidence": "tests/features/connections/identity-a5-final.log",
+      "evidence_level": "local metadata fixtures only"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 bash -n tests/features/connections/stage_cross_uid_linux_a4.sh",
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U07",
+      "exit": 0,
+      "expected_exit": 0,
+      "evidence": "tests/features/connections/syntax-a5-shell.log",
+      "evidence_level": "shell syntax only"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 -c 'from pathlib import Path; paths = [Path('\"'\"'tests/features/connections'\"'\"') / name for name in ('\"'\"'verify_cross_uid_linux_a4.py'\"'\"', '\"'\"'test_runtime_identity_a5.py'\"'\"')]; [compile(p.read_text(), str(p), '\"'\"'exec'\"'\"') for p in paths]; print('\"'\"'PASS: compiled two harness/test Python files; no bytecode written'\"'\"')'",
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U07",
+      "exit": 0,
+      "expected_exit": 0,
+      "evidence": "tests/features/connections/syntax-a5-python.log",
+      "evidence_level": "Python syntax only"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 /Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11 tests/features/connections/verify_cross_uid_linux_a4.py --stage /tmp/u07-a5-not-created --bridge /tmp/u07-a5-not-created/bridge.py --hermes-user UNUSED_HERMES_USER --core-user UNUSED_CORE_USER --hermes-unit UNUSED_HERMES.service --core-unit UNUSED_CORE.service --stop-file /tmp/u07-a5-not-created/STOP_REQUESTED",
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U07",
+      "exit": 1,
+      "expected_exit": 1,
+      "evidence": "tests/features/connections/linux-a5-not-run.log",
+      "evidence_level": "NOT_RUN: actual Linux required; guard before identities/staging"
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3 tests/features/connections/verify_preservation_a5.py > tests/features/connections/preservation-a5.log 2>&1",
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U07",
+      "exit": 0,
+      "evidence": "tests/features/connections/preservation-a5.log",
+      "evidence_level": "read-only scoped pre-existing input hash comparison"
+    }
+  ]
+}

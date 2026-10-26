@@ -1,0 +1,14 @@
+--- a/web/features/gu_actions/feature.js
++++ b/web/features/gu_actions/feature.js
+@@ -81,9 +81,9 @@
+   const b=value.getRecord(d.sessionId,d.messageId)?.blocks.find(b=>b.block_id===d.blockId);
+   if(!b)throw new Error('原始 UI 块不存在');
+   const controlValue=d.act==='gu-tick'?Number(d.i):payload.value??d.v;
+-  return ctx.http('/api/features/gu_renderer/state',{method:'PUT',body:{session_id:b.session_id,message_id:b.message_id,block_id:b.block_id,name:d.name,value:controlValue,expected_version:b.state_revision}}).then(saved=>{
++  return ctx.http('/api/features/gu_renderer/state',{method:'PUT',body:{session_id:b.session_id,message_id:b.message_id,block_id:b.block_id,name:d.name,value:controlValue,expected_version:b.state_revision}}).then(async saved=>{
+    if(!saved.record)throw new Error('Core 未返回控件状态记录');
+-   ctx.emit('genui:restore',saved.record);return saved;
++   await ctx.dispatch('genui:restore',saved.record);return saved;
+   });
+  });
+  value.queues.set(key,pending);

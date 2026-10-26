@@ -1,0 +1,16 @@
+{
+  "assigned_feature_head": "057a3468ecde0dcc973dbddf793b0b8c6ec17410",
+  "assigned_main_base": "9ae1cf96d2100e85f8e58ef78d535088d339df36",
+  "assigned_core_source": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+  "state": "uncommitted implementation; no Git commands executed",
+  "python": "3.9.6",
+  "node": "v26.10.0",
+  "files": {
+    "web/features/mimi_feed_state/feature.js": "d979f26b467884cb581650fab92739b84409d6a5f10362e287b004f90743f9a7",
+    "web/features/mimi_feed_state/CONTRACT.md": "d25aa969c9cc261a6b0e0fd030948be36dbcbb54c6ae6a898d404b18bcf14a73",
+    "server/features/mimi_feed_state/feature.py": "62ab2cd64fc8ec3ef325e4b3366c90b6503fddd8199982e954259d27aff0fd68",
+    ".local/backend/core/assisthub_core/feed_state.py": "aa6256586baf3d903b2782bd1bcad95ddda420f9ae2f34135eb334b95ca3ee9a",
+    ".local/backend/core/assisthub_core/ui26_schema_mimi_feed_state.sql": "8dace608e42441b2dbe7a92cb4340579719002eb789480b9e765da19c81529ed",
+    ".local/backend/core/tests/test_ui26_mimi_feed_state.py": "b0e9c0bbd1978effc6d261c645b4b51913622d85c4d766628ee5a99dee08e2b8"
+  }
+}

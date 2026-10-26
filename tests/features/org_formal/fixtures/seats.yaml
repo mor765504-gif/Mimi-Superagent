@@ -1,0 +1,27 @@
+# Explicit shared fixture. Not a running organization.
+seats:
+  - id: fixture-root
+    name: 同名岗位
+    layer: middle
+    parent: null
+    status: active
+    purpose: 固定契约测试入口
+    called_via: []
+    entry:
+      kind: hermes
+    model: fixture-model
+    memory: {scope: fixture}
+    permissions: {read: true, external_send: ask}
+    spawn: {temps_only: true}
+    budget: {currency: USD, daily: 1}
+  - id: fixture-paused
+    name: 同名岗位
+    layer: core
+    parent: fixture-root
+    called_via: [fixture-root]
+    status: paused
+  - id: fixture-archived
+    name: 历史岗位
+    layer: support
+    parent: fixture-root
+    status: archived

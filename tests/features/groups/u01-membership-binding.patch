@@ -1,0 +1,26 @@
+--- a/server/features/target_role/feature.py
++++ b/server/features/target_role/feature.py
+@@ -95,10 +95,17 @@
+         if not isinstance(body,dict) or set(body)-{'message','seat_id','expected_version','attachments','quote','group_id','group_expected_version'}:
+             raise ApiError(400,'INVALID_CHAT','Only native message, target, attachments and quote are accepted')
+-        if body.get('group_id') and group_admission is None:
+-            # Exact U02 Core membership/version gate spans physical admission.
+-            from server.features.groups.feature import dispatch_group
+-            return dispatch_group(self.app,{'group_id':body['group_id'],'session_id':sid,
+-                'seat_id':body.get('seat_id'),'expected_version':body.get('group_expected_version')},auth,
+-                lambda admitted:self.chat(request,sid,group_admission=admitted))
++        if group_admission is None:
++            # Derive group scope from Core's trusted session mapping, not a
++            # browser-supplied group_id which can be omitted or substituted.
++            from server.features.groups.feature import dispatch_group, group_for_session
++            group = group_for_session(self.app, auth, sid)
++            if group is not None or body.get('group_id'):
++                if group is None or body.get('group_id') != group['group_id']:
++                    raise ApiError(403,'GROUP_BINDING_REQUIRED','Group session requires its current group binding')
++                if group['state'] != 'active':
++                    raise ApiError(410,'GROUP_UNAVAILABLE','Group is not active')
++                return dispatch_group(self.app,{'group_id':group['group_id'],'session_id':sid,
++                    'seat_id':body.get('seat_id'),'expected_version':body.get('group_expected_version')},auth,
++                    lambda admitted:self.chat(request,sid,group_admission=admitted))
+         message=body.get('message')
+         if not isinstance(message,str) or not message.strip():raise ApiError(400,'EMPTY_MESSAGE','Nonempty message required')

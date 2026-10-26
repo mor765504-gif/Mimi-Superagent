@@ -1,0 +1,21 @@
+--- a/server/shared/workshop_control.py
++++ b/server/shared/workshop_control.py
+@@ -20,6 +20,7 @@
+     supervisor: object = None
+     cancel_grant: str = None
+     confirm_exit: object = None
++    redo: object = None
+ 
+ 
+ class WorkshopControl:
+@@ -48,6 +49,10 @@
+             raise WorkshopError(400, 'HOST_FIELDS_FORBIDDEN', '进程与权限必须来自可信宿主')
+         client = binding.client
+         try:
++            if operation.startswith("workshop_redo."):
++                if binding.redo is None:
++                    raise WorkshopError(503, "REDO_COMPANION_UNAVAILABLE", "U18 companion is not bound")
++                return binding.redo.call(operation, payload, identity)
+             if operation == 'snapshot':
+                 view = client.snapshot(repo_id)
+                 holds = client.holds(repo_id) if hasattr(client, 'holds') else None

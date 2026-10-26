@@ -1,0 +1,42 @@
+{
+  "repository": "NousResearch/hermes-agent",
+  "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+  "retrieval": "raw.githubusercontent.com exact commit, read-only urllib, no Git",
+  "files": [
+    {
+      "file": "gateway__authz_mixin.py",
+      "upstream_path": "gateway/authz_mixin.py",
+      "sha256": "26fdf79908658e740ff5d8c07614a16e6e2bc58fefc73b3752f2118e673ca8e8"
+    },
+    {
+      "file": "gateway__config.py",
+      "upstream_path": "gateway/config.py",
+      "sha256": "30457ecf4ff44d81facfd19f3c7c594b8dad2beaf9e2650718a4181a35304595"
+    },
+    {
+      "file": "gateway__platforms__base.py",
+      "upstream_path": "gateway/platforms/base.py",
+      "sha256": "7141d0c1dd939ad4ab9f78c0b494cc6dc94e4a53a2a70647a9239b79efbd4c87"
+    },
+    {
+      "file": "gateway__run.py",
+      "upstream_path": "gateway/run.py",
+      "sha256": "99c6d4281fcb2b0dc9d37067bcad0be10827177e9ed0c625955b77d70bfa0b10"
+    },
+    {
+      "file": "gateway__run_shutdown.py",
+      "upstream_path": "gateway/run_shutdown.py",
+      "sha256": "69a99a92a212db0799e460725ca4bc0820143e5be905a640267778e418419a25"
+    },
+    {
+      "file": "gateway__run_startup.py",
+      "upstream_path": "gateway/run_startup.py",
+      "sha256": "05421331dc3fc4310e7669a71bc25bed55e004c9c835e587f846d273bbbbb1c7"
+    },
+    {
+      "file": "plugins__platforms__wecom__adapter.py",
+      "upstream_path": "plugins/platforms/wecom/adapter.py",
+      "sha256": "ca4acac840d6cb730488b73135a3ff4027707075422b5fc39b1bc475a5b8961d"
+    }
+  ]
+}

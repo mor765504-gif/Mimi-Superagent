@@ -1,0 +1,8 @@
+-r ../../../requirements.txt
+# Test-only pinned native source execution, separate from application dependencies.
+aiohttp==3.14.5
+python-dotenv==1.2.4
+tenacity==9.2.1
+rich==15.0.0
+pydantic==2.14.1
+filelock==4.2.4

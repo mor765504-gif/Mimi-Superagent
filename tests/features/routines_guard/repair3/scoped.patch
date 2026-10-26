@@ -1,0 +1,1113 @@
+--- before/.local/backend/core/assisthub_core/ui26_routines.py
++++ after/.local/backend/core/assisthub_core/ui26_routines.py
+@@ -88,6 +88,58 @@
+         rows = self.conn.execute('SELECT run_id,terminal_at,status,result_ref FROM ui26_routine_runs WHERE provider=? AND job_id=? ORDER BY terminal_at DESC,run_id DESC', key).fetchall()
+         return [dict(zip(('run_id', 'terminal_at', 'status', 'result_ref'), r)) for r in rows]
+ 
++    def native(self, operation, payload, identity):
++        """Owner-socket ingress for the installed native producer, never a UI op.
++
++        I0 binds a separate selector with routine_producer=True. All observations
++        stay in the existing Core Store and inherit the current source scope.
++        """
++        if identity.get('routine_producer') is not True:
++            raise RoutineError('PRODUCER_REQUIRED', 'Native producer selector required', 403)
++        if operation == 'native_terminal':
++            # Store's writer lock is deliberately non-reentrant. Resolve scoped
++            # evidence under it, then use record_terminal's own locked ingress.
++            with self.store._lock:
++                key, _ = self._binding(payload, identity)
++                evidence = self._load(key).get('native_evidence', {}).get(payload.get('run_id'), {})
++            return {'inserted': self.record_terminal(
++                *key, payload.get('run_id'), payload.get('status'), payload.get('terminal_at'),
++                evidence.get('result_ref'))}
++        with self.store._lock:
++            key, binding = self._binding(payload, identity)
++            state = self._load(key)
++            if operation == 'native_evidence':
++                run_id = payload.get('run_id')
++                if not isinstance(run_id, str) or not run_id:
++                    raise RoutineError('INVALID_TERMINAL', 'Native execution ID required', 400)
++                evidence = state.setdefault('native_evidence', {}).setdefault(run_id, {})
++                for field in ('result_ref', 'usage'):
++                    if field not in payload:
++                        continue
++                    value = payload[field]
++                    if (field == 'result_ref' and not isinstance(value, str)) or (
++                            field == 'usage' and (not isinstance(value, dict) or set(value) != {
++                                'fire_id', 'ts', 'model', 'prompt_tokens', 'completion_tokens', 'total_tokens', 'error'})):
++                        raise RoutineError('INVALID_EVIDENCE', 'Exact native artifact/audit fields required', 400)
++                    if field in evidence and evidence[field] != value:
++                        raise RoutineError('EVIDENCE_CONFLICT', 'Native evidence is immutable')
++                    evidence[field] = value
++                self._save(key, state)
++                return dict(evidence)
++            if operation == 'native_history':
++                completed = payload.get('completed')
++                ids = payload.get('terminal_ids', [])
++                observed = {r['run_id'] for r in self._runs(key)}
++                complete = bool(payload.get('eligible') is True and type(completed) is int
++                    and completed >= 0 and isinstance(ids, list)
++                    and all(isinstance(i, str) and i for i in ids)
++                    and set(ids) <= observed and len(observed) == completed)
++                state['native_history'] = {'complete': complete,
++                    'native_completed': completed, 'observed_at': iso(self._now())}
++                self._save(key, state)
++                return dict(state['native_history'])
++            raise RoutineError('UNKNOWN_OPERATION', 'Unknown native observation', 400)
++
+     def record_terminal(self, provider, job_id, run_id, status, terminal_at, result_ref=None):
+         """Trusted host event ingress; duplicates do not count, failure counts too."""
+         key = (provider, job_id)
+@@ -101,12 +153,17 @@
+                     raise RoutineError('TERMINAL_CONFLICT', 'Run identity already has a different terminal result')
+                 return False
+             self.conn.execute('INSERT INTO ui26_routine_runs VALUES (?,?,?,?,?,?)', (*key, run_id, stamp, status, result_ref))
++            state = self._load(key)
++            if 'native_history' in state:
++                state['native_history']['complete'] = False
++                self._save(key, state)
+             self.conn.commit()
+             return True
+ 
+     def _view(self, key, b, state, source):
+         runs = self._runs(key)
+-        count = len(runs) if b.get('history_complete') is True else None
++        complete = state.get('native_history', {}).get('complete', b.get('history_complete'))
++        count = len(runs) if complete is True else None
+         guard = state['guard']
+         now = self._now()
+         suppress = bool(guard and (
+@@ -148,7 +205,10 @@
+                 payload = {'provider': key[0], 'job_id': key[1], 'mode': 'pause',
+                            'expected_version': state['version'], 'request_key': 'auto:' + state['prompt']['opened_at']}
+                 return self._change('set_guard', key, b, payload, identity)
+-        elif state['prompt']:
++        elif state['prompt'] and (view['run_count'] is not None or not source['enabled']):
++            # Native replay may temporarily make coverage unknown between a
++            # terminal and its reconciled snapshot. Preserve an already opened
++            # deadline; an observation gap must not restart its 24-hour window.
+             state['prompt'] = None
+             self._save(key, state)
+         return self._view(key, b, state, source)
+@@ -323,13 +383,25 @@
+                 continue
+             allowed.update(b.get('usage_attempt_ids', []))
+         records = []
++        native_records = []
+         with self.store._lock:
++            for key, b in self.bindings.items():
++                try:
++                    self._binding({'provider': key[0], 'job_id': key[1]}, identity)
++                except RoutineError:
++                    continue
++                for execution_id, evidence in self._load(key).get('native_evidence', {}).items():
++                    if evidence.get('usage'):
++                        native_records.append({'provider': key[0], 'job_id': key[1],
++                            'execution_id': execution_id, 'core_attempt_id': None,
++                            'cost': None, 'cost_status': 'unknown', **evidence['usage']})
+             for attempt_id in sorted(allowed):
+                 row = self.conn.execute('SELECT attempt_id,provider,billing_mode,started_at,input_tokens,output_tokens,cost_usd,cost_status FROM usage_ledger WHERE attempt_id=?', (attempt_id,)).fetchone()
+                 if row:
+                     records.append(dict(zip(('attempt_id', 'provider', 'billing_mode', 'observed_at', 'input_tokens', 'output_tokens', 'cost', 'cost_status'), row)))
+         return {'source': 'core.usage_ledger', 'counter_scope': 'host_bound_attempt_ids',
+-                'currency': 'USD', 'coverage': 'bound_attempts_only', 'items': records}
++                'currency': 'USD', 'coverage': 'bound_attempts_only', 'items': records,
++                'native_items': native_records, 'native_coverage': 'lower_bound'}
+ 
+ 
+ def dispatch_host(service, identities, request, *, privileged=False):
+@@ -349,6 +421,8 @@
+             raise RoutineError('ROUTINE_FORBIDDEN', 'Routine selector is not configured', 403)
+         if request['operation'] == 'usage':
+             return service.usage(identity)
++        if request['operation'].startswith('native_'):
++            return service.native(request['operation'], request['args'], identity)
+         return service.call(request['operation'], request['args'], identity)
+     except RoutineError as error:
+         return {'routine_error': {'status': error.status, 'code': error.code, 'message': str(error)}}
+--- before/.local/backend/deploy/hermes/ui26_routines_hook.py
++++ after/.local/backend/deploy/hermes/ui26_routines_hook.py
+@@ -0,0 +1,400 @@
++"""Pinned Hermes producer call sites; no scheduler, database or network on import.
++
++I0 installs the three hash-checked patches before starting its existing ticker.
++The same trusted factory is inherited by native detached workers. The factory
++returns NativeRoutineHook over the existing Core owner socket, not another Store.
++"""
++import contextvars
++import functools
++import hashlib
++import importlib
++import json
++import os
++from pathlib import Path
++import re
++import sqlite3
++import threading
++
++from assisthub_core.ui26_routines import RoutineError
++
++PIN = 'c07501ec411b5364e5b12b7258c25a6a4c758545'
++_CONTEXT = contextvars.ContextVar('ui26_native_execution', default=None)
++_HOOK = None
++_FACTORY_LOCK = threading.RLock()
++
++
++class NativeServicePort:
++    """Same-process port. Core owns the existing service, lock and connection."""
++    def __init__(self, service, identity):
++        self.service, self.identity = service, dict(identity)
++
++    def observe(self, operation, payload):
++        return self.service.native(operation, payload, self.identity)
++
++    def record_terminal(self, provider, job_id, run_id, status, terminal_at, result_ref=None):
++        if result_ref is not None:
++            self.observe('native_evidence', dict(provider=provider, job_id=job_id,
++                run_id=run_id, result_ref=result_ref))
++        return self.observe('native_terminal', dict(provider=provider, job_id=job_id,
++            run_id=run_id, status=status, terminal_at=terminal_at))['inserted']
++
++    def poll(self, identity):
++        return self.service.poll(identity)
++
++
++class CoreNativePort:
++    """Detached-worker port: existing owner-only CoreClient, no second writer."""
++    def __init__(self, client, selector):
++        self.client, self.selector = client, selector
++
++    def _call(self, operation, payload):
++        reply = self.client.call('ui26_routines', {
++            'selector': self.selector, 'operation': operation, 'args': payload})
++        if isinstance(reply, dict) and 'routine_error' in reply:
++            error = reply['routine_error']
++            raise RoutineError(error['code'], error['message'], error['status'])
++        return reply
++
++    observe = _call
++
++    def record_terminal(self, provider, job_id, run_id, status, terminal_at, result_ref=None):
++        if result_ref is not None:
++            self.observe('native_evidence', dict(provider=provider, job_id=job_id,
++                run_id=run_id, result_ref=result_ref))
++        return self.observe('native_terminal', dict(provider=provider, job_id=job_id,
++            run_id=run_id, status=status, terminal_at=terminal_at))['inserted']
++
++    def poll(self, identity):
++        # Selector is privileged host configuration, not identity from JSON.
++        return self._call('list', {})
++
++
++class NativeResults:
++    """Read only actual native output files under this profile's cron/output.
++
++    SHA-256 records the bytes saved for the execution. Native filenames have
++    second precision and may be overwritten; an old ref must then fail honestly.
++    Symlinks (including intermediate components) and cross-job refs are refused.
++    """
++    def __init__(self, output_root):
++        self.root = Path(output_root).absolute()
++        if self.root.is_symlink() or self.root.resolve() != self.root:
++            raise ValueError('Native output root must be canonical, not a symlink')
++
++    def _path(self, job_id, relative):
++        parts = Path(relative).parts
++        if (not re.fullmatch(r'[A-Za-z0-9_-]+', job_id) or len(parts) != 2
++                or parts[0] != job_id or not self.filename_valid(parts[1])):
++            raise RoutineError('RESULT_FORBIDDEN', 'Native artifact is outside this job', 403)
++        path = self.root.joinpath(*parts)
++        if any(p.is_symlink() for p in (self.root, path.parent, path)):
++            raise RoutineError('RESULT_FORBIDDEN', 'Native artifact symlink refused', 403)
++        if not path.resolve().is_relative_to(self.root):
++            raise RoutineError('RESULT_FORBIDDEN', 'Native artifact escaped its root', 403)
++        return path
++
++    def filename_valid(self, name):
++        return re.fullmatch(r'\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.md', name)
++
++    def _read(self, job_id, relative):
++        path = self._path(job_id, relative)
++        # Directory-relative descriptors close the check/open symlink race for
++        # both the job directory and the file. Root ancestors are trusted host
++        # configuration; the root itself may not be replaced by a symlink.
++        flags = os.O_RDONLY | os.O_NOFOLLOW
++        root_fd = os.open(self.root, flags | os.O_DIRECTORY)
++        try:
++            job_fd = os.open(job_id, flags | os.O_DIRECTORY, dir_fd=root_fd)
++            try:
++                fd = os.open(path.name, flags, dir_fd=job_fd)
++                with os.fdopen(fd, 'rb') as stream:
++                    return stream.read()
++            finally:
++                os.close(job_fd)
++        finally:
++            os.close(root_fd)
++
++    def reference(self, job_id, path):
++        try:
++            relative = Path(path).absolute().relative_to(self.root).as_posix()
++        except ValueError as error:
++            raise RoutineError('RESULT_FORBIDDEN', 'Unbound native artifact', 403) from error
++        content = self._read(job_id, relative)
++        return relative + '@sha256:' + hashlib.sha256(content).hexdigest()
++
++    def __call__(self, job_id, ref):
++        try:
++            relative, digest = ref.rsplit('@sha256:', 1)
++            if not re.fullmatch(r'[0-9a-f]{64}', digest):
++                raise ValueError('digest')
++            content = self._read(job_id, relative)
++            if hashlib.sha256(content).hexdigest() != digest:
++                raise RoutineError('RESULT_CHANGED', 'Native artifact was overwritten', 409)
++            return {'text': content.decode('utf-8'), 'result_ref': ref}
++        except (OSError, ValueError, UnicodeError) as error:
++            raise RoutineError('RESULT_UNAVAILABLE', 'Native artifact is unavailable', 404) from error
++
++
++class NativeRoutineHook:
++    def __init__(self, consumer, port, home, job_ids, source_timer=None):
++        self.consumer, self.port = consumer, port
++        self.home = Path(home).resolve()
++        self.job_ids = frozenset(job_ids)
++        self.source_timer = source_timer
++        self.results = NativeResults(self.home / 'cron/output')
++
++    def in_profile(self):
++        from hermes_constants import get_hermes_home
++        return get_hermes_home().resolve() == self.home
++
++    def bound(self, job_id):
++        return self.in_profile() and job_id in self.job_ids
++
++    def evidence(self, job_id, execution_id, **fields):
++        if self.bound(job_id):
++            return self.port.observe('native_evidence', dict(provider='hermes',
++                job_id=job_id, run_id=execution_id, **fields))
++        return {}
++
++    def terminal(self, row):
++        if not row or not self.bound(row['job_id']):
++            return
++        if row['status'] not in ('completed', 'failed'):
++            # Native 'unknown' means side effects/terminal outcome are unknown.
++            return
++        evidence = self.evidence(row['job_id'], row['id'])
++        return self.consumer.terminal(dict(provider='hermes', job_id=row['job_id'],
++            run_id=row['id'], status={'completed': 'succeeded', 'failed': 'failed'}[row['status']],
++            terminal_at=row['finished_at'], result_ref=evidence.get('result_ref')))
++
++    def tick(self):
++        if not self.in_profile():
++            return
++        if self.source_timer is not None:
++            self.source_timer.tick()
++        from cron.jobs import get_job
++        ledger = self.home / 'cron/executions.db'
++        # Native list_executions has a 500 cap and timestamp-only pagination;
++        # read a consistent full retained snapshot, including equal timestamps.
++        rows = []
++        if ledger.exists():
++            with sqlite3.connect(ledger.as_uri() + '?mode=ro', uri=True) as conn:
++                conn.row_factory = sqlite3.Row
++                rows = [dict(r) for r in conn.execute('SELECT * FROM executions ORDER BY claimed_at,id')]
++        for row in rows:
++            self.terminal(row)
++        for job_id in self.job_ids:
++            job = get_job(job_id)
++            mine = [r for r in rows if r['job_id'] == job_id]
++            # repeat.completed is a terminal counter for infinite recurring jobs;
++            # finite one-shots pre-claim their budget and cannot prove coverage.
++            repeat = (job or {}).get('repeat') or {}
++            eligible = bool(job and job.get('schedule', {}).get('kind') in ('cron', 'interval')
++                and repeat.get('times') is None
++                and all(r['status'] in ('completed', 'failed') for r in mine))
++            self.port.observe('native_history', dict(provider='hermes', job_id=job_id,
++                completed=repeat.get('completed'), eligible=eligible,
++                terminal_ids=[r['id'] for r in mine if r['status'] in ('completed', 'failed')]))
++        return self.consumer.tick()
++
++
++def configure(hook):
++    """Trusted host bootstrap only. No browser/config-dict identity selection."""
++    global _HOOK
++    with _FACTORY_LOCK:
++        if _HOOK is not None and _HOOK is not hook:
++            raise RuntimeError('Native routine hook already configured')
++        _HOOK = hook
++    return hook
++
++
++def _hook():
++    global _HOOK
++    with _FACTORY_LOCK:
++        if _HOOK is None:
++            target = os.environ.get('UI26_ROUTINES_HOOK_FACTORY', '')
++            if not re.fullmatch(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*', target):
++                raise RuntimeError('Installed U22 hook requires trusted UI26_ROUTINES_HOOK_FACTORY')
++            module, name = target.split(':')
++            configure(getattr(importlib.import_module(module), name)())
++        return _HOOK
++
++
++def native_terminal(record):
++    return _hook().terminal(record)
++
++
++def observe_execution(function):
++    @functools.wraps(function)
++    def execute(job, *args, **kwargs):
++        token = _CONTEXT.set((job['id'], job.get('execution_id')))
++        try:
++            return function(job, *args, **kwargs)
++        finally:
++            _CONTEXT.reset(token)
++    return execute
++
++
++def observe_output(function):
++    @functools.wraps(function)
++    def save(job_id, output):
++        path = function(job_id, output)
++        current = _CONTEXT.get()
++        hook = _hook()
++        if current and current[0] == job_id and current[1] and hook.bound(job_id):
++            hook.evidence(job_id, current[1], result_ref=hook.results.reference(job_id, path))
++        return path
++    return save
++
++
++def observe_usage(function):
++    @functools.wraps(function)
++    def audit(record):
++        result = function(record)
++        current = _CONTEXT.get()
++        if current and current[1] and current[0] == record.get('job_id'):
++            # Native fire_id is not Core attempt_id. Preserve absent/None token
++            # fields and no fabricated price, billing mode, provider or attempt.
++            usage = {k: record.get(k) for k in ('fire_id', 'ts', 'model',
++                'prompt_tokens', 'completion_tokens', 'total_tokens', 'error')}
++            _hook().evidence(current[0], current[1], usage=usage)
++        return result
++    return audit
++
++
++def observe_tick(function):
++    @functools.wraps(function)
++    def tick(*args, **kwargs):
++        # Policy deadline is evaluated before native due-job admission, including
++        # idle ticks. A failure propagates; no fixture/empty success fallback.
++        _hook().tick()
++        result = function(*args, **kwargs)
++        _hook().tick()
++        return result
++    return tick
++
++
++# Deliberately exact pin, no fuzzy replacement or patch of a different checkout.
++_PATCHES = {
++    'cron/executions.py': ('03a93911ebeed5d3935bf79b758f9cdecdfbaaa26b9adcc9b8f4b7a67fac4584', [
++        ('    try:\n        from agent.monitoring.cron_health import emit_execution_state',
++         '    from deploy.hermes.ui26_routines_hook import native_terminal\n'
++         '    native_terminal(record)\n    try:\n        from agent.monitoring.cron_health import emit_execution_state')]),
++    'cron/scheduler.py': ('f59d641fcc5182a83275da4b45340dd6d7d96f3ab7af6cecf801376def6cc426', [
++        ('def _run_one_job_body(\n', '@__import__("deploy.hermes.ui26_routines_hook", fromlist=["observe_execution"]).observe_execution\ndef _run_one_job_body(\n'),
++        ('# Response marker that suppresses delivery',
++         'from deploy.hermes.ui26_routines_hook import observe_output, observe_usage\n'
++         'save_job_output = observe_output(save_job_output)\n\n# Response marker that suppresses delivery'),
++        ('def _interpreter_shutting_down(', '_write_usage_audit = observe_usage(_write_usage_audit)\n\ndef _interpreter_shutting_down(')]),
++    'cron/scheduler_tick.py': ('a1f908f141d6d3d14abd132d8f247ed76e87fb04b1a62059c129442099e620cd', [
++        ('def tick(verbose=True', 'from deploy.hermes.ui26_routines_hook import observe_tick\n\n@observe_tick\ndef tick(verbose=True')]),
++}
++
++
++def patch_native(root, *, apply=False):
++    """I0 integration command; tests apply ONLY to a disposable copy of the pin.
++
++    Validate every preimage before writing any file. Rerun accepts only the exact
++    generated postimage. No edits to the lane's shared or upstream source paths.
++    """
++    changes = []
++    for relative, (digest, replacements) in _PATCHES.items():
++        path = Path(root) / relative
++        data = path.read_bytes()
++        text = data.decode()
++        if hashlib.sha256(data).hexdigest() != digest:
++            # Idempotent install: remove each exact replacement to check pin.
++            preimage = text
++            for old, new in reversed(replacements):
++                if preimage.count(new) != 1:
++                    raise ValueError('Native source pin mismatch: ' + relative)
++                preimage = preimage.replace(new, old, 1)
++            if hashlib.sha256(preimage.encode()).hexdigest() != digest:
++                raise ValueError('Native source pin mismatch: ' + relative)
++            continue
++        for old, new in replacements:
++            if text.count(old) != 1:
++                raise ValueError('Native source seam mismatch: ' + relative)
++            text = text.replace(old, new, 1)
++        changes.append((path, text))
++    if apply:
++        for path, text in changes:
++            path.write_text(text)
++    return [str(p) for p, _ in changes]
++
++
++class TimerResults(NativeResults):
++    """Artifacts made by the dedicated source service, never Hermes output."""
++    def filename_valid(self, name):
++        return re.fullmatch(r'[0-9a-f]{32}\.md', name)
++
++
++def capture_source_timer(root, job_id, command):
++    """ExecStart wrapper for an explicitly bound source unit (not a scheduler).
++
++    A real systemd INVOCATION_ID identifies this service attempt. C0 installs
++    this only on its unique disposable unit; U08 owns any legacy Bili wrapper.
++    The terminal artifact survives a Core outage, so tick replays without
++    re-executing the command. The source command/identity are trusted host config.
++    """
++    from datetime import datetime, timezone
++    import subprocess
++    invocation = os.environ.get('INVOCATION_ID', '')
++    if not re.fullmatch(r'[0-9a-f]{32}', invocation) or not re.fullmatch(r'[A-Za-z0-9_-]+', job_id):
++        raise ValueError('Native systemd invocation and explicit source job required')
++    root = Path(root).resolve()
++    directory = root/job_id
++    if directory.is_symlink():
++        raise ValueError('Source artifact directory symlink refused')
++    directory.mkdir(parents=True, exist_ok=True)
++    receipt = directory/(invocation+'.json')
++    output = directory/(invocation+'.md')
++    temporary = directory/(invocation+'.pending')
++    if receipt.exists() or output.exists() or temporary.exists():
++        raise ValueError('Source invocation already captured; do not rerun its effect')
++    with temporary.open('x') as stream:
++        json.dump({'run_id': invocation, 'status': 'started_outcome_unknown'}, stream)
++        stream.flush()
++        os.fsync(stream.fileno())
++    reply = subprocess.run(command, capture_output=True, text=True, check=False)
++    with output.open('x') as stream:
++        stream.write(reply.stdout + '\n' + reply.stderr)
++    result_ref = TimerResults(root).reference(job_id, output)
++    event = dict(provider='systemd', job_id=job_id, run_id=invocation,
++        status='succeeded' if reply.returncode == 0 else 'failed',
++        terminal_at=datetime.now(timezone.utc).isoformat(), result_ref=result_ref,
++        exit_code=reply.returncode)
++    with temporary.open('w') as stream:
++        json.dump(event, stream)
++        stream.flush()
++        os.fsync(stream.fileno())
++    os.replace(temporary, receipt)
++    return reply.returncode
++
++
++class SourceTimerHook:
++    """Replay the dedicated source's real capture artifacts on host tick.
++
++    Coverage stays lower-bound: no claim about historical legacy runs, crashes
++    before a terminal artifact, or a Bili timer's deployment is inferred.
++    """
++    def __init__(self, consumer, root, job_ids):
++        self.consumer, self.root, self.job_ids = consumer, Path(root).resolve(), frozenset(job_ids)
++        self.results = TimerResults(self.root)
++
++    def tick(self):
++        for job_id in sorted(self.job_ids):
++            directory = self.root/job_id
++            if directory.is_symlink():
++                raise RoutineError('RESULT_FORBIDDEN', 'Source artifact directory symlink refused', 403)
++            for path in sorted(directory.glob('*.json')):
++                if path.is_symlink() or not re.fullmatch(r'[0-9a-f]{32}\.json', path.name):
++                    raise RoutineError('INVALID_TERMINAL', 'Invalid source terminal artifact', 400)
++                event = json.loads(path.read_text())
++                if event['provider'] != 'systemd' or event['job_id'] != job_id or event['run_id'] != path.stem:
++                    raise RoutineError('INVALID_TERMINAL', 'Source invocation scope mismatch', 400)
++                # Count the observed terminal even if later artifact retention
++                # makes the result unavailable. Result reads validate its bytes.
++                self.results._path(job_id, event['result_ref'].split('@sha256:')[0])
++                self.consumer.terminal(event)
++        return self.consumer.tick()
+--- before/web/shared/workshop/quota.js
++++ after/web/shared/workshop/quota.js
+@@ -31,5 +31,6 @@
+   const counts = execution?.counts;
+   const capacity = counts ? `<p class="ro">执行者计数 ${esc(JSON.stringify(counts))}${execution.lower_bound || counts.lower_bound ? ' · 下界，非完整容量' : ''}</p>` : '';
+   const ledger = usage?.items?.length ? usage.items.map(r => `<p class="ro">${esc(r.provider)} · ${esc(r.billing_mode)} · ${esc(r.attempt_id)}：${r.cost == null ? '费用未知' : esc(`${r.cost} ${usage.currency} (${r.cost_status})`)} · 输入 ${r.input_tokens == null ? '未知' : esc(r.input_tokens)} / 输出 ${r.output_tokens == null ? '未知' : esc(r.output_tokens)} token · ${esc(r.observed_at)} · ${esc(usage.counter_scope)} · ${esc(usage.coverage)}</p>`).join('') : '<p class="ro">用量覆盖未知，未提供可见账本记录。</p>';
+-  return rows + capacity + ledger;
++  const native = (usage?.native_items ?? []).map(r => `<p class="ro">${esc(r.provider)} · ${esc(r.job_id)} · 运行 ${esc(r.execution_id)} · fire ${esc(r.fire_id)}：费用未知 · 输入 ${r.prompt_tokens == null ? '未知' : esc(r.prompt_tokens)} / 输出 ${r.completion_tokens == null ? '未知' : esc(r.completion_tokens)} token · ${esc(r.ts)} · 原生审计下界，Core attempt 关联未知</p>`).join('');
++  return rows + capacity + ledger + native;
+ }
+--- before/tests/features/routines_guard/frontend.test.mjs
++++ after/tests/features/routines_guard/frontend.test.mjs
+@@ -20,6 +20,16 @@
+   assert.equal((html.match(/class="meter/g)||[]).length,1);
+   assert.match(html,/下界/);assert.match(html,/费用未知/);assert.match(html,/重置/);
+   assert.doesNotMatch(html,/0 USD/);
++});
++
++test('native audit uses execution/fire identity and leaves missing accounting unknown',()=>{
++  const html=quotaHTML([],{usage:{items:[],native_items:[{provider:'hermes',job_id:'native-job',
++    execution_id:'execution-1',fire_id:'fire-2',prompt_tokens:17,completion_tokens:null,
++    ts:'2026-01-01T00:00:00Z'}]}});
++  assert.match(html,/execution-1/);assert.match(html,/fire-2/);
++  assert.match(html,/输入 17 \/ 输出 未知/);assert.match(html,/费用未知/);
++  assert.match(html,/审计下界/);assert.match(html,/Core attempt 关联未知/);
++  assert.doesNotMatch(html,/0 USD|费用 0/);
+ });
+ 
+ function setup() {
+--- before/.local/backend/tests/ui26/routines_guard/capture_disposable_timer.py
++++ after/.local/backend/tests/ui26/routines_guard/capture_disposable_timer.py
+@@ -0,0 +1,9 @@
++"""ExecStart for C0's unique disposable Linux source service only."""
++from pathlib import Path
++import sys
++BACKEND=Path(__file__).resolve().parents[3]
++sys.path[:0]=[str(BACKEND),str(BACKEND/'core')]
++from deploy.hermes.ui26_routines_hook import capture_source_timer
++if __name__=='__main__':
++    root,job,*command=sys.argv[1:]
++    raise SystemExit(capture_source_timer(root,job,command))
+--- before/.local/backend/tests/ui26/routines_guard/test_source_timer.py
++++ after/.local/backend/tests/ui26/routines_guard/test_source_timer.py
+@@ -0,0 +1,80 @@
++"""Dedicated source capture: real child/Core; systemd reads explicitly substituted.
++
++INVOCATION_ID here is an explicit fixture. Real Linux proof is C0-only via the
++separate disposable-unit script. This is never evidence of deployed Bili.
++"""
++from datetime import datetime, timezone
++import os
++from pathlib import Path
++import sys
++import tempfile
++from types import SimpleNamespace
++import unittest
++from unittest.mock import patch
++
++BACKEND=Path(__file__).resolve().parents[3]
++sys.path[:0]=[str(BACKEND),str(BACKEND/'core')]
++from assisthub_core.store import Store
++from assisthub_core.ui26_routines import RoutineService
++from deploy.hermes.ui26_routines import RoutineConsumer, SystemdTimers
++from deploy.hermes.ui26_routines_hook import capture_source_timer, SourceTimerHook
++
++AUTH={'authenticated':True,'principal':'source-owner'}
++
++
++class SourceTimerTests(unittest.TestCase):
++    def test_capture_replay_failure_result_restart_and_source_identity(self):
++        with tempfile.TemporaryDirectory() as temp:
++            root=Path(temp).resolve(); artifacts=root/'native-source'; job='source-test'
++            def command(args,**kwargs):
++                return SimpleNamespace(stdout='Id=source-test.timer\nLoadState=loaded\nActiveState=active\nUnitFileState=enabled\nFragmentPath=fixture-unit\nTimersCalendar=hourly\n')
++            timer=SystemdTimers({job:'source-test.timer'},run=command,user=True)
++            binding={'provider':'systemd','job_id':job,'principals':['source-owner'],
++                     'timezone':'UTC','history_complete':False}
++            def open_store(migrate=False):
++                store=Store(root/'core.db',root/'blobs')
++                if migrate:
++                    store.conn.executescript((BACKEND/'core/assisthub_core/ui26_schema_routines_guard.sql').read_text())
++                service=RoutineService(store,{'systemd':timer},[binding])
++                consumer=RoutineConsumer(service,[AUTH])
++                hook=SourceTimerHook(consumer,artifacts,[job])
++                timer.result_reader=hook.results
++                return store,service,hook
++            for run,code in [('1'*32,0),('2'*32,7)]:
++                with patch.dict(os.environ,{'INVOCATION_ID':run}):
++                    self.assertEqual(capture_source_timer(artifacts,job,[sys.executable,'-c',
++                        f'print("source result {code}"); raise SystemExit({code})']),code)
++                    with self.assertRaises(ValueError):
++                        capture_source_timer(artifacts,job,[sys.executable,'-c','raise SystemExit(99)'])
++            store,service,hook=open_store(True)
++            try:
++                hook.tick();hook.tick()
++                value=service.call('get',{'provider':'systemd','job_id':job},AUTH)
++                self.assertEqual(value['provider'],'systemd')
++                self.assertIsNone(value['run_count'])
++                self.assertEqual(value['observed_run_count'],2)
++                self.assertEqual({r['status'] for r in value['runs']},{'succeeded','failed'})
++            finally:store.close()
++            store,service,hook=open_store()
++            try:
++                hook.tick()
++                value=service.call('result',{'provider':'systemd','job_id':job,'run_id':'2'*32},AUTH)
++                self.assertIn('source result 7',value['result']['text'])
++                self.assertEqual(value['routine']['observed_run_count'],2)
++            finally:store.close()
++
++    def test_requires_native_invocation_and_preserves_uncertain_reservation(self):
++        with tempfile.TemporaryDirectory() as temp:
++            root=Path(temp).resolve()
++            with patch.dict(os.environ,{'INVOCATION_ID':''}):
++                with self.assertRaises(ValueError):capture_source_timer(root,'source',['ignored'])
++            with patch.dict(os.environ,{'INVOCATION_ID':'3'*32}):
++                with self.assertRaises(FileNotFoundError):
++                    capture_source_timer(root,'source',[str(root/'missing-executable')])
++                with self.assertRaises(ValueError):
++                    capture_source_timer(root,'source',[sys.executable,'-c','print("must not execute")'])
++            self.assertTrue((root/'source'/('3'*32+'.pending')).exists())
++            self.assertFalse((root/'source'/('3'*32+'.json')).exists())
++
++
++if __name__=='__main__':unittest.main()
+--- before/.local/backend/tests/ui26/routines_guard/linux_disposable_timer.py
++++ after/.local/backend/tests/ui26/routines_guard/linux_disposable_timer.py
+@@ -0,0 +1,103 @@
++"""C0 ONLY: actual isolated Linux --user unit transitions and Core readback.
++
++Not executed by U22. Creates only UUID-named units, removes only those units,
++preserves the temporary Core database/results/logs. No production units touched.
++Requires an existing user systemd manager and this candidate's Python/Core deps.
++"""
++from pathlib import Path
++from datetime import datetime, timezone
++import json
++import os
++import platform
++import subprocess
++import sys
++import tempfile
++import time
++import uuid
++
++BACKEND=Path(__file__).resolve().parents[3]
++sys.path[:0]=[str(BACKEND),str(BACKEND/'core')]
++from assisthub_core.store import Store
++from assisthub_core.ui26_routines import RoutineService
++from deploy.hermes.ui26_routines import SystemdTimers,RoutineConsumer
++from deploy.hermes.ui26_routines_hook import SourceTimerHook
++
++
++def main():
++    if platform.system()!='Linux':raise SystemExit('C0 Linux target required; no unit command executed')
++    if Path.home().joinpath('.control-plane/failover/STOP_REQUESTED').exists():
++        raise SystemExit('STOP_REQUESTED; no unit command executed')
++    tag='ui26-u22-disposable-'+uuid.uuid4().hex
++    root=Path(tempfile.mkdtemp(prefix=tag+'-')).resolve()
++    units=Path.home()/'.config/systemd/user';units.mkdir(parents=True,exist_ok=True)
++    timer_file,service_file=units/(tag+'.timer'),units/(tag+'.service')
++    if timer_file.exists() or service_file.exists():raise RuntimeError('Refuse existing unit')
++    records=[]
++    created=[]
++    def run(args,**kwargs):
++        reply=subprocess.run(args,**kwargs)
++        records.append({'command':args,'exit':reply.returncode,'stdout':reply.stdout,'stderr':reply.stderr})
++        return reply
++    def ctl(*args,check=True):
++        return run(['systemctl','--user',*args],check=check,capture_output=True,text=True,timeout=15)
++    store=None
++    try:
++        command=[sys.executable,str(Path(__file__).with_name('capture_disposable_timer.py')),
++                 str(root/'artifacts'),tag,sys.executable,'-c','print("isolated source native result")']
++        # systemd command-line escaping: literal % and $, quoted args, no shell.
++        start=' '.join(json.dumps(a.replace('%','%%').replace('$','$$')) for a in command)
++        with service_file.open('x') as stream:
++            created.append(service_file)
++            stream.write('[Unit]\nDescription=UI26 unique disposable source\n[Service]\nType=oneshot\nExecStart='+start+'\n')
++        with timer_file.open('x') as stream:
++            created.append(timer_file)
++            stream.write('[Unit]\nDescription=UI26 unique disposable timer\n[Timer]\nOnActiveSec=1s\nOnUnitActiveSec=1h\nUnit='+tag+'.service\n[Install]\nWantedBy=timers.target\n')
++        ctl('daemon-reload')
++        ctl('enable','--now',tag+'.timer')
++        timer=SystemdTimers({tag:tag+'.timer'},run=run,user=True)
++        assert timer.read(tag)['enabled'] is True
++        deadline=time.monotonic()+12
++        while not list((root/'artifacts'/tag).glob('*.json')):
++            if time.monotonic()>=deadline:raise TimeoutError('Disposable native terminal artifact absent')
++            time.sleep(.1)
++        def open_core(migrate=False):
++            nonlocal store
++            store=Store(root/'core.db',root/'blobs')
++            if migrate:store.conn.executescript((BACKEND/'core/assisthub_core/ui26_schema_routines_guard.sql').read_text())
++            binding={'provider':'systemd','job_id':tag,'principals':['disposable-owner'],
++                     'timezone':'UTC','history_complete':False}
++            service=RoutineService(store,{'systemd':timer},[binding])
++            identity={'authenticated':True,'principal':'disposable-owner'}
++            hook=SourceTimerHook(RoutineConsumer(service,[identity]),root/'artifacts',[tag])
++            timer.result_reader=hook.results
++            hook.tick()
++            return service,identity,hook
++        service,identity,hook=open_core(True)
++        value=service.call('get',{'provider':'systemd','job_id':tag},identity)
++        assert value['observed_run_count']==1 and value['provider']=='systemd' and value['run_count'] is None
++        run_id=value['runs'][0]['run_id']
++        loaded=service.call('result',{'provider':'systemd','job_id':tag,'run_id':run_id},identity)
++        assert 'isolated source native result' in loaded['result']['text']
++        ctl('disable','--now',tag+'.timer')
++        assert timer.read(tag)['enabled'] is False
++        store.close();store=None
++        service,identity,hook=open_core()
++        hook.tick()
++        assert service.call('get',{'provider':'systemd','job_id':tag},identity)['observed_run_count']==1
++        ctl('enable','--now',tag+'.timer')
++        assert timer.read(tag)['enabled'] is True
++        print(json.dumps({'status':'PASS','scope':'unique Linux user unit + native invocation/artifact + real temporary Core',
++                          'root':str(root),'unit':tag,'run_id':run_id}))
++    finally:
++        if store is not None:store.close()
++        if created:
++            ctl('disable','--now',tag+'.timer',check=False)
++            ctl('stop',tag+'.service',check=False)
++            for path in created:path.unlink(missing_ok=True)
++            ctl('daemon-reload',check=False)
++            ctl('reset-failed',tag+'.service',tag+'.timer',check=False)
++        (root/'commands.json').write_text(json.dumps(records,indent=2)+'\n')
++        print('Preserved evidence and data: '+str(root))
++
++
++if __name__=='__main__':main()
+--- before/.local/backend/tests/ui26/routines_guard/test_native_hooks.py
++++ after/.local/backend/tests/ui26/routines_guard/test_native_hooks.py
+@@ -0,0 +1,349 @@
++"""Actual pinned native scheduler/storage/output + temporary real Core Store.
++
++No live provider, systemd or external send. Native no_agent scripts run locally;
++the scheduler, job store, execution ledger and host tick remain real.
++"""
++import hashlib
++import json
++import os
++from pathlib import Path
++import shutil
++import subprocess
++import sys
++import tempfile
++import unittest
++from datetime import datetime, timedelta, timezone
++
++BACKEND = Path(__file__).resolve().parents[3]
++LAB = BACKEND.parents[1]
++NATIVE = LAB / 'tests/features/routines_guard/repair3/native'
++sys.path[:0] = [str(BACKEND), str(BACKEND/'core')]
++from assisthub_core.store import Store
++from assisthub_core.ui26_routines import RoutineService, RoutineError, dispatch_host
++from deploy.hermes.ui26_routines import HermesJobs, RoutineConsumer
++from deploy.hermes import ui26_routines_hook as hooks
++
++AUTH = {'authenticated': True, 'principal': 'native-owner', 'profile': 'isolated',
++        'allowed_sessions': ['native-session'], 'allowed_seats': ['native-seat']}
++PRODUCER = {**AUTH, 'routine_producer': True}
++
++
++class NativeHooksTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.temp = tempfile.TemporaryDirectory(prefix='u22-native-lifecycle-')
++        cls.root = Path(cls.temp.name).resolve()
++        cls.source = cls.root/'native'
++        shutil.copytree(NATIVE, cls.source)
++        hooks.patch_native(cls.source, apply=True)
++        cls.home = cls.root/'profile'
++        cls.home.mkdir()
++        (cls.home/'scripts').mkdir()
++        (cls.home/'scripts/success.py').write_text('print("native output")\n')
++        (cls.home/'scripts/failure.py').write_text('print("native failure"); raise SystemExit(7)\n')
++        cls.prior_home = os.environ.get('HERMES_HOME')
++        os.environ['HERMES_HOME'] = str(cls.home)
++        # Native runtime resolves all configuration inside this disposable home.
++        os.environ.pop('INVOCATION_ID', None)
++        sys.path.insert(0, str(cls.source))
++        import cron.scheduler as scheduler
++        import cron.jobs as jobs
++        import cron.executions as executions
++        cls.scheduler, cls.jobs, cls.executions = scheduler, jobs, executions
++
++    @classmethod
++    def tearDownClass(cls):
++        hooks._HOOK = None
++        if cls.prior_home is None:
++            os.environ.pop('HERMES_HOME', None)
++        else:
++            os.environ['HERMES_HOME'] = cls.prior_home
++        cls.temp.cleanup()
++
++    def setUp(self):
++        self.now = datetime(2026, 1, 1, tzinfo=timezone.utc)
++        self.sequence = 0
++        self.scheduler._hermes_now = self.jobs._hermes_now = self.executions._hermes_now = lambda: self.now
++        self.job = self.jobs.create_job(prompt='local routine test', schedule='every 1h',
++            name='U22 disposable native job', deliver='local', repeat=None,
++            script='success.py', no_agent=True)
++        self.job_id = self.job['id']
++        self.db = self.root/(self.job_id + '.db')
++        self.binding = {'provider': 'hermes', 'job_id': self.job_id, 'name': 'Local native',
++            'owner': 'native-seat', 'seat_id': 'native-seat', 'session_id': 'native-session',
++            'principals': ['native-owner'], 'profile': 'isolated', 'timezone': 'Asia/Shanghai',
++            'history_complete': False}
++        self.open_store(migrate=True)
++
++    def open_store(self, migrate=False):
++        self.store = Store(self.db, self.root/(self.job_id+'-blobs'))
++        if migrate:
++            self.store.conn.executescript((BACKEND/'core/assisthub_core/ui26_schema_routines_guard.sql').read_text())
++        results = hooks.NativeResults(self.home/'cron/output')
++        self.provider = HermesJobs(self.request, results)
++        self.service = RoutineService(self.store, {'hermes': self.provider}, [self.binding], lambda: self.now)
++        self.port = hooks.NativeServicePort(self.service, PRODUCER)
++        self.consumer = RoutineConsumer(self.port, [PRODUCER])
++        self.hook = hooks.NativeRoutineHook(self.consumer, self.port, self.home, [self.job_id])
++        hooks._HOOK = None
++        hooks.configure(self.hook)
++
++    def request(self, path, method='GET', body=None):
++        # In-process host transport calls the actual pinned native jobs authority.
++        if path.endswith('/pause'):
++            self.jobs.pause_job(self.job_id)
++        elif path.endswith('/resume'):
++            self.jobs.resume_job(self.job_id)
++        return {'job': self.jobs.get_job(self.job_id)}
++
++    def tearDown(self):
++        self.store.close()
++        hooks._HOOK = None
++        self.jobs.remove_job(self.job_id)
++
++    def restart(self):
++        self.store.close()
++        self.open_store()
++
++    def get(self):
++        return self.service.call('get', {'provider': 'hermes', 'job_id': self.job_id}, AUTH)
++
++    def decide(self, mode):
++        self.sequence += 1
++        return self.service.call('set_guard', {'provider': 'hermes', 'job_id': self.job_id,
++            'mode': mode, 'expected_version': self.get()['version'],
++            'request_key': 'native-'+str(self.sequence)}, AUTH)
++
++    def execute(self, failed=False):
++        self.jobs.update_job(self.job_id, {'script': 'failure.py' if failed else 'success.py'})
++        job = self.jobs.get_job(self.job_id)
++        execution = self.executions.create_execution(self.job_id, source='u22-isolated-worker')
++        job['execution_id'] = execution['id']
++        self.assertIsNotNone(self.executions.mark_execution_running(execution['id']))
++        # Enter the native detached-worker body with a real ledger claim. The
++        # OS/systemd launch transport is C0's separate Linux boundary; it is not
++        # replaced by a fake successful launcher or invoked on this Mac.
++        previous = os.environ.get('_HERMES_CRON_EXTERNAL_WORKER')
++        os.environ['_HERMES_CRON_EXTERNAL_WORKER'] = execution['id']
++        try:
++            self.assertTrue(self.scheduler.run_one_job(job))
++        finally:
++            if previous is None:
++                os.environ.pop('_HERMES_CRON_EXTERNAL_WORKER', None)
++            else:
++                os.environ['_HERMES_CRON_EXTERNAL_WORKER'] = previous
++        row = self.executions.get_execution(job['execution_id'])
++        self.assertEqual(row['status'], 'failed' if failed else 'completed', row)
++        self.assertEqual(row['job_id'], self.job_id)
++        return row
++
++    def view_result(self, run_id):
++        reply = self.service.call('result', {'provider': 'hermes', 'job_id': self.job_id,
++            'run_id': run_id}, AUTH)
++        self.service.call('mark_result_viewed', {'provider': 'hermes', 'job_id': self.job_id,
++            'run_id': run_id, 'view_token': reply['view_token']}, AUTH)
++        return reply
++
++    def test_native_lifecycle_result_failure_replay_restart_tick(self):
++        first = self.execute()
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        view = self.get()
++        self.assertEqual(view['run_count'], 1)
++        self.assertEqual(view['runs'][0]['run_id'], first['id'])
++        result = self.view_result(first['id'])
++        self.assertIn('native output', result['result']['text'])
++        second = self.execute(failed=True)
++        self.restart()
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        actual = self.get()
++        self.assertEqual(actual['run_count'], 2)
++        self.assertEqual({r['status'] for r in actual['runs']}, {'succeeded', 'failed'})
++        self.hook.terminal(second)
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.assertEqual(self.get()['run_count'], 2)
++        self.assertIn('native failure', self.view_result(second['id'])['result']['text'])
++        # Native filenames may be overwritten in the same second. No stale body
++        # may masquerade as this execution's result.
++        if actual['runs'][0]['result_ref'].split('@')[0] == result['result']['result_ref'].split('@')[0]:
++            with self.assertRaises(RoutineError) as caught:
++                self.view_result(first['id'])
++            self.assertEqual(caught.exception.code, 'RESULT_CHANGED')
++
++    def test_default_keep_20_boundary_through_native_producer(self):
++        for n in range(20):
++            self.execute(failed=bool(n % 2))
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.now += timedelta(days=3)
++        self.assertTrue(self.get()['should_prompt'])
++        self.assertEqual(self.decide('keep')['guard']['remind_at_count'], 40)
++        for n in range(19):
++            last = self.execute(failed=bool(n % 2))
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.assertEqual(self.get()['run_count'], 39)
++        self.view_result(last['id'])
++        self.restart()
++        self.assertFalse(self.get()['should_prompt'])
++        last = self.execute()
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        actual = self.get()
++        self.assertEqual(actual['run_count'], 40)
++        self.assertTrue(actual['should_prompt'])
++        self.assertIsNotNone(actual['prompt'])
++        self.restart()
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.assertTrue(self.get()['should_prompt'])
++        self.assertEqual(self.get()['run_count'], 40)
++
++    def test_default_snooze_and_idle_tick_exact_boundary_restart(self):
++        for _ in range(20):
++            last = self.execute()
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.now += timedelta(days=3)
++        chosen = self.decide('snooze')
++        self.now += timedelta(days=30, microseconds=-1)
++        self.view_result(last['id'])
++        self.restart()
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.assertFalse(self.get()['should_prompt'])
++        self.now += timedelta(microseconds=1)
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.assertTrue(self.get()['should_prompt'])
++        self.assertEqual(self.get()['guard']['suppress_until'], chosen['guard']['suppress_until'])
++        self.restart()
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.assertTrue(self.get()['should_prompt'])
++
++    def test_history_gap_and_unknown_remain_lower_bound(self):
++        self.execute()
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.assertEqual(self.get()['run_count'], 1)
++        self.jobs.update_job(self.job_id, {'repeat': {'times': None, 'completed': 8}})
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.assertIsNone(self.get()['run_count'])
++        self.assertEqual(self.get()['observed_run_count'], 1)
++        self.assertEqual(self.get()['coverage'], 'lower_bound')
++
++    def test_native_unknown_dead_owner_is_not_a_completed_run(self):
++        self.execute()
++        child = subprocess.run([sys.executable, '-c',
++            'import sys; sys.path.insert(0,sys.argv[1]); from cron.executions import create_execution; '
++            'print(create_execution(sys.argv[2],source="isolated-abandoned-owner")["id"])',
++            str(NATIVE.resolve()), self.job_id], capture_output=True, text=True, check=True,
++            env={'PATH': os.environ['PATH'], 'PYTHONDONTWRITEBYTECODE': '1',
++                 'HERMES_HOME': str(self.home)}, timeout=15)
++        execution_id = child.stdout.strip()
++        self.assertGreaterEqual(self.executions.recover_interrupted_executions(), 1)
++        self.assertEqual(self.executions.get_execution(execution_id)['status'], 'unknown')
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.assertIsNone(self.get()['run_count'])
++        self.assertEqual(self.get()['observed_run_count'], 1)
++        self.assertNotIn(execution_id, {r['run_id'] for r in self.get()['runs']})
++
++    def test_new_native_terminal_preserves_open_prompt_deadline(self):
++        for _ in range(20):
++            self.execute()
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.now += timedelta(days=3)
++        opened = self.get()['prompt']
++        self.assertIsNotNone(opened)
++        self.now += timedelta(hours=12)
++        self.execute()
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.assertEqual(self.get()['prompt'], opened)
++        self.restart()
++        self.now += timedelta(hours=12)
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        self.assertFalse(self.get()['enabled'])
++        self.assertEqual(self.get()['guard']['mode'], 'pause')
++
++    def test_result_paths_symlink_overwrite_and_cross_job(self):
++        row = self.execute()
++        self.scheduler.tick(verbose=False, can_dispatch=lambda: False)
++        ref = self.get()['last_result_ref']
++        self.assertIsInstance(ref, str)
++        for invalid in ('../secret@sha256:'+'0'*64, '/etc/passwd@sha256:'+'0'*64,
++                        'other/2026-01-01_00-00-00.md@sha256:'+'0'*64):
++            with self.assertRaises(RoutineError):
++                self.hook.results(self.job_id, invalid)
++        path = self.home/'cron/output'/ref.split('@')[0]
++        outside = self.root/'outside.md'; outside.write_text('private outside')
++        path.unlink(); path.symlink_to(outside)
++        with self.assertRaises(RoutineError):
++            self.hook.results(self.job_id, ref)
++        path.unlink(); path.write_text('replacement')
++        with self.assertRaises(RoutineError) as caught:
++            self.hook.results(self.job_id, ref)
++        self.assertEqual(caught.exception.code, 'RESULT_CHANGED')
++
++    def test_producer_selector_denial_scope_and_ipc_port(self):
++        import socketserver
++        from threading import Thread
++        from assisthub_core.core_protocol import CoreClient, encode, make_response
++        args = {'provider': 'hermes', 'job_id': self.job_id, 'run_id': 'opaque-run'}
++        denied = dispatch_host(self.service, {'browser': AUTH},
++            {'selector': 'browser', 'operation': 'native_evidence', 'args': args}, privileged=True)
++        self.assertEqual(denied['routine_error']['code'], 'PRODUCER_REQUIRED')
++        service = self.service
++        class Handler(socketserver.StreamRequestHandler):
++            def handle(inner):
++                request = json.loads(inner.rfile.readline())
++                result = dispatch_host(service, {'producer': PRODUCER}, request['args'], privileged=True)
++                inner.wfile.write(encode(make_response(request['id'], result)))
++        socket_temp = tempfile.TemporaryDirectory(prefix='u22-ipc-', dir='/tmp')
++        path = str(Path(socket_temp.name)/'owner.sock')
++        server = socketserver.ThreadingUnixStreamServer(path, Handler)
++        thread = Thread(target=server.serve_forever, daemon=True); thread.start()
++        try:
++            port = hooks.CoreNativePort(CoreClient(path), 'producer')
++            self.assertEqual(port.observe('native_evidence', args), {})
++            with self.assertRaises(RoutineError):
++                port.observe('native_evidence', {**args, 'job_id': 'unbound'})
++            row = self.execute()
++            self.assertFalse(port.record_terminal('hermes', self.job_id, row['id'],
++                'succeeded', row['finished_at'], self.get()['last_result_ref']))
++        finally:
++            server.shutdown(); server.server_close(); thread.join()
++            socket_temp.cleanup()
++        old_home = os.environ['HERMES_HOME']
++        try:
++            os.environ['HERMES_HOME'] = str(self.root/'other-profile')
++            self.assertIsNone(self.hook.tick())
++            self.assertIsNone(self.hook.terminal({'job_id': self.job_id}))
++        finally:
++            os.environ['HERMES_HOME'] = old_home
++
++    def test_native_audit_exact_identity_and_unknown_attempt_cost(self):
++        # Calls the actual pinned _FireAudit.write and native usage JSONL writer
++        # under the same installed execution-context wrapper as run_one_job.
++        row = self.execute()
++        @hooks.observe_execution
++        def emit(job):
++            audit = self.scheduler._FireAudit(job, job['id'], 'external-model-fixture')
++            audit.write({'prompt_tokens': 17, 'completion_tokens': None}, None)
++            return audit.fire_id
++        fire = emit({'id': self.job_id, 'execution_id': row['id']})
++        self.restart()
++        usage = self.service.usage(AUTH)
++        item = usage['native_items'][0]
++        self.assertEqual((item['execution_id'], item['fire_id']), (row['id'], fire))
++        self.assertEqual(item['prompt_tokens'], 17)
++        self.assertIsNone(item['completion_tokens'])
++        self.assertIsNone(item['core_attempt_id'])
++        self.assertIsNone(item['cost'])
++        self.assertEqual(usage['native_coverage'], 'lower_bound')
++        self.assertEqual(usage['items'], [])
++
++    def test_patch_pin_idempotence_and_mismatch_refusal(self):
++        self.assertEqual(hooks.patch_native(self.source, apply=True), [])
++        with tempfile.TemporaryDirectory() as temp:
++            source = Path(temp)/'native'; shutil.copytree(NATIVE, source)
++            target = source/'cron/executions.py'
++            target.write_text(target.read_text()+'\n# different source\n')
++            original = (source/'cron/scheduler.py').read_bytes()
++            with self.assertRaises(ValueError):
++                hooks.patch_native(source, apply=True)
++            self.assertEqual((source/'cron/scheduler.py').read_bytes(), original)
++
++
++if __name__ == '__main__':
++    unittest.main()

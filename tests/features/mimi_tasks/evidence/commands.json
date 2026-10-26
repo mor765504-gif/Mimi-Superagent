@@ -1,0 +1,66 @@
+[
+  {
+    "status": "PASS",
+    "stage": "core-new",
+    "command": [
+      "python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/core/tests",
+      "-p",
+      "test_ui26_mimi_tasks.py"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U04",
+    "exit_status": 0,
+    "evidence": "tests/features/mimi_tasks/evidence/core-new.log"
+  },
+  {
+    "status": "PASS",
+    "stage": "adapter",
+    "command": [
+      "python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/mimi_tasks",
+      "-p",
+      "test_*.py"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U04",
+    "exit_status": 0,
+    "evidence": "tests/features/mimi_tasks/evidence/adapter.log"
+  },
+  {
+    "status": "PASS",
+    "stage": "client",
+    "command": [
+      "node",
+      "--test",
+      "tests/features/mimi_tasks/client.test.mjs"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U04",
+    "exit_status": 0,
+    "evidence": "tests/features/mimi_tasks/evidence/client.log"
+  },
+  {
+    "status": "PASS",
+    "stage": "affected-existing",
+    "command": [
+      "python3.11",
+      "-m",
+      "unittest",
+      "test_tasks",
+      "test_waiting",
+      "test_day_plans.DayPlanAcceptanceTest.test_task_completion_marks_remaining_day_plans_done",
+      "test_day_plans.LockedExceptionTest.test_completion_and_move_refusals_do_not_change_other_rows",
+      "tests.test_subscription_reminders.Reminders.test_pause_and_cancel_have_version_and_idempotency_checks",
+      "tests.test_subscription_reminders.Reminders.test_pause_then_resume_projects_once_and_send_receipt"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U04",
+    "exit_status": 0,
+    "evidence": "tests/features/mimi_tasks/evidence/affected-existing.log"
+  }
+]

@@ -1,0 +1,4 @@
+# UI26 native material/ASR adapters; verified with Python 3.11.16.
+httpx==0.28.1
+# U15 supports existing YAML organization registries.
+PyYAML==6.0.3

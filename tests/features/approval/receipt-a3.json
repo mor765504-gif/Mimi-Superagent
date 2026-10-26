@@ -1,0 +1,177 @@
+{
+  "package_id": "U11",
+  "attempt": 3,
+  "status": "PASS",
+  "stage": "bounded_pinned_native_terminal_guard_effect",
+  "baseline": {
+    "lab": "c724f6d70c9d3811d903895c9d64fcac80901e32",
+    "backend": "a48b58345f87e23e61235503863351ebf75a858c",
+    "native": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "origin": "C0 supplied plus preserved a2 changes; no Git revalidation"
+  },
+  "patch_sha256": "62d76ad6845d330fa537a202d641aaca30a908b11b009911e3640a612e7de1ce",
+  "environment": {
+    "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]",
+    "executable": "/Users/run176504/.local/bin/python3.11",
+    "platform": "macOS-15.3.1-arm64-arm-64bit"
+  },
+  "command": "PYTHONDONTWRITEBYTECODE=1 python3.11 tests/features/approval/verify-a3.py",
+  "exit_status": 0,
+  "checks": [
+    {
+      "stage": "native_call_path",
+      "status": "PASS",
+      "command": [
+        "/Users/run176504/.local/bin/python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "/Users/run176504/Documents/Codex/ui26/U11/.local/backend/tests/ui26/approval",
+        "-p",
+        "test_native_call_path.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "patched pinned native functions/full approval modules + real temporary Core + actual owned-file subprocess effect",
+      "output": "tests/features/approval/a3-native.txt",
+      "tests": 16,
+      "elapsed_s": 101.604
+    },
+    {
+      "stage": "authority_lifecycle",
+      "status": "PASS",
+      "command": [
+        "/Users/run176504/.local/bin/python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "/Users/run176504/Documents/Codex/ui26/U11/.local/backend/tests/ui26/approval",
+        "-p",
+        "test_lifecycle.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "existing authorization/cancel/replay/compensation/stop assertions",
+      "output": "tests/features/approval/a3-lifecycle.txt",
+      "tests": 11,
+      "elapsed_s": 0.221
+    },
+    {
+      "stage": "historical_producer_compatibility",
+      "status": "PASS",
+      "command": [
+        "/Users/run176504/.local/bin/python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "/Users/run176504/Documents/Codex/ui26/U11/.local/backend/tests/ui26/approval",
+        "-p",
+        "test_native_source.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "a2 explicit producer helper and authority tests; historical guard double remains labelled",
+      "output": "tests/features/approval/a3-a2-compat.txt",
+      "tests": 6,
+      "elapsed_s": 2.186
+    },
+    {
+      "stage": "core_claim_and_persistence",
+      "status": "PASS",
+      "command": [
+        "/Users/run176504/.local/bin/python3.11",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "/Users/run176504/Documents/Codex/ui26/U11/.local/backend/core/tests",
+        "-p",
+        "test_ui26_approval.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U11",
+      "exit_status": 0,
+      "evidence_level": "existing real Core persistence and execution-claim race",
+      "output": "tests/features/approval/a3-core.txt",
+      "tests": 2,
+      "elapsed_s": 0.172
+    }
+  ],
+  "native_tests": 16,
+  "related_existing_tests": 19,
+  "actual": "Pinned native guard/wait/resolver/terminal effect executes through real temporary Core; real owned-file append occurs once, cancellation prevents claim, replay rejects, supported compensation preserves original receipt; native deadline first settlement retained.",
+  "source_manifest": "tests/features/approval/a3-source-manifest.json",
+  "changed_backend": [
+    "deploy/hermes/patch_hermes_approval.py",
+    "tests/ui26/approval/test_native_call_path.py",
+    "tests/ui26/approval/test_native_source.py"
+  ],
+  "evidence": [
+    "tests/features/approval/U11-a3.md",
+    "tests/features/approval/I0-INTEGRATION.md",
+    "tests/features/approval/verification-a3.json",
+    "tests/features/approval/verify-a3.txt",
+    "tests/features/approval/a3-native.txt"
+  ],
+  "not_run": [
+    {
+      "stage": "full_Hermes_AIAgent_model_host",
+      "status": "NOT_RUN"
+    },
+    {
+      "stage": "native_concurrent_prepared_batches_and_other_internal_tool_approval_seams",
+      "status": "NOT_RUN"
+    },
+    {
+      "stage": "combined_I0_U01_U07_IPC_and_U18_domain_compensation",
+      "status": "NOT_RUN"
+    },
+    {
+      "stage": "cross_machine_live_external_effects",
+      "status": "NOT_RUN"
+    },
+    {
+      "stage": "Luna_independent_acceptance",
+      "status": "NOT_RUN"
+    },
+    {
+      "stage": "C0_Git_publication",
+      "status": "NOT_RUN"
+    }
+  ],
+  "preserved_a2_evidence": [
+    {
+      "path": "tests/features/approval/receipt-a2.json",
+      "sha256": "0c9cca898462a5137e0bb4033a3889b042be7d852999b010b5cde7c9215ca6c2"
+    },
+    {
+      "path": "tests/features/approval/verification-a2.json",
+      "sha256": "5f3e47e12fa09796b2219e32a267ecd750691e5f8c8595425d272989f2fd502b"
+    },
+    {
+      "path": "tests/features/approval/browser-final.json",
+      "sha256": "d8afb04567917289def2f11e3621ad0f8053899477b222660752973023e21445"
+    },
+    {
+      "path": "tests/features/approval/browser-final.png",
+      "sha256": "0c697279b93d2a61c6b36e5be6f2fd8ee2aa02ce95208ffc18d6b3bfdc4f34d5"
+    },
+    {
+      "path": "tests/features/approval/browser-check.txt",
+      "sha256": "d8afb04567917289def2f11e3621ad0f8053899477b222660752973023e21445"
+    }
+  ],
+  "no_git_operations": true,
+  "no_native_or_recursive_agents": true,
+  "no_installed_hermes_patch": true,
+  "no_production_or_credential_actions": true,
+  "network": "Only authorized GitHub connector read of direct dependencies at the specified commit",
+  "stop_requested": false,
+  "updated_at": "2026-10-25T19:45:10.343308+00:00"
+}

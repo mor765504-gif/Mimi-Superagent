@@ -1,0 +1,166 @@
+{
+  "package_id": "U20",
+  "attempt": 1,
+  "status": "NOT_RUN",
+  "stage": "independent_acceptance",
+  "expected": "Full U20 source plus independent acceptance and separately scoped combined/live gates",
+  "actual": "Implementation and 20 local checks passed; current U17 extension missing; independent/combined/live not accepted",
+  "evidence": [
+    "source-manifest.json",
+    "backend.log",
+    "adapter.log",
+    "frontend.log",
+    "u17-current-integration.log",
+    "U20-a1.md"
+  ],
+  "suspected_class": null,
+  "reproducibility": "not_run_for_final_acceptance",
+  "downstream_impact": [
+    "I0 shared registration",
+    "U19/U09 producer binding",
+    "C0 isolated Git and browser",
+    "gpt-6-luna high acceptance"
+  ],
+  "checks": [
+    {
+      "status": "FAIL",
+      "stage": "initial_reproduction",
+      "expected": "delivery module importable",
+      "actual": "ModuleNotFoundError before implementation; exit 1",
+      "evidence": [
+        "red.log"
+      ],
+      "evidence_level": "source_before_implementation",
+      "suspected_class": "PRODUCT_DEFECT",
+      "reproducibility": "observed_local_run",
+      "downstream_impact": []
+    },
+    {
+      "status": "PASS",
+      "stage": "backend_leaf",
+      "expected": "exact effect identity, permission/version fencing and authoritative recovery",
+      "actual": "9 tests passed, exit 0",
+      "evidence": [
+        "backend.log"
+      ],
+      "evidence_level": "P1/P3 real isolated; P6 Git/tree,U19,U09,monitor inputs are fixtures",
+      "suspected_class": null,
+      "reproducibility": "observed_local_run",
+      "downstream_impact": []
+    },
+    {
+      "status": "PASS",
+      "stage": "registered_adapter",
+      "expected": "mount-v1 registered routes reach backend with host identity",
+      "actual": "4 tests passed, exit 0",
+      "evidence": [
+        "adapter.log"
+      ],
+      "evidence_level": "actual I0 App/U20/backend; frozen U17 forwarding port",
+      "suspected_class": null,
+      "reproducibility": "observed_local_run",
+      "downstream_impact": []
+    },
+    {
+      "status": "PASS",
+      "stage": "browser_action_module",
+      "expected": "no accepted-to-published shortcut; same-operation query; authorized native artifact action",
+      "actual": "7 tests passed, exit 0",
+      "evidence": [
+        "frontend.log"
+      ],
+      "evidence_level": "actual JS modules with fixture ctx/http; not browser DOM",
+      "suspected_class": null,
+      "reproducibility": "observed_local_run",
+      "downstream_impact": []
+    },
+    {
+      "status": "FAIL",
+      "stage": "U17_current_registration",
+      "expected": "U17 routes delivery.describe to U20",
+      "actual": "current producer returns 400 UNKNOWN_CONTROL_OPERATION; exit 1",
+      "evidence": [
+        "u17-current-integration.log",
+        "u17-delivery-registration.patch"
+      ],
+      "evidence_level": "observed real U17 producer interface",
+      "suspected_class": "ENVIRONMENT",
+      "reproducibility": "observed_local_run",
+      "downstream_impact": [
+        "I0/U17 applies owner registration patch"
+      ]
+    },
+    {
+      "status": "NOT_RUN",
+      "stage": "isolated_real_Git_CAS",
+      "expected": "real Git CAS + matching readback + stale + UNKNOWN/restart",
+      "actual": "C0 script implemented and parsed, not run because worker contract forbids Git commands",
+      "evidence": [
+        "../../../.local/backend/tests/ui26/workshop_deliver/isolated_git_acceptance.py"
+      ],
+      "evidence_level": "none",
+      "suspected_class": null,
+      "reproducibility": "not_run",
+      "downstream_impact": [
+        "C0 isolated Git gate"
+      ]
+    },
+    {
+      "status": "NOT_RUN",
+      "stage": "browser_DOM",
+      "expected": "native original UI mounts, buttons execute and visible state matches authoritative readback",
+      "actual": "Chrome tab editing error/timeouts; IAB unavailable. Resource HTTP GETs are not UI acceptance",
+      "evidence": [
+        "browser-attempts.md",
+        "browser-host.log"
+      ],
+      "evidence_level": "none",
+      "suspected_class": "ENVIRONMENT",
+      "reproducibility": "not_run",
+      "downstream_impact": [
+        "C0 browser verification"
+      ]
+    },
+    {
+      "status": "NOT_RUN",
+      "stage": "joint_integration",
+      "expected": "actual U19 ACCEPTED -> U20 -> authorized U09 original + monitor",
+      "actual": "actual producer interface adapters implemented; shared owner bindings not applied/exercised",
+      "evidence": [
+        "../../../server/features/workshop_deliver/CONTRACT.md"
+      ],
+      "evidence_level": "none",
+      "suspected_class": null,
+      "reproducibility": "not_run",
+      "downstream_impact": [
+        "I0/U17/U19/U09 joint gate"
+      ]
+    },
+    {
+      "status": "NOT_RUN",
+      "stage": "independent_acceptance",
+      "expected": "gpt-6-luna high independently accepts candidate",
+      "actual": "C0 must dispatch; this worker did not recursively delegate",
+      "evidence": [],
+      "evidence_level": "none",
+      "suspected_class": null,
+      "reproducibility": "not_run",
+      "downstream_impact": [
+        "C0 Luna acceptance"
+      ]
+    },
+    {
+      "status": "NOT_RUN",
+      "stage": "live_delivery",
+      "expected": "authorized actual external target CAS/readback and artifact authorization",
+      "actual": "no live operation executed",
+      "evidence": [],
+      "evidence_level": "none",
+      "suspected_class": null,
+      "reproducibility": "not_run",
+      "downstream_impact": [
+        "C0 authorized live gate"
+      ]
+    }
+  ]
+}

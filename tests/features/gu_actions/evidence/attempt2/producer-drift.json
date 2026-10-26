@@ -1,0 +1,92 @@
+[
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui/blocks.js",
+    "expected": "ded2e7e9353f0269fdc2f89224c8d17d30bfcd239b996e05bdc030e5bc2be1c6",
+    "actual": "ded2e7e9353f0269fdc2f89224c8d17d30bfcd239b996e05bdc030e5bc2be1c6",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui/catalog.js",
+    "expected": "ace8061728fb0021eb66dc0a000decb80204f98ea1a0c8c17c7b7a8ff45ebdd4",
+    "actual": "ace8061728fb0021eb66dc0a000decb80204f98ea1a0c8c17c7b7a8ff45ebdd4",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui/renderer.js",
+    "expected": "037324b1f4a7283046bafb2e28e859cd27bfe9ed986d9c0d14b18a2b8b3d0731",
+    "actual": "037324b1f4a7283046bafb2e28e859cd27bfe9ed986d9c0d14b18a2b8b3d0731",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui/validate.mjs",
+    "expected": "f0e212999c4b70d8445ccbfa666aea479968a25ad253d86a201dde0adf8277ff",
+    "actual": "f0e212999c4b70d8445ccbfa666aea479968a25ad253d86a201dde0adf8277ff",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui-state.js",
+    "expected": "8cc5717c91afcc71fbb1572c37618db5e47619dd906cd85ff36165e856945395",
+    "actual": "8cc5717c91afcc71fbb1572c37618db5e47619dd906cd85ff36165e856945395",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/U13/web/features/gu_renderer/feature.js",
+    "expected": "8b8942f67c602e55720b4b545c79477888d6576262e9f2c8042ae812f19fa97e",
+    "actual": "8b8942f67c602e55720b4b545c79477888d6576262e9f2c8042ae812f19fa97e",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/U13/tests/features/gu_renderer/identity-fixture.mjs",
+    "expected": "017380b210dd5428f5969ac259b45ff208df8837b5bd29fdb55314680046f440",
+    "actual": "017380b210dd5428f5969ac259b45ff208df8837b5bd29fdb55314680046f440",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/U13/tests/features/gu_renderer/restore-consumer.test.mjs",
+    "expected": "c885945db1e6f0f7de50246a0c66bc1383bc5d4c6675408ec6c33ad8d5e233ed",
+    "actual": "c885945db1e6f0f7de50246a0c66bc1383bc5d4c6675408ec6c33ad8d5e233ed",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/I0/web/shell/runtime.js",
+    "expected": "02f6e3b664b5cf2d29e59e9dc3557f7cdaab537a85df026fefec8ccb7d48b8db",
+    "actual": "02f6e3b664b5cf2d29e59e9dc3557f7cdaab537a85df026fefec8ccb7d48b8db",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/I0/web/shell/action-map.js",
+    "expected": "63aa19623197161f0c36657b4a9f399dca9b971f81ead680350abaaa1e7a6be3",
+    "actual": "63aa19623197161f0c36657b4a9f399dca9b971f81ead680350abaaa1e7a6be3",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/I0/web/shared/ui/events.js",
+    "expected": "977d7d3304447aefd678e3b5a173b5ebcfd99fc206a25f946b5439da900984a2",
+    "actual": "977d7d3304447aefd678e3b5a173b5ebcfd99fc206a25f946b5439da900984a2",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/U14/web/features/gu_actions/actions.js",
+    "expected": "0bd481300a039655ac301a30d1be2ef67a97f89b3b99014abd98439f527ff73c",
+    "actual": "0bd481300a039655ac301a30d1be2ef67a97f89b3b99014abd98439f527ff73c",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/actions.test.mjs",
+    "expected": "4685963db41cbd9e8e47447b1003d45f306167bd65394c2e970c5d27595911b7",
+    "actual": "4685963db41cbd9e8e47447b1003d45f306167bd65394c2e970c5d27595911b7",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/U13/tests/features/gu_renderer/U13-a4-I0-contract.md",
+    "expected": "9a06224156e0b7f8e73b64b32766866656ae34dc00f3b24a9b2674a93b5acdcd",
+    "actual": "9a06224156e0b7f8e73b64b32766866656ae34dc00f3b24a9b2674a93b5acdcd",
+    "unchanged": true
+  },
+  {
+    "path": "/Users/run176504/Documents/Codex/ui26/U13/tests/features/gu_renderer/evidence/attempt4/green-unit.log",
+    "expected": "45f2fe61c1960373c26fbf36bd8355656469f85a133f72089d8c487c51c61fb8",
+    "actual": "45f2fe61c1960373c26fbf36bd8355656469f85a133f72089d8c487c51c61fb8",
+    "unchanged": true
+  }
+]

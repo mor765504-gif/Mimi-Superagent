@@ -1,0 +1,742 @@
+[
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/scheduler.py",
+    "path": "tests/features/routines_guard/repair3/native/cron/scheduler.py",
+    "sha256": "f59d641fcc5182a83275da4b45340dd6d7d96f3ab7af6cecf801376def6cc426"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/jobs.py",
+    "path": "tests/features/routines_guard/repair3/native/cron/jobs.py",
+    "sha256": "9d27d9eb4d7cad4ce94a0d2f75b8f9ff4f2782d9e96c9a980710baf2f9251b68"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_constants.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_constants.py",
+    "sha256": "926e036c54cda326e1fad223626130aaf9b666a346a9a3253a69af094252d1d4"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_time.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_time.py",
+    "sha256": "44867d31c4fcc09c248a9958f08c4ac57acf61cc9b20a9f2c8515c80de96ba69"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/env_settings.py",
+    "path": "tests/features/routines_guard/repair3/native/cron/env_settings.py",
+    "sha256": "ac9e78792160cd0541d0979e53259ddfc48cb6c40bf7a23599e783abcd7a2574"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/executions.py",
+    "path": "tests/features/routines_guard/repair3/native/cron/executions.py",
+    "sha256": "03a93911ebeed5d3935bf79b758f9cdecdfbaaa26b9adcc9b8f4b7a67fac4584"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/_subprocess_compat.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_cli/_subprocess_compat.py",
+    "sha256": "141e54e8593df4b10176a126c4acdbe072647206338af2e1e17ba5c708e77945"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/config.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_cli/config.py",
+    "sha256": "39ee568739f6684daee357c128e0fbd324c65c00cd2d236afc27f789293a1e51"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/fallback_config.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_cli/fallback_config.py",
+    "sha256": "f53a0b60826d7c52cab5a776568c7ee4c087bee539acc3acb677923e47cb5262"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/interrupt_compat.py",
+    "path": "tests/features/routines_guard/repair3/native/agent/interrupt_compat.py",
+    "sha256": "3ce061954cf52505feb69013372bcef37141699761a05dfff334cb3eaa09f25c"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/delegation_context.py",
+    "path": "tests/features/routines_guard/repair3/native/agent/delegation_context.py",
+    "sha256": "456d2f7815ba5d81c992810f6d8b4305394cc41056ffa79f71974c63ab89d1fc"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/memory_provider.py",
+    "path": "tests/features/routines_guard/repair3/native/agent/memory_provider.py",
+    "sha256": "578ee5a3a03ad5b71538f9256b2bc28582d5d5570cb6edf7847fc4340de40a06"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/turn_failure_copy.py",
+    "path": "tests/features/routines_guard/repair3/native/agent/turn_failure_copy.py",
+    "sha256": "edb0cd8185944ad01ad97852fd8101548a0f5dc22fc5f2d7bd7a868950b05d7c"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/constants.py",
+    "path": "tests/features/routines_guard/repair3/native/cron/constants.py",
+    "sha256": "50add58fba846c8d39d9061117541f49fd9f5b1d2bc6c4f49b76773862f8db72"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/scheduler_tick.py",
+    "path": "tests/features/routines_guard/repair3/native/cron/scheduler_tick.py",
+    "sha256": "a1f908f141d6d3d14abd132d8f247ed76e87fb04b1a62059c129442099e620cd"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/scheduler_delivery.py",
+    "path": "tests/features/routines_guard/repair3/native/cron/scheduler_delivery.py",
+    "sha256": "d6844f6a8d241708d3b64a7a226150807579ed8e067ee1e6cd2746886b54c99f"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/scheduler_script.py",
+    "path": "tests/features/routines_guard/repair3/native/cron/scheduler_script.py",
+    "sha256": "dfc96fea523334f1cc972be6e84336c3e69e3ebe1307a3a9215b3afe97928f99"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/scheduler_prompt.py",
+    "path": "tests/features/routines_guard/repair3/native/cron/scheduler_prompt.py",
+    "sha256": "017c35d3583cdcd13cab1c5192e92729c1c50c4a32f7ad2282d7d094bfb6d05d"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/scheduler_preflight.py",
+    "path": "tests/features/routines_guard/repair3/native/cron/scheduler_preflight.py",
+    "sha256": "88dbd9d18a044fb920e4c43ed4821481c07f5badce99e50b69721c35dbb5b768"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/utils.py",
+    "path": "tests/features/routines_guard/repair3/native/utils.py",
+    "sha256": "bfff629509f0345e1c97e5b2ce51abd244a9a3c30be45e0995729e54e5960355"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_platform/host/runtime.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_platform/host/runtime.py",
+    "sha256": "fd760a3f044d6201aa5b543d0166de11f27e2da6a700839623ebd67ce1037d6a"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/stale_modules.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_cli/stale_modules.py",
+    "sha256": "35625a6fe429f1b5555e200aa47e84fe73d01ae2815ff53d3c4fa8e56b575eb2"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/cli_output.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_cli/cli_output.py",
+    "sha256": "3d5f15198c5c86f44c8c4889aed4e1982e53ba4b4166b382bcc7be17eac111a0"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/colors.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_cli/colors.py",
+    "sha256": "12d4cd7deaa3832a73b7758609cc9607871a9aa222c5423ca6c0f3e3d4cc2ee6"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/managed_scope.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_cli/managed_scope.py",
+    "sha256": "b329d0568d1cdc96f638bfdeaf16b3a6ed704392852709ab79870a67e8806356"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/default_soul.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_cli/default_soul.py",
+    "sha256": "b65192a631f0011fcef245c94d9741e0c716defe605d3edfd0e59f26da211d2d"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/secret_prompt.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_cli/secret_prompt.py",
+    "sha256": "d523702f8899ee5b42eed38e45883c871bde991a070cd40304f8c82186966356"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/config_defaults.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_cli/config_defaults.py",
+    "sha256": "476dd1b026b2c339390ff0f521895e85b4465b33166a5dce56b3230785dee202"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/config_providers.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_cli/config_providers.py",
+    "sha256": "82ae24f163a134502908ef818e18196691ea7086e75fae97fb262e5c8687e4ca"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/personality.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_cli/personality.py",
+    "sha256": "52895363403a0f13124bc7a60dd74e66ad60fb58de02f6e4feeb1ef06c11a8ce"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/secret_scope.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/secret_scope.py",
+    "sha256": "04b68de1d35619dbe98263eb76a8fd5eb605a4a49e69741c72bda1d4b56d472e"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/route_identity.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/route_identity.py",
+    "sha256": "54158ef139e58a32ce76a1549d95e2529445e32b6796efa23d44afcc1bd95d6b"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/error_classifier.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/error_classifier.py",
+    "sha256": "ed2026de14c5ccd42db7d29387461fef0f213985fd7e2a7f836846225288bf77"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/lifecycle_guard.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/cron/lifecycle_guard.py",
+    "sha256": "c59020edb8a319846dae953793a1bda26aa4121e1ccf5a8028ba3e762ca13c69"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/sqlite_safe_read.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/sqlite_safe_read.py",
+    "sha256": "40f59c8b548c3b6745fcbcefd73742ebdfc3aa50256038ceb8c7dfdf65b5ca97"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/__init__.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/__init__.py",
+    "sha256": "7bca460f476ac9ace706c8cfd07e98f8aae34d839862f0f68abafc3a8397cf35"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/shell_heredoc.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/shell_heredoc.py",
+    "sha256": "12f9b8e2218cc4feda13b06d1ffe1fd5cdb3b6c227380a3a02965d13b7de1c8a"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/occurrences.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/cron/occurrences.py",
+    "sha256": "f2bbc521f76a7179976e9cc411db8b632febc713774ee869075b10ef727476c2"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/sqlite_util.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/sqlite_util.py",
+    "sha256": "1ffde9d5e896dee3282514c81676d00d7535c833fc6d5ef9c43a42ae3778de79"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_wal.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_state_wal.py",
+    "sha256": "b6268c2bd4db6cfb8e066e4a604019f5b4344d4e363830a7c6f94324aa8d30a6"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/sqlite_runtime.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/sqlite_runtime.py",
+    "sha256": "8ca58b7997fa8afd097d92198c0e6040277f4b03ef87432a76c2358fd881a5cc"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/env_loader.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/env_loader.py",
+    "sha256": "939ac35be75a7805bf676556099e81ca78bab3d5fa07a1d97d148ec16fc6c345"
+  },
+  {
+    "path": "tests/features/routines_guard/repair3/native/cron/quota_hold.py",
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/quota_hold.py",
+    "sha256": "5a4dd0b0197f9e211dc1bd4dfdf4e79fc02fb2347c034e6313fefb8e62c70dfe"
+  },
+  {
+    "path": "tests/features/routines_guard/repair3/native/cron/unreachable_retry.py",
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/unreachable_retry.py",
+    "sha256": "ae75a7e3371e7b601f1265e5e87dfcecfa93e93ada257f45879246256ea21378"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/__init__.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/environments/__init__.py",
+    "sha256": "3713689508ca473c45a92f06823112f8d44b43dc9dd7cf00814775495a144c43"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/base.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/environments/base.py",
+    "sha256": "c17e6c4755b3440dba83c90cee92aa6f222aac602d4a8de8e01b5db2c19d3ae8"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/interrupt.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/interrupt.py",
+    "sha256": "3127f53b4ca1431df828015a3eb06d29ffd43ea9b6a51954d3a45bc69483917b"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/base_output.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/environments/base_output.py",
+    "sha256": "2c7fb156a42df8593eb524268faf2004cc87c39bf9b8774995f87744e5abb1fa"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/tool_output_truncate.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/tool_output_truncate.py",
+    "sha256": "c008f5f4dab87a9607e1d79ee5536207cededd574eb37a47e79c9587d59c3db1"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/base_session_env.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/environments/base_session_env.py",
+    "sha256": "d235d3162fa5d0267a39c262f3a98c9c222a5770472b8a5177ee2db2f413e430"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/base_wait.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/environments/base_wait.py",
+    "sha256": "8bfb5a97f1fd92a1c9a6f8e1c801473ef23caa6b767c9da7e3553ea86fc827c9"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/local.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/environments/local.py",
+    "sha256": "cfb8e337d762648a16c12ef81f35793fb164f1007ba0ec20cf2e43c909bc1ed8"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/local_env_policy.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/environments/local_env_policy.py",
+    "sha256": "9a1ebad051c45bf1e26e4529b2833473465303fce40637e7669de3eb3e3808d8"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/local_gitbash_probe.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/environments/local_gitbash_probe.py",
+    "sha256": "4519ff8b9d23df0f1e36f676f5427dd1206707eba309a2efee5e417bd113f031"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/environments/local_pythonpath.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/environments/local_pythonpath.py",
+    "sha256": "5e63afb429e6d505bc824fd097183b269a9afc382bae74bdbf5db0b698ee15a9"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/process_registry.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/process_registry.py",
+    "sha256": "4e5f045452e35d98829cf8ad2619f4b8f184264ae7a7608975e0e2393a366c13"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/process_registry_notifications.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/process_registry_notifications.py",
+    "sha256": "bb14378d7f4e0e2b379c812a67795c8c191aa7de1ca7df8a79a23d1e357d1bb5"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/process_registry_checkpoint.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/process_registry_checkpoint.py",
+    "sha256": "77d6e98c34c06a909abb2fad9001065108581c36e8ba844f9c8119c0efa74b51"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/redact.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/redact.py",
+    "sha256": "307422cfeefaea71ad53c399832bd93f614ee6f4e279d88e34de006d44c765d8"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/file_safety.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/file_safety.py",
+    "sha256": "401fa4fd4a71ae841058ce8b0ab80ae9a1afd03ebf1b5bbff995f311db479fcf"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/process_registry_results.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/process_registry_results.py",
+    "sha256": "bcf6d5f7d1ac497e3b41d574650bec12183d4ff9e44c8c5b806b8ce96fd7d12d"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/async_delegation.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/async_delegation.py",
+    "sha256": "15df4b9a3bb4cdeb30e2933b29224deff6539d7d99815e61213c26428a6b2a18"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/daemon_pool.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/daemon_pool.py",
+    "sha256": "ff692f164388c644b037a33bc685be49c233f699a07d17c937687373e4410a5e"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/thread_context.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/thread_context.py",
+    "sha256": "3d9e921fed5fedf8f6cccbd7e8ef9b12659b4c8f6872fcda27ddf81632ee1d12"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_state.py",
+    "sha256": "2d145bdc1c0edb8474d671c7966e62ab095994daa4b7ca6451e89e70c3cdd276"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_common.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_state_common.py",
+    "sha256": "a0dae61ea4760236f2d22cce3c480653d8352e42e39463c96f9b773a03a97ab5"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/skill_commands.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/skill_commands.py",
+    "sha256": "7f88baded64f84ab8f08ba7f90a3637b322122b2f3dbb98d67c55a64931a8d80"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/prompt_cache_boundary.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/prompt_cache_boundary.py",
+    "sha256": "40f2d659dd29793115895dac26984ce983a00fedcbebc3d99ac24e1a213bf975"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/skill_preprocessing.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/skill_preprocessing.py",
+    "sha256": "e3a984da1a65bbeaf1e0f4a0aec487239c2b05dba939788d43ee64136f5d67cb"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/context_compressor.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/context_compressor.py",
+    "sha256": "45ae1c8ffd72d0115551e2a9bc3b7f6221ec0cf52e078cb373342a53c4ecf050"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/image_eviction_policy.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/image_eviction_policy.py",
+    "sha256": "1bcde1e83fe3222e805a92f8e62ba719ee8df12b5294ea112df4e40fff0e2b82"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/auxiliary_client.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/auxiliary_client.py",
+    "sha256": "a9f52e30fb8e30efe82c8e9b8f07a5cfa1660e3a0cee853c7c18b9ce8b059c2b"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/auxiliary_reasoning_floor.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/auxiliary_reasoning_floor.py",
+    "sha256": "46595ca1856bb72d7dcd2cae7f923679eb91a8b63f621a44a7f8d90d43ad6cc5"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/auxiliary_structured_output.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/auxiliary_structured_output.py",
+    "sha256": "78df064498598df0fb71c0d8742793e688df852a72b318a111c9c279d5252282"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/codex_headers.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/codex_headers.py",
+    "sha256": "f294215fef55f229704cd3fc596ccb6840af126459f15a7ffd38f2c51ae62f6a"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/codex_runtime.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/codex_runtime.py",
+    "sha256": "c0f8253c5b3a1473b465037d49df7f9709c18b0e91dc8d310eeb6a047d44fb5f"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/stream_single_writer.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/stream_single_writer.py",
+    "sha256": "3a2dcb1da2a70e6822b33210265c5c3ff39ccd15c2feb61fc4de7e43d9cf4062"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/transports/__init__.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/transports/__init__.py",
+    "sha256": "962e4191298ca8f290e00bf409a01501c0e6437a3c3af1fc17bcd3bac4a599c3"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/transports/types.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/transports/types.py",
+    "sha256": "208098a093cf7243e2168681ad3d0ce8eafecdee65e0a6e19839fcdfbf4e3fa4"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/transports/hermes_tools_mcp_server.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/transports/hermes_tools_mcp_server.py",
+    "sha256": "42a233c6853c0ed6c6049e0968b3dfcc04da82eb0b913cfbb75d2d35cfaeddca"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/sdk_transform_bypass.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/sdk_transform_bypass.py",
+    "sha256": "6887046105bd5e666631aa9a0d0a81488392ba8978ede650ae4e31abc36ccbd6"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/stream_diag.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/stream_diag.py",
+    "sha256": "7461cc1b89ccc1bafd7374376507cae435ee583786eaea56c07403e4385ee42f"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/usage_anchor.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/usage_anchor.py",
+    "sha256": "86c43bc33cd3d46006b46183c9786cd52c0b87ea8e5e2c4a08ebd3e931482773"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/credential_pool.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/credential_pool.py",
+    "sha256": "398897e95f6addce5826cd63956c7f9c1ef5957c886d67c0fc0a643d03fc556c"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/credential_pool_admin.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/credential_pool_admin.py",
+    "sha256": "e8618c83ba85501fc4d0613625b5209f93f0dc55bf9642546aee5c7fa990bdfe"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/credential_pool_model_cooldowns.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/credential_pool_model_cooldowns.py",
+    "sha256": "309f0aa56f0e43912c76dc030bbfb64d2d0df82505bd5d5114b87317c14fca9c"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/retry_utils.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/retry_utils.py",
+    "sha256": "c51c7fca5d9ce2bfd4cc5722a0f1a371a645d3839cd56646f372f9070c0f62f0"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_plugin_providers.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth_plugin_providers.py",
+    "sha256": "a4e1d1c6f0199ab85b7e0ce6ef6f711c15c0bddd85306aae20588912173beede"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/credential_pool_plugin.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/credential_pool_plugin.py",
+    "sha256": "0daa307228ff1a463f8a9afc9130adfc8be4d901b92460c4b8b132bf97e38340"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth.py",
+    "sha256": "9f00af0aa1ee3b21a26824081561986799c67fac0502386c6472716766f8b55d"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/credential_persistence.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/credential_persistence.py",
+    "sha256": "86826da2caa1152fd5b96c18f465e72130a155fa8ef5dc883c336dc5b5ebe60f"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_zai_kimi.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth_zai_kimi.py",
+    "sha256": "44dc1cc95ecfd1884098ae35724abc65503486d4ff205866b24de491ceeffe28"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_constants.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth_constants.py",
+    "sha256": "3d978e76f28a18f8ee8b5d2e1df20031a2486b229b9dfcdd3555d62c7bfc5dc0"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_model_picker.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth_model_picker.py",
+    "sha256": "cb52c010032e0122aa856e30fd0c74e1f850b5c1045ae4177f47ecaba4b6c562"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_device_flow.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth_device_flow.py",
+    "sha256": "1f099456164fa9ac4673637ede11c7e7ec61a3f06c984e375e39f7a140ab47ad"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_oauth_grants.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth_oauth_grants.py",
+    "sha256": "0bdd9fe77c05cb22c5d64bcfd371a597b42c58a705a032170c71a297cc25f151"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_nous.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth_nous.py",
+    "sha256": "32e2f17ac05e70b93ff81d58e9ff5a6e0cd3da4c3e18658d3a2f6063a5145792"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_codex.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth_codex.py",
+    "sha256": "1580e163e4f29eb76303f6cac79fbe0b2dc3b07bca6215101bf78030581d0fca"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/__init__.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/__init__.py",
+    "sha256": "8920ead12b3b78cc727b2c6257192e954bc790717676484ad66b3238e511b95e"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/config.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/config.py",
+    "sha256": "30457ecf4ff44d81facfd19f3c7c594b8dad2beaf9e2650718a4181a35304595"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/shutdown_watchdog.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/shutdown_watchdog.py",
+    "sha256": "db9308149da45cc32efd29c814a86a8b86d4f5abee8a866a62912bbbe5414ef0"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/restart.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/restart.py",
+    "sha256": "b583830c254f831fe368c5fc064ee294194f9ef8818d76c30f938c74c2f079c1"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/session.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/session.py",
+    "sha256": "068899883046d03ba70df1e9228f224b0e6bc0466c7295612eaca16219409aea"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/whatsapp_identity.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/whatsapp_identity.py",
+    "sha256": "946899e17c8efea30139c142bd8aec320192a9f3e54d98f56d46314e7366faa1"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/session_identity.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/session_identity.py",
+    "sha256": "9ad91ff2ae1bbce835b6a44c0926d0bbf56c15c91a81c5d595c16f561a0d4d7c"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/session_persistence.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/session_persistence.py",
+    "sha256": "ca6776c527b3d61f647b384d9028640b5480ada20b0b8da391772b73ac1fc7b2"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/session_recovery.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/session_recovery.py",
+    "sha256": "26c52950e4548d239f38d95d51e41a80107ba57346b07324192817cfe13c4ea7"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/session_lifecycle.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/session_lifecycle.py",
+    "sha256": "51e4ce1524efe87702cb4e28a243bb1f33555f6ebdc32dd2cc0960fef8525c88"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_state_ids.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_state_ids.py",
+    "sha256": "c2b4531690fedd0f4d37c3f6c44f5478b4e87c1883b102c22a86340f3a4bdeb1"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/session_transcript.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/session_transcript.py",
+    "sha256": "196d935afc5be57aa6452b96b0d72821f2e8244180b8d81cf952b173b0e6d3ff"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/turn_context.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/turn_context.py",
+    "sha256": "2298b5475fb872100c8ce3213955b06842144b122e9a75f70b4fcf2cf0a34923"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/conversation_compression.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/conversation_compression.py",
+    "sha256": "04461a37d2742d305d2bb6efa1a61d9043208de1014aef37e44bb6a6c1fb1535"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_minimax.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth_minimax.py",
+    "sha256": "13d7df63ec8f50d064c7d64b58eea34ba0515d2d75dad629149a96bcdaec177c"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_xai.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth_xai.py",
+    "sha256": "1f43899dbecb64e68d511338048c2a4e9cce188944a8c6df0334ea0f3ca34833"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_spotify.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth_spotify.py",
+    "sha256": "cf0d3d68fc4d4b70b04cd23448d6ffe995c3849aa79b9cc3d2a89cdf51da488e"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_openrouter.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth_openrouter.py",
+    "sha256": "9fdccca80ceda2c73ebb84969fa65b1b69f191e5c48e12b665293a01eea57ab1"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/auth_qwen.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/auth_qwen.py",
+    "sha256": "c9f683157db77e4cca07a28c95c7b9211aaa5b562a5768bf21e387c0bd0abcac"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/model_metadata.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/model_metadata.py",
+    "sha256": "bc41d81ee2e73b223a3104d38fb699e84b46c8713b1d92571a1a203e71a940b5"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/message_metadata.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/message_metadata.py",
+    "sha256": "8bf0fef355e263c74bfa20cd9270eadb9615e033cf9e450f89e329b432315d52"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/auxiliary_health.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/auxiliary_health.py",
+    "sha256": "2aea19b93fce61812e75f07cddf7fd161640cb8279896d46be3ed5a79039a864"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/auxiliary_unavailable.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/auxiliary_unavailable.py",
+    "sha256": "ae33ba5c2fb6ddc94dba61fde656e0111b565fbc4c8b3b7a7dfd9fe7d901b2a0"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/scheduler_failure_copy.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/cron/scheduler_failure_copy.py",
+    "sha256": "136d0bd69a3be939024c901c6efaaf1e708201b5e2534e4be5c49663cea88f2d"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/__init__.py",
+    "path": "tests/features/routines_guard/repair3/native/agent/__init__.py",
+    "sha256": "4b8495cff6ef2502e6cf2f42e384670d5da7a9cfe7d155e4b52fe971afc4c362"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/cron/__init__.py",
+    "path": "tests/features/routines_guard/repair3/native/cron/__init__.py",
+    "sha256": "9755705a023b234e12d38791da415e71979a4183f3bac136f882a453d7e05019"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/__init__.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_cli/__init__.py",
+    "sha256": "401221c84bca43ca48a51484b761c7aafa67fad6f6549f8df6d2444babcdaeb7"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_platform/host/__init__.py",
+    "path": "tests/features/routines_guard/repair3/native/hermes_platform/host/__init__.py",
+    "sha256": "af071e6da9cf17505724bea27a75798f4ec6cd296a8e9821b0bab11bcc06e55b"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_platform/host/facts.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_platform/host/facts.py",
+    "sha256": "964197c6571e8d0be7fd2da1ccd61bbd5b69e1fdf134680f353f955b2b95ef5e"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/jiter_preload.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/jiter_preload.py",
+    "sha256": "98e6b8131e74255f21000f55f4d77709e8c34200374819654dbea763cdbf6d1a"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/portal_tags.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/portal_tags.py",
+    "sha256": "c2d753dc38a290d69225df9bbb1134f1b83418050e35688faa79cd865ad68f13"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/context_engine.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/context_engine.py",
+    "sha256": "e7419747060ea64426c8620a93304944593301fced78c543cfa11aed1b9106b3"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/session_activity.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/session_activity.py",
+    "sha256": "2b0ca10f27e52760ec02ae45214d00d45e9b81cd53d9e3bba5b8dcef46ebbc28"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/iteration_budget.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/iteration_budget.py",
+    "sha256": "c6ac199bf3d53ae6eb840fa1e72fa191e8c00af535f0621896a98196fe880f72"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/memory_manager.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/memory_manager.py",
+    "sha256": "04b509cf7aeb09227529c2a8defc0f9b66e0f7954f78dba07a88ea7a11cf0fd7"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/hook_output_spill.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/hook_output_spill.py",
+    "sha256": "3e2ab6e5f088920065c22549f34d072526aa793246096cef8656d8810f6012a0"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/tool_output_limits.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/tool_output_limits.py",
+    "sha256": "49d0ce833499adc4312f92c5b79f7a485486b897b2404dd94ac88a3bf56169b5"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/registry.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/registry.py",
+    "sha256": "40ed0e9b363d24e74fd6f9dcac19b3412e9302330e0fa81ecc7943d902a2e7cd"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/message_content.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/message_content.py",
+    "sha256": "65d45e23dba4d05eab9a7c61de3037f26e4effebf39121e85fd6e084b785123b"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/image_token_cost.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/image_token_cost.py",
+    "sha256": "10aa227b21efc459b5a7ddbadf8d99f089418daade277046d7bc5c5627573b03"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/agent/turn_author.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/agent/turn_author.py",
+    "sha256": "0612cb2d4f64ca4ed65f86af85f7e112f02627229e2ae604057b1a089b4c6d93"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/delivery.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/delivery.py",
+    "sha256": "2db54dbc829cdf6857381527e68ed6154088173981bed570edc7423c8d48b5eb"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/dead_targets.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/dead_targets.py",
+    "sha256": "f6944dfbba75236ef79925c7c24c441c8c9307ebd7df31de06ba765f3d0c8e9b"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/config_loader.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/config_loader.py",
+    "sha256": "da80efbf277872857f709833ccdff1876ab06819dd5829a44c46b3618169f729"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/terminal_scope.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/terminal_scope.py",
+    "sha256": "4ba7e1a357b4c6d1b58d506bff7dbc20a66b1b34163ec645dd817f9d3b2e4c35"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/cwd_placeholder.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/cwd_placeholder.py",
+    "sha256": "7266978bc704eaa409e12ae0d00d53d0bcaa7cb63333b3bdbe8e1e9db2213441"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/tools/env_passthrough.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/tools/env_passthrough.py",
+    "sha256": "835f5e6ece9d73af753b549c99084092717aeb3b6624f90e6c3ffdf2804ca24a"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/response_filters.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/gateway/response_filters.py",
+    "sha256": "20b077b8fb6c2a977b3383fff6eeddb1bab4aaffa5ee040c835cfcc77bd0cdcb"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/backend_retirement.py",
+    "path": "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/repair3/native/hermes_cli/backend_retirement.py",
+    "sha256": "1122ace38dea6bd7cc298c2e1f59aefa757a7ed88d8a01dc7bddc14a47c55c55"
+  },
+  {
+    "path": "tests/features/routines_guard/repair3/native/gateway/status.py",
+    "source": "https://raw.githubusercontent.com/NousResearch/hermes-agent/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/status.py",
+    "sha256": "225e36409b03dc0cf81231612748951154a009e097e3d58dbaa9e08f1a69907f"
+  }
+]

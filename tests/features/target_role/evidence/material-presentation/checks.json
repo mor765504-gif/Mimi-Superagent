@@ -1,0 +1,50 @@
+[
+  {
+    "status": "fulfilled",
+    "value": {
+      "name": "syntax-feature",
+      "cmd": "node --check web/features/target_role/feature.js",
+      "chunk_id": "69f468",
+      "wall_time_seconds": 0.018526084,
+      "exit_code": 0,
+      "original_token_count": 0,
+      "output": ""
+    }
+  },
+  {
+    "status": "fulfilled",
+    "value": {
+      "name": "syntax-helper",
+      "cmd": "node --check web/features/target_role/material-presentation.js",
+      "chunk_id": "11b378",
+      "wall_time_seconds": 0.01336025,
+      "exit_code": 0,
+      "original_token_count": 0,
+      "output": ""
+    }
+  },
+  {
+    "status": "fulfilled",
+    "value": {
+      "name": "syntax-browser",
+      "cmd": "node --check tests/features/target_role/material-presentation-browser.mjs",
+      "chunk_id": "3e8d10",
+      "wall_time_seconds": 0.008137417,
+      "exit_code": 0,
+      "original_token_count": 0,
+      "output": ""
+    }
+  },
+  {
+    "status": "fulfilled",
+    "value": {
+      "name": "diff-whitespace",
+      "cmd": "git diff --check",
+      "chunk_id": "465840",
+      "wall_time_seconds": 0.000001708,
+      "exit_code": 0,
+      "original_token_count": 0,
+      "output": ""
+    }
+  }
+]

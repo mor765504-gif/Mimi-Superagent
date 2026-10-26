@@ -1,0 +1,175 @@
+const states = new WeakMap();
+const base = '/api/features/notifications';
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const state = ctx => { const s = states.get(ctx); if (!s) throw new Error('通知未挂载'); return s; };
+
+export function statusText(item) {
+  const labels = { queued: 'queued · 排队中', failed: 'failed · 失败', rejected: 'rejected · 被拒绝',
+    delivery_unknown: 'delivery_unknown · 投递结果未知', sent: 'sent · 未确认送达', deduplicated: 'deduplicated · 重复请求已合并' };
+  // The adapter alone validates the ACK/alias chain. Never infer it from status.
+  return ['sent', 'deduplicated'].includes(item.status) && item.delivered === true && typeof item.remote_receipt_id === 'string' && item.remote_receipt_id.trim()
+    ? `${item.status} · 已送达` : (labels[item.status] || '投递状态未知');
+}
+function timeText(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value ?? '') : new Intl.DateTimeFormat('zh-CN', {
+    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(date);
+}
+export function centerHTML(s) {
+  return `<div class="d-h">通知中心</div><button data-act="notifications-refresh">刷新回执</button>` +
+    (s.error ? `<p class="err" role="alert">${esc(s.error)}</p>` : '') +
+    (s.compose ? `<div class="d-h">发送通知</div><p class="d-meta">${esc(s.compose.reference.content_id || s.compose.reference.message_id)}</p>` +
+      `<label for="notification-channel">接收通道</label><select id="notification-channel">${s.channels.map(c => `<option value="${esc(c.channel_id)}">${esc(c.label)}</option>`).join('')}</select>` +
+      `<div class="t-foot"><button data-act="notification-cancel">取消</button><button class="primary" data-act="notification-send" ${s.pending ? 'disabled' : ''}>发送通知</button></div>` +
+      (!s.channels.length ? '<p class="ro">当前没有已授权的通知通道。</p>' : '') : '') +
+    (s.items.length ? s.items.map(item => `<div class="opt" data-notification-id="${esc(item.notification_id)}"><span class="t"><b>${esc(item.title)}</b>` +
+      `<span>${esc(statusText(item))}</span><small title="${esc(item.created_at)}">${esc(timeText(item.created_at))} · ${item.read_at ? '已读 ' + esc(timeText(item.read_at)) : '未读'}</small></span>` +
+      `<button class="mini" data-act="notification-read" data-id="${esc(item.notification_id)}">${item.read_at ? '查看' : '标为已读'}</button></div>`).join('') : '<p class="ro">没有通知。</p>');
+}
+function referenceFrom(payload) {
+  if (payload.reference) return { ...payload.reference };
+  if (payload.dataset?.reference) return JSON.parse(payload.dataset.reference);
+  throw new Error('缺少真实消息或内容引用');
+}
+function button(ref) {
+  return `<button class="mini" data-act="notification-compose" data-reference="${esc(JSON.stringify(ref))}">通知</button>`;
+}
+function renderRegion(ctx, parent, key, html, prepend = false) {
+  if (!parent) return;
+  let region = parent.querySelector(`[data-notifications-region="${key}"]`);
+  if (!region) {
+    region = parent.ownerDocument.createElement('section');
+    region.dataset.notificationsRegion = key;
+    if (prepend) parent.prepend(region); else parent.append(region);
+  }
+  const s = state(ctx), previous = s.rendered.get(region);
+  if (previous?.desired === html && region.innerHTML === previous.actual) return;
+  region.innerHTML = html;
+  s.rendered.set(region, {desired: html, actual: region.innerHTML});
+}
+function paint(ctx) {
+  const s = state(ctx);
+  if (s.disposed) return;
+  const panel = ctx.slots['p-body'];
+  const ownPanel = ctx.prototype.get('panelSub') === 'notifications';
+  if (panel && ownPanel) {
+    const html = centerHTML(s), previous = s.rendered.get(panel);
+    if (previous?.desired !== html || previous.actual !== panel.innerHTML) {
+      panel.innerHTML = html; s.rendered.set(panel, {desired: html, actual: panel.innerHTML});
+    }
+    if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = '通知中心';
+  } else if (panel) {
+    renderRegion(ctx, panel, 'entry', `<button data-act="notifications-open">通知中心 · ${s.items.filter(i => !i.read_at).length} 未读</button>`, true);
+    const sub = ctx.prototype.get('panelSub');
+    const contentId = typeof sub === 'string' && sub.startsWith('feed-source:') ? sub.slice('feed-source:'.length) : null;
+    if (contentId) {
+      const items = s.items.filter(i => i.reference.content_id === contentId);
+      renderRegion(ctx, panel, 'feed', button({content_id: contentId}) + items.map(i => `<p class="d-meta">${esc(statusText(i))}</p>`).join(''));
+    } else panel.querySelector('[data-notifications-region="feed"]')?.remove();
+  }
+  // Existing native message DOM/renderer stays owned by U01/U13.
+  const thread = ctx.slots.thread;
+  if (!thread) return;
+  const messages = ctx.prototype.get('THREADS')[ctx.prototype.get('view')] || [];
+  for (const node of thread.querySelectorAll('[data-mid], [data-message-id]')) {
+    const m = messages.find(m => String(m.message_id ?? m.id) === (node.dataset.messageId || node.dataset.mid));
+    const session = node.dataset.sessionId || m?.session_id;
+    const message = node.dataset.messageId || (m?.session_id && String(m.message_id ?? m.id));
+    if (!session || !message || !ctx.auth.allowed_sessions?.includes(session)) continue;
+    const items = s.items.filter(i => i.reference.session_id === session && i.reference.message_id === message);
+    renderRegion(ctx, node, 'message', button({session_id: session, message_id: message}) + items.map(i => `<span class="d-meta">${esc(statusText(i))}</span>`).join(''));
+  }
+}
+async function refresh(ctx) {
+  const s = state(ctx), generation = ++s.generation;
+  try {
+    const result = await ctx.http(base + '/items');
+    if (s.disposed || generation !== s.generation) return;
+    s.items = result.items; s.error = '';
+    ctx.emit('notifications:items', { items: s.items });
+  } catch (error) {
+    if (s.disposed || generation !== s.generation) return;
+    // Old delivery/read facts must not survive an auth/refresh failure as current.
+    s.items = []; s.error = error.message;
+  }
+  paint(ctx);
+}
+function open(_payload, ctx) {
+  ctx.prototype.set('panelSub', 'notifications');
+  ctx.prototype.call('renderPanel');
+  ctx.prototype.call('showPanelWide');
+  paint(ctx);
+}
+async function compose(payload, ctx) {
+  const s = state(ctx), ref = referenceFrom(payload);
+  if (!ctx.auth.authenticated || !ctx.auth.principal) throw new Error('需要可信宿主身份');
+  s.compose = {reference: ref}; s.channels = []; s.error = '';
+  open(payload, ctx);
+  try {
+    const response = await ctx.http(base + '/channels');
+    if (s.disposed || s.compose?.reference !== ref) return;
+    s.channels = response.channels;
+  } catch (error) { s.error = error.message; }
+  paint(ctx);
+}
+async function requestKey(ctx, ref, channel) {
+  const bytes = new TextEncoder().encode(JSON.stringify([ctx.auth.principal, ctx.auth.profile, ref, channel, 'notify']));
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return 'notification:' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+async function send(payload, ctx) {
+  const s = state(ctx);
+  if (s.pending) return s.pending;
+  if (!s.compose) throw new Error('先选择真实消息或内容');
+  const composition = s.compose, ref = { ...composition.reference };
+  const channel = payload.channel_id || ctx.slots['p-body']?.querySelector('#notification-channel')?.value;
+  if (!s.channels.some(c => c.channel_id === channel)) throw new Error('选择已授权的通知通道');
+  s.pending = Promise.resolve().then(async () => {
+    const dedupe_key = payload.dedupe_key || await requestKey(ctx, ref, channel);
+    const response = await ctx.http(base + '/send', {method: 'POST', body: {
+      reference: ref, channel_id: channel, dedupe_key, action: 'notify',
+    }});
+    ctx.emit('notifications:receipt', response);
+    if (s.compose === composition) s.compose = null;
+    await refresh(ctx);
+    return response;
+  }).catch(error => { s.error = error.message; throw error; }).finally(() => {
+    s.pending = null; if (!s.disposed) paint(ctx);
+  });
+  paint(ctx);
+  return s.pending;
+}
+async function markRead(payload, ctx) {
+  const s = state(ctx);
+  const result = await ctx.http(`${base}/items/${encodeURIComponent(payload.id)}/read`, {method: 'POST', body: {}});
+  s.items = s.items.map(item => item.notification_id === result.item.notification_id ? result.item : item);
+  ctx.emit('notifications:read', result);
+  paint(ctx);
+  return result;
+}
+export default {
+  id: 'notifications',
+  async mount(ctx) {
+    const s = {items: [], channels: [], compose: null, pending: null, error: '', generation: 0, rendered: new WeakMap(), disposed: false};
+    states.set(ctx, s);
+    const off = ['shell:render-panel', 'shell:render-thread', 'shell:view', 'shell:ready', 'feed:opened'].map(name => ctx.on(name, () => paint(ctx)));
+    const Observer = ctx.root.ownerDocument.defaultView?.MutationObserver;
+    const observer = Observer && new Observer(() => paint(ctx));
+    if (ctx.slots['p-body']) observer?.observe(ctx.slots['p-body'], {childList: true, subtree: true});
+    if (ctx.slots.thread) observer?.observe(ctx.slots.thread, {childList: true, subtree: true});
+    const timer = setInterval(() => {
+      if (!s.disposed && ctx.prototype.get('panelSub') === 'notifications') void refresh(ctx);
+    }, 15000);
+    await refresh(ctx);
+    return () => { s.disposed = true; ++s.generation; clearInterval(timer); observer?.disconnect(); off.forEach(fn => fn()); states.delete(ctx); };
+  },
+  actions: {
+    'notifications-open': open,
+    'notifications-refresh': (_payload, ctx) => refresh(ctx),
+    'notification-compose': compose,
+    'notification-send': send,
+    'notification-read': markRead,
+    'notification-cancel': (_payload, ctx) => { state(ctx).compose = null; paint(ctx); },
+  },
+};

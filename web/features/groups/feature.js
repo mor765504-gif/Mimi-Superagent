@@ -1,0 +1,214 @@
+import { SideChats } from '../../shared/chat/sides.js';
+
+const states = new WeakMap();
+const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const state = ctx => { const s=states.get(ctx); if(!s) throw new Error('群功能尚未挂载'); return s; };
+const current = ctx => state(ctx).items.find(item => item.resource_id === ctx.prototype.get('view'));
+const key = () => globalThis.crypto.randomUUID();
+const field = (ctx,id) => ctx.root.ownerDocument.querySelector(id);
+function requireItem(ctx, id) {
+  const item=state(ctx).items.find(x => x.resource_id === (id || ctx.prototype.get('view')));
+  if(!item) throw new Error('没有可操作的群或侧聊，请刷新后重试');
+  return item;
+}
+
+// Public U01 consumer port. Native IDs are never inferred from UI labels.
+export function resolveChatTarget(ctx, view, seat_id) {
+  const item=state(ctx).items.find(x => x.resource_id === view);
+  if(!item) return null;
+  if(item.kind==='side') return {session_id:item.session_id, side_id:item.side_id};
+  if(!seat_id || !item.members.includes(seat_id)) throw new Error('请选择当前群成员');
+  return {session_id:item.session_id, group_id:item.group_id, seat_id, group_expected_version:item.version};
+}
+export function groupItems(ctx) { return state(ctx).items.map(x=>({...x,members:[...x.members]})); }
+
+function project(ctx) {
+  const s=state(ctx);
+  const rows=kind=>s.items.filter(x=>x.kind===kind).map(x=>({...x,id:x.resource_id,mine:true,
+    act:x.kind==='group'?`${x.members.length} 位成员`:'独立会话',t:''}));
+  ctx.prototype.set('GROUPS',rows('group'));
+  ctx.prototype.set('SIDES',rows('side'));
+  ctx.emit('groups:changed',{items:groupItems(ctx)});
+}
+function repaint(ctx) {
+  project(ctx);
+  ctx.ui.refresh();
+  paintPanel(ctx);
+}
+export async function reloadGroups(ctx) {
+  const s=state(ctx), serial=++s.load;
+  const {items}=await ctx.http('/api/features/groups/items');
+  if(s.disposed || serial!==s.load) return;
+  if(!Array.isArray(items)) throw new Error('群服务返回了无效映射');
+  const selected=ctx.prototype.get('view'), wasOwned=s.items.some(x=>x.resource_id===selected);
+  s.items=items;
+  if(wasOwned && !items.some(x=>x.resource_id===selected)) ctx.prototype.call('go','mimi');
+  repaint(ctx);
+}
+async function loadSeats(ctx) {
+  const s=state(ctx);
+  try {
+    const result=await ctx.http('/api/features/org_formal/registry');
+    if(result.contract_version!=='seats.v1'||!Array.isArray(result.seats)) throw new Error('岗位接口返回无效数据');
+    s.seats=result.seats.filter(x=>ctx.auth.allowed_seats?.includes(x.seat_id)); s.seatError=null;
+  } catch(error) { s.seatError=error; s.seats=[]; }
+}
+function paintPanel(ctx) {
+  const s=state(ctx), item=current(ctx), panel=ctx.slots['p-body'];
+  if(!item || !panel || ctx.prototype.get('panelSub')) return;
+  const title=ctx.slots['p-title']; if(title) title.textContent=item.name;
+  const manage=ctx.prototype.get('manageMembers');
+  const names=id=>s.seats.find(x=>x.seat_id===id)?.name || id;
+  const known=new Map(s.seats.map(x=>[x.seat_id,x]));
+  // Removed/archived seats remain removable, even when no longer offered for addition.
+  for(const id of item.members) if(!known.has(id)) known.set(id,{seat_id:id,name:id,status:'unavailable'});
+  const members=item.kind==='group' ? `<div class="d-h mrow">成员<button data-act="manage-members">${manage?'完成':'管理'}</button></div>`+
+    (manage?`<div class="members">${[...known.values()].map(seat=>`<button class="mchip ${item.members.includes(seat.seat_id)?'on':''}" data-act="member" data-id="${escape(seat.seat_id)}" aria-pressed="${item.members.includes(seat.seat_id)}">${escape(seat.name)}</button>`).join('')}</div>`:
+      `<p class="d-p mline">${escape(item.members.map(names).join('、')||'还没有成员')}</p>`)+
+    (s.seatError?`<p class="ro" role="status">岗位读取失败：${escape(s.seatError.message)}<button data-act="groups:refresh">重试</button></p>`:'') : '';
+  panel.innerHTML=`<div class="d-h">${item.kind==='group'?'群名':'侧聊名称'}</div><div class="field"><input id="groups-name" maxlength="80" value="${escape(s.nameDrafts.get(item.resource_id)??item.name)}" aria-label="${item.kind==='group'?'群名':'侧聊名称'}"><button class="mini" data-act="groups:rename" data-id="${escape(item.resource_id)}">保存</button></div>`+
+    members+(item.kind==='side'?`<div class="d-h">分叉</div><p class="d-p">以当前全部历史分叉${item.parent_session_id?`；源会话 ${escape(item.parent_session_id)}`:''}</p><button class="mini" data-act="fork-side" data-id="${escape(item.resource_id)}">分叉为侧聊</button>`:'')+
+    `<button class="dropbtn" data-act="${item.kind==='group'?'drop-group':'drop-side'}" data-id="${escape(item.resource_id)}">${item.kind==='group'?'解散这个群':'删掉这个侧聊'}</button>`;
+}
+async function selectHistory(ctx,id) {
+  const s=state(ctx), item=s.items.find(x=>x.resource_id===id);
+  if(!item) return;
+  const serial=++s.historyLoad;
+  // Clearing only this resource's stale projection prevents an old successful
+  // history from masking a failed reload. Hermes remains the message authority.
+  ctx.emit('groups:session-selected',{view:id,session_id:item.session_id,group_id:item.group_id,side_id:item.side_id});
+  try {
+    const result=await s.sides.messages(item);
+    if(s.disposed || serial!==s.historyLoad) return;
+    s.histories.set(id,result);
+    ctx.emit('groups:history',{view:id,...result});
+    // U01's actual consumer emits chat:projection synchronously. Once present,
+    // leave its message/run/UI state and DOM ownership intact.
+    if(!s.chatViews.has(id)) {
+      const thread=ctx.prototype.get('THREADS');
+      thread[id]=result.data.map(m=>({...m,mid:m.id,message_id:m.id,session_id:result.session_id,
+        me:m.role==='user',who:'mimi',text:typeof m.content==='string'?m.content:JSON.stringify(m.content??'')}));
+      if(ctx.prototype.get('view')===id) ctx.prototype.get('original:renderThread')();
+    }
+  } catch(error) {
+    s.histories.delete(id);
+    if(ctx.prototype.get('view')===id && ctx.slots.thread) ctx.slots.thread.innerHTML=`<p class="ro" role="alert">历史读取失败：${escape(error.message)}<button data-act="groups:refresh">重试</button></p>`;
+    ctx.ui.toast(error.message);
+  }
+}
+async function open(ctx,item) {
+  // Pre-seed an empty own projection so fixture go() cannot invent sample history.
+  ctx.prototype.get('THREADS')[item.resource_id] ||= [];
+  const s=state(ctx);
+  if(!s.items.some(x=>x.resource_id===item.resource_id))throw new Error('会话已发生变化，请刷新后重试');
+  s.opening=true;
+  try { ctx.prototype.call('go',item.resource_id); } finally { s.opening=false; }
+  paintPanel(ctx);
+  await selectHistory(ctx,item.resource_id);
+}
+function paintRetries(ctx) {
+  const s=state(ctx);
+  s.retryElement.hidden=s.retries.size===0;
+  s.retryElement.innerHTML=[...s.retries.entries()].map(([id,retry])=>`${escape(retry.error.message)} <button class="mini" data-act="groups:retry" data-id="${escape(id)}">重试群操作</button>`).join('<br>');
+}
+async function mutate(ctx, operation, run, requestInfo) {
+  const s=state(ctx);
+  if(s.pending) throw new Error('上一项群操作仍在处理');
+  s.pending=true;
+  try {
+    const result=await run();
+    if(requestInfo){s.retries.delete(requestInfo.request_key);s.requests.delete(requestInfo.signature);}
+    paintRetries(ctx);await reloadGroups(ctx);return result;
+  } catch(error) {
+    if(requestInfo)s.retries.set(requestInfo.request_key,{operation,run,requestInfo,error});
+    paintRetries(ctx);
+    // Preserve each failed operation independently; a successful unrelated
+    // operation must not discard a pending native cleanup/reconciliation retry.
+    try { await reloadGroups(ctx); } catch(readError) { ctx.ui.toast(`重新读取失败：${readError.message}`); }
+    ctx.emit('groups:error',{operation,error});throw error;
+  } finally { s.pending=false; }
+}
+
+function request(ctx, op, body) {
+  const s=state(ctx), signature=JSON.stringify([op,body]);
+  if(!s.requests.has(signature)) s.requests.set(signature,key());
+  return {signature,request_key:s.requests.get(signature)};
+}
+async function create(ctx,payload,kind) {
+  const name=(payload.name??payload.value??field(ctx,'#mf-name')?.value??'').trim() || (kind==='group'?'新群聊':'新侧聊');
+  const body=kind==='group'?{name,members:payload.members??[]}:{name};
+  const r=request(ctx,`create:${kind}`,body);
+  const result=await mutate(ctx,'create',()=>kind==='group'?
+    ctx.http('/api/features/groups/items',{method:'POST',body:{...body,request_key:r.request_key}}):state(ctx).sides.create(name,r),r);
+  state(ctx).requests.delete(r.signature);
+  ctx.prototype.call('closeMenu');
+  ctx.prototype.set('manageMembers',kind==='group');
+  await open(ctx,result.item);
+  if(kind==='group') ctx.prototype.call('openPanel');
+  return result;
+}
+async function remove(ctx,payload) {
+  const item=requireItem(ctx,payload.id), body={expected_version:item.version};
+  const r=request(ctx,`delete:${item.resource_id}`,body);
+  await mutate(ctx,'delete',()=>state(ctx).sides.delete(item,r),r);
+  state(ctx).requests.delete(r.signature);
+  delete ctx.prototype.get('THREADS')[item.resource_id];
+  state(ctx).histories.delete(item.resource_id);
+  if(ctx.prototype.get('view')===item.resource_id) ctx.prototype.call('go','mimi');
+}
+async function rename(ctx,payload) {
+  const s=state(ctx), item=requireItem(ctx,payload.id);
+  const name=(payload.name??payload.value??field(ctx,'#groups-name')?.value??'').trim();
+  s.nameDrafts.set(item.resource_id,name);
+  const r=request(ctx,`rename:${item.resource_id}`,{name,expected_version:item.version});
+  const result=await mutate(ctx,'rename',()=>s.sides.rename(item,name,r),r);
+  s.requests.delete(r.signature); s.nameDrafts.delete(item.resource_id); paintPanel(ctx); return result;
+}
+export default {
+  id:'groups',
+  async mount(ctx) {
+    const s={items:[],seats:[],seatError:null,requests:new Map(),retries:new Map(),nameDrafts:new Map(),histories:new Map(),chatViews:new Set(),
+      load:0,historyLoad:0,pending:false,disposed:false,sides:new SideChats(ctx.http)};
+    s.retryElement=ctx.root.ownerDocument.createElement('div');
+    s.retryElement.className='ro';s.retryElement.setAttribute('role','status');s.retryElement.hidden=true;
+    (ctx.slots.list?.parentElement || ctx.root).append(s.retryElement);
+    states.set(ctx,s);
+    project(ctx);ctx.ui.refresh();
+    // Keep owner actions installed even if a backend is unavailable on first mount.
+    const off=[ctx.on('chat:projection',({view})=>s.chatViews.add(view)),ctx.on('shell:render-panel',()=>paintPanel(ctx)),ctx.on('shell:view',({id})=>{paintPanel(ctx);if(!s.opening)void selectHistory(ctx,id);}),
+      ctx.on('shell:render-thread',({view})=>{const history=s.histories.get(view);if(history&&!s.chatViews.has(view))ctx.prototype.get('original:renderThread')();})];
+    const onInput=event=>{if(event.target.id==='groups-name'){const item=current(ctx);if(item)s.nameDrafts.set(item.resource_id,event.target.value);}};
+    ctx.root.addEventListener('input',onInput);
+    try { await loadSeats(ctx); await reloadGroups(ctx); }
+    catch(error) { ctx.ui.toast(error.message); ctx.emit('groups:error',{operation:'mount',error}); }
+    return ()=>{s.disposed=true;++s.load;++s.historyLoad;off.forEach(fn=>fn());ctx.root.removeEventListener('input',onInput);s.retryElement.remove();states.delete(ctx);};
+  },
+  actions:{
+    'create-group':(p,ctx)=>create(ctx,p,'group'),
+    'create-side':(p,ctx)=>create(ctx,p,'side'),
+    'drop-group':(p,ctx)=>remove(ctx,p),
+    'drop-side':(p,ctx)=>remove(ctx,p),
+    'groups:rename':(p,ctx)=>rename(ctx,p),
+    'rename-group':(p,ctx)=>rename(ctx,p),
+    'rename-side':(p,ctx)=>rename(ctx,p),
+    'manage-members':(_,ctx)=>{ctx.prototype.set('manageMembers',!ctx.prototype.get('manageMembers'));paintPanel(ctx);},
+    'member':async(p,ctx)=>{
+      const item=requireItem(ctx), seat=p.seat_id??p.id;
+      if(item.kind!=='group')throw new Error('当前会话不是群');
+      const members=item.members.includes(seat)?item.members.filter(x=>x!==seat):[...item.members,seat];
+      const body={members,expected_version:item.version},r=request(ctx,`members:${item.resource_id}`,body);
+      const result=await mutate(ctx,'members',()=>ctx.http(`/api/features/groups/items/${encodeURIComponent(item.resource_id)}`,
+        {method:'PATCH',body:{...body,request_key:r.request_key}}),r);
+      state(ctx).requests.delete(r.signature);return result;
+    },
+    'fork-side':async(p,ctx)=>{
+      const source=p.session_id || requireItem(ctx,p.id).session_id;
+      const name=p.name??`${requireItem(ctx,p.id).name} 分叉`;
+      const r=request(ctx,'fork',{source,name});
+      const result=await mutate(ctx,'fork',()=>state(ctx).sides.fork(source,name,r),r);
+      state(ctx).requests.delete(r.signature);await open(ctx,result.item);return result;
+    },
+    'groups:retry':async(p,ctx)=>{const retries=state(ctx).retries;const retry=p.id?retries.get(p.id):[...retries.values()].at(-1);if(!retry)throw new Error('没有待重试的操作');const result=await mutate(ctx,retry.operation,retry.run,retry.requestInfo);if(result?.item?.state==='active')await open(ctx,result.item);return result;},
+    'groups:refresh':async(_,ctx)=>{await loadSeats(ctx);await reloadGroups(ctx);const item=current(ctx);if(item)await selectHistory(ctx,item.resource_id);},
+  },
+};

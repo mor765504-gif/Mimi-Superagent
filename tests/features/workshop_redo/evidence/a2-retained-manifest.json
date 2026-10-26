@@ -1,0 +1,32 @@
+[
+  {
+    "attempt_id": "attempt-91445ed18b914fb0bc6a2a95e739f196",
+    "source_ref": "/private/tmp/u18-1_2hiain/processes/attempt-91445ed18b914fb0bc6a2a95e739f196/stdout.log",
+    "copy": "a2-retained-attempt-91445ed18b914fb0bc6a2a95e739f196-stdout.log"
+  },
+  {
+    "attempt_id": "attempt-91445ed18b914fb0bc6a2a95e739f196",
+    "source_ref": "/private/tmp/u18-1_2hiain/processes/attempt-91445ed18b914fb0bc6a2a95e739f196/stderr.log",
+    "copy": "a2-retained-attempt-91445ed18b914fb0bc6a2a95e739f196-stderr.log"
+  },
+  {
+    "attempt_id": "attempt-91445ed18b914fb0bc6a2a95e739f196",
+    "source_ref": "/private/tmp/u18-1_2hiain/processes/attempt-91445ed18b914fb0bc6a2a95e739f196/terminal.json",
+    "copy": "a2-retained-attempt-91445ed18b914fb0bc6a2a95e739f196-terminal.json"
+  },
+  {
+    "attempt_id": "attempt-7745dbac1c634c14b13b6ef9dfd0fa66",
+    "source_ref": "/private/tmp/u18-1_2hiain/processes/attempt-7745dbac1c634c14b13b6ef9dfd0fa66/stdout.log",
+    "copy": "a2-retained-attempt-7745dbac1c634c14b13b6ef9dfd0fa66-stdout.log"
+  },
+  {
+    "attempt_id": "attempt-7745dbac1c634c14b13b6ef9dfd0fa66",
+    "source_ref": "/private/tmp/u18-1_2hiain/processes/attempt-7745dbac1c634c14b13b6ef9dfd0fa66/stderr.log",
+    "copy": "a2-retained-attempt-7745dbac1c634c14b13b6ef9dfd0fa66-stderr.log"
+  },
+  {
+    "attempt_id": "attempt-7745dbac1c634c14b13b6ef9dfd0fa66",
+    "source_ref": "/private/tmp/u18-1_2hiain/processes/attempt-7745dbac1c634c14b13b6ef9dfd0fa66/terminal.json",
+    "copy": "a2-retained-attempt-7745dbac1c634c14b13b6ef9dfd0fa66-terminal.json"
+  }
+]

@@ -1,0 +1,60 @@
+[
+  {
+    "check": "core",
+    "command": [
+      "/Users/run176504/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/core/tests",
+      "-p",
+      "test_ui26_workshop_flags.py",
+      "-v"
+    ],
+    "exit": 0,
+    "log": "/Users/run176504/Documents/Codex/ui26/U21/tests/features/workshop_flags/evidence/core.log"
+  },
+  {
+    "check": "adapter",
+    "command": [
+      "/Users/run176504/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/workshop_flags",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "exit": 0,
+    "log": "/Users/run176504/Documents/Codex/ui26/U21/tests/features/workshop_flags/evidence/adapter.log"
+  },
+  {
+    "check": "composition",
+    "command": [
+      "/Users/run176504/.local/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/tests/ui26/workshop_flags",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "exit": 0,
+    "log": "/Users/run176504/Documents/Codex/ui26/U21/tests/features/workshop_flags/evidence/composition.log"
+  },
+  {
+    "check": "actions",
+    "command": [
+      "/Users/run176504/.local/node/bin/node",
+      "--test",
+      "tests/features/workshop_flags/actions.test.mjs"
+    ],
+    "exit": 0,
+    "log": "/Users/run176504/Documents/Codex/ui26/U21/tests/features/workshop_flags/evidence/actions.log"
+  }
+]

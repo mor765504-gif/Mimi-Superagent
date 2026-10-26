@@ -1,0 +1,100 @@
+{
+  "status": "PASS",
+  "stage": "isolated_actual_application",
+  "checks": [
+    {
+      "name": "actual I0 + U03 + U04 mounts without sample fallback",
+      "status": "PASS"
+    },
+    {
+      "name": "collapsed list keeps native first-three projection",
+      "status": "PASS"
+    },
+    {
+      "name": "expand shows all four domain types",
+      "status": "PASS"
+    },
+    {
+      "name": "task checkbox waits for Core receipt and fresh read",
+      "status": "PASS"
+    },
+    {
+      "name": "waiting checkbox waits for Core receipt and fresh read",
+      "status": "PASS"
+    },
+    {
+      "name": "event checkbox waits for Core receipt and fresh read",
+      "status": "PASS"
+    },
+    {
+      "name": "subscription checkbox waits for Core receipt and fresh read",
+      "status": "PASS"
+    },
+    {
+      "name": "full page reload reads persisted domain state",
+      "status": "PASS"
+    },
+    {
+      "name": "task completion survives reload",
+      "status": "PASS"
+    },
+    {
+      "name": "task undo persists through real domain command",
+      "status": "PASS"
+    },
+    {
+      "name": "waiting completion survives reload",
+      "status": "PASS"
+    },
+    {
+      "name": "waiting undo persists through real domain command",
+      "status": "PASS"
+    },
+    {
+      "name": "event completion survives reload",
+      "status": "PASS"
+    },
+    {
+      "name": "event undo persists through real domain command",
+      "status": "PASS"
+    },
+    {
+      "name": "subscription completion survives reload",
+      "status": "PASS"
+    },
+    {
+      "name": "subscription undo persists through real domain command",
+      "status": "PASS"
+    },
+    {
+      "name": "task snooze submits actual form",
+      "status": "PASS"
+    },
+    {
+      "name": "task reschedule submits actual form",
+      "status": "PASS"
+    },
+    {
+      "name": "waiting record actual form is persisted and rendered",
+      "status": "PASS"
+    },
+    {
+      "name": "iPad shell fits viewport",
+      "status": "PASS"
+    },
+    {
+      "name": "mobile task panel is visible",
+      "status": "PASS"
+    },
+    {
+      "name": "mobile shell fits viewport",
+      "status": "PASS"
+    },
+    {
+      "name": "no uncaught browser exceptions",
+      "status": "PASS"
+    }
+  ],
+  "exceptions": [],
+  "scope": "Synthetic owner/profile; temporary Core DB; actual I0/U03/U04 code; no external services or independent acceptance"
+}
