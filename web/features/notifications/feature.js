@@ -37,7 +37,7 @@ function button(ref) {
 }
 function renderRegion(ctx, parent, key, html, prepend = false) {
   if (!parent) return;
-  let region = parent.querySelector(`[data-notifications-region="${key}"]`);
+  let region = parent.querySelector(`:scope > [data-notifications-region="${key}"]`);
   if (!region) {
     region = parent.ownerDocument.createElement('section');
     region.dataset.notificationsRegion = key;
@@ -68,15 +68,15 @@ function paint(ctx) {
       renderRegion(ctx, panel, 'feed', button({content_id: contentId}) + items.map(i => `<p class="d-meta">${esc(statusText(i))}</p>`).join(''));
     } else panel.querySelector('[data-notifications-region="feed"]')?.remove();
   }
-  // Existing native message DOM/renderer stays owned by U01/U13.
+  // U01 assigns canonical identity only to these outer native message nodes.
+  // U13/U14 descendants repeat that identity on controls, not message containers.
   const thread = ctx.slots.thread;
   if (!thread) return;
   const messages = ctx.prototype.get('THREADS')[ctx.prototype.get('view')] || [];
-  for (const node of thread.querySelectorAll('[data-mid], [data-message-id]')) {
-    const m = messages.find(m => String(m.message_id ?? m.id) === (node.dataset.messageId || node.dataset.mid));
-    const session = node.dataset.sessionId || m?.session_id;
-    const message = node.dataset.messageId || (m?.session_id && String(m.message_id ?? m.id));
-    if (!session || !message || !ctx.auth.allowed_sessions?.includes(session)) continue;
+  for (const node of thread.querySelectorAll(':scope > .mine[data-session-id][data-message-id], :scope > .grp > .bub[data-session-id][data-message-id]')) {
+    const {sessionId: session, messageId: message} = node.dataset;
+    const m = messages.find(m => m.session_id === session && String(m.message_id ?? m.id) === message);
+    if (!m || !session || !message || !ctx.auth.allowed_sessions?.includes(session)) continue;
     const items = s.items.filter(i => i.reference.session_id === session && i.reference.message_id === message);
     renderRegion(ctx, node, 'message', button({session_id: session, message_id: message}) + items.map(i => `<span class="d-meta">${esc(statusText(i))}</span>`).join(''));
   }
