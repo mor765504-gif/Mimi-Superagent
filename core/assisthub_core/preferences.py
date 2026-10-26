@@ -7,6 +7,7 @@ Profile/timezone and principal are host facts, never browser update fields.
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
+import hashlib
 import math
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -140,12 +141,22 @@ class PreferencesService:
         and trusted source rule threshold. U24 up/down is deliberately not mapped.
         Proposals consume at most two pending/succeeded/unknown slots per local day.
         """
-        if consumer not in ('bili_collect', 'bili_follow', 'proactive'):
+        if consumer not in ('bili_collect', 'bili_follow', 'proactive', 'mimi_rating'):
             raise PreferenceError('INVALID_INPUT', 'Unknown preference consumer')
         _text(request_key, 'request_key')
         if not isinstance(payload, dict):
             raise PreferenceError('INVALID_INPUT', 'Effect payload must be an object')
-        if consumer != 'proactive':
+        if consumer == 'mimi_rating':
+            fields = {'source_event_id', 'content_id', 'owner', 'profile_id',
+                      'content_hash', 'interests_hash', 'profile_hash'}
+            if set(payload) != fields or any(not isinstance(v, str) or not v.strip() for v in payload.values()):
+                raise PreferenceError('INVALID_INPUT', 'Bound native rating source required')
+            if (payload['owner'] != principal or payload['profile_hash'] != hashlib.sha256(
+                    json.dumps(profile, sort_keys=True, ensure_ascii=False, allow_nan=False,
+                               separators=(',', ':')).encode()).hexdigest()
+                    or request_key != payload['source_event_id'] + ':' + payload['content_id']):
+                raise PreferenceError('INVALID_INPUT', 'Rating reservation scope/key mismatch')
+        if consumer in ('bili_collect', 'bili_follow'):
             for key in ('score', 'threshold'):
                 if type(payload.get(key)) not in (int, float) or not math.isfinite(payload[key]):
                     raise PreferenceError('RATING_REQUIRED', 'Finite numeric score and trusted threshold required')
@@ -167,14 +178,14 @@ class PreferencesService:
             flag = 'proactive_suggestions_enabled' if consumer == 'proactive' else 'auto_collect_follow_enabled'
             reason = 'allowed'
             day = local_time(profile, now).date().isoformat()
-            if not current['values'][flag]:
+            if consumer != 'mimi_rating' and not current['values'][flag]:
                 reason = 'disabled'
             elif consumer == 'proactive':
                 used = conn.execute("SELECT COUNT(*) FROM ui26_preference_effects WHERE principal=? AND "
                                     "consumer='proactive' AND local_day=? AND status != 'failed'", (principal, day)).fetchone()[0]
                 if used >= 2:
                     reason = 'daily_limit'
-            elif payload['score'] < payload['threshold']:
+            elif consumer in ('bili_collect', 'bili_follow') and payload['score'] < payload['threshold']:
                 reason = 'below_threshold'
             self._observe(conn, principal, consumer, version, reason, now)
             if reason != 'allowed':

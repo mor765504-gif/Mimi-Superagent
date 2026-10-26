@@ -64,7 +64,7 @@ def prove():
             assert call() == 0
             assert json.loads(rounds[0]['argv'][2]) == ['a','b','c','d']
             cursor = job.CURSOR.read_text()
-            assert len(comments) == 1 and comments[0]['bvid'] == 'BV1c3na6mE2c'
+            assert comments == [] and generated == []
             # Disable through the actual persisted Store, reopen consumer/Store.
             prefs.save('alice', profile, {'off_peak_browsing_enabled': False}, expected_version=2, request_key='off2')
             store.close(); store = Store(root / 'core.db', root / 'blobs')
@@ -91,13 +91,11 @@ def prove():
                 assert call() == 0
             assert [json.loads(r['argv'][2]) for r in rounds] == [
                 ['a','b','c','d'], ['e','f','a','b'], ['c','d','e','f'], ['a','b','c','d']]
-            assert len(comments) == 2 and comments[1]['bvid'] == 'BV1Q541167Qg'
-            assert comments[1]['parent'] == 99 and comments[1]['root'] == 99
-            assert 'Observed first words' in generated[0]['quote'] and 'Observed second words' in generated[1]['quote']
+            assert comments == [] and generated == []
             assert (state / 'job-runs.txt').read_text() == '4'
-            assert len(job.COMMENT_LOG.read_text().splitlines()) == 2
+            assert not job.COMMENT_LOG.exists()
             report = job.REPORT.read_text()
-            assert report.count('刷完一轮') == 4 and 'rpid 777' in report
+            assert report.count('刷完一轮') == 4 and '自动评论路径已退役' in report
             who[0]['authenticated'] = False
             try:
                 call()

@@ -69,7 +69,7 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         evidence = json.loads(result.stdout)
         self.assertEqual(len(evidence['rounds']),4)
-        self.assertEqual(len(evidence['comments']),2)
+        self.assertEqual(evidence['comments'], [])
         print('ISOLATED_MAIN_EVIDENCE='+result.stdout.strip())
 
     def test_pending_policy_separate_author_scores_and_native_identity(self):

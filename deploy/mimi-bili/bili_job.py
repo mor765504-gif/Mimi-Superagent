@@ -1,16 +1,8 @@
 #!/usr/bin/env python3
-"""One scheduled browsing job: rotate keywords, watch, digest, annotate.
+"""Existing timer: rotate keywords, capture/digest and consume Mimi ratings.
 
-Runs under a systemd timer. Each run takes the next slice of the interest list,
-watches three videos, and now and then leaves ONE comment -- on a different
-video each time, written against the actual subtitles, with the mention done
-through at_name so it really notifies.
-
-History: the first version picked from five fixed sentences and filled the
-second count with int(time.time()) %% 40 + 10, and prefixed the nine-odd
-characters of the title. That produced "第 18 秒..." and "第 24 秒..." from the
-same sentence, and "@蓦然见地" only existed in two of the five, so two thirds of
-the comments had no mention at all. Replaced on 10-24.
+Automatic comments are retired. Legacy comment API helpers remain available
+for their separate callers; this timer never imports/invokes comment_gen/post.
 """
 import json
 import os
@@ -86,7 +78,8 @@ def log(rec):
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
-def main(*, preferences, identity_provider, authorized, round_path, runner=None) -> int:
+def main(*, preferences, identity_provider, authorized, round_path, runner=None,
+         scoring=None, captured_sources=None) -> int:
     """Existing timer entry. Host supplies current trusted identity and round path.
 
     No keyword/cursor/file/external work is performed until both guards allow.
@@ -103,6 +96,8 @@ def main(*, preferences, identity_provider, authorized, round_path, runner=None)
             decision = {**decision, 'allowed': False, 'reason': 'source_not_authorized'}
         return identity, {'principal': principal, **decision}
 
+    if (scoring is None) != (captured_sources is None):
+        raise ValueError('Scoring and actual captured-source artifact port must be bound together')
     identity, decision = gate()
     if not decision['allowed']:
         print('ui26_browse=' + json.dumps(decision, sort_keys=True), flush=True)
@@ -145,45 +140,13 @@ def main(*, preferences, identity_provider, authorized, round_path, runner=None)
     runs += 1
     count_file.write_text(str(runs))
 
-    comment_line = "(本轮不评论)"
-    commented_bv = vids[0]["url"].rstrip("/").split("/")[-1]
-
-    if runs % 3 == 1:
-        import bili_api
-        import comment_gen
-
-        idx = (runs // 3) % len(vids)
-        v = vids[idx]
-        bv = v["url"].rstrip("/").split("/")[-1]
-        commented_bv = bv
-        mode = "top" if (runs // 3) % 2 == 0 else "reply"
-        quote = quote_from(body, idx)
-
-        try:
-            with bili_api.client(bv) as c:
-                target = None
-                if mode == "reply":
-                    cands = [x for x in bili_api.top_comments(c, bv, 20)
-                             if x["mid"] and int(x["mid"]) != SELF_MID
-                             and 8 <= len(x["text"]) <= 120 and x["like"] >= 2]
-                    if cands:
-                        target = cands[(runs // 3) % len(cands)]
-                    else:
-                        mode = "top"
-
-                text = comment_gen.generate(v["title"], v["author"], quote, target=target)
-                if target:
-                    rpid = bili_api.post(c, bv, text, [(target["mid"], target["uname"])],
-                                         parent=target["rpid"], root=target["root"])
-                else:
-                    rpid = bili_api.post(c, bv, text, [(MORAN_MID, MORAN_NAME)])
-            comment_line = f"{text}  [`{mode}` rpid {rpid}]"
-            log({"ts": int(time.time()), "bv": bv, "mode": mode, "text": text,
-                 "rpid": rpid, "ok": True, "persona": comment_gen.persona_revision(),
-                 "target": (target["uname"] if target else None)})
-        except Exception as e:  # noqa: BLE001 - the report is the only observer
-            comment_line = f"失败：{type(e).__name__}: {e}"
-            log({"ts": int(time.time()), "bv": bv, "mode": mode, "ok": False, "error": str(e)[:300]})
+    # Retired legacy comments are never executed by automatic browsing. Scoring
+    # consumes actual captured content artifacts through the same source entry.
+    if scoring is not None:
+        for source in captured_sources(digest):
+            print('ui26_rating=' + json.dumps(scoring.consume(source, expected_identity=identity), ensure_ascii=False), flush=True)
+    comment_line = '(自动评论路径已退役)'
+    commented_bv = vids[0]['url'].rstrip('/').split('/')[-1]
 
     lines = [f"\n## {time.strftime('%F %T')} 刷完一轮", "",
              f"- 关键词：{', '.join(kws)}",
