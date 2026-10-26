@@ -1,0 +1,225 @@
+{
+  "results": [
+    {
+      "command": [
+        "/private/tmp/ui26-u09-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/asr",
+        "-p",
+        "test_native_authority.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": ".local/backend:.local/backend/core"
+      },
+      "exit": 1,
+      "observed": "missing yaml before tests; NOT_RUN product gate",
+      "stdout": "native-first.log",
+      "stdout_sha256": "1e5eb59aa9050d5c465e35501df576982c200d014f81ff4b47c7dfa554e098f2"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/asr",
+        "-p",
+        "test_native_authority.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": ".local/backend:.local/backend/core"
+      },
+      "exit": 1,
+      "observed": "9 tests: 7 failures; exact native read guard required",
+      "stdout": "native-run2.log",
+      "stdout_sha256": "e2d5e3f035f059bee199c3555b63ad825ff6e0b7fed50cb031048dbefae4d83a"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/asr",
+        "-p",
+        "test_native_authority.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": ".local/backend:.local/backend/core"
+      },
+      "exit": 1,
+      "observed": "9 tests: 1 error; source byte error leaked string status",
+      "stdout": "native-run3.log",
+      "stdout_sha256": "fe5116b41786bf59b9b3de8bc9355ce35d2302ee0e0623a1af3f7a0d91d188df"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/asr",
+        "-p",
+        "test_native_authority.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": ".local/backend:.local/backend/core"
+      },
+      "exit": 0,
+      "observed": "9 tests pass",
+      "stdout": "native-run4.log",
+      "stdout_sha256": "4ca2ebcdc5895b3502e5a54665fcaaff77e386972cb2d4d3238734783bb7d6ca"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/asr",
+        "-p",
+        "test_native_authority.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": ".local/backend:.local/backend/core"
+      },
+      "exit": 0,
+      "observed": "12 tests pass",
+      "stdout": "native-run5.log",
+      "stdout_sha256": "9c49125e237509db30882a31931eac3f317514129f1fcf1ccef07b9ec7bf50cc"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/asr",
+        "-p",
+        "test_native_authority.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": ".local/backend:.local/backend/core"
+      },
+      "exit": 0,
+      "observed": "15 tests pass; final helper per-attempt serialization",
+      "stdout": "native-final.log",
+      "stdout_sha256": "f3c73da136d3e476e25b1867fd914f7b8554220e49c07b0d7e4a86188de40953"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "test_native_authority.NativeAuthorityTests.test_processing_revocation_cannot_be_renewed_by_resume_or_submit",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": ".local/backend:.local/backend/core:.local/backend/tests/ui26/asr"
+      },
+      "exit": 1,
+      "observed": "RED: revoked processing approval was re-signed on resume; assertion unchanged in final GREEN",
+      "stdout": "processing-revoke-red.log",
+      "stdout_sha256": "ea06d06aee934fd70f15f4377d7a616b5bc0e681d0efd5fe5a716ea7898da76b"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "test_native_authority.NativeAuthorityTests.test_expiry_requires_explicit_consent_renewal_without_resubmit",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": ".local/backend:.local/backend/core:.local/backend/tests/ui26/asr"
+      },
+      "exit": 1,
+      "observed": "RED: observed expiry revived after wall-clock rollback; same strengthened assertion preserved in GREEN",
+      "stdout": "expiry-rollback-red.log",
+      "stdout_sha256": "a36acde5d2a95fef680ca0beb2888430801bf990b99c6e592f001b76d7827d60"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/asr",
+        "-p",
+        "test_native_authority.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": ".local/backend:.local/backend/core",
+        "UI26_U10_A3_EVIDENCE": "tests/features/asr/evidence/attempt3"
+      },
+      "exit": 0,
+      "observed": "15 PASS; monotonic/observed-expiry fence",
+      "stdout": "native-final-current.log",
+      "stdout_sha256": "ec92ea91f66cf6f30991f1d1ab7d92234f48ac6bd2a891794b417336a9e7239e"
+    },
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/asr",
+        "-p",
+        "test_native_authority.py",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": ".local/backend:.local/backend/core",
+        "UI26_U10_A3_EVIDENCE": "tests/features/asr/evidence/attempt3",
+        "UI26_I0_HOST_SHA256": "18aa67da2c23566f34352ca78421fa94e3f4e9f72cf8a887fe58cad89b114c8d"
+      },
+      "exit": 0,
+      "observed": "15 PASS; final runtime/test bytes; fingerprinted producer input stable at teardown",
+      "stdout": "native-final-pinned-producer.log",
+      "stdout_sha256": "fa8108a562e4299dcbb60ad20c6e5a4a712cae204a8b7166ed20033851fb279a"
+    }
+  ],
+  "grouped_actual_commands": "verification/commands.json",
+  "diagnostic": {
+    "command": "Python heredoc importing NativeAuthorityTests, corrupting owned test bytes and calling actual delegate.snapshot",
+    "exit": 0,
+    "stdout": "corrupt-byte-diagnostic.log"
+  }
+}
