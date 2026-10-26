@@ -798,6 +798,14 @@ def install_native_approval_bridge(adapter, authority, *, identity_for_run=None,
             raise ValueError('A different native approval authority is already mounted')
         return existing
     bridge = NativeRunApprovalBridge(authority)
+    bridge.session_events = {}
+    if authority.read_run is None:
+        def read_original_run(run_id):
+            current = adapter._run_statuses.get(run_id)
+            if current is None:
+                raise ApprovalError(503, 'NATIVE_RUN_UNAVAILABLE', 'Original native run is no longer readable')
+            return dict(current)
+        authority.read_run = read_original_run
     bridge.identity_for_run = identity_for_run
     bridge.compensation_for_call = compensation_for_call
     # Runtime functions are mounted on the patched native leaves, never installed files.
@@ -819,6 +827,116 @@ def install_native_approval_bridge(adapter, authority, *, identity_for_run=None,
     executor._ui26_outer_effect = _native_guarded_effect
     adapter._ui26_approval_bridge = bridge
     return bridge
+
+
+class _SessionApprovalQueue:
+    """Publish into the ORIGINAL Session queue; no transport or message row."""
+    def __init__(self, events):
+        self.events = events
+
+    def put_nowait(self, event):
+        payload = dict(event)
+        self.events.enqueue(payload.pop('event'), payload)
+
+
+def _prepare_session_approval(adapter, session_id, run_id, profile, api):
+    """Called on the native event loop, after the Session route claimed its run."""
+    bridge = getattr(adapter, '_ui26_approval_bridge', None)
+    if bridge is None or run_id not in bridge.session_events:
+        return None  # Other native routes retain their own lifecycle.
+    from gateway.platforms.api_server_runs import _RunLaunch, _make_approval_notify
+    events = bridge.session_events[run_id]
+    if (events.session_id != session_id or events.run_id != run_id
+            or run_id not in adapter._run_owners):
+        raise ApprovalError(503, 'SESSION_RUN_UNOWNED', 'Original Session run ownership required')
+    run = _RunLaunch(owner=adapter, run_id=run_id, queue=_SessionApprovalQueue(events),
+        session_id=session_id, gateway_session_key=None, declared_selected=False,
+        user_message='', conversation_history=[], session_history_delivery=False,
+        agent_kwargs={'room_dispatch':None}, request_profile=profile,
+        browser_control_principal=api._api_request_browser_control_principal.get(),
+        browser_control_transport_family=api._api_request_browser_control_transport_family.get())
+    # Resolve trusted ownership before making an approval namespace observable.
+    bridge.authority._identity(bridge.identity_for_run(run), session_id)
+    notify = _make_approval_notify(adapter, run, _api_server=api)
+    return bridge, run, notify
+
+
+def _start_session_approval(scope, agent, adapter):
+    """Executor-thread bindings mirror Runs and unwind independently of identity hooks."""
+    if scope is None:
+        return lambda: None
+    from tools.approval import register_gateway_notify, unregister_gateway_notify
+    from tools.approval_context import set_current_session_key, reset_current_session_key
+    bridge, run, notify = scope
+    old, restore = bridge.bind_agent(agent, run)
+    token = set_current_session_key(run.run_id)
+    try:
+        register_gateway_notify(run.run_id, notify)
+        adapter._run_approval_sessions[run.run_id] = run.run_id
+    except BaseException:
+        reset_current_session_key(token)
+        restore(old)
+        raise
+    def cleanup():
+        try:
+            unregister_gateway_notify(run.run_id)
+        finally:
+            adapter._run_approval_sessions.pop(run.run_id, None)
+            reset_current_session_key(token)
+            restore(old)
+    return cleanup
+
+
+SESSION_APPROVAL_MARK = '# ui26-session-approval-v1'
+
+
+def patch_native_session_source(source):
+    """Add only Session seams; disjoint U01 identity anchors remain byte intact.
+
+    Exact anchors, method membership and marker payloads are validated before
+    any target write. U01 can be applied before or after this transformation.
+    """
+    import ast
+    edits = [
+        ('        queue, _event_payload = events.queue, events.payload\n',
+         '        queue, _event_payload = events.queue, events.payload\n'
+         '        self._ui26_approval_bridge.session_events[run_id] = events  '+SESSION_APPROVAL_MARK+'\n'),
+        ('                self._release_run_owner_if_forgotten(run_id)\n',
+         '                self._release_run_owner_if_forgotten(run_id)\n'
+         '                self._ui26_approval_bridge.session_events.pop(run_id, None)  '+SESSION_APPROVAL_MARK+'\n'),
+        ('        request_browser_control_transport_family = _api_request_browser_control_transport_family.get()\n',
+         '        request_browser_control_transport_family = _api_request_browser_control_transport_family.get()\n'
+         '        from patch_hermes_approval import _prepare_session_approval, _start_session_approval  '+SESSION_APPROVAL_MARK+'\n'
+         '        ui26_approval_scope = _prepare_session_approval(self, session_id, active_run_id, request_profile, sys.modules[__name__])\n'),
+        ('                agent = None\n                from agent.notification_presentation import notification_turn\n',
+         '                agent = None\n                ui26_approval_cleanup = lambda: None  '+SESSION_APPROVAL_MARK+'\n'
+         '                from agent.notification_presentation import notification_turn\n'),
+        ('                        session_model=session_model, confirmed_runtime_lock=confirmed_runtime_lock)\n',
+         '                        session_model=session_model, confirmed_runtime_lock=confirmed_runtime_lock)\n'
+         '                    ui26_approval_cleanup = _start_session_approval(ui26_approval_scope, agent, self)  '+SESSION_APPROVAL_MARK+'\n'),
+        ('                    clear_session_vars(tokens)\n        self._activate_admitted_request()\n',
+         '                    try:  '+SESSION_APPROVAL_MARK+'\n'
+         '                        ui26_approval_cleanup()\n'
+         '                    finally:\n'
+         '                        clear_session_vars(tokens)\n        self._activate_admitted_request()\n'),
+    ]
+    tree = ast.parse(source)
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'APIServerAdapter')
+    required = {'_handle_session_chat_stream', '_run_agent'}
+    if not required.issubset({getattr(n,'name',None) for n in cls.body}):
+        raise ValueError('Pinned Session methods missing')
+    if SESSION_APPROVAL_MARK in source:
+        if source.count(SESSION_APPROVAL_MARK) != len(edits) or any(source.count(new) != 1 for _,new in edits):
+            raise ValueError('Incomplete or changed Session approval patch')
+        return source
+    for old, new in edits:
+        if source.count(new) == 1:
+            continue
+        if source.count(old) != 1:
+            raise ValueError('Pinned Session approval anchor missing/ambiguous: '+old.strip())
+        source = source.replace(old, new, 1)
+    compile(source, 'gateway/platforms/api_server.py', 'exec')
+    return source
 
 
 def patch_native_runs_source(source):
@@ -933,7 +1051,8 @@ def apply_native_approval_patch(root):
     I0 explicitly applies and mounts the runtime; no installed Hermes is selected.
     """
     root = Path(root)
-    edits = {'gateway/platforms/api_server_runs.py': patch_native_runs_source}
+    edits = {'gateway/platforms/api_server_runs.py': patch_native_runs_source,
+             'gateway/platforms/api_server.py': patch_native_session_source}
     native = {'agent/tool_executor.py': patch_native_executor_source,
               'tools/approval_gateway_wait.py': patch_native_waiter_source,
               'tools/terminal_tool.py': patch_native_terminal_source}

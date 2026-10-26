@@ -65,6 +65,7 @@ class NativeCallPathTest(unittest.IsolatedAsyncioTestCase):
         self.modules_patch.start()
         self.patch_root=self.root/'hermes'
         sources={
+            'gateway/platforms/api_server.py':SUPPLIED/'hermes-api_server.py',
             'gateway/platforms/api_server_runs.py':SUPPLIED/'hermes-api_server_runs.py',
             'agent/tool_executor.py':SUPPLIED/'hermes-agent-tool_executor.py',
             'tools/approval_gateway_wait.py':SUPPLIED/'hermes-tools-approval_gateway_wait.py',
