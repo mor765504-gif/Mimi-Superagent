@@ -1,0 +1,13 @@
+--- a/web/features/gu_renderer/feature.js
++++ b/web/features/gu_renderer/feature.js
+@@ -88,8 +88,8 @@
+   const initial=Object.values(ctx.prototype.get('THREADS')).flat();
+   const sessions=new Set();
+   for(const m of initial) {
+-    if(!m.session_id||!(m.role==='assistant'||m.who==='mimi'))continue;
+-    restoreNativeHistory(store,{session_id:m.session_id,messages:[{...m,role:'assistant',content:m.content??m.text}]});
++    if(!m.session_id||m.role!=='assistant')continue;
++    restoreNativeHistory(store,{session_id:m.session_id,messages:[{...m,content:m.content??m.text}]});
+     sessions.add(m.session_id);
+   }
+   for(const sid of sessions) void ctx.http('/api/features/gu_renderer/blocks?session_id='+encodeURIComponent(sid))
