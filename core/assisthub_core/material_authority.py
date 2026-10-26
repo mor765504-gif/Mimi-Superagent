@@ -34,10 +34,18 @@ class MaterialAuthority:
         self.lock = threading.RLock()
         self.sources = {}; self.grants = {}; self.tickets = {}
         self.closed = False
+        self.ui26_asr = None
         from .manual_authority import ManualAuthority
         self.manual = ManualAuthority(self)
         from .processing_authority import ProcessingAuthority
         self.processing = ProcessingAuthority(self)
+
+    def register_ui26_asr(self, delegate):
+        """Trusted host construction only; never a socket/model operation."""
+        with self.lock:
+            if self.closed or self.ui26_asr is not None or delegate.authority is not self:
+                raise ValueError('ui26_asr_authority_already_bound_or_closed')
+            self.ui26_asr = delegate
 
     def disconnect(self, connection):
         with self.lock:
@@ -86,16 +94,29 @@ class MaterialAuthority:
         if (row is None or row['binding'] != binding or not row['active'] or
                 row['generation'] != binding['generation'] or not self._alive(row['connection'])):
             raise PermissionError('current_material_authority_required')
+        if 'ui26_asr' in row:
+            self.ui26_asr.current(row)
         return row
 
     def call(self, operation, args, connection):
         with self.lock:
             if self.closed or self.verifier is None:
                 raise AuthorityUnavailable('material_authority_unavailable')
+            if operation == 'ui26_asr_issue' and self.ui26_asr is not None:
+                return self.ui26_asr.issue(args, connection)
+            if (operation == 'begin' and self.ui26_asr is not None and
+                    isinstance(args.get('payload'), dict) and
+                    args['payload'].get('tool') == 'transcribe_audio'):
+                return self.ui26_asr.begin(args, connection)
             if operation in ('manual_issue', 'manual_check', 'manual_release', 'manual_revoke'):
                 return self.manual.call(operation, args, connection)
             if operation in ('processing_begin', 'processing_check', 'processing_release', 'processing_revoke'):
-                return self.processing.call(operation, args, connection)
+                if operation == 'processing_begin' and self.ui26_asr is not None:
+                    self.ui26_asr.validate_processing(args)
+                result = self.processing.call(operation, args, connection)
+                if operation == 'processing_revoke' and self.ui26_asr is not None:
+                    self.ui26_asr.processing_revoked(args)
+                return result
             if operation == 'challenge':
                 fields(args, ())
                 if connection not in self.sources:
