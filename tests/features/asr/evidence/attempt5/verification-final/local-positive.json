@@ -1,0 +1,51 @@
+{
+  "evidence_level": "isolated actual native/Core/U09/U10/client; fake transport and key; synthetic account/audio",
+  "bytes": 1004,
+  "audio_sha256": "c728baf7e972b49a74497b00531f4f192ddac7b63eadb3fc4fdb643a060624ad",
+  "attempt_id": "ui26-asr-1d283d2b71314a1f9383db4a8cf03c09",
+  "key_calls": 1,
+  "transport_calls": 1,
+  "account_totals": {
+    "month": "2026-10",
+    "totals": {
+      "requests": 2,
+      "audio_ms": 10
+    },
+    "quota_blocked": false
+  },
+  "journal_attempts": 1,
+  "same_reservation_usage": true,
+  "old_entries_preserved": true,
+  "native_messages": 0,
+  "snapshot": {
+    "contract": "mm-snapshot/1",
+    "store_id": "d8f20b0a8c474c19a5b39cdc2cfa16ac",
+    "store_epoch": "48349d7cfb604b47a0b37c8891eff3f6",
+    "dispatch_claimed_attempts": [
+      "ui26-asr-1d283d2b71314a1f9383db4a8cf03c09"
+    ],
+    "files": {
+      "budget.json": {
+        "sha256": "57692b752eb2fae3a6547cbfbf72693df0b9700ef9f996c361cf1c231caf79f6",
+        "size": 687
+      },
+      "jobs.json": {
+        "sha256": "278271c32fd968a26c7e2b91cb8f30e2810385462c557ffbc00aa83ade9020eb",
+        "size": 2426
+      },
+      "materials.json": {
+        "sha256": "ff6d53015396cba9d7269957d3504bec4fdf18fd5e2adc13b39ffe5b7ab508e7",
+        "size": 714
+      },
+      "original-9adfab223ca062ce77baf2e6377e60074d98042b287c64236ff1a954564500f7": {
+        "sha256": "c728baf7e972b49a74497b00531f4f192ddac7b63eadb3fc4fdb643a060624ad",
+        "size": 1004
+      },
+      "result-3346b17f2bdc4230709328bbea0e427a7c94a346626d0ec31b3f125f5fcafa24.json": {
+        "sha256": "adfb7b555118d6d8893acbab429eb9a0d49650f1cdb7bacdb4a998e2a601d6b8",
+        "size": 114
+      }
+    }
+  },
+  "provider_state": "completed"
+}

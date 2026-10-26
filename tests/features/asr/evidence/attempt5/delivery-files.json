@@ -1,0 +1,13 @@
+{
+  "tests/features/asr/attempt5/LUNA-REVIEW.md": "ac4f1d22c14fb8d37bbbce064a28bc7876ed5ab8f1ab13d67dc9661b2834144a",
+  "tests/features/asr/attempt5/account_usage.py": "28103eb67f0a0a6416954f0a7312a11b231553048c0469ea600445d91ae79760",
+  "tests/features/asr/attempt5/bootstrap.py": "f4324668ae7d9a289703dcce3cd288a5aef95bf94f67f60e83a114d58e1b2064",
+  "tests/features/asr/attempt5/browser_adapter.mjs": "3755e387c6203f1bf6c978ffebd4c3eefde5ed4f718256436323ddba4ea49bb3",
+  "tests/features/asr/attempt5/live_candidate.py": "b6004baf0c821079207840550a87afd06acaa34b136a622a73a9e93eb524d074",
+  "tests/features/asr/attempt5/real_provider.py": "87760665fffd3a358e2770980b3cdb9ec7dbb399fc53ffcdee7188993628fbd7",
+  "tests/features/asr/attempt5/run_canary.py": "5ee825d2df5df7b3397e0f83c04d7fe0e6155e607c4fbefcab9d0b068295af05",
+  "tests/features/asr/attempt5/test_live_candidate.py": "ad3db54b0d3ad94d4ea1d18aabd4352dd65c0ad788e10ff7dbffa417e33d6d0a",
+  "tests/features/asr/check_attempt5.py": "d739489b7af30e1982ce4fb508ce001a2a86f50b218eca545898c1b202adb770",
+  "tests/features/asr/INTEGRATION-a5.md": "c44490daea8c7f68af29f62af991cc1ed864da306c0316fd4e0c77f26a2d692b",
+  "tests/features/asr/U10-a5.md": "713bf19df74845aec96426b6052ceae47fb74865ab231c031cdfdf688b28087d"
+}
