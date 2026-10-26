@@ -6,7 +6,7 @@
 
 C0 决定真实接口冲突、依赖和集成次序；I0 是公共入口、共享接线与合并的唯一 owner；U01–U26 各自交付任务卡；reviewer 只读审查。C0、I0、reviewer 是角色，不新增第 27 条功能线。
 
-沿用当前 vNext 宿主政策：Opus C0，T1-Core / T1-MM / T1-Ingest 域控制；Sol 6.1 High 用 headless `codex exec` 且 `features.multi_agent=false` 施工，Haiku/Sol 只读复核。实际可用工具、模型、并发和进程由宿主记录；指导预置不代表任何 worker 已启动。
+2026-10-27 路由更正：总控、施工、审查、验收、杂务和接续的模型、推理强度、服务档位均不预设，由 C0 按任务动态指定，记录在既有任务/attempt 中。T1-Core / T1-MM / T1-Ingest 保留域控制职责；施工继续使用 headless `codex exec` 和 `features.multi_agent=false`。派工与接续原样传递显式选择，不静默覆盖或回退到固定型号/档位；缺失或不一致时阻塞该次启动。审查与验收保持产品源码只读，sandbox 和写权按任务单独指定，不从型号推导。请求值与可信宿主实际观测分别记录，缺失观测保持 UNKNOWN；指导发布不代表 worker 已启动或 Mac 控制脚本已更新。
 
 ## 当前发布与正式施工
 
@@ -42,4 +42,4 @@ C0 决定真实接口冲突、依赖和集成次序；I0 是公共入口、共�
 
 ## 规范来源
 
-本工程复用 `source-lock.json` 固定的 AssistHub AGENTS、REPOSITORY、PRO_FIRST_ENGINEERING 和 vNext18 CONTROL 的工作方式。旧 D0.2 初始队列不重启；旧 vNext18 产品验收矩阵不复制到新 UI 工程。当前用户关于 26 线并行和不过度验收的明确要求优先。
+本工程复用 `source-lock.json` 固定的 AssistHub AGENTS、REPOSITORY、PRO_FIRST_ENGINEERING 和 vNext18 CONTROL 的工作方式。旧 D0.2 初始队列不重启；旧 vNext18 产品验收矩阵不复制到新 UI 工程。固定 source-lock 是来源证据，不能覆盖本页 2026-10-27 的动态模型决定；不重写历史源 SHA。当前用户关于动态路由、26 线并行和不过度验收的明确要求优先。
