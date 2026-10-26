@@ -20,6 +20,7 @@ def main():
     p.add_argument('--backend',type=Path,required=True);p.add_argument('--native',type=Path,required=True)
     p.add_argument('--state-root',type=Path,required=True);p.add_argument('--python',required=True)
     p.add_argument('--context-length',type=int,help='Actual host/model context capacity, at least native 64000 minimum');p.add_argument('--model');p.add_argument('--provider');p.add_argument('--base-url');p.add_argument('--credential-fd',type=int)
+    p.add_argument('--session-token-output-fd',type=int,help='Inherited writable FD for the fresh isolated UI token; distinct from credential input, never stdout')
     p.add_argument('--fake-model',action='store_true');p.add_argument('--self-check',action='store_true')
     p.add_argument('--fake-asr',action='store_true',help='Actual native ASR authority with synthetic audio/provider leaf; no external ASR')
     p.add_argument('--port',type=int,default=18265);p.add_argument('--_child',action='store_true',help=argparse.SUPPRESS)
@@ -31,6 +32,9 @@ def main():
     if not a.fake_model and (not all((a.model,a.provider,a.base_url)) or a.credential_fd is None):p.error('explicit trusted model/provider/base URL/credential FD required')
     if not a.fake_model and (a.context_length is None or a.context_length<64000):p.error('trusted actual --context-length >= 64000 required')
     if a.fake_model and any((a.model,a.provider,a.base_url,a.credential_fd is not None)):p.error('fake leaf has no external endpoint/credential override')
+    if a.session_token_output_fd is not None:
+        if a.session_token_output_fd<3 or a.session_token_output_fd==a.credential_fd:p.error('session token output needs a separate inherited FD >= 3')
+        os.fstat(a.session_token_output_fd)
     if not a._child:
         if state.exists() and any(state.iterdir()):p.error('state must be new and empty')
         state.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -38,6 +42,7 @@ def main():
         env={k:os.environ[k] for k in ('PATH','LANG','LC_ALL','TZ','TMPDIR') if k in os.environ}
         env.update(HOME=str(state/'home'),HERMES_HOME=str(state/'hermes'),PYTHONNOUSERSITE='1',PYTHONDONTWRITEBYTECODE='1',UI26_ISOLATED='1',HF_HUB_OFFLINE='1',LITELLM_LOCAL_MODEL_COST_MAP='true',HERMES_SAFE_MODE='1')
         if a.credential_fd is not None:os.set_inheritable(a.credential_fd,True)
+        if a.session_token_output_fd is not None:os.set_inheritable(a.session_token_output_fd,True)
         os.execve(a.python,[a.python,'-s',str(Path(__file__).resolve()),*sys.argv[1:],'--_child'],env)
     # No configuration / credentials can be discovered from the invoking user.
     os.chdir(state)
@@ -66,7 +71,9 @@ def main():
         app,cleanup=build(host,ROOT,state,model=model,provider=provider,base_url=base_url,credential=credential,context_length=128000 if a.fake_model else a.context_length,
             asr_candidate=asr_candidate)
         server=create_server(app,a.port)
-        if a.fake_model:
+        if a.session_token_output_fd is not None:
+            with os.fdopen(a.session_token_output_fd,'w') as handle:handle.write(app.test_boundary['token']+'\n')
+        elif a.fake_model:
             (state/'browser-session-token').write_text(app.test_boundary['token']);(state/'browser-session-token').chmod(0o600)
         if a.self_check:
             import threading

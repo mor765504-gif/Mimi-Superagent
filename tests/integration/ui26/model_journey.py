@@ -3,6 +3,17 @@ import json
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
 
+# Request the semantics checked below; model output is never rewritten. Button
+# display labels are free. A valid different label is not a product regression.
+REAL_MODEL_REQUEST=('Generate one valid mimi-ui block with a Slider named hours, '
+    'label Hours, integer range 1 through 8, initial value 2; a Button whose turn '
+    'text is exactly Use {hours} hours (its visible label is your choice); and an '
+    'App with a visible live counter. For browser continuity observation the App '
+    'must post to parent every 50 ms an object with ui26_native_app set to one '
+    'random string created once at App startup, and tick an increasing integer. '
+    'Keep the same startup string for the lifetime of that App. Use the supplied '
+    'catalog and expression syntax. Do not call tools.')
+
 
 def check(app,port,leaf=None):
     base='http://127.0.0.1:'+str(port);token=app.test_boundary['token'];native=app.test_boundary['native']
@@ -17,7 +28,7 @@ def check(app,port,leaf=None):
     grant=app.test_boundary['memory_grant']
     memory=call('/api/features/mimi_memory/remember',dict(scope=grant['scope'],subject_key='native-continuity',summary='Remember native memory continuity',request_key='memory-1',expected_version=0,expected_scope_revision='0'))
     assert memory['receipt']['applied']
-    stream=call('/api/features/target_role/sessions/session-a/chat/stream',dict(message='Generate a mimi-ui slider, turn button and App.'))
+    stream=call('/api/features/target_role/sessions/session-a/chat/stream',dict(message='Generate a mimi-ui slider, turn button and App.' if leaf else REAL_MODEL_REQUEST))
     assert b'event: run.completed' in stream and b'native_message_identity' in stream,stream[-1500:]
     history=call('/api/features/target_role/sessions/session-a/messages')
     row=next(m for m in history['data'] if m['role']=='assistant');mid=str(row['id'])
@@ -44,4 +55,4 @@ def check(app,port,leaf=None):
         assert all('Remember native memory continuity' in text for text in prompts),[dict(call=i,memory_present='Remember native memory continuity' in text) for i,text in enumerate(prompts)]
         assert any('Use 5 hours' in text for text in prompts),prompts
         assert all(not b.get('tools') for b in leaf.calls)
-    return dict(status='PASS',boundary='FULL_NATIVE_HOST_WITH_LOCAL_MODEL_HTTP_LEAF' if leaf else 'FULL_NATIVE_HOST_WITH_HOST_MODEL',canonical_message_id=mid,native_agents=native.agent_checks,model_calls=len(leaf.calls) if leaf else None,checks=['generation','canonical-native-row','U13-control-PUT','U14-native-next-turn','history','U25-feedback','U05-cross-session-memory'],app_continuity='browser check required')
+    return dict(status='PASS',boundary='FULL_NATIVE_HOST_WITH_LOCAL_MODEL_HTTP_LEAF' if leaf else 'FULL_NATIVE_HOST_WITH_HOST_MODEL',canonical_message_id=mid,native_agents=native.agent_checks,model_calls=len(leaf.calls) if leaf else None,max_output_tokens=4096,max_iterations=4,checks=['generation','canonical-native-row','U13-control-PUT','U14-native-next-turn','history','U25-feedback','U05-cross-session-memory'],app_continuity='browser check required')
