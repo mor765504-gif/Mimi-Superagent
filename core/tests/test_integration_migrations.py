@@ -89,6 +89,19 @@ def assert_context_upgrade(case, conn, table, old_sql, old_rows, target_version)
                      [tuple(r) + ('legacy', 'shared') + ((None,) if digest else ()) for r in old_rows])
 
 
+def assert_v17_context_upgrade(case, conn, table, old_sql, old_rows):
+    """Keep the published fixture import while checking the registered target.
+
+    The original name describes the scope introduction; current Store also
+    applies the v20 request-digest delta. Do not infer a target from column
+    presence or mask schema differences. Reuse the exact DDL/rows/FK checks.
+    """
+    version = int(conn.execute(
+        "SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0])
+    case.assertEqual(version, contracts.SCHEMA_VERSION)
+    return assert_context_upgrade(case, conn, table, old_sql, old_rows, version)
+
+
 def source_v18_sql(old_sql):
     """Expected v18 DDL delta only; all historical columns/constraints remain."""
     with sqlite3.connect(':memory:') as expected:
