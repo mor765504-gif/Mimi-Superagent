@@ -1,0 +1,21 @@
+{
+  "case": "synthetic-guards-02",
+  "factory_sha256": "e1467be03f42be39e3989735129d994bc072dfbda8b2b273ab48ff060cc8212e",
+  "driver_sha256": "bc98e6374e2fa98fc934a18f6f6454a0a3f2483367c974853ca58a4d323c615d",
+  "source_manifest": "synthetic-02-manifest.json",
+  "readback": [
+    {
+      "core_status": "unknown",
+      "completed": true,
+      "api_calls": 1,
+      "extra_action_rejected": true
+    },
+    {
+      "core_status": "unknown",
+      "completed": false,
+      "api_calls": 1,
+      "extra_action_rejected": false
+    }
+  ],
+  "check_exit": 0
+}
