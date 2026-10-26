@@ -1,0 +1,85 @@
+{
+  "case": "synthetic-02",
+  "probe_exit": 0,
+  "probe": {
+    "status": "PASS",
+    "evidence": "sanitized-summary.json",
+    "real_bili_actions": 0
+  },
+  "requests": [
+    {
+      "bvid": "BV1yy411c7mD",
+      "author_has_evidence": false,
+      "max_tokens": 2048,
+      "tools_empty": true,
+      "model": "synthetic-c0-selected"
+    },
+    {
+      "bvid": "BV1zz411c7mD",
+      "author_has_evidence": false,
+      "max_tokens": 2048,
+      "tools_empty": true,
+      "model": "synthetic-c0-selected"
+    },
+    {
+      "bvid": "BV1xx411c7mD",
+      "author_has_evidence": true,
+      "max_tokens": 2048,
+      "tools_empty": true,
+      "model": "synthetic-c0-selected"
+    }
+  ],
+  "synthetic_http_errors": [],
+  "source_unchanged": true,
+  "server_closed": true,
+  "boundary": "LOCAL SYNTHETIC LOOPBACK ONLY; no real provider proof",
+  "automatic_retry": false,
+  "lifecycle": {
+    "status": "PASS",
+    "native_listener_started": false,
+    "selected_runtime": {
+      "model": "synthetic-c0-selected",
+      "provider": "custom",
+      "base_url": "http://127.0.0.1:50210/v1",
+      "context_length": 131072
+    },
+    "output_tokens": 2048,
+    "turn_seconds": 25,
+    "api_max_retries": 1,
+    "admissions": 4,
+    "released": 4,
+    "closed": true
+  },
+  "native_owner_bound": true,
+  "native_message_count": 6,
+  "core_cached_scores": 3,
+  "probe_summary": {
+    "status": "PASS",
+    "calls": [
+      {
+        "session_id": "synthetic-analysis",
+        "model": "synthetic-c0-selected",
+        "api_calls": 1,
+        "author_has_evidence": false,
+        "cached_replay": true
+      },
+      {
+        "session_id": "synthetic-analysis",
+        "model": "synthetic-c0-selected",
+        "api_calls": 1,
+        "author_has_evidence": false,
+        "cached_replay": true
+      },
+      {
+        "session_id": "synthetic-analysis",
+        "model": "synthetic-c0-selected",
+        "api_calls": 1,
+        "author_has_evidence": true,
+        "cached_replay": true
+      }
+    ],
+    "real_bili_actions": 0,
+    "boundary": "Actual selected native provider with synthetic content and fake Bili; only C0 execution establishes this evidence"
+  },
+  "status": "PASS"
+}

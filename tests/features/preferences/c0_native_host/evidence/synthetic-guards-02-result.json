@@ -1,0 +1,47 @@
+{
+  "status": "PASS",
+  "case": "synthetic-guards-02",
+  "boundary": "LOCAL SYNTHETIC NEGATIVE CHECKS ONLY",
+  "cases": [
+    {
+      "case": "rejected-json",
+      "model_calls": 1,
+      "replay": "unknown",
+      "retried": false
+    },
+    {
+      "case": "unknown-503",
+      "model_calls": 1,
+      "replay": "unknown",
+      "retried": false
+    }
+  ],
+  "model_calls": 2,
+  "real_bili_actions": 0,
+  "fake_bili_posts": 0,
+  "native_cap_rejects": true,
+  "native_lease_timeout_rejects": true,
+  "admission_reservations_drained": true,
+  "server_closed": true,
+  "requests": [
+    "rejected-json",
+    "unknown-503"
+  ],
+  "factory_sha256": "e1467be03f42be39e3989735129d994bc072dfbda8b2b273ab48ff060cc8212e",
+  "lifecycle": {
+    "status": "PASS",
+    "native_listener_started": false,
+    "selected_runtime": {
+      "model": "synthetic-c0-guards",
+      "provider": "custom",
+      "base_url": "http://127.0.0.1:51378/v1",
+      "context_length": 131072
+    },
+    "output_tokens": 2048,
+    "turn_seconds": 25,
+    "api_max_retries": 1,
+    "admissions": 4,
+    "released": 4,
+    "closed": true
+  }
+}
