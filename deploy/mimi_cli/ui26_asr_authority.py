@@ -17,6 +17,60 @@ from adapters.multimodal.service import processing_binding
 from assisthub_core.ui26_material_authority import ASRMaterialAuthority
 
 
+class NativeASRScopeVerifier:
+    """Route ONLY ASR purposes to current, explicitly configured native scopes.
+
+    verifier_for(owner, chat, profile) must re-read trusted host registration and
+    native session ownership; None/revocation denies. No credential is passed to
+    either resolver. Returned verifiers are existing instances, retaining their
+    nonce cache and the Core authority's shared clock. This adapter neither
+    signs nor implements cryptography, nor exposes the school material issuer.
+    """
+    def __init__(self, *, identity_for, verifier_for, clock):
+        if not all(callable(port) for port in (identity_for, verifier_for, clock)):
+            raise ValueError('trusted_native_asr_verifier_ports_required')
+        self.identity_for, self.verifier_for, self.clock = identity_for, verifier_for, clock
+
+    def require_scope(self, owner, chat, profile):
+        from adapters.secretary_school.turn_auth import TurnVerifier
+        if any(type(v) is not str or not v.strip() or v != v.strip() for v in (owner, chat, profile)):
+            raise ValueError('configured_native_asr_scope_required')
+        verifier = self.verifier_for(owner, chat, profile)
+        if (not isinstance(verifier, TurnVerifier) or
+                (verifier.owner, verifier.chat, verifier.profile) != (owner, chat, profile) or
+                verifier.clock is not self.clock):
+            raise ValueError('configured_native_asr_scope_required')
+        return verifier
+
+    def verify(self, credential, tool, args, *, consume=True):
+        try:
+            if tool == 'ui26_asr_source_issue':
+                selection = args['selection']
+                identity = self.identity_for(selection['selector'])
+                chat = selection['session_id']
+                if (not isinstance(identity, dict) or identity.get('authenticated') is not True or
+                        chat not in identity.get('allowed_sessions', [])):
+                    raise ValueError('current_native_asr_scope_required')
+                from assisthub_core.material_authority import canonical
+                owner, profile = canonical([identity['principal'], identity['profile']]), identity['profile']
+            elif tool in ('material_read', 'material_revoke'):
+                binding = args['binding']
+                if tool == 'material_read' and args['tool'] != 'transcribe_audio':
+                    raise ValueError('native_asr_purpose_required')
+                owner, chat, profile = (binding[k] for k in ('owner', 'chat', 'profile'))
+            elif tool in ('processing_issue', 'processing_revoke'):
+                binding = args['binding']
+                if binding['operation'] != 'transcribe_audio':
+                    raise ValueError('native_asr_purpose_required')
+                owner, chat, profile = (binding['principal'][k] for k in ('owner', 'chat', 'profile'))
+            else:
+                raise ValueError('native_asr_purpose_required')
+            verifier = self.require_scope(owner, chat, profile)
+            return verifier.verify(credential, tool, args, consume=consume)
+        except (PermissionError, ValueError, TypeError, KeyError) as error:
+            raise ValueError('invalid_native_asr_credential') from error
+
+
 class NativeASRAuthority:
     """One per Core MaterialAuthority, installed before serving ASR requests.
 
@@ -26,16 +80,30 @@ class NativeASRAuthority:
     exact owner/root and native host identity. signer_for(identity) supplies the
     existing native signer matching MaterialAuthority.verifier (no new keys).
     """
-    def __init__(self, core_host, materials, *, selector_for, identity_for, native_context, signer_for, material_broker):
+    def __init__(self, core_host, materials, *, selector_for, identity_for, native_context,
+                 material_broker, signer_for=None, signer_for_scope=None):
         if (not Path(material_broker).is_absolute() or
-                not all(callable(port) for port in (selector_for, identity_for, native_context, signer_for))):
+                not all(callable(port) for port in (selector_for, identity_for, native_context)) or
+                (signer_for is None) == (signer_for_scope is None) or
+                not callable(signer_for if signer_for_scope is None else signer_for_scope)):
             raise ValueError('trusted_native_asr_ports_required')
         self.authority = core_host.material_authority
         self.material_broker = str(material_broker)
         self.material_host_socket = None  # this composition admits sources ONLY on authenticated submit
         self.selector_for, self.signer_for = selector_for, signer_for
+        self.signer_for_scope = signer_for_scope
+        def current_context(identity, row):
+            ctx = native_context(identity, row)
+            # Also fence cached check/release: mapping revocation during provider
+            # work must deny publication, even with a previously valid ticket.
+            if isinstance(self.authority.verifier, NativeASRScopeVerifier):
+                try:
+                    self.authority.verifier.require_scope(ctx['owner_ref'], row['session_id'], row['profile'])
+                except (ValueError, TypeError, KeyError) as error:
+                    raise PermissionError('current_native_asr_scope_required') from error
+            return ctx
         self.delegate = ASRMaterialAuthority(self.authority, core_host.store, materials,
-                                            identity_for=identity_for, native_context=native_context)
+                                            identity_for=identity_for, native_context=current_context)
         self.authority.register_ui26_asr(self.delegate)
         self._scope = ContextVar('ui26_asr_request', default=None)
         self._sources = {}
@@ -44,6 +112,13 @@ class NativeASRAuthority:
     def _check_source(self, binding):
         with self.authority.lock:
             return self.authority._grant(binding)
+
+    def _signer(self, identity, ctx, row):
+        signer = (self.signer_for_scope(ctx['owner_ref'], row['session_id'], row['profile'])
+                  if self.signer_for_scope is not None else self.signer_for(deepcopy(identity)))
+        if signer is None:
+            raise PermissionError('configured_native_asr_signer_required')
+        return signer
 
     def _current(self, selector, row, identity):
         actual, stored, ctx, ref, epoch = self.delegate.snapshot(selector, row['session_id'], row['request_key'])
@@ -70,7 +145,7 @@ class NativeASRAuthority:
             stored, ctx, ref, epoch = self._current(selector, row, identity)
             attempt = stored['attempt_id']
             if operation == 'submit':
-                signer = self.signer_for(deepcopy(identity))
+                signer = self._signer(identity, ctx, stored)
                 if 'connection' not in source:
                     connection, peer = socket.socketpair()
                     source.update(connection=connection, peer=peer)
@@ -129,7 +204,7 @@ class NativeASRAuthority:
         if arguments['material_ref'] != ref.to_dict():
             raise PermissionError('exact_browser_original_required')
         self._check_source(source['binding'])
-        signer = self.signer_for(identity)
+        signer = self._signer(identity, current, stored)
         binding = processing_binding(ctx, ref, 'transcribe_audio', arguments, stored['attempt_id'], epoch)
         consent = source['consent']
         # Durable claim decides dispatch vs resume; a repeated submit cannot reset it.
