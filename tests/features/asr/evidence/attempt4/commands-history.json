@@ -1,0 +1,44 @@
+[
+  {
+    "name": "exact-profile-red",
+    "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core /private/tmp/ui26-i0-a5-runtime/bin/python - <<'PY'\nfrom adapters.secretary_school.turn_auth import TurnSigner\nsigner=TurnSigner(b't'*32,owner='[\"p\",\"daily\"]',chat='native-one',profile='daily')\nsigner.issue(dict(sender='[\"p\",\"daily\"]',chat='native-one',profile='daily',event_id='asr-selected',text='Transcribe exact original'),'ui26_asr_source_issue',{})\nPY",
+    "exit": 1,
+    "log": "exact-profile-red.log",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+    "log_sha256": "47fad98c082eb6856aafe17861b8ec16a85ca8a5ec1349db438b9e1d18f9cb55"
+  },
+  {
+    "name": "native-scopes-run1",
+    "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core UI26_U10_A4_EVIDENCE=tests/features/asr/evidence/attempt4 /private/tmp/ui26-i0-a5-runtime/bin/python -m unittest discover -s .local/backend/tests/ui26/asr -p test_native_scopes.py -v",
+    "exit": 0,
+    "tests_pass": 6,
+    "log": "native-scopes-run1.log",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+    "log_sha256": "2d8666ccec786ae8003af9b25ffedfe02c3b7df271299ddcc75c8cf1c90ee810"
+  },
+  {
+    "name": "native-scopes-run2",
+    "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core UI26_U10_A4_EVIDENCE=tests/features/asr/evidence/attempt4 /private/tmp/ui26-i0-a5-runtime/bin/python -m unittest discover -s .local/backend/tests/ui26/asr -p test_native_scopes.py -v",
+    "exit": 0,
+    "tests_pass": 7,
+    "log": "native-scopes-run2.log",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+    "log_sha256": "e29f652fc8b49473fb817bcafa20a7ae005fd0f782016c8dd48be23f2228ee12"
+  },
+  {
+    "name": "final-native-scopes",
+    "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core UI26_U10_A3_EVIDENCE=tests/features/asr/evidence/attempt4/final-focused UI26_U10_A4_EVIDENCE=tests/features/asr/evidence/attempt4/final-focused /private/tmp/ui26-i0-a5-runtime/bin/python -m unittest discover -s .local/backend/tests/ui26/asr -p test_native_scopes.py -v",
+    "exit": 0,
+    "tests_pass": 9,
+    "log": "final-focused/native-scopes.log",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+    "log_sha256": "54861e9fefee5e8ad3737f0dbeb338f7cc944e1157359134285899e10b5a3244"
+  },
+  {
+    "name": "grouped-verification",
+    "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/ui26-i0-a5-runtime/bin/python tests/features/asr/check_attempt4.py --python /private/tmp/ui26-i0-a5-runtime/bin/python --output tests/features/asr/evidence/attempt4/verification1",
+    "exit": 0,
+    "details": "verification1/commands.json",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U10"
+  }
+]

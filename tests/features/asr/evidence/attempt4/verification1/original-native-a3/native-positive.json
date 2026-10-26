@@ -1,0 +1,25 @@
+{
+  "evidence_level": "isolated actual app/Core/native sessions/MM; synthetic identity and fake provider",
+  "material_ref": {
+    "source_ref": {
+      "request_key": "audio",
+      "session_id": "s",
+      "surface": "ui26-attachments"
+    },
+    "revision": "audio",
+    "sha256": "c728baf7e972b49a74497b00531f4f192ddac7b63eadb3fc4fdb643a060624ad",
+    "mime": "audio/wav",
+    "original_name": "recording.wav",
+    "blob_ref": "blob:ui26-attachments/9784aa52ddbb95b9b616503f151899d1fca995de78820b75fc87f1541af60684",
+    "fetched_at": "2026-10-26T00:23:34.519696+00:00",
+    "locators": [],
+    "kind": "original"
+  },
+  "bytes": 1004,
+  "sha256": "c728baf7e972b49a74497b00531f4f192ddac7b63eadb3fc4fdb643a060624ad",
+  "task_ref": "ui26-asr-task-88be82d1e92944569e020403698ffefd",
+  "attempt_id": "ui26-asr-5d2bbc1536ec4512a64fc5c175a4e0ff",
+  "provider_calls": 1,
+  "reopened_state": "completed",
+  "same_guard": true
+}
