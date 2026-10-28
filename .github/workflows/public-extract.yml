@@ -18,7 +18,8 @@ jobs:
     name: finite offline CLI (${{ matrix.platform }})
     # Fork PRs never execute on persistent agents; same rule as convergence-tests.
     runs-on: ${{ fromJSON((inputs.runner_mode == 'github-hosted' || vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && format('["{0}"]', matrix.os) || matrix.self_hosted) }}
-    timeout-minutes: 15
+    # A cold PR cannot seed the main-only cache; allow time for install and checks.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -109,15 +110,33 @@ jobs:
             "$seed_exit" > "$PE_ROOT/evidence/ensurepip-exit.json"
           cat "$PE_ROOT/evidence/ensurepip.log"
           exit "$seed_exit"
+      - name: Identify locked dependency cache
+        id: dependency-cache
+        run: |
+          "$PE_ROOT/venv/bin/python" - <<'PYCODE'
+          import hashlib, os, platform, sys, sysconfig
+          from pathlib import Path
+          lock = Path(os.environ['PE_SOURCE']) / 'adapters/secretary_school/ci-requirements.lock'
+          identity = '|'.join((platform.system(), platform.machine(), sys.implementation.cache_tag,
+                               sysconfig.get_platform(), sysconfig.get_config_var('SOABI') or ''))
+          key = hashlib.sha256((identity + '|' + hashlib.sha256(lock.read_bytes()).hexdigest()).encode()).hexdigest()
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('key=' + key + '\n')
+          PYCODE
+      - name: Restore trusted dependency download cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.PE_ROOT }}/pip-cache
+          key: secretary-pip-v1-${{ steps.dependency-cache.outputs.key }}
       - name: Install repository-pinned host prerequisites
         run: |
           set +e
           env -i PATH="$PE_ROOT/venv/bin:/usr/bin:/bin" \
             HOME="$PE_ROOT/dependency-home" TMPDIR="$PE_ROOT/tmp" \
-            PIP_CONFIG_FILE=/dev/null PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+            PIP_CONFIG_FILE=/dev/null PIP_CACHE_DIR="$PE_ROOT/pip-cache" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
             "$PE_ROOT/venv/bin/python" -m pip install --disable-pip-version-check \
-              --no-input --no-cache-dir --retries 0 --index-url https://pypi.org/simple \
-              -r "$PE_SOURCE/adapters/secretary_school/requirements.txt" \
+              --no-input --require-hashes --only-binary=:all: --retries 0 --index-url https://pypi.org/simple \
+              -r "$PE_SOURCE/adapters/secretary_school/ci-requirements.lock" \
               > "$PE_ROOT/evidence/dependencies.log" 2>&1 < /dev/null
           dependency_exit=$?
           set -e
@@ -125,6 +144,12 @@ jobs:
             "$dependency_exit" > "$PE_ROOT/evidence/dependency-exit.json"
           cat "$PE_ROOT/evidence/dependencies.log"
           exit "$dependency_exit"
+      - name: Save trusted dependency download cache
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.dependency-cache.outputs.key != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.PE_ROOT }}/pip-cache
+          key: secretary-pip-v1-${{ steps.dependency-cache.outputs.key }}
       - name: Run exactly ten finite extraction checks, without skips
         run: |
           cat > "$PE_ROOT/runner.py" <<'PY'

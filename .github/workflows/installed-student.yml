@@ -97,18 +97,42 @@ jobs:
           set -e
           printf '{"phase":"venv_ensurepip","actual_exit_code":%s}\n' "$seed_exit" > "$IS_ROOT/evidence/ensurepip-exit.json"
           exit "$seed_exit"
+      - name: Identify locked dependency cache
+        id: dependency-cache
+        run: |
+          "$IS_ROOT/venv/bin/python" - <<'PYCODE'
+          import hashlib, os, platform, sys, sysconfig
+          from pathlib import Path
+          lock = Path(os.environ['IS_SOURCE']) / 'adapters/secretary_school/ci-requirements.lock'
+          identity = '|'.join((platform.system(), platform.machine(), sys.implementation.cache_tag,
+                               sysconfig.get_platform(), sysconfig.get_config_var('SOABI') or ''))
+          key = hashlib.sha256((identity + '|' + hashlib.sha256(lock.read_bytes()).hexdigest()).encode()).hexdigest()
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('key=' + key + '\n')
+          PYCODE
+      - name: Restore trusted dependency download cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.IS_ROOT }}/pip-cache
+          key: secretary-pip-v1-${{ steps.dependency-cache.outputs.key }}
       - name: Install existing pinned Python host requirements
         run: |
           set +e
           env -i PATH="$IS_ROOT/venv/bin:/usr/bin:/bin" HOME="$IS_ROOT/dependency-home" TMPDIR="$IS_SHORT_TMP" \
-            PIP_CONFIG_FILE=/dev/null PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
-            "$IS_ROOT/venv/bin/python" -m pip install --disable-pip-version-check --no-input --no-cache-dir \
-              --retries 0 --index-url https://pypi.org/simple -r "$IS_SOURCE/adapters/secretary_school/requirements.txt" \
+            PIP_CONFIG_FILE=/dev/null PIP_CACHE_DIR="$IS_ROOT/pip-cache" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+            "$IS_ROOT/venv/bin/python" -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary=:all: \
+              --retries 0 --index-url https://pypi.org/simple -r "$IS_SOURCE/adapters/secretary_school/ci-requirements.lock" \
               > "$IS_ROOT/evidence/dependencies.log" 2>&1 < /dev/null
           dependency_exit=$?
           set -e
           printf '{"phase":"host_dependencies","actual_exit_code":%s}\n' "$dependency_exit" > "$IS_ROOT/evidence/dependency-exit.json"
           exit "$dependency_exit"
+      - name: Save trusted dependency download cache
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.dependency-cache.outputs.key != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.IS_ROOT }}/pip-cache
+          key: secretary-pip-v1-${{ steps.dependency-cache.outputs.key }}
       - name: Verify official Node22 Linux archive once and extract privately
         run: |
           cat > "$IS_ROOT/provision-node.py" <<'PY'
