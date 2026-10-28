@@ -73,6 +73,8 @@ class CoreServiceHost:
             raise ValueError("unknown_ui26_host_domain")
         from .material_authority import MaterialAuthority
         self.material_authority = MaterialAuthority(material_turn_verifier)
+        from .material_derivations import MaterialDerivations
+        self.material_authority.derivations = MaterialDerivations(self.material_authority, store)
         self.material_staging_dir = os.environ.get('ASSISTHUB_MATERIAL_STAGING_DIR')
         self.material_max_bytes = 100*1024*1024
         if self.material_staging_dir is not None:

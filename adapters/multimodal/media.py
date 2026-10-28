@@ -16,7 +16,73 @@ import subprocess
 import tempfile
 import time
 import wave
+import threading
+from contextlib import contextmanager
+from copy import deepcopy
+from uuid import uuid4
 from adapters.capability_contracts import MaterialRef
+
+
+class ExtractionCapabilities:
+    """Host-owned, short-lived attestation for an actual extraction invocation.
+
+    Constructed with the existing native signer and event by trusted host code;
+    never expose this object or signer as an MCP tool. The capability exists
+    only within the operation holding the live material and processing fences.
+    """
+    def __init__(self, tools, signer, event):
+        self.tools, self.signer, self.event = tools, signer, deepcopy(event)
+        self._lock = threading.RLock()
+        self._active = {}
+
+    @contextmanager
+    def extract(self, parent, track, guard, store):
+        if type(track) is not int or track < 0 or store.material_ref != parent:
+            raise PermissionError('extraction_binding_mismatch')
+        guard.check(parent)
+        store._check('dispatch')
+        if store.load(store.attempt_id) is not None:
+            raise PermissionError('derived_attempt_exists')
+        child = self.tools.extract_audio(parent, track)
+        guard.check(parent)
+        store._check('dispatch')
+        relation = dict(parent=parent.to_dict(), child=child.to_dict(), track=track,
+            operation='extract_audio', task=store._ctx['task_ref'], attempt=store.attempt_id,
+            processing_binding=deepcopy(store._origin), arguments=deepcopy(store._arguments))
+        payload = dict(original_query=deepcopy(guard.query),
+            processing_query=dict(ticket=store._authority._ticket, binding=deepcopy(store._authority.binding)),
+            relation=relation)
+        token = uuid4().hex
+        with self._lock:
+            self._active[token] = (payload, guard, store, parent)
+        try:
+            response = guard.client.call_sync('material_derived_register', dict(capability=token, **payload), {})
+            if response != {'status':'ok', 'data':{'registered': True}}:
+                raise PermissionError('derived_registration_required')
+            # Persist the exact MM attempt before exposing the child to a reader.
+            store.create_extracted(child, relation, guard)
+            yield token, deepcopy(payload), child
+        finally:
+            with self._lock:
+                self._active.pop(token, None)
+
+    def attest(self, token, payload):
+        with self._lock:
+            row = self._active.get(token)
+            if row is None or row[0] != payload:
+                raise PermissionError('current_extraction_capability_required')
+        _, guard, store, parent = row
+        guard.check(parent)
+        store._check('dispatch')
+        if not self.matches(token, payload):
+            raise PermissionError('current_extraction_capability_required')
+        frozen = dict(capability=token, **deepcopy(payload))
+        return dict(payload=frozen, credential=self.signer.issue(self.event, 'material_derived_register', frozen))
+
+    def matches(self, token, payload):
+        with self._lock:
+            row = self._active.get(token)
+            return row is not None and row[0] == payload
 
 
 def bounded_run(argv, *, timeout=30, max_bytes=1024*1024):

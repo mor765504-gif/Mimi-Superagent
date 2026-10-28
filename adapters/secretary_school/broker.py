@@ -321,7 +321,7 @@ class BrokerClient:
             if name in ('processing_begin','processing_check','processing_release'):
                 _validate_processing_response(name,args,result)
                 return result
-            if name in ('material_begin','material_check','material_release'):
+            if name in ('material_begin','material_check','material_release', 'material_derived_check'):
                 if (not isinstance(result,dict) or result.get('status') not in
                         ('ok','needs_authorization','unavailable') or 'data' not in result):
                     raise ValueError('invalid_material_response')

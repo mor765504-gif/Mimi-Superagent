@@ -25,7 +25,7 @@ def refused():
 
 
 class SchoolBroker:
-    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None, student=None, material_host_socket=None, student_inputs=None, student_manual=None, student_document=None, native_authority=None):
+    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None, student=None, material_host_socket=None, student_inputs=None, student_manual=None, student_document=None, native_authority=None, extraction_capability=None):
         self.store, self.verifier = store, verifier
         self.provider_env, self.spool_dir, self.transport = provider_env, spool_dir, transport
         self.learning = LearningService(store, verifier.owner)
@@ -36,6 +36,7 @@ class SchoolBroker:
         self.student_manual, self.student_document = student_manual, student_document
         self.native_authority = native_authority
         self.material_host_socket = material_host_socket
+        self.extraction_capability = extraction_capability
         self._tokens = {}; self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(2)
 
@@ -182,7 +183,61 @@ class SchoolBroker:
             return {'status':'needs_authorization','data':None,'error':'current_processing_authority_required'}
         return {'status':'ok','data':result}
 
+    async def _derived_register(self, args, credential):
+        """A host-registered extractor attests its current output, not caller metadata.
+
+        The capability provider is installed by trusted host composition and must
+        check its live extraction operation before signing the exact payload.
+        Possession of read/processing tickets or a broker socket is insufficient.
+        """
+        from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
+        if (credential != {} or not isinstance(args, dict) or
+                set(args) != {'capability', 'original_query', 'processing_query', 'relation'} or
+                not isinstance(args['capability'], str) or not args['capability'].strip() or
+                any(not isinstance(args[k], dict) for k in ('original_query', 'processing_query', 'relation'))):
+            return refused()
+        if self.extraction_capability is None or self.material_host_socket is None:
+            return {'status':'unavailable','data':None,'error':'derived_authority_unconfigured'}
+        payload = {k:args[k] for k in ('original_query', 'processing_query', 'relation')}
+        try:
+            packet = self.extraction_capability.attest(args['capability'], payload)
+            signed_payload = dict(capability=args['capability'], **payload)
+            if not isinstance(packet, dict) or set(packet) != {'payload','credential'} or packet['payload'] != signed_payload:
+                raise PermissionError('extractor_attestation_mismatch')
+            self.verifier.verify(packet['credential'], 'material_derived_register', signed_payload, consume=False)
+            result = await asyncio.to_thread(CoreClient(self.material_host_socket,timeout=2).material_authority,
+                                             'derived_register', packet)
+            if result != {'registered': True}:
+                return {'status':'unavailable','data':None,'error':'invalid_derived_authority_response'}
+            return {'status':'ok','data':result}
+        except (PermissionError, ValueError, TypeError, KeyError, CoreError):
+            return {'status':'needs_authorization','data':None,'error':'current_extraction_authority_required'}
+        except (CoreUnavailable, OSError):
+            return {'status':'unavailable','data':None,'error':'derived_authority_unavailable'}
+
     async def call(self, name, args, credential):
+        if name == 'material_derived_register':
+            return await self._derived_register(args, credential)
+        if name == 'material_derived_check':
+            from assisthub_core.core_protocol import CoreClient, CoreError, CoreUnavailable
+            if (credential != {} or not isinstance(args, dict) or
+                    set(args) != {'original_query', 'processing_query', 'relation', 'action'} or
+                    args['action'] not in ('dispatch', 'resume', 'release') or
+                    any(not isinstance(args[k], dict) for k in ('original_query', 'processing_query', 'relation'))):
+                return refused()
+            if self.material_host_socket is None:
+                return {'status':'unavailable','data':None,'error':'derived_authority_unconfigured'}
+            try:
+                result = await asyncio.to_thread(CoreClient(self.material_host_socket, timeout=2).material_authority,
+                                                 'derived_check', args)
+                if result != {'allowed': True}:
+                    return {'status':'needs_authorization','data':None,'error':'current_derived_authority_required'}
+                return {'status':'ok','data':result}
+            except CoreError as exc:
+                state = 'unavailable' if exc.code == 'SERVICE_UNAVAILABLE' else 'needs_authorization'
+                return {'status':state,'data':None,'error':'current_derived_authority_required'}
+            except (CoreUnavailable, OSError, ValueError, TypeError, KeyError):
+                return {'status':'unavailable','data':None,'error':'derived_authority_unavailable'}
         if name in ('processing_begin','processing_check','processing_release'):
             return await self._processing_call(name,args,credential)
         if name in ('material_begin','material_check','material_release'):

@@ -35,6 +35,8 @@ class MaterialAuthority:
         self.sources = {}; self.grants = {}; self.tickets = {}
         self.closed = False
         self.ui26_asr = None
+        self.derivations = None
+        self.extraction_capability = None
         from .manual_authority import ManualAuthority
         self.manual = ManualAuthority(self)
         from .processing_authority import ProcessingAuthority
@@ -46,6 +48,13 @@ class MaterialAuthority:
             if self.closed or self.ui26_asr is not None or delegate.authority is not self:
                 raise ValueError('ui26_asr_authority_already_bound_or_closed')
             self.ui26_asr = delegate
+
+    def register_extraction_capability(self, delegate):
+        """Trusted host composition only; absent registration fails closed."""
+        with self.lock:
+            if self.closed or self.extraction_capability is not None or not callable(getattr(delegate, 'matches', None)):
+                raise ValueError('extraction_capability_already_bound_or_invalid')
+            self.extraction_capability = delegate
 
     def disconnect(self, connection):
         with self.lock:
@@ -102,6 +111,25 @@ class MaterialAuthority:
         with self.lock:
             if self.closed or self.verifier is None:
                 raise AuthorityUnavailable('material_authority_unavailable')
+            if operation in ('derived_register', 'derived_check'):
+                if self.derivations is None:
+                    raise AuthorityUnavailable('derived_authority_unconfigured')
+                if operation == 'derived_register':
+                    fields(args, ('payload', 'credential'))
+                    event = self._verify(args, 'material_derived_register')
+                    payload = args['payload']
+                    fields(payload, ('capability', 'original_query', 'processing_query', 'relation'))
+                    content = {k:payload[k] for k in ('original_query', 'processing_query', 'relation')}
+                    if self.extraction_capability is None or not self.extraction_capability.matches(payload['capability'], content):
+                        raise PermissionError('current_extraction_capability_required')
+                    source = self._grant(payload['original_query']['binding'])
+                    if any(event[k] != source['event'][k] for k in ('sender', 'chat', 'profile')):
+                        raise PermissionError('extractor_identity_mismatch')
+                    self.derivations.record(payload['original_query'], payload['processing_query'], payload['relation'])
+                    return {'registered': True}
+                fields(args, ('original_query', 'processing_query', 'relation', 'action'))
+                self.derivations.check(args['original_query'], args['processing_query'], args['relation'], action=args['action'])
+                return {'allowed': True}
             if operation == 'ui26_asr_issue' and self.ui26_asr is not None:
                 return self.ui26_asr.issue(args, connection)
             if (operation == 'begin' and self.ui26_asr is not None and

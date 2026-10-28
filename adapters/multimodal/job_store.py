@@ -79,6 +79,89 @@ class ProcessingJobStore:
         if 'processing_input' in self._arguments:
             self._validate_pdf_parent()
         self._authority.check(action)
+        row = self._raw.load(self.attempt_id)
+        if row is not None and row[1].get('derived_relation') is not None:
+            from adapters.capability_contracts import MaterialRef
+            self._validate_row(row)
+            self.check_derived_read(MaterialRef.from_dict(row[1]['material_ref']),
+                                    self._ctx.get('material_read_guard'), action=action)
+        self._active()
+
+    def create_extracted(self, child, relation, guard):
+        """Persist the trusted extraction attempt before its first child read.
+
+        This is a provenance/unknown record, not a provider dispatch receipt.
+        Existing attempts are never replaced or treated as safe to resubmit.
+        """
+        from adapters.capability_contracts import ProviderJob
+        from .production import MaterialReadGuard, MaterialAuthorityUnavailable
+        self._active()
+        if type(guard) is not MaterialReadGuard or self._resume or self._tool != 'transcribe_audio':
+            raise PermissionError('derived_creation_denied')
+        if (relation.get('parent') != self.material_ref.to_dict()
+                or relation.get('child') != child.to_dict()
+                or relation.get('task') != self._ctx['task_ref']
+                or relation.get('attempt') != self.attempt_id
+                or relation.get('processing_binding') != self._origin
+                or relation.get('arguments') != self._arguments):
+            raise PermissionError('derived_child_binding_mismatch')
+        guard.check(self.material_ref)
+        self._authority.check('dispatch')
+        query = dict(original_query=deepcopy(guard.query),
+            processing_query=dict(ticket=self._authority._ticket, binding=self._authority.binding),
+            relation=deepcopy(relation), action='dispatch')
+        try:
+            result = guard.client.call_sync('material_derived_check', query, {})
+        except Exception:
+            raise MaterialAuthorityUnavailable('derived_authority_unavailable') from None
+        if result != {'status':'ok', 'data':{'allowed': True}}:
+            if isinstance(result, dict) and result.get('status') == 'unavailable':
+                raise MaterialAuthorityUnavailable('derived_authority_unavailable')
+            raise PermissionError('current_derived_authority_required')
+        job = ProviderJob(self._ctx['task_ref'], self.attempt_id, None,
+                          'extraction', None, 'unknown', (), ())
+        meta = dict(phase='extracted', material_ref=child.to_dict(),
+            source_material_ref=self.material_ref.to_dict(),
+            processing_binding=deepcopy(self._origin), derived_relation=deepcopy(relation))
+        self._validate_row((job, meta))
+        if not self._bound.create(job, meta):
+            raise PermissionError('derived_attempt_exists')
+        self.check_derived_read(child, guard, action='dispatch')
+
+    def check_derived_read(self, child, guard, *, action):
+        """Read a persisted child only under the current original and processing grants."""
+        from .production import MaterialReadGuard, MaterialAuthorityUnavailable
+        if type(guard) is not MaterialReadGuard or action not in ('dispatch', 'resume', 'release'):
+            raise PermissionError('current_derived_authority_required')
+        self._active()
+        row = self._raw.load(self.attempt_id)
+        if row is None:
+            raise PermissionError('derived_child_attempt_missing')
+        job, meta = row
+        self._validate_row(row)
+        relation = meta.get('derived_relation')
+        if (not isinstance(relation, dict) or job.task_ref != self._ctx['task_ref']
+                or job.attempt_id != self.attempt_id or relation.get('task') != job.task_ref
+                or relation.get('attempt') != job.attempt_id
+                or relation.get('parent') != self.material_ref.to_dict()
+                or relation.get('child') != child.to_dict()
+                or meta.get('material_ref') != child.to_dict()
+                or meta.get('source_material_ref') != self.material_ref.to_dict()
+                or meta.get('processing_binding') != relation.get('processing_binding')):
+            raise PermissionError('derived_child_binding_mismatch')
+        guard.check(self.material_ref)
+        self._authority.check(action)
+        query = dict(original_query=deepcopy(guard.query),
+            processing_query=dict(ticket=self._authority._ticket, binding=self._authority.binding),
+            relation=deepcopy(relation), action=action)
+        try:
+            result = guard.client.call_sync('material_derived_check', query, {})
+        except Exception:
+            raise MaterialAuthorityUnavailable('derived_authority_unavailable') from None
+        if result != {'status':'ok', 'data':{'allowed': True}}:
+            if isinstance(result, dict) and result.get('status') == 'unavailable':
+                raise MaterialAuthorityUnavailable('derived_authority_unavailable')
+            raise PermissionError('current_derived_authority_required')
         self._active()
 
     def _validate_row(self, row):
@@ -102,9 +185,20 @@ class ProcessingJobStore:
                 or canonical({k:v for k,v in origin.items() if k != 'store_epoch'})
                    != canonical({k:v for k,v in self._origin.items() if k != 'store_epoch'})):
             raise PermissionError('processing_disk_binding_mismatch')
-        if (job.attempt_id != self.attempt_id or job.task_ref != self._ctx['task_ref']
-                or meta.get('material_ref') != self.material_ref.to_dict()
-                or meta.get('source_material_ref') is not None):
+        relation = meta.get('derived_relation')
+        if relation is not None:
+            origin_arguments = deepcopy(self._arguments)
+            origin_arguments['options'].pop('job_ref', None)
+            if (not isinstance(relation, dict) or relation.get('parent') != self.material_ref.to_dict()
+                    or relation.get('child') != meta.get('material_ref')
+                    or meta.get('source_material_ref') != self.material_ref.to_dict()
+                    or relation.get('processing_binding') != origin
+                    or relation.get('arguments') != origin_arguments
+                    or relation.get('task') != job.task_ref or relation.get('attempt') != job.attempt_id):
+                raise PermissionError('processing_disk_binding_mismatch')
+        elif meta.get('material_ref') != self.material_ref.to_dict() or meta.get('source_material_ref') is not None:
+            raise PermissionError('processing_disk_binding_mismatch')
+        if job.attempt_id != self.attempt_id or job.task_ref != self._ctx['task_ref']:
             raise PermissionError('processing_disk_binding_mismatch')
 
     def load(self, attempt_id):
@@ -115,6 +209,8 @@ class ProcessingJobStore:
 
     def create(self, job, metadata):
         self._active(job.attempt_id)
+        if metadata.get('derived_relation') is not None or metadata.get('source_material_ref') is not None:
+            raise PermissionError('derived_creation_requires_extractor')
         metadata = dict(metadata, processing_binding=deepcopy(self._origin))
         if 'processing_input' in self._arguments:
             metadata['processing_input'] = deepcopy(self._arguments['processing_input'])
@@ -130,7 +226,7 @@ class ProcessingJobStore:
             raise PermissionError('processing_origin_missing')
         if 'processing_binding' in metadata and canonical(metadata['processing_binding']) != canonical(prior[1]['processing_binding']):
             raise PermissionError('processing_origin_changed')
-        for key in ('processing_input', 'pdf_batches'):
+        for key in ('processing_input', 'pdf_batches', 'derived_relation', 'material_ref', 'source_material_ref'):
             if key in prior[1]:
                 if key in metadata and canonical(metadata[key]) != canonical(prior[1][key]):
                     raise PermissionError('processing_origin_changed')
@@ -149,9 +245,15 @@ class ProcessingJobStore:
 
     def validate_binding(self, material_ref, *, source_material_ref=None):
         self._active()
-        if material_ref != self.material_ref or source_material_ref is not None:
+        if source_material_ref is not None and source_material_ref != self.material_ref.to_dict():
             raise PermissionError('processing_derived_material_unsupported')
-        self._bound.validate_binding(material_ref)
+        if material_ref == self.material_ref and source_material_ref is None:
+            self._bound.validate_binding(material_ref)
+            return
+        row = self.load(self.attempt_id)
+        if row is None or row[1].get('material_ref') != material_ref.to_dict():
+            raise PermissionError('processing_derived_material_unsupported')
+        self.check_derived_read(material_ref, self._ctx.get('material_read_guard'), action='release')
 
     @contextmanager
     def operation(self, *, attempt_id, kind):
@@ -159,7 +261,9 @@ class ProcessingJobStore:
         if kind not in ('start', 'resume') or self._runner_action is not None:
             raise MMRecoveryError('mm_nested_operation')
         row = self.load(attempt_id)
-        action = 'resume' if kind == 'resume' or row is not None else 'dispatch'
+        prepared = (row is not None and row[1].get('phase') == 'extracted'
+                    and row[1].get('derived_relation') is not None and not self._resume)
+        action = 'resume' if kind == 'resume' or row is not None and not prepared else 'dispatch'
         self._check(action)
         self._runner_action = action
         try:
@@ -182,6 +286,16 @@ class ProcessingJobStore:
         self._dispatch_claimed = True
         return result
 
+    def is_extracted_prepared(self, attempt_id):
+        row = self.load(attempt_id)
+        return (not self._resume and row is not None and row[1].get('phase') == 'extracted'
+                and row[1].get('derived_relation') is not None)
+
+    def start_extracted(self, job, metadata):
+        if not self.is_extracted_prepared(job.attempt_id) or not self._dispatch_claimed:
+            raise PermissionError('processing_dispatch_denied')
+        self.save(job, metadata)
+
     @contextmanager
     def provider_call(self):
         self.check_provider()
@@ -197,7 +311,9 @@ class ProcessingJobStore:
 
     def result_material_ref(self, attempt_id):
         self._active(attempt_id)
-        return self.material_ref
+        from adapters.capability_contracts import MaterialRef
+        row = self.load(attempt_id)
+        return MaterialRef.from_dict(row[1]['material_ref']) if row else self.material_ref
 
     def release_result(self, candidate, *, material_ref, attempt_id, store_epoch):
         self._active(attempt_id)
@@ -212,12 +328,17 @@ class ProcessingJobStore:
         # Called inside production publication(epoch), without a JSON transaction.
         self._active(attempt_id)
         self._authority.release()
-        self.load(attempt_id)
+        row = self.load(attempt_id)
+        if row is not None and row[1].get('derived_relation') is not None:
+            self.check_derived_read(material_ref, self._ctx.get('material_read_guard'), action='release')
         self._active(attempt_id)
         return candidate
 
     def release_final(self, candidate):
-        return self.release_result(candidate, material_ref=self.material_ref,
+        row = self.load(self.attempt_id)
+        from adapters.capability_contracts import MaterialRef
+        ref = MaterialRef.from_dict(row[1]['material_ref']) if row else self.material_ref
+        return self.release_result(candidate, material_ref=ref,
             attempt_id=self.attempt_id, store_epoch=self._op.store_epoch)
 
 
@@ -243,11 +364,25 @@ class ProcessingClient:
             return
         if self._store._tool != 'transcribe_audio':
             raise PermissionError('processing_operation_unsupported')
+        source = task.get('source_material_ref')
+        options = deepcopy(self._store._arguments['options'])
+        options.pop('job_ref', None)
+        row = self._store.load(self._store.attempt_id)
+        if row is not None and row[1].get('derived_relation') is not None and source is None:
+            raise PermissionError('processing_provider_binding_mismatch')
+        if source is not None:
+            if (row is None or row[1].get('derived_relation') is None
+                    or source != self._store.material_ref.to_dict()
+                    or task.get('source_options') != options):
+                raise PermissionError('processing_provider_binding_mismatch')
+            from adapters.capability_contracts import MaterialRef
+            self._store.check_derived_read(MaterialRef.from_dict(row[1]['material_ref']),
+                self._store._ctx.get('material_read_guard'), action='dispatch')
+            options['track_id'] = 0
         if (task.get('task_ref') != self._store._ctx['task_ref'] or binding != self.binding
                 or task.get('model_id') not in ('qwen3-asr-flash', 'qwen3-asr-flash-filetrans')
-                or task.get('source_material_ref') is not None
                 or task.get('data_category') != self._store._ctx.get('data_category')
-                or canonical(task.get('options', {})) != canonical(self._store._arguments['options'])):
+                or canonical(task.get('options', {})) != canonical(options)):
             raise PermissionError('processing_provider_binding_mismatch')
 
     def _visual_task(self, task, binding):

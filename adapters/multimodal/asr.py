@@ -41,6 +41,8 @@ class _DerivedContext:
         value=_host_value(self.base,name,missing)
         if value is missing: raise AttributeError(name)
         return value
+    def get(self, name, default=None):
+        return getattr(self, name, default)
 
 
 class _WaitDeadline(BaseException):
@@ -201,6 +203,10 @@ def resume_transcription(attempt_id: str, material_ref: MaterialRef, options, *,
     if row is None:
         return _failure_result('attempt_not_found','unknown')
     job,meta = row
+    if meta.get('phase') == 'extracted' and meta.get('derived_relation') is not None:
+        # The durable host claim may have committed before the process died.
+        # A resumed invocation never turns this prepared row into a fresh send.
+        return CapabilityResult('unknown', None, (), ('submission_unknown',), (), attempt_id)
     from .jobs import _options_fingerprint, _fingerprint
     requested = {k:v for k,v in options.items() if k!='job_ref'}
     if meta.get('source_material_ref') == material_ref.to_dict() and meta.get('source_options') == requested:
@@ -225,11 +231,15 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
     except _IntakeError as error:
         return _failure(error)
     if media['media_type'] in ('m4a','aac','mp4','webm') and not intake_gaps:
-        if _host_value(host_ctx, 'processing_job_store') is not None:
-            return _failure_result('processing_derived_attempts_unsupported')
+        processing_store = _host_value(host_ctx, 'processing_job_store')
         tools = _host_value(host_ctx, 'media_tools')
         if tools is None:
             return _failure_result('audio_extraction_unavailable')
+        if processing_store is not None:
+            from .media import ExtractionCapabilities
+            caps = _host_value(host_ctx, 'extraction_capabilities')
+            if type(caps) is not ExtractionCapabilities or caps.tools is not tools:
+                return _failure_result('audio_extraction_authority_unavailable')
         try:
             profile = tools.probe(material_ref)
             tracks = [row['track_id'] for row in profile['audio_tracks']]
@@ -240,6 +250,11 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
                 selected=tracks[0]
             if selected not in tracks:
                 return _failure_result('invalid_audio_track')
+            if processing_store is not None:
+                guard = _host_value(host_ctx, 'material_read_guard')
+                with caps.extract(material_ref, selected, guard, processing_store) as (_, _, child):
+                    return transcribe_audio(child, dict(options, track_id=0),
+                        host_ctx=_DerivedContext(host_ctx, material_ref, options), client=client)
             child = tools.extract_audio(material_ref, selected)
         except FileNotFoundError:
             return _failure_result('ffmpeg_unavailable')
@@ -319,7 +334,8 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
         failed = True
     if failed:
         return _failure_result('job_store_unavailable', 'unknown')
-    if row is not None:
+    prepared = getattr(store, 'is_extracted_prepared', None)
+    if row is not None and not (callable(prepared) and prepared(attempt_id)):
         result = runner.start(task, binding, material_ref=material_ref, track_ids=[track_id],
                               asynchronous=asynchronous, max_result_bytes=result_limit)
         return _evidence_result(_wait(result,runner,host_ctx), material_ref, options.get('language'))
