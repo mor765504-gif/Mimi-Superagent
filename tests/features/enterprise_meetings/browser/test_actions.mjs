@@ -152,3 +152,29 @@ test('different proposal scopes can create independent tasks while one is unreso
  const a=createMeetingActions({...options(port,journal),scope:{session:'s',domain:'d',proposal:'a'},newId:()=> 'a'}); a.prepare(input); await assert.rejects(a.confirm(),/unknown/);
  const b=createMeetingActions({...options(port,journal),scope:{session:'s',domain:'d',proposal:'b'},newId:()=> 'b'}); b.prepare(input); assert.equal((await b.confirm()).receipt_id,'b-r'); assert.equal(calls,2);
 });
+
+test('async durable port: first writer owns pending intent, recovery uses original key across revisions', async () => {
+ const backing=store(); const journal={getItem:async k=>backing.getItem(k),compareAndSet:async (...args)=>backing.compareAndSet(...args)};
+ let calls=0, lookup=[];
+ const port={createTask:async request=>{calls++; assert.equal(JSON.parse(backing.getItem('meeting-action:v2:["session","meeting","proposal"]')).draft.idempotency_key,request.idempotency_key); throw Error('lost');},findReceiptByKey:async key=>{lookup.push(key);return {receipt_id:'r'}},readReceipt:async()=>readback()};
+ const first=createMeetingActions(options(port,journal)), competitor=createMeetingActions({...options(port,journal),newId:()=> 'other'});
+ await Promise.all([first.prepare(input),competitor.prepare(input)]); assert.equal(calls,0);
+ const outcomes=await Promise.allSettled([first.confirm(),competitor.confirm()]);
+ assert.equal(outcomes.filter(x=>x.status==='rejected').length,2); assert.equal(calls,1);
+ const restored=createMeetingActions({...options(port,journal),transcript:{...transcript,revision:2}});
+ assert.equal((await restored.recovery()).draft.idempotency_key,'key');
+ assert.equal((await restored.confirm()).receipt_id,'r'); assert.deepEqual(lookup,['key']); await restored.startAnother(); assert.equal(await restored.recovery(),null);
+});
+
+test('async storage failure before commit prevents the side effect', async () => {
+ let calls=0; const journal={getItem:async()=>null,compareAndSet:async()=>{throw Error('aborted')}};
+ const a=createMeetingActions(options({createTask:async()=>{calls++},readReceipt:async()=>{}},journal));
+ await a.prepare(input); await assert.rejects(a.confirm(),/aborted/); assert.equal(calls,0);
+});
+
+test('mount waits for asynchronous recovery before enabling review', async () => {
+ let release; const ready=new Promise(r=>release=r); const journal={getItem:()=>ready,compareAndSet:async()=>true};
+ const r=root(); mountMeetingActions(r,options({createTask:async()=>{},readReceipt:async()=>{}},journal));
+ const prepare=r.children.at(-4); assert.equal(prepare.disabled,true); release(null);
+ await new Promise(resolve=>setImmediate(resolve)); assert.equal(prepare.disabled,false);
+});
