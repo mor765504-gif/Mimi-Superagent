@@ -42,7 +42,25 @@ export function mountEnterprise(ctx, id, config = {}) {
     await mount('财务问答', '../features/enterprise_finance/answers.js', 'mountAnswers', config.answers && config.newKey, (fn, root) => { answerController = fn(root, config.answers, {revision:selectedRevision, newKey:config.newKey}); return answerController; });
   } else if (id === 'enterprise_meetings') {
     await mount('会议转录', '../features/enterprise_meetings/transcripts.js', 'mountTranscripts', config.transcripts && config.audio && config.version && config.transcriptId, (fn, root) => fn({root, audio:config.audio, port:config.transcripts, version:config.version, mode, transcriptId:config.transcriptId}));
-    await mount('会议纪要', '../features/enterprise_meetings/actions.js', 'mountMeetingActions', config.actions && config.transcript && config.minutes, (fn, root) => fn(root, {transcript:config.transcript, minutes:config.minutes, port:config.actions, newId:config.newId, scope:config.scope, recoveryStore:config.recoveryStore}));
+    if (config.loadMeetingActions) {
+      const root = area(), button = doc.createElement('button'), status = doc.createElement('p'), content = doc.createElement('div');
+      button.type = 'button'; button.textContent = '加载会议纪要'; status.setAttribute('role', 'status'); root.append(button, status, content);
+      let current, generation = 0;
+      cleanups.push(() => { generation++; current?.dispose?.(); });
+      button.addEventListener('click', async () => {
+        const token = ++generation; button.disabled = true; status.textContent = '正在加载纪要…';
+        try {
+          const options = await config.loadMeetingActions();
+          const module = await load('../features/enterprise_meetings/actions.js');
+          if (disposed || token !== generation) return;
+          current?.dispose?.(); content.replaceChildren();
+          current = await module.mountMeetingActions(content, options);
+          if (disposed || token !== generation) { current?.dispose?.(); current = null; return; }
+          status.textContent = '纪要已加载';
+        } catch (error) { if (!disposed && token === generation) status.textContent = `会议纪要不可用：${error.message}`; }
+        finally { if (!disposed && token === generation) button.disabled = false; }
+      });
+    } else await mount('会议纪要', '../features/enterprise_meetings/actions.js', 'mountMeetingActions', config.actions && config.transcript && config.minutes, (fn, root) => fn(root, {transcript:config.transcript, minutes:config.minutes, port:config.actions, newId:config.newId, scope:config.scope, recoveryStore:config.recoveryStore}));
   } else if (id === 'browser_runtime') {
     if (!config.browser || typeof config.mountBrowser !== 'function') unavailable('浏览器服务');
     else await mount('浏览器服务', null, 'mountBrowser', config.browser,
@@ -60,6 +78,37 @@ export function mountEnterprise(ctx, id, config = {}) {
   };
   dispose.ready = ready;
   return dispose;
+}
+
+// Meeting action consumers take payloads, while the HTTP routes return C-M envelopes.
+export function meetingPayload(result) {
+  if (!result || Object.keys(result).sort().join() !== 'outcome,payload,reason,version' || result.version !== 'c-m/1.0' || !['success','denial','failure','unknown','conflict'].includes(result.outcome)) throw Error('invalid_meeting_result');
+  if (result.outcome === 'success' && result.reason === null) return result.payload;
+  if (result.outcome !== 'success' && result.payload === null && typeof result.reason === 'string' && result.reason.trim()) throw Object.assign(Error(result.reason), {outcome:result.outcome});
+  throw Error('invalid_meeting_result');
+}
+
+export function createMeetingActionPorts(post, invoke) {
+  const call = (operation, route, request) => invoke(operation, async () => meetingPayload(await post('enterprise_meetings', route, request)))();
+  return {
+    minutes: request => call('get_minutes', 'minutes', request),
+    actions: {
+      createTask: request => call('confirm_action', 'confirm', request),
+      readReceipt: receipt_id => call('receipt', 'receipt', {receipt_id}),
+      findReceiptByKey: idempotency_key => call('receipt_by_key', 'receipt-by-key', {idempotency_key}),
+    },
+  };
+}
+
+export function createMeetingActionsLoader({transcriptId, transcripts, ports, scope, openStore}) {
+  return async () => {
+    const transcript=meetingPayload(await transcripts.load({transcript_id:transcriptId}));
+    if (!transcript || transcript.transcript_id !== transcriptId || !Number.isSafeInteger(transcript.revision) || transcript.revision < 1) throw Error('invalid_transcript');
+    const data=await ports.minutes({transcript_id:transcriptId,revision:transcript.revision});
+    const selected=data?.transcript;
+    if (!selected || selected.transcript_id !== transcript.transcript_id || selected.revision !== transcript.revision || !Array.isArray(selected.segments) || !Array.isArray(transcript.segments) || selected.segments.length !== transcript.segments.length || selected.segments.some((s,i) => s.text !== transcript.segments[i].text || s.start_ms !== transcript.segments[i].start_ms || s.end_ms !== transcript.segments[i].end_ms) || !Array.isArray(data.sections?.actions)) throw Error('invalid_minutes');
+    return {transcript:selected,minutes:data.sections.actions,port:ports.actions,recoveryStore:await openStore(),scope};
+  };
 }
 export function enterpriseFeature(id, config) {
   return {id, mount: ctx => {
@@ -157,9 +206,14 @@ export function startEnterpriseProducer(ctx) {
         form.addEventListener('submit', event => {
           event.preventDefault(); const transcriptId=input.value.trim(); if (!transcriptId || disposed || configured.has('enterprise_meetings')) return;
           audio?.remove(); audio=doc.createElement('audio'); audio.controls=true; panel.append(audio);
-          emit('enterprise_meetings',{mode:ctx.fixture?'fixture':'live',transcriptId,audio,version:'c-m/1.0',transcripts:{load:invoke('load_transcript',r=>post('enterprise_meetings','load',r)),save:invoke('save_transcript',r=>post('enterprise_meetings','save',r))}});
+          const transcripts={load:invoke('load_transcript',r=>post('enterprise_meetings','load',r)),save:invoke('save_transcript',r=>post('enterprise_meetings','save',r))};
+          const ports=createMeetingActionPorts(post, invoke);
+          const loadMeetingActions=createMeetingActionsLoader({transcriptId,transcripts,ports,scope:{session:access.session_id,domain:JSON.stringify([access.customer_id,access.principal_id]),proposal:transcriptId},openStore:async()=>{
+            const {createMeetingIntentStore}=await import('../features/enterprise_meetings/intent_store.js');
+            return createMeetingIntentStore();
+          }});
+          emit('enterprise_meetings',{mode:ctx.fixture?'fixture':'live',transcriptId,audio,version:'c-m/1.0',transcripts,loadMeetingActions});
         });
-        const note=doc.createElement('p'); note.textContent='会议任务确认未配置：需要宿主提供持久原子恢复存储。'; panel.append(note);
       }
     } catch (error) {
       if (!disposed) status.textContent = `企业上下文不可用：${error.message}`;

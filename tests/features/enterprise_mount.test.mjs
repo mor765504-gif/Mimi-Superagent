@@ -274,3 +274,49 @@ test('legacy context without operations keeps the existing finance port behavior
  await events.find(x=>x.id==='enterprise_finance').config.answers.ask({question:'q',revision:'r'});
  assert.ok(requests.includes('/api/features/enterprise_finance/answer'));stop();
 });
+
+test('meeting ports unwrap only C-M envelopes and use the exact route requests',async()=>{
+ const {createMeetingActionPorts}=await import('../../web/shell/enterprise.js');
+ const calls=[], ok=payload=>({version:'c-m/1.0',outcome:'success',payload,reason:null});
+ const post=async(base,route,body)=>{calls.push({base,route,body}); return ok(route==='minutes'?{sections:{actions:[]}}:{receipt_id:'r'});};
+ const ports=createMeetingActionPorts(post,(_name,call)=>call);
+ assert.deepEqual(await ports.minutes({transcript_id:'t',revision:2}),{sections:{actions:[]}});
+ await ports.actions.createTask({idempotency_key:'k',minute:{},assignee:'a',deadline:'2026-10-29'});
+ await ports.actions.readReceipt('r'); await ports.actions.findReceiptByKey('k');
+ assert.deepEqual(calls.map(x=>[x.route,x.body]),[['minutes',{transcript_id:'t',revision:2}],['confirm',{idempotency_key:'k',minute:{},assignee:'a',deadline:'2026-10-29'}],['receipt',{receipt_id:'r'}],['receipt-by-key',{idempotency_key:'k'}]]);
+ const fail=createMeetingActionPorts(async()=>({version:'c-m/1.0',outcome:'unknown',payload:null,reason:'uncertain'}),(_,call)=>call);
+ await assert.rejects(fail.actions.createTask({}),e=>e.outcome==='unknown');
+ const malformed=createMeetingActionPorts(async()=>({receipt_id:'fabricated'}),(_,call)=>call);
+ await assert.rejects(malformed.actions.readReceipt('r'),/invalid_meeting_result/);
+});
+
+test('meeting loader binds actions to matching saved revision and stable proposal scope',async()=>{
+ const {createMeetingActionsLoader}=await import('../../web/shell/enterprise.js');
+ let revision=1, mismatch=false; const requests=[], store={}, scope={session:'s',domain:'d',proposal:'t'};
+ const transcript=()=>({transcript_id:'t',revision,segments:[{text:'source',start_ms:0,end_ms:1}]});
+ const transcripts={load:async()=>({version:'c-m/1.0',outcome:'success',payload:transcript(),reason:null})};
+ const ports={actions:{},minutes:async r=>{requests.push(r);return {transcript:{...transcript(),revision:mismatch?revision+1:revision},sections:{actions:[{text:'task',segmentIndexes:[0]}]}};}};
+ const load=createMeetingActionsLoader({transcriptId:'t',transcripts,ports,scope,openStore:async()=>store});
+ const first=await load(); revision=2; const second=await load();
+ assert.deepEqual(requests,[{transcript_id:'t',revision:1},{transcript_id:'t',revision:2}]);
+ assert.equal(first.scope,second.scope); assert.equal(first.recoveryStore,store); assert.deepEqual(second.minutes,[{text:'task',segmentIndexes:[0]}]);
+ mismatch=true; await assert.rejects(load(),/invalid_minutes/);
+});
+
+test('normal meeting producer exposes gated C-M ports after opening a transcript',async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');
+ const ctx=setup(), doc=ctx.root.ownerDocument, events=[], listeners=new Set(), requests=[];
+ const create=doc.createElement; doc.createElement=tag=>{const el=create(tag);el.tag=tag;el.handlers={};el.addEventListener=(name,fn)=>{el.handlers[name]=fn};return el;};
+ const operations={load_transcript:'available',save_transcript:'available',get_minutes:'available',confirm_action:'available',receipt:'available',receipt_by_key:'paused'};
+ ctx.on=(_n,fn)=>{listeners.add(fn);return ()=>listeners.delete(fn)};
+ ctx.emit=(_n,value)=>{events.push(value);for(const fn of listeners)fn(value)};
+ ctx.http=async(path,options)=>{requests.push([path,options?.body]);return path.endsWith('/context')?{version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'unconfigured',meetings:'available',browser:'unconfigured'},operations}:{version:'c-m/1.0',outcome:'success',reason:null,payload:{receipt_id:'r'}};};
+ const stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));
+ const find=(node,tag)=>node.tag===tag?node:node.children.map(x=>find(x,tag)).find(Boolean);
+ find(ctx.root,'input').value='transcript';find(ctx.root,'form').handlers.submit({preventDefault(){}});
+ const config=events.find(e=>e.id==='enterprise_meetings').config;
+ assert.equal(typeof config.loadMeetingActions,'function'); assert.equal(config.transcriptId,'transcript');
+ await config.transcripts.load({transcript_id:'transcript'});
+ assert.deepEqual(requests.at(-1),['/api/features/enterprise_meetings/load',{transcript_id:'transcript'}]);
+ assert.ok(!requests.some(([p])=>p.endsWith('/confirm'))); stop();
+});
