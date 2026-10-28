@@ -62,3 +62,52 @@ class EnterpriseBinding:
                     self._host.current() == current)
         except Exception:
             return False
+
+
+@dataclass(frozen=True)
+class TrustedProjection:
+    """One coherent host read: session binding, server role, policy authority.
+
+    The source must authenticate the session and resolve its customer domain;
+    this value does not itself authenticate those claims.
+    """
+    binding: HostBinding
+    role: str
+    authority: object
+
+
+class _SnapshotAuthority:
+    def __init__(self, snapshot):
+        self.snapshot = snapshot
+
+    def current(self):
+        return self.snapshot
+
+
+class CurrentPolicyProjection:
+    """Injectable final-request check over the canonical T01-P Policy.
+
+    ``source.current()`` must return a fresh coherent TrustedProjection or
+    None. ``expected_binding`` comes from the authenticated host request,
+    ``policy_factory`` is Policy, and ``clock`` returns an aware datetime.
+    The caller supplies only the object and action. No decision is cached.
+    The host still owns fencing the check with any subsequent effect.
+    """
+    def __init__(self, source, expected_binding, policy_factory, clock):
+        self._source, self._expected = source, expected_binding
+        self._policy_factory, self._clock = policy_factory, clock
+
+    def __call__(self, object_kind: str, object_id: str, action: str) -> bool:
+        try:
+            current = self._source.current()
+            if (type(current) is not TrustedProjection or not _valid(current.binding)
+                    or not _valid(self._expected) or current.binding != self._expected
+                    or not _text(current.role)
+                    or getattr(current.authority, 'principal', None) != current.binding.principal):
+                return False
+            decision = self._policy_factory(_SnapshotAuthority(current.authority)).authorize(
+                domain=current.binding.customer, role=current.role,
+                object_kind=object_kind, object_id=object_id, action=action, now=self._clock())
+            return decision.allowed is True and self._source.current() == current
+        except Exception:
+            return False
