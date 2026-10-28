@@ -16,3 +16,24 @@ test('same export idempotency key is passed to fixture on retry', async () => {
   const seen=[]; const port={ask:async()=>({outcome:'success',payload:{revision:'r1',answer:'a',citations:[cell]}}),exportRevision:async req=>{seen.push(req);return {outcome:'success',payload:{revision:'r1',export_id:'e1'}}}};
   const c=createAnswers(port); c.setRevision('r1'); await c.ask('q'); await c.export('same'); await c.export('same'); assert.deepEqual(seen,[{revision:'r1',idempotencyKey:'same'},{revision:'r1',idempotencyKey:'same'}]); assert.equal(c.state.exportResult.export_id,'e1');
 });
+for (const outcome of ['failure', 'conflict']) {
+  test(`a new question clears the previous answer and export before ${outcome}`, async () => {
+    let resolve; let asks = 0; let exports = 0;
+    const port = {
+      ask: () => ++asks === 1
+        ? Promise.resolve({outcome:'success',payload:{revision:'r1',answer:'old answer',citations:[cell]}})
+        : new Promise(r => { resolve = r; }),
+      exportRevision: async () => { exports++; return {outcome:'success',payload:{revision:'r1',export_id:'old export'}}; }
+    };
+    const c = createAnswers(port); c.setRevision('r1');
+    await c.ask('first'); await c.export('key');
+    assert.match(answersHTML(c.state), /old answer/); assert.match(answersHTML(c.state), /old export/);
+    const pending = c.ask('second');
+    assert.equal(c.state.answer, null); assert.equal(c.state.exportResult, null);
+    assert.doesNotMatch(answersHTML(c.state), /old answer|old export|data-finance-export/);
+    resolve({outcome,reason:'new question failed'}); await pending;
+    assert.equal(c.state.status, outcome); assert.equal(c.state.answer, null); assert.equal(c.state.exportResult, null);
+    assert.doesNotMatch(answersHTML(c.state), /old answer|old export|data-finance-export/);
+    await c.export('another-key'); assert.equal(exports, 1); assert.equal(c.state.status, 'error');
+  });
+}

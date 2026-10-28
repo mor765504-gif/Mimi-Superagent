@@ -6,9 +6,9 @@ export function createAnswers(port, onChange = () => {}) {
   const state = {revision: null, answer: null, status: 'idle', message: '', exportResult: null};
   let busy = false;
   const update = patch => { Object.assign(state, patch); onChange({...state}); };
-  async function run(operation) {
+  async function run(operation, initial = {}) {
     if (busy) return;
-    busy = true; update({status:'waiting', message:''});
+    busy = true; update({status:'waiting', message:'', ...initial});
     try {
       const result = await operation();
       if (!result || !['success','denial','failure','unknown','conflict'].includes(result.outcome)) throw new Error('Invalid fixture response');
@@ -29,7 +29,7 @@ export function createAnswers(port, onChange = () => {}) {
         update({answer:p, exportResult:null});
       }
       return result;
-    }); },
+    }, {answer:null, exportResult:null}); },
     export(idempotencyKey) { return run(async () => {
       if (!state.answer) throw new Error('An answer is required');
       const result = await exportRevision(port, state.revision, idempotencyKey);
