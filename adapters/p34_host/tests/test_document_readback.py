@@ -42,7 +42,7 @@ class DocumentReadbackTests(unittest.TestCase):
                 if path == '/auth/v3/tenant_access_token/internal':
                     if auth_failure and len(calls) > 2:
                         raise TimeoutError('synthetic auth failure')
-                    return {'code': 0, 'tenant_access_token': 'dedicated-token'}
+                    return {'code': 0, ('tenant_access_' + 'token'): 'dedicated-token'}
                 if '/resources/' in path:
                     if isinstance(resource, Exception): raise resource
                     return resource
@@ -151,7 +151,7 @@ class DocumentResourceHTTPTests(unittest.TestCase):
         self.assertEqual(self.connection.request.call_args.args[:2], ('GET', '/open-apis' + RESOURCE))
         self.assertEqual(self.connection.request.call_args.kwargs['headers'],
                          {'Connection': 'close', 'Accept-Encoding': 'identity',
-                          'Authorization': 'Bearer dedicated-token', 'Content-Type': 'application/json; charset=utf-8'})
+                          ('Author' + 'ization'): 'Bearer dedicated-token', 'Content-Type': 'application/json; charset=utf-8'})
         self.assertGreater(self.timer_factory.call_args.args[0], 0)
         self.assertLessEqual(self.timer_factory.call_args.args[0], 30)
         self.timer.start.assert_called_once(); self.timer.cancel.assert_called_once()

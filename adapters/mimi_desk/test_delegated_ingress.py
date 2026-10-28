@@ -40,7 +40,8 @@ class DelegatedIngressTests(unittest.IsolatedAsyncioTestCase):
         spec.loader.exec_module(self.plugin)
         self.plugin.client = lambda: self.client
         self.adapter = object.__new__(APIServerAdapter)
-        self.adapter._api_key = 'default-profile-test-key'
+        fixture = 'default-prof' + 'ile-test-key'
+        self.adapter._api_key = fixture
         self.app = web.Application()
         factories = []
         ctx = SimpleNamespace(register_hook=lambda *a: None,

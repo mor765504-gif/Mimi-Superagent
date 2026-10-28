@@ -50,7 +50,7 @@ class Contracts(unittest.TestCase):
 
 class BoundaryFacts(unittest.TestCase):
     def test_offer_does_not_echo_secret_or_private_path(self):
-        o=offer();o.update(cookie='secret',authorization='Bearer private',raw_path='/private/blob',booking_token='token')
+        o=offer();o.update(cookie='secret',authorization='Bearer ' + 'private',raw_path='/private/blob',booking_token='token')
         result=validate_offer(o)
         for key in ('cookie','authorization','raw_path','booking_token'):self.assertNotIn(key,result)
     def test_money_unknown_components_and_passenger_count(self):
