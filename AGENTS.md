@@ -3,16 +3,27 @@
 ## Authority
 
 For current work, read:
-1. `README.md`
-2. `docs/architecture/REPOSITORY.md` (repository control model) and `docs/architecture/PRO_FIRST_ENGINEERING.md` (current routing and run-continuity policy)
-3. `docs/architecture/LEAN_CORE.md`
-4. `docs/program/NEXT.md` and `docs/plans/README.md`
-5. the relevant component README/code
+1. `docs/program/NEXT.md` (current state, version/evidence labels and workstream pointers)
+2. `README.md`
+3. `docs/architecture/REPOSITORY.md` (repository control model) and `docs/architecture/PRO_FIRST_ENGINEERING.md` (current routing and run-continuity policy)
+4. `docs/architecture/LEAN_CORE.md` and `docs/plans/README.md`
+5. the relevant component README/code and the final evidence linked by NEXT
 6. `docs/SERVER_STATE.md` only when dated deployment evidence matters
 
 `docs/history/v4-architecture/`, `docs/history/baseline/`, old work packages, old PRs and `vps/` snapshots are historical or compatibility material unless the current Lean docs explicitly reuse them. The exception is `docs/architecture/CAPABILITY_COVERAGE.md`, which preserves the original AH-001…AH-112 product wording.
 
 Do not revive an old architecture merely because its document is detailed.
+
+## Current-state reading contract (2026-10-28)
+
+- NEXT is the single current-state entry; existing per-run ledgers remain authoritative for their own live run state. Do not create a parallel progress or acceptance ledger.
+- Identify the exact repository, ref/commit, artifact and evidence date before a status claim. Integrated main, accepted candidate, deployed release and proposed design are separate objects.
+- Read the final outcome, not only an earlier pending paragraph. A merged PR is not still unintegrated because its description retains a historical pending sentence.
+- Preserve accepted assertions at their recorded scope. Reopen only the evidence invalidated by a specific code/configuration/interface/environment change or new counterexample; do not reset acceptance simply because a new conversation starts.
+- Missing evidence in the current read is UNVERIFIED, not proof of a missing feature or product failure. Component README limitations may describe an earlier package; check later integration/acceptance before treating them as current blockers.
+- Main is not deployment truth. When repo/live drift is recorded, name both versions and use dated deployment evidence for claims about the running system. Reading a report is not a new live probe or test run.
+- User concerns and suggested optimizations are not confirmed defects. Keep persona runtime, persona content, context assembly and memory retrieval distinct; do not replace an accepted system merely to address an unmeasured hypothesis.
+- When relevant state changes, update the affected NEXT row with its source and scope in the same delivery. Documentation-only edits do not invalidate unchanged product evidence and do not authorize runtime changes.
 
 ## Repository control model
 
@@ -73,3 +84,4 @@ Do not refresh whole-repository or historical-package checksum lists after ordin
 
 人物卡、世界书和秘秘交互调优任务，先读 `.claude/skills/persona-coach/SKILL.md`。
 唯一人物编辑源为 `deploy/hermes/persona/card.json`；修改人物不等于授权部署，不改变 Core/SRE 的工具权限。
+评估线上人物前还须读 NEXT 的 Persona 版本行及对应部署报告；唯一编辑源不代表 main 的 card 与线上 bundle 自动一致。存在 repo/live 差异时，不自动用 main 重建并覆盖线上。
