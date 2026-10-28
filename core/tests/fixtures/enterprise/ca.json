@@ -1,0 +1,1 @@
+{"request":{"version":"c-a/1.0","customer":{"id":"customer-1"},"principal":{"id":"principal-1"},"object":{"kind":"task","id":"task-1"},"action":"read"},"outcomes":[{"outcome":"allow","reason":null},{"outcome":"deny","reason":"not_authorized"},{"outcome":"failure","reason":"authority_unavailable"},{"outcome":"unknown","reason":"identity_unresolved"}]}
