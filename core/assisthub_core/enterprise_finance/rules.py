@@ -8,7 +8,7 @@ no currency conversion, unit scaling, or period alignment is inferred.
 """
 from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, ROUND_HALF_EVEN, Underflow, localcontext
 
-from .facts import FinancialFact
+from .facts import FinancialFact, SourcedFact
 
 # Fixed context prevents callers' thread-local Decimal settings changing results.
 _CONTEXT = Context(prec=28, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999)
@@ -38,3 +38,20 @@ def calculate(operation: str, left: FinancialFact, right: FinancialFact) -> Fina
         else:
             result = left.value / right.value
     return FinancialFact(result, currency, unit, left.period)
+
+
+def calculate_with_lineage(operation: str, left: SourcedFact, right: SourcedFact) -> dict:
+    """Return a local candidate result; associations are caller assertions.
+
+    Ordered inputs identify the left and right operands. This is a proposed
+    boundary delta, not an extension of the authoritative C-F wire shape.
+    """
+    if not isinstance(left, SourcedFact) or not isinstance(right, SourcedFact):
+        raise TypeError("operands must be SourcedFact instances")
+    result = calculate(operation, left.fact, right.fact)
+    return {
+        "result": result.to_wire(),
+        "inputs": [left.to_wire(), right.to_wire()],
+        "formula": {"operation": operation, "operands": [0, 1]},
+        "rounding": {"precision": 28, "mode": "ROUND_HALF_EVEN", "emin": -999999, "emax": 999999},
+    }

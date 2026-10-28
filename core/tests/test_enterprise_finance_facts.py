@@ -1,8 +1,8 @@
 import unittest
 from decimal import Decimal, Underflow, localcontext
 
-from assisthub_core.enterprise_finance.facts import FinancialFact
-from assisthub_core.enterprise_finance.rules import calculate
+from assisthub_core.enterprise_finance.facts import FinancialFact, SourcedFact
+from assisthub_core.enterprise_finance.rules import calculate, calculate_with_lineage
 
 
 def fact(value, currency="USD", unit="dollars", period="2026-Q1"):
@@ -77,3 +77,39 @@ class FinancialFactsTest(unittest.TestCase):
                              Decimal("1.000000000000000000000000002"))
         missing = calculate("divide", fact(None), fact(2))
         self.assertEqual(missing.to_wire(), dict(value=None, currency="NONE", unit="ratio", period="2026-Q1"))
+
+    def test_lineage_preserves_order_values_source_and_rounding(self):
+        import json
+        cell = dict(document_id="doc", revision="rev1", page=2, table=1, row=3,
+                    column=4, text="1", verification_status="unverified")
+        left = SourcedFact("fact-1", fact("1"), cell)
+        cell["row"] = 99
+        right = SourcedFact("fact-2", fact("3"), dict(cell, row=4, text="3"))
+        with localcontext() as ctx:
+            ctx.prec = 2
+            output = json.loads(json.dumps(calculate_with_lineage("divide", left, right)))
+        self.assertEqual(output["result"], dict(value="0.3333333333333333333333333333", currency="NONE", unit="ratio", period="2026-Q1"))
+        self.assertEqual([x["fact_ref"] for x in output["inputs"]], ["fact-1", "fact-2"])
+        self.assertEqual([x["fact"]["value"] for x in output["inputs"]], ["1", "3"])
+        self.assertEqual([x["cell"]["row"] for x in output["inputs"]], [3, 4])
+        self.assertEqual(output["inputs"][0]["cell"]["verification_status"], "unverified")
+        self.assertEqual(output["formula"], {"operation": "divide", "operands": [0, 1]})
+        self.assertEqual(output["rounding"], {"precision": 28, "mode": "ROUND_HALF_EVEN", "emin": -999999, "emax": 999999})
+        output["inputs"][0]["cell"]["row"] = 77
+        self.assertEqual(left.cell["row"], 3)
+
+    def test_lineage_missing_and_invalid_sources(self):
+        cell = dict(document_id="doc", revision="rev", page=1, table=1, row=1,
+                    column=1, text="", verification_status="unverified")
+        missing = SourcedFact("a", fact(None), cell)
+        known = SourcedFact("b", fact("2"), cell)
+        output = calculate_with_lineage("subtract", missing, known)
+        self.assertIsNone(output["result"]["value"])
+        self.assertEqual(output["formula"]["operation"], "subtract")
+        with self.assertRaises(ZeroDivisionError):
+            calculate_with_lineage("divide", missing, SourcedFact("zero", fact(0), cell))
+        for invalid in (dict(cell, page=True), dict(cell, row=0), dict(cell, revision=" rev"), dict(cell, verification_status="verified")):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                SourcedFact("a", fact(1), invalid)
+        with self.assertRaises(ValueError):
+            SourcedFact(" ", fact(1), cell)
