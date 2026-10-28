@@ -188,7 +188,7 @@ class MaterialAuthority:
                 fields(payload, ('binding','material','action','tool','arguments'))
                 row = self._grant(payload['binding'])
                 if (event != row['event'] or payload['action'] != 'read' or
-                        payload['tool'] not in ('inspect_media','parse_document') or
+                        payload['tool'] not in ('inspect_media','parse_document','transcribe_audio') or
                         not isinstance(payload['arguments'],dict) or
                         payload['arguments'].get('material_ref') != payload['material'] or
                         canonical(payload['material']) not in row['refs']):

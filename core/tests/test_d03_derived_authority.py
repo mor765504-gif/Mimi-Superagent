@@ -67,6 +67,15 @@ class DerivedAuthorityTests(ProcessingInputs, unittest.TestCase):
         self.derived.check(read or self.read, processing or self.processing,
                            relation or self.relation, action=action)
 
+    def test_native_transcription_opens_current_original_read(self):
+        # The actual MCP caller requests a read for transcribe_audio, not the
+        # inspect_media ticket used by the older hand-assembled extraction test.
+        payload = dict(binding=self.native, material=material(), action='read',
+                       tool='transcribe_audio', arguments=self.arguments)
+        read = self.host.material_authority('begin', self.signed(payload, 'material_read', event()))
+        query = dict(ticket=read['ticket'], binding=self.native, material=material(), action='read')
+        self.assertEqual(self.host.material_authority('check', query), {'allowed': True})
+
     def test_exact_relation_and_current_real_authorities(self):
         with self.assertRaises(PermissionError): self.check()
         self.derived.record(self.read, self.processing, self.relation)
