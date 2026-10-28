@@ -5,13 +5,33 @@ Host config: app.services['enterprise_meetings'] = {'client': owner_client,
 identity never come from the request. No connection or state is created here.
 
 M03-T: load/save POST /load and /save with their request objects.
-M03-A: createTask POST /confirm with the reviewed draft; readReceipt and
-findReceiptByKey POST /receipt and /receipt-by-key. The current Core operation
-has no receipt-read capability, so those routes explicitly fail closed.
+M03-A receives validated flat receipts from the c-m/1.0 Core envelope.
+Receipt routes are read-only Core operations, including when a result is unknown.
 """
 from server.shared.transport import ApiError
 
 BASE = '/api/features/enterprise_meetings'
+
+
+def receipt_payload(result, operation, body):
+    """Adapt the host envelope without treating missing or unknown as success."""
+    if (not isinstance(result, dict) or result.get('version') != 'c-m/1.0'
+            or result.get('outcome') != 'success' or result.get('reason') is not None
+            or 'payload' not in result):
+        raise ApiError(502, 'MEETINGS_INVALID_RECEIPT', 'Invalid Core receipt response')
+    receipt = result['payload']
+    if receipt is None and operation != 'confirm_action':
+        return None
+    if (not isinstance(receipt, dict) or set(receipt) != {'receipt_id', 'idempotency_key', 'status', 'task_id'}
+            or any(not isinstance(receipt[k], str) or not receipt[k].strip() or receipt[k] != receipt[k].strip()
+                   for k in ('receipt_id', 'idempotency_key'))
+            or receipt['status'] not in ('created', 'unknown')
+            or (receipt['status'] == 'created' and (not isinstance(receipt['task_id'], str) or not receipt['task_id'].strip()))
+            or (receipt['status'] == 'unknown' and receipt['task_id'] is not None)
+            or ('idempotency_key' in body and receipt['idempotency_key'] != body['idempotency_key'])
+            or ('receipt_id' in body and receipt['receipt_id'] != body['receipt_id'])):
+        raise ApiError(502, 'MEETINGS_INVALID_RECEIPT', 'Invalid Core receipt response')
+    return receipt
 
 
 def register(app):
@@ -29,8 +49,13 @@ def register(app):
         if not isinstance(selector, str) or not selector.strip():
             raise ApiError(403, 'MEETINGS_SCOPE_UNAVAILABLE', 'No host meeting scope for this identity')
         try:
-            return config['client'].call('enterprise_meetings', {
+            result = config['client'].call('enterprise_meetings', {
                 'selector': selector, 'operation': operation, 'args': body})
+            if operation in ('confirm_action', 'receipt', 'receipt_by_key'):
+                return receipt_payload(result, operation, body)
+            return result
+        except ApiError:
+            raise
         except Exception as error:
             # CoreClient's wire errors expose only standard error codes. Do not
             # leak backend exception text or convert an ambiguous write to success.
@@ -59,19 +84,10 @@ def register(app):
     def confirm(request):
         return invoke(request, 'confirm_action', {'idempotency_key', 'minute', 'assignee', 'deadline'})
 
-    def unavailable_receipt(request, fields):
-        if not request.auth.get('authenticated') or not request.auth.get('principal') or not request.auth.get('profile'):
-            raise ApiError(401, 'AUTH_REQUIRED', 'Trusted host identity is required')
-        if not isinstance(request.json, dict) or set(request.json) != fields:
-            raise ApiError(400, 'INVALID_FIELDS', 'Invalid receipt request fields')
-        # Neither lookup exists in the four-action Core contract. Never turn a
-        # read into confirm_action: it could send an effect again after UNKNOWN.
-        raise ApiError(503, 'MEETINGS_RECEIPT_UNAVAILABLE', 'Core receipt lookup is not configured')
-
     @app.route('POST', BASE + '/receipt')
     def read_receipt(request):
-        return unavailable_receipt(request, {'receipt_id'})
+        return invoke(request, 'receipt', {'receipt_id'})
 
     @app.route('POST', BASE + '/receipt-by-key')
     def find_receipt(request):
-        return unavailable_receipt(request, {'idempotency_key'})
+        return invoke(request, 'receipt_by_key', {'idempotency_key'})
