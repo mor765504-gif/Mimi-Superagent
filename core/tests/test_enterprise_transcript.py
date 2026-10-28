@@ -1,6 +1,7 @@
 import unittest
 import sqlite3
 import tempfile
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -65,6 +66,83 @@ class TranscriptTest(unittest.TestCase):
 
 
 class SQLiteTranscriptTest(unittest.TestCase):
+    def test_service_on_core_store_reopen_competition_and_lost_response(self):
+        from assisthub_core.store import Store
+        from assisthub_core.enterprise_meetings.transcript_repository import SQLiteTranscriptRepository, TranscriptService
+        sql = (Path(__file__).resolve().parents[1] / 'assisthub_core/enterprise_meetings/transcripts.pending.sql').read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            path, blobs = str(Path(tmp) / 'core.sqlite'), str(Path(tmp) / 'blobs')
+            store = Store(path, blobs)
+            # Test-only pending schema; I-D owns the actual migration.
+            store.conn.executescript(sql)
+            allowed = {'value': True}
+
+            @contextmanager
+            def scope():
+                if not allowed['value']:
+                    raise PermissionError('caller denied')
+                with store._lock:
+                    store.conn.execute('BEGIN IMMEDIATE')
+                    try:
+                        yield SQLiteTranscriptRepository(store.conn, 'authorized-domain')
+                        store.conn.commit()
+                    except BaseException:
+                        store.conn.rollback()
+                        raise
+
+            service = TranscriptService(scope, version='fixture')
+            original = {'transcript_id': 'meeting', 'expected_revision': 0,
+                        'segments': [{'text': 'original', 'start_ms': 123, 'end_ms': 456}]}
+            first = service.save(original)
+            self.assertEqual(first['outcome'], 'success')
+            if os.environ.get('ENTERPRISE_CONTRACT_PATH'):
+                contract = load_fixed_contract()
+                contract.validate_fragment_result(first, 'fixture', contract.validate_cm_transcript)
+            request = {'transcript_id': 'meeting', 'expected_revision': 1,
+                       'segments': [{'text': 'corrected', 'start_ms': 123, 'end_ms': 456}]}
+            # Simulate success committed but its response discarded.
+            service.save(request)
+            conflict = service.save(request)
+            self.assertEqual(conflict['outcome'], 'conflict')
+            if os.environ.get('ENTERPRISE_CONTRACT_PATH'):
+                contract.validate_fragment_result(conflict, 'fixture', contract.validate_cm_transcript)
+            recovered = service.load({'transcript_id': 'meeting'})
+            if os.environ.get('ENTERPRISE_CONTRACT_PATH'):
+                contract.validate_fragment_result(recovered, 'fixture', contract.validate_cm_transcript)
+            self.assertEqual(recovered['payload']['revision'], 2)
+            self.assertEqual(recovered['payload']['segments'], request['segments'])
+
+            @contextmanager
+            def failing_commit_scope():
+                with store._lock:
+                    store.conn.execute('BEGIN IMMEDIATE')
+                    try:
+                        yield SQLiteTranscriptRepository(store.conn, 'authorized-domain')
+                        raise OSError('simulated commit failure')
+                    finally:
+                        store.conn.rollback()
+
+            failed_service = TranscriptService(failing_commit_scope, version='fixture')
+            with self.assertRaises(OSError):
+                failed_service.save({**request, 'expected_revision': 2})
+            self.assertEqual(service.load({'transcript_id': 'meeting'})['payload']['revision'], 2)
+            competing = lambda text: service.save({'transcript_id': 'meeting', 'expected_revision': 2,
+                'segments': [{'text': text, 'start_ms': 123, 'end_ms': 456}]})['outcome']
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                self.assertCountEqual(list(pool.map(competing, ('one', 'two'))), ['success', 'conflict'])
+            allowed['value'] = False
+            with self.assertRaises(PermissionError):
+                service.load({'transcript_id': 'meeting'})
+            store.close()
+            store = Store(path, blobs)
+            allowed['value'] = True
+            with scope() as repo:
+                history = repo.history('meeting')
+            self.assertEqual(len(history), 3)
+            self.assertEqual(history[0].segments, (Segment('original', 123, 456),))
+            self.assertEqual(service.load({'transcript_id': 'meeting'})['payload']['revision'], 3)
+            store.close()
+
     def test_persistence_isolation_rollback_and_competition(self):
         from assisthub_core.enterprise_meetings.transcript_repository import SQLiteTranscriptRepository
         sql = (Path(__file__).resolve().parents[1] / 'assisthub_core/enterprise_meetings/transcripts.pending.sql').read_text()

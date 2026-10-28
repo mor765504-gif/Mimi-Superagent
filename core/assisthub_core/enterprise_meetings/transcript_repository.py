@@ -6,7 +6,7 @@ connection. This repository never opens a database or commits a transaction.
 """
 import json
 
-from .transcript import Segment, TranscriptRevision
+from .transcript import Segment, TranscriptRevision, revision_payload, save_revision_result
 
 
 class SQLiteTranscriptRepository:
@@ -37,3 +37,52 @@ class SQLiteTranscriptRepository:
             (self.domain_id, transcript_id))
         return tuple(TranscriptRevision(transcript_id, rev, tuple(Segment(**s) for s in json.loads(data)))
                      for rev, data in rows)
+
+    def latest(self, transcript_id: str):
+        row = self.connection.execute('''SELECT revision, segments_json FROM enterprise_transcript_revisions
+            WHERE domain_id = ? AND transcript_id = ? ORDER BY revision DESC LIMIT 1''',
+            (self.domain_id, transcript_id)).fetchone()
+        if row is None:
+            return None
+        return TranscriptRevision(transcript_id, row[0], tuple(Segment(**s) for s in json.loads(row[1])))
+
+
+class TranscriptService:
+    """M03-T-shaped service over an injected authorized repository scope.
+
+    scope() must authorize the current caller, serialize the Core connection,
+    begin a transaction and yield its domain-bound SQLiteTranscriptRepository.
+    It must commit on normal exit and roll back on exceptions. A response is
+    returned only after scope exit; database and authorization errors propagate.
+    A lost response is recovered by load; stale saves conflict, not replay.
+    """
+    def __init__(self, scope, *, version: str):
+        if not callable(scope) or not isinstance(version, str) or not version.strip():
+            raise ValueError('scope and version are required')
+        self.scope = scope
+        self.version = version
+
+    def load(self, request: dict) -> dict:
+        if not isinstance(request, dict) or set(request) != {'transcript_id'}:
+            raise ValueError('invalid load request')
+        transcript_id = request['transcript_id']
+        TranscriptRevision(transcript_id, 1, ())  # validate identity before use
+        with self.scope() as repo:
+            revision = repo.latest(transcript_id)
+        if revision is None:
+            return {'version': self.version, 'outcome': 'failure', 'payload': None,
+                    'reason': 'transcript not found'}
+        return {'version': self.version, 'outcome': 'success',
+                'payload': revision_payload(revision), 'reason': None}
+
+    def save(self, request: dict) -> dict:
+        if not isinstance(request, dict) or set(request) != {'transcript_id', 'expected_revision', 'segments'}:
+            raise ValueError('invalid save request')
+        raw = request['segments']
+        if not isinstance(raw, list) or any(not isinstance(s, dict) or set(s) != {'text', 'start_ms', 'end_ms'} for s in raw):
+            raise ValueError('invalid segments')
+        segments = tuple(Segment(**s) for s in raw)
+        with self.scope() as repo:
+            result = save_revision_result(repo, request['transcript_id'], request['expected_revision'],
+                                          segments, version=self.version)
+        return result
