@@ -31,10 +31,13 @@ def generate_minutes(transcript, request, authority, generator, repository, key)
         previous = s['start_ms']
     if not isinstance(key, str) or not key.strip():
         raise ValueError('invalid key')
-    expected = {'transcript_id': t['transcript_id'], 'revision': t['revision'], 'action': 'generate_minutes'}
+    domain_id = request.get('domain_id') if isinstance(request, dict) else None
+    if not isinstance(domain_id, str) or not domain_id.strip() or domain_id != domain_id.strip():
+        raise ValueError('invalid domain_id')
+    expected = {'domain_id': domain_id, 'transcript_id': t['transcript_id'], 'revision': t['revision'], 'action': 'generate_minutes'}
     if request != expected or authority(deepcopy(expected)) is not True:
         raise PermissionError('authority did not allow exact request')
-    prior = repository.get(key)
+    prior = repository.get(domain_id, key)
     if prior is not None:
         if prior['transcript'] != t or prior['request'] != expected:
             raise ValueError('idempotency key conflict')
@@ -53,7 +56,7 @@ def generate_minutes(transcript, request, authority, generator, repository, key)
                 or any(type(i) is not int or i < 0 or i >= len(t['segments']) for i in item['segment_indices'])
                 or len(set(item['segment_indices'])) != len(item['segment_indices'])):
                 raise ValueError('invalid source reference')
-            result[kind].append({'text': item['text'], 'transcript_id': t['transcript_id'],
+            result[kind].append({'text': item['text'], 'domain_id': domain_id, 'transcript_id': t['transcript_id'],
                                  'revision': t['revision'], 'segment_indices': list(item['segment_indices'])})
-    record = {'transcript': t, 'request': expected, 'minutes': result}
-    return repository.put_if_absent(key, record)['minutes']
+    record = {'domain_id': domain_id, 'transcript': t, 'request': expected, 'minutes': result}
+    return repository.put_if_absent(domain_id, key, record)['minutes']
