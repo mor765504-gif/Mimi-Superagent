@@ -101,6 +101,8 @@
 
 长期约束见 [AGENTS](../../AGENTS.md)、[REPOSITORY](../architecture/REPOSITORY.md)、[LEAN_CORE](../architecture/LEAN_CORE.md)；完整需求仍见 [CAPABILITY_COVERAGE](../architecture/CAPABILITY_COVERAGE.md)。尚未落地方案见 [plans 索引](../plans/README.md)。
 
+方向类研究（工具清单、方向复盘、竞品对照、架构线）归档在 [reports 索引](../reports/README.md)：只放分析，不构成状态结论，与 `docs/architecture/` 冲突时以后者为准。
+
 ## 本次文档归一的验证与回滚
 
 写入范围：`README.md`、`AGENTS.md`、本页。只统一状态入口、版本标识和读取规则；不改代码、人物、配置、原始验收报告或任何运行账本。历史正文通过固定版本保留。验证范围为文档差异/链接/锚点及 GitHub 回读；不声称执行新产品测试或生产检查。
