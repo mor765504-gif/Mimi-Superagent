@@ -1,0 +1,98 @@
+"""Bounded, deterministic evidence answers over an injected repository.
+
+Fixture port: repository.read_revision(customer, document, revision) returns a
+mapping with document_id, revision and facts. Each fact has id, payload and
+sources; payload and source cells use the I-D C-F fragment shapes. The
+permission callable accepts a C-A request and returns its bound response.
+Neither port provides production authorization fencing.
+"""
+from copy import deepcopy
+from decimal import Decimal, InvalidOperation
+
+MAX_FACTS = 100
+MAX_SOURCES = 20
+MAX_TEXT = 4096
+
+
+class EvidenceError(ValueError):
+    pass
+
+
+class SQLiteRevisionReader:
+    """Adapt F02-J's caller-owned reader to the provisional answer port.
+
+    resolve_key must bind the customer and document to the repository key; the
+    finance schema itself does not provide tenant isolation. The caller owns
+    the Core writer lock and an active transaction for the entire operation.
+    Revision contents must already be an evidence snapshot; this adapter does
+    not derive or verify facts from cells.
+    """
+    def __init__(self, repository, resolve_key):
+        if not getattr(repository, 'caller_owned', False) or not callable(resolve_key):
+            raise ValueError('caller-owned repository and key resolver required')
+        self.repository = repository
+        self.resolve_key = resolve_key
+
+    def read_revision(self, customer, document, revision):
+        key = self.resolve_key(customer, document)
+        if not _text(key):
+            raise EvidenceError('document binding unavailable')
+        return self.repository.read_revision(key, revision)
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip()) and value == value.strip() and len(value) <= MAX_TEXT
+
+
+def _authorize(permission, customer, principal, document, action):
+    request = {'version': 'c-a/1.0', 'customer': {'id': customer},
+               'principal': {'id': principal}, 'object': {'kind': 'financial_document', 'id': document},
+               'action': action}
+    response = permission(deepcopy(request))
+    if (not isinstance(response, dict) or set(response) != {'version', 'request', 'outcome', 'reason'}
+            or response['version'] != 'c-a/1.0' or response['request'] != request
+            or response['outcome'] != 'allow' or response['reason'] is not None):
+        raise PermissionError('authorization not granted')
+
+
+def _snapshot(repository, customer, document, revision):
+    data = deepcopy(repository.read_revision(customer, document, revision))
+    if not isinstance(data, dict) or set(data) != {'document_id', 'revision', 'facts'} or data['document_id'] != document or data['revision'] != revision:
+        raise EvidenceError('revision mismatch')
+    facts = data['facts']
+    if not isinstance(facts, list) or len(facts) > MAX_FACTS:
+        raise EvidenceError('fact limit or shape')
+    seen = set()
+    for fact in facts:
+        if not isinstance(fact, dict) or set(fact) != {'id', 'payload', 'sources'} or not _text(fact['id']) or fact['id'] in seen:
+            raise EvidenceError('invalid fact identity')
+        seen.add(fact['id'])
+        p = fact['payload']
+        if not isinstance(p, dict) or set(p) != {'value', 'currency', 'unit', 'period'} or not all(_text(p[k]) for k in ('currency', 'unit', 'period')):
+            raise EvidenceError('invalid fact')
+        if p['value'] is not None:
+            try:
+                if not _text(p['value']) or not Decimal(p['value']).is_finite():
+                    raise EvidenceError('invalid value')
+            except InvalidOperation as exc:
+                raise EvidenceError('invalid value') from exc
+        sources = fact['sources']
+        if not isinstance(sources, list) or not sources or len(sources) > MAX_SOURCES:
+            raise EvidenceError('invalid sources')
+        for s in sources:
+            if not isinstance(s, dict) or set(s) != {'document_id', 'revision', 'page', 'table', 'row', 'column', 'text', 'verification_status'} or s['document_id'] != document or s['revision'] != revision or s['verification_status'] != 'unverified' or not isinstance(s['text'], str) or len(s['text']) > MAX_TEXT or any(type(s[k]) is not int or s[k] < 1 for k in ('page', 'table', 'row', 'column')):
+                raise EvidenceError('invalid source')
+    return data
+
+
+def answer(repository, permission, *, customer, principal, document, revision, fact_ids):
+    if not all(_text(x) for x in (customer, principal, document, revision)) or not isinstance(fact_ids, (list, tuple)) or not fact_ids or len(fact_ids) > MAX_FACTS or any(not _text(x) for x in fact_ids) or len(set(fact_ids)) != len(fact_ids):
+        raise EvidenceError('invalid request')
+    _authorize(permission, customer, principal, document, 'read')
+    snapshot = _snapshot(repository, customer, document, revision)
+    index = {f['id']: f for f in snapshot['facts']}
+    if any(i not in index for i in fact_ids):
+        raise EvidenceError('unknown fact')
+    result = {'document_id': document, 'revision': revision, 'facts': [index[i] for i in fact_ids]}
+    _authorize(permission, customer, principal, document, 'read')
+    return result
