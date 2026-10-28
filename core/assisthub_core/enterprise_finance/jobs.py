@@ -27,6 +27,21 @@ def begin_processing(repo, key, document_id, revision):
     return repo.begin(key, document_id, revision)
 
 
+def edit_cell(repo, request):
+    """Apply or replay an F03-D revision request on the Core writer."""
+    if not isinstance(request, dict) or set(request) != {'document_id', 'revision', 'cell', 'text', 'request_key'}:
+        raise ValueError('invalid edit request')
+    if not all(_text(request[k]) for k in ('document_id', 'revision', 'request_key')) or not isinstance(request['text'], str):
+        raise ValueError('invalid edit identity or text')
+    cell = request['cell']
+    coords = ('page', 'table', 'row', 'column')
+    if not isinstance(cell, dict) or any(type(cell.get(k)) is not int or cell[k] < 1 for k in coords):
+        raise ValueError('invalid cell locator')
+    if cell.get('document_id') != request['document_id'] or cell.get('revision') != request['revision']:
+        raise ValueError('cell identity mismatch')
+    return repo.edit_cell(request)
+
+
 def complete_processing(repo, key, attempt, facts):
     if not isinstance(facts, list):
         raise ValueError('invalid facts')
