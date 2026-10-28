@@ -1,6 +1,5 @@
-"""Migration 36 against real Core Store; adapter candidates are optional external inputs."""
+"""Migration 36 and integrated adapters against the real Core Store."""
 import importlib
-import os
 import sqlite3
 import tempfile
 import unittest
@@ -9,7 +8,6 @@ from unittest.mock import patch
 
 from assisthub_core import contracts
 from assisthub_core.store import Store, MIGRATIONS
-import assisthub_core
 
 TABLES = {'finance_documents', 'finance_revisions', 'finance_jobs', 'finance_attempts', 'enterprise_transcript_revisions'}
 
@@ -64,12 +62,6 @@ class EnterpriseMigration(unittest.TestCase):
             self.assertEqual(conn.execute('SELECT count(*) FROM source_events').fetchone()[0], 1)
 
     def test_candidate_adapters_with_real_store(self):
-        roots = [os.environ.get('F02J_CORE'), os.environ.get('M02T_CORE')]
-        if not all(roots):
-            self.skipTest('set F02J_CORE and M02T_CORE to candidate core directories')
-        paths = [str(Path(root) / 'assisthub_core') for root in roots]
-        assisthub_core.__path__.extend(paths)
-        self.addCleanup(lambda: [assisthub_core.__path__.remove(p) for p in paths])
         finance = importlib.import_module('assisthub_core.enterprise_finance.repository')
         transcript = importlib.import_module('assisthub_core.enterprise_meetings.transcript')
         repo = importlib.import_module('assisthub_core.enterprise_meetings.transcript_repository')

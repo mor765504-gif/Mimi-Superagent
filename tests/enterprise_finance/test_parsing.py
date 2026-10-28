@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 from adapters.enterprise_finance.parser import SyntheticDocument, SyntheticFinancialParser
 from core.assisthub_core.enterprise_finance.parsing import CellProvenance
@@ -11,9 +12,7 @@ from core.assisthub_core.enterprise_finance.parsing import CellProvenance
 
 class ParsingTests(unittest.TestCase):
     def test_candidate_wire_against_independent_cf_validator(self):
-        authority = os.environ.get("ID_AUTHORITY_CORE")
-        if not authority:
-            self.skipTest("set ID_AUTHORITY_CORE to the independent I-D core directory")
+        authority = str(Path(__file__).resolve().parents[2] / 'core')
         source = SyntheticDocument(pages=(
             (((" raw ",),), (("second",),)),
             ((("third", " (50) "),),),

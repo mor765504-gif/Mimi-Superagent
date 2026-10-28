@@ -54,16 +54,21 @@ class SQLiteJobsTest(unittest.TestCase):
         from assisthub_core.store import Store
         from assisthub_core.enterprise_finance.repository import SQLiteRepository
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         self.path = str(Path(self.tmp.name) / 'core.db')
         self.store = Store(self.path, str(Path(self.tmp.name) / 'blobs'))
-        schema = Path(__file__).resolve().parents[1] / 'assisthub_core/enterprise_finance/schema.pending.sql'
-        self.store.conn.executescript(schema.read_text())
+        self.addCleanup(lambda: self.store.close())
+        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '36')
+        expected = {
+            'finance_documents': ['document_id', 'current_revision'],
+            'finance_revisions': ['document_id', 'revision', 'cells_json'],
+            'finance_jobs': ['job_key', 'document_id', 'revision', 'attempt', 'state', 'result_json'],
+            'finance_attempts': ['job_key', 'attempt', 'state'],
+        }
+        for table, columns in expected.items():
+            self.assertEqual([row[1] for row in self.store.conn.execute(f'PRAGMA table_info({table})')], columns)
         self.repo = SQLiteRepository(self.store)
         self.cell = dict(document_id='doc', revision='r1', page=1, table=1, row=1, column=1, text='42', verification_status='unverified')
-
-    def tearDown(self):
-        self.store.close()
-        self.tmp.cleanup()
 
     def test_reopen_interruption_and_idempotency(self):
         from assisthub_core.store import Store

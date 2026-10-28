@@ -1,31 +1,13 @@
 import unittest
-import importlib.util
-import sys
-import types
-import os
 import sqlite3
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from assisthub_core import enterprise_contracts as contract
 from assisthub_core.enterprise_meetings.transcript import (
     RevisionConflict, Segment, TranscriptRevision, save_revision, save_revision_result,
 )
-
-
-def load_fixed_contract():
-    # The snapshot is an external, immutable run input, not a copied validator.
-    path = Path(os.environ['ENTERPRISE_CONTRACT_PATH'])
-    package = types.ModuleType('_cm_snapshot')
-    package.__path__ = []
-    contracts = types.ModuleType('_cm_snapshot.contracts')
-    contracts.ContractError = type('ContractError', (Exception,), {})
-    sys.modules[package.__name__] = package
-    sys.modules[contracts.__name__] = contracts
-    spec = importlib.util.spec_from_file_location('_cm_snapshot.enterprise_contracts', path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class FakePort:
@@ -41,9 +23,7 @@ class FakePort:
 
 
 class TranscriptTest(unittest.TestCase):
-    @unittest.skipUnless(os.environ.get("ENTERPRISE_CONTRACT_PATH"), "set ENTERPRISE_CONTRACT_PATH to the fixed run contract")
     def test_producer_results_validate_against_fixed_wire_contract(self):
-        contract = load_fixed_contract()
         port = FakePort()
         segments = (Segment('one', 0, 1000), Segment('overlap', 500, 500),
                     Segment('same start', 500, 1200))

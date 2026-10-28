@@ -5,9 +5,6 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-# Load the existing I-D fixture as a package so its relative import remains real.
-ID_CORE = pathlib.Path('/Users/run176504/Documents/Codex/assisthub-wt/d03-i-d-20261029/core')
-sys.path.insert(0, str(ID_CORE))
 from assisthub_core.enterprise_contracts import fixture_matches_allow, make_ca_response
 from deploy.mimi_cli.enterprise_binding import EnterpriseBinding, HostBinding
 

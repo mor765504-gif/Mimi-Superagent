@@ -1,19 +1,12 @@
 import copy
-import importlib.util
 from pathlib import Path
 import pytest
 from assisthub_core.enterprise_meetings.minutes import generate_minutes
 from assisthub_core.enterprise_meetings.minutes_repository import FakeMinutesRepository
-
-PRODUCER = Path('/Users/run176504/Documents/Codex/assisthub-wt/d03-m02-t-20261029/core/assisthub_core/enterprise_meetings/transcript.py')
+from assisthub_core.enterprise_meetings.transcript import Segment, TranscriptRevision, revision_payload
 
 def fixture():
-    spec = importlib.util.spec_from_file_location('producer_transcript', PRODUCER)
-    import sys
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod.revision_payload(mod.TranscriptRevision('meeting', 2, (mod.Segment('Discuss this', 0, 10),)))
+    return revision_payload(TranscriptRevision('meeting', 2, (Segment('Discuss this', 0, 10),)))
 
 def output():
     return {'decisions': [{'text': 'A decision', 'segment_indices': [0]}], 'disagreements': [], 'unresolved': [], 'actions': [{'text': 'Proposed action', 'segment_indices': [0]}]}
