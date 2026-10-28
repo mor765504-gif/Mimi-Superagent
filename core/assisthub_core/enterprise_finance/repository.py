@@ -133,6 +133,50 @@ class SQLiteRepository:
                 raise KeyError(revision)
             return json.loads(row[0])
 
+    def lookup_edit(self, request_key):
+        """Return a committed receipt after reopen, or None if absent."""
+        import json
+        with self._guard():
+            if self.caller_owned and not self.store.conn.in_transaction:
+                raise RuntimeError('caller-owned mode requires an active transaction and writer lock')
+            row = self.store.conn.execute('SELECT receipt_json FROM finance_edit_receipts WHERE request_key=?', (request_key,)).fetchone()
+            return None if row is None else json.loads(row[0])
+
+    def edit_cell(self, request):
+        import json
+        from uuid import uuid4
+        coords = ('page', 'table', 'row', 'column')
+        locator = {k: request['cell'][k] for k in coords}
+        identity = dict(document_id=request['document_id'], revision=request['revision'], cell=locator, text=request['text'])
+        request_json = self._json(identity)
+        with self._transaction() as conn:
+            row = conn.execute('SELECT request_json,receipt_json FROM finance_edit_receipts WHERE request_key=?', (request['request_key'],)).fetchone()
+            if row:
+                if row[0] != request_json:
+                    raise ValueError('idempotency key reused')
+                return json.loads(row[1])
+            doc = conn.execute('SELECT current_revision FROM finance_documents WHERE document_id=?', (request['document_id'],)).fetchone()
+            if doc is None:
+                raise KeyError(request['document_id'])
+            require_current(doc[0], request['revision'])
+            row = conn.execute('SELECT cells_json FROM finance_revisions WHERE document_id=? AND revision=?', (request['document_id'], request['revision'])).fetchone()
+            if row is None:
+                raise KeyError(request['revision'])
+            cells = json.loads(row[0])
+            matches = [c for c in cells if all(c[k] == locator[k] for k in coords)]
+            if len(matches) != 1:
+                raise ValueError('cell locator not found or ambiguous')
+            revision = str(uuid4())
+            for cell in cells:
+                cell['revision'] = revision
+            matches[0]['text'] = request['text']
+            matches[0]['verification_status'] = 'unverified'
+            receipt = dict(request_key=request['request_key'], document_id=request['document_id'], base_revision=request['revision'], cell=locator, applied=True, revision=revision)
+            conn.execute('INSERT INTO finance_revisions VALUES (?,?,?)', (request['document_id'], revision, self._json(cells)))
+            conn.execute('UPDATE finance_documents SET current_revision=? WHERE document_id=?', (revision, request['document_id']))
+            conn.execute('INSERT INTO finance_edit_receipts VALUES (?,?,?)', (request['request_key'], request_json, self._json(receipt)))
+            return receipt
+
     def begin(self, key, document_id, revision):
         with self._transaction() as conn:
             doc = conn.execute('SELECT current_revision FROM finance_documents WHERE document_id=?', (document_id,)).fetchone()

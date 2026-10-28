@@ -1,7 +1,7 @@
 import unittest
 from copy import deepcopy
 from assisthub_core.enterprise_finance.repository import FakeRepository
-from assisthub_core.enterprise_finance.jobs import save_revision, begin_processing, complete_processing
+from assisthub_core.enterprise_finance.jobs import save_revision, begin_processing, complete_processing, edit_cell
 from assisthub_core.enterprise_finance.revisions import StaleRevision
 
 
@@ -110,3 +110,79 @@ class SQLiteJobsTest(unittest.TestCase):
         save_revision(self.repo, 'doc', 'r1', 'r2', [])
         with self.assertRaises(StaleRevision):
             complete_processing(self.repo, 'key', job['attempt'], [])
+
+    def test_edit_receipt_reopen_replay_and_binding(self):
+        from assisthub_core.store import Store
+        save_revision(self.repo, 'doc', None, 'r1', [self.cell])
+        request = dict(document_id='doc', revision='r1', cell=dict(self.cell), text='43', request_key='edit-1')
+        receipt = edit_cell(self.repo, request)
+        self.assertEqual(receipt['base_revision'], 'r1')
+        self.assertEqual(receipt['cell'], {k: self.cell[k] for k in ('page', 'table', 'row', 'column')})
+        self.assertEqual(self.repo.read_revision('doc', 'r1'), [self.cell])
+        self.assertEqual(self.repo.read_revision('doc', receipt['revision'])[0]['text'], '43')
+        self.store.close()
+        self.store = Store(self.path, str(__import__('pathlib').Path(self.tmp.name) / 'blobs'))
+        self.repo.store = self.store
+        self.assertEqual(self.repo.lookup_edit('edit-1'), receipt)
+        self.assertIsNone(self.repo.lookup_edit('missing'))
+        self.assertEqual(edit_cell(self.repo, request), receipt)
+        with self.assertRaises(ValueError):
+            edit_cell(self.repo, dict(request, text='different'))
+        with self.assertRaises(StaleRevision):
+            edit_cell(self.repo, dict(request, request_key='new-key'))
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM finance_revisions').fetchone()[0], 2)
+
+    def test_edit_outer_rollback_and_missing_locator(self):
+        from assisthub_core.enterprise_finance.repository import SQLiteRepository
+        save_revision(self.repo, 'doc', None, 'r1', [self.cell])
+        request = dict(document_id='doc', revision='r1', cell=dict(self.cell), text='43', request_key='edit-rollback')
+        with self.store._lock:
+            self.store.conn.execute('BEGIN IMMEDIATE')
+            owned = SQLiteRepository(self.store, caller_owned=True)
+            receipt = edit_cell(owned, request)
+            self.assertEqual(owned.lookup_edit('edit-rollback'), receipt)
+            self.store.conn.rollback()
+        self.assertIsNone(self.repo.lookup_edit('edit-rollback'))
+        with self.assertRaises(KeyError):
+            self.repo.read_revision('doc', receipt['revision'])
+        bad = dict(request, cell=dict(self.cell, row=2))
+        with self.assertRaises(ValueError):
+            edit_cell(self.repo, bad)
+        self.assertIsNone(self.repo.lookup_edit('edit-rollback'))
+        self.assertNotEqual(edit_cell(self.repo, request)['revision'], 'r1')
+
+    def test_competing_edits_same_base(self):
+        import threading
+        save_revision(self.repo, 'doc', None, 'r1', [self.cell])
+        barrier = threading.Barrier(2)
+        outcomes = []
+        def run(key):
+            try:
+                barrier.wait(timeout=5)
+                request = dict(document_id='doc', revision='r1', cell=dict(self.cell), text=key, request_key=key)
+                try:
+                    outcomes.append(('success', edit_cell(self.repo, request)))
+                except StaleRevision:
+                    outcomes.append(('stale', key))
+            except Exception as exc:
+                outcomes.append(('error', repr(exc)))
+        threads = [threading.Thread(target=run, args=(key,)) for key in ('a', 'b')]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(sorted(kind for kind, _ in outcomes), ['stale', 'success'])
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM finance_edit_receipts').fetchone()[0], 1)
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM finance_revisions').fetchone()[0], 2)
+
+    def test_receipt_insert_failure_rolls_back_edit(self):
+        import sqlite3
+        save_revision(self.repo, 'doc', None, 'r1', [self.cell])
+        self.store.conn.execute("CREATE TRIGGER fail_receipt BEFORE INSERT ON finance_edit_receipts BEGIN SELECT RAISE(ABORT, 'injected'); END")
+        request = dict(document_id='doc', revision='r1', cell=dict(self.cell), text='43', request_key='failed')
+        with self.assertRaises(sqlite3.IntegrityError):
+            edit_cell(self.repo, request)
+        self.assertIsNone(self.repo.lookup_edit('failed'))
+        self.assertEqual(self.store.conn.execute('SELECT current_revision FROM finance_documents').fetchone()[0], 'r1')
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM finance_revisions').fetchone()[0], 1)
