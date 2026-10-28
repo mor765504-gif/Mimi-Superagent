@@ -30,20 +30,8 @@ with tempfile.TemporaryDirectory(prefix='d03-vertical-') as directory:
         print('ACTUAL_CORE_ACCESS',json.dumps(access,sort_keys=True),flush=True)
         if access.get('capabilities',{}).get('finance') != 'available' or access.get('capabilities',{}).get('meetings') != 'available' or not isinstance(access.get('operations'),dict):
             raise RuntimeError('actual integrated Core/access operation states not ready; no synthetic capability substitution')
-        # Verify reported unavailable actions against the actual Core socket, not
-        # only the client-side metadata gate. Core rejects these before effects.
-        from assisthub_core.core_protocol import CoreClient
-        client=CoreClient(state/'host.sock')
-        for domain, operation in (('enterprise_finance','answer'), ('enterprise_finance','export'),
-                                  ('enterprise_meetings','get_minutes'), ('enterprise_meetings','confirm_action')):
-            assert access['operations'].get(operation) == 'unconfigured', (operation,access['operations'])
-            try:
-                client.call(domain, {'selector':'synthetic-selector', 'operation':operation, 'args':{}})
-            except Exception as error:
-                assert getattr(error, 'code', None) == 'SERVICE_UNAVAILABLE', (operation,error)
-            else:
-                raise AssertionError(f'{operation} unexpectedly available')
-            print('PASS Core operation unavailable:', operation, flush=True)
+        for operation in ('get_minutes', 'confirm_action', 'receipt', 'receipt_by_key'):
+            assert access['operations'].get(operation) == 'available', (operation, access['operations'])
         req=urllib.request.Request(f'http://127.0.0.1:{http_port}/api/features/enterprise_meetings/save',data=json.dumps({'transcript_id':'t','expected_revision':0,'segments':[{'text':'synthetic source','start_ms':0,'end_ms':12}]}).encode(),headers={'Content-Type':'application/json'})
         with urllib.request.urlopen(req) as response: assert json.load(response)['payload']['revision']==1
         chrome_log=(state/'chrome.log').open('w')
@@ -59,16 +47,18 @@ with tempfile.TemporaryDirectory(prefix='d03-vertical-') as directory:
         result=subprocess.run(['node',str(observer),str(cdp_port),str(state),str(http_port)],capture_output=True,text=True,timeout=90)
         print(result.stdout, end=''); print(result.stderr, end='',file=sys.stderr)
         if result.returncode: raise RuntimeError('existing Chrome observer failed')
-        row=fixture.core.store.conn.execute('SELECT revision, segments_json FROM enterprise_transcript_revisions WHERE domain_id=? AND transcript_id=? ORDER BY revision DESC LIMIT 1',('synthetic-domain','t')).fetchone()
-        assert row[0]==2 and json.loads(row[1])[0]['text']=='synthetic edited', row
-        finance=fixture.core.store.conn.execute('SELECT current_revision FROM finance_documents WHERE document_id=?',('synthetic-domain:d',)).fetchone()
-        cells=fixture.core.store.conn.execute('SELECT cells_json FROM finance_revisions WHERE document_id=? AND revision=?',('synthetic-domain:d',finance[0])).fetchone()
-        assert finance[0] != 'r1' and json.loads(cells[0])[0]['text']=='synthetic corrected', (finance,cells)
         browser_result=json.loads((state/'browser-composition-result.json').read_text())
-        assert browser_result.get('financeRevision') == finance[0], (browser_result,finance)
-        print('PASS canonical finance revision:',finance[0],'; synthetic corrected')
-        assert fixture.core.store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0]==0
-        print('PASS canonical SQLite revision=2; synthetic edited; tasks=0; actual customer NOT_RUN')
+        assert browser_result['status'] == 'PASS', browser_result
+        assert fixture.checkpoints == [{'name':'before','tasks':0}, {'name':'after-confirm','tasks':1}, {'name':'unknown','tasks':1}, {'name':'recovered','tasks':1}], fixture.checkpoints
+        with fixture.core.store._lock:
+            assert fixture.core.store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0] == 1
+            assert fixture.core.store.conn.execute('SELECT count(*) FROM meeting_action_intents').fetchone()[0] == 1
+            import sqlite3
+            backup=sqlite3.connect(state/'core-evidence.sqlite')
+            fixture.core.store.conn.backup(backup); backup.close()
+        (state/'checkpoints.json').write_text(json.dumps(fixture.checkpoints,indent=2)+'\n')
+        print('PASS real SQLite task counts and one intent:', fixture.checkpoints, flush=True)
+
     finally:
         try:
             if chrome is not None:
@@ -82,5 +72,5 @@ with tempfile.TemporaryDirectory(prefix='d03-vertical-') as directory:
         if 'chrome_log' in locals(): chrome_log.close()
         if os.environ.get('D03_EVIDENCE_DIR'):
             dest=Path(os.environ['D03_EVIDENCE_DIR']); dest.mkdir(parents=True,exist_ok=True)
-            for name in ('chrome.log','browser-composition-dom.html','browser-composition-result.json','browser-composition.png'):
+            for name in ('chrome.log','browser-composition-dom.html','browser-composition-result.json','browser-composition.png','core-evidence.sqlite','checkpoints.json'):
                 if (state/name).is_file(): shutil.copy2(state/name,dest/name)

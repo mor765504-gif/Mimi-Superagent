@@ -103,6 +103,18 @@ class Routes(unittest.TestCase):
             self.result['operations'] = invalid
             self.error(502)
 
+    def test_core_operations_project_with_explicit_states_and_reject_unknown(self):
+        operations = {'revise_cell': 'available', 'receipt': 'paused',
+                      'receipt_by_key': 'unconfigured'}
+        self.result['operations'] = operations
+        status, body = self.app.handle(Request('GET', BASE, {}, {}))
+        self.assertEqual(status, 200)
+        self.assertEqual(body['operations'], operations)
+        self.result['operations'] = {**operations, 'receipt_by_keys': 'available'}
+        self.error(502)
+        self.result['operations'] = {**operations, 'receipt': 'unknown'}
+        self.error(502)
+
     def test_current_policy_projection_denial_switch_and_recovery(self):
         binding = HostBinding('tenant-a', 'alice', 's1', 1)
         authority = type('Authority', (), {'principal': 'alice', 'allowed': True})()
@@ -177,7 +189,9 @@ class ActualCoreIntegration(unittest.TestCase):
                 self.assertEqual(first['operations']['list_materials'], 'available')
                 self.assertEqual(first['operations']['load_transcript'], 'available')
                 self.assertEqual(first['operations']['answer'], 'unconfigured')
-                self.assertEqual(first['operations']['confirm_action'], 'unconfigured')
+                self.assertEqual(first['operations']['confirm_action'], 'available')
+                self.assertEqual(first['operations']['receipt'], 'available')
+                self.assertEqual(first['operations']['receipt_by_key'], 'available')
                 lifecycle['answer'] = 'paused'
                 second = read()
                 self.assertEqual(second['operations']['answer'], 'paused')

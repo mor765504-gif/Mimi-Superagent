@@ -10,8 +10,9 @@ from server.shared.transport import ApiError
 BASE = '/api/features/enterprise_access/context'
 _STATES = frozenset(('available', 'unconfigured', 'paused', 'retired', 'failed'))
 _CAPABILITIES = frozenset(('finance', 'meetings', 'browser'))
-_OPERATIONS = frozenset(('list_materials', 'get_revision', 'revise', 'answer', 'export',
-                         'load_transcript', 'save_transcript', 'get_minutes', 'confirm_action'))
+_OPERATIONS = frozenset(('list_materials', 'get_revision', 'revise', 'revise_cell', 'answer', 'export',
+                         'load_transcript', 'save_transcript', 'get_minutes', 'confirm_action',
+                         'receipt', 'receipt_by_key'))
 
 
 class HostAccess:

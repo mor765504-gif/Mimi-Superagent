@@ -275,19 +275,24 @@ test('legacy context without operations keeps the existing finance port behavior
  assert.ok(requests.includes('/api/features/enterprise_finance/answer'));stop();
 });
 
-test('meeting ports unwrap only C-M envelopes and use the exact route requests',async()=>{
+test('meeting ports unwrap minutes and validate flat receipts on exact routes',async()=>{
  const {createMeetingActionPorts}=await import('../../web/shell/enterprise.js');
  const calls=[], ok=payload=>({version:'c-m/1.0',outcome:'success',payload,reason:null});
- const post=async(base,route,body)=>{calls.push({base,route,body}); return ok(route==='minutes'?{sections:{actions:[]}}:{receipt_id:'r'});};
+ const receipt={receipt_id:'r',idempotency_key:'k',status:'created',task_id:'task'};
+ const post=async(base,route,body)=>{calls.push({base,route,body}); return route==='minutes'?ok({sections:{actions:[]}}):receipt;};
  const ports=createMeetingActionPorts(post,(_name,call)=>call);
  assert.deepEqual(await ports.minutes({transcript_id:'t',revision:2}),{sections:{actions:[]}});
- await ports.actions.createTask({idempotency_key:'k',minute:{},assignee:'a',deadline:'2026-10-29'});
- await ports.actions.readReceipt('r'); await ports.actions.findReceiptByKey('k');
+ assert.deepEqual(await ports.actions.createTask({idempotency_key:'k',minute:{},assignee:'a',deadline:'2026-10-29'}),receipt);
+ assert.deepEqual(await ports.actions.readReceipt('r'),receipt); assert.deepEqual(await ports.actions.findReceiptByKey('k'),receipt);
  assert.deepEqual(calls.map(x=>[x.route,x.body]),[['minutes',{transcript_id:'t',revision:2}],['confirm',{idempotency_key:'k',minute:{},assignee:'a',deadline:'2026-10-29'}],['receipt',{receipt_id:'r'}],['receipt-by-key',{idempotency_key:'k'}]]);
  const fail=createMeetingActionPorts(async()=>({version:'c-m/1.0',outcome:'unknown',payload:null,reason:'uncertain'}),(_,call)=>call);
- await assert.rejects(fail.actions.createTask({}),e=>e.outcome==='unknown');
- const malformed=createMeetingActionPorts(async()=>({receipt_id:'fabricated'}),(_,call)=>call);
- await assert.rejects(malformed.actions.readReceipt('r'),/invalid_meeting_result/);
+ await assert.rejects(fail.minutes({}),e=>e.outcome==='unknown');
+ for (const value of [ok(receipt), {receipt_id:'fabricated'}, {...receipt,idempotency_key:'other'}, {...receipt,status:'unknown'}]) {
+  const malformed=createMeetingActionPorts(async()=>value,(_,call)=>call);
+  await assert.rejects(malformed.actions.findReceiptByKey('k'),/invalid_meeting_receipt/);
+ }
+ const wrongId=createMeetingActionPorts(async()=>receipt,(_,call)=>call);
+ await assert.rejects(wrongId.actions.readReceipt('other'),/invalid_meeting_receipt/);
 });
 
 test('meeting loader binds actions to matching saved revision and stable proposal scope',async()=>{

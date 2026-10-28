@@ -90,12 +90,24 @@ export function meetingPayload(result) {
 
 export function createMeetingActionPorts(post, invoke) {
   const call = (operation, route, request) => invoke(operation, async () => meetingPayload(await post('enterprise_meetings', route, request)))();
+  // The meeting adapter validates and returns flat receipts, unlike minutes.
+  const receipt = (operation, route, request) => invoke(operation, async () => {
+    const value = await post('enterprise_meetings', route, request);
+    if (value === null && operation !== 'confirm_action') return null;
+    if (!value || Object.keys(value).sort().join() !== 'idempotency_key,receipt_id,status,task_id'
+        || !['created', 'unknown'].includes(value.status)
+        || !['receipt_id', 'idempotency_key'].every(k => typeof value[k] === 'string' && value[k].trim() && value[k] === value[k].trim())
+        || (value.status === 'created' ? typeof value.task_id !== 'string' || !value.task_id.trim() : value.task_id !== null)
+        || (request.idempotency_key && request.idempotency_key !== value.idempotency_key)
+        || (request.receipt_id && request.receipt_id !== value.receipt_id)) throw Error('invalid_meeting_receipt');
+    return value;
+  })();
   return {
     minutes: request => call('get_minutes', 'minutes', request),
     actions: {
-      createTask: request => call('confirm_action', 'confirm', request),
-      readReceipt: receipt_id => call('receipt', 'receipt', {receipt_id}),
-      findReceiptByKey: idempotency_key => call('receipt_by_key', 'receipt-by-key', {idempotency_key}),
+      createTask: request => receipt('confirm_action', 'confirm', request),
+      readReceipt: receipt_id => receipt('receipt', 'receipt', {receipt_id}),
+      findReceiptByKey: idempotency_key => receipt('receipt_by_key', 'receipt-by-key', {idempotency_key}),
     },
   };
 }
