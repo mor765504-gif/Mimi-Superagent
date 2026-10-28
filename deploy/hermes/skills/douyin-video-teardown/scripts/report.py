@@ -18,6 +18,27 @@ def load_meta(d: str) -> dict:
             return json.load(open(p, encoding="utf-8"))
         except Exception:
             pass
+    # 回退：手工抓的目录可能只有 detail.json
+    p = os.path.join(d, "detail.json")
+    if os.path.exists(p):
+        try:
+            raw = json.load(open(p, encoding="utf-8"))
+            a = raw.get("aweme_detail") or raw
+            st = a.get("statistics") or {}
+            v = a.get("video") or {}
+            return {
+                "desc": a.get("desc"),
+                "author": (a.get("author") or {}).get("nickname"),
+                "author_id": (a.get("author") or {}).get("unique_id"),
+                "create_time": a.get("create_time"),
+                "duration_ms": v.get("duration"),
+                "digg": st.get("digg_count"),
+                "comment": st.get("comment_count"),
+                "share": st.get("share_count"),
+                "collect": st.get("collect_count"),
+            }
+        except Exception:
+            pass
     return {}
 
 
@@ -54,11 +75,14 @@ def main() -> int:
     for s in sorted(os.listdir(os.path.join(d, "sheets"))) if os.path.isdir(os.path.join(d, "sheets")) else []:
         shots.append(f"![{s}](sheets/{s})")
 
+    title = (m.get("desc") or m.get("title") or "").splitlines()
+    title = (title[0] if title else "").strip()[:120] or "（未取到标题，看 meta.json）"
+
     md = f"""# 拆解 · {m.get('author') or '未知作者'}
 
 | 项 | 值 |
 |---|---|
-| 标题 | {(m.get('desc') or m.get('title') or '').splitlines()[0][:120]} |
+| 标题 | {title} |
 | 作者 | {m.get('author') or '?'} ({m.get('author_id') or '-'}) |
 | 发布 | {fmt_time(m.get('create_time'))} |
 | 时长 | {fmt_dur(m.get('duration_ms'))}（{dur_s}s） |
