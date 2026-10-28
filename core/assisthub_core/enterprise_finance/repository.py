@@ -1,0 +1,168 @@
+"""In-memory transactional fake; no database or production authority.
+
+All mutation is serialized by the fake. A future Core adapter must perform the
+same operations within the existing Core writer's transaction.
+"""
+from copy import deepcopy
+from threading import RLock
+from .revisions import require_current
+
+
+class FakeRepository:
+    def __init__(self):
+        self._lock = RLock()
+        self._documents = {}
+        self._jobs = {}
+
+    def create_revision(self, document_id, expected, revision, cells):
+        with self._lock:
+            doc = self._documents.get(document_id)
+            require_current(None if doc is None else doc['current'], expected)
+            if not isinstance(revision, str) or not revision.strip() or revision != revision.strip():
+                raise ValueError('invalid revision')
+            if doc is not None and revision in doc['revisions']:
+                raise ValueError('revision already exists')
+            if doc is None:
+                doc = {'current': None, 'revisions': {}}
+                self._documents[document_id] = doc
+            doc['revisions'][revision] = deepcopy(cells)
+            doc['current'] = revision
+
+    def read_revision(self, document_id, revision):
+        with self._lock:
+            return deepcopy(self._documents[document_id]['revisions'][revision])
+
+    def begin(self, key, document_id, revision):
+        with self._lock:
+            doc = self._documents[document_id]
+            require_current(doc['current'], revision)
+            job = self._jobs.get(key)
+            if job:
+                if (job['document_id'], job['revision']) != (document_id, revision):
+                    raise ValueError('idempotency key reused')
+                if job['state'] == 'complete':
+                    return deepcopy(job)
+                job['attempt'] += 1
+            else:
+                job = dict(document_id=document_id, revision=revision, attempt=1, state='running', result=None)
+                self._jobs[key] = job
+            return deepcopy(job)
+
+    def complete(self, key, attempt, result):
+        with self._lock:
+            job = self._jobs[key]
+            require_current(self._documents[job['document_id']]['current'], job['revision'])
+            if job['state'] != 'running' or job['attempt'] != attempt:
+                raise ValueError('stale attempt')
+            job['result'] = deepcopy(result)
+            job['state'] = 'complete'
+            return deepcopy(job)
+
+
+class SQLiteRepository:
+    """Use the existing Core Store connection and writer lock; never open a DB.
+
+    By default each operation owns the writer lock and transaction. Callers
+    already holding the lock must use caller_owned=True and start a transaction;
+    they retain responsibility for its commit or rollback. Never share an
+    instance in caller-owned mode with code outside that protected scope.
+    """
+    def __init__(self, store, *, caller_owned=False):
+        self.store = store
+        self.caller_owned = caller_owned
+
+    def _guard(self):
+        from contextlib import nullcontext
+        return nullcontext() if self.caller_owned else self.store._lock
+
+    def _transaction(self):
+        from contextlib import contextmanager
+        @contextmanager
+        def scope():
+            with self._guard():
+                conn = self.store.conn
+                nested = conn.in_transaction
+                if self.caller_owned and not nested:
+                    raise RuntimeError('caller-owned mode requires an active transaction and writer lock')
+                conn.execute('SAVEPOINT finance_operation' if nested else 'BEGIN IMMEDIATE')
+                try:
+                    yield conn
+                    conn.execute('RELEASE SAVEPOINT finance_operation' if nested else 'COMMIT')
+                except BaseException:
+                    if nested:
+                        conn.execute('ROLLBACK TO SAVEPOINT finance_operation')
+                        conn.execute('RELEASE SAVEPOINT finance_operation')
+                    else:
+                        conn.execute('ROLLBACK')
+                    raise
+        return scope()
+
+    @staticmethod
+    def _json(value):
+        import json
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
+
+    @staticmethod
+    def _job(row):
+        import json
+        if row is None:
+            raise KeyError('job')
+        return dict(document_id=row[0], revision=row[1], attempt=row[2], state=row[3], result=None if row[4] is None else json.loads(row[4]))
+
+    def create_revision(self, document_id, expected, revision, cells):
+        if not isinstance(revision, str) or not revision.strip() or revision != revision.strip():
+            raise ValueError('invalid revision')
+        with self._transaction() as conn:
+            row = conn.execute('SELECT current_revision FROM finance_documents WHERE document_id=?', (document_id,)).fetchone()
+            require_current(row[0] if row else None, expected)
+            if conn.execute('SELECT 1 FROM finance_revisions WHERE document_id=? AND revision=?', (document_id, revision)).fetchone():
+                raise ValueError('revision already exists')
+            conn.execute('INSERT INTO finance_revisions VALUES (?,?,?)', (document_id, revision, self._json(cells)))
+            if row:
+                conn.execute('UPDATE finance_documents SET current_revision=? WHERE document_id=?', (revision, document_id))
+            else:
+                conn.execute('INSERT INTO finance_documents VALUES (?,?)', (document_id, revision))
+
+    def read_revision(self, document_id, revision):
+        import json
+        with self._guard():
+            if self.caller_owned and not self.store.conn.in_transaction:
+                raise RuntimeError('caller-owned mode requires an active transaction and writer lock')
+            row = self.store.conn.execute('SELECT cells_json FROM finance_revisions WHERE document_id=? AND revision=?', (document_id, revision)).fetchone()
+            if row is None:
+                raise KeyError(revision)
+            return json.loads(row[0])
+
+    def begin(self, key, document_id, revision):
+        with self._transaction() as conn:
+            doc = conn.execute('SELECT current_revision FROM finance_documents WHERE document_id=?', (document_id,)).fetchone()
+            if doc is None:
+                raise KeyError(document_id)
+            require_current(doc[0], revision)
+            row = conn.execute('SELECT document_id,revision,attempt,state,result_json FROM finance_jobs WHERE job_key=?', (key,)).fetchone()
+            if row:
+                job = self._job(row)
+                if (job['document_id'], job['revision']) != (document_id, revision):
+                    raise ValueError('idempotency key reused')
+                if job['state'] == 'complete':
+                    return job
+                conn.execute("UPDATE finance_attempts SET state='interrupted' WHERE job_key=? AND attempt=?", (key, job['attempt']))
+                attempt = job['attempt'] + 1
+                conn.execute("UPDATE finance_jobs SET attempt=?,state='running' WHERE job_key=?", (attempt, key))
+            else:
+                attempt = 1
+                conn.execute("INSERT INTO finance_jobs VALUES (?,?,?,?, 'running', NULL)", (key, document_id, revision, attempt))
+            conn.execute("INSERT INTO finance_attempts VALUES (?,?,'running')", (key, attempt))
+            return dict(document_id=document_id, revision=revision, attempt=attempt, state='running', result=None)
+
+    def complete(self, key, attempt, result):
+        with self._transaction() as conn:
+            job = self._job(conn.execute('SELECT document_id,revision,attempt,state,result_json FROM finance_jobs WHERE job_key=?', (key,)).fetchone())
+            current = conn.execute('SELECT current_revision FROM finance_documents WHERE document_id=?', (job['document_id'],)).fetchone()
+            require_current(current[0], job['revision'])
+            if job['state'] != 'running' or job['attempt'] != attempt:
+                raise ValueError('stale attempt')
+            conn.execute("UPDATE finance_jobs SET state='complete',result_json=? WHERE job_key=?", (self._json(result), key))
+            conn.execute("UPDATE finance_attempts SET state='complete' WHERE job_key=? AND attempt=?", (key, attempt))
+            job.update(state='complete', result=deepcopy(result))
+            return job
