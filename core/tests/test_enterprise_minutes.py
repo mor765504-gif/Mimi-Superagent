@@ -1,4 +1,5 @@
 import copy
+from pathlib import Path
 import pytest
 from assisthub_core.enterprise_meetings.minutes import generate_minutes
 from assisthub_core.enterprise_meetings.minutes_repository import FakeMinutesRepository
@@ -61,6 +62,86 @@ def test_sqlite_commit_reopen_conflict_and_immutable(tmp_path):
     with pytest.raises(sqlite3.IntegrityError):
         db.execute("DELETE FROM enterprise_minutes WHERE retry_key = 'k'")
     store.close()
+
+
+def test_minutes_service_real_transcript_repository(tmp_path):
+    import sqlite3
+    from assisthub_core.enterprise_meetings.transcript import Segment, save_revision
+    from assisthub_core.enterprise_meetings.transcript_repository import SQLiteTranscriptRepository
+    from assisthub_core.enterprise_meetings.minutes import MinutesService, MinutesUnconfigured
+    from assisthub_core.enterprise_meetings.minutes_repository import SQLiteMinutesRepository
+
+    db = sqlite3.connect(tmp_path / 'core.sqlite', isolation_level=None)
+    directory = Path(__file__).parents[1] / 'assisthub_core/enterprise_meetings'
+    db.executescript((directory / 'transcripts.pending.sql').read_text())
+    db.executescript((directory / 'minutes.pending.sql').read_text())
+    transcripts = SQLiteTranscriptRepository(db, 'domain-a')
+    minutes = SQLiteMinutesRepository(db)
+    db.execute('BEGIN')
+    save_revision(transcripts, 'meeting', 0, (Segment('Discuss this', 0, 10),))
+    db.commit()
+    request = {'transcript_id': 'meeting', 'revision': 1}
+    allowed = lambda r: True
+    service = MinutesService(transcripts, minutes, allowed)
+    assert service.load(request) is None
+    db.execute('BEGIN')
+    with pytest.raises(MinutesUnconfigured):
+        service.generate(request)
+    db.rollback()
+    assert service.load(request) is None
+    calls = []
+    def generator(snapshot):
+        calls.append(copy.deepcopy(snapshot))
+        return output()
+    service = MinutesService(transcripts, minutes, allowed, generator)
+    db.execute('BEGIN')
+    result = service.generate(request)
+    assert result['transcript'] == calls[0]
+    assert result['sections']['actions'] == [{'text': 'Proposed action', 'segmentIndexes': [0]}]
+    db.commit()
+    db.close()
+    db = sqlite3.connect(tmp_path / 'core.sqlite', isolation_level=None)
+    transcripts = SQLiteTranscriptRepository(db, 'domain-a')
+    service = MinutesService(transcripts, SQLiteMinutesRepository(db), allowed)
+    assert service.load(request) == result
+    assert service.generate(request) == result  # saved result requires no generator
+    with pytest.raises(ValueError, match='current transcript'):
+        MinutesService(SQLiteTranscriptRepository(db, 'domain-b'), SQLiteMinutesRepository(db), allowed).load(request)
+    with pytest.raises(PermissionError):
+        MinutesService(transcripts, SQLiteMinutesRepository(db), lambda r: False).load(request)
+    db.execute('BEGIN')
+    save_revision(transcripts, 'meeting', 1, (Segment('New revision', 0, 10),))
+    db.commit()
+    with pytest.raises(ValueError, match='current transcript'):
+        service.load(request)
+    with pytest.raises(ValueError, match='current transcript'):
+        service.generate(request)
+    db.close()
+
+
+def test_minutes_service_rejects_invalid_sources_without_persistence(tmp_path):
+    import sqlite3
+    from assisthub_core.enterprise_meetings.transcript import Segment, save_revision
+    from assisthub_core.enterprise_meetings.transcript_repository import SQLiteTranscriptRepository
+    from assisthub_core.enterprise_meetings.minutes import MinutesService
+    from assisthub_core.enterprise_meetings.minutes_repository import SQLiteMinutesRepository
+    db = sqlite3.connect(tmp_path / 'core.sqlite', isolation_level=None)
+    directory = Path(__file__).parents[1] / 'assisthub_core/enterprise_meetings'
+    db.executescript((directory / 'transcripts.pending.sql').read_text())
+    db.executescript((directory / 'minutes.pending.sql').read_text())
+    transcripts = SQLiteTranscriptRepository(db, 'domain-a')
+    db.execute('BEGIN')
+    save_revision(transcripts, 'meeting', 0, (Segment('Discuss this', 0, 10),))
+    db.commit()
+    bad = output(); bad['actions'][0]['segment_indices'] = [1]
+    service = MinutesService(transcripts, SQLiteMinutesRepository(db), lambda r: True, lambda t: bad)
+    request = {'transcript_id': 'meeting', 'revision': 1}
+    db.execute('BEGIN')
+    with pytest.raises(ValueError, match='source reference'):
+        service.generate(request)
+    db.rollback()
+    assert service.load(request) is None
+    db.close()
 
 
 def test_sqlite_caller_rollback(tmp_path):
