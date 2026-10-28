@@ -1,7 +1,8 @@
 """Local App routing against the integration candidate's real Core writer.
 
 Run with PYTHONPATH containing this UI root and the backend integration root
-and its core directory. No socket, production state, or external effect is used.
+and its core directory. Socket tests use a local Core socket and temporary state;
+no production state or external effect is used.
 """
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -239,7 +240,7 @@ try {
  const receipt=await a.confirm(); if(receipt.status!=='created'||creates!==1) throw Error('reconciliation failed');
 } finally {child.stdin.end();await new Promise(resolve=>child.on('exit',resolve));}
 """
-        env = dict(os.environ, ACTIONS=(ROOT/'d03-sol-m03-a-20261029/web/features/enterprise_meetings/actions.js').as_uri(),
+        env = dict(os.environ, ACTIONS=(ROOT/'web/features/enterprise_meetings/actions.js').as_uri(),
                    PYTHON=sys.executable, BRIDGE=bridge, TEST_FILE=__file__)
         result = subprocess.run(['node', '--input-type=module', '-e', script], env=env,
                                 capture_output=True, text=True, timeout=30)
