@@ -144,6 +144,28 @@ class FragmentConsumer:
 
 
 class FragmentContractTest(unittest.TestCase):
+    def test_calculation_lineage_shape_and_mutations(self):
+        from assisthub_core.enterprise_contracts import validate_cf_calculation_lineage
+        fact = dict(value='1.25', currency='USD', unit='million', period='2025')
+        cell = dict(document_id='doc', revision='r1', page=1, table=1, row=1, column=1, text='1.25', verification_status='unverified')
+        item = dict(fact_ref='fact-1', fact=fact, cell=cell)
+        envelope = dict(result=deepcopy(fact), inputs=[deepcopy(item), deepcopy(item)],
+                        formula=dict(operation='add', operands=[0, 1]),
+                        rounding=dict(precision=28, mode='ROUND_HALF_EVEN', emin=-999999, emax=999999))
+        self.assertEqual(validate_cf_calculation_lineage(json.loads(json.dumps(envelope))), envelope)
+        variants = []
+        bad = deepcopy(envelope); bad['inputs'].pop(); variants.append(bad)
+        bad = deepcopy(envelope); bad['inputs'][0]['fact_ref'] = ' '; variants.append(bad)
+        bad = deepcopy(envelope); bad['inputs'][0]['cell']['verification_status'] = 'verified'; variants.append(bad)
+        bad = deepcopy(envelope); bad['formula']['operands'] = [1, 0]; variants.append(bad)
+        bad = deepcopy(envelope); bad['formula']['operands'] = [False, True]; variants.append(bad)
+        bad = deepcopy(envelope); bad['rounding']['precision'] = 27; variants.append(bad)
+        bad = deepcopy(envelope); bad['result']['value'] = 'NaN'; variants.append(bad)
+        bad = deepcopy(envelope); bad['extra'] = 1; variants.append(bad)
+        for bad in variants:
+            with self.subTest(bad=bad), self.assertRaises(ContractError):
+                validate_cf_calculation_lineage(bad)
+
     def test_wire_fixtures_and_independent_consumer(self):
         from assisthub_core.enterprise_contracts import validate_cf_cell, validate_cf_fact, validate_cm_transcript
         for name, version, validator in (('cf-cell', 'c-f/1.0', validate_cf_cell), ('cf-fact', 'c-f/1.0', validate_cf_fact), ('cm-transcript', 'c-m/1.0', validate_cm_transcript)):

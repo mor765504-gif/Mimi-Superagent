@@ -291,3 +291,28 @@ def cb_fixture_operation(authority, request):
                     reason=reason, session=result, closed=resulting_closed)
     validate_cb_result(response, request)
     return response
+
+# Minimal F02-R lineage envelope. References and fact/cell associations are
+# caller assertions; this validates shape, not provenance or arithmetic truth.
+def validate_cf_calculation_lineage(envelope):
+    _fields(envelope, ('result', 'inputs', 'formula', 'rounding'))
+    validate_cf_fact(envelope['result'])
+    inputs = envelope['inputs']
+    if not isinstance(inputs, list) or len(inputs) != 2:
+        raise ContractError('lineage requires two ordered inputs')
+    for item in inputs:
+        _fields(item, ('fact_ref', 'fact', 'cell'))
+        if not _text(item['fact_ref']):
+            raise ContractError('invalid fact reference')
+        validate_cf_fact(item['fact'])
+        validate_cf_cell(item['cell'])
+    formula = envelope['formula']
+    _fields(formula, ('operation', 'operands'))
+    if formula['operation'] not in ('add', 'subtract', 'divide') or formula['operands'] != [0, 1] or any(type(x) is not int for x in formula['operands']):
+        raise ContractError('invalid lineage formula')
+    rounding = envelope['rounding']
+    _fields(rounding, ('precision', 'mode', 'emin', 'emax'))
+    if (type(rounding['precision']) is not int or type(rounding['emin']) is not int or type(rounding['emax']) is not int or
+            rounding != dict(precision=28, mode='ROUND_HALF_EVEN', emin=-999999, emax=999999)):
+        raise ContractError('invalid lineage rounding')
+    return envelope

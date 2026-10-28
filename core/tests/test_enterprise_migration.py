@@ -3,13 +3,14 @@ import importlib
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
 from assisthub_core import contracts
 from assisthub_core.store import Store, MIGRATIONS
 
-TABLES = {'finance_documents', 'finance_revisions', 'finance_jobs', 'finance_attempts', 'finance_edit_receipts', 'enterprise_minutes', 'enterprise_transcript_revisions'}
+TABLES = {'finance_documents', 'finance_revisions', 'finance_jobs', 'finance_attempts', 'finance_edit_receipts', 'enterprise_transcript_revisions', 'enterprise_minutes', 'meeting_action_intents', 'derived_materials'}
 
 class EnterpriseMigration(unittest.TestCase):
     def setUp(self):
@@ -62,6 +63,119 @@ class EnterpriseMigration(unittest.TestCase):
             self.assertEqual(conn.execute('SELECT count(*) FROM tasks').fetchone()[0], 1)
             self.assertEqual(conn.execute('SELECT count(*) FROM source_events').fetchone()[0], 1)
 
+    def test_late_collision_rolls_back_entire_migration(self):
+        old = self.old_store()
+        self.seed(old.conn)
+        old.conn.execute('CREATE TABLE derived_materials (collision TEXT)')
+        old.close()
+        with self.assertRaises(sqlite3.OperationalError):
+            self.open()
+        with sqlite3.connect(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '35')
+            for table in TABLES - {'derived_materials'}:
+                self.assertIsNone(conn.execute("SELECT name FROM sqlite_master WHERE name=?", (table,)).fetchone())
+            self.assertEqual(conn.execute('SELECT count(*) FROM tasks').fetchone()[0], 1)
+
+    def test_new_tables_transactions_and_constraints(self):
+        for upgrade in (False, True):
+            with self.subTest(upgrade=upgrade):
+                if upgrade:
+                    self.db.unlink()
+                    old = self.old_store()
+                    self.seed(old.conn)
+                    old.close()
+                store = self.open()
+                conn = store.conn
+                conn.execute('BEGIN IMMEDIATE')
+                conn.execute("INSERT INTO meeting_action_intents(request_key,binding,state) VALUES ('k','{}','pending')")
+                conn.execute("INSERT INTO derived_materials VALUES ('task','attempt','{}')")
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute("INSERT INTO derived_materials VALUES ('task','attempt','other')")
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute("UPDATE meeting_action_intents SET binding='other' WHERE request_key='k'")
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute("UPDATE meeting_action_intents SET state='complete' WHERE request_key='k'")
+                conn.execute('ROLLBACK')
+                self.assertEqual(conn.execute('SELECT count(*) FROM meeting_action_intents').fetchone()[0], 0)
+                self.assertEqual(conn.execute('SELECT count(*) FROM derived_materials').fetchone()[0], 0)
+                conn.execute('BEGIN IMMEDIATE')
+                conn.execute("INSERT INTO meeting_action_intents VALUES ('k','{}','complete','task','{}')")
+                conn.execute("INSERT INTO derived_materials VALUES ('task','attempt','{}')")
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute("DELETE FROM meeting_action_intents WHERE request_key='k'")
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute("UPDATE meeting_action_intents SET state='unknown',task_id=NULL,receipt=NULL WHERE request_key='k'")
+                conn.execute('COMMIT')
+                store.close()
+                reopened = self.open()
+                self.assertEqual(reopened.conn.execute('SELECT count(*) FROM derived_materials').fetchone()[0], 1)
+                self.assertEqual(reopened.conn.execute('SELECT state FROM meeting_action_intents').fetchone()[0], 'complete')
+                reopened.close()
+
+    def test_minutes_domain_keys_and_caller_rollback(self):
+        store = self.open()
+        conn = store.conn
+        with store._lock:
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute("INSERT INTO enterprise_minutes (domain_id, retry_key, record_json) VALUES ('a', 'key', '{}')")
+            conn.execute("INSERT INTO enterprise_minutes (domain_id, retry_key, record_json) VALUES ('b', 'key', '{}')")
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("INSERT INTO enterprise_minutes (domain_id, retry_key, record_json) VALUES ('a', 'key', '{}')")
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("UPDATE enterprise_minutes SET record_json = 'x' WHERE domain_id = 'a'")
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("DELETE FROM enterprise_minutes WHERE domain_id = 'a'")
+            conn.execute('ROLLBACK')
+        self.assertEqual(conn.execute('SELECT count(*) FROM enterprise_minutes').fetchone()[0], 0)
+
+    def test_candidate_minutes_with_canonical_fresh_and_upgrade(self):
+        pending = (Path(__file__).parents[1] / 'assisthub_core/enterprise_meetings/minutes.pending.sql').read_text()
+        registered = (Path(__file__).parents[1] / 'assisthub_core/schema_v36.sql').read_text()
+        marker = 'CREATE TABLE enterprise_minutes ('
+        self.assertIn(pending[pending.index(marker):].strip(), registered)
+        repository = importlib.import_module('assisthub_core.enterprise_meetings.minutes_repository')
+        minutes = importlib.import_module('assisthub_core.enterprise_meetings.minutes')
+        transcript = {'transcript_id': 'meeting', 'revision': 1,
+                      'segments': [{'text': 'hello', 'start_ms': 0, 'end_ms': 1}]}
+        output = {'decisions': [], 'disagreements': [], 'unresolved': [],
+                  'actions': [{'text': 'action', 'segment_indices': [0]}]}
+        for upgrade in (False, True):
+            with self.subTest(upgrade=upgrade):
+                if upgrade:
+                    self.db.unlink()
+                    old = self.old_store()
+                    self.seed(old.conn)
+                    old.close()
+                store = self.open()
+                repo = repository.SQLiteMinutesRepository(store.conn)
+                request = {'domain_id': 'a', 'transcript_id': 'meeting', 'revision': 1, 'action': 'generate_minutes'}
+                with self.assertRaises(RuntimeError):
+                    minutes.generate_minutes(transcript, request, lambda _: True, lambda _: output, repo, 'no-transaction')
+                with store._lock:
+                    store.conn.execute('BEGIN IMMEDIATE')
+                    first = minutes.generate_minutes(transcript, request, lambda _: True, lambda _: output, repo, 'same')
+                    other = dict(request, domain_id='b')
+                    second = minutes.generate_minutes(transcript, other, lambda _: True, lambda _: output, repo, 'same')
+                    self.assertEqual(first['actions'][0]['domain_id'], 'a')
+                    self.assertEqual(second['actions'][0]['domain_id'], 'b')
+                    changed = dict(transcript, revision=2)
+                    with self.assertRaisesRegex(ValueError, 'conflict'):
+                        minutes.generate_minutes(changed, dict(request, revision=2), lambda _: True, lambda _: output, repo, 'same')
+                    store.conn.execute('ROLLBACK')
+                self.assertIsNone(repo.get('a', 'same'))
+                self.assertIsNone(repo.get('b', 'same'))
+                with store._lock:
+                    store.conn.execute('BEGIN IMMEDIATE')
+                    minutes.generate_minutes(transcript, request, lambda _: True, lambda _: output, repo, 'same')
+                    store.conn.execute('COMMIT')
+                store.close()
+                reopened = self.open()
+                repo = repository.SQLiteMinutesRepository(reopened.conn)
+                self.assertEqual(minutes.generate_minutes(transcript, request, lambda _: True,
+                                 lambda _: self.fail('retry regenerated'), repo, 'same'), first)
+                self.assertIsNone(repo.get('b', 'same'))
+                reopened.close()
+
     def test_adapters_with_real_store(self):
         finance = importlib.import_module('assisthub_core.enterprise_finance.repository')
         jobs = importlib.import_module('assisthub_core.enterprise_finance.jobs')
@@ -85,6 +199,12 @@ class EnterpriseMigration(unittest.TestCase):
             completed = jobs.complete_processing(f, 'job', job['attempt'], facts)
             self.assertEqual(completed['result'], facts)
             self.assertEqual(completed['state'], 'complete')
+            request = dict(document_id='doc', revision='r1', cell=dict(cell), text='4', request_key='edit')
+            receipt = f.edit_cell(request)
+            self.assertEqual(f.lookup_edit('edit'), receipt)
+            self.assertEqual(f.edit_cell(request), receipt)
+            with self.assertRaises(ValueError):
+                f.edit_cell(dict(request, text='different'))
             rev = transcript.TranscriptRevision('tr', 1, (transcript.Segment('hello', 0, 100),))
             self.assertTrue(t.append_if_current(rev, 0))
             self.assertEqual(t.history('tr'), (rev,))
@@ -94,6 +214,7 @@ class EnterpriseMigration(unittest.TestCase):
                 store.conn.execute('DELETE FROM enterprise_transcript_revisions')
             store.conn.execute('ROLLBACK')
         self.assertEqual(store.conn.execute('SELECT count(*) FROM finance_documents').fetchone()[0], 0)
+        self.assertEqual(store.conn.execute('SELECT count(*) FROM finance_edit_receipts').fetchone()[0], 0)
         self.assertEqual(store.conn.execute('SELECT count(*) FROM enterprise_transcript_revisions').fetchone()[0], 0)
 
     def test_transcript_commit_reopen_and_domain_scope(self):
@@ -116,3 +237,30 @@ class EnterpriseMigration(unittest.TestCase):
         self.assertEqual(SQLiteTranscriptRepository(store.conn, 'a').history('tr'), (revision,))
         self.assertEqual(SQLiteTranscriptRepository(store.conn, 'b').latest('tr'), revision)
         self.assertEqual(SQLiteTranscriptRepository(store.conn, 'c').history('tr'), ())
+    def test_frozen_action_and_lineage_candidates(self):
+        base = Path(__file__).parents[1] / 'assisthub_core'
+        sql = (base / 'schema_v36.sql').read_text()
+        fragment = (base / 'enterprise_meetings/actions.pending.sql').read_text()
+        marker = 'CREATE TABLE meeting_action_intents'
+        self.assertIn(fragment[fragment.index(marker):].strip(), sql)
+        actions = importlib.import_module('assisthub_core.enterprise_meetings.actions')
+        action_repo = importlib.import_module('assisthub_core.enterprise_meetings.action_repository')
+        facts = importlib.import_module('assisthub_core.enterprise_finance.facts')
+        rules = importlib.import_module('assisthub_core.enterprise_finance.rules')
+        from assisthub_core.enterprise_contracts import validate_cf_calculation_lineage
+        cell = dict(document_id='d', revision='r', page=1, table=1, row=1, column=1, text='2', verification_status='unverified')
+        sourced = facts.SourcedFact('fact', facts.FinancialFact('2', 'USD', 'ones', '2026'), cell)
+        result = rules.calculate_with_lineage('add', sourced, sourced)
+        self.assertEqual(validate_cf_calculation_lineage(result)['result']['value'], '4')
+        store = self.open()
+        repo = action_repo.ActionRepository(store.conn)
+        binding = dict(tenant='tenant', proposal='proposal', revision=1, assignee='assignee', task=dict(title='title'))
+        store.conn.execute('BEGIN IMMEDIATE')
+        now = datetime(2026, 10, 29, tzinfo=timezone.utc)
+        first = actions.execute_core(repo, 'key', binding, lambda _: True, now)
+        self.assertEqual(first['state'], 'complete')
+        self.assertEqual(actions.execute_core(repo, 'key', binding, lambda _: True, now), first)
+        self.assertEqual(store.conn.execute("SELECT count(*) FROM tasks WHERE request_key='key'").fetchone()[0], 1)
+        store.conn.execute('ROLLBACK')
+        self.assertIsNone(repo.get('key'))
+        self.assertEqual(store.conn.execute("SELECT count(*) FROM tasks WHERE request_key='key'").fetchone()[0], 0)
