@@ -1,0 +1,9 @@
+# I-B native transcription read precondition
+
+Tested source 8bb951194c6f89112094758280f88642951d2e84; coordinator independently ran13 tests, zero skips, exit0, including actual Core socket material/derived authority and no-current-source negative. Command: original D03 runtime Python -B -m unittest -v core.tests.test_material_authority core.tests.test_d03_derived_authority adapters.multimodal.tests.test_processing_host.ProcessingHostTests.test_configured_factory_without_current_source_fails_closed. Source diff unchanged across verification.
+
+The actual signed native material read allowlist now accepts transcribe_audio; current material/source ownership still checked, and processing permission remains separate. This fixes native_material_invocation_mismatch for legitimate source reads. It does not implement the held source-control extraction route or actual MM factory capability bridge. Prior positive factory failure remains unresolved; the no-source negative is not a substitute. UI26 ASR delegate coexistence still needs affected verification. Actual media tools were absent in worker PATH; real extraction/provider/customer/production NOT_RUN.
+
+Canonical main12a8db3f5e26c8708ef6da17f1bda859727c00c7 was fetched and merged explicitly without resetting/changing any worktree ownership. Incoming change is accepted main PR419 CI routing/dependency setup and its test adjustment; no D03-authored workflow or runner change. Its routing helper tests passed as recorded in this command output. The13 product tests remain tied to the premerge source above; incoming main did not change those tested product paths.
+
+Original run/deadline2026-10-29T16:44:45Z/epoch2 retained. Continue the same native executor context for the full original held-source route, capability registration, IPC, independent revoke, restart UNKNOWN and no duplicate provider POST.
