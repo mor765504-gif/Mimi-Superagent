@@ -188,7 +188,7 @@ class Privacy:
         # Exact reviewed synthetic literals only, scoped to a single source file.
         # New values in any file still pass through every credential rule.
         for literal in sorted(self.policy.get('reviewed_synthetic_literals', {}).get(name, []), key=len, reverse=True):
-            text = text.replace(literal, 'example-reviewed-fixture')
+            text = text.replace(literal, ''.join('\n' if c == '\n' else ' ' for c in literal))
         return text
 
     def scan(self, text, name=None):
@@ -362,16 +362,22 @@ def export(source, destination, sha, progress, policy, names=None, source_date=N
                 data = raw
             else:
                 raw = read_text(f, name)
-                # Credentials are refused BEFORE PII rewrites so an email/URL cannot hide one.
+                # Scan raw credentials before PII rewrites. Diagnostics contain only
+                # the already-validated path, line number and fixed rule name.
                 credentials = privacy.credential_text(raw, name)
-                if SECRET.search(credentials) or OPAQUE.search(credentials):
-                    raise Refusal('credential signature')
+                def refuse_match(rule, match):
+                    line = credentials.count('\n', 0, match.start()) + 1
+                    raise Refusal(f'{rule}; path={json.dumps(name, ensure_ascii=True)}; line={line}')
+                for rule, pattern in (('SECRET', SECRET), ('OPAQUE', OPAQUE)):
+                    match = pattern.search(credentials)
+                    if match:
+                        refuse_match(rule, match)
                 for match in ASSIGNMENT.finditer(credentials):
                     if not example_value(match.group(2)):
-                        raise Refusal('unknown credential literal')
+                        refuse_match('ASSIGNMENT (unknown credential literal)', match)
                 for match in SUBSCRIPTION.finditer(credentials):
                     if not any(x in match.group().lower() for x in ('example.', '.invalid', '${', '<')):
-                        raise Refusal('subscription URL')
+                        refuse_match('SUBSCRIPTION', match)
                 text = privacy.sanitize(raw)
                 if name == 'adapters/flight_compare/tests/test_profile.py':
                     historical = "subprocess.check_output(['git','show',f'{BASE}:deploy/hermes/persona/profiles.json'],cwd=ROOT)"
