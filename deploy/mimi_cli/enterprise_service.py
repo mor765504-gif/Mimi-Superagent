@@ -3,6 +3,16 @@
 The trusted session context must fence its binding, policy and effect for the
 whole context lifetime. This module does not authenticate a selector or create
 that fence. Its caller supplies those host capabilities explicitly.
+
+Host callable contract: finance answer/export take document_id, revision and
+fact_ids and use F02-Q's bounded evidence primitive, not a natural-language
+answerer. Export returns its deterministic UTF-8 JSON as a string. get_minutes
+takes transcript_id and revision; minutes_generator(snapshot)
+returns the M02-N section mapping. It is a trusted host callable, never supplied
+by a socket request. The host owns the authorization fence and transaction.
+Confirmation requires current Policy grants on the immutable meeting_action
+proposal (write for confirmation, read for receipts). The host session context
+must fence lifecycle and authorization through transaction commit.
 """
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -17,7 +27,7 @@ from assisthub_core.enterprise_meetings.transcript import Segment, revision_payl
 from assisthub_core.enterprise_meetings.transcript_repository import SQLiteTranscriptRepository
 
 FINANCE = frozenset(('list_materials', 'get_revision', 'revise', 'answer', 'export'))
-MEETINGS = frozenset(('load_transcript', 'save_transcript', 'get_minutes', 'confirm_action'))
+MEETINGS = frozenset(('load_transcript', 'save_transcript', 'get_minutes', 'confirm_action', 'receipt', 'receipt_by_key'))
 
 
 def _text(x):
@@ -50,15 +60,23 @@ def _transaction(store):
 
 class EnterpriseService:
     def __init__(self, store, session_context, *, material_listing=None, finance_key=None,
-                 clock=None):
+                 clock=None, lifecycle_status=None, minutes_generator=None):
         if not callable(session_context):
             raise ValueError('trusted_session_context_required')
         if material_listing is not None and not callable(material_listing):
             raise ValueError('invalid_material_listing')
         if finance_key is not None and not callable(finance_key):
             raise ValueError('invalid_finance_key_resolver')
+        if lifecycle_status is not None and not callable(lifecycle_status):
+            raise ValueError('invalid_lifecycle_status_provider')
+        if minutes_generator is not None and not callable(minutes_generator):
+            raise ValueError('invalid_minutes_generator')
         self.store, self.session_context = store, session_context
         self.material_listing, self.finance_key = material_listing, finance_key
+        self.lifecycle_status = lifecycle_status
+        self.minutes_generator = minutes_generator
+        self.host = None
+        self.handlers = {}
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     def bind(self, host):
@@ -66,10 +84,70 @@ class EnterpriseService:
             raise ValueError('enterprise_requires_core_store')
         if any(domain in host.enterprise_hosts for domain in ('enterprise_finance', 'enterprise_meetings', 'enterprise_access')):
             raise ValueError('duplicate_enterprise_host_binding')
-        host.bind_enterprise('enterprise_finance', lambda r: self.call('finance', r))
-        host.bind_enterprise('enterprise_meetings', lambda r: self.call('meetings', r))
+        self.handlers = {'finance': lambda r: self.call('finance', r),
+                         'meetings': lambda r: self.call('meetings', r)}
+        host.bind_enterprise('enterprise_finance', self.handlers['finance'])
+        host.bind_enterprise('enterprise_meetings', self.handlers['meetings'])
         host.bind_enterprise('enterprise_access', self.read_context)
+        self.host = host
         return self
+
+    def _lifecycle(self, domain, operation):
+        if self.lifecycle_status is None:
+            return None
+        try:
+            status = self.lifecycle_status(domain, operation)
+        except Exception as exc:
+            raise ServiceUnavailable('enterprise_lifecycle_unavailable') from exc
+        if status is not None and status not in ('paused', 'retired', 'failed'):
+            raise ServiceUnavailable('enterprise_lifecycle_invalid')
+        return status
+
+    def _enforce_lifecycle(self, domain, operation):
+        status = self._lifecycle(domain, operation)
+        if status is not None:
+            raise ServiceUnavailable('enterprise_action_' + status + ':' + operation)
+
+    def _operations(self):
+        # Availability describes configured host paths, not per-object permission
+        # or a guarantee that a particular document/provider request succeeds.
+        with self.store._lock:
+            tables = {row[0] for row in self.store.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+        bound = {d: self.host is not None and
+                 self.host.enterprise_hosts.get('enterprise_' + d) is self.handlers.get(d)
+                 for d in ('finance', 'meetings')}
+        finance = bound['finance'] and callable(self.finance_key) and {'finance_documents', 'finance_revisions'} <= tables
+        meetings = bound['meetings'] and 'enterprise_transcript_revisions' in tables
+        from assisthub_core.enterprise_finance import jobs
+        configured = {
+            'list_materials': bound['finance'] and callable(self.material_listing),
+            'get_revision': finance,
+            'revise': finance,
+            'revise_cell': finance and 'finance_edit_receipts' in tables and callable(getattr(jobs, 'edit_cell', None)),
+            # The consumer asks natural questions and exports a saved answer.
+            # F02-Q's fact-ID primitive alone is not that host callable.
+            'answer': False, 'export': False,
+            'load_transcript': meetings, 'save_transcript': meetings,
+            'get_minutes': meetings and 'enterprise_minutes' in tables and callable(self.minutes_generator),
+            'confirm_action': meetings and {'enterprise_minutes', 'meeting_action_intents', 'tasks', 'task_events'} <= tables,
+            'receipt': meetings and 'meeting_action_intents' in tables,
+            'receipt_by_key': meetings and 'meeting_action_intents' in tables,
+        }
+        result = {}
+        for operation, available in configured.items():
+            domain = 'finance' if operation in FINANCE or operation == 'revise_cell' else 'meetings'
+            lifecycle_op = 'revise' if operation == 'revise_cell' else operation
+            result[operation] = self._lifecycle(domain, lifecycle_op) or ('available' if available else 'unconfigured')
+        return result
+
+    @staticmethod
+    def _capability(operations, names):
+        states = [operations[name] for name in names]
+        for state in ('available', 'failed', 'paused', 'retired'):
+            if state in states:
+                return state
+        return 'unconfigured'
 
     def read_context(self, request):
         _fields(request, ('selector', 'operation', 'args'))
@@ -84,15 +162,15 @@ class EnterpriseService:
             check = CurrentPolicyProjection(source, binding, Policy, self.clock)
             if not check('enterprise', 'context', 'read'):
                 raise ServiceRejected('enterprise_authorization_denied')
-            # The frozen schema has no per-action state. Until every exposed
-            # action is wired, claiming a whole domain available is misleading.
-            capabilities = dict(finance='unconfigured', meetings='unconfigured',
+            operations = self._operations()
+            capabilities = dict(finance=self._capability(operations, ('list_materials', 'get_revision', 'revise')),
+                                meetings=self._capability(operations, ('load_transcript', 'save_transcript')),
                                 browser='unconfigured')
             if not check('enterprise', 'context', 'read'):
                 raise ServiceRejected('enterprise_authorization_denied')
             return dict(version='enterprise-context/1', session_id=binding.session,
                         customer_id=binding.customer, principal_id=binding.principal,
-                        capabilities=capabilities)
+                        capabilities=capabilities, operations=operations)
 
     def call(self, domain, request):
         _fields(request, ('selector', 'operation', 'args'))
@@ -109,8 +187,9 @@ class EnterpriseService:
             except ImportError as exc:
                 raise ServiceUnavailable('enterprise_policy_projection_unconfigured') from exc
             check = CurrentPolicyProjection(source, binding, Policy, self.clock)
-            if op in ('answer', 'export', 'get_minutes', 'confirm_action'):
-                raise ServiceUnavailable('enterprise_action_unconfigured:' + op)
+            self._enforce_lifecycle(domain, op)
+            if op in ('confirm_action', 'receipt', 'receipt_by_key'):
+                return self._confirmation(binding, check, op, args)
             if op == 'list_materials':
                 _fields(args, ())
                 if self.material_listing is None:
@@ -125,34 +204,56 @@ class EnterpriseService:
                         raise ServiceUnavailable('enterprise_material_listing_invalid')
                     if check('financial_document', item['document_id'], 'read'):
                         visible.append(dict(item))
+                self._enforce_lifecycle(domain, op)
                 return _result('c-f/1.0', visible)
             id_field = 'document_id' if domain == 'finance' else 'transcript_id'
             obj = args.get(id_field)
             if not _text(obj):
                 raise ContractError('invalid_enterprise_object')
             kind = 'financial_document' if domain == 'finance' else 'transcript'
-            action = 'write' if op in ('revise', 'save_transcript') else 'read'
+            action = 'write' if op in ('revise', 'save_transcript', 'get_minutes') else ('export' if op == 'export' else 'read')
             if not check(kind, obj, action):
                 raise ServiceRejected('enterprise_authorization_denied')
             try:
                 with _transaction(self.store) as conn:
                     if domain == 'finance':
-                        result = self._finance(conn, binding.customer, op, obj, args)
+                        result = self._finance(conn, binding, check, op, obj, args)
                     else:
-                        result = self._meeting(conn, binding.customer, op, obj, args)
+                        result = self._meeting(conn, binding.customer, check, op, obj, args)
+                    self._enforce_lifecycle(domain, op)
                     if not check(kind, obj, action):
                         raise ServiceRejected('enterprise_authorization_denied')
+                    self._enforce_lifecycle(domain, op)
                     return result
+            except PermissionError as exc:
+                raise ServiceRejected('enterprise_authorization_denied') from exc
             except (ValueError, KeyError, TypeError) as exc:
                 raise ContractError('invalid_or_stale_enterprise_revision') from exc
 
-    def _finance(self, conn, customer, op, document, args):
+    def _finance(self, conn, binding, check, op, document, args):
+        customer = binding.customer
         if self.finance_key is None:
             raise ServiceUnavailable('enterprise_finance_key_unconfigured')
         key = self.finance_key(customer, document)
         if not _text(key):
             raise ServiceUnavailable('enterprise_finance_key_unavailable')
         repo = SQLiteRepository(self.store, caller_owned=True)
+        if op in ('answer', 'export'):
+            _fields(args, ('document_id', 'revision', 'fact_ids'))
+            from assisthub_core.enterprise_finance.answers import SQLiteRevisionReader, answer
+            from assisthub_core.enterprise_finance.exports import export
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='finance_jobs'").fetchone() is None:
+                raise ServiceUnavailable('enterprise_finance_evidence_unconfigured')
+            def permission(request):
+                allowed = check('financial_document', document, request['action'])
+                return dict(version='c-a/1.0', request=request, outcome='allow' if allowed else 'deny',
+                            reason=None if allowed else 'denied')
+            reader = SQLiteRevisionReader(repo, self.finance_key)
+            payload = (answer if op == 'answer' else export)(reader, permission, customer=customer,
+                principal=binding.principal, document=document, revision=args['revision'], fact_ids=args['fact_ids'])
+            if op == 'export':
+                payload = payload.decode('utf-8')
+            return _result('c-f/1.0', payload)
         if op == 'get_revision':
             _fields(args, ('document_id', 'revision'))
             if not _text(args['revision']):
@@ -186,8 +287,67 @@ class EnterpriseService:
         save_revision(repo, key, args['expected'], args['revision'], cells)
         return _result('c-f/1.0', dict(document_id=document, revision=args['revision'], cells=args['cells']))
 
-    def _meeting(self, conn, customer, op, transcript_id, args):
+    def _minutes_service(self, conn, customer, check):
+        from assisthub_core.enterprise_meetings.minutes import MinutesService
+        from assisthub_core.enterprise_meetings.minutes_repository import SQLiteMinutesRepository
+        def authority(request):
+            return (request.get('domain_id') == customer and
+                    check('transcript', request.get('transcript_id'),
+                          'write' if request.get('action') == 'generate_minutes' else 'read'))
+        return MinutesService(SQLiteTranscriptRepository(conn, customer),
+                              SQLiteMinutesRepository(conn), authority, self.minutes_generator)
+
+    def _confirmation(self, binding, check, op, args):
+        from assisthub_core.enterprise_meetings.actions import ConfirmationService, minutes_resolver
+        with self.store._lock:
+            tables = {row[0] for row in self.store.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+        required = {'meeting_action_intents'}
+        if op == 'confirm_action':
+            required |= {'enterprise_minutes', 'enterprise_transcript_revisions', 'tasks', 'task_events'}
+        if not required <= tables:
+            raise ServiceUnavailable('enterprise_action_unconfigured:' + op)
+        if not check('enterprise', 'context', 'read'):
+            raise ServiceRejected('enterprise_authorization_denied')
+        def authorize(identity, intent, operation):
+            allowed = (identity == binding and intent.get('tenant') == binding.customer and
+                       check('meeting_action', intent.get('proposal'),
+                             'write' if op == 'confirm_action' else 'read'))
+            self._enforce_lifecycle('meetings', op)
+            return allowed
+        service = ConfirmationService(
+            self.store, lambda identity: identity.customer,
+            minutes_resolver(lambda conn, identity: self._minutes_service(conn, identity.customer, check),
+                             lambda identity: identity.customer), authorize, self.clock)
+        try:
+            if op == 'confirm_action':
+                payload = service.confirm(binding, args)
+            elif op == 'receipt_by_key':
+                _fields(args, ('idempotency_key',))
+                payload = service.receipt_by_key(binding, args['idempotency_key'])
+            else:
+                _fields(args, ('receipt_id',))
+                payload = service.receipt(binding, args['receipt_id'])
+            # Confirmation checks lifecycle inside its Core transaction; a
+            # post-commit failure would misreport an already-created task.
+            if op != 'confirm_action':
+                if not check('enterprise', 'context', 'read'):
+                    raise ServiceRejected('enterprise_authorization_denied')
+                self._enforce_lifecycle('meetings', op)
+            return _result('c-m/1.0', payload)
+        except PermissionError as exc:
+            raise ServiceRejected('enterprise_authorization_denied') from exc
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ContractError('invalid_or_stale_enterprise_revision') from exc
+
+    def _meeting(self, conn, customer, check, op, transcript_id, args):
         repo = SQLiteTranscriptRepository(conn, customer)
+        if op == 'get_minutes':
+            _fields(args, ('transcript_id', 'revision'))
+            if self.minutes_generator is None or conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='enterprise_minutes'").fetchone() is None:
+                raise ServiceUnavailable('enterprise_minutes_unconfigured')
+            payload = self._minutes_service(conn, customer, check).generate(args)
+            return _result('c-m/1.0', payload)
         if op == 'load_transcript':
             _fields(args, ('transcript_id',))
             history = repo.history(transcript_id)

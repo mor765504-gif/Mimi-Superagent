@@ -128,6 +128,11 @@ class CoreClient:
         return self.call('memory', {'selector': selector, 'operation': operation,
                                     'args': {} if args is None else args})
 
+    def enterprise_meetings(self, selector, operation, args=None):
+        """Call a meeting operation through the privileged host socket."""
+        return self.call('enterprise_meetings', {'selector': selector, 'operation': operation,
+                         'args': {} if args is None else args})
+
     def enterprise_access(self, selector):
         """Read current enterprise context through the privileged host socket."""
         return self.call('enterprise_access', {'selector': selector,

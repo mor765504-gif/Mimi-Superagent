@@ -1,5 +1,4 @@
 import sqlite3
-from pathlib import Path
 from datetime import datetime, timezone
 import os
 import subprocess
@@ -9,7 +8,6 @@ from assisthub_core.enterprise_meetings.actions import prepare, execute, execute
 from assisthub_core.enterprise_meetings.action_repository import ActionRepository
 from assisthub_core.store import Store
 
-SQL = Path(__file__).parents[1] / 'assisthub_core/enterprise_meetings/actions.pending.sql'
 B = {'tenant': 't', 'proposal': 'p', 'revision': 1, 'assignee': 'a', 'task': {'title': 'work'}}
 ALLOW = lambda binding: True
 
@@ -28,8 +26,9 @@ class Port:
         return self.effects.get(key)
 
 def setup(tmp_path):
+    with Store(tmp_path / 'core.db', tmp_path / 'blobs'):
+        pass
     conn = sqlite3.connect(tmp_path / 'core.db')
-    conn.executescript(SQL.read_text())
     return conn, ActionRepository(conn)
 
 def test_replay_conflict_and_reopen(tmp_path):
@@ -76,7 +75,6 @@ NOW = datetime(2026, 10, 28, tzinfo=timezone.utc)
 def test_real_core_task_association_replay_and_rollback(tmp_path):
     with Store(tmp_path / 'core.db', tmp_path / 'blobs') as store:
         c = store.conn
-        c.executescript(SQL.read_text())
         r = ActionRepository(c)
         with pytest.raises(RuntimeError, match='transaction'):
             execute_core(r, 'k', B, ALLOW, NOW)
@@ -98,8 +96,8 @@ def test_real_core_task_association_replay_and_rollback(tmp_path):
 
 def test_real_process_death_after_committed_task_recovers_by_key(tmp_path):
     db = tmp_path / 'core.db'
-    with Store(db, tmp_path / 'blobs') as store:
-        store.conn.executescript(SQL.read_text())
+    with Store(db, tmp_path / 'blobs'):
+        pass
     script = '''
 import os, sqlite3
 from datetime import datetime, timezone
@@ -134,7 +132,6 @@ def test_real_core_unknown_absence_and_foreign_key_collision(tmp_path):
     from assisthub_core import tasks
     with Store(tmp_path / 'core.db', tmp_path / 'blobs') as store:
         c = store.conn
-        c.executescript(SQL.read_text())
         r = ActionRepository(c)
         c.execute('BEGIN IMMEDIATE')
         prepare(r, 'unknown', B, ALLOW)
@@ -149,7 +146,6 @@ def test_real_core_unknown_absence_and_foreign_key_collision(tmp_path):
 def test_real_core_failed_association_rolls_back_task(tmp_path, monkeypatch):
     with Store(tmp_path / 'core.db', tmp_path / 'blobs') as store:
         c = store.conn
-        c.executescript(SQL.read_text())
         r = ActionRepository(c)
         def fail(*args):
             raise RuntimeError('association failed')
@@ -182,7 +178,6 @@ def test_host_confirmation_concurrency_restart_and_authorization(tmp_path):
         return ConfirmationService(store, lambda who: who['tenant'], resolve,
                                    lambda who, binding, operation: who['allowed'], lambda: NOW)
     with Store(db, blobs) as store:
-        store.conn.executescript(SQL.read_text())
         svc = service(store)
         barrier = Barrier(8)
         def confirm():
@@ -213,7 +208,6 @@ def test_host_confirmation_concurrency_restart_and_authorization(tmp_path):
 def test_host_unknown_absence_never_creates(tmp_path):
     from assisthub_core.enterprise_meetings.actions import ConfirmationService
     with Store(tmp_path / 'core.db', tmp_path / 'blobs') as store:
-        store.conn.executescript(SQL.read_text())
         svc = ConfirmationService(store, lambda who: who, lambda *args: B,
                                   lambda *args: True, lambda: NOW)
         key = svc._id('t', 'k')
@@ -252,7 +246,6 @@ def test_minutes_resolver_exact_immutable_action():
 def test_host_revocation_at_effect_boundary_rolls_back(tmp_path):
     from assisthub_core.enterprise_meetings.actions import ConfirmationService
     with Store(tmp_path / 'core.db', tmp_path / 'blobs') as store:
-        store.conn.executescript(SQL.read_text())
         checks = []
         def authority(identity, binding, operation):
             checks.append(operation)
