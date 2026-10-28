@@ -1,7 +1,7 @@
 """Synthetic structured-table adapter, not a PDF/OCR or production parser."""
 from dataclasses import dataclass
 
-from core.assisthub_core.enterprise_finance.parsing import CellProvenance, ExtractedCell, ParsedDocument
+from assisthub_core.enterprise_finance.parsing import CellProvenance, ExtractedCell, ParsedDocument
 
 
 @dataclass(frozen=True)

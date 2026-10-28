@@ -7,10 +7,29 @@ import tempfile
 from pathlib import Path
 
 from adapters.enterprise_finance.parser import SyntheticDocument, SyntheticFinancialParser
-from core.assisthub_core.enterprise_finance.parsing import CellProvenance
+from assisthub_core.enterprise_finance.parsing import CellProvenance
 
 
 class ParsingTests(unittest.TestCase):
+    def test_external_loading_uses_canonical_core_types(self):
+        root = Path(__file__).resolve().parents[2]
+        code = """import importlib.util, sys
+from assisthub_core.enterprise_finance.parsing import CellProvenance, ExtractedCell, ParsedDocument
+spec = importlib.util.spec_from_file_location('finance_adapter', sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+result = module.SyntheticFinancialParser().parse('doc', 'r1', module.SyntheticDocument(((((\"value\",),),),)))
+assert type(result) is ParsedDocument
+assert type(result.cells[0]) is ExtractedCell
+assert type(result.cells[0].provenance) is CellProvenance
+assert 'core.assisthub_core.enterprise_finance.parsing' not in sys.modules
+"""
+        env = dict(os.environ, PYTHONPATH=str(root / "core"), PYTHONDONTWRITEBYTECODE="1")
+        with tempfile.TemporaryDirectory() as cwd:
+            subprocess.run([sys.executable, "-c", code, str(root / "adapters/enterprise_finance/parser.py")],
+                           cwd=cwd, env=env, check=True, text=True)
+
     def test_candidate_wire_against_independent_cf_validator(self):
         authority = str(Path(__file__).resolve().parents[2] / 'core')
         source = SyntheticDocument(pages=(
