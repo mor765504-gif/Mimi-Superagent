@@ -1,4 +1,3 @@
-import importlib.util
 import pathlib
 import sys
 import unittest
@@ -6,6 +5,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from assisthub_core.enterprise_contracts import fixture_matches_allow, make_ca_response
+from assisthub_core.enterprise_auth import grants, policy
 from deploy.mimi_cli.enterprise_binding import (EnterpriseBinding, HostBinding,
                                                 CurrentPolicyProjection, TrustedProjection)
 
@@ -79,18 +79,8 @@ class BindingTests(unittest.TestCase):
 class CanonicalPolicyIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Load the T01-P owner's current modules without replacing I-D's package.
-        import types
-        path = pathlib.Path('/Users/run176504/Documents/Codex/assisthub-wt/d03-t01p-20261029/core/assisthub_core/enterprise_auth')
-        package = types.ModuleType('_t01p_policy_test')
-        package.__path__ = [str(path)]
-        sys.modules[package.__name__] = package
-        for name in ('grants', 'policy'):
-            spec = importlib.util.spec_from_file_location(package.__name__ + '.' + name, path / (name + '.py'))
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[spec.name] = module
-            spec.loader.exec_module(module)
-            setattr(cls, name, module)
+        cls.grants = grants
+        cls.policy = policy
 
     def test_current_policy_and_host_switch_revoke(self):
         from dataclasses import replace

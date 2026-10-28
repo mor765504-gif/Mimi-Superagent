@@ -4,7 +4,11 @@ Fixture port: repository.read_revision(customer, document, revision) returns a
 mapping with document_id, revision and facts. Each fact has id, payload and
 sources; payload and source cells use the I-D C-F fragment shapes. The
 permission callable accepts a C-A request and returns its bound response.
-Neither port provides production authorization fencing.
+Neither port provides production authorization fencing. For natural questions,
+the host must supply a configurable selector/answerer that maps a question and
+authorized evidence to selected fact IDs and a response, handles missing or
+ambiguous evidence, and preserves citations. The bounded fact-ID operation is
+an evidence primitive, not a fixed-question evaluation gate or an answerer.
 """
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
@@ -24,20 +28,28 @@ class SQLiteRevisionReader:
     resolve_key must bind the customer and document to the repository key; the
     finance schema itself does not provide tenant isolation. The caller owns
     the Core writer lock and an active transaction for the entire operation.
-    Revision contents must already be an evidence snapshot; this adapter does
-    not derive or verify facts from cells.
+    job_key selects a completed job, or None requires an unambiguous result.
+    Associations are caller supplied and unverified, not extracted truth.
     """
-    def __init__(self, repository, resolve_key):
+    def __init__(self, repository, resolve_key, job_key=None):
         if not getattr(repository, 'caller_owned', False) or not callable(resolve_key):
             raise ValueError('caller-owned repository and key resolver required')
+        if job_key is not None and not _text(job_key):
+            raise ValueError('invalid job key')
         self.repository = repository
         self.resolve_key = resolve_key
+        self.job_key = job_key
 
     def read_revision(self, customer, document, revision):
         key = self.resolve_key(customer, document)
         if not _text(key):
             raise EvidenceError('document binding unavailable')
-        return self.repository.read_revision(key, revision)
+        data = self.repository.read_completed_evidence(key, revision, self.job_key)
+        data['document_id'] = document
+        for fact in data['facts']:
+            for source in fact['sources']:
+                source['document_id'] = document
+        return data
 
 
 def _text(value):
@@ -86,6 +98,7 @@ def _snapshot(repository, customer, document, revision):
 
 
 def answer(repository, permission, *, customer, principal, document, revision, fact_ids):
+    """Return bounded selected facts; natural-question selection is a separate caller contract."""
     if not all(_text(x) for x in (customer, principal, document, revision)) or not isinstance(fact_ids, (list, tuple)) or not fact_ids or len(fact_ids) > MAX_FACTS or any(not _text(x) for x in fact_ids) or len(set(fact_ids)) != len(fact_ids):
         raise EvidenceError('invalid request')
     _authorize(permission, customer, principal, document, 'read')

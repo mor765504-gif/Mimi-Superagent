@@ -9,7 +9,7 @@ from unittest.mock import patch
 from assisthub_core import contracts
 from assisthub_core.store import Store, MIGRATIONS
 
-TABLES = {'finance_documents', 'finance_revisions', 'finance_jobs', 'finance_attempts', 'enterprise_transcript_revisions'}
+TABLES = {'finance_documents', 'finance_revisions', 'finance_jobs', 'finance_attempts', 'finance_edit_receipts', 'enterprise_minutes', 'enterprise_transcript_revisions'}
 
 class EnterpriseMigration(unittest.TestCase):
     def setUp(self):
@@ -57,12 +57,15 @@ class EnterpriseMigration(unittest.TestCase):
             self.open()
         with sqlite3.connect(self.db) as conn:
             self.assertEqual(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '35')
-            self.assertIsNone(conn.execute("SELECT name FROM sqlite_master WHERE name='finance_documents'").fetchone())
+            self.assertFalse(TABLES.intersection({r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name != 'finance_jobs'")}))
+            self.assertEqual([r[1] for r in conn.execute('PRAGMA table_info(finance_jobs)')], ['collision'])
             self.assertEqual(conn.execute('SELECT count(*) FROM tasks').fetchone()[0], 1)
             self.assertEqual(conn.execute('SELECT count(*) FROM source_events').fetchone()[0], 1)
 
-    def test_candidate_adapters_with_real_store(self):
+    def test_adapters_with_real_store(self):
         finance = importlib.import_module('assisthub_core.enterprise_finance.repository')
+        jobs = importlib.import_module('assisthub_core.enterprise_finance.jobs')
+        from assisthub_core.enterprise_contracts import validate_cf_cell
         transcript = importlib.import_module('assisthub_core.enterprise_meetings.transcript')
         repo = importlib.import_module('assisthub_core.enterprise_meetings.transcript_repository')
         store = self.open()
@@ -72,10 +75,16 @@ class EnterpriseMigration(unittest.TestCase):
             f.create_revision('doc', None, 'r1', [])
         with store._lock:
             store.conn.execute('BEGIN IMMEDIATE')
-            f.create_revision('doc', None, 'r1', [{'value': 3}])
-            self.assertEqual(f.read_revision('doc', 'r1'), [{'value': 3}])
+            cell = dict(document_id='doc', revision='r1', page=1, table=1,
+                        row=1, column=1, text='3', verification_status='unverified')
+            validate_cf_cell(cell)
+            jobs.save_revision(f, 'doc', None, 'r1', [cell])
+            self.assertEqual(f.read_revision('doc', 'r1'), [cell])
             job = f.begin('job', 'doc', 'r1')
-            f.complete('job', job['attempt'], {'ok': True})
+            facts = [dict(value='3', currency='USD', unit='ones', period='2026')]
+            completed = jobs.complete_processing(f, 'job', job['attempt'], facts)
+            self.assertEqual(completed['result'], facts)
+            self.assertEqual(completed['state'], 'complete')
             rev = transcript.TranscriptRevision('tr', 1, (transcript.Segment('hello', 0, 100),))
             self.assertTrue(t.append_if_current(rev, 0))
             self.assertEqual(t.history('tr'), (rev,))
@@ -86,3 +95,24 @@ class EnterpriseMigration(unittest.TestCase):
             store.conn.execute('ROLLBACK')
         self.assertEqual(store.conn.execute('SELECT count(*) FROM finance_documents').fetchone()[0], 0)
         self.assertEqual(store.conn.execute('SELECT count(*) FROM enterprise_transcript_revisions').fetchone()[0], 0)
+
+    def test_transcript_commit_reopen_and_domain_scope(self):
+        from assisthub_core.enterprise_meetings.transcript import Segment, TranscriptRevision
+        from assisthub_core.enterprise_meetings.transcript_repository import SQLiteTranscriptRepository
+        store = self.open()
+        a = SQLiteTranscriptRepository(store.conn, 'a')
+        b = SQLiteTranscriptRepository(store.conn, 'b')
+        revision = TranscriptRevision('tr', 1, (Segment('hello', 0, 100),))
+        with self.assertRaises(RuntimeError):
+            a.append_if_current(revision, 0)
+        with store._lock:
+            store.conn.execute('BEGIN IMMEDIATE')
+            self.assertTrue(a.append_if_current(revision, 0))
+            self.assertFalse(a.append_if_current(revision, 0))
+            self.assertTrue(b.append_if_current(revision, 0))
+            store.conn.commit()
+        store.close()
+        store = self.open()
+        self.assertEqual(SQLiteTranscriptRepository(store.conn, 'a').history('tr'), (revision,))
+        self.assertEqual(SQLiteTranscriptRepository(store.conn, 'b').latest('tr'), revision)
+        self.assertEqual(SQLiteTranscriptRepository(store.conn, 'c').history('tr'), ())

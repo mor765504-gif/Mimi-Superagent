@@ -54,6 +54,9 @@ class FakeRepository:
             require_current(self._documents[job['document_id']]['current'], job['revision'])
             if job['state'] != 'running' or job['attempt'] != attempt:
                 raise ValueError('stale attempt')
+            if isinstance(result, dict):
+                from .jobs import validate_sourced_result
+                validate_sourced_result(result, key, attempt, job['document_id'], job['revision'], self._documents[job['document_id']]['revisions'][job['revision']])
             job['result'] = deepcopy(result)
             job['state'] = 'complete'
             return deepcopy(job)
@@ -133,6 +136,29 @@ class SQLiteRepository:
                 raise KeyError(revision)
             return json.loads(row[0])
 
+    def read_completed_evidence(self, document_id, revision, job_key=None):
+        """Select exactly one completed sourced result for the current revision."""
+        import json
+        from .jobs import validate_sourced_result
+        with self._guard():
+            if self.caller_owned and not self.store.conn.in_transaction:
+                raise RuntimeError('caller-owned mode requires an active transaction and writer lock')
+            conn = self.store.conn
+            doc = conn.execute('SELECT current_revision FROM finance_documents WHERE document_id=?', (document_id,)).fetchone()
+            if doc is None:
+                raise KeyError(document_id)
+            require_current(doc[0], revision)
+            cells = self.read_revision(document_id, revision)
+            rows = conn.execute("SELECT job_key,document_id,revision,attempt,state,result_json FROM finance_jobs WHERE document_id=? AND revision=? AND state='complete'", (document_id, revision)).fetchall()
+            if job_key is not None:
+                rows = [row for row in rows if row[0] == job_key]
+            else:
+                rows = [row for row in rows if isinstance(json.loads(row[5]), dict) and json.loads(row[5]).get('type') == 'sourced-evidence/1']
+            if len(rows) != 1:
+                raise ValueError('completed evidence missing or ambiguous')
+            row = rows[0]
+            return validate_sourced_result(json.loads(row[5]), row[0], row[3], document_id, revision, cells)
+
     def lookup_edit(self, request_key):
         """Return a committed receipt after reopen, or None if absent."""
         import json
@@ -206,6 +232,11 @@ class SQLiteRepository:
             require_current(current[0], job['revision'])
             if job['state'] != 'running' or job['attempt'] != attempt:
                 raise ValueError('stale attempt')
+            if isinstance(result, dict):
+                import json
+                from .jobs import validate_sourced_result
+                row = conn.execute('SELECT cells_json FROM finance_revisions WHERE document_id=? AND revision=?', (job['document_id'], job['revision'])).fetchone()
+                validate_sourced_result(result, key, attempt, job['document_id'], job['revision'], json.loads(row[0]))
             conn.execute("UPDATE finance_jobs SET state='complete',result_json=? WHERE job_key=?", (self._json(result), key))
             conn.execute("UPDATE finance_attempts SET state='complete' WHERE job_key=? AND attempt=?", (key, attempt))
             job.update(state='complete', result=deepcopy(result))

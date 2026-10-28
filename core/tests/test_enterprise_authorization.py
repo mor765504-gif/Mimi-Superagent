@@ -76,19 +76,13 @@ class AuthorizationTests(unittest.TestCase):
         self.assertFalse(self.check(domain=' ').allowed)
 
 
-# These cross-package tests run when the T01-H and I-D candidates are present
-# in the same source tree. The standalone T01-P package does not contain them.
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-HAS_CONSUMER = (ROOT / 'deploy/mimi_cli/enterprise_binding.py').is_file()
-HAS_CONTRACT = (ROOT / 'core/assisthub_core/enterprise_contracts.py').is_file()
-if HAS_CONSUMER and HAS_CONTRACT:
-    from deploy.mimi_cli import enterprise_binding as binding_module
-    from deploy.mimi_cli.enterprise_binding import EnterpriseBinding, HostBinding
-    from assisthub_core.enterprise_contracts import fixture_matches_allow, make_ca_response
+from deploy.mimi_cli import enterprise_binding as binding_module
+from deploy.mimi_cli.enterprise_binding import EnterpriseBinding, HostBinding
+from assisthub_core.enterprise_contracts import fixture_matches_allow, make_ca_response
 
 
-@unittest.skipUnless(HAS_CONSUMER and HAS_CONTRACT, 'requires T01-H and I-D candidates')
 class ProducerConsumerTests(unittest.TestCase):
     def setUp(self):
         class Host:
@@ -153,9 +147,6 @@ class ProducerConsumerTests(unittest.TestCase):
         self.assertEqual(len(self.requests), 3)
 
 
-@unittest.skipUnless(HAS_CONSUMER and HAS_CONTRACT and
-                     hasattr(binding_module if HAS_CONSUMER and HAS_CONTRACT else None, 'CurrentPolicyProjection'),
-                     'requires T01-H current policy projection')
 class CurrentProjectionTests(unittest.TestCase):
     def setUp(self):
         class Source:

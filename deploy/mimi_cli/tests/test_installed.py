@@ -64,6 +64,18 @@ work = 'work:'+binding['profile']
 readonly = 'shared:reference'
 host = CoreClient(root/'run/host.sock', timeout=2)
 public = CoreClient(root/'run/core.sock', timeout=2)
+from assisthub_core.core_protocol import ENTERPRISE_HOST_OPS, OPS
+from assisthub_core.service_host import HOST_ONLY_OPS, SERVICE_OPS
+assert ENTERPRISE_HOST_OPS == ('enterprise_finance', 'enterprise_meetings')
+assert set(ENTERPRISE_HOST_OPS) <= set(OPS) & set(HOST_ONLY_OPS) & set(SERVICE_OPS)
+for domain in ENTERPRISE_HOST_OPS:
+    for client, expected in ((public, 'SERVICE_REJECTED'), (host, 'SERVICE_UNAVAILABLE')):
+        try:
+            client.call(domain, {})
+        except CoreError as exc:
+            assert exc.code == expected, (domain, exc.code, expected)
+        else:
+            raise AssertionError('unconfigured enterprise domain unexpectedly available: '+domain)
 selector = transport['selectors'][work]['selector']
 read_selector = transport['selectors'][readonly]['selector']
 
@@ -514,6 +526,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'core/assisthub_core/schema_v33.sql',
             'core/assisthub_core/schema_v34.sql',
             'core/assisthub_core/schema_v35.sql',
+            'core/assisthub_core/schema_v36.sql',
             # CLI_FILES (11)
             'deploy/mimi_cli/__init__.py',
             'deploy/mimi_cli/__main__.py',

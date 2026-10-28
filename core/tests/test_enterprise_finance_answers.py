@@ -1,5 +1,4 @@
 import json
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -49,61 +48,98 @@ class AnswerTest(unittest.TestCase):
         with self.assertRaises(PermissionError): export(self.repo, permission, **self.args)
 
 
-@unittest.skipUnless(os.environ.get('F02_J_FINANCE_DIR'), 'F02-J candidate path not supplied')
 class SQLiteAnswerIntegrationTest(unittest.TestCase):
-    def test_caller_owned_snapshot_and_policy(self):
-        # Load the actual sibling candidate, without copying it into this package.
-        import assisthub_core.enterprise_finance as finance
+    def test_actual_producers_store_selection_reopen_and_rollback(self):
         from assisthub_core.store import Store
-        finance.__path__.append(os.environ['F02_J_FINANCE_DIR'])
         from assisthub_core.enterprise_finance.repository import SQLiteRepository
+        from assisthub_core.enterprise_finance.jobs import save_revision, begin_processing, complete_processing, complete_sourced_processing, edit_cell
+        from adapters.enterprise_finance.parser import SyntheticDocument, SyntheticFinancialParser
+        from assisthub_core.enterprise_finance.facts import FinancialFact, SourcedFact
+        from assisthub_core.enterprise_finance.rules import calculate_with_lineage
+        from assisthub_core.enterprise_finance.revisions import StaleRevision
 
         with tempfile.TemporaryDirectory() as tmp:
-            with Store(Path(tmp) / 'core.sqlite', Path(tmp) / 'blobs') as store:
-                schema = Path(os.environ['F02_J_FINANCE_DIR'], 'schema.pending.sql').read_text()
-                store.conn.executescript(schema)
-                args = dict(customer='c', principal='p', document='d', revision='r1', fact_ids=['f'])
-                snapshot = Repo().data
+            path, blobs = Path(tmp) / 'core.sqlite', Path(tmp) / 'blobs'
+            store = Store(path, blobs)
+            try:
+                repo = SQLiteRepository(store)
+                parsed = SyntheticFinancialParser().parse(
+                    'c:d', 'r1', SyntheticDocument((((('12.5',), ('2',)),),)))
+                cells = [cell.to_cf_cell() for cell in parsed.cells]
+                save_revision(repo, 'c:d', None, 'r1', cells)
+                inputs = [SourcedFact('f'+str(i), FinancialFact(cell['text'], 'USD', 'million', '2025'), cell)
+                          for i, cell in enumerate(cells)]
+                calculated = calculate_with_lineage('add', *inputs)
+                facts = [dict(id='sum', payload=calculated['result'], sources=[item['cell'] for item in calculated['inputs']])]
+                job = begin_processing(repo, 'job', 'c:d', 'r1')
+                with self.assertRaises(ValueError):
+                    complete_sourced_processing(repo, 'job', job['attempt'] + 1, 'c:d', 'r1', facts)
+                with self.assertRaises(ValueError):
+                    complete_sourced_processing(repo, 'job', job['attempt'], 'other', 'r1', facts)
+                forged = json.loads(json.dumps(facts))
+                forged[0]['sources'][0]['text'] = 'forged'
+                with self.assertRaises(ValueError):
+                    complete_sourced_processing(repo, 'job', job['attempt'], 'c:d', 'r1', forged)
+                with self.assertRaises(ValueError):
+                    complete_sourced_processing(repo, 'job', job['attempt'], 'c:d', 'r1', [dict(facts[0], payload=dict(facts[0]['payload'], value='NaN'))])
+                complete_sourced_processing(repo, 'job', job['attempt'], 'c:d', 'r1', facts)
+                bare = begin_processing(repo, 'bare', 'c:d', 'r1')
+                complete_processing(repo, 'bare', bare['attempt'], [inputs[0].fact.to_wire()])
+                args = dict(customer='c', principal='p', document='d', revision='r1', fact_ids=['sum'])
+                resolve = lambda c, d: 'c:d' if (c, d) == ('c', 'd') else None
                 with store._lock:
                     store.conn.execute('BEGIN IMMEDIATE')
-                    repo = SQLiteRepository(store, caller_owned=True)
-                    reader = SQLiteRevisionReader(repo, lambda c, d: 'c:d' if (c, d) == ('c', 'd') else None)
-                    repo.create_revision('c:d', None, 'r1', snapshot)
-                    newer = json.loads(json.dumps(snapshot))
-                    newer['revision'] = 'r2'
-                    newer['facts'][0]['sources'][0]['revision'] = 'r2'
-                    newer['facts'][0]['payload']['value'] = '99'
-                    repo.create_revision('c:d', 'r1', 'r2', newer)
+                    owned = SQLiteRepository(store, caller_owned=True)
+                    reader = SQLiteRevisionReader(owned, resolve)
                     result = answer(reader, allow, **args)
-                    self.assertEqual(result, snapshot)
+                    self.assertEqual(result['facts'][0]['payload']['value'], '14.5')
+                    self.assertEqual([x['document_id'] for x in result['facts'][0]['sources']], ['d', 'd'])
                     self.assertEqual(json.loads(export(reader, allow, **args)), result)
-                    self.assertEqual(json.loads(export(reader, allow, **dict(args, revision='r2')))['facts'][0]['payload']['value'], '99')
                     with self.assertRaises(EvidenceError):
                         answer(reader, allow, **dict(args, customer='other'))
-                    calls = []
-                    def revoke(req):
-                        calls.append(req)
-                        return allow(req) if len(calls) == 1 else dict(allow(req), outcome='deny', reason='revoked')
-                    with self.assertRaises(PermissionError):
-                        answer(reader, revoke, **args)
-                    calls.clear()
-                    def revoke_export(req):
-                        if req['action'] == 'export':
-                            calls.append(req)
-                            if len(calls) == 2:
-                                return dict(allow(req), outcome='deny', reason='revoked')
-                        return allow(req)
-                    with self.assertRaises(PermissionError):
-                        export(reader, revoke_export, **args)
-                    malformed = json.loads(json.dumps(newer))
-                    malformed['revision'] = 'r3'
-                    repo.create_revision('c:d', 'r2', 'r3', malformed)
-                    with self.assertRaises(EvidenceError):
-                        answer(reader, allow, **dict(args, revision='r3'))
-                    with self.assertRaises(KeyError):
-                        answer(reader, allow, **dict(args, revision='absent'))
-                    self.assertTrue(store.conn.in_transaction)
-                    store.conn.execute('ROLLBACK')
-                with self.assertRaises(RuntimeError):
-                    answer(reader, allow, **args)
-                self.assertEqual(store.conn.execute('SELECT COUNT(*) FROM finance_revisions').fetchone()[0], 0)
+                    with self.assertRaises(ValueError):
+                        answer(SQLiteRevisionReader(owned, resolve, 'bare'), allow, **args)
+                    with self.assertRaises(ValueError):
+                        answer(SQLiteRevisionReader(owned, resolve, 'missing'), allow, **args)
+                    duplicate = begin_processing(owned, 'second', 'c:d', 'r1')
+                    complete_sourced_processing(owned, 'second', duplicate['attempt'], 'c:d', 'r1', facts)
+                    with self.assertRaises(ValueError): answer(reader, allow, **args)
+                    self.assertEqual(answer(SQLiteRevisionReader(owned, resolve, 'job'), allow, **args), result)
+                    store.conn.rollback()
+                store.close()
+                store = Store(path, blobs)
+                repo = SQLiteRepository(store)
+                with store._lock:
+                    store.conn.execute('BEGIN IMMEDIATE')
+                    reader = SQLiteRevisionReader(SQLiteRepository(store, caller_owned=True), resolve, 'job')
+                    self.assertEqual(answer(reader, allow, **args), result)
+                    store.conn.rollback()
+                self.assertEqual(store.conn.execute("SELECT count(*) FROM finance_jobs WHERE job_key='second'").fetchone()[0], 0)
+                pending = begin_processing(repo, 'pending', 'c:d', 'r1')
+                receipt = edit_cell(repo, dict(document_id='c:d', revision='r1', cell=cells[0], text='13', request_key='edit'))
+                with self.assertRaises(StaleRevision):
+                    complete_sourced_processing(repo, 'pending', pending['attempt'], 'c:d', 'r1', facts)
+                with store._lock:
+                    store.conn.execute('BEGIN IMMEDIATE')
+                    reader = SQLiteRevisionReader(SQLiteRepository(store, caller_owned=True), resolve, 'job')
+                    with self.assertRaises(StaleRevision): answer(reader, allow, **args)
+                    with self.assertRaises(ValueError): answer(reader, allow, **dict(args, revision=receipt['revision']))
+                    store.conn.rollback()
+                new_revision = receipt['revision']
+                new_cells = repo.read_revision('c:d', new_revision)
+                new_inputs = [SourcedFact('new'+str(i), FinancialFact(c['text'], 'USD', 'million', '2025'), c)
+                              for i, c in enumerate(new_cells)]
+                new_calc = calculate_with_lineage('add', *new_inputs)
+                new_facts = [dict(id='sum', payload=new_calc['result'], sources=[item['cell'] for item in new_calc['inputs']])]
+                new_job = begin_processing(repo, 'new-job', 'c:d', new_revision)
+                complete_sourced_processing(repo, 'new-job', new_job['attempt'], 'c:d', new_revision, new_facts)
+                with store._lock:
+                    store.conn.execute('BEGIN IMMEDIATE')
+                    reader = SQLiteRevisionReader(SQLiteRepository(store, caller_owned=True), resolve, 'new-job')
+                    updated = answer(reader, allow, **dict(args, revision=new_revision))
+                    self.assertEqual(updated['facts'][0]['payload']['value'], '15')
+                    self.assertEqual(updated['facts'][0]['sources'][0]['text'], '13')
+                    self.assertEqual(json.loads(export(reader, allow, **dict(args, revision=new_revision))), updated)
+                    store.conn.rollback()
+            finally:
+                store.close()

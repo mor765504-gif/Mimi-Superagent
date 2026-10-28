@@ -223,6 +223,7 @@ REGISTERED_CORE_FILES = (
     'core/assisthub_core/schema_v33.sql',
     'core/assisthub_core/schema_v34.sql',
     'core/assisthub_core/schema_v35.sql',
+    'core/assisthub_core/schema_v36.sql',
 )
 
 # Known UI26 source siblings outside that lifecycle closure. Recognize only these
@@ -253,6 +254,26 @@ KNOWN_UI26_SOURCE_FILES = (
     'core/assisthub_core/ui26_schema_routines_guard.sql',
     'core/assisthub_core/ui26_schema_workshop_flags.sql',
     'core/assisthub_core/ui26_schema_workshop_hold_stop.sql',
+    # Enterprise source siblings are recognized but are not part of the
+    # installed Student/lifecycle closure. Pending fragments are not migrations.
+    'core/assisthub_core/enterprise_contracts.py',
+    'core/assisthub_core/enterprise_auth/policy.py',
+    'core/assisthub_core/enterprise_auth/grants.py',
+    'core/assisthub_core/enterprise_meetings/minutes.py',
+    'core/assisthub_core/enterprise_meetings/minutes.pending.sql',
+    'core/assisthub_core/enterprise_meetings/minutes_repository.py',
+    'core/assisthub_core/enterprise_meetings/transcript.py',
+    'core/assisthub_core/enterprise_meetings/transcripts.pending.sql',
+    'core/assisthub_core/enterprise_meetings/transcript_repository.py',
+    'core/assisthub_core/enterprise_finance/facts.py',
+    'core/assisthub_core/enterprise_finance/answers.py',
+    'core/assisthub_core/enterprise_finance/exports.py',
+    'core/assisthub_core/enterprise_finance/parsing.py',
+    'core/assisthub_core/enterprise_finance/revisions.py',
+    'core/assisthub_core/enterprise_finance/schema.pending.sql',
+    'core/assisthub_core/enterprise_finance/rules.py',
+    'core/assisthub_core/enterprise_finance/jobs.py',
+    'core/assisthub_core/enterprise_finance/repository.py',
 )
 LARK_STATUS_FILES = (
     'adapters/lark_status/__init__.py',

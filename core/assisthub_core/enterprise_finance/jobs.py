@@ -58,3 +58,37 @@ def complete_processing(repo, key, attempt, facts):
             except InvalidOperation as exc:
                 raise ValueError('invalid value') from exc
     return repo.complete(key, attempt, facts)
+
+
+def complete_sourced_processing(repo, key, attempt, document_id, revision, facts):
+    """Complete with caller-associated C-F sources; association is unverified.
+
+    Each fact is {id, payload, sources}. The repository validates the exact
+    job binding and source cells atomically with completion.
+    """
+    if not all(_text(x) for x in (key, document_id, revision)) or type(attempt) is not int or attempt < 1:
+        raise ValueError('invalid completion binding')
+    return repo.complete(key, attempt, {'type': 'sourced-evidence/1', 'job_key': key,
+                         'document_id': document_id, 'revision': revision,
+                         'attempt': attempt, 'facts': facts})
+
+
+def validate_sourced_result(result, key, attempt, document_id, revision, cells):
+    """Validate stored associations against the exact saved C-F cells."""
+    from .answers import _snapshot
+    if (type(attempt) is not int or attempt < 1 or not isinstance(result, dict) or set(result) != {'type', 'job_key', 'document_id', 'revision', 'attempt', 'facts'}
+            or result['type'] != 'sourced-evidence/1' or result['job_key'] != key
+            or result['document_id'] != document_id or result['revision'] != revision
+            or type(result['attempt']) is not int or result['attempt'] != attempt):
+        raise ValueError('invalid evidence binding')
+    class Snapshot:
+        def read_revision(self, customer, document, rev):
+            return {'document_id': document_id, 'revision': revision, 'facts': result['facts']}
+    snapshot = _snapshot(Snapshot(), None, document_id, revision)
+    if not isinstance(cells, list):
+        raise ValueError('revision is not a cell list')
+    for fact in snapshot['facts']:
+        for source in fact['sources']:
+            if source not in cells:
+                raise ValueError('source is not a saved cell')
+    return snapshot

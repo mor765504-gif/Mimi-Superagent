@@ -1,7 +1,7 @@
 import unittest
 from copy import deepcopy
 from assisthub_core.enterprise_finance.repository import FakeRepository
-from assisthub_core.enterprise_finance.jobs import save_revision, begin_processing, complete_processing, edit_cell
+from assisthub_core.enterprise_finance.jobs import save_revision, begin_processing, complete_processing
 from assisthub_core.enterprise_finance.revisions import StaleRevision
 
 
@@ -64,6 +64,7 @@ class SQLiteJobsTest(unittest.TestCase):
             'finance_revisions': ['document_id', 'revision', 'cells_json'],
             'finance_jobs': ['job_key', 'document_id', 'revision', 'attempt', 'state', 'result_json'],
             'finance_attempts': ['job_key', 'attempt', 'state'],
+            'finance_edit_receipts': ['request_key', 'request_json', 'receipt_json'],
         }
         for table, columns in expected.items():
             self.assertEqual([row[1] for row in self.store.conn.execute(f'PRAGMA table_info({table})')], columns)
@@ -115,7 +116,7 @@ class SQLiteJobsTest(unittest.TestCase):
         from assisthub_core.store import Store
         save_revision(self.repo, 'doc', None, 'r1', [self.cell])
         request = dict(document_id='doc', revision='r1', cell=dict(self.cell), text='43', request_key='edit-1')
-        receipt = edit_cell(self.repo, request)
+        receipt = self.repo.edit_cell(request)
         self.assertEqual(receipt['base_revision'], 'r1')
         self.assertEqual(receipt['cell'], {k: self.cell[k] for k in ('page', 'table', 'row', 'column')})
         self.assertEqual(self.repo.read_revision('doc', 'r1'), [self.cell])
@@ -125,11 +126,11 @@ class SQLiteJobsTest(unittest.TestCase):
         self.repo.store = self.store
         self.assertEqual(self.repo.lookup_edit('edit-1'), receipt)
         self.assertIsNone(self.repo.lookup_edit('missing'))
-        self.assertEqual(edit_cell(self.repo, request), receipt)
+        self.assertEqual(self.repo.edit_cell(request), receipt)
         with self.assertRaises(ValueError):
-            edit_cell(self.repo, dict(request, text='different'))
+            self.repo.edit_cell(dict(request, text='different'))
         with self.assertRaises(StaleRevision):
-            edit_cell(self.repo, dict(request, request_key='new-key'))
+            self.repo.edit_cell(dict(request, request_key='new-key'))
         self.assertEqual(self.store.conn.execute('SELECT count(*) FROM finance_revisions').fetchone()[0], 2)
 
     def test_edit_outer_rollback_and_missing_locator(self):
@@ -139,7 +140,7 @@ class SQLiteJobsTest(unittest.TestCase):
         with self.store._lock:
             self.store.conn.execute('BEGIN IMMEDIATE')
             owned = SQLiteRepository(self.store, caller_owned=True)
-            receipt = edit_cell(owned, request)
+            receipt = owned.edit_cell(request)
             self.assertEqual(owned.lookup_edit('edit-rollback'), receipt)
             self.store.conn.rollback()
         self.assertIsNone(self.repo.lookup_edit('edit-rollback'))
@@ -147,9 +148,9 @@ class SQLiteJobsTest(unittest.TestCase):
             self.repo.read_revision('doc', receipt['revision'])
         bad = dict(request, cell=dict(self.cell, row=2))
         with self.assertRaises(ValueError):
-            edit_cell(self.repo, bad)
+            self.repo.edit_cell(bad)
         self.assertIsNone(self.repo.lookup_edit('edit-rollback'))
-        self.assertNotEqual(edit_cell(self.repo, request)['revision'], 'r1')
+        self.assertNotEqual(self.repo.edit_cell(request)['revision'], 'r1')
 
     def test_competing_edits_same_base(self):
         import threading
@@ -161,7 +162,7 @@ class SQLiteJobsTest(unittest.TestCase):
                 barrier.wait(timeout=5)
                 request = dict(document_id='doc', revision='r1', cell=dict(self.cell), text=key, request_key=key)
                 try:
-                    outcomes.append(('success', edit_cell(self.repo, request)))
+                    outcomes.append(('success', self.repo.edit_cell(request)))
                 except StaleRevision:
                     outcomes.append(('stale', key))
             except Exception as exc:
@@ -182,7 +183,7 @@ class SQLiteJobsTest(unittest.TestCase):
         self.store.conn.execute("CREATE TRIGGER fail_receipt BEFORE INSERT ON finance_edit_receipts BEGIN SELECT RAISE(ABORT, 'injected'); END")
         request = dict(document_id='doc', revision='r1', cell=dict(self.cell), text='43', request_key='failed')
         with self.assertRaises(sqlite3.IntegrityError):
-            edit_cell(self.repo, request)
+            self.repo.edit_cell(request)
         self.assertIsNone(self.repo.lookup_edit('failed'))
         self.assertEqual(self.store.conn.execute('SELECT current_revision FROM finance_documents').fetchone()[0], 'r1')
         self.assertEqual(self.store.conn.execute('SELECT count(*) FROM finance_revisions').fetchone()[0], 1)

@@ -21,9 +21,9 @@ from .interpretation import MailInterpretationService, StudentDeadlineService, v
 
 SERVICE_OPS = ('research', 'resources', 'learning', 'skills_release', 'promotions', 'learning_host', 'materials', 'memory', 'state_interpretation', 'student_admin', 'material_authority')
 HOST_ONLY_OPS = ('learning_host', 'skills_release', 'materials', 'memory', 'state_interpretation', 'student_admin', 'material_authority')
-from .core_protocol import UI26_HOST_OPS
-SERVICE_OPS += UI26_HOST_OPS
-HOST_ONLY_OPS += UI26_HOST_OPS
+from .core_protocol import UI26_HOST_OPS, ENTERPRISE_HOST_OPS
+SERVICE_OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS
+HOST_ONLY_OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS
 RESEARCH_OPERATIONS = frozenset(('create_research_request', 'begin_attempt',
     'cancel_research_request', 'attempt_active', 'record_research_result',
     'record_usage_refs', 'read_research_result'))
@@ -68,6 +68,7 @@ class CoreServiceHost:
         mail_bindings = validate_mail_bindings(mail_bindings)
         self.store = store
         self.ui26_hosts = dict(ui26_hosts or {})
+        self.enterprise_hosts = {}
         if set(self.ui26_hosts) - set(UI26_HOST_OPS):
             raise ValueError("unknown_ui26_host_domain")
         from .material_authority import MaterialAuthority
@@ -132,9 +133,20 @@ class CoreServiceHost:
             raise ValueError('invalid_or_duplicate_ui26_host_binding')
         self.ui26_hosts[domain] = handler
 
+    def bind_enterprise(self, domain, handler):
+        """Install a trusted host handler; never exposed as a wire operation."""
+        if domain not in ENTERPRISE_HOST_OPS or domain in self.enterprise_hosts or not callable(handler):
+            raise ValueError('invalid_or_duplicate_enterprise_host_binding')
+        self.enterprise_hosts[domain] = handler
+
     def call(self, domain, request, *, privileged=False, p34_authenticated=False, connection=None):
         if domain in HOST_ONLY_OPS and not privileged:
             raise ServiceRejected("host_channel_required")
+        if domain in ENTERPRISE_HOST_OPS:
+            handler = self.enterprise_hosts.get(domain)
+            if handler is None:
+                raise ServiceUnavailable('enterprise_host_unconfigured:' + domain)
+            return handler(request)
         if domain in UI26_HOST_OPS:
             handler = self.ui26_hosts.get(domain)
             if handler is None:

@@ -25,9 +25,13 @@ Ops:
 Package worker ops research/resources/learning/promotions use
   {scope: host-configured name, operation: allowlisted name, args: object}.
 learning_host, skills_release, state_interpretation, student_admin and
-subscription_provider_balance require the
+subscription_provider_balance, enterprise_finance, enterprise_meetings and enterprise_access require the
 separate 0600 host socket;
 no generic MCP tool forwards them. Binary resources use bounded base64 chunks.
+
+Enterprise requests have {selector, operation, args}; selector is resolved by
+trusted host configuration, not an identity asserted by the caller. Individual
+operations may be unavailable until their producer and host ports are bound.
 
 ok=false only for: SERVICE_REJECTED (domain refusal), SERVICE_UNAVAILABLE
 (host scope/dependencies missing), BAD_REQUEST (unparseable/oversized/malformed request), UNKNOWN_OP,
@@ -46,7 +50,8 @@ PROTOCOL_VERSION = "1"
 MAX_LINE_BYTES = 8 * 1024 * 1024
 OPS = ("p34", "ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions", "research", "resources", "learning", "skills_release", "promotions", "learning_host", "subscription_provider_balance", "materials", "memory", "state_interpretation", "student_admin", "material_authority")
 UI26_HOST_OPS = ('ui26_connections', 'ui26_preferences', 'ui26_routines', 'ui26_notifications', 'ui26_chat_feedback', 'gu_renderer', 'ui26_groups', 'ui26_goals', 'ui26_feed_state', 'ui26_approval', 'ui26_org_actual', 'ui26_attachments', 'ui26_asr', 'gu_actions')
-OPS += UI26_HOST_OPS
+ENTERPRISE_HOST_OPS = ('enterprise_finance', 'enterprise_meetings', 'enterprise_access')
+OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS
 ERROR_CODES = ("BAD_REQUEST", "UNKNOWN_OP", "INTERNAL", "SERVICE_REJECTED", "SERVICE_UNAVAILABLE")
 
 
@@ -122,6 +127,11 @@ class CoreClient:
         """Host-only IPC. Opaque selector resolves server-owned identity and grants."""
         return self.call('memory', {'selector': selector, 'operation': operation,
                                     'args': {} if args is None else args})
+
+    def enterprise_access(self, selector):
+        """Read current enterprise context through the privileged host socket."""
+        return self.call('enterprise_access', {'selector': selector,
+                         'operation': 'read_context', 'args': {}})
 
     def resources(self, operation, args=None, *, scope="frugal"):
         return self.service("resources", operation, args, scope=scope)

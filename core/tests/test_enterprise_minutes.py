@@ -1,5 +1,4 @@
 import copy
-from pathlib import Path
 import pytest
 from assisthub_core.enterprise_meetings.minutes import generate_minutes
 from assisthub_core.enterprise_meetings.minutes_repository import FakeMinutesRepository
@@ -42,17 +41,17 @@ def test_invalid_output_does_not_persist_and_recovery():
 def test_sqlite_commit_reopen_conflict_and_immutable(tmp_path):
     import sqlite3
     from assisthub_core.enterprise_meetings.minutes_repository import SQLiteMinutesRepository
+    from assisthub_core.store import Store
     path = tmp_path / 'core.sqlite'
-    schema = Path(__file__).parents[1] / 'assisthub_core/enterprise_meetings/minutes.pending.sql'
-    db = sqlite3.connect(path)
-    db.executescript(schema.read_text())
+    store = Store(path, tmp_path / 'blobs')
+    db = store.conn
     repo = SQLiteMinutesRepository(db)
     t = fixture(); request = dict(domain_id='domain-a', transcript_id='meeting', revision=2, action='generate_minutes')
     db.execute('BEGIN')
     result = generate_minutes(t, request, lambda r: True, lambda t: output(), repo, 'k')
     assert db.in_transaction
-    db.commit(); db.close()
-    db = sqlite3.connect(path); repo = SQLiteMinutesRepository(db)
+    db.commit(); store.close()
+    store = Store(path, tmp_path / 'blobs'); db = store.conn; repo = SQLiteMinutesRepository(db)
     assert generate_minutes(t, request, lambda r: True, lambda t: pytest.fail('regenerated'), repo, 'k') == result
     changed = copy.deepcopy(t); changed['revision'] = 3
     with pytest.raises(ValueError, match='conflict'):
@@ -61,30 +60,30 @@ def test_sqlite_commit_reopen_conflict_and_immutable(tmp_path):
         db.execute("UPDATE enterprise_minutes SET record_json = '{}' WHERE retry_key = 'k'")
     with pytest.raises(sqlite3.IntegrityError):
         db.execute("DELETE FROM enterprise_minutes WHERE retry_key = 'k'")
-    db.close()
+    store.close()
 
 
 def test_sqlite_caller_rollback(tmp_path):
     import sqlite3
     from assisthub_core.enterprise_meetings.minutes_repository import SQLiteMinutesRepository
-    db = sqlite3.connect(tmp_path / 'core.sqlite', isolation_level=None)
-    schema = Path(__file__).parents[1] / 'assisthub_core/enterprise_meetings/minutes.pending.sql'
-    db.executescript(schema.read_text())
+    from assisthub_core.store import Store
+    store = Store(tmp_path / 'core.sqlite', tmp_path / 'blobs')
+    db = store.conn
     repo = SQLiteMinutesRepository(db)
     t = fixture(); request = dict(domain_id='domain-a', transcript_id='meeting', revision=2, action='generate_minutes')
     db.execute('BEGIN')
     generate_minutes(t, request, lambda r: True, lambda t: output(), repo, 'rolled-back')
     db.rollback()
     assert repo.get('domain-a', 'rolled-back') is None
-    db.close()
+    store.close()
 
 
 def test_core_autocommit_requires_transaction_and_isolates_domains(tmp_path):
     import sqlite3
     from assisthub_core.enterprise_meetings.minutes_repository import SQLiteMinutesRepository
-    db = sqlite3.connect(tmp_path / 'core.sqlite', isolation_level=None)
-    schema = Path(__file__).parents[1] / 'assisthub_core/enterprise_meetings/minutes.pending.sql'
-    db.executescript(schema.read_text())
+    from assisthub_core.store import Store
+    store = Store(tmp_path / 'core.sqlite', tmp_path / 'blobs')
+    db = store.conn
     repo = SQLiteMinutesRepository(db)
     t = fixture()
     a = dict(domain_id='domain-a', transcript_id='meeting', revision=2, action='generate_minutes')
@@ -108,9 +107,10 @@ def test_core_autocommit_requires_transaction_and_isolates_domains(tmp_path):
     generate_minutes(t, a, lambda r: True, lambda t: output(), repo, 'same')
     generate_minutes(t, b, lambda r: True, lambda t: other, repo, 'same')
     db.commit()
-    db.close()
-    db = sqlite3.connect(tmp_path / 'core.sqlite', isolation_level=None)
+    store.close()
+    store = Store(tmp_path / 'core.sqlite', tmp_path / 'blobs')
+    db = store.conn
     repo = SQLiteMinutesRepository(db)
     assert generate_minutes(t, a, lambda r: True, lambda t: pytest.fail('regenerated'), repo, 'same') == first
     assert generate_minutes(t, b, lambda r: True, lambda t: pytest.fail('regenerated'), repo, 'same') == second
-    db.close()
+    store.close()
