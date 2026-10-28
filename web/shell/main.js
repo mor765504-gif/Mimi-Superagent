@@ -1,6 +1,7 @@
 import { http } from '../shared/http.js';
 import { createRuntime } from './runtime.js';
 import { mountPrototype } from './prototype.js';
+import { startEnterpriseProducer } from './enterprise.js';
 import { featureEntries } from './feature-registry.generated.js';
 
 const root = document.querySelector('#app');
@@ -18,6 +19,8 @@ try {
   const context = await http('/api/context');
   const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true,
     ui: { toast, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
+  let stopped = false, stopEnterprise = () => {};
+  addEventListener('pagehide', () => { stopped = true; stopEnterprise(); runtime.dispose(); }, { once: true });
   runtime.attachPrototype(mountPrototype(runtime.ctx));
   if (!context.fixture) document.querySelector('.mebtn .who b').textContent = context.auth.profile?.display_name || '访客';
   const banner = document.createElement('div'); banner.className = 'shell-mode'; banner.setAttribute('role', 'status');
@@ -25,14 +28,18 @@ try {
   document.body.append(banner);
   const failed = [];
   for (const entry of featureEntries) {
-    try { await runtime.mount((await entry.load()).default, entry.id); }
-    catch (error) { failed.push(entry.id); toast(`${entry.owner} 挂载失败：${error.message}`); console.error(error); }
+    if (stopped) break;
+    try { const module = await entry.load(); if (stopped) break; await runtime.mount(module.default, entry.id); }
+    catch (error) { if (stopped) break; failed.push(entry.id); toast(`${entry.owner} 挂载失败：${error.message}`); console.error(error); }
   }
+  if (stopped) throw Object.assign(new Error('runtime disposed'), {code:'RUNTIME_DISPOSED'});
   // Deliberate public integration port for producers and isolated browser tests.
   window.ui26 = Object.freeze({ ctx: runtime.ctx, mounted: [...runtime.mounted], failed, ready: true });
+  stopEnterprise = startEnterpriseProducer(runtime.ctx);
   runtime.ctx.emit('shell:ready', { mounted: [...runtime.mounted] });
-  addEventListener('pagehide', () => runtime.dispose(), { once: true });
 } catch (error) {
+  if (error.code !== 'RUNTIME_DISPOSED') {
   root.setAttribute('data-shell-error', error.code || 'BOOT_FAILED');
   toast(`应用启动失败：${error.message}`); console.error(error);
+  }
 }

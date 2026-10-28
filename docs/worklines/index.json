@@ -229,6 +229,11 @@
       "id": "I0",
       "feature_id": "browser_runtime",
       "name": "浏览器运行"
+    },
+    {
+      "id": "I0",
+      "feature_id": "enterprise_access",
+      "name": "企业访问上下文"
     }
   ],
   "direct_reuse": [

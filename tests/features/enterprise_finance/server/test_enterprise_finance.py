@@ -11,9 +11,11 @@ from server.shared.transport import ApiError
 from server.features.enterprise_finance.feature import register, TrustedFinance, HostFinance
 
 AUTH = dict(authenticated=True, principal='alice', profile='p')
-ROOT = Path(__file__).resolve().parents[4]
-BACKEND = Path(os.environ.get('F02Q_BACKEND', '/Users/run176504/Documents/Codex/assisthub-wt/d03-sol-f02-q-20261029'))
-F02J = Path(os.environ.get('F02J_BACKEND', '/Users/run176504/Documents/Codex/assisthub-wt/d03-f02-j-20261029'))
+if not os.environ.get('D03_BACKEND_ROOT'):
+    raise RuntimeError('D03_BACKEND_ROOT must explicitly specify the paired backend root')
+BACKEND = Path(os.environ['D03_BACKEND_ROOT']).resolve()
+if not (BACKEND / 'core/assisthub_core/enterprise_finance/repository.py').is_file():
+    raise RuntimeError(f'D03 backend input missing: {BACKEND}; set D03_BACKEND_ROOT to the paired backend root')
 sys.path.insert(0, str(BACKEND / 'core'))
 
 
@@ -50,13 +52,10 @@ class Routes(unittest.TestCase):
         self.assertTrue(all(c[0] == 'enterprise_finance' and c[1]['selector'] == 'trusted-alice' for c in calls))
 
     def test_actual_sqlite_reader_and_f02j_edit(self):
-        import assisthub_core.enterprise_finance as finance
-        finance.__path__.append(str(F02J / 'core/assisthub_core/enterprise_finance'))
         from assisthub_core.store import Store
         from assisthub_core.enterprise_finance.repository import SQLiteRepository
         with tempfile.TemporaryDirectory() as temp:
             with Store(Path(temp)/'core.sqlite', Path(temp)/'blobs') as store:
-                store.conn.executescript((F02J/'core/assisthub_core/enterprise_finance/schema.pending.sql').read_text())
                 cell = dict(document_id='tenant:d', revision='r1', page=1, table=1, row=1, column=1, text='old', verification_status='unverified')
                 SQLiteRepository(store).create_revision('tenant:d', None, 'r1', [cell])
                 decisions = []
@@ -84,21 +83,27 @@ class Routes(unittest.TestCase):
                 self.assertEqual(len(decisions), 8)
                 with self.assertRaises(ApiError) as e: req(app, 'answer', dict(question='q', revision='r1'))
                 self.assertEqual(e.exception.code, 'ANSWER_PROVIDER_UNAVAILABLE')
+                with self.assertRaises(ApiError) as e: req(app, 'export', dict(revision='r1',idempotencyKey='k'))
+                self.assertEqual(e.exception.code, 'EXPORT_PROVIDER_UNAVAILABLE')
                 with self.assertRaises(ApiError) as e: req(app, 'materials', method='GET')
                 self.assertEqual(e.exception.code, 'MATERIAL_LIST_UNAVAILABLE')
 
     def test_real_answer_and_export(self):
-        import assisthub_core.enterprise_finance as finance
-        finance.__path__.append(str(F02J / 'core/assisthub_core/enterprise_finance'))
         from assisthub_core.store import Store
         from assisthub_core.enterprise_finance.repository import SQLiteRepository
+        from assisthub_core.enterprise_finance.jobs import save_revision, begin_processing, complete_sourced_processing
         with tempfile.TemporaryDirectory() as temp:
             with Store(Path(temp)/'core.sqlite', Path(temp)/'blobs') as store:
-                store.conn.executescript((F02J/'core/assisthub_core/enterprise_finance/schema.pending.sql').read_text())
                 source = dict(document_id='d', revision='r1', page=1, table=1, row=1, column=1, text='12', verification_status='unverified')
                 snapshot = dict(document_id='d', revision='r1', facts=[dict(id='f', payload=dict(value='12',currency='USD',unit='m',period='2025'), sources=[source])])
-                SQLiteRepository(store).create_revision('tenant:d', None, 'r1', snapshot)
+                storage_source = dict(source, document_id='tenant:d')
+                repo = SQLiteRepository(store)
+                save_revision(repo, 'tenant:d', None, 'r1', [storage_source])
+                job = begin_processing(repo, 'job', 'tenant:d', 'r1')
+                facts = [dict(id='f', payload=snapshot['facts'][0]['payload'], sources=[storage_source])]
+                complete_sourced_processing(repo, 'job', job['attempt'], 'tenant:d', 'r1', facts)
                 checks = []
+                evidence_binding = {'job_key': None}
                 def permission(request):
                     checks.append(request)
                     return dict(version='c-a/1.0', request=request, outcome='allow', reason=None)
@@ -112,7 +117,7 @@ class Routes(unittest.TestCase):
                     with store._lock:
                         store.conn.execute('BEGIN IMMEDIATE')
                         try:
-                            yield dict(customer='tenant', principal=auth['principal'], repository=SQLiteRepository(store, caller_owned=True), resolve_key=lambda c,d:c+':'+d, permission=permission, answer_provider=lambda c,p,a:dict(document_id='d',fact_ids=['f'],answer='12'), export_provider=provider)
+                            yield dict(customer='tenant', principal=auth['principal'], repository=SQLiteRepository(store, caller_owned=True), resolve_key=lambda c,d:c+':'+d, permission=permission, evidence_job_key=evidence_binding['job_key'], answer_provider=lambda c,p,a:dict(document_id='d',fact_ids=['f'],answer='12' if a['revision'] == 'r1' else '13'), export_provider=provider)
                             store.conn.execute('COMMIT')
                         except BaseException:
                             store.conn.execute('ROLLBACK')
@@ -124,15 +129,41 @@ class Routes(unittest.TestCase):
                 self.assertEqual(result['export_id'], 'e1')
                 self.assertEqual(exported, [snapshot])
                 self.assertTrue(all(x['principal']['id'] == 'alice' and x['customer']['id'] == 'tenant' for x in checks))
+                second = begin_processing(repo, 'second', 'tenant:d', 'r1')
+                complete_sourced_processing(repo, 'second', second['attempt'], 'tenant:d', 'r1', facts)
+                with self.assertRaises(ApiError) as e:
+                    req(app, 'answer', dict(question='q',revision='r1'))
+                self.assertEqual(e.exception.status, 409)
+                evidence_binding['job_key'] = 'job'
+                self.assertEqual(req(app, 'answer', dict(question='q',revision='r1'))[1]['payload']['citations'], [source])
+                edit = dict(document_id='d', revision='r1', cell=source, text='13', request_key='edit')
+                receipt = req(app, 'revise', edit)[1]['payload']
+                self.assertEqual(req(app, 'revise', edit)[1]['payload'], receipt)
+                with self.assertRaises(ApiError) as e:
+                    req(app, 'revise', dict(edit, text='different'))
+                self.assertEqual(e.exception.status, 409)
+                with self.assertRaises(ApiError) as e:
+                    req(app, 'answer', dict(question='q',revision='r1'))
+                self.assertEqual(e.exception.status, 409)
+                new_revision = receipt['revision']
+                with self.assertRaises(ApiError) as e:
+                    req(app, 'answer', dict(question='q',revision=new_revision))
+                self.assertEqual(e.exception.status, 409)
+                new_cells = repo.read_revision('tenant:d', new_revision)
+                new_job = begin_processing(repo, 'new-job', 'tenant:d', new_revision)
+                complete_sourced_processing(repo, 'new-job', new_job['attempt'], 'tenant:d', new_revision,
+                    [dict(id='f', payload=dict(value='13',currency='USD',unit='m',period='2025'), sources=new_cells)])
+                evidence_binding['job_key'] = 'new-job'
+                updated = req(app, 'answer', dict(question='q',revision=new_revision))[1]['payload']
+                self.assertEqual((updated['answer'], updated['citations'][0]['text']), ('13', '13'))
+                req(app, 'export', dict(revision=new_revision,idempotencyKey='new'))
+                self.assertEqual(exported[-1]['facts'][0]['payload']['value'], '13')
 
     def test_revocation_after_edit_rolls_back(self):
-        import assisthub_core.enterprise_finance as finance
-        finance.__path__.append(str(F02J / 'core/assisthub_core/enterprise_finance'))
         from assisthub_core.store import Store
         from assisthub_core.enterprise_finance.repository import SQLiteRepository
         with tempfile.TemporaryDirectory() as temp:
             with Store(Path(temp)/'db', Path(temp)/'blobs') as store:
-                store.conn.executescript((F02J/'core/assisthub_core/enterprise_finance/schema.pending.sql').read_text())
                 cell = dict(document_id='c:d',revision='r1',page=1,table=1,row=1,column=1,text='old',verification_status='unverified')
                 SQLiteRepository(store).create_revision('c:d', None, 'r1', [cell])
                 count = []

@@ -24,20 +24,20 @@ test('registration and live unavailable without implicit fixtures or HTTP', asyn
  }
 });
 test('injected domain mounts receive ports and cleanup; failed module is visible',async()=>{
- const ctx=setup(), calls=[], port={};
- const config={mode:'fixture',materials:port,answers:port,revision:'r1',newKey:()=> 'key',loader:async path=> path.includes('materials') ? {mountMaterials:(root,options)=>{calls.push(options);return {dispose(){calls.push('disposed');}};}} : Promise.reject(Error('missing module'))};
+ const ctx=setup(), calls=[], port={}, operationStore={}, operationScope={};
+ const config={mode:'fixture',operationStore,operationScope,materials:port,answers:port,revision:'r1',newKey:()=> 'key',loader:async path=> path.includes('materials') ? {mountMaterials:(root,options)=>{calls.push(options);return {dispose(){calls.push('disposed');}};}} : Promise.reject(Error('missing module'))};
  const dispose=await enterpriseFeature('enterprise_finance',config).mount(ctx);
  await dispose.ready;
- assert.deepEqual(calls[0],{mode:'fixture',api:port});
+ assert.equal(calls[0].mode,'fixture'); assert.equal(calls[0].api,port); assert.equal(calls[0].operationStore,operationStore); assert.equal(calls[0].operationScope,operationScope); assert.equal(typeof calls[0].onSelection,'function');
  assert.ok(texts(ctx.root).some(s=>s.includes('missing module')));
  dispose(); assert.equal(calls[1],'disposed'); assert.equal(ctx.root.children.length,0);
 });
 test('meeting mount forwards the explicit transcript contract and action options',async()=>{
- const ctx=setup(), calls=[], audio={currentTime:0}, port={};
- const config={mode:'fixture',transcripts:port,audio,version:'v1',transcriptId:'t1',actions:port,transcript:{},minutes:[],loader:async path=>path.includes('transcripts')?{mountTranscripts:o=>{calls.push(o);return {dispose(){calls.push('transcript disposed')}}}}:{mountMeetingActions:(root,o)=>{calls.push(o);return {dispose(){calls.push('actions disposed')}}}}};
+ const ctx=setup(), calls=[], audio={currentTime:0}, port={}, scope={}, recoveryStore={};
+ const config={mode:'fixture',scope,recoveryStore,transcripts:port,audio,version:'v1',transcriptId:'t1',actions:port,transcript:{},minutes:[],loader:async path=>path.includes('transcripts')?{mountTranscripts:o=>{calls.push(o);return {dispose(){calls.push('transcript disposed')}}}}:{mountMeetingActions:(root,o)=>{calls.push(o);return {dispose(){calls.push('actions disposed')}}}}};
  const dispose=await enterpriseFeature('enterprise_meetings',config).mount(ctx);
  await dispose.ready;
- assert.equal(calls[0].port,port); assert.equal(calls[0].transcriptId,'t1'); assert.equal(calls[1].port,port);
+ assert.equal(calls[0].port,port); assert.equal(calls[0].transcriptId,'t1'); assert.equal(calls[1].port,port); assert.equal(calls[1].scope,scope); assert.equal(calls[1].recoveryStore,recoveryStore);
  dispose(); assert.deepEqual(calls.slice(2),['actions disposed','transcript disposed']);
 });
 test('runtime disposal during a pending mount prevents the next domain and cleans late result',async()=>{
@@ -178,4 +178,99 @@ test('late cleanup failure rejects ready when no error reporter exists',async()=
  resolve(()=>{throw Error('late cleanup failed');});
  await assert.rejects(dispose.ready,/late cleanup failed/);
  assert.equal(ctx.root.children.length,0);
+});
+
+test('producer cancels a late context response on disposal', async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');
+ const ctx=setup(), listeners=new Set(), events=[]; let resolve;
+ ctx.on=(name,fn)=>{listeners.add(fn);return ()=>listeners.delete(fn)};
+ ctx.emit=(name,detail)=>{events.push(detail); for(const fn of listeners)fn(detail)};
+ ctx.http=()=>new Promise(r=>resolve=r);
+ const stop=startEnterpriseProducer(ctx); stop();
+ resolve({version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'available',browser:'unconfigured'}});
+ await new Promise(r=>setImmediate(r));
+ assert.deepEqual(events,[]); assert.equal(listeners.size,0); assert.equal(ctx.root.children.length,0);
+});
+
+test('answer revision changes discard late answer and do not retain stale evidence',async()=>{
+ const {createAnswers}=await import('../../web/features/enterprise_finance/answers.js');
+ let resolve; const controller=createAnswers({ask:()=>new Promise(r=>resolve=r)});
+ controller.setRevision('r1'); const pending=controller.ask('question'); controller.setRevision('r2');
+ resolve({version:'c-f/1.0',outcome:'success',reason:null,payload:{revision:'r1',answer:'old',citations:[]}});
+ await pending; assert.equal(controller.state.revision,'r2'); assert.equal(controller.state.answer,null); assert.equal(controller.state.status,'idle');
+ controller.dispose();
+});
+
+test('unavailable finance storage does not block meeting producer',async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');
+ const ctx=setup(), listeners=new Set(), events=[];
+ const doc=ctx.root.ownerDocument;
+ Object.defineProperty(doc,'defaultView',{value:{get sessionStorage(){throw Error('storage denied')}}});
+ const create=doc.createElement; doc.createElement=tag=>{const el=create(tag);el.addEventListener=()=>{};return el};
+ ctx.on=(name,fn)=>{listeners.add(fn);return ()=>listeners.delete(fn)};
+ ctx.emit=(name,detail)=>{events.push(detail); for(const fn of listeners)fn(detail)};
+ ctx.http=async()=>({version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'available',browser:'unconfigured'}});
+ const stop=startEnterpriseProducer(ctx); await new Promise(r=>setImmediate(r));
+ assert.ok(texts(ctx.root).some(t=>t.includes('财务存储不可用')));
+ assert.ok(texts(ctx.root).some(t=>t.includes('打开转录'))); assert.equal(events.length,0); stop();
+});
+
+test('caller configuration received while context is pending takes precedence',async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');
+ const ctx=setup(), listeners=new Set(), events=[]; let resolve;
+ ctx.root.ownerDocument.defaultView={sessionStorage:{getItem(){return null},setItem(){},removeItem(){}}};
+ ctx.on=(name,fn)=>{listeners.add(fn);return ()=>listeners.delete(fn)};
+ ctx.emit=(name,detail)=>{events.push(detail);for(const fn of listeners)fn(detail)};
+ ctx.http=()=>new Promise(r=>resolve=r);
+ const stop=startEnterpriseProducer(ctx);
+ ctx.emit('enterprise:configure',{id:'enterprise_finance',config:{materials:{custom:true}}});
+ resolve({version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'unconfigured',browser:'unconfigured'}});
+ await new Promise(r=>setImmediate(r)); assert.equal(events.length,1); assert.equal(events[0].config.materials.custom,true); stop();
+});
+
+test('context failure is visible without configuring features',async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');
+ const ctx=setup(), events=[]; ctx.on=()=>()=>{};ctx.emit=(name,detail)=>events.push(detail);
+ ctx.http=async()=>{throw Error('synthetic context unavailable')};
+ const stop=startEnterpriseProducer(ctx); await new Promise(r=>setImmediate(r));
+ assert.ok(texts(ctx.root).some(x=>x.includes('synthetic context unavailable'))); assert.deepEqual(events,[]); stop();
+});
+
+test('operation metadata gates individual actions while basic routes remain usable',async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');
+ const ctx=setup(), events=[], requests=[], listeners=new Set(), doc=ctx.root.ownerDocument;
+ doc.defaultView={sessionStorage:{getItem(){return null},setItem(){},removeItem(){}}};
+ const create=doc.createElement;doc.createElement=tag=>{const el=create(tag);el.addEventListener=()=>{};return el};
+ const operations={list_materials:'available',get_revision:'available',revise:'available',answer:'unconfigured',export:'paused',load_transcript:'available',save_transcript:'available',get_minutes:'unconfigured',confirm_action:'unconfigured'};
+ ctx.on=(name,fn)=>{listeners.add(fn);return ()=>listeners.delete(fn)};
+ ctx.emit=(name,detail)=>{events.push(detail);for(const fn of listeners)fn(detail)};
+ ctx.http=async(path,options)=>{requests.push(path);return path.includes('enterprise_access')?{version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'available',browser:'unconfigured'},operations}:{ok:true}};
+ const stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));
+ const config=events.find(x=>x.id==='enterprise_finance').config;
+ await config.materials.list();await config.materials.read({document_id:'d',revision:'r'});await config.materials.revise({});
+ await assert.rejects(config.answers.ask({question:'x',revision:'r'}),/answer: unconfigured/);
+ await assert.rejects(config.answers.exportRevision({}),/export: paused/);
+ assert.ok(!requests.some(p=>p.endsWith('/answer')||p.endsWith('/export')));
+ assert.ok(texts(ctx.root).some(x=>x.includes('问答 unconfigured') && x.includes('导出 paused')));
+ assert.ok(texts(ctx.root).some(x=>x.includes('任务确认 unconfigured'))); stop();
+});
+
+test('invalid operation states do not configure features',async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');
+ const ctx=setup(),events=[];ctx.on=()=>()=>{};ctx.emit=(n,d)=>events.push(d);
+ ctx.http=async()=>({version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'available',browser:'available'},operations:{answer:'ready'}});
+ const stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));
+ assert.deepEqual(events,[]);assert.ok(texts(ctx.root).some(x=>x.includes('企业操作状态格式无效')));stop();
+});
+
+test('legacy context without operations keeps the existing finance port behavior',async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');
+ const ctx=setup(), events=[], requests=[], listeners=new Set();
+ ctx.root.ownerDocument.defaultView={sessionStorage:{getItem(){return null},setItem(){},removeItem(){}}};
+ ctx.on=(name,fn)=>{listeners.add(fn);return ()=>listeners.delete(fn)};
+ ctx.emit=(name,detail)=>{events.push(detail);for(const fn of listeners)fn(detail)};
+ ctx.http=async(path)=>{requests.push(path);return path.includes('enterprise_access')?{version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'unconfigured',browser:'unconfigured'}}:{outcome:'unknown'}};
+ const stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));
+ await events.find(x=>x.id==='enterprise_finance').config.answers.ask({question:'q',revision:'r'});
+ assert.ok(requests.includes('/api/features/enterprise_finance/answer'));stop();
 });

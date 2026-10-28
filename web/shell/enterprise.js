@@ -36,11 +36,13 @@ export function mountEnterprise(ctx, id, config = {}) {
     }
   };
   const ready = (async () => { if (id === 'enterprise_finance') {
-    await mount('财务资料', '../features/enterprise_finance/materials.js', 'mountMaterials', config.materials, (fn, root) => fn(root, {mode, api:config.materials}));
-    await mount('财务问答', '../features/enterprise_finance/answers.js', 'mountAnswers', config.answers && config.revision && config.newKey, (fn, root) => fn(root, config.answers, {revision:config.revision, newKey:config.newKey}));
+    let selectedRevision = config.revision || null, answerController;
+    const onSelection = item => { if (config.followSelection) { selectedRevision = item?.revision || null; answerController?.setRevision(selectedRevision); } config.onSelection?.(item); };
+    await mount('财务资料', '../features/enterprise_finance/materials.js', 'mountMaterials', config.materials, (fn, root) => fn(root, {mode, api:config.materials, operationStore:config.operationStore, operationScope:config.operationScope, onSelection}));
+    await mount('财务问答', '../features/enterprise_finance/answers.js', 'mountAnswers', config.answers && config.newKey, (fn, root) => { answerController = fn(root, config.answers, {revision:selectedRevision, newKey:config.newKey}); return answerController; });
   } else if (id === 'enterprise_meetings') {
     await mount('会议转录', '../features/enterprise_meetings/transcripts.js', 'mountTranscripts', config.transcripts && config.audio && config.version && config.transcriptId, (fn, root) => fn({root, audio:config.audio, port:config.transcripts, version:config.version, mode, transcriptId:config.transcriptId}));
-    await mount('会议纪要', '../features/enterprise_meetings/actions.js', 'mountMeetingActions', config.actions && config.transcript && config.minutes, (fn, root) => fn(root, {transcript:config.transcript, minutes:config.minutes, port:config.actions, newId:config.newId}));
+    await mount('会议纪要', '../features/enterprise_meetings/actions.js', 'mountMeetingActions', config.actions && config.transcript && config.minutes, (fn, root) => fn(root, {transcript:config.transcript, minutes:config.minutes, port:config.actions, newId:config.newId, scope:config.scope, recoveryStore:config.recoveryStore}));
   } else if (id === 'browser_runtime') {
     if (!config.browser || typeof config.mountBrowser !== 'function') unavailable('浏览器服务');
     else await mount('浏览器服务', null, 'mountBrowser', config.browser,
@@ -98,4 +100,71 @@ export function enterpriseFeature(id, config) {
     cleanup.ready = current.ready;
     return cleanup;
   }};
+}
+
+// Default host producer. All authority comes from the authenticated context and
+// feature routes; a caller's explicit enterprise configuration takes precedence.
+export function startEnterpriseProducer(ctx) {
+  const doc = ctx.root.ownerDocument, panel = doc.createElement('section');
+  panel.dataset.enterpriseProducer = '';
+  const status = doc.createElement('p'); status.setAttribute('role','status');
+  status.textContent = '企业服务连接中…'; panel.append(status); ctx.root.append(panel);
+  const controller = new AbortController(), configured = new Set(), operationScope = {};
+  let disposed = false, ownEvent = false;
+  const off = ctx.on('enterprise:configure', detail => { if (!ownEvent && detail?.id) configured.add(detail.id); });
+  const emit = (id, config) => {
+    if (disposed || configured.has(id)) return;
+    ownEvent = true;
+    try { ctx.emit('enterprise:configure', {id, config}); } finally { ownEvent = false; }
+  };
+  const post = (base, action, body) => ctx.http(`/api/features/${base}/${action}`, {method:'POST', body, signal:controller.signal});
+  const work = async () => {
+    try {
+      const access = await ctx.http('/api/features/enterprise_access/context', {signal:controller.signal});
+      if (disposed) return;
+      const states = ['available','unconfigured','paused','retired','failed'];
+      if (access?.version !== 'enterprise-context/1' || !['session_id','customer_id','principal_id'].every(k => typeof access[k] === 'string' && access[k].trim() && access[k] === access[k].trim()) || !access.capabilities || !['finance','meetings','browser'].every(k => states.includes(access.capabilities[k]))) throw Error('企业上下文格式无效');
+      const operations = access.operations;
+      if (operations !== undefined && (!operations || typeof operations !== 'object' || Array.isArray(operations) || Object.entries(operations).some(([k,v]) => !k || !states.includes(v)))) throw Error('企业操作状态格式无效');
+      const opState = name => operations === undefined ? 'available' : (operations[name] ?? 'unknown');
+      const invoke = (name, call) => (...args) => {
+        const state = opState(name);
+        if (state !== 'available') return Promise.reject(Error(`${name}: ${state}`));
+        return call(...args);
+      };
+      const operationNote = (label, names) => {
+        if (operations === undefined) return;
+        const note = doc.createElement('p'); note.setAttribute('role','status');
+        note.textContent = label + '：' + names.map(([name, title]) => `${title} ${opState(name)}`).join(' · ');
+        panel.append(note);
+      };
+      status.textContent = `企业服务：财务 ${access.capabilities.finance} · 会议 ${access.capabilities.meetings} · 浏览器 ${access.capabilities.browser}`;
+      operationNote('财务操作', [['list_materials','列表'],['get_revision','读取'],['revise','修订'],['answer','问答'],['export','导出']]);
+      operationNote('会议操作', [['load_transcript','加载'],['save_transcript','保存'],['get_minutes','纪要'],['confirm_action','任务确认']]);
+      if (access.capabilities.finance === 'available' && !configured.has('enterprise_finance')) try {
+        // Per-session namespace; tab storage is not a cross-tab lock.
+        const storage = doc.defaultView.sessionStorage;
+        const prefix = 'enterprise-finance:' + JSON.stringify([access.customer_id,access.principal_id,access.session_id]) + ':';
+        const operationStore = {getItem:k=>storage.getItem(prefix+k),setItem:(k,v)=>storage.setItem(prefix+k,v),removeItem:k=>storage.removeItem(prefix+k)};
+        emit('enterprise_finance', {mode:ctx.fixture?'fixture':'live', operationStore, operationScope, followSelection:true,
+          materials:{list:invoke('list_materials',()=>ctx.http('/api/features/enterprise_finance/materials',{signal:controller.signal})),read:invoke('get_revision',r=>post('enterprise_finance','revision',r)),revise:invoke('revise',r=>post('enterprise_finance','revise',r))},
+          answers:{ask:invoke('answer',r=>post('enterprise_finance','answer',r)),exportRevision:invoke('export',r=>post('enterprise_finance','export',r))},newKey:()=>crypto.randomUUID()});
+      } catch (error) { const p=doc.createElement('p'); p.setAttribute('role','status'); p.textContent='财务存储不可用：'+error.message; panel.append(p); }
+      if (access.capabilities.meetings === 'available' && !configured.has('enterprise_meetings')) {
+        const form=doc.createElement('form'), label=doc.createElement('label'), input=doc.createElement('input'), button=doc.createElement('button');
+        label.textContent='转录 ID'; input.required=true; input.setAttribute('aria-label','转录 ID'); label.append(input); button.type='submit'; button.textContent='打开转录'; form.append(label,button); panel.append(form);
+        let audio;
+        form.addEventListener('submit', event => {
+          event.preventDefault(); const transcriptId=input.value.trim(); if (!transcriptId || disposed || configured.has('enterprise_meetings')) return;
+          audio?.remove(); audio=doc.createElement('audio'); audio.controls=true; panel.append(audio);
+          emit('enterprise_meetings',{mode:ctx.fixture?'fixture':'live',transcriptId,audio,version:'c-m/1.0',transcripts:{load:invoke('load_transcript',r=>post('enterprise_meetings','load',r)),save:invoke('save_transcript',r=>post('enterprise_meetings','save',r))}});
+        });
+        const note=doc.createElement('p'); note.textContent='会议任务确认未配置：需要宿主提供持久原子恢复存储。'; panel.append(note);
+      }
+    } catch (error) {
+      if (!disposed) status.textContent = `企业上下文不可用：${error.message}`;
+    }
+  };
+  void work();
+  return () => { if (disposed) return; disposed=true; controller.abort(); off(); panel.remove(); };
 }

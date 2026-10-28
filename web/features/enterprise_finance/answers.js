@@ -4,25 +4,29 @@ const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 // outcome envelope with payload {revision, answer, citations: FinancialCell[]}.
 export function createAnswers(port, onChange = () => {}) {
   const state = {revision: null, answer: null, status: 'idle', message: '', exportResult: null};
-  let busy = false;
-  const update = patch => { Object.assign(state, patch); onChange({...state}); };
+  let busy = false, disposed = false, generation = 0;
+  const update = patch => { if (!disposed) { Object.assign(state, patch); onChange({...state}); } };
   async function run(operation, initial = {}) {
-    if (busy) return;
-    busy = true; update({status:'waiting', message:'', ...initial});
+    if (busy || disposed) return;
+    busy = true; const token = generation; update({status:'waiting', message:'', ...initial});
     try {
       const result = await operation();
+      if (disposed || token !== generation) return;
       if (!result || !['success','denial','failure','unknown','conflict'].includes(result.outcome)) throw new Error('Invalid fixture response');
       if (result.outcome !== 'success') { update({status:result.outcome, message:result.reason || 'Unknown error'}); return; }
       update({status:'success', message:''});
-    } catch (error) { update({status:'error', message:error.message || String(error)}); }
+    } catch (error) { if (token === generation) update({status:'error', message:error.message || String(error)}); }
     finally { busy = false; }
   }
   return {
     state,
-    setRevision(revision) { if (busy) return; update({revision, answer:null, exportResult:null, status:'idle', message:''}); },
+    dispose() { disposed = true; generation++; },
+    setRevision(revision) { if (disposed) return; generation++; update({revision, answer:null, exportResult:null, status:'idle', message:''}); },
     ask(question) { return run(async () => {
       if (!state.revision || !question.trim()) throw new Error('Question and current revision required');
-      const result = await port.ask({question:question.trim(), revision:state.revision});
+      const revision = state.revision, token = generation;
+      const result = await port.ask({question:question.trim(), revision});
+      if (disposed || token !== generation) return result;
       if (result?.outcome === 'success') {
         const p = result.payload;
         if (p?.revision !== state.revision || typeof p.answer !== 'string' || !Array.isArray(p.citations) || !p.citations.every(c => c && c.revision === p.revision && typeof c.document_id === 'string' && ['page','table','row','column'].every(k => Number.isInteger(c[k]) && c[k] > 0) && typeof c.text === 'string' && c.verification_status === 'unverified')) throw new Error('Invalid answer or citations');
@@ -32,7 +36,8 @@ export function createAnswers(port, onChange = () => {}) {
     }, {answer:null, exportResult:null}); },
     export(idempotencyKey) { return run(async () => {
       if (!state.answer) throw new Error('An answer is required');
-      const result = await exportRevision(port, state.revision, idempotencyKey);
+      const token = generation; const result = await exportRevision(port, state.revision, idempotencyKey);
+      if (disposed || token !== generation) return result;
       if (result?.outcome === 'success') update({exportResult:result.payload});
       return result;
     }); }
@@ -47,15 +52,18 @@ export function answersHTML(state) {
 export function mountAnswers(root, port, {revision, newKey}) {
   let key;
   const controller = createAnswers(port, state => { root.innerHTML = answersHTML(state); });
-  root.addEventListener('submit', event => {
+  const onSubmit = event => {
     if (!event.target.matches('[data-finance-question]')) return;
     event.preventDefault(); key = undefined;
     controller.ask(new FormData(event.target).get('question') || '');
-  });
-  root.addEventListener('click', event => {
+  };
+  const onClick = event => {
     if (!event.target.closest('[data-finance-export]')) return;
     key ||= newKey(); controller.export(key);
-  });
+  };
+  root.addEventListener('submit', onSubmit); root.addEventListener('click', onClick);
   controller.setRevision(revision);
+  const dispose = controller.dispose;
+  controller.dispose = () => { root.removeEventListener('submit', onSubmit); root.removeEventListener('click', onClick); dispose(); };
   return controller;
 }

@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import json
+import os
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -15,6 +17,12 @@ from server.app import App, Request
 from server.features.enterprise_meetings.feature import BASE, register
 from server.shared.transport import ApiError
 from server.shared.ui26_host import PrivilegedClient
+ROOT = Path(__file__).resolve().parents[4]
+BACKEND = Path(os.environ.get('D03_BACKEND_ROOT', ROOT / '.local/backend')).resolve()
+if not (BACKEND / 'core/assisthub_core/store.py').is_file():
+    raise RuntimeError(f'D03 backend input missing: {BACKEND}; set D03_BACKEND_ROOT to the paired backend root')
+sys.path[:0] = [str(BACKEND), str(BACKEND / 'core')]
+
 from assisthub_core.store import Store
 from assisthub_core.service_host import CoreServiceHost
 from assisthub_core.enterprise_auth.grants import AuthoritySnapshot, Grant
@@ -22,7 +30,6 @@ from deploy.mimi_cli.enterprise_binding import HostBinding, TrustedProjection
 from deploy.mimi_cli.enterprise_service import bind_enterprise
 
 NOW = datetime(2026, 10, 28, tzinfo=timezone.utc)
-ROOT = Path('/Users/run176504/Documents/Codex/ui26')
 
 
 class MeetingRoutes(unittest.TestCase):
@@ -114,8 +121,8 @@ try {
 } finally {child.stdin.end();await new Promise(resolve=>child.on('exit',resolve));}
 """
         import os, sys
-        env = dict(os.environ, TRANSCRIPTS=(ROOT/'d03-m03t-20261029/web/features/enterprise_meetings/transcripts.js').as_uri(),
-                   ACTIONS=(ROOT/'d03-sol-m03-a-20261029/web/features/enterprise_meetings/actions.js').as_uri(),
+        env = dict(os.environ, TRANSCRIPTS=(ROOT/'web/features/enterprise_meetings/transcripts.js').as_uri(),
+                   ACTIONS=(ROOT/'web/features/enterprise_meetings/actions.js').as_uri(),
                    PYTHON=sys.executable, BRIDGE=bridge, TEST_FILE=__file__)
         result = subprocess.run(['node', '--input-type=module', '-e', script], env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)

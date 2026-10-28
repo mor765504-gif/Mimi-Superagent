@@ -29,7 +29,7 @@ function coordinator(store, scope) {
 // The first wrapper remains the store for that scope and must remain usable.
 // Without an explicit scope, the Storage object itself is the scope. This does
 // not coordinate separate JS realms or provide cross-tab/process locking.
-export function mountMaterials(root, {mode, api, operationStore = globalThis.sessionStorage, operationScope = operationStore} = {}) {
+export function mountMaterials(root, {mode, api, operationStore = globalThis.sessionStorage, operationScope = operationStore, onSelection = () => {}} = {}) {
   if (!['fixture', 'live'].includes(mode)) throw new Error('必须指定 fixture 或 live 模式');
   if (!api || !['list','read','revise'].every(k => typeof api[k] === 'function')) throw new Error('资料 API 未配置');
   if (!operationStore || !['getItem','setItem','removeItem'].every(k => typeof operationStore[k] === 'function')) throw new Error('修订会话存储未配置');
@@ -72,6 +72,7 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
     try {
       const receipt = await review.revise(request);
       ops.write({state:'resolved', mode, request, receipt});
+      if (receipt.applied && !destroyed) onSelection(null);
     } catch (e) {
       // A transport error, non-success, malformed receipt or storage failure
       // does not prove that the effect did not happen.
@@ -80,7 +81,7 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
     } finally { ops.busy = false; ops.notify(); }
   }
   async function load() {
-    const token = ++generation; status.textContent = '加载中…'; list.replaceChildren(); detail.replaceChildren(); selected = null;
+    const token = ++generation; status.textContent = '加载中…'; list.replaceChildren(); detail.replaceChildren(); selected = null; onSelection(null);
     try {
       const items = unwrap(await api.list());
       if (!Array.isArray(items) || !items.every(x => x && typeof x.document_id === 'string' && x.document_id && typeof x.revision === 'string' && x.revision && typeof x.title === 'string')) throw new Error('资料列表格式无效');
@@ -90,11 +91,11 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
     } catch (e) { if (!destroyed && token === generation) error(e); }
   }
   async function open(item) {
-    const token = ++generation; selected = null; detail.replaceChildren(); status.textContent = '加载原文…';
+    const token = ++generation; selected = null; onSelection(null); detail.replaceChildren(); status.textContent = '加载原文…';
     try {
       const data = await review.read(item.document_id, item.revision);
       if (destroyed || token !== generation) return;
-      selected = item; status.textContent = ''; el('h3', `${item.title} · ${item.revision}`, detail);
+      selected = item; onSelection({...item}); status.textContent = ''; el('h3', `${item.title} · ${item.revision}`, detail);
       if (!data.cells.length) el('p', '没有可核对的单元格', detail);
       for (const cell of data.cells) {
         const row = el('div', null, detail); row.className = 'finance-cell';

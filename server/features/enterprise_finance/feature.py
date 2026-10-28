@@ -34,12 +34,13 @@ class TrustedFinance:
                 if not callable(listing):
                     raise ApiError(503, 'MATERIAL_LIST_UNAVAILABLE', 'Material titles are not configured')
                 return listing(customer, principal, permission)
-            from assisthub_core.enterprise_finance.answers import SQLiteRevisionReader
-            reader = SQLiteRevisionReader(repo, resolve)
             if operation == 'get_revision':
                 document, revision = args['document_id'], args['revision']
                 _allow(permission, customer, principal, document, 'read')
-                cells = reader.read_revision(customer, document, revision)
+                key = resolve(customer, document)
+                if not isinstance(key, str) or not key.strip() or key != key.strip():
+                    raise ApiError(503, 'DOCUMENT_BINDING_UNAVAILABLE', 'Document binding unavailable')
+                cells = repo.read_revision(key, revision)
                 if not isinstance(cells, list):
                     raise ApiError(503, 'REVISION_FORMAT_UNAVAILABLE', 'Revision does not contain cells')
                 cells = [dict(cell, document_id=document) for cell in cells]
@@ -70,6 +71,8 @@ class TrustedFinance:
                 document, fact_ids = selection['document_id'], selection['fact_ids']
                 if not isinstance(selection.get('answer'), str):
                     raise ApiError(502, 'INVALID_ANSWER', 'Answer provider returned invalid text')
+                from assisthub_core.enterprise_finance.answers import SQLiteRevisionReader
+                reader = SQLiteRevisionReader(repo, resolve, bound.get('evidence_job_key'))
                 result = answer(reader, permission, customer=customer, principal=principal,
                                 document=document, revision=args['revision'], fact_ids=fact_ids)
                 citations = [source for fact in result['facts'] for source in fact['sources']]
@@ -82,6 +85,8 @@ class TrustedFinance:
                 # Host resolves the previously authorised answer and persists the
                 # key-to-request association, under the same fenced context.
                 selection = provider('resolve', customer, principal, deepcopy(args))
+                from assisthub_core.enterprise_finance.answers import SQLiteRevisionReader
+                reader = SQLiteRevisionReader(repo, resolve, bound.get('evidence_job_key'))
                 payload = export(reader, permission, customer=customer, principal=principal,
                                  document=selection['document_id'], revision=args['revision'],
                                  fact_ids=selection['fact_ids'])
