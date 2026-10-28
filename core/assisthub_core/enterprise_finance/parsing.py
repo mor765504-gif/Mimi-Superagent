@@ -25,6 +25,9 @@ class CellProvenance:
 class ExtractedCell:
     text: str
     provenance: CellProvenance
+    # PDF table-cell bounds in points (x0, top, x1, bottom), top-left origin.
+    # Synthetic inputs have no geometry; CF wire compatibility is unchanged.
+    bbox: tuple[float, float, float, float] | None = None
 
     @property
     def verification_status(self) -> str:
