@@ -38,7 +38,35 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0  # flight_compare persona tests read a base commit with git show
+      - name: Determine documentation-only routing
+        id: route
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          full=true
+          if [[ "$EVENT_NAME" == pull_request ]] &&
+             git diff --no-renames --name-status -z "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/ci-paths" &&
+             git diff --no-renames --unified=1000000 "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/ci-diff" &&
+             git show "$BASE_SHA:.github/scripts/ci_doc_route.py" > "$RUNNER_TEMP/ci-doc-route.py" &&
+             python3 "$RUNNER_TEMP/ci-doc-route.py" "$RUNNER_TEMP/ci-paths" "$RUNNER_TEMP/ci-diff"; then
+            full=false
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+      - name: Validate documentation changes
+        if: steps.route.outputs.full == 'false'
+        run: |
+          git diff --check "$BASE_SHA" "$HEAD_SHA"
+          python3 "$RUNNER_TEMP/ci-doc-route.py" --validate "$RUNNER_TEMP/ci-paths"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Test documentation routing
+        if: steps.route.outputs.full != 'false'
+        run: python3 .github/scripts/test_ci_doc_route.py
       - name: Check out accepted UI26 test dependency
+        if: steps.route.outputs.full != 'false'
         uses: actions/checkout@v4
         with:
           repository: mor765504-gif/mimi-ui-integration-lab
@@ -47,24 +75,30 @@ jobs:
           ssh-key: ${{ secrets.UI26_CI_READ_KEY }}
           persist-credentials: false
       - name: Pair UI26 tests with this backend checkout
+        if: steps.route.outputs.full != 'false'
         run: |
           test -f "$GITHUB_WORKSPACE/.local/ui26-ci/web/shared/genui/validate.mjs"
           mkdir -p "$GITHUB_WORKSPACE/.local/ui26-ci/.local"
           ln -s "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.local/ui26-ci/.local/backend"
       - uses: actions/setup-node@v4
+        if: steps.route.outputs.full != 'false'
         with:
           node-version: '22'
       - name: Install locked Moodle test dependencies
+        if: steps.route.outputs.full != 'false'
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix attendance/moodle
       # Build only Moodle's locked fs-ext; keep unrelated lifecycle scripts disabled.
       # Self-hosted runners must supply the native build toolchain.
       - name: Build Moodle native spool dependency
+        if: steps.route.outputs.full != 'false'
         run: npm rebuild fs-ext --ignore-scripts=false --no-audit --no-fund --prefix attendance/moodle
       # The spool writer fence uses the pinned native fs-ext flock binding;
       # its install script must run to build it (VN18-C0-025).
       - name: Install locked spool-node dependencies
+        if: steps.route.outputs.full != 'false'
         run: npm ci --no-audit --no-fund --prefix adapters/spool-node
       - name: Verify native flock readiness for both spool copies
+        if: steps.route.outputs.full != 'false'
         timeout-minutes: 1
         run: |
           node --input-type=commonjs <<'NODE'
@@ -93,12 +127,12 @@ jobs:
           }
           NODE
       - uses: actions/setup-python@v5
-        if: runner.environment != 'self-hosted'
+        if: steps.route.outputs.full != 'false' && runner.environment != 'self-hosted'
         with:
           python-version: '3.11'
       # A relocatable interpreter also works in env-scrubbed test subprocesses.
       - name: Set up isolated Python on self-hosted runner
-        if: runner.environment == 'self-hosted'
+        if: steps.route.outputs.full != 'false' && runner.environment == 'self-hosted'
         uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
         env:
           UV_PYTHON_INSTALL_DIR: ${{ runner.tool_cache }}/uv-python
@@ -109,24 +143,33 @@ jobs:
           venv-path: ${{ runner.temp }}/venv-${{ github.job }}
           enable-cache: false
       - name: Create isolated test environment
-        if: runner.environment != 'self-hosted'
+        if: steps.route.outputs.full != 'false' && runner.environment != 'self-hosted'
         run: |
           python -m venv "$RUNNER_TEMP/venv-$GITHUB_JOB"
           echo "$RUNNER_TEMP/venv-$GITHUB_JOB/bin" >> "$GITHUB_PATH"
       - name: Verify Python can start with a clean environment
+        if: steps.route.outputs.full != 'false'
         run: env -i "$(command -v python)" -c 'import sys; assert sys.version_info[:2] == (3, 11)'
       - name: Install pinned test dependencies
+        if: steps.route.outputs.full != 'false'
         run: |
           python -m ensurepip --upgrade
-          python -m pip install --disable-pip-version-check \
+          dependency_log=$(mktemp "$RUNNER_TEMP/convergence-dependencies-${GITHUB_JOB}-XXXXXX")
+          set +e
+          python -u -m pip install --disable-pip-version-check --progress-bar off \
             -r adapters/secretary_school/requirements.txt \
             -r adapters/ebook_acquire/requirements.txt \
             -r adapters/share_intake/requirements.txt \
             -r adapters/link_intake/requirements-media.txt \
-            -r .github/requirements-ci.txt
+            -r .github/requirements-ci.txt 2>&1 < /dev/null | tee "$dependency_log"
+          dependency_exit=${PIPESTATUS[0]}
+          set -e
+          exit "$dependency_exit"
       - name: Record finite system probe trust metadata
+        if: steps.route.outputs.full != 'false'
         run: PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python -B adapters/secretary_school/tests/trusted_probe_fixture.py
       - name: Required suites
+        if: steps.route.outputs.full != 'false'
         env:
           LINK12_NATIVE_CORE: '1'
           UI26_LAB_ROOT: ${{ github.workspace }}/.local/ui26-ci
@@ -157,13 +200,38 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Determine documentation-only routing
+        id: route
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          full=true
+          if [[ "$EVENT_NAME" == pull_request ]] &&
+             git diff --no-renames --name-status -z "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/ci-paths" &&
+             git diff --no-renames --unified=1000000 "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/ci-diff" &&
+             git show "$BASE_SHA:.github/scripts/ci_doc_route.py" > "$RUNNER_TEMP/ci-doc-route.py" &&
+             python3 "$RUNNER_TEMP/ci-doc-route.py" "$RUNNER_TEMP/ci-paths" "$RUNNER_TEMP/ci-diff"; then
+            full=false
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+      - name: Validate documentation changes
+        if: steps.route.outputs.full == 'false'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --check "$BASE_SHA" "$HEAD_SHA"
+          python3 "$RUNNER_TEMP/ci-doc-route.py" --validate "$RUNNER_TEMP/ci-paths"
       - uses: actions/setup-python@v5
-        if: runner.environment != 'self-hosted'
+        if: steps.route.outputs.full != 'false' && runner.environment != 'self-hosted'
         with:
           python-version: '3.11'
       # A relocatable interpreter also works in env-scrubbed test subprocesses.
       - name: Set up isolated Python on self-hosted runner
-        if: runner.environment == 'self-hosted'
+        if: steps.route.outputs.full != 'false' && runner.environment == 'self-hosted'
         uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
         env:
           UV_PYTHON_INSTALL_DIR: ${{ runner.tool_cache }}/uv-python
@@ -174,13 +242,15 @@ jobs:
           venv-path: ${{ runner.temp }}/venv-${{ github.job }}
           enable-cache: false
       - name: Create isolated test environment
-        if: runner.environment != 'self-hosted'
+        if: steps.route.outputs.full != 'false' && runner.environment != 'self-hosted'
         run: |
           python -m venv "$RUNNER_TEMP/venv-$GITHUB_JOB"
           echo "$RUNNER_TEMP/venv-$GITHUB_JOB/bin" >> "$GITHUB_PATH"
       - name: Verify Python can start with a clean environment
+        if: steps.route.outputs.full != 'false'
         run: env -i "$(command -v python)" -c 'import sys; assert sys.version_info[:2] == (3, 11)'
       - name: Required engineering suite
+        if: steps.route.outputs.full != 'false'
         run: |
           umask 0022
           python .github/scripts/run_required_tests.py engineering/parallel_control/tests
