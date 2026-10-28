@@ -277,6 +277,7 @@ KNOWN_UI26_SOURCE_FILES = (
     'core/assisthub_core/enterprise_finance/rules.py',
     'core/assisthub_core/enterprise_finance/jobs.py',
     'core/assisthub_core/enterprise_finance/repository.py',
+    'core/assisthub_core/derived_materials.pending.sql',
 )
 LARK_STATUS_FILES = (
     'adapters/lark_status/__init__.py',
@@ -321,6 +322,7 @@ DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + REGISTERED_CORE_FI
     'adapters/share_intake/core_manual_consumer.py',
     'adapters/secretary_school/native_authority.py',
     'core/assisthub_core/processing_authority.py',
+    'core/assisthub_core/material_derivations.py',
     'adapters/secretary_school/manual_consumer.py',
     'adapters/secretary_school/manual_port.py',
     'adapters/secretary_school/document_consumer.py',

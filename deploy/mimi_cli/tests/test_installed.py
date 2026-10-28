@@ -489,6 +489,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'adapters/share_intake/core_manual_consumer.py',
             'adapters/secretary_school/native_authority.py',
             'core/assisthub_core/processing_authority.py',
+            'core/assisthub_core/material_derivations.py',
             'adapters/secretary_school/manual_consumer.py',
             'adapters/secretary_school/manual_port.py',
             'adapters/secretary_school/document_consumer.py',

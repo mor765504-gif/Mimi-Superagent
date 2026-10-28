@@ -81,6 +81,7 @@ class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
         # These actual source siblings are host-only: a checkout containing them
         # must compile, while neither they nor arbitrary siblings are shipped.
         host_only = (
+            'core/assisthub_core/derived_materials.pending.sql',
             'core/assisthub_core/enterprise_meetings/actions.py',
             'core/assisthub_core/enterprise_meetings/action_repository.py',
             'core/assisthub_core/enterprise_meetings/actions.pending.sql',
@@ -113,6 +114,7 @@ class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
             FOUNDATION_CORE_FILES, LARK_STATUS_FILES, NOTIFY_FILES, WECOM_CARD_FILES,
         )
         self.assertIn('core/assisthub_core/manual_authority.py', FOUNDATION_CORE_FILES)
+        self.assertIn('core/assisthub_core/material_derivations.py', DISTRIBUTION_FILES)
         self.assertEqual(LARK_STATUS_FILES, expected_lark)
         expected_dependencies = (
             'adapters/notify/__init__.py', 'adapters/notify/factory.py',
@@ -177,11 +179,11 @@ print(json.dumps(origins, sort_keys=True))
             self.base/'install/profiles/synthetic/plugins'/plugin/name:
                 (self.destination/'deploy/hermes/plugins'/plugin/name).read_bytes()
             for plugin,name in profile_members})
-        # B15 + 24 School leaves + 18 current Core lifecycle dependencies.
+        # B15 + School leaves and current Core lifecycle dependencies.
         # Student's accepted 173-path baseline remains fixed above.
-        self.assertEqual(len(PATHS), 261)
+        self.assertEqual(len(PATHS), 262)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 267)
+        self.assertEqual(len(compiled), 268)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],

@@ -3,6 +3,7 @@ from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest
+import sqlite3
 
 from assisthub_core import core_protocol as p
 from assisthub_core.material_derivations import MaterialDerivations
@@ -24,7 +25,20 @@ class DerivedAuthorityTests(ProcessingInputs, unittest.TestCase):
                 KEY, owner='owner', chat='chat', clock=lambda: self.now[0]))
         sql = Path('core/assisthub_core/derived_materials.pending.sql').read_text()
         with self.server.store._lock:
-            self.server.store.conn.executescript(sql)
+            actual = self.server.store.conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='derived_materials'"
+            ).fetchone()
+            if actual is None:
+                self.server.store.conn.executescript(sql)
+            else:
+                # The fixed producer baseline may already carry the fragment.
+                # Compare the full table declaration before using that schema.
+                with sqlite3.connect(':memory:') as fixture:
+                    fixture.executescript(sql)
+                    expected = fixture.execute(
+                        "SELECT sql FROM sqlite_master WHERE type='table' AND name='derived_materials'"
+                    ).fetchone()[0]
+                self.assertEqual(' '.join(actual[0].split()), ' '.join(expected.split()))
         self.server.start()
         self.addCleanup(self.server.stop)
         self.source = p.CoreSession(self.root/'h').connect()
