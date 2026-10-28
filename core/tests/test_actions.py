@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from assisthub_core import actions
+from assisthub_core import events
 from assisthub_core import contracts as c
 from assisthub_core import store as st
 from assisthub_core.tasks import LOCAL_TZ, TaskInputError
@@ -81,6 +82,69 @@ class ActionsTest(unittest.TestCase):
         refused = self.cmd("execute_approved_action", id=action["id"])
         self.assertEqual((refused["applied"], refused["reason"]), (False, "invalid_new_times"))
         self.assertEqual(refused["action"]["state"], "failed")
+
+    def test_move_compares_instants_and_preserves_failed_receipt(self):
+        event = self.semi_fixed_event()
+        for start, end in [("2026-09-24T10:00:00+00:00", "2026-09-24T18:00:00+08:00"),
+                           ("2026-09-24T10:00:00+00:00", "2026-09-24T17:00:00+08:00")]:
+            with self.subTest(end=end):
+                before = self.store.conn.execute("SELECT * FROM events WHERE event_id = ?", (event["event_id"],)).fetchone()
+                action = self.cmd("stage_action", action_type="move_event", target="calendar", payload={
+                    "event_id": event["event_id"], "new_starts_at": start, "new_ends_at": end})["action"]
+                self.cmd("approve_action", id=action["id"])
+                result = self.cmd("execute_approved_action", id=action["id"])
+                self.assertEqual((result["applied"], result["reason"], result["action"]["state"]),
+                                 (False, "invalid_new_times", "failed"))
+                self.assertEqual(result["action"]["receipt"], {"reason": "invalid_new_times"})
+                self.assertEqual(before, self.store.conn.execute("SELECT * FROM events WHERE event_id = ?", (event["event_id"],)).fetchone())
+                self.assertEqual(self.cmd("execute_approved_action", id=action["id"])["action"]["receipt"], result["action"]["receipt"])
+
+    def test_invalid_times_fail_stably_without_changing_event(self):
+        event = self.semi_fixed_event()
+        valid = "2026-09-24T11:00:00+00:00"
+        cases = [({}, "missing"), ({"new_starts_at": None}, "null"),
+                 ({"new_starts_at": ""}, "empty"), ({"new_starts_at": "bad"}, "malformed"),
+                 ({"new_starts_at": "2026-09-24T10:00:00"}, "naive"),
+                 ({"new_starts_at": [1, 2]}, "list"), ({"new_starts_at": 42}, "number"),
+                 ({"new_starts_at": "0001-01-01T00:00:00+14:00"}, "underflow"),
+                 ({"new_starts_at": valid, "new_ends_at": "9999-12-31T23:59:59-12:00"}, "overflow")]
+        for values, label in cases:
+            with self.subTest(label=label):
+                payload = {"event_id": event["event_id"], "new_ends_at": valid, **values}
+                before = self.store.conn.execute("SELECT * FROM events WHERE event_id = ?", (event["event_id"],)).fetchone()
+                action = self.cmd("stage_action", action_type="move_event", target="calendar", payload=payload)["action"]
+                self.cmd("approve_action", id=action["id"])
+                result = self.cmd("execute_approved_action", id=action["id"])
+                self.assertEqual((result["applied"], result["reason"], result["action"]["state"]), (False, "invalid_new_times", "failed"))
+                self.assertEqual(result["action"]["receipt"], {"reason": "invalid_new_times"})
+                replay = self.cmd("execute_approved_action", id=action["id"])
+                self.assertEqual(replay["action"]["receipt"], result["action"]["receipt"])
+                self.assertFalse(replay["applied"])
+                self.assertEqual(before, self.store.conn.execute("SELECT * FROM events WHERE event_id = ?", (event["event_id"],)).fetchone())
+
+    def test_move_accepts_positive_range_across_offsets(self):
+        event = self.semi_fixed_event()
+        action = self.cmd("stage_action", action_type="move_event", target="calendar", payload={
+            "event_id": event["event_id"], "new_starts_at": "2026-09-25T18:00:00+08:00",
+            "new_ends_at": "2026-09-25T11:00:00+00:00"})["action"]
+        self.cmd("approve_action", id=action["id"])
+        result = self.cmd("execute_approved_action", id=action["id"])
+        self.assertTrue(result["applied"])
+        expected = {"starts_at": "2026-09-25T10:00:00+00:00", "ends_at": "2026-09-25T11:00:00+00:00"}
+        self.assertEqual(result["action"]["receipt"]["to"], expected)
+        row = self.store.conn.execute("SELECT * FROM events WHERE event_id = ?", (event["event_id"],)).fetchone()
+        self.assertEqual(tuple(self.store.conn.execute("SELECT starts_at, ends_at, version FROM events WHERE event_id = ?", (event["event_id"],)).fetchone()), (expected["starts_at"], expected["ends_at"], 2))
+        old_window = events.get_schedule(self.store.conn, datetime(2026, 9, 24, 6, 30, tzinfo=timezone.utc), 1)
+        new_window = events.get_schedule(self.store.conn, datetime(2026, 9, 25, 10, 30, tzinfo=timezone.utc), 1)
+        self.assertNotIn(event["event_id"], [x["event_id"] for x in old_window["commitments"]])
+        self.assertEqual([x["event_id"] for x in new_window["commitments"]], [event["event_id"]])
+        self.assertEqual(new_window["commitments"][0]["starts_at"], expected["starts_at"])
+        after = events.get_schedule(self.store.conn, datetime(2026, 9, 25, 11, 0, tzinfo=timezone.utc), 1)
+        self.assertEqual(after["commitments"], [])
+        replay = self.cmd("execute_approved_action", id=action["id"])
+        self.assertEqual(replay["reason"], "already_done")
+        self.assertEqual(replay["action"]["receipt"], result["action"]["receipt"])
+        self.assertEqual(row, self.store.conn.execute("SELECT * FROM events WHERE event_id = ?", (event["event_id"],)).fetchone())
 
     def test_fixed_commitments_are_never_moved(self):
         fixed = self.cmd("record_event", title="上课", kind="FIXED",
