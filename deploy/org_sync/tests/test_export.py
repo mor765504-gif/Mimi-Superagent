@@ -130,6 +130,18 @@ class ExportTests(FixtureCase):
                 self.put('docs/secret.md', secret)
                 self.assert_refused()
 
+    def test_raw_credential_diagnostic_has_location_without_value(self):
+        value = 'Unrecognized-credential-9472'
+        self.put('docs/diagnostic.md', 'first line\npassword = "' + value + '"\n')
+        with self.assertRaises(ex.Refusal) as caught:
+            self.run_export()
+        message = str(caught.exception)
+        self.assertIn('ASSIGNMENT (unknown credential literal)', message)
+        self.assertIn('path="docs/diagnostic.md"', message)
+        self.assertIn('line=2', message)
+        self.assertNotIn(value, message)
+        self.assertFalse((self.root / 'output').exists())
+
     def test_systemd_template_unit_is_not_a_personal_email(self):
         text = "reverse = 'service\\n\\tworker@one.service\\n'\n"
         self.put('core/fixture.py', text)
@@ -144,6 +156,34 @@ class ExportTests(FixtureCase):
         (self.src/'core/fixture.py').write_text('token = "sk-' + 'Q3r4'*10 + '"\n')
         with self.assertRaises(ex.Refusal):
             self.run_export('new-secret', policy=policy)
+
+    def test_status_map_exception_is_exact_and_file_scoped(self):
+        policy = json.loads((Path(ex.__file__).parent / 'private-policy.json').read_text())
+        name = 'adapters/capability_contracts/mapping.py'
+        entry = "'needs_authorization': 'unavailable'"
+        privacy = ex.Privacy(policy)
+        privacy.scan(entry, name)
+        privacy.scan(entry, 'adapters/capability_contracts/tests/test_contracts.py')
+        for text, path in ((entry, 'other.py'),
+                           ("'needs_authorization': 'unexpected-value'", name),
+                           (entry + "\npassword = 'unexpected-value'", name)):
+            with self.subTest(path=path, text=text):
+                with self.assertRaises(ex.Refusal):
+                    privacy.scan(text, path)
+
+    def test_multiline_reviewed_literal_preserves_diagnostic_line(self):
+        policy = copy.deepcopy(POLICY)
+        literal = 'reviewed\nfixture'
+        policy['reviewed_synthetic_literals'] = {'core/fixture.py': [literal]}
+        source = 'prefix ' + literal + ' password = "unknown-value-9472"\n'
+        masked = ex.Privacy(policy).credential_text(source, 'core/fixture.py')
+        self.assertEqual([i for i, c in enumerate(masked) if c == '\n'],
+                         [i for i, c in enumerate(source) if c == '\n'])
+        self.put('core/fixture.py', source)
+        with self.assertRaises(ex.Refusal) as caught:
+            self.run_export(policy=policy)
+        self.assertIn('line=2', str(caught.exception))
+        self.assertNotIn('unknown-value-9472', str(caught.exception))
 
     def test_source_provenance_only_exempts_repository_prefix(self):
         value = 'https://github.com/private-owner/project/blob/main/alice-machine.md?name=Alice Private'

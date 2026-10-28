@@ -10,6 +10,8 @@ For current work, read:
 5. the relevant component README/code and the final evidence linked by NEXT
 6. `docs/SERVER_STATE.md` only when dated deployment evidence matters
 
+**D0.3 dispatch/resumption:** after NEXT, read [C0-RUNBOOK](docs/plans/2026-10-28-d03-enterprise/C0-RUNBOOK.md) and [DISPATCH](docs/plans/2026-10-28-d03-enterprise/DISPATCH.md) before planning or launching workers. These publish the user's event-driven 36-lane / up-to-40-total-agent instructions, desktop-only C0, same-controller-worktree succession preparation around 300k current context, and headless CLI for all other agents. The runbook pins the original CONTROL/PARALLEL/RUNTIME source; do not assume PR #416 is merged, restart an existing run, apply obsolete clock-based phase gates, or infer that documentation proves live capacity. Existing run authority, original deadline, budget, scope and accepted evidence remain intact.
+
 `docs/history/v4-architecture/`, `docs/history/baseline/`, old work packages, old PRs and `vps/` snapshots are historical or compatibility material unless the current Lean docs explicitly reuse them. The exception is `docs/architecture/CAPABILITY_COVERAGE.md`, which preserves the original AH-001…AH-112 product wording.
 
 Do not revive an old architecture merely because its document is detailed.

@@ -243,10 +243,10 @@
   },
   "reviewed_synthetic_literals": {
     "adapters/capability_contracts/mapping.py": [
-      "unavailable"
+      "'needs_authorization': 'unavailable'"
     ],
     "adapters/capability_contracts/tests/test_contracts.py": [
-      "unavailable"
+      "'needs_authorization': 'unavailable'"
     ],
     "adapters/intelligence/tests/test_azure.py": [
       "synthetic\\rkey"
