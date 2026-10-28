@@ -12,6 +12,8 @@ an evidence primitive, not a fixed-question evaluation gate or an answerer.
 """
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
+import hashlib
+import json
 
 MAX_FACTS = 100
 MAX_SOURCES = 20
@@ -20,6 +22,15 @@ MAX_TEXT = 4096
 
 class EvidenceError(ValueError):
     pass
+
+
+class ConfigurationError(RuntimeError):
+    """A required trusted host capability has not been configured."""
+
+
+def evidence_digest(result):
+    return hashlib.sha256(json.dumps(result, ensure_ascii=False, sort_keys=True,
+                                     separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
 
 
 class SQLiteRevisionReader:
@@ -109,3 +120,45 @@ def answer(repository, permission, *, customer, principal, document, revision, f
     result = {'document_id': document, 'revision': revision, 'facts': [index[i] for i in fact_ids]}
     _authorize(permission, customer, principal, document, 'read')
     return result
+
+
+class AnswerProvider:
+    """I-B answer_provider(customer, principal, args), constructed per fenced context.
+
+    selector(customer, principal, question, revision) returns exactly document_id
+    and fact_ids. answerer(question, evidence) returns bounded nonempty text.
+    save_binding(customer, principal, binding) must durably bind the latest
+    answer for that identity and revision within the host's transaction. It
+    must reject ambiguous bindings rather than guess. The host must roll back
+    all callback effects when the enclosing I-B operation fails.
+    """
+    def __init__(self, reader, permission, selector, answerer, save_binding):
+        if not all(callable(x) for x in (permission, selector, answerer, save_binding)):
+            raise ConfigurationError('permission, selector, answerer and binding store required')
+        if not isinstance(reader, SQLiteRevisionReader):
+            raise ConfigurationError('SQLiteRevisionReader required')
+        self.reader, self.permission = reader, permission
+        self.selector, self.answerer, self.save_binding = selector, answerer, save_binding
+
+    def __call__(self, customer, principal, args):
+        if (not isinstance(args, dict) or set(args) != {'question', 'revision'}
+                or not all(_text(x) for x in (customer, principal, args['question'], args['revision']))):
+            raise EvidenceError('invalid question request')
+        question, revision = args['question'], args['revision']
+        selected = self.selector(customer, principal, question, revision)
+        if not isinstance(selected, dict) or set(selected) != {'document_id', 'fact_ids'}:
+            raise EvidenceError('invalid question selection')
+        document, fact_ids = selected['document_id'], selected['fact_ids']
+        evidence = answer(self.reader, self.permission, customer=customer, principal=principal,
+                          document=document, revision=revision, fact_ids=fact_ids)
+        response = self.answerer(question, deepcopy(evidence))
+        if not _text(response):
+            raise EvidenceError('invalid answer text')
+        current = answer(self.reader, self.permission, customer=customer, principal=principal,
+                         document=document, revision=revision, fact_ids=fact_ids)
+        if evidence_digest(current) != evidence_digest(evidence):
+            raise EvidenceError('answer evidence changed')
+        binding = dict(document_id=document, revision=revision,
+                       fact_ids=[f['id'] for f in evidence['facts']], digest=evidence_digest(evidence))
+        self.save_binding(customer, principal, deepcopy(binding))
+        return dict(document_id=document, fact_ids=binding['fact_ids'], answer=response)

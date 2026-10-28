@@ -2,8 +2,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from assisthub_core.enterprise_finance.answers import answer, EvidenceError, SQLiteRevisionReader
-from assisthub_core.enterprise_finance.exports import export
+from assisthub_core.enterprise_finance.answers import answer, AnswerProvider, ConfigurationError, EvidenceError, SQLiteRevisionReader
+from assisthub_core.enterprise_finance.exports import export, ExportProvider
 
 
 class Repo:
@@ -46,6 +46,70 @@ class AnswerTest(unittest.TestCase):
             if req['action'] == 'export': result.update(outcome='unknown', reason='unavailable')
             return result
         with self.assertRaises(PermissionError): export(self.repo, permission, **self.args)
+
+
+class ServiceIntegrationTest(unittest.TestCase):
+    def test_sourced_sqlite_providers_and_export_binding(self):
+        from assisthub_core.store import Store
+        from assisthub_core.enterprise_finance.repository import SQLiteRepository
+        from assisthub_core.enterprise_finance.jobs import save_revision, begin_processing, complete_sourced_processing, edit_cell
+        from assisthub_core.enterprise_finance.revisions import StaleRevision
+
+        with tempfile.TemporaryDirectory() as tmp, Store(Path(tmp) / 'core.sqlite', Path(tmp) / 'blobs') as store:
+            repo = SQLiteRepository(store)
+            cell = dict(document_id='c:d', revision='r1', page=1, table=1, row=1, column=1, text='12.5', verification_status='unverified')
+            save_revision(repo, 'c:d', None, 'r1', [cell])
+            job = begin_processing(repo, 'job', 'c:d', 'r1')
+            complete_sourced_processing(repo, 'job', job['attempt'], 'c:d', 'r1', [dict(id='f', payload=dict(value='12.5', currency='USD', unit='million', period='2025'), sources=[cell])])
+            with store._lock:
+                store.conn.execute('BEGIN IMMEDIATE')
+                reader = SQLiteRevisionReader(SQLiteRepository(store, caller_owned=True), lambda c, d: 'c:d' if (c, d) == ('c', 'd') else None, 'job')
+                bindings, exports = {}, {}
+                def save(c, p, binding): bindings[c, p, binding['revision']] = binding
+                def load(c, p, revision): return bindings[c, p, revision]
+                def persist(c, p, args, payload):
+                    key = (c, p, args['idempotencyKey'])
+                    if key in exports and exports[key] != (args['revision'], payload): raise ValueError('key reused')
+                    exports[key] = (args['revision'], payload)
+                    return dict(revision=args['revision'], export_id='stored')
+                selector = lambda c, p, q, r: dict(document_id='d', fact_ids=['f'])
+                seen = []
+                def answerer(question, evidence):
+                    seen.append(evidence)
+                    return evidence['facts'][0]['payload']['value']
+                provider = AnswerProvider(reader, allow, selector, answerer, save)
+                request = dict(question='How much?', revision='r1')
+                result = provider('c', 'p', request)
+                self.assertEqual(result, dict(document_id='d', fact_ids=['f'], answer='12.5'))
+                self.assertEqual(seen[0]['facts'][0]['sources'][0]['document_id'], 'd')
+                xargs = dict(revision='r1', idempotencyKey='key')
+                xp = ExportProvider(reader, allow, load, persist)
+                for _ in range(2):
+                    selection = xp('resolve', 'c', 'p', xargs)
+                    data = export(reader, allow, customer='c', principal='p', document=selection['document_id'], revision='r1', fact_ids=selection['fact_ids'])
+                    self.assertEqual(json.loads(data), seen[0])
+                    self.assertEqual(xp('commit', 'c', 'p', xargs, data)['export_id'], 'stored')
+                with self.assertRaises(EvidenceError): xp('commit', 'c', 'p', xargs, data)
+                xp('resolve', 'c', 'p', xargs)
+                with self.assertRaises(EvidenceError): xp('commit', 'c', 'p', xargs, b'{}')
+                bindings['c', 'p', 'r1']['digest'] = 'wrong'
+                with self.assertRaises(EvidenceError): xp('resolve', 'c', 'p', xargs)
+                with self.assertRaises(KeyError): xp('resolve', 'other', 'p', xargs)
+                with self.assertRaises(ConfigurationError): AnswerProvider(reader, allow, None, answerer, save)
+                with self.assertRaises(ConfigurationError): ExportProvider(reader, allow, load, None)
+                with self.assertRaises(EvidenceError): AnswerProvider(reader, allow, selector, lambda q, e: '', save)('c', 'p', request)
+                with self.assertRaises(PermissionError): AnswerProvider(reader, lambda r: dict(allow(r), outcome='deny', reason='revoked'), selector, answerer, save)('c', 'p', request)
+                with self.assertRaises(EvidenceError): AnswerProvider(reader, allow, lambda *a: dict(document_id='d', fact_ids=['missing']), answerer, save)('c', 'p', request)
+                def revoked(req):
+                    return dict(allow(req), outcome='deny', reason='revoked') if req['action'] == 'export' else allow(req)
+                with self.assertRaises(PermissionError):
+                    ExportProvider(reader, revoked, load, persist)('resolve', 'c', 'p', xargs)
+                store.conn.rollback()
+            edit_cell(repo, dict(document_id='c:d', revision='r1', cell=cell, text='13', request_key='edit'))
+            with store._lock:
+                store.conn.execute('BEGIN IMMEDIATE')
+                with self.assertRaises(StaleRevision): provider('c', 'p', request)
+                store.conn.rollback()
 
 
 class SQLiteAnswerIntegrationTest(unittest.TestCase):
