@@ -78,6 +78,26 @@ class CoreFoundationClosureTests(_PublicExtractFixture, unittest.TestCase):
 
 class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
     def test_exact_payload_source_layout_and_generated_plugin_mapping(self):
+        # These actual source siblings are host-only: a checkout containing them
+        # must compile, while neither they nor arbitrary siblings are shipped.
+        host_only = (
+            'core/assisthub_core/enterprise_meetings/actions.py',
+            'core/assisthub_core/enterprise_meetings/action_repository.py',
+            'core/assisthub_core/enterprise_meetings/actions.pending.sql',
+        )
+        source = self.source_fixture()
+        for name in host_only:
+            target = source/name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO/name, target)
+        with patch('deploy.mimi_cli.payload.__file__', str(source/'deploy/mimi_cli/payload.py')):
+            compiled_fixture = payload(self.base/'fixture-install', 'synthetic')
+            for name in host_only:
+                self.assertNotIn(self.base/'fixture-install/app'/name, compiled_fixture)
+            unknown = source/'core/assisthub_core/enterprise_meetings/unknown.py'
+            unknown.write_text('# unknown sibling\n')
+            with self.assertRaisesRegex(ValueError, '^payload_core_source_unrecognized$'):
+                payload(self.base/'refused', 'synthetic')
         expected_lark = (
             'adapters/lark_status/__init__.py',
             'adapters/lark_status/__main__.py',

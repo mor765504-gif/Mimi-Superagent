@@ -66,7 +66,7 @@ host = CoreClient(root/'run/host.sock', timeout=2)
 public = CoreClient(root/'run/core.sock', timeout=2)
 from assisthub_core.core_protocol import ENTERPRISE_HOST_OPS, OPS
 from assisthub_core.service_host import HOST_ONLY_OPS, SERVICE_OPS
-assert ENTERPRISE_HOST_OPS == ('enterprise_finance', 'enterprise_meetings')
+assert ENTERPRISE_HOST_OPS == ('enterprise_finance', 'enterprise_meetings', 'enterprise_access')
 assert set(ENTERPRISE_HOST_OPS) <= set(OPS) & set(HOST_ONLY_OPS) & set(SERVICE_OPS)
 for domain in ENTERPRISE_HOST_OPS:
     for client, expected in ((public, 'SERVICE_REJECTED'), (host, 'SERVICE_UNAVAILABLE')):
