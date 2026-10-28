@@ -26,7 +26,39 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONNOUSERSITE: '1'
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          path: installed-student-${{ github.run_id }}-${{ github.run_attempt }}-linux
+      - name: Determine documentation-only routing
+        id: route
+        working-directory: installed-student-${{ github.run_id }}-${{ github.run_attempt }}-linux
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          full=true
+          if [[ "$EVENT_NAME" == pull_request ]] &&
+             git diff --no-renames --name-status -z "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/ci-paths" &&
+             git diff --no-renames --unified=1000000 "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/ci-diff" &&
+             git show "$BASE_SHA:.github/scripts/ci_doc_route.py" > "$RUNNER_TEMP/ci-doc-route.py" &&
+             python3 "$RUNNER_TEMP/ci-doc-route.py" "$RUNNER_TEMP/ci-paths" "$RUNNER_TEMP/ci-diff"; then
+            full=false
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+      - name: Validate documentation changes
+        if: steps.route.outputs.full == 'false'
+        working-directory: installed-student-${{ github.run_id }}-${{ github.run_attempt }}-linux
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --check "$BASE_SHA" "$HEAD_SHA"
+          python3 "$RUNNER_TEMP/ci-doc-route.py" --validate "$RUNNER_TEMP/ci-paths"
       - name: Allocate unique private runtime and short socket fixtures
+        if: steps.route.outputs.full != 'false'
         run: |
           umask 077
           canonical_temp=$(cd "$RUNNER_TEMP" && pwd -P)
@@ -35,17 +67,12 @@ jobs:
           socket_tmp=$(cd "$socket_tmp" && pwd -P)
           mkdir "$task_root/evidence" "$task_root/raw-tests" "$task_root/home" "$task_root/dependency-home" "$task_root/runtime" "$task_root/npm-cache"
           printf 'IS_ROOT=%s\nIS_SHORT_TMP=%s\n' "$task_root" "$socket_tmp" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          path: installed-student-${{ github.run_id }}-${{ github.run_attempt }}-linux
       - uses: actions/setup-python@v5
-        if: runner.environment != 'self-hosted'
+        if: steps.route.outputs.full != 'false' && runner.environment != 'self-hosted'
         with:
           python-version: '3.11'
       - name: Set up relocatable private Python on the existing agent
-        if: runner.environment == 'self-hosted'
+        if: steps.route.outputs.full != 'false' && runner.environment == 'self-hosted'
         uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # accepted v7 pin
         env:
           HOME: ${{ env.IS_ROOT }}/dependency-home
@@ -58,9 +85,10 @@ jobs:
           venv-path: ${{ env.IS_ROOT }}/venv
           enable-cache: false
       - name: Create private venv for hosted fallback
-        if: runner.environment != 'self-hosted'
+        if: steps.route.outputs.full != 'false' && runner.environment != 'self-hosted'
         run: python -m venv "$IS_ROOT/venv" < /dev/null
       - name: Verify explicit clean-environment Linux runtime
+        if: steps.route.outputs.full != 'false'
         env:
           IS_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
@@ -98,6 +126,7 @@ jobs:
           printf '{"phase":"venv_ensurepip","actual_exit_code":%s}\n' "$seed_exit" > "$IS_ROOT/evidence/ensurepip-exit.json"
           exit "$seed_exit"
       - name: Identify locked dependency cache
+        if: steps.route.outputs.full != 'false'
         id: dependency-cache
         run: |
           "$IS_ROOT/venv/bin/python" - <<'PYCODE'
@@ -111,19 +140,21 @@ jobs:
               output.write('key=' + key + '\n')
           PYCODE
       - name: Restore trusted dependency download cache
+        if: steps.route.outputs.full != 'false'
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.IS_ROOT }}/pip-cache
           key: secretary-pip-v1-${{ steps.dependency-cache.outputs.key }}
       - name: Install existing pinned Python host requirements
+        if: steps.route.outputs.full != 'false'
         run: |
           set +e
           env -i PATH="$IS_ROOT/venv/bin:/usr/bin:/bin" HOME="$IS_ROOT/dependency-home" TMPDIR="$IS_SHORT_TMP" \
             PIP_CONFIG_FILE=/dev/null PIP_CACHE_DIR="$IS_ROOT/pip-cache" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
-            "$IS_ROOT/venv/bin/python" -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary=:all: \
-              --retries 0 --index-url https://pypi.org/simple -r "$IS_SOURCE/adapters/secretary_school/ci-requirements.lock" \
-              > "$IS_ROOT/evidence/dependencies.log" 2>&1 < /dev/null
-          dependency_exit=$?
+            "$IS_ROOT/venv/bin/python" -u -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary=:all: \
+              --progress-bar off --retries 0 --index-url https://pypi.org/simple -r "$IS_SOURCE/adapters/secretary_school/ci-requirements.lock" \
+              2>&1 < /dev/null | tee "$IS_ROOT/evidence/dependencies.log"
+          dependency_exit=${PIPESTATUS[0]}
           set -e
           printf '{"phase":"host_dependencies","actual_exit_code":%s}\n' "$dependency_exit" > "$IS_ROOT/evidence/dependency-exit.json"
           exit "$dependency_exit"
@@ -134,6 +165,7 @@ jobs:
           path: ${{ env.IS_ROOT }}/pip-cache
           key: secretary-pip-v1-${{ steps.dependency-cache.outputs.key }}
       - name: Verify official Node22 Linux archive once and extract privately
+        if: steps.route.outputs.full != 'false'
         run: |
           cat > "$IS_ROOT/provision-node.py" <<'PY'
           import hashlib, json, os, platform, posixpath, re, shutil, subprocess, tarfile, traceback
@@ -246,12 +278,14 @@ jobs:
           printf '{"phase":"node_provision","actual_exit_code":%s}\n' "$provision_exit" > "$IS_ROOT/evidence/node-exit.json"
           exit "$provision_exit"
       - name: Record finite system probe trust metadata
+        if: steps.route.outputs.full != 'false'
         run: |
           env -i PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONPATH="$IS_SOURCE/core:$IS_SOURCE" \
             "$IS_ROOT/venv/bin/python" -B "$IS_SOURCE/adapters/secretary_school/tests/trusted_probe_fixture.py" \
             > "$IS_ROOT/evidence/system-probes.json"
           cat "$IS_ROOT/evidence/system-probes.json"
       - name: Run exactly five real installed Linux checks
+        if: steps.route.outputs.full != 'false'
         run: |
           cat > "$IS_ROOT/runner.py" <<'PY'
           import contextlib, json, os, re, sys, traceback, unittest
@@ -351,7 +385,7 @@ jobs:
           printf '{"phase":"installed_tests","actual_exit_code":%s}\n' "$test_exit" > "$IS_ROOT/evidence/test-exit.json"
           exit "$test_exit"
       - name: Upload only explicit synthetic diagnostics
-        if: always()
+        if: steps.route.outputs.full != 'false' && always()
         uses: actions/upload-artifact@v4
         with:
           name: installed-student-linux-${{ github.run_attempt }}
