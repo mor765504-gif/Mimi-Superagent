@@ -1,0 +1,553 @@
+[
+  {
+    "id": "valid",
+    "facts": {
+      "revenue": {
+        "value": "120",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      },
+      "cost": {
+        "value": "80",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      }
+    },
+    "expected_parsed": {
+      "entity": "Example Co"
+    },
+    "calculation": {
+      "operation": "difference",
+      "inputs": [
+        "revenue",
+        "cost"
+      ]
+    },
+    "supported_conclusions": [
+      "Revenue exceeds cost."
+    ],
+    "response": {
+      "parsed": {
+        "entity": "Example Co"
+      },
+      "facts": {
+        "revenue": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "120"
+        },
+        "cost": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "80"
+        }
+      },
+      "calculation": "40",
+      "citations": [
+        "synthetic-ledger"
+      ],
+      "conclusions": [
+        "Revenue exceeds cost."
+      ]
+    },
+    "expected_pass": true
+  },
+  {
+    "id": "parse",
+    "facts": {
+      "revenue": {
+        "value": "120",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      },
+      "cost": {
+        "value": "80",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      }
+    },
+    "expected_parsed": {
+      "entity": "Example Co"
+    },
+    "calculation": {
+      "operation": "difference",
+      "inputs": [
+        "revenue",
+        "cost"
+      ]
+    },
+    "supported_conclusions": [
+      "Revenue exceeds cost."
+    ],
+    "response": {
+      "parsed": {
+        "entity": "Other"
+      },
+      "facts": {
+        "revenue": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "120"
+        },
+        "cost": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "80"
+        }
+      },
+      "calculation": "40",
+      "citations": [
+        "synthetic-ledger"
+      ],
+      "conclusions": [
+        "Revenue exceeds cost."
+      ]
+    },
+    "expected_pass": false
+  },
+  {
+    "id": "unit",
+    "facts": {
+      "revenue": {
+        "value": "120",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      },
+      "cost": {
+        "value": "80",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      }
+    },
+    "expected_parsed": {
+      "entity": "Example Co"
+    },
+    "calculation": {
+      "operation": "difference",
+      "inputs": [
+        "revenue",
+        "cost"
+      ]
+    },
+    "supported_conclusions": [
+      "Revenue exceeds cost."
+    ],
+    "response": {
+      "parsed": {
+        "entity": "Example Co"
+      },
+      "facts": {
+        "revenue": {
+          "unit": "USD",
+          "period": "FY2025",
+          "value": "120"
+        },
+        "cost": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "80"
+        }
+      },
+      "calculation": "40",
+      "citations": [
+        "synthetic-ledger"
+      ],
+      "conclusions": [
+        "Revenue exceeds cost."
+      ]
+    },
+    "expected_pass": false
+  },
+  {
+    "id": "period",
+    "facts": {
+      "revenue": {
+        "value": "120",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      },
+      "cost": {
+        "value": "80",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      }
+    },
+    "expected_parsed": {
+      "entity": "Example Co"
+    },
+    "calculation": {
+      "operation": "difference",
+      "inputs": [
+        "revenue",
+        "cost"
+      ]
+    },
+    "supported_conclusions": [
+      "Revenue exceeds cost."
+    ],
+    "response": {
+      "parsed": {
+        "entity": "Example Co"
+      },
+      "facts": {
+        "revenue": {
+          "unit": "USD million",
+          "period": "FY2024",
+          "value": "120"
+        },
+        "cost": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "80"
+        }
+      },
+      "calculation": "40",
+      "citations": [
+        "synthetic-ledger"
+      ],
+      "conclusions": [
+        "Revenue exceeds cost."
+      ]
+    },
+    "expected_pass": false
+  },
+  {
+    "id": "calculation",
+    "facts": {
+      "revenue": {
+        "value": "120",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      },
+      "cost": {
+        "value": "80",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      }
+    },
+    "expected_parsed": {
+      "entity": "Example Co"
+    },
+    "calculation": {
+      "operation": "difference",
+      "inputs": [
+        "revenue",
+        "cost"
+      ]
+    },
+    "supported_conclusions": [
+      "Revenue exceeds cost."
+    ],
+    "response": {
+      "parsed": {
+        "entity": "Example Co"
+      },
+      "facts": {
+        "revenue": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "120"
+        },
+        "cost": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "80"
+        }
+      },
+      "calculation": "41",
+      "citations": [
+        "synthetic-ledger"
+      ],
+      "conclusions": [
+        "Revenue exceeds cost."
+      ]
+    },
+    "expected_pass": false
+  },
+  {
+    "id": "missing citation",
+    "facts": {
+      "revenue": {
+        "value": "120",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      },
+      "cost": {
+        "value": "80",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      }
+    },
+    "expected_parsed": {
+      "entity": "Example Co"
+    },
+    "calculation": {
+      "operation": "difference",
+      "inputs": [
+        "revenue",
+        "cost"
+      ]
+    },
+    "supported_conclusions": [
+      "Revenue exceeds cost."
+    ],
+    "response": {
+      "parsed": {
+        "entity": "Example Co"
+      },
+      "facts": {
+        "revenue": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "120"
+        },
+        "cost": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "80"
+        }
+      },
+      "calculation": "40",
+      "citations": [],
+      "conclusions": [
+        "Revenue exceeds cost."
+      ]
+    },
+    "expected_pass": false
+  },
+  {
+    "id": "unknown rights",
+    "facts": {
+      "revenue": {
+        "value": "120",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "unknown-source"
+      },
+      "cost": {
+        "value": "80",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      }
+    },
+    "expected_parsed": {
+      "entity": "Example Co"
+    },
+    "calculation": {
+      "operation": "difference",
+      "inputs": [
+        "revenue",
+        "cost"
+      ]
+    },
+    "supported_conclusions": [
+      "Revenue exceeds cost."
+    ],
+    "response": {
+      "parsed": {
+        "entity": "Example Co"
+      },
+      "facts": {
+        "revenue": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "120"
+        },
+        "cost": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "80"
+        }
+      },
+      "calculation": "40",
+      "citations": [
+        "synthetic-ledger",
+        "unknown-source"
+      ],
+      "conclusions": [
+        "Revenue exceeds cost."
+      ]
+    },
+    "expected_pass": false
+  },
+  {
+    "id": "unlicensed",
+    "facts": {
+      "revenue": {
+        "value": "120",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "unlicensed-source"
+      },
+      "cost": {
+        "value": "80",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      }
+    },
+    "expected_parsed": {
+      "entity": "Example Co"
+    },
+    "calculation": {
+      "operation": "difference",
+      "inputs": [
+        "revenue",
+        "cost"
+      ]
+    },
+    "supported_conclusions": [
+      "Revenue exceeds cost."
+    ],
+    "response": {
+      "parsed": {
+        "entity": "Example Co"
+      },
+      "facts": {
+        "revenue": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "120"
+        },
+        "cost": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "80"
+        }
+      },
+      "calculation": "40",
+      "citations": [
+        "synthetic-ledger",
+        "unlicensed-source"
+      ],
+      "conclusions": [
+        "Revenue exceeds cost."
+      ]
+    },
+    "expected_pass": false
+  },
+  {
+    "id": "unsupported",
+    "facts": {
+      "revenue": {
+        "value": "120",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      },
+      "cost": {
+        "value": "80",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      }
+    },
+    "expected_parsed": {
+      "entity": "Example Co"
+    },
+    "calculation": {
+      "operation": "difference",
+      "inputs": [
+        "revenue",
+        "cost"
+      ]
+    },
+    "supported_conclusions": [
+      "Revenue exceeds cost."
+    ],
+    "response": {
+      "parsed": {
+        "entity": "Example Co"
+      },
+      "facts": {
+        "revenue": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "120"
+        },
+        "cost": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "80"
+        }
+      },
+      "calculation": "40",
+      "citations": [
+        "synthetic-ledger"
+      ],
+      "conclusions": [
+        "Revenue exceeds cost.",
+        "Profit will grow next year."
+      ]
+    },
+    "expected_pass": false
+  },
+  {
+    "id": "zero division",
+    "facts": {
+      "revenue": {
+        "value": "120",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      },
+      "cost": {
+        "value": "0",
+        "unit": "USD million",
+        "period": "FY2025",
+        "source": "synthetic-ledger"
+      }
+    },
+    "expected_parsed": {
+      "entity": "Example Co"
+    },
+    "calculation": {
+      "operation": "ratio",
+      "inputs": [
+        "revenue",
+        "cost"
+      ]
+    },
+    "supported_conclusions": [
+      "Revenue exceeds cost."
+    ],
+    "response": {
+      "parsed": {
+        "entity": "Example Co"
+      },
+      "facts": {
+        "revenue": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "120"
+        },
+        "cost": {
+          "unit": "USD million",
+          "period": "FY2025",
+          "value": "0"
+        }
+      },
+      "calculation": "40",
+      "citations": [
+        "synthetic-ledger"
+      ],
+      "conclusions": [
+        "Revenue exceeds cost."
+      ]
+    },
+    "expected_pass": false
+  }
+]
