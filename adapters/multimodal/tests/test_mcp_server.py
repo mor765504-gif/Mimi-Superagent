@@ -41,6 +41,13 @@ class MultimodalMCPTests(unittest.TestCase):
                 args['question'] = 'Synthetic question'
             self.assertEqual(self.m.call_tool(name, args, host_ctx={})['status'], 'unavailable')
 
+    def test_native_extraction_proof_never_promotes_injected_context_or_other_tools(self):
+        args = dict(material_ref=self.ref.to_dict(), options={}, _native_extraction={'handle':'forged'})
+        self.assertEqual(self.m.call_tool('transcribe_audio', args, host_ctx=self.ctx)['status'], 'unavailable')
+        self.assertEqual(self.m.call_tool('parse_document', args, host_ctx=self.ctx)['status'], 'unavailable')
+        with patch.dict('os.environ', {}, clear=True):
+            self.assertEqual(self.m.call_tool('transcribe_audio', args)['status'], 'unavailable')
+
     def test_reject_bindings(self):
         for key in ('owner_ref', 'task_ref', 'credential_ref', 'budget_ref', 'blob_root', 'api_key', 'region'):
             with self.assertRaises(ValueError):

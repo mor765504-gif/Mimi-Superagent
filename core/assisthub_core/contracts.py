@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 CONTRACT_VERSION = "1.0"
-SCHEMA_VERSION = 35  # SQLite canonical schema; ordered deltas recorded in schema_meta
+SCHEMA_VERSION = 38  # SQLite canonical schema; ordered deltas recorded in schema_meta
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {

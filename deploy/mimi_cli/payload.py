@@ -223,6 +223,9 @@ REGISTERED_CORE_FILES = (
     'core/assisthub_core/schema_v33.sql',
     'core/assisthub_core/schema_v34.sql',
     'core/assisthub_core/schema_v35.sql',
+    'core/assisthub_core/schema_v36.sql',
+    'core/assisthub_core/schema_v37.sql',
+    'core/assisthub_core/schema_v38.sql',
 )
 
 # Known UI26 source siblings outside that lifecycle closure. Recognize only these
@@ -253,6 +256,28 @@ KNOWN_UI26_SOURCE_FILES = (
     'core/assisthub_core/ui26_schema_routines_guard.sql',
     'core/assisthub_core/ui26_schema_workshop_flags.sql',
     'core/assisthub_core/ui26_schema_workshop_hold_stop.sql',
+    # Enterprise source siblings are recognized but are not part of the
+    # installed Student/lifecycle closure. Pending fragments are not migrations.
+    'core/assisthub_core/enterprise_contracts.py',
+    'core/assisthub_core/enterprise_meetings/actions.py',
+    'core/assisthub_core/enterprise_meetings/action_repository.py',
+    'core/assisthub_core/enterprise_meetings/actions.pending.sql',
+    'core/assisthub_core/enterprise_meetings/minutes.py',
+    'core/assisthub_core/enterprise_meetings/minutes.pending.sql',
+    'core/assisthub_core/enterprise_meetings/minutes_repository.py',
+    'core/assisthub_core/enterprise_meetings/transcript.py',
+    'core/assisthub_core/enterprise_meetings/transcripts.pending.sql',
+    'core/assisthub_core/enterprise_meetings/transcript_repository.py',
+    'core/assisthub_core/enterprise_finance/facts.py',
+    'core/assisthub_core/enterprise_finance/answers.py',
+    'core/assisthub_core/enterprise_finance/exports.py',
+    'core/assisthub_core/enterprise_finance/parsing.py',
+    'core/assisthub_core/enterprise_finance/revisions.py',
+    'core/assisthub_core/enterprise_finance/schema.pending.sql',
+    'core/assisthub_core/enterprise_finance/rules.py',
+    'core/assisthub_core/enterprise_finance/jobs.py',
+    'core/assisthub_core/enterprise_finance/repository.py',
+    'core/assisthub_core/derived_materials.pending.sql',
 )
 LARK_STATUS_FILES = (
     'adapters/lark_status/__init__.py',
@@ -287,6 +312,20 @@ WECOM_CARD_FILES = ('deploy/hermes/wecom_cards.py',)
 # teaching it to accept arbitrary package discovery or a source-owned manifest.
 DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + REGISTERED_CORE_FILES + LARK_STATUS_FILES
                       + NOTIFY_FILES + WECOM_CARD_FILES + (
+    'core/assisthub_core/notification_delivery.py',
+    'core/assisthub_core/enterprise_auth/grants.py',
+    'core/assisthub_core/enterprise_auth/policy.py',
+    'deploy/mimi_cli/enterprise_binding.py',
+    'deploy/mimi_cli/enterprise_native_context.py',
+    'adapters/notify/ui26_notifications.py',
+    'adapters/ui26_connections.py',
+    'deploy/hermes/plugins/wecom_outbox/ui26_read_model.py',
+    'deploy/hermes/plugins/wecom_outbox/__init__.py',
+    'deploy/hermes/plugins/wecom_outbox/consumer.py',
+    'adapters/share_intake/cache.py',
+    'adapters/share_intake/delivery_recovery.py',
+    'adapters/share_intake/release_authority.py',
+    'adapters/share_intake/signer.py',
     'core/assisthub_core/schedule_reminders.py',
     'deploy/hermes/plugins/school_ingress/__init__.py',
     'deploy/hermes/plugins/school_ingress/plugin.yaml',
@@ -298,6 +337,7 @@ DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + REGISTERED_CORE_FI
     'adapters/share_intake/core_manual_consumer.py',
     'adapters/secretary_school/native_authority.py',
     'core/assisthub_core/processing_authority.py',
+    'core/assisthub_core/material_derivations.py',
     'adapters/secretary_school/manual_consumer.py',
     'adapters/secretary_school/manual_port.py',
     'adapters/secretary_school/document_consumer.py',

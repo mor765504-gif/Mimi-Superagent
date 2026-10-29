@@ -41,6 +41,8 @@ class _DerivedContext:
         value=_host_value(self.base,name,missing)
         if value is missing: raise AttributeError(name)
         return value
+    def get(self, name, default=None):
+        return getattr(self, name, default)
 
 
 class _WaitDeadline(BaseException):
@@ -182,6 +184,59 @@ def _evidence_result(result, material_ref, language):
         tuple(dict.fromkeys(gaps)), result.usage_refs, result.job_ref)
 
 
+def validate_unknown_recovery(row, material_ref, context, options):
+    """Match a current original to a durable uncertain attempt without a send."""
+    from .service import arguments_sha256
+    if row is None: raise PermissionError('original_attempt_required')
+    job, meta = row
+    origin = meta.get('processing_binding')
+    source = meta.get('source_material_ref')
+    relation = meta.get('derived_relation')
+    current = material_ref.to_dict()
+    principal = origin.get('principal') if isinstance(origin,dict) else None
+    expected = {'owner':context['owner_ref'],'chat':context['chat_id'],
+                'profile':context['profile_ref'],'host':context['host_ref']}
+    if (not isinstance(principal,dict) or any(principal.get(k)!=v for k,v in expected.items()) or
+            not isinstance(source,dict) or source.get('sha256') != current['sha256'] or
+            source.get('mime') != current['mime'] or source.get('kind') != 'original' or
+            source.get('source_ref',{}).get('surface') != 'school-lark' or
+            current.get('source_ref',{}).get('surface') != 'school-lark' or
+            origin.get('contract') != 'MM-PROCESS/1' or origin.get('operation') != 'transcribe_audio' or
+            origin.get('attempt_id') != job.attempt_id or principal.get('task') != job.task_ref or
+            origin.get('material_ref') != source or not isinstance(relation,dict) or
+            relation.get('parent') != source or relation.get('child') != meta.get('material_ref') or
+            relation.get('task') != job.task_ref or relation.get('attempt') != job.attempt_id or
+            relation.get('processing_binding') != origin or
+            relation.get('arguments') != dict(material_ref=source,options=meta.get('source_options')) or
+            origin.get('arguments_sha256') != arguments_sha256(relation['arguments']) or
+            meta.get('source_options') != {k:v for k,v in options.items() if k!='job_ref'} or
+            job.attempt_id != options.get('job_ref') or job.state != 'unknown' or
+            job.provider != 'bailian' or job.provider_job_id is not None or
+            meta.get('phase') not in ('submitting','submission_unknown')):
+        raise PermissionError('original_uncertain_attempt_mismatch')
+    return job
+
+
+def reconcile_unknown_attempt(material_ref, options, *, host_ctx, envelope):
+    """Current-source, independently approved status-only reconciliation."""
+    from .service import ProcessingAuthority, processing_binding
+    jobs = host_ctx['job_store']; attempt = options['job_ref']
+    args = dict(material_ref=material_ref.to_dict(),options=dict(options))
+    # Verify current registered bytes before consulting a durable attempt.
+    _load_material(material_ref, host_ctx=host_ctx)
+    with jobs.operation(attempt_id=attempt,kind='resume') as operation:
+        binding=processing_binding(host_ctx,material_ref,'transcribe_audio',args,attempt,operation.store_epoch)
+        authority=ProcessingAuthority(host_ctx.get('processing_authority'),envelope,binding,
+            grant_ttl_s=host_ctx.get('processing_grant_ttl_s',600))
+        authority.check('resume')
+        job=validate_unknown_recovery(jobs.load(attempt),material_ref,host_ctx,options)
+        if jobs.guard._head()['attempts'].get(attempt,{}).get('claimed') is not True:
+            raise PermissionError('original_dispatch_claim_required')
+        host_ctx['material_read_guard'].check(material_ref)
+        authority.check('release')
+        return CapabilityResult('unknown',None,(),('submission_unknown',),(),job.attempt_id)
+
+
 def resume_transcription(attempt_id: str, material_ref: MaterialRef, options, *, host_ctx, client) -> CapabilityResult:
     """Host-authorized read/poll of a bound job, no original/upload needed.
 
@@ -201,6 +256,10 @@ def resume_transcription(attempt_id: str, material_ref: MaterialRef, options, *,
     if row is None:
         return _failure_result('attempt_not_found','unknown')
     job,meta = row
+    if meta.get('phase') == 'extracted' and meta.get('derived_relation') is not None:
+        # The durable host claim may have committed before the process died.
+        # A resumed invocation never turns this prepared row into a fresh send.
+        return CapabilityResult('unknown', None, (), ('submission_unknown',), (), attempt_id)
     from .jobs import _options_fingerprint, _fingerprint
     requested = {k:v for k,v in options.items() if k!='job_ref'}
     if meta.get('source_material_ref') == material_ref.to_dict() and meta.get('source_options') == requested:
@@ -225,11 +284,15 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
     except _IntakeError as error:
         return _failure(error)
     if media['media_type'] in ('m4a','aac','mp4','webm') and not intake_gaps:
-        if _host_value(host_ctx, 'processing_job_store') is not None:
-            return _failure_result('processing_derived_attempts_unsupported')
+        processing_store = _host_value(host_ctx, 'processing_job_store')
         tools = _host_value(host_ctx, 'media_tools')
         if tools is None:
             return _failure_result('audio_extraction_unavailable')
+        if processing_store is not None:
+            from .media import ExtractionCapabilities, RemoteExtractionCapabilities
+            caps = _host_value(host_ctx, 'extraction_capabilities')
+            if type(caps) not in (ExtractionCapabilities, RemoteExtractionCapabilities) or caps.tools is not tools:
+                return _failure_result('audio_extraction_authority_unavailable')
         try:
             profile = tools.probe(material_ref)
             tracks = [row['track_id'] for row in profile['audio_tracks']]
@@ -240,6 +303,11 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
                 selected=tracks[0]
             if selected not in tracks:
                 return _failure_result('invalid_audio_track')
+            if processing_store is not None:
+                guard = _host_value(host_ctx, 'material_read_guard')
+                with caps.extract(material_ref, selected, guard, processing_store) as (_, _, child):
+                    return transcribe_audio(child, dict(options, track_id=0),
+                        host_ctx=_DerivedContext(host_ctx, material_ref, options), client=client)
             child = tools.extract_audio(material_ref, selected)
         except FileNotFoundError:
             return _failure_result('ffmpeg_unavailable')
@@ -319,7 +387,8 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
         failed = True
     if failed:
         return _failure_result('job_store_unavailable', 'unknown')
-    if row is not None:
+    prepared = getattr(store, 'is_extracted_prepared', None)
+    if row is not None and not (callable(prepared) and prepared(attempt_id)):
         result = runner.start(task, binding, material_ref=material_ref, track_ids=[track_id],
                               asynchronous=asynchronous, max_result_bytes=result_limit)
         return _evidence_result(_wait(result,runner,host_ctx), material_ref, options.get('language'))

@@ -118,7 +118,7 @@ class NativeMaterialLease:
         self.source.close()
 
 
-def native_material_begin(event,snapshot,*,stop_allowed=False):
+def native_material_begin(event,snapshot,*,stop_allowed=False,native_lifecycle=None):
     """Called ONLY by the audited post-admission native patch, not a model hook.
 
     Each admitted request's held source connection lives exactly through its
@@ -159,7 +159,17 @@ def native_material_begin(event,snapshot,*,stop_allowed=False):
     with _material_lock:
         if key in _material_tasks:raise ValueError('native_material_task_duplicate')
         current=MaterialSourceClient(config['SCHOOL_BROKER_SOCKET'],signer(),who,refs)
-        lease=NativeMaterialLease(key,current);_material_tasks[key]=lease
+        lease=NativeMaterialLease(key,current)
+        from gateway.session_identity import identity_of
+        import socket
+        identity = identity_of(source)
+        if identity is None:
+            current.close(); raise ValueError('canonical_identity_required')
+        lease.native_binding=(source.user_id,source.chat_id,identity.runtime_profile,
+            identity.transport_profile,source.platform.value)
+        lease.native_host=socket.gethostname()
+        lease.native_lifecycle=native_lifecycle
+        _material_tasks[key]=lease
         return lease
 
 
@@ -389,12 +399,17 @@ class NativeProcessingPending:
             while True:
                 owned=ref()
                 if owned is None:return
+                if owned.ended.is_set():return
                 remaining=owned.deadline-time.monotonic()
                 try:
+                    import select
+                    connection=owned.lease.source.connection
                     current=(not owned.closed and remaining>0 and time.time()<owned.approval['expires'] and
-                        owned.lease.source.connection is not None and owned.lifecycle() is True)
+                        connection is not None and not select.select([connection],[],[],0)[0] and
+                        owned.lifecycle() is True)
                 except Exception:current=False
                 if not current:
+                    if owned.ended.is_set():return
                     pending=slash_confirm.get_pending(owned.key)
                     if pending is not None and pending['handler'] is owned:slash_confirm.clear(owned.key)
                     owned.close()
@@ -440,6 +455,131 @@ class NativeProcessingPending:
             return json.dumps(dict(native_reply=who,source_reply=self.source_event,
                 request_nonce=approval['nonce'],receipt=receipt),ensure_ascii=False)
         finally:self.close()
+
+
+class NativeASRProcessingPending(NativeProcessingPending):
+    """One native original and one independently approved MM operation.
+
+    Proofs are produced only within the native selection capture; this object
+    does not itself install a model hook or persist the source/approval.
+    """
+    def __init__(self, key, lease, source_event, material, options, jobs, host_ref,
+                 native_binding, host, lifecycle):
+        from copy import deepcopy
+        from uuid import uuid4
+        from adapters.capability_contracts import MaterialRef
+        from adapters.multimodal.production import MMJobStore
+        from adapters.multimodal.asr import _options
+        from adapters.multimodal.service import processing_binding
+        if (not isinstance(jobs, MMJobStore) or lease.source.connection is None or
+                source_event != lease.source.event or not isinstance(options,dict) or
+                not _options(options) or not isinstance(host_ref,str) or not host_ref.strip()):
+            raise PermissionError('native_asr_source_required')
+        ref = MaterialRef.from_dict(material); ref.validate()
+        status = jobs.guard.status()
+        if status['state'] != 'READY' or status['authority_state'] != 'current':
+            raise PermissionError('native_mm_host_required')
+        attempt = options.get('job_ref') or 'native-asr:'+uuid4().hex
+        if 'job_ref' in options:
+            import re
+            if not re.fullmatch(r'native-asr:[0-9a-f]{32}',attempt):
+                raise PermissionError('native_asr_attempt_required')
+        native = lease.source.binding
+        identity = dict(owner_ref=native['owner'],chat_id=native['chat'],profile_ref=native['profile'],
+                        host_ref=host_ref,task_ref=native['task'],attempt_id=attempt)
+        args = dict(material_ref=deepcopy(material), options=deepcopy(options))
+        binding = processing_binding(identity, ref, 'transcribe_audio', args, attempt, status['store_epoch'])
+        approval = dict(nonce=uuid4().hex, expires=min(int(time.time())+300, lease.source.expires_at),
+            native_binding=list(native_binding),host=host,binding=binding,arguments=args,
+            allowed_actions=(['resume','release'] if 'job_ref' in options else ['dispatch','resume','release']))
+        super().__init__(key,lease,approval,deepcopy(source_event),lifecycle)
+        self.jobs, self.claimed = jobs, False
+
+    def issue(self, choice):
+        from copy import deepcopy
+        from adapters.multimodal.production import ProcessingBrokerAuthority
+        capture = _native_selection_capture.get()
+        if choice != 'native-processing' or capture is None or self.claimed:
+            raise PermissionError('native_processing_approval_required')
+        event,snapshot,native_binding,host,who = capture
+        approval = self.approval
+        if (self.closed or time.time() >= min(approval['expires'],self.lease.source.expires_at) or
+                time.monotonic() >= self.deadline or self.lifecycle() is not True or
+                snapshot.get('paths') or list(native_binding) != approval['native_binding'] or host != approval['host'] or
+                who['event_id'] == self.source_event['event_id'] or
+                any(who[k] != self.source_event[k] for k in ('sender','chat','profile')) or
+                who['text'] != 'school process '+approval['nonce']+' '+','.join(approval['allowed_actions'])):
+            raise PermissionError('native_processing_reply_mismatch')
+        with _events_lock:
+            expires,registered = _events.get(_event_key(who),(0,None))
+            if expires <= time.time() or registered is None or registered.get('text') != who['text']:
+                raise PermissionError('current_native_processing_required')
+        self.claimed = True
+        binding = deepcopy(approval['binding']); args = deepcopy(approval['arguments'])
+        self.jobs.guard.assert_epoch(binding['store_epoch'],ready=True)
+        action='resume' if 'job_ref' in args['options'] else 'dispatch'
+        if action == 'dispatch': self.jobs.guard.authorize_attempt(binding['attempt_id'])
+        payload = dict(binding=binding,allowed_actions=deepcopy(approval['allowed_actions']),
+            consent=dict(kind='explicit_processing_approval',event_id=who['event_id'],action='transcribe_audio'))
+        signer = self.lease.source.signer
+        envelope = dict(payload=payload,credential=signer.issue(who,'processing_issue',payload))
+        grant = ProcessingBrokerAuthority(self.lease.source.path).begin(envelope,binding=binding)
+        handle = self.lease.source.prepare_extraction(args['material_ref'],grant['ticket'],binding,action=action)
+        read = dict(binding=self.lease.source.binding,material=args['material_ref'],action='read',
+                    tool='transcribe_audio',arguments=args)
+        preparation=dict(source_binding=self.lease.source.binding,material=args['material_ref'],
+            processing_ticket=grant['ticket'],processing_binding=binding)
+        if action == 'resume': preparation['action']='resume'
+        return dict(handle=handle,preparation=preparation,
+            read_envelope=dict(payload=read,credential=signer.issue(self.source_event,'material_read',read)),
+            processing_envelope=dict(payload=payload,credential=signer.issue(who,'processing_issue',payload)))
+
+    async def __call__(self, choice):
+        import asyncio
+        try:
+            # Stop the idle EOF observer before this handler performs source
+            # RPC; the broker and MM fences continue to check that source.
+            self.ended.set()
+            proof = self.issue(choice)
+            result = await asyncio.to_thread(_native_asr_stdio, proof, self.approval['arguments'])
+            return json.dumps(result,ensure_ascii=False)
+        except Exception:
+            # The only exposed identifier is the host-generated durable attempt;
+            # source tickets, proof envelopes and signer never leave the host.
+            return json.dumps(dict(status='unknown',job_ref=self.approval['binding']['attempt_id'],
+                message='Reconcile this original attempt; no automatic retry.'),ensure_ascii=False)
+        finally:
+            self.close()
+
+    def prompt(self):
+        action = ('重新核对原任务状态，不会重新发送音频。' if 'job_ref' in self.approval['arguments']['options']
+                  else '转写将使用所选原件和以下选项，并向配置的处理服务发送音频。')
+        return ('PROCESSING pending: '+action+'\n'+
+            json.dumps(dict(material=self.approval['arguments']['material_ref'],
+                options=self.approval['arguments']['options']),ensure_ascii=False,sort_keys=True)+'\n'+
+            '回复 school process '+self.approval['nonce']+' '+','.join(self.approval['allowed_actions'])+'；取消 school cancel '+self.approval['nonce']+'。')
+
+
+def _native_asr_stdio(proof, arguments):
+    """Execute the selected local MCP runtime once; never replay an uncertain call."""
+    import subprocess,sys
+    from hermes_cli.config import load_config_readonly
+    entry = load_config_readonly().get('mcp_servers',{}).get('multimodal',{})
+    environment = entry.get('env')
+    if entry.get('enabled') is False or not isinstance(environment,dict):
+        raise PermissionError('native_mcp_unconfigured')
+    env = dict(os.environ)
+    if any(not isinstance(k,str) or not isinstance(v,str) for k,v in environment.items()):
+        raise ValueError('native_mcp_environment_invalid')
+    env.update(environment)
+    request = dict(jsonrpc='2.0',id='native-asr',method='tools/call',
+        params=dict(name='transcribe_audio',arguments=dict(arguments,_native_extraction=proof)))
+    result = subprocess.run([sys.executable,'-B','-m','adapters.multimodal.mcp_server'],
+        input=json.dumps(request,ensure_ascii=False)+'\n',text=True,capture_output=True,env=env,timeout=700)
+    if result.returncode != 0: raise RuntimeError('native_mcp_outcome_unknown')
+    response=json.loads(result.stdout)
+    if response.get('id') != 'native-asr':raise ValueError('native_mcp_response_invalid')
+    return json.loads(response['result']['content'][0]['text'])
 
 
 def native_selection_invalidate(event):
@@ -929,14 +1069,40 @@ def pre_tool_call(tool_name='', args=None, **kwargs):
                     if projection is not None:
                         from adapters.multimodal.mcp_server import tools_list
                         from adapters.grounding.mcp_server import validate_arguments
-                        clean=dict(args or {});clean.pop('_material_turn',None)
+                        clean=dict(args or {})
+                        for key in ('_material_turn','_processing_turn','_native_extraction'):clean.pop(key,None)
                         tool=tool_name.removeprefix('mcp__multimodal__')
                         specs={s['name']:s for s in tools_list()}
-                        if tool not in ('inspect_media','parse_document'):raise ValueError('material_read_only')
+                        if tool not in ('inspect_media','parse_document','transcribe_audio'):raise ValueError('material_read_only')
                         clean=validate_arguments(clean,specs[tool]['inputSchema'])
                         with _material_lock:lease=_material_tasks.get(_event_key(event))
                         if lease is None or getattr(lease,'native_only',False):raise ValueError('admitted_material_task_required')
                         if clean['material_ref'] not in event.get('materials',[]):raise ValueError('selected_material_required')
+                        if tool == 'transcribe_audio':
+                            from tools import slash_confirm
+                            from adapters.multimodal.production import MMJobStore
+                            from adapters.multimodal.asr import _options
+                            options=clean.get('options',{})
+                            if not _options(options) or getattr(lease,'suspended',False):
+                                raise PermissionError('native_asr_request_required')
+                            if not callable(getattr(lease,'native_lifecycle',None)):
+                                raise PermissionError('native_invocation_lifecycle_required')
+                            key='school-selection:'+json.dumps(lease.native_binding,separators=(',',':'))
+                            jobs=MMJobStore(projection['blob_root'],control_root=projection['mm_control_root'])
+                            pending=NativeASRProcessingPending(key,lease,_signed_material_event(event),
+                                clean['material_ref'],options,jobs,projection['host_ref'],lease.native_binding,
+                                lease.native_host,lease.native_lifecycle)
+                            _native_pending_cleanup(slash_confirm)
+                            try:
+                                slash_confirm.register(key,pending.approval['nonce'],'school-processing',pending)
+                                lease.pending=pending;lease.suspended=True
+                                pending.arm()
+                            except BaseException:
+                                slash_confirm.clear(key)
+                                lease.suspended=False
+                                pending.close()
+                                raise
+                            return {'action':'block','message':pending.prompt()}
                         payload=dict(binding=lease.source.binding,material=clean['material_ref'],action='read',tool=tool,arguments=clean)
                         credential=signer().issue(_signed_material_event(event),'material_read',payload)
                         return {'action':'modify','args':dict(clean,_material_turn=dict(payload=payload,credential=credential))}

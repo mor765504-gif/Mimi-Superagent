@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -64,6 +65,18 @@ work = 'work:'+binding['profile']
 readonly = 'shared:reference'
 host = CoreClient(root/'run/host.sock', timeout=2)
 public = CoreClient(root/'run/core.sock', timeout=2)
+from assisthub_core.core_protocol import ENTERPRISE_HOST_OPS, OPS
+from assisthub_core.service_host import HOST_ONLY_OPS, SERVICE_OPS
+assert ENTERPRISE_HOST_OPS == ('enterprise_finance', 'enterprise_meetings', 'enterprise_access')
+assert set(ENTERPRISE_HOST_OPS) <= set(OPS) & set(HOST_ONLY_OPS) & set(SERVICE_OPS)
+for domain in ENTERPRISE_HOST_OPS:
+    for client, expected in ((public, 'SERVICE_REJECTED'), (host, 'SERVICE_UNAVAILABLE')):
+        try:
+            client.call(domain, {})
+        except CoreError as exc:
+            assert exc.code == expected, (domain, exc.code, expected)
+        else:
+            raise AssertionError('unconfigured enterprise domain unexpectedly available: '+domain)
 selector = transport['selectors'][work]['selector']
 read_selector = transport['selectors'][readonly]['selector']
 
@@ -477,6 +490,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'adapters/share_intake/core_manual_consumer.py',
             'adapters/secretary_school/native_authority.py',
             'core/assisthub_core/processing_authority.py',
+            'core/assisthub_core/material_derivations.py',
             'adapters/secretary_school/manual_consumer.py',
             'adapters/secretary_school/manual_port.py',
             'adapters/secretary_school/document_consumer.py',
@@ -515,6 +529,23 @@ class InstalledConsumerTests(unittest.TestCase):
             'core/assisthub_core/schema_v33.sql',
             'core/assisthub_core/schema_v34.sql',
             'core/assisthub_core/schema_v35.sql',
+            'core/assisthub_core/schema_v36.sql',
+            'core/assisthub_core/schema_v37.sql',
+            'core/assisthub_core/schema_v38.sql',
+            'core/assisthub_core/notification_delivery.py',
+            'core/assisthub_core/enterprise_auth/grants.py',
+            'core/assisthub_core/enterprise_auth/policy.py',
+            'deploy/mimi_cli/enterprise_binding.py',
+            'deploy/mimi_cli/enterprise_native_context.py',
+            'adapters/notify/ui26_notifications.py',
+            'adapters/ui26_connections.py',
+            'deploy/hermes/plugins/wecom_outbox/ui26_read_model.py',
+            'deploy/hermes/plugins/wecom_outbox/__init__.py',
+            'deploy/hermes/plugins/wecom_outbox/consumer.py',
+            'adapters/share_intake/cache.py',
+            'adapters/share_intake/delivery_recovery.py',
+            'adapters/share_intake/release_authority.py',
+            'adapters/share_intake/signer.py',
             # CLI_FILES (11)
             'deploy/mimi_cli/__init__.py',
             'deploy/mimi_cli/__main__.py',
@@ -565,3 +596,242 @@ class InstalledConsumerTests(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main()
+
+
+class InstalledNotificationPayloadTests(unittest.TestCase):
+    def test_installed_native_reservation_with_real_policy_and_separate_processes(self):
+        from deploy.mimi_cli.payload import payload
+        from assisthub_core.core_protocol import CoreClient
+        with tempfile.TemporaryDirectory(prefix='d03-native-package-') as tmp:
+            root=Path(tmp).resolve()
+            for path,data in payload(root,'synthetic').items():
+                path.parent.mkdir(parents=True,exist_ok=True); path.write_bytes(data)
+            env={'PATH':os.defpath,'PYTHONDONTWRITEBYTECODE':'1',
+                 'PYTHONPATH':os.pathsep.join((str(root/'app/core'),str(root/'app'))),
+                 'ASSISTHUB_CORE_HOST_SOCKET':str(root/'host.sock')}
+            host = r'''import inspect,json,sys
+from pathlib import Path
+from datetime import datetime,timedelta,timezone
+from assisthub_core.server import CoreServer
+from assisthub_core.enterprise_auth.grants import AuthoritySnapshot,FencedAuthorityPort,Grant
+from assisthub_core.enterprise_auth.policy import Policy
+from assisthub_core.notification_delivery import NativeNotificationPort
+from deploy.mimi_cli.enterprise_native_context import NativeEnterpriseIdentityBindings
+from adapters.secretary_school.turn_auth import TurnVerifier
+from adapters.ui26_connections import ConnectionService
+from adapters.notify.ui26_notifications import NotificationHost,NotificationService,NotificationSources,ReservedOutbox,TrustedChannels
+r=Path(sys.argv[1]); app=r/'app'
+for item in (CoreServer,Policy,NativeNotificationPort,NativeEnterpriseIdentityBindings,NotificationHost,NotificationService,NotificationSources,ReservedOutbox,TrustedChannels,ConnectionService): assert Path(inspect.getfile(item)).resolve().is_relative_to(app)
+class Source:
+ def observe(self): return {'configured':True,'authorized':True,'healthy':True,'target':'bot','permissions':['receive'],'lifecycle_enabled':True}
+s=CoreServer(r/'db',r/'blobs',r/'core.sock',host_socket_path=r/'host.sock',service_scopes={},material_turn_verifier=TurnVerifier(b'x'*32,owner='owner',chat='chat'))
+b=NativeEnterpriseIdentityBindings(s.services.material_authority,fence=s.notification_fence,store=s.store); s.services.install_native_enterprise_bindings(b)
+assert s.store.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ui26_notification_native_bindings'").fetchone()
+s.store.conn.execute('INSERT INTO ui26_source_bindings VALUES (?,?,?,?,?,?)',('owner','secretary-school','wecom','bot',1,1)); s.store.conn.commit()
+i={'authenticated':True,'principal':'owner','profile':'secretary-school','allowed_sessions':['session']}
+c=ConnectionService(s.store,{('owner','secretary-school'):{'wecom':Source()}},{('owner','secretary-school'):{'wecom':{'receive'}}})
+n=NotificationService(s.store,ReservedOutbox(r/'spool',source='ui26'),NotificationSources(lambda path:{'session_id':'session','data':[{'id':'m','session_id':'session','content':'hello'}]},None),TrustedChannels(c,{('owner','secretary-school'):{'channel':{'label':'c','to':'chat:test','binding_target':'bot'}}}))
+s.configure_native_notification(b,n,lambda binding,row:i); s.services.bind_ui26('ui26_notifications',NotificationHost(n,lambda selector:i,native_bindings=b).call)
+a=FencedAuthorityPort(AuthoritySnapshot('owner',True,()),s.notification_fence); s.start(); print(json.dumps('ready'),flush=True)
+try:
+ native=json.loads(sys.stdin.readline()); b.register(native,customer='customer',principal='owner',session='session',generation=1,role='owner',authority=a); print(json.dumps('registered'),flush=True)
+ mid=json.loads(sys.stdin.readline()); g=Grant('customer','owner','owner','notification',mid,'notification.send',datetime.now(timezone.utc)+timedelta(hours=1),False); a.replace(AuthoritySnapshot('owner',True,(g,))); print(json.dumps('granted'),flush=True)
+ sys.stdin.readline()
+finally: s.stop()
+'''
+            holder = r'''import hashlib,inspect,json,sys
+from pathlib import Path
+from assisthub_core.core_protocol import CoreSession
+from adapters.secretary_school.turn_auth import TurnSigner
+r=Path(sys.argv[1]); assert Path(inspect.getfile(CoreSession)).resolve().is_relative_to(r/'app'); assert Path(inspect.getfile(TurnSigner)).resolve().is_relative_to(r/'app')
+event={'sender':'owner','chat':'chat','profile':'secretary-school','event_id':'request-1','text':'Read this attached image locally'}
+ref={'source_ref':{'surface':'school-lark','event_id':'request-1'},'revision':'request-1','sha256':hashlib.sha256(b'synthetic').hexdigest(),'mime':'image/png','original_name':None,'blob_ref':'blob:school-media/'+('a'*64),'fetched_at':'2026-10-09T00:00:00Z','locators':[],'kind':'original'}
+with CoreSession(r/'host.sock') as source:
+ challenge=source.material_authority('challenge',{}); payload={'challenge':challenge,'materials':[ref],'actions':['read']}
+ binding=source.material_authority('issue',{'payload':payload,'credential':TurnSigner(b'x'*32,owner='owner',chat='chat').issue(event,'material_issue',payload)})
+ print(json.dumps(binding),flush=True); sys.stdin.readline()
+'''
+            gateway = r'''import asyncio,inspect,json,sys
+from pathlib import Path
+from types import SimpleNamespace
+import deploy.hermes.plugins.wecom_outbox.consumer as c
+from assisthub_core.enterprise_auth.policy import Policy
+r=Path(sys.argv[1]); assert Path(inspect.getfile(c)).resolve().is_relative_to(r/'app'); assert Path(inspect.getfile(Policy)).resolve().is_relative_to(r/'app')
+class A:
+ def __init__(self): self.is_connected=True; self._ws=SimpleNamespace(closed=False); self.calls=0
+ async def _send_proactive_markdown(self,chat,content): self.calls+=1; return {'errcode':0,'headers':{'req_id':'fake-ack'}}
+a=A(); asyncio.run(c.OutboxConsumer(r/'spool',lambda:a).process_once()); print(json.dumps(a.calls))
+'''
+            import select
+            def read_json(proc):
+                ready,_,_=select.select([proc.stdout],[],[],10)
+                self.assertTrue(ready,'installed process timed out')
+                return json.loads(proc.stdout.readline())
+            core=subprocess.Popen([sys.executable,'-u','-c',host,str(root)],cwd=root,env=env,text=True,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            source=None
+            try:
+                self.assertEqual(read_json(core),'ready')
+                source=subprocess.Popen([sys.executable,'-u','-c',holder,str(root)],cwd=root,env=env,text=True,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                native=read_json(source); core.stdin.write(json.dumps(native)+'\n'); core.stdin.flush()
+                self.assertEqual(read_json(core),'registered')
+                request={'selector':native['selector'],'operation':'submit','payload':{'reference':{'session_id':'session','message_id':'m'},'channel_id':'channel','dedupe_key':'one','action':'notify'}}
+                mid=CoreClient(root/'host.sock').call('ui26_notifications',request)['item']['outbox_id']
+                core.stdin.write(json.dumps(mid)+'\n'); core.stdin.flush(); self.assertEqual(read_json(core),'granted')
+                result=subprocess.run([sys.executable,'-c',gateway,str(root)],cwd=root,env=env,text=True,capture_output=True,timeout=10,check=True)
+                self.assertEqual(json.loads(result.stdout),1)
+                self.assertEqual(json.loads((root/'spool'/'sent'/(mid+'.receipt.json')).read_text())['status'],'sent')
+            finally:
+                if source is not None:
+                    if source.poll() is None: source.stdin.write('\n'); source.stdin.flush()
+                    source.wait(timeout=10); source.stdin.close(); source.stdout.close(); source.stderr.close()
+                if core.poll() is None: core.stdin.write('\n'); core.stdin.flush()
+                core.wait(timeout=10); core.stdin.close(); core.stdout.close(); core.stderr.close()
+
+    def test_finite_payload_core_and_gateway_from_installed_paths(self):
+        from deploy.mimi_cli.payload import payload
+        from assisthub_core.core_protocol import CoreClient, CoreError
+        with tempfile.TemporaryDirectory(prefix='d03-payload-') as tmp:
+            root = Path(tmp).resolve()
+            for path, data in payload(root, 'synthetic').items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            app = root/'app'
+            env = {'PATH': os.defpath, 'PYTHONDONTWRITEBYTECODE': '1',
+                   'PYTHONPATH': os.pathsep.join((str(app/'core'), str(app))),
+                   'ASSISTHUB_DB_PATH': str(root/'db'), 'ASSISTHUB_BLOB_DIR': str(root/'blobs'),
+                   'ASSISTHUB_CORE_SOCKET': str(root/'core.sock'),
+                   'ASSISTHUB_CORE_HOST_SOCKET': str(root/'host.sock'),
+                   'ASSISTHUB_WECOM_OUTBOX': str(root/'spool')}
+            def await_core(proc):
+                deadline = time.monotonic()+10
+                while time.monotonic()<deadline and proc.poll() is None:
+                    try:
+                        CoreClient(root/'host.sock', timeout=.2).call('ping')
+                        return
+                    except Exception:
+                        time.sleep(.05)
+                self.fail('installed Core did not start')
+            # Exercise the real installed module entrypoint without any authority.
+            core = subprocess.Popen([sys.executable, '-m', 'assisthub_core.server'], cwd=root, env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                await_core(core)
+                with self.assertRaises(CoreError) as missing:
+                    CoreClient(root/'host.sock').call('ui26_notification_delivery', {'operation':'status','args':{}})
+                self.assertEqual(missing.exception.code, 'SERVICE_UNAVAILABLE')
+            finally:
+                core.terminate(); core.wait(timeout=10)
+            # Explicit synthetic trusted port isolates the effect transport test;
+            # it is not an installed customer identity or a production authority.
+            # The second Core uses db2; the gateway must name that same Store.
+            env['ASSISTHUB_DB_PATH'] = str(root/'db2')
+            host = r'''import inspect,signal,sys
+from pathlib import Path
+from contextlib import contextmanager
+import assisthub_core.server as server
+import assisthub_core.notification_delivery as delivery
+import assisthub_core.enterprise_auth.grants as grants
+import assisthub_core.enterprise_auth.policy as policy
+import deploy.mimi_cli.enterprise_native_context as native
+import deploy.mimi_cli.enterprise_binding as binding
+import adapters.notify.ui26_notifications as notifications
+from adapters.notify.outbox import WecomOutboxNotifier
+r=Path(sys.argv[1]); app=r/'app'
+assert Path(inspect.getfile(server)).resolve().is_relative_to(app/'core')
+assert Path(inspect.getfile(delivery)).resolve().is_relative_to(app/'core')
+for module in (grants,policy,native,binding,notifications):
+ assert Path(inspect.getfile(module)).resolve().is_relative_to(app)
+assert callable(delivery.NativeNotificationPort)
+@contextmanager
+def port(row,message):
+ import deploy.hermes.plugins.wecom_outbox.consumer as c
+ assert Path(inspect.getfile(c)).resolve().is_relative_to(app)
+ assert row['principal']=='alice' and message['body']=={'content':'hello'}
+ req={'version':'c-a/1.0','customer':{'id':'fixture'},'principal':{'id':'alice'},'object':{'kind':'notification','id':row['outbox_id']},'action':'notification.send'}
+ yield req,{'version':'c-a/1.0','request':req,'outcome':'allow','reason':None}
+s=server.CoreServer(r/'db2',r/'blobs2',r/'core.sock',host_socket_path=r/'host.sock',service_scopes={},notification_delivery_port=port)
+mid=WecomOutboxNotifier(r/'spool',source='ui26').send_markdown('hello',to='chat:test',dedupe_key='key',sensitive=True)
+s.store.conn.execute('INSERT INTO ui26_notifications VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',('nid','alice','profile','key','{}','{}','channel','chat:test',mid,'key','ui26','title','now','published'))
+s.store.conn.commit(); (r/'mid').write_text(mid); s.start()
+signal.signal(signal.SIGTERM,lambda *_: (_ for _ in ()).throw(SystemExit(0)))
+try:
+ while True: signal.pause()
+finally: s.stop()
+'''
+            gateway = r'''import asyncio,inspect,json,sys
+from pathlib import Path
+from types import SimpleNamespace
+import deploy.hermes.plugins.wecom_outbox.consumer as consumer
+import deploy.hermes.plugins.wecom_outbox as plugin
+import adapters.notify.outbox as outbox
+import adapters.share_intake.delivery_recovery as recovery
+import adapters.share_intake.release_authority as release
+import adapters.share_intake.cache as cache
+import adapters.share_intake.signer as signer
+r=Path(sys.argv[1]); app=r/'app'
+assert Path(inspect.getfile(consumer)).resolve().is_relative_to(app)
+assert Path(inspect.getfile(plugin)).resolve().is_relative_to(app)
+assert Path(inspect.getfile(outbox)).resolve().is_relative_to(app)
+for module in (recovery,release,cache,signer):
+ assert Path(inspect.getfile(module)).resolve().is_relative_to(app)
+class FakeAdapter:
+ def __init__(self): self.is_connected=True; self._ws=SimpleNamespace(closed=False); self.calls=0
+ async def _send_proactive_markdown(self,chat,content):
+  self.calls+=1
+  return {'errcode':0,'headers':{'req_id':'fake-ack'}}
+a=FakeAdapter(); plugin.live_gateway=lambda:(None,a)
+async def run():
+ done=asyncio.Event(); observed={}; original=consumer.OutboxConsumer.process_once
+ async def traced(c):
+  try: await original(c)
+  finally: observed.update(c.status()); done.set()
+ consumer.OutboxConsumer.process_once=traced
+ service=plugin.GatewayService(SimpleNamespace()); task=asyncio.create_task(service._run())
+ try: await asyncio.wait_for(done.wait(),8)
+ finally:
+  service.stop(); task.cancel()
+  try: await task
+  except asyncio.CancelledError: pass
+ return observed
+status=asyncio.run(run())
+print(json.dumps({'calls':a.calls,'reason':status['blocked_reason']}))
+'''
+            core = subprocess.Popen([sys.executable, '-c', host, str(root)], cwd=root, env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            try:
+                await_core(core)
+                result = subprocess.run([sys.executable, '-c', gateway, str(root)], cwd=root, env=env,
+                                        text=True, capture_output=True, timeout=10, check=True)
+                self.assertEqual(json.loads(result.stdout), {'calls':1, 'reason':None})
+                mid = (root/'mid').read_text()
+                receipt = json.loads((root/'spool'/'sent'/(mid+'.receipt.json')).read_text())
+                self.assertEqual(receipt['status'], 'sent')
+                self.assertEqual(receipt['remote_receipt_id'], 'fake-ack')
+            finally:
+                core.terminate(); core.wait(timeout=10)
+                core.stderr.close()
+            env['ASSISTHUB_DB_PATH'] = str(root/'db')
+            seed = r'''import inspect,sys
+from pathlib import Path
+from assisthub_core.server import CoreServer
+from adapters.notify.outbox import WecomOutboxNotifier
+r=Path(sys.argv[1]); assert Path(inspect.getfile(CoreServer)).resolve().is_relative_to(r/'app/core')
+s=CoreServer(r/'db',r/'blobs',r/'seed.sock',service_scopes={}); s.start()
+try:
+ mid=WecomOutboxNotifier(r/'spool',source='ui26').send_markdown('hello',to='chat:test',dedupe_key='closed',sensitive=True)
+ s.store.conn.execute('INSERT INTO ui26_notifications VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',('nid','alice','profile','closed','{}','{}','channel','chat:test',mid,'closed','ui26','title','now','published'))
+ s.store.conn.commit(); (r/'closed-mid').write_text(mid)
+finally: s.stop()
+'''
+            subprocess.run([sys.executable, '-c', seed, str(root)], cwd=root, env=env,
+                           text=True, capture_output=True, timeout=10, check=True)
+            core = subprocess.Popen([sys.executable, '-m', 'assisthub_core.server'], cwd=root, env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                await_core(core)
+                closed = subprocess.run([sys.executable, '-c', gateway, str(root)], cwd=root, env=env,
+                                        text=True, capture_output=True, timeout=10, check=True)
+                self.assertEqual(json.loads(closed.stdout), {'calls':0, 'reason':'notification_fence_unavailable'})
+                self.assertTrue((root/'spool'/'new'/((root/'closed-mid').read_text()+'.json')).exists())
+            finally:
+                core.terminate(); core.wait(timeout=10)

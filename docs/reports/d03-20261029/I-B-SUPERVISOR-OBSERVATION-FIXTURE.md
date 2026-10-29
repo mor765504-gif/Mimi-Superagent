@@ -1,0 +1,9 @@
+# Detached descendant observation fixture
+
+Current source `e2ff3c23adbeb69e519334a3b617112582e2085e` changes only the existing test fixture. The prior c613 Mac engineering job failed1/216 when root exit preceded a reliable detached-child observation. The old .25s delay was not a causal observation guarantee. The test now keeps its synthetic root at a bounded gate until guardian tree.json contains the exact child PID/start identity, then allows root exit. Original RUNNING/no-terminal/cancellation/child-dead assertions and test ID/count remain. Supervisor product and fixed c1e host runtime are unchanged.
+
+Worker controlled scheduling RED reproduced unobserved-child EXITED; controlled GREEN exercised the explicit handshake. It does not prove the exact old CI schedule or kernel containment of hostile/unobserved forks. Single1 and supervisor17 PASS. Its attempted engineering suite was interrupted130 after encountering synthetic Git/worktree fixtures; this is retained and not counted PASS. The later C0 scoped process inventory found no matching engineering test processes; no signal was sent.
+
+C0 independently ran the existing required engineering runner on this exact fixture:216 collected/216 PASS/0 skips/0 failures, exit0. Those tests create only owned TemporaryDirectory synthetic repositories/worktrees, not new D03 controller/worker construction checkouts or changes to user branches. The previous interrupted attempt and its scope interpretation remain recorded.
+
+Fetched main `b8e591cf52eacc3dc8042f568ffeb8bd79defe8f` remains an ancestor. New-head Mac/Linux/required checks still must pass before normal merge. Prior c613 Linux required, both finite CLI, installed Student Linux and Linux engineering passed; its old Mac failure is not relabelled. Full D03/customer/provider/PDF/default installed host and production remain separate.

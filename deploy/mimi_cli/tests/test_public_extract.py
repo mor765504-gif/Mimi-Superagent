@@ -48,7 +48,7 @@ class CoreFoundationClosureTests(_PublicExtractFixture, unittest.TestCase):
             KNOWN_UI26_SOURCE_FILES,
         )
         expected = ('core/assisthub_core/ui26_task_restore.py',) + tuple(
-            'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 36))
+            'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 39))
         self.assertEqual(REGISTERED_CORE_FILES, expected)
         self.assertEqual(len(STUDENT_FILES), 173)
         self.assertEqual(len(FOUNDATION_CORE_FILES), 10)
@@ -66,6 +66,12 @@ class CoreFoundationClosureTests(_PublicExtractFixture, unittest.TestCase):
         unknown = source/'core/assisthub_core/unknown_ui26.py'
         unknown.write_text('# unknown fixture source\n')
         with patch('deploy.mimi_cli.payload.__file__', str(source/'deploy/mimi_cli/payload.py')):
+            with self.assertRaisesRegex(ValueError, '^payload_core_source_unrecognized$'):
+                payload(self.base/'refused', 'synthetic')
+            unknown.unlink()
+            nested = source/'core/assisthub_core/enterprise_finance/unknown.py'
+            nested.parent.mkdir()
+            nested.write_text('# unknown nested fixture source\n')
             with self.assertRaisesRegex(ValueError, '^payload_core_source_unrecognized$'):
                 payload(self.base/'refused', 'synthetic')
 
@@ -103,6 +109,27 @@ class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
         self.assertEqual(Path(child.stdout.strip()), installed)
 
     def test_exact_payload_source_layout_and_generated_plugin_mapping(self):
+        # These actual source siblings are host-only: a checkout containing them
+        # must compile, while neither they nor arbitrary siblings are shipped.
+        host_only = (
+            'core/assisthub_core/derived_materials.pending.sql',
+            'core/assisthub_core/enterprise_meetings/actions.py',
+            'core/assisthub_core/enterprise_meetings/action_repository.py',
+            'core/assisthub_core/enterprise_meetings/actions.pending.sql',
+        )
+        source = self.source_fixture()
+        for name in host_only:
+            target = source/name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO/name, target)
+        with patch('deploy.mimi_cli.payload.__file__', str(source/'deploy/mimi_cli/payload.py')):
+            compiled_fixture = payload(self.base/'fixture-install', 'synthetic')
+            for name in host_only:
+                self.assertNotIn(self.base/'fixture-install/app'/name, compiled_fixture)
+            unknown = source/'core/assisthub_core/enterprise_meetings/unknown.py'
+            unknown.write_text('# unknown sibling\n')
+            with self.assertRaisesRegex(ValueError, '^payload_core_source_unrecognized$'):
+                payload(self.base/'refused', 'synthetic')
         expected_lark = (
             'adapters/lark_status/__init__.py',
             'adapters/lark_status/__main__.py',
@@ -118,6 +145,7 @@ class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
             FOUNDATION_CORE_FILES, LARK_STATUS_FILES, NOTIFY_FILES, WECOM_CARD_FILES,
         )
         self.assertIn('core/assisthub_core/manual_authority.py', FOUNDATION_CORE_FILES)
+        self.assertIn('core/assisthub_core/material_derivations.py', DISTRIBUTION_FILES)
         self.assertEqual(LARK_STATUS_FILES, expected_lark)
         expected_dependencies = (
             'adapters/notify/__init__.py', 'adapters/notify/factory.py',
@@ -182,11 +210,11 @@ print(json.dumps(origins, sort_keys=True))
             self.base/'install/profiles/synthetic/plugins'/plugin/name:
                 (self.destination/'deploy/hermes/plugins'/plugin/name).read_bytes()
             for plugin,name in profile_members})
-        # B15 + 24 School leaves + 17 current Core lifecycle dependencies.
+        # B15 + School leaves and current Core lifecycle dependencies.
         # Student's accepted 173-path baseline remains fixed above.
-        self.assertEqual(len(PATHS), 261)
+        self.assertEqual(len(PATHS), 279)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 267)
+        self.assertEqual(len(compiled), 285)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
@@ -207,6 +235,12 @@ print(json.dumps(origins, sort_keys=True))
     def test_missing_required_source_dependency_refuses(self):
         source = self.source_fixture()
         (source/'adapters/capability_contracts/models.py').unlink()
+        result = check.extract_payload(source, self.destination, profile='synthetic')
+        self.assertEqual(result['reason'], 'payload_source_missing')
+        self.assertFalse(self.destination.exists())
+        shutil.copyfile(REPO/'adapters/capability_contracts/models.py',
+                        source/'adapters/capability_contracts/models.py')
+        (source/'core/assisthub_core/schema_v36.sql').unlink()
         result = check.extract_payload(source, self.destination, profile='synthetic')
         self.assertEqual(result['reason'], 'payload_source_missing')
         self.assertFalse(self.destination.exists())
@@ -302,6 +336,11 @@ print(json.dumps(origins, sort_keys=True))
         self.assertEqual(result['gate']['doctor']['state'], 'degraded')
         self.assertEqual(result['gate']['status']['state'], 'degraded')
         self.assertEqual(result['gate']['doctor']['checks']['provider']['state'], 'missing')
+        for phase in ('backup', 'verify', 'restore'):
+            self.assertEqual(result['gate'][phase]['schema_version'], 38)
+            self.assertEqual(result['gate'][phase]['contract_version'], '1.0')
+            self.assertIn('enterprise_transcript_revisions', result['gate'][phase]['row_counts'])
+            self.assertIn('finance_documents', result['gate'][phase]['row_counts'])
         self.assertEqual(result['gate']['uninstall']['runtime_stop'], 'not_executed')
         self.assertTrue(result['gate']['data_preserved'])
         if supplied:

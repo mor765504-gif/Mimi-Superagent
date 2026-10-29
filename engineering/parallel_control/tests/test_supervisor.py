@@ -140,18 +140,42 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(supervisor.inspect(process).result_refs,supervisor.reconcile('a').result_refs)
         self.assertEqual(receipts[0].read_bytes(),before)
     def test_root_exit_does_not_release_live_detached_descendant(self):
+        from engineering.parallel_control.supervisor import _identity, _signal_checked
+        import signal
         child=self.root/'detached.json'
+        gate=self.root/'allow-root-exit'
         script=("import subprocess,sys,time,json,pathlib; "
                 "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)'],start_new_session=True); "
-                f"pathlib.Path({str(child)!r}).write_text(json.dumps(p.pid)); time.sleep(.25)")
+                f"pathlib.Path({str(child)!r}).write_text(json.dumps(p.pid)); "
+                f"gate=pathlib.Path({str(gate)!r}); deadline=time.monotonic()+15; "
+                "exec('while not gate.exists() and time.monotonic()<deadline: time.sleep(.02)'); "
+                "sys.exit(0 if gate.exists() else 91)")
         supervisor,binding,attempt,process=self.start(*self.setup_runner(script))
         self.until(child.exists)
-        self.until(lambda: not supervisor.process_alive(process.pid))
-        self.assertEqual(supervisor.inspect(process).state,'RUNNING')
-        self.assertFalse((supervisor.root/'a'/'terminal.json').exists())
-        self.assertFalse(supervisor.cancel(process,'cancel-test').confirmed)
-        self.until(lambda: supervisor.inspect(process).state=='CANCELLED')
-        self.assertFalse(supervisor.process_alive(json.loads(child.read_text())))
+        def published_child():
+            try:
+                value=json.loads(child.read_text())
+                return value if type(value) is int and value > 0 else None
+            except (FileNotFoundError, json.JSONDecodeError):
+                return None
+        child_pid=self.until(published_child)
+        child_identity=_identity(child_pid)
+        self.assertIsNotNone(child_identity)
+        tree=supervisor.root/'a'/'tree.json'
+        try:
+            self.until(lambda: tree.exists() and json.loads(tree.read_text()).get(str(child_pid))==child_identity,timeout=8)
+            self.assertTrue(supervisor.process_alive(process.pid))
+            self.assertFalse((supervisor.root/'a'/'terminal.json').exists())
+            gate.touch()
+            self.until(lambda: not supervisor.process_alive(process.pid))
+            self.assertEqual(supervisor.inspect(process).state,'RUNNING')
+            self.assertFalse((supervisor.root/'a'/'terminal.json').exists())
+            self.assertFalse(supervisor.cancel(process,'cancel-test').confirmed)
+            self.until(lambda: supervisor.inspect(process).state=='CANCELLED')
+            self.assertFalse(supervisor.process_alive(json.loads(child.read_text())))
+        finally:
+            # If observation itself times out, release only this fixture child.
+            _signal_checked(child_pid,child_identity,signal.SIGKILL)
 
     def test_guardian_crash_remains_unknown_never_respawns(self):
         from engineering.parallel_control.supervisor import _signal_checked, _identity

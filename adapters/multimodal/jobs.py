@@ -172,7 +172,9 @@ class JobRunner:
             if callable(validate_binding):
                 validate_binding(material_ref, source_material_ref=task.get('source_material_ref'))
             existing = self._load(task['attempt_id'])
-            if existing is not None:
+            prepared_check = getattr(self.store, 'is_extracted_prepared', None)
+            prepared = existing is not None and callable(prepared_check) and prepared_check(task['attempt_id'])
+            if existing is not None and not prepared:
                 job, meta = existing
                 if (job.task_ref != task['task_ref'] or job.model != task['model_id']
                         or meta['material_ref'] != material_ref.to_dict()
@@ -201,7 +203,11 @@ class JobRunner:
             self.store.claim_dispatch(job.attempt_id)
             created = None
             try:
-                created = self.store.create(job, meta)
+                if prepared:
+                    self.store.start_extracted(job, meta)
+                    created = True
+                else:
+                    created = self.store.create(job, meta)
             except MMRecoveryError:
                 raise
             except Exception:

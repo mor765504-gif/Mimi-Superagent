@@ -28,6 +28,10 @@ class G2IdentityBoundaryTests(unittest.TestCase):
                 [(v,p) for v,p in store_module.MIGRATIONS if v<=18]):
             self.store = Store(self.root / 'core.db', self.root / 'blobs')
         self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'18')
+        from assisthub_core.notification_delivery import NotificationFence
+        self.store.notification_fence = NotificationFence(self.store.db_path+'.notification-fence')
+        with self.store.notification_fence.hold():
+            pass
         self.addCleanup(self.store.close)
         self.identity = dict(owner='fixture-core-owner', chat='fixture-core-chat',
                              profile='default', scope='default')
@@ -87,8 +91,8 @@ class G2IdentityBoundaryTests(unittest.TestCase):
             async def _send_media_message(self, chat, kind, media_id):
                 sends.append((chat,kind,media_id))
                 return {'errcode':0, 'headers':{'req_id':'FIXTURE-ONLY-G2-ACK'}}
-        consumer = OutboxConsumer(self.root/'spool',lambda:Adapter())
-        with patch.dict(os.environ,{'ASSISTHUB_WECOM_OWNER_USERID':self.wecom['sender_id']}):
+        with patch.dict(os.environ,{'ASSISTHUB_WECOM_OWNER_USERID':self.wecom['sender_id']},clear=True):
+            consumer = OutboxConsumer(self.root/'spool',lambda:Adapter(), notification_db_path=self.store.db_path)
             asyncio.run(consumer.process_once())
         self.assertEqual(uploads,[(Path(envelope['body']['path']).read_bytes(),'file',envelope['body']['filename'])])
         self.assertEqual(sends,[(self.wecom['sender_id'],'file','fixture-media')])

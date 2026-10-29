@@ -163,6 +163,12 @@ class WecomBriefRenderTests(unittest.TestCase):
             from types import SimpleNamespace
             from unittest.mock import patch
             from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
+            from assisthub_core.store import Store
+            from assisthub_core.notification_delivery import NotificationFence
+            core = Store(root/'core.db', root/'blobs')
+            with NotificationFence(core.db_path+'.notification-fence').hold():
+                pass
+            core.close()
             calls = []
             class Adapter:
                 is_connected = True
@@ -170,7 +176,8 @@ class WecomBriefRenderTests(unittest.TestCase):
                 async def _send_proactive_markdown(adapter, chat, content):
                     calls.append((chat, content))
                     return {'errcode': 0, 'headers': {'req_id': 'FIXTURE-ONLY-BRIEF-ACK'}}
-            consumer = OutboxConsumer(root / 'outbox', Adapter)
+            with patch.dict('os.environ', {'ASSISTHUB_WECOM_OWNER_USERID':'fixture-owner'}, clear=True):
+                consumer = OutboxConsumer(root / 'outbox', Adapter, notification_db_path=root/'core.db')
             self.assertEqual(run_brief(FakeCore(response), notifier, store, 'owner', NOW, test=True)['brief'], 'queued')
             self.assertEqual(len(list((root / 'outbox/new').glob('*.json'))), 1)
             with patch.dict('os.environ', {'ASSISTHUB_WECOM_OWNER_USERID': 'fixture-owner'}):

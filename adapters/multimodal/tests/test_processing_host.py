@@ -43,6 +43,14 @@ class ProcessingHostTests(unittest.TestCase):
         with patch.dict('os.environ', {'ASSISTHUB_MULTIMODAL_HOST': str(self.cfg)}):
             return p.load_host_context(processing_context=identity)
 
+    def test_configured_factory_without_current_source_fails_closed(self):
+        self.config.update(material_authority_required=True,
+                           material_authority_broker='/synthetic/school.sock')
+        self.cfg.write_text(json.dumps(self.config))
+        ctx = self.host(self.identity_object())
+        # Identity and broker configuration alone do not establish a held source.
+        self.assertIsNone(ctx.get('extraction_capabilities'))
+
     def broker(self):
         cls = getattr(p, 'ProcessingBrokerAuthority', None)
         self.assertIsNotNone(cls, 'frozen processing broker client missing')

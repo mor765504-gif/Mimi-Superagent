@@ -90,6 +90,9 @@ MIGRATIONS = [
     (33, SCHEMA_DIR / "schema_v33.sql"),
     (34, SCHEMA_DIR / "schema_v34.sql"),
     (35, SCHEMA_DIR / "schema_v35.sql"),
+    (36, SCHEMA_DIR / "schema_v36.sql"),
+    (37, SCHEMA_DIR / "schema_v37.sql"),
+    (38, SCHEMA_DIR / "schema_v38.sql"),
 ]
 
 
@@ -348,7 +351,13 @@ def _apply_migrations(conn, pending):
         raise
 
 
+def _check_migration_registry():
+    if not MIGRATIONS or [v for v, _ in MIGRATIONS] != list(range(1, c.SCHEMA_VERSION + 1)):
+        raise SchemaError("migration registry does not match supported schema version %d" % c.SCHEMA_VERSION)
+
+
 def _check_schema_version(conn, readonly):
+    _check_migration_registry()
     if not _table_exists(conn, "schema_meta"):
         if readonly:
             raise SchemaError("database not initialized")
@@ -372,8 +381,13 @@ def _check_schema_version(conn, readonly):
 
 def open_reader(path):
     """Open a read-only connection. Does not take the writer lock."""
+    _check_migration_registry()
     conn = _connect(path, readonly=True)
-    _check_schema_version(conn, readonly=True)
+    try:
+        _check_schema_version(conn, readonly=True)
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -385,6 +399,7 @@ class Store:
     """
 
     def __init__(self, db_path, blob_dir):
+        _check_migration_registry()
         self.db_path = str(db_path)
         self.blob_dir = str(blob_dir)
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -401,8 +416,34 @@ class Store:
                 "another writer already holds %s" % self._lock_path
             )
 
-        self.conn = _connect(self.db_path, readonly=False)
-        _check_schema_version(self.conn, readonly=False)
+        try:
+            from .notification_delivery import NotificationFence
+            self.database_path = os.path.realpath(self.db_path)
+            self.notification_fence = NotificationFence(self.database_path + '.notification-fence')
+            with self.notification_fence.hold():
+                # Retain the pinned descriptor across the SQLite connection lifetime.
+                self._database_fd = os.open(self.database_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+                try:
+                    before = os.fstat(self._database_fd)
+                    self.conn = _connect(self.database_path, readonly=False)
+                    try:
+                        after = os.stat(self.database_path, follow_symlinks=False)
+                        if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+                            raise RuntimeError('core_database_identity_changed_during_open')
+                        self.database_identity = (before.st_dev, before.st_ino)
+                        _check_schema_version(self.conn, readonly=False)
+                    except BaseException:
+                        self.conn.close()
+                        raise
+                except BaseException:
+                    os.close(self._database_fd)
+                    self._database_fd = -1
+                    raise
+        except BaseException:
+            fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
+            os.close(self._lock_fd)
+            self._lock_fd = -1
+            raise
 
     def close(self):
         with self._lock:
@@ -414,6 +455,9 @@ class Store:
             try:
                 self.conn.close()
             finally:
+                if self._database_fd >= 0:
+                    os.close(self._database_fd)
+                    self._database_fd = -1
                 try:
                     fcntl.flock(lock_fd, fcntl.LOCK_UN)
                 finally:

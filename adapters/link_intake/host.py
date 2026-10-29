@@ -45,13 +45,20 @@ class MMExistingRecords:
 
 
 class _MMReadAuthority:
-    def __init__(self,guard,binding):self.guard,self.binding=guard,binding
+    def __init__(self,guard,binding,derived_store=None):
+        self.guard,self.binding,self.derived_store=guard,binding,derived_store
     def authorize(self,selector,*,owner,task,resource,action):
         if (action!='read' or (owner,task,selector)!=
                 (self.binding.owner,self.binding.task,self.binding.selector)
-                or resource!=self.guard.query['material']):return False
+                ):return False
         from adapters.multimodal.production import MaterialAuthorityUnavailable
-        try:self.guard.check(MaterialRef.from_dict(resource))
+        try:
+            ref=MaterialRef.from_dict(resource)
+            if resource==self.guard.query['material']:self.guard.check(ref)
+            else:
+                from adapters.multimodal.job_store import ProcessingJobStore
+                if type(self.derived_store) is not ProcessingJobStore:return False
+                self.derived_store.check_derived_read(ref,self.guard,action='resume')
         except PermissionError:return False
         except MaterialAuthorityUnavailable:
             raise AuthorizationUnavailable('current_authority_unavailable') from None
@@ -87,7 +94,8 @@ def read_mm_original(material,reader,*,host_ctx):
         records=MMExistingRecords(registry)
         opaque=records.find(material,binding)
         if opaque is None:raise DomainReferenceNotFound('domain_reference_not_found')
-        retention=_MMReadRetention(registry.root,_MMReadAuthority(guard,binding),existing_records=records)
+        retention=_MMReadRetention(registry.root,_MMReadAuthority(guard,binding,
+            host_ctx.get('processing_job_store')),existing_records=records)
         service=LinkIntakeService(None,None,None,retention,binding,None)
         return service.read(opaque,reader)
     except (MaterialLookupUnavailable,DomainReferenceUnavailable,AuthorizationUnavailable):

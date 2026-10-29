@@ -11,8 +11,10 @@ the `signal` module, which only works in a process's main thread.
 stdlib only, Python >= 3.9.
 """
 import json
+import array
 import fcntl
 import os
+import select
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +25,7 @@ import sqlite3
 import stat
 import sys
 import threading
+import time
 
 from . import contracts
 from . import core_protocol
@@ -83,6 +86,7 @@ class _RecoveryTargetStore(store.Store):
     """
     def __init__(self, db_path, blob_dir):
         self.db_path, self.blob_dir = str(db_path), str(blob_dir)
+        self._database_fd = -1  # Recovery opens no pinned database descriptor.
         self._lock = threading.Lock()
         self._lock_path = self.db_path + '.lock'
         self._lock_fd = os.open(self._lock_path, os.O_CREAT | os.O_RDWR, 0o644)
@@ -201,6 +205,8 @@ class _RequestHandler(socketserver.StreamRequestHandler):
                     _log("error BAD_REQUEST: oversize line")
                 return
             self._dispatch(line)
+            if getattr(self, '_terminal_stream', False):
+                return
 
     def _dispatch(self, line):
         try:
@@ -237,6 +243,57 @@ class _RequestHandler(socketserver.StreamRequestHandler):
             return
 
         try:
+            if op == 'enterprise_watch':
+                self._terminal_stream = True
+                if not self.server.privileged:
+                    raise ServiceRejected('host_channel_required')
+                if (set(args) != {'selector','operation','args'} or args['operation'] != 'subscribe' or
+                        type(args['selector']) is not str or not args['selector'] or args['args'] != {}):
+                    raise contracts.ContractError('invalid_enterprise_watch_request')
+                handler = self.server.owner_server.services.enterprise_hosts.get('enterprise_access')
+                service = getattr(handler, '__self__', None)
+                if not callable(getattr(service, 'open_watch', None)):
+                    raise ServiceUnavailable('enterprise_watch_unconfigured')
+                watch = service.open_watch(args['selector'])
+                try:
+                    self.connection.settimeout(2)
+                    snapshot = {'version':'enterprise-watch/1','type':'snapshot',
+                                'stream_epoch':watch.epoch,'sequence':0,'context':watch.snapshot}
+                    self.connection.sendall(core_protocol.encode(core_protocol.make_response(req_id,result=snapshot)))
+                    while not watch.event.is_set():
+                        remaining = watch.deadline-time.monotonic()
+                        if watch.expired():
+                            watch.invalidate('expired')
+                            break
+                        readable, _, _ = select.select([self.connection], [], [], min(.2,remaining))
+                        if readable:
+                            # A watch is a dedicated receive-only connection.
+                            return
+                    terminal = {'version':'enterprise-watch/1','type':'invalidate',
+                                'stream_epoch':watch.epoch,'sequence':1,'reason':watch.reason}
+                    self.connection.sendall(core_protocol.encode(core_protocol.make_response(req_id,result=terminal)))
+                except (OSError, ValueError):
+                    pass
+                finally:
+                    watch.close()
+                return
+            if op == 'ui26_notification_delivery':
+                if not self.server.privileged: raise ServiceRejected('host_channel_required')
+                delivery = self.server.owner_server.notification_delivery
+                if delivery is None or not callable(delivery.port): raise ServiceUnavailable('notification_delivery_unconfigured')
+                if args == {'operation':'status','args':{}}:
+                    self._respond(core_protocol.make_response(req_id,result={'ready':True})); return
+                if set(args) != {'operation','args'} or args['operation'] != 'acquire' or not isinstance(args['args'],dict):
+                    raise contracts.ContractError('invalid_notification_delivery_operation')
+                try:
+                    with delivery.lease(args['args']) as (fd,result):
+                        packet=core_protocol.encode(core_protocol.make_response(req_id,result=result))
+                        sent=self.connection.sendmsg([packet],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,array.array('i',[fd]))])
+                        if sent != len(packet): return
+                        self.connection.recv(1)
+                    return
+                except PermissionError as exc: raise ServiceRejected(str(exc)) from exc
+                except (ValueError,TypeError) as exc: raise contracts.ContractError(str(exc)) from exc
             result = self._call_op(op, args)
         except (ServiceRejected, ServiceUnavailable) as exc:
             code = "SERVICE_REJECTED" if isinstance(exc, ServiceRejected) else "SERVICE_UNAVAILABLE"
@@ -377,7 +434,7 @@ class CoreServer:
 
     def __init__(self, db_path, blob_dir, socket_path, *, service_scopes=None, release_factory=None, host_socket_path=None, p34_key=None,
                  tool_owner_ref="legacy", tool_scope="shared", moodle_gateway_factory=None, moodle_gateway_owner_ref=None,
-                 memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None, material_turn_verifier=None, memory_authority_path=None):
+                 memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None, material_turn_verifier=None, memory_authority_path=None, extraction_registry_socket=None, notification_delivery_port=None):
         from .memory_service import validate_memory_bindings
         from .interpretation import validate_mail_bindings
         from .admin_cases import validate_student_config
@@ -418,6 +475,15 @@ class CoreServer:
         self._host_thread = None
         self._sock_server = None
         try:
+            from .notification_delivery import NotificationFence, NotificationDelivery
+            self.notification_fence = getattr(self.store, 'notification_fence', None)
+            if self.notification_fence is None:
+                # RecoveryStore deliberately bypasses ordinary Store startup.
+                self.notification_fence = NotificationFence(os.path.realpath(db_path)+'.notification-fence')
+                with self.notification_fence.hold():
+                    pass
+                self.store.notification_fence = self.notification_fence
+            self.notification_delivery=NotificationDelivery(self.store,self.notification_fence,notification_delivery_port)
             if recovery_record is not None:
                 from .memory_service import _LIVE_GUARDS
                 self.memory_guard = _QuarantinedMemoryGuard(self.store, recovery_record, memory_authority_path)
@@ -435,6 +501,32 @@ class CoreServer:
                 memory_bindings=memory_bindings, mail_bindings=mail_bindings, student_pack=student_pack,
                 student_turn_verifier=student_turn_verifier, moodle_identity=moodle_identity,
                 material_turn_verifier=material_turn_verifier, memory_guard=self.memory_guard)
+            if host_socket_path is not None:
+                def notification_store_identity(request):
+                    if request != {}:
+                        raise ServiceRejected('invalid_notification_store_identity')
+                    identity = getattr(self.store, 'database_identity', None)
+                    path = getattr(self.store, 'database_path', None)
+                    fence = self.notification_fence._identity
+                    if identity is None or path is None or fence is None:
+                        raise ServiceRejected('notification_store_identity_unavailable')
+                    return {'path':path, 'db_dev':identity[0], 'db_ino':identity[1],
+                            'fence_dev':fence[0], 'fence_ino':fence[1]}
+                self.services.bind_ui26('ui26_notification_store_identity', notification_store_identity)
+                def notification_lookup(request):
+                    if (not isinstance(request,dict) or set(request)!={'outbox_id'} or
+                            not isinstance(request['outbox_id'],str) or not request['outbox_id']):
+                        raise ServiceRejected('invalid_notification_lookup')
+                    with self.store._lock:
+                        row=self.store.conn.execute('SELECT 1 FROM ui26_notifications WHERE outbox_id=?',
+                            (request['outbox_id'],)).fetchone()
+                    return {'protected':row is not None}
+                self.services.bind_ui26('ui26_notification_lookup',notification_lookup)
+            if extraction_registry_socket is not None:
+                if material_turn_verifier is None:
+                    raise ValueError('extraction_registry_material_authority_required')
+                from .material_authority import BrokerRegistryProxy
+                self.services.material_authority.register_extraction_capability(BrokerRegistryProxy(extraction_registry_socket))
             _prepare_socket_dir(self.socket_path)
             _reap_stale_socket(self.socket_path)
             self._sock_server = _UnixStreamServer(self.socket_path, self.store)
@@ -457,6 +549,23 @@ class CoreServer:
         self._sock_server.owner_server = self
         self._thread = None
         _log("start: listening on %s" % self.socket_path)
+
+    def install_native_enterprise_bindings(self):
+        """Construct the live material-source port on this Core's effect fence."""
+        from deploy.mimi_cli.enterprise_native_context import NativeEnterpriseIdentityBindings
+        if self._thread is not None or self.services.native_enterprise_bindings is not None:
+            raise ValueError('native_enterprise_host_unavailable')
+        bindings=NativeEnterpriseIdentityBindings(self.services.material_authority,
+            fence=self.notification_fence,store=self.store)
+        self.services.install_native_enterprise_bindings(bindings)
+        return bindings
+
+    def configure_native_notification(self, bindings, service, identity_for):
+        from .notification_delivery import NativeNotificationPort
+        if (self._thread is not None or self.notification_delivery.port is not None or
+                self.services.native_enterprise_bindings is not bindings):
+            raise ValueError('native_notification_host_unavailable')
+        self.notification_delivery.port=NativeNotificationPort(self.store,self.notification_fence,bindings,service,identity_for)
 
     def start(self):
         if self._host_sock_server is not None:

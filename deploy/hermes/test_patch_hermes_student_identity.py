@@ -76,6 +76,29 @@ class StudentPatchContractTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before)
             self.assertFalse((root/'uncreated').exists())
 
+    def test_current_and_previous_student_material_composition(self):
+        from deploy.hermes import patch_hermes_material_authority as material
+        pin=REPO/'work/d03/I-B/epoch5/native-pin'
+        with tempfile.TemporaryDirectory(prefix='ib65-student-',dir='/tmp') as directory:
+            root=Path(directory)
+            for name in TARGETS:
+                target=root/name;target.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(pin/name,target)
+            raw=(root/'gateway/run_inbound.py').read_text()
+            for historical in (self.patcher.PREVIOUS_CURRENT_SCHOOL_PLUGIN_SHA256,
+                               self.patcher.PREVIOUS_ASR_SCHOOL_PLUGIN_SHA256):
+                with patch.object(self.patcher,'SCHOOL_PLUGIN_SHA256',historical):
+                    previous=self.patcher.patched_source('gateway/run_inbound.py',raw)
+                upgraded=self.patcher.patched_source('gateway/run_inbound.py',previous)
+                self.assertEqual(upgraded,self.patcher.patched_source('gateway/run_inbound.py',raw))
+            self.assertEqual(self.patcher.patched_source('gateway/run_inbound.py',upgraded),upgraded)
+            self.patcher.install(root)
+            material.install(root); material.install(root,check=True)
+            combined=(root/'gateway/run_inbound.py').read_text()
+            self.assertEqual(material.patched_source(combined),combined)
+            self.assertEqual(self.patcher.patched_source('gateway/run_inbound.py',combined),combined)
+            with self.assertRaises(ValueError):self.patcher.patched_source('gateway/run_inbound.py',previous+'\n# drift')
+
 
 def load(path,name):
     spec=importlib.util.spec_from_file_location(name,path)

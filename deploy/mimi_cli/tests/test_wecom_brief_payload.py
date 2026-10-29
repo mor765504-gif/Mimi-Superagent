@@ -70,6 +70,12 @@ print(json.dumps({'text': text, 'origins': [cli.__file__, wecom_markdown.__file_
 
     def test_installed_brief_fixture_core_host_consumer_terminal_readback(self):
         """No socket privileges required; fixture Core is not a socket claim."""
+        from assisthub_core.store import Store
+        from assisthub_core.notification_delivery import NotificationFence
+        store = Store(self.base/'core.sqlite3', self.base/'blobs')
+        with NotificationFence(store.db_path+'.notification-fence').hold():
+            pass
+        store.close()
         root = self.base/'install'
         for target, content in payload(root, 'synthetic').items():
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -77,10 +83,7 @@ print(json.dumps({'text': text, 'origins': [cli.__file__, wecom_markdown.__file_
         self.installed_roundtrip(root, use_socket=False)
 
     def installed_roundtrip(self, root, *, use_socket):
-        import asyncio
-        from unittest.mock import patch
-        from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
-        from deploy.hermes.plugins.wecom_outbox.tests.test_consumer import FakeAdapter
+        from types import SimpleNamespace
         home = self.base/'home'; home.mkdir(mode=0o700)
         code = '''
 import json, sys
@@ -115,9 +118,34 @@ print(json.dumps({'result':result, 'state':json.loads((base/'state.json').read_t
         self.assertNotIn('owner', first['state'].get('brief_last_success', {}))
         self.assertEqual(invoke()['result']['brief'], 'queued')
         self.assertEqual(len(list((self.base/'spool/new').glob('*.json'))), 1)
-        adapter = FakeAdapter()
-        with patch.dict('os.environ', {'ASSISTHUB_WECOM_OWNER_USERID':'synthetic-owner'}):
-            asyncio.run(OutboxConsumer(self.base/'spool', lambda:adapter).process_once())
+        consumer_code = '''
+import asyncio,inspect,json,sys
+from pathlib import Path
+from types import SimpleNamespace
+app, base = map(Path, sys.argv[1:3])
+sys.path[:0] = [str(app/'core'),str(app)]
+from deploy.hermes.plugins.wecom_outbox import consumer
+class Adapter:
+    is_connected = True
+    _ws = SimpleNamespace(closed=False)
+    def __init__(self): self.calls = []
+    async def _send_proactive_markdown(self, chat, content):
+        self.calls.append([chat,content])
+        return {'errcode':0,'headers':{'req_id':'remote-id'}}
+adapter=Adapter()
+asyncio.run(consumer.OutboxConsumer(base/'spool',lambda:adapter,
+            notification_db_path=base/'core.sqlite3').process_once())
+print(json.dumps({'calls':adapter.calls,'origin':inspect.getfile(consumer)}))
+'''
+        consumed = subprocess.run([sys.executable, '-I', '-B', '-c', consumer_code,
+            str(root/'app'), str(self.base)], cwd=self.base,
+            env=dict(PATH='/usr/bin:/bin', HOME=str(home), TMPDIR=str(self.base),
+                     ASSISTHUB_WECOM_OWNER_USERID='synthetic-owner'),
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        self.assertEqual(consumed.returncode, 0, consumed.stdout+consumed.stderr)
+        consume_result = json.loads(consumed.stdout)
+        self.assertEqual(Path(consume_result['origin']), root/'app/deploy/hermes/plugins/wecom_outbox/consumer.py')
+        adapter = SimpleNamespace(calls=consume_result['calls'])
         delivered = invoke()
         self.assertEqual(delivered['result']['brief'], 'ok')
         success = delivered['state']['brief_last_success']['owner']

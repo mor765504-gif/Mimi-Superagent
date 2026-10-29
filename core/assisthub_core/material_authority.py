@@ -4,6 +4,7 @@ Consent comes from the injected native turn verifier, never socket possession.
 The actual held source connection owns each grant. No database/restored grants.
 """
 from copy import deepcopy
+from contextlib import nullcontext
 import json
 import re
 import socket
@@ -27,14 +28,35 @@ def fields(value, names):
         raise ContractError('material_authority_fields')
 
 
+class BrokerRegistryProxy:
+    """Host-configured broker registry; match must not call back into Core."""
+    def __init__(self, path):
+        from pathlib import Path
+        if not isinstance(path, str) or not Path(path).is_absolute():
+            raise ValueError('extraction_registry_socket_required')
+        self.path = path
+
+    def matches(self, token, payload):
+        from adapters.secretary_school.broker import BrokerClient
+        try:
+            return BrokerClient(self.path, timeout=2).call_sync('native_extraction_matches',
+                dict(token=token, payload=payload), {}) == {'status':'ok','data':{'allowed':True}}
+        except Exception:
+            return False
+
+
 class MaterialAuthority:
     def __init__(self, verifier):
         self.verifier = verifier
         self.epoch = uuid4().hex
         self.lock = threading.RLock()
+        self.effect_fence = None
         self.sources = {}; self.grants = {}; self.tickets = {}
         self.closed = False
         self.ui26_asr = None
+        self.derivations = None
+        self.extraction_capability = None
+        self.enterprise_watch_listener = None
         from .manual_authority import ManualAuthority
         self.manual = ManualAuthority(self)
         from .processing_authority import ProcessingAuthority
@@ -42,13 +64,23 @@ class MaterialAuthority:
 
     def register_ui26_asr(self, delegate):
         """Trusted host construction only; never a socket/model operation."""
-        with self.lock:
+        with self._fence(), self.lock:
             if self.closed or self.ui26_asr is not None or delegate.authority is not self:
                 raise ValueError('ui26_asr_authority_already_bound_or_closed')
             self.ui26_asr = delegate
 
-    def disconnect(self, connection):
+    def register_extraction_capability(self, delegate):
+        """Trusted host composition only; absent registration fails closed."""
         with self.lock:
+            if self.closed or self.extraction_capability is not None or not callable(getattr(delegate, 'matches', None)):
+                raise ValueError('extraction_capability_already_bound_or_invalid')
+            self.extraction_capability = delegate
+
+    def disconnect(self, connection):
+        with self._fence(), self.lock:
+            for selector, grant in list(self.grants.items()):
+                if grant['connection'] is connection:
+                    self._notify_enterprise_watch(selector, 'source_eof')
             self.sources.pop(connection, None)
             self.manual.disconnect(connection)
             self.processing.disconnect(connection)
@@ -61,11 +93,16 @@ class MaterialAuthority:
                 if grant['connection'] is connection: self.grants.pop(selector)
 
     def close(self):
-        with self.lock:
+        with self._fence(), self.lock:
+            self._notify_enterprise_watch(None, 'server_closing')
             self.closed = True
             self.manual.close()
             self.processing.close()
             self.sources.clear(); self.grants.clear(); self.tickets.clear()
+
+    def _notify_enterprise_watch(self, selector, reason):
+        if self.enterprise_watch_listener is not None:
+            self.enterprise_watch_listener(selector, reason)
 
     @staticmethod
     def _alive(connection):
@@ -76,6 +113,9 @@ class MaterialAuthority:
             return True
         except OSError:
             return False
+
+    def _fence(self):
+        return self.effect_fence.mutation() if self.effect_fence is not None else nullcontext()
 
     def _verify(self, packet, tool):
         fields(packet, ('payload','credential'))
@@ -99,21 +139,51 @@ class MaterialAuthority:
         return row
 
     def call(self, operation, args, connection):
-        with self.lock:
+        with self._fence(), self.lock:
             if self.closed or self.verifier is None:
                 raise AuthorityUnavailable('material_authority_unavailable')
+            if operation in ('derived_register', 'derived_check'):
+                if self.derivations is None:
+                    raise AuthorityUnavailable('derived_authority_unconfigured')
+                if operation == 'derived_register':
+                    fields(args, ('payload', 'credential'))
+                    event = self._verify(args, 'material_derived_register')
+                    payload = args['payload']
+                    fields(payload, ('capability', 'original_query', 'processing_query', 'relation'))
+                    content = {k:payload[k] for k in ('original_query', 'processing_query', 'relation')}
+                    if self.extraction_capability is None or not self.extraction_capability.matches(payload['capability'], content):
+                        raise PermissionError('current_extraction_capability_required')
+                    source = self._grant(payload['original_query']['binding'])
+                    if any(event[k] != source['event'][k] for k in ('sender', 'chat', 'profile')):
+                        raise PermissionError('extractor_identity_mismatch')
+                    self.derivations.record(payload['original_query'], payload['processing_query'], payload['relation'])
+                    return {'registered': True}
+                fields(args, ('original_query', 'processing_query', 'relation', 'action'))
+                self.derivations.check(args['original_query'], args['processing_query'], args['relation'], action=args['action'])
+                return {'allowed': True}
             if operation == 'ui26_asr_issue' and self.ui26_asr is not None:
                 return self.ui26_asr.issue(args, connection)
             if (operation == 'begin' and self.ui26_asr is not None and
                     isinstance(args.get('payload'), dict) and
                     args['payload'].get('tool') == 'transcribe_audio'):
-                return self.ui26_asr.begin(args, connection)
+                # Route from the held, validated Core source row, never from a
+                # caller-supplied marker. The selected branch verifies the turn.
+                source = self._grant(args['payload'].get('binding'))
+                if 'ui26_asr' in source:
+                    return self.ui26_asr.begin(args, connection)
             if operation in ('manual_issue', 'manual_check', 'manual_release', 'manual_revoke'):
                 return self.manual.call(operation, args, connection)
             if operation in ('processing_begin', 'processing_check', 'processing_release', 'processing_revoke'):
                 if operation == 'processing_begin' and self.ui26_asr is not None:
                     self.ui26_asr.validate_processing(args)
+                payload = args.get('payload') if operation == 'processing_revoke' else None
+                ticket = payload.get('ticket') if isinstance(payload, dict) else None
+                previous = self.processing.tickets.get(ticket) if isinstance(ticket, str) else None
                 result = self.processing.call(operation, args, connection)
+                if operation == 'processing_begin':
+                    previous = self.processing.tickets.get(result.get('ticket'))
+                if operation in ('processing_begin','processing_revoke') and previous is not None:
+                    self._notify_enterprise_watch(previous['source_binding']['selector'], 'authority_changed')
                 if operation == 'processing_revoke' and self.ui26_asr is not None:
                     self.ui26_asr.processing_revoked(args)
                 return result
@@ -160,7 +230,7 @@ class MaterialAuthority:
                 fields(payload, ('binding','material','action','tool','arguments'))
                 row = self._grant(payload['binding'])
                 if (event != row['event'] or payload['action'] != 'read' or
-                        payload['tool'] not in ('inspect_media','parse_document') or
+                        payload['tool'] not in ('inspect_media','parse_document','transcribe_audio') or
                         not isinstance(payload['arguments'],dict) or
                         payload['arguments'].get('material_ref') != payload['material'] or
                         canonical(payload['material']) not in row['refs']):
@@ -190,5 +260,6 @@ class MaterialAuthority:
                         for k in ('sender','chat','profile'))):
                     raise PermissionError('native_material_stop_required')
                 row['active'] = False; row['generation'] += 1
+                self._notify_enterprise_watch(payload['binding']['selector'], 'stopped')
                 return {'revoked':True, 'generation':row['generation']}
             raise ContractError('unknown_material_authority_operation')
