@@ -1,3 +1,25 @@
+# I-B E7 checkpoint: current native watch and two remaining legacy failures
+
+Current source candidate: `fd59519ba91ded8fbae42d5102cabe2c4e973f4c`. Original run/deadline and all36 packages remain; this is a partial source checkpoint, not full D03 or production acceptance. Fetched main `b8e591cf52eacc3dc8042f568ffeb8bd79defe8f` is already an ancestor, so no extra merge or dependency change was needed.
+
+Native generation1→2 previously invalidated the selector while context JSON remained indistinguishable. The source now returns the safe held generation and exposes an owner-only atomic snapshot0/terminal-invalidation1 stream. Actual binding/revocation/EOF/stop/authority/expiry hooks use the existing shared fence; socket waits/writes occur outside it. The strict Core client, max128 subscriptions/two frames/300s lease and current Policy checks are covered. No source identity comes from browser parameters.
+
+## Fixed evidence and current limits
+
+- Working candidate90 based on82e, before the later unused-recovery-branch field correction: C0 independently passed watch18, authority/material/native/notification42 and finance21 checks. Worker finite public/installed17 PASS belongs to that exact90 baseline. The existing full dictionary assertion was extended with generation1 without deleting assertions. Store38, Student173 and mainPublicExtract10 remain fixed.
+- Original head82e required job123324606141 failed26 instances; the other five checks, including installed Student Linux, passed. C0 reproduced the denied-peer early-close race before the preceding fixture fix and separately reproduced missing recovery `_database_fd` and unconfigured WeCom classification. Old failed heads/logs remain.
+- Current95 initializes `_RecoveryTargetStore._database_fd=-1` because that subclass owns no pinned descriptor. Base close, migrations, restored-byte checks, locking and quarantine semantics are unchanged. Worker and C0 each passed the directly affected57 memory host/startup tests. The prior startup-swap harness still reported fake-adapter calls0/violationfalse in95's run.
+- Current94 wires actual same Store/fence into six WeCom fixture families; product consumer/classification was not weakened. C0's current affected closure ran157 tests:155 PASS and2 FAIL. The two failures are the unchanged G2 schema18 business assertions: current `OfflineNotificationStore` refuses unsupported schema18 and leaves its messages queued. No alternate empty Store or version/expectation bump was used to manufacture success. Full local delivery module additionally needs existing lxml for nine unrelated non-WeCom cases; that environment limitation is not a new product failure.
+- Cross-repository I-U93 and C0 independently exercised actual local Core/private watch/HTTP/Chrome with synthetic identities/content: four generations, actual terminal frames, late network and JSON bodies completed after invalidation but did not display/download stale content, current270-byte export matched CoreStore, and meeting tasks were0 before review/confirm and1 after. Core/UI were threads in the same process. This evidence belongs to the frozen90 ordinary-path baseline;95 changes only its unused recovery class. User PDF, viewer/locator, separate-process/default installed trusted host, real customer/provider, user visual approval and fullD03 remain NOT_RUN.
+
+Historical-v18 compatibility needs the separately proposed structural validator plus shared startup/migration/reservation fence. A version tag alone is insufficient; arbitrary unknown schemas stay queued. That implementation has not been applied in this checkpoint. New-head CI must run and all required checks must pass before normal merge; no workflow, protection, runner, skips, model, credentials or production change.
+
+Raw test outputs, databases, sessions, profiles and screenshots remain private under the original run/work paths. The test/implementation source is in this commit; earlier evidence below retains its original tested baselines.
+
+---
+
+## Earlier scoped evidence (unchanged baselines)
+
 # I-B native and notification source candidate
 
 Scope: source composition, controlled local consumers and affected checks. Original full D03 objective remains ACTIVE; no default installed host bootstrap, real provider/customer, original-PDF UI, GPU, production or complete A00-A14/R-* acceptance is claimed. Original run/deadline2026-10-29T16:44:45Z/AUTO_RESUMEfalse, all36 original owners/worktrees/native contexts and cumulative usage remain preserved.
