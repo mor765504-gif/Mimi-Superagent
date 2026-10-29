@@ -65,7 +65,7 @@ class EnterpriseSocketTests(unittest.TestCase):
         self.bind(finance_key=lambda customer, doc: customer + ':' + doc,
                   material_listing=lambda customer: [])
         expected = dict(version='enterprise-context/1', session_id='session',
-                        customer_id='customer-a', principal_id='alice',
+                        customer_id='customer-a', principal_id='alice', generation=1,
                         capabilities=dict(finance='available', meetings='available',
                                           browser='unconfigured'),
                         operations=dict(list_materials='available', get_revision='available',

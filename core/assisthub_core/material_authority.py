@@ -56,6 +56,7 @@ class MaterialAuthority:
         self.ui26_asr = None
         self.derivations = None
         self.extraction_capability = None
+        self.enterprise_watch_listener = None
         from .manual_authority import ManualAuthority
         self.manual = ManualAuthority(self)
         from .processing_authority import ProcessingAuthority
@@ -77,6 +78,9 @@ class MaterialAuthority:
 
     def disconnect(self, connection):
         with self._fence(), self.lock:
+            for selector, grant in list(self.grants.items()):
+                if grant['connection'] is connection:
+                    self._notify_enterprise_watch(selector, 'source_eof')
             self.sources.pop(connection, None)
             self.manual.disconnect(connection)
             self.processing.disconnect(connection)
@@ -90,10 +94,15 @@ class MaterialAuthority:
 
     def close(self):
         with self._fence(), self.lock:
+            self._notify_enterprise_watch(None, 'server_closing')
             self.closed = True
             self.manual.close()
             self.processing.close()
             self.sources.clear(); self.grants.clear(); self.tickets.clear()
+
+    def _notify_enterprise_watch(self, selector, reason):
+        if self.enterprise_watch_listener is not None:
+            self.enterprise_watch_listener(selector, reason)
 
     @staticmethod
     def _alive(connection):
@@ -167,7 +176,14 @@ class MaterialAuthority:
             if operation in ('processing_begin', 'processing_check', 'processing_release', 'processing_revoke'):
                 if operation == 'processing_begin' and self.ui26_asr is not None:
                     self.ui26_asr.validate_processing(args)
+                payload = args.get('payload') if operation == 'processing_revoke' else None
+                ticket = payload.get('ticket') if isinstance(payload, dict) else None
+                previous = self.processing.tickets.get(ticket) if isinstance(ticket, str) else None
                 result = self.processing.call(operation, args, connection)
+                if operation == 'processing_begin':
+                    previous = self.processing.tickets.get(result.get('ticket'))
+                if operation in ('processing_begin','processing_revoke') and previous is not None:
+                    self._notify_enterprise_watch(previous['source_binding']['selector'], 'authority_changed')
                 if operation == 'processing_revoke' and self.ui26_asr is not None:
                     self.ui26_asr.processing_revoked(args)
                 return result
@@ -244,5 +260,6 @@ class MaterialAuthority:
                         for k in ('sender','chat','profile'))):
                     raise PermissionError('native_material_stop_required')
                 row['active'] = False; row['generation'] += 1
+                self._notify_enterprise_watch(payload['binding']['selector'], 'stopped')
                 return {'revoked':True, 'generation':row['generation']}
             raise ContractError('unknown_material_authority_operation')

@@ -9,9 +9,43 @@ from dataclasses import asdict
 from datetime import datetime
 import os
 import threading
+import time
+import uuid
 
 from assisthub_core.core_protocol import CoreSession
 from deploy.mimi_cli.enterprise_binding import HostBinding, TrustedProjection, _valid, _text
+
+
+class _EnterpriseWatch:
+    def __init__(self, selector, snapshot, deadline, provider, owner, clock, grant_expiry, processing_expiry):
+        self.selector, self.snapshot, self.deadline = selector, snapshot, deadline
+        self.provider, self.owner = provider, owner
+        self.clock, self.grant_expiry, self.processing_expiry = clock, grant_expiry, processing_expiry
+        self.epoch = uuid.uuid4().hex
+        self.event = threading.Event()
+        self._lock = threading.Lock()
+        self.reason = None
+
+    def invalidate(self, reason):
+        with self._lock:
+            if self.reason is None:
+                self.reason = reason
+                self.event.set()
+
+    def authority_changed(self):
+        self.owner._invalidate(self.selector, 'authority_changed')
+
+    def expired(self):
+        try:
+            return (time.monotonic() >= self.deadline or
+                    (self.grant_expiry is not None and self.clock() >= self.grant_expiry) or
+                    (self.processing_expiry is not None and
+                     self.owner.material_authority.verifier.clock() >= self.processing_expiry))
+        except Exception:
+            return True
+
+    def close(self):
+        self.owner.unsubscribe(self)
 
 
 class NativeEnterpriseIdentityBindings:
@@ -35,6 +69,57 @@ class NativeEnterpriseIdentityBindings:
         self._current = {}
         self._retired = set()
         self._generation = {}
+        self._watches = set()
+        if material_authority.enterprise_watch_listener is not None:
+            raise ValueError('enterprise_watch_listener_already_bound')
+        material_authority.enterprise_watch_listener = self._invalidate
+
+    def _invalidate(self, selector, reason):
+        with self.material_authority.lock:
+            for watch in tuple(self._watches):
+                if selector is None or watch.selector == selector:
+                    watch.invalidate(reason)
+
+    def subscribe(self, selector, snapshot_factory, clock):
+        from assisthub_core.enterprise_auth.grants import FencedAuthorityPort
+        a = self.material_authority
+        with self.session_context(selector) as context:
+            if context is None:
+                raise PermissionError('enterprise_session_unavailable')
+            if len(self._watches) >= 128:
+                raise RuntimeError('enterprise_watch_full')
+            source, binding = context
+            snapshot = snapshot_factory()
+            current = source.current()
+            if current is None or current.binding != binding:
+                raise PermissionError('enterprise_session_unavailable')
+            provider = self._entries[selector][4]
+            if type(provider) is not FencedAuthorityPort:
+                raise PermissionError('enterprise_authority_unavailable')
+            deadline = time.monotonic() + 300
+            now = clock()
+            if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+                raise PermissionError('enterprise_clock_invalid')
+            grant_expiry = processing_expiry = None
+            for grant in current.authority.grants:
+                if (grant.domain == binding.customer and grant.principal == binding.principal and
+                        grant.role == current.role and not grant.revoked and grant.expires_at > now):
+                    grant_expiry = min(grant_expiry, grant.expires_at) if grant_expiry is not None else grant.expires_at
+                    deadline = min(deadline, time.monotonic() + (grant.expires_at-now).total_seconds())
+            for row in a.processing.tickets.values():
+                if (row['source_binding']['selector'] == selector and row['deadline'] > time.monotonic()
+                        and row['expires_at'] > a.verifier.clock()):
+                    processing_expiry = min(processing_expiry, row['expires_at']) if processing_expiry is not None else row['expires_at']
+                    deadline = min(deadline, row['deadline'])
+            watch = _EnterpriseWatch(selector, snapshot, deadline, provider, self, clock, grant_expiry, processing_expiry)
+            self._watches.add(watch)
+            provider.add_listener(watch.authority_changed)
+            return watch
+
+    def unsubscribe(self, watch):
+        with self.material_authority.lock:
+            self._watches.discard(watch)
+            watch.provider.remove_listener(watch.authority_changed)
 
     def register(self, native_binding, *, customer, principal, session, generation, role, authority):
         binding = HostBinding(customer, principal, session, generation)
@@ -51,6 +136,7 @@ class NativeEnterpriseIdentityBindings:
                 raise ValueError('enterprise_generation_not_advanced')
             previous = self._current.get(native_key)
             if previous is not None:
+                self._invalidate(previous, 'binding_changed')
                 self._entries.pop(previous, None)
                 self._retired.add(previous)
             self._entries[selector] = (dict(native_binding), native_key, binding, role, authority)
@@ -59,6 +145,7 @@ class NativeEnterpriseIdentityBindings:
 
     def revoke(self, selector):
         with self.material_authority._fence(), self.material_authority.lock:
+            self._invalidate(selector, 'revoked')
             entry = self._entries.pop(selector, None)
             self._retired.add(selector)
             if entry and self._current.get(entry[1]) == selector:

@@ -1033,6 +1033,17 @@ class RealDeliveryTests(RealAuthorityFixture):
 class RealWecomDeliveryTests(RealAuthorityFixture):
     def setUp(self):
         super().setUp()
+        import os
+        from assisthub_core.store import Store
+        from assisthub_core.notification_delivery import NotificationFence
+        core = Store(self.root/'core.db', self.root/'blobs')
+        with NotificationFence(str(core.db_path)+'.notification-fence').hold():
+            pass
+        core.close()
+        env = {k:v for k,v in os.environ.items() if k != 'ASSISTHUB_CORE_HOST_SOCKET'}
+        env['ASSISTHUB_DB_PATH'] = str(self.root/'core.db')
+        configured = patch.dict(os.environ, env, clear=True)
+        configured.start(); self.addCleanup(configured.stop)
         from adapters.notify import WecomOutboxNotifier
         from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
         from deploy.hermes.plugins.wecom_outbox.tests.test_consumer import FakeAdapter

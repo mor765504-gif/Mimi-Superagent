@@ -14,6 +14,7 @@ import json
 import array
 import fcntl
 import os
+import select
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ import sqlite3
 import stat
 import sys
 import threading
+import time
 
 from . import contracts
 from . import core_protocol
@@ -84,6 +86,7 @@ class _RecoveryTargetStore(store.Store):
     """
     def __init__(self, db_path, blob_dir):
         self.db_path, self.blob_dir = str(db_path), str(blob_dir)
+        self._database_fd = -1  # Recovery opens no pinned database descriptor.
         self._lock = threading.Lock()
         self._lock_path = self.db_path + '.lock'
         self._lock_fd = os.open(self._lock_path, os.O_CREAT | os.O_RDWR, 0o644)
@@ -202,6 +205,8 @@ class _RequestHandler(socketserver.StreamRequestHandler):
                     _log("error BAD_REQUEST: oversize line")
                 return
             self._dispatch(line)
+            if getattr(self, '_terminal_stream', False):
+                return
 
     def _dispatch(self, line):
         try:
@@ -238,6 +243,40 @@ class _RequestHandler(socketserver.StreamRequestHandler):
             return
 
         try:
+            if op == 'enterprise_watch':
+                self._terminal_stream = True
+                if not self.server.privileged:
+                    raise ServiceRejected('host_channel_required')
+                if (set(args) != {'selector','operation','args'} or args['operation'] != 'subscribe' or
+                        type(args['selector']) is not str or not args['selector'] or args['args'] != {}):
+                    raise contracts.ContractError('invalid_enterprise_watch_request')
+                handler = self.server.owner_server.services.enterprise_hosts.get('enterprise_access')
+                service = getattr(handler, '__self__', None)
+                if not callable(getattr(service, 'open_watch', None)):
+                    raise ServiceUnavailable('enterprise_watch_unconfigured')
+                watch = service.open_watch(args['selector'])
+                try:
+                    self.connection.settimeout(2)
+                    snapshot = {'version':'enterprise-watch/1','type':'snapshot',
+                                'stream_epoch':watch.epoch,'sequence':0,'context':watch.snapshot}
+                    self.connection.sendall(core_protocol.encode(core_protocol.make_response(req_id,result=snapshot)))
+                    while not watch.event.is_set():
+                        remaining = watch.deadline-time.monotonic()
+                        if watch.expired():
+                            watch.invalidate('expired')
+                            break
+                        readable, _, _ = select.select([self.connection], [], [], min(.2,remaining))
+                        if readable:
+                            # A watch is a dedicated receive-only connection.
+                            return
+                    terminal = {'version':'enterprise-watch/1','type':'invalidate',
+                                'stream_epoch':watch.epoch,'sequence':1,'reason':watch.reason}
+                    self.connection.sendall(core_protocol.encode(core_protocol.make_response(req_id,result=terminal)))
+                except (OSError, ValueError):
+                    pass
+                finally:
+                    watch.close()
+                return
             if op == 'ui26_notification_delivery':
                 if not self.server.privileged: raise ServiceRejected('host_channel_required')
                 delivery = self.server.owner_server.notification_delivery

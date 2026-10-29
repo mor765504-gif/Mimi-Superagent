@@ -53,12 +53,102 @@ MAX_LINE_BYTES = 8 * 1024 * 1024
 OPS = ("p34", "ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions", "research", "resources", "learning", "skills_release", "promotions", "learning_host", "subscription_provider_balance", "materials", "memory", "state_interpretation", "student_admin", "material_authority")
 UI26_HOST_OPS = ('ui26_connections', 'ui26_preferences', 'ui26_routines', 'ui26_notifications', 'ui26_notification_lookup', 'ui26_notification_store_identity', 'ui26_notification_delivery', 'ui26_chat_feedback', 'gu_renderer', 'ui26_groups', 'ui26_goals', 'ui26_feed_state', 'ui26_approval', 'ui26_org_actual', 'ui26_attachments', 'ui26_asr', 'gu_actions')
 ENTERPRISE_HOST_OPS = ('enterprise_finance', 'enterprise_meetings', 'enterprise_access')
-OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS
+OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS + ('enterprise_watch',)
 ERROR_CODES = ("BAD_REQUEST", "UNKNOWN_OP", "INTERNAL", "SERVICE_REJECTED", "SERVICE_UNAVAILABLE")
 
 
 class CoreUnavailable(Exception):
     """Core could not be reached or did not answer; caller must keep its data."""
+
+
+class EnterpriseWatchClient:
+    """One owner-only snapshot followed by one terminal invalidation."""
+    def __init__(self, socket_path, selector, timeout=310):
+        if type(selector) is not str or not selector or selector != selector.strip():
+            raise ValueError('enterprise_selector_required')
+        self._id = uuid.uuid4().hex
+        self._socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._socket.settimeout(timeout)
+        self._buffer = b''
+        self._epoch = None
+        self._sequence = 0
+        self._closed = False
+        try:
+            self._socket.connect(str(socket_path))
+            self._socket.sendall(encode({'v':PROTOCOL_VERSION, 'id':self._id, 'op':'enterprise_watch',
+                'args':{'selector':selector, 'operation':'subscribe', 'args':{}}}))
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        if not self._closed:
+            self._closed = True
+            try: self._socket.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+            self._socket.close()
+
+    def next_frame(self):
+        if self._closed:
+            raise CoreUnavailable('enterprise_watch_closed')
+        try:
+            while b'\n' not in self._buffer:
+                data = self._socket.recv(65536)
+                if not data:
+                    raise CoreUnavailable('enterprise_watch_eof')
+                self._buffer += data
+                if len(self._buffer) > MAX_LINE_BYTES:
+                    raise CoreUnavailable('enterprise_watch_oversized')
+            raw, self._buffer = self._buffer.split(b'\n', 1)
+            def unique(pairs):
+                value = {}
+                for key, item in pairs:
+                    if key in value: raise ValueError('duplicate_json_key')
+                    value[key] = item
+                return value
+            def invalid_constant(_):
+                raise ValueError('invalid_json_constant')
+            response = json.loads(raw, object_pairs_hook=unique, parse_constant=invalid_constant)
+            if (type(response) is not dict or set(response) != {'v','id','ok','result','error'} or
+                    response['v'] != PROTOCOL_VERSION or response['id'] != self._id or
+                    response['ok'] is not True or response['error'] is not None):
+                raise CoreUnavailable('enterprise_watch_response_invalid')
+            frame = response['result']
+            if (type(frame) is not dict or frame.get('version') != 'enterprise-watch/1' or
+                    type(frame.get('stream_epoch')) is not str or not frame['stream_epoch'] or
+                    frame['stream_epoch'] != frame['stream_epoch'].strip() or len(frame['stream_epoch']) > 256 or
+                    type(frame.get('sequence')) is not int or frame['sequence'] != self._sequence):
+                raise CoreUnavailable('enterprise_watch_frame_invalid')
+            if self._sequence == 0:
+                if set(frame) != {'version','type','stream_epoch','sequence','context'} or frame['type'] != 'snapshot':
+                    raise CoreUnavailable('enterprise_watch_snapshot_invalid')
+                context = frame['context']
+                if (type(context) is not dict or set(context) != {'version','session_id','customer_id','principal_id','generation','capabilities','operations'} or
+                        context['version'] != 'enterprise-context/1' or
+                        any(type(context[k]) is not str or not context[k].strip() or context[k] != context[k].strip() for k in ('session_id','customer_id','principal_id')) or
+                        type(context['generation']) is not int or not 1 <= context['generation'] <= 9007199254740991 or
+                        type(context['capabilities']) is not dict or
+                        set(context['capabilities']) != {'finance','meetings','browser'} or
+                        type(context['operations']) is not dict or
+                        set(context['operations']) != {'list_materials','get_revision','revise','revise_cell',
+                            'answer','export','load_transcript','save_transcript','get_minutes',
+                            'confirm_action','receipt','receipt_by_key'} or
+                        any(type(value) is not str or value not in ('available','unconfigured','failed','paused','retired')
+                            for value in (*context['capabilities'].values(), *context['operations'].values()))):
+                    raise CoreUnavailable('enterprise_watch_context_invalid')
+                self._epoch = frame['stream_epoch']
+                self._sequence = 1
+            else:
+                if (set(frame) != {'version','type','stream_epoch','sequence','reason'} or
+                        frame['type'] != 'invalidate' or frame['stream_epoch'] != self._epoch or
+                        frame['reason'] not in ('binding_changed','authority_changed','revoked','expired','source_eof','stopped','server_closing','overflow')):
+                    raise CoreUnavailable('enterprise_watch_invalidation_invalid')
+                self.close()
+            return frame
+        except (OSError, ValueError, KeyError, TypeError, CoreUnavailable) as exc:
+            self.close()
+            if isinstance(exc, CoreUnavailable): raise
+            raise CoreUnavailable('enterprise_watch_unavailable') from exc
 
 
 class CoreError(Exception):

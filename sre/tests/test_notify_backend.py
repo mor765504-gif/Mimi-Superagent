@@ -75,6 +75,15 @@ class DaemonNotifierTests(unittest.TestCase):
 
 
 class SensitiveApprovalArchiveTests(unittest.IsolatedAsyncioTestCase):
+    def core_db(self, root):
+        from assisthub_core.store import Store
+        from assisthub_core.notification_delivery import NotificationFence
+        store = Store(root/'core.db', root/'blobs')
+        with NotificationFence(store.db_path+'.notification-fence').hold():
+            pass
+        store.close()
+        return root/'core.db'
+
     def fixture_ops(self, notifier):
         # Exercise the real scrubber without loading server credential files.
         guard = daemon.collect.redact.SecretGuard()
@@ -95,7 +104,8 @@ class SensitiveApprovalArchiveTests(unittest.IsolatedAsyncioTestCase):
                 return {'errcode': 0}  # Missing remote request id is UNKNOWN.
 
         with tempfile.TemporaryDirectory() as td, patch.dict('os.environ', {
-                'ASSISTHUB_WECOM_OWNER_USERID': 'owner-id'}):
+                'ASSISTHUB_WECOM_OWNER_USERID': 'owner-id'}, clear=True):
+            core_db = self.core_db(Path(td))
             notifier = get_notifier(environ={
                 'ASSISTHUB_NOTIFY_BACKEND': 'wecom', 'ASSISTHUB_WECOM_OUTBOX': td,
             }, source='sre-agent')
@@ -103,13 +113,13 @@ class SensitiveApprovalArchiveTests(unittest.IsolatedAsyncioTestCase):
                 {'action': 'restart_service', 'unit': 'caddy.service'})
             queued = next((Path(td) / 'new').glob('*.json'))
             adapter = Adapter()
-            await OutboxConsumer(td, lambda: adapter).process_once()
+            await OutboxConsumer(td, lambda: adapter, notification_db_path=core_db).process_once()
             receipt = json.loads((Path(td) / 'failed' / (queued.stem + '.receipt.json')).read_text())
             self.assertEqual(receipt['status'], 'delivery_unknown')
             self.assertNotIn('remote_receipt_id', receipt)
             self.assertFalse((Path(td) / 'sent' / queued.name).exists())
             self.assertEqual(json.loads((Path(td) / 'failed' / queued.name).read_text())['body']['redacted'], True)
-            await OutboxConsumer(td, lambda: adapter).process_once()
+            await OutboxConsumer(td, lambda: adapter, notification_db_path=core_db).process_once()
             self.assertEqual(adapter.calls, 1)
 
     async def test_approval_code_is_redacted_from_wecom_sent_spool(self):
@@ -127,7 +137,8 @@ class SensitiveApprovalArchiveTests(unittest.IsolatedAsyncioTestCase):
                 return {'errcode': 0, 'headers': {'req_id': 'FIXTURE-ONLY-APPROVAL-ACK'}}
 
         with tempfile.TemporaryDirectory() as td, patch.dict('os.environ', {
-                'ASSISTHUB_WECOM_OWNER_USERID': 'owner-id'}):
+                'ASSISTHUB_WECOM_OWNER_USERID': 'owner-id'}, clear=True):
+            core_db = self.core_db(Path(td))
             notifier = get_notifier(environ={
                 'ASSISTHUB_NOTIFY_BACKEND': 'wecom', 'ASSISTHUB_WECOM_OUTBOX': td,
             }, source='sre-agent')
@@ -139,7 +150,7 @@ class SensitiveApprovalArchiveTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertFalse((Path(td) / 'sent' / queued.name).exists())
             adapter = Adapter()
-            await OutboxConsumer(td, lambda: adapter).process_once()
+            await OutboxConsumer(td, lambda: adapter, notification_db_path=core_db).process_once()
 
             receipt = json.loads((Path(td) / 'sent' / (queued.stem + '.receipt.json')).read_text())
             self.assertEqual(receipt['status'], 'sent')

@@ -85,6 +85,17 @@ class FencedAuthorityPort:
         self._snapshot = _validated_snapshot(snapshot)
         self._fence = fence
         self._lock = RLock()
+        self._listeners = set()
+
+    def add_listener(self, callback):
+        if not callable(callback):
+            raise ValueError('invalid_authority_listener')
+        with self._lock:
+            self._listeners.add(callback)
+
+    def remove_listener(self, callback):
+        with self._lock:
+            self._listeners.discard(callback)
 
     @property
     def effect_fence(self):
@@ -103,3 +114,6 @@ class FencedAuthorityPort:
         with self._fence.mutation():
             with self._lock:
                 self._snapshot = snapshot
+                listeners = tuple(self._listeners)
+            for callback in listeners:
+                callback()

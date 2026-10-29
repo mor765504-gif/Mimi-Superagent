@@ -184,6 +184,8 @@ class EnterpriseService:
             if context is None:
                 raise ServiceRejected('enterprise_session_unavailable')
             source, binding = context
+            if type(binding.generation) is not int or not 1 <= binding.generation <= 9007199254740991:
+                raise ServiceRejected('enterprise_generation_invalid')
             from deploy.mimi_cli.enterprise_binding import CurrentPolicyProjection
             check = CurrentPolicyProjection(source, binding, Policy, self.clock)
             if not check('enterprise', 'context', 'read'):
@@ -196,7 +198,20 @@ class EnterpriseService:
                 raise ServiceRejected('enterprise_authorization_denied')
             return dict(version='enterprise-context/1', session_id=binding.session,
                         customer_id=binding.customer, principal_id=binding.principal,
-                        capabilities=capabilities, operations=operations)
+                        generation=binding.generation, capabilities=capabilities, operations=operations)
+
+    def open_watch(self, selector):
+        from deploy.mimi_cli.enterprise_native_context import NativeEnterpriseIdentityBindings
+        bindings = getattr(self.session_context, '__self__', None)
+        if type(bindings) is not NativeEnterpriseIdentityBindings:
+            raise ServiceUnavailable('enterprise_watch_unconfigured')
+        request = {'selector':selector, 'operation':'read_context', 'args':{}}
+        try:
+            return bindings.subscribe(selector, lambda:self.read_context(request), self.clock)
+        except PermissionError as exc:
+            raise ServiceRejected(str(exc)) from exc
+        except RuntimeError as exc:
+            raise ServiceUnavailable(str(exc)) from exc
 
     def call(self, domain, request):
         _fields(request, ('selector', 'operation', 'args'))
