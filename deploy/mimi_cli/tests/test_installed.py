@@ -528,6 +528,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'core/assisthub_core/schema_v34.sql',
             'core/assisthub_core/schema_v35.sql',
             'core/assisthub_core/schema_v36.sql',
+            'core/assisthub_core/schema_v37.sql',
             # CLI_FILES (11)
             'deploy/mimi_cli/__init__.py',
             'deploy/mimi_cli/__main__.py',

@@ -48,7 +48,7 @@ class CoreFoundationClosureTests(_PublicExtractFixture, unittest.TestCase):
             KNOWN_UI26_SOURCE_FILES,
         )
         expected = ('core/assisthub_core/ui26_task_restore.py',) + tuple(
-            'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 37))
+            'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 38))
         self.assertEqual(REGISTERED_CORE_FILES, expected)
         self.assertEqual(len(STUDENT_FILES), 173)
         self.assertEqual(len(FOUNDATION_CORE_FILES), 10)
@@ -181,9 +181,9 @@ print(json.dumps(origins, sort_keys=True))
             for plugin,name in profile_members})
         # B15 + School leaves and current Core lifecycle dependencies.
         # Student's accepted 173-path baseline remains fixed above.
-        self.assertEqual(len(PATHS), 262)
+        self.assertEqual(len(PATHS), 263)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 268)
+        self.assertEqual(len(compiled), 269)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
@@ -305,7 +305,7 @@ print(json.dumps(origins, sort_keys=True))
         self.assertEqual(result['gate']['status']['state'], 'degraded')
         self.assertEqual(result['gate']['doctor']['checks']['provider']['state'], 'missing')
         for phase in ('backup', 'verify', 'restore'):
-            self.assertEqual(result['gate'][phase]['schema_version'], 36)
+            self.assertEqual(result['gate'][phase]['schema_version'], 37)
             self.assertEqual(result['gate'][phase]['contract_version'], '1.0')
             self.assertIn('enterprise_transcript_revisions', result['gate'][phase]['row_counts'])
             self.assertIn('finance_documents', result['gate'][phase]['row_counts'])

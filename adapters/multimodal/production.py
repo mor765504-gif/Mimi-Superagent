@@ -48,6 +48,44 @@ class MaterialLookupUnavailable(MaterialAuthorityUnavailable):
     pass
 
 
+class PreparedExtractionInvocation:
+    """Checked reference to a live preparation; not an extractor capability."""
+    def __init__(self, path, invocation, context):
+        from copy import deepcopy
+        from adapters.secretary_school.broker import BrokerClient
+        if (type(invocation) is not dict or set(invocation) != {'handle', 'preparation'} or
+                type(invocation['handle']) is not str or len(invocation['handle']) != 64 or
+                type(invocation['preparation']) is not dict):
+            raise PermissionError('extraction_preparation_required')
+        prep = invocation['preparation']
+        if set(prep) != {'source_binding', 'material', 'processing_ticket', 'processing_binding'}:
+            raise PermissionError('extraction_preparation_required')
+        binding = prep['processing_binding']
+        ProcessingBrokerAuthority._binding(binding)
+        expected = context.to_dict()
+        principal = binding['principal']
+        if (binding['operation'] != 'transcribe_audio' or binding['material_ref'] != prep['material'] or
+                binding['attempt_id'] != expected['attempt_id'] or
+                any(principal[k] != expected[v] for k, v in (
+                    ('owner','owner_ref'), ('chat','chat_id'), ('profile','profile_ref'),
+                    ('host','host_ref'), ('task','task_ref')))):
+            raise PermissionError('extraction_preparation_mismatch')
+        self.client = BrokerClient(path, timeout=2)
+        self.invocation = deepcopy(invocation)
+        self.pid = os.getpid()
+        self.check()
+
+    def check(self):
+        if os.getpid() != self.pid:
+            raise PermissionError('extraction_process_changed')
+        try:
+            response = self.client.call_sync('native_extraction_check', self.invocation, {})
+        except Exception:
+            raise MaterialAuthorityUnavailable('extraction_preparation_unavailable') from None
+        if response != {'status':'ok', 'data':{'allowed':True}}:
+            raise PermissionError('current_extraction_preparation_required')
+
+
 class MaterialReadGuard:
     """Real current Core decisions via the existing narrow broker, never a grant cache."""
     def __init__(self,path,envelope,*,tool,arguments,owner,chat):
@@ -1365,7 +1403,7 @@ def is_ingress_outbound_active(host_file, *, owner, chat) -> bool:
         return False
 
 
-def load_host_context(*, processing_context=None):
+def load_host_context(*, processing_context=None, extraction_invocation=None):
     path = Path(os.environ['ASSISTHUB_MULTIMODAL_HOST'])
     if path.resolve() != path: raise ValueError('host_config_symlink')
     info = path.stat()
@@ -1411,4 +1449,10 @@ def load_host_context(*, processing_context=None):
         media_tools=MediaTools(registry),frame_budget=4,
         data_category='image',audio_data_category='audio',video_data_category='video')
     ctx.update(processing_ports)
+    if extraction_invocation is not None:
+        if not required or type(processing_context) is not ProcessingHostContext:
+            raise PermissionError('trusted_extraction_context_required')
+        ctx['extraction_preparation'] = PreparedExtractionInvocation(broker, extraction_invocation, processing_context)
+        from .media import RemoteExtractionCapabilities
+        ctx['extraction_capabilities'] = RemoteExtractionCapabilities(ctx['media_tools'], ctx['extraction_preparation'])
     return ctx

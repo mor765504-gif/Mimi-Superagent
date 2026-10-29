@@ -236,9 +236,9 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
         if tools is None:
             return _failure_result('audio_extraction_unavailable')
         if processing_store is not None:
-            from .media import ExtractionCapabilities
+            from .media import ExtractionCapabilities, RemoteExtractionCapabilities
             caps = _host_value(host_ctx, 'extraction_capabilities')
-            if type(caps) is not ExtractionCapabilities or caps.tools is not tools:
+            if type(caps) not in (ExtractionCapabilities, RemoteExtractionCapabilities) or caps.tools is not tools:
                 return _failure_result('audio_extraction_authority_unavailable')
         try:
             profile = tools.probe(material_ref)

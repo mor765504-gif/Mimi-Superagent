@@ -85,6 +85,53 @@ class ExtractionCapabilities:
             return row is not None and row[0] == payload
 
 
+class RemoteExtractionCapabilities:
+    """MM-side extractor; native signing and active token remain in SchoolBroker."""
+    def __init__(self, tools, preparation):
+        from .production import PreparedExtractionInvocation
+        if type(preparation) is not PreparedExtractionInvocation:
+            raise ValueError('extraction_preparation_required')
+        preparation.check()
+        self.tools, self.preparation = tools, preparation
+
+    @contextmanager
+    def extract(self, parent, track, guard, store):
+        if type(track) is not int or track < 0 or store.material_ref != parent:
+            raise PermissionError('extraction_binding_mismatch')
+        self.preparation.check(); guard.check(parent); store._check('dispatch')
+        if store.load(store.attempt_id) is not None:
+            raise PermissionError('derived_attempt_exists')
+        child = self.tools.extract_audio(parent, track)
+        self.preparation.check(); guard.check(parent); store._check('dispatch')
+        relation = dict(parent=parent.to_dict(), child=child.to_dict(), track=track,
+            operation='extract_audio', task=store._ctx['task_ref'], attempt=store.attempt_id,
+            processing_binding=deepcopy(store._origin), arguments=deepcopy(store._arguments))
+        payload = dict(original_query=deepcopy(guard.query),
+            processing_query=dict(ticket=store._authority._ticket, binding=deepcopy(store._authority.binding)),
+            relation=relation)
+        client = self.preparation.client
+        handle = self.preparation.invocation['handle']
+        response = client.call_sync('native_extraction_attest', dict(handle=handle, payload=payload), {})
+        token = response['data']['token']
+        try:
+            result = self.attest(token, payload)
+            if result != {'status':'ok', 'data':{'registered':True}}:
+                raise PermissionError('derived_registration_required')
+            self.preparation.check(); store.create_extracted(child, relation, guard)
+            yield token, deepcopy(payload), child
+        finally:
+            client.call_sync('native_extraction_release', dict(handle=handle, token=token), {})
+
+    def attest(self, token, payload):
+        """Ask the broker to sign and register; signing material stays there."""
+        return self.preparation.client.call_sync('material_derived_register',
+            dict(capability=token, **payload), {})
+
+    def matches(self, token, payload):
+        return self.preparation.client.call_sync('native_extraction_matches',
+            dict(token=token, payload=payload), {}) == {'status':'ok', 'data':{'allowed':True}}
+
+
 def bounded_run(argv, *, timeout=30, max_bytes=1024*1024):
     with subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as process:

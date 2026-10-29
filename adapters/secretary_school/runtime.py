@@ -25,7 +25,7 @@ def refused():
 
 
 class SchoolBroker:
-    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None, student=None, material_host_socket=None, student_inputs=None, student_manual=None, student_document=None, native_authority=None, extraction_capability=None):
+    def __init__(self, store, verifier, *, provider_env, spool_dir, transport=None, release=None, moodle=None, student=None, material_host_socket=None, student_inputs=None, student_manual=None, student_document=None, native_authority=None, extraction_capability=None, native_signer=None):
         self.store, self.verifier = store, verifier
         self.provider_env, self.spool_dir, self.transport = provider_env, spool_dir, transport
         self.learning = LearningService(store, verifier.owner)
@@ -37,6 +37,7 @@ class SchoolBroker:
         self.native_authority = native_authority
         self.material_host_socket = material_host_socket
         self.extraction_capability = extraction_capability
+        self.native_signer = native_signer
         self._tokens = {}; self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(2)
 

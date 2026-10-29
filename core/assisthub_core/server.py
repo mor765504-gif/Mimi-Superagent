@@ -377,7 +377,7 @@ class CoreServer:
 
     def __init__(self, db_path, blob_dir, socket_path, *, service_scopes=None, release_factory=None, host_socket_path=None, p34_key=None,
                  tool_owner_ref="legacy", tool_scope="shared", moodle_gateway_factory=None, moodle_gateway_owner_ref=None,
-                 memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None, material_turn_verifier=None, memory_authority_path=None):
+                 memory_bindings=None, mail_bindings=None, student_pack=None, student_turn_verifier=None, material_turn_verifier=None, memory_authority_path=None, extraction_registry_socket=None):
         from .memory_service import validate_memory_bindings
         from .interpretation import validate_mail_bindings
         from .admin_cases import validate_student_config
@@ -435,6 +435,11 @@ class CoreServer:
                 memory_bindings=memory_bindings, mail_bindings=mail_bindings, student_pack=student_pack,
                 student_turn_verifier=student_turn_verifier, moodle_identity=moodle_identity,
                 material_turn_verifier=material_turn_verifier, memory_guard=self.memory_guard)
+            if extraction_registry_socket is not None:
+                if material_turn_verifier is None:
+                    raise ValueError('extraction_registry_material_authority_required')
+                from .material_authority import BrokerRegistryProxy
+                self.services.material_authority.register_extraction_capability(BrokerRegistryProxy(extraction_registry_socket))
             _prepare_socket_dir(self.socket_path)
             _reap_stale_socket(self.socket_path)
             self._sock_server = _UnixStreamServer(self.socket_path, self.store)

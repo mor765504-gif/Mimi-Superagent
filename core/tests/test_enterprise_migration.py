@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from assisthub_core import contracts
-from assisthub_core.store import Store, MIGRATIONS
+from assisthub_core.store import Store, MIGRATIONS, _split_sql_statements
 
 TABLES = {'finance_documents', 'finance_revisions', 'finance_jobs', 'finance_attempts', 'finance_edit_receipts', 'enterprise_transcript_revisions', 'enterprise_minutes', 'meeting_action_intents', 'derived_materials'}
 
@@ -25,8 +25,19 @@ class EnterpriseMigration(unittest.TestCase):
         return store
 
     def old_store(self):
-        with patch('assisthub_core.store.MIGRATIONS', [(v, p) for v, p in MIGRATIONS if v <= 35]), patch.object(contracts, 'SCHEMA_VERSION', 35):
-            return self.open()
+        conn = sqlite3.connect(self.db, isolation_level=None)
+        conn.execute('BEGIN IMMEDIATE')
+        for version, path in MIGRATIONS:
+            if version <= 35:
+                for stmt in _split_sql_statements(path.read_text()):
+                    conn.execute(stmt)
+        conn.execute("INSERT INTO schema_meta(key,value) VALUES ('schema_version','35')")
+        conn.execute("INSERT INTO schema_meta(key,value) VALUES ('sqlite_version',?)", (sqlite3.sqlite_version,))
+        conn.execute('COMMIT')
+        from types import SimpleNamespace
+        old = SimpleNamespace(conn=conn, close=conn.close)
+        self.addCleanup(conn.close)
+        return old
 
     def seed(self, conn):
         conn.execute("INSERT INTO source_events (idempotency_key,version,source,source_event_id,kind,content_hash,observed_at,ingested_at,payload_json) VALUES ('e',1,'s','id','kind','hash','t','t','{}')")
@@ -35,7 +46,7 @@ class EnterpriseMigration(unittest.TestCase):
 
     def test_fresh_and_upgrade_preserve_data(self):
         fresh = self.open()
-        self.assertEqual(fresh.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '36')
+        self.assertEqual(fresh.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '37')
         self.assertTrue(TABLES <= {r[0] for r in fresh.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")})
         fresh.close()
         self.db.unlink()
@@ -44,7 +55,7 @@ class EnterpriseMigration(unittest.TestCase):
         before = {t: [tuple(r) for r in old.conn.execute('SELECT * FROM '+t)] for t in ('source_events','tasks','blobs')}
         old.close()
         upgraded = self.open()
-        self.assertEqual(upgraded.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '36')
+        self.assertEqual(upgraded.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '37')
         for table, rows in before.items():
             self.assertEqual([tuple(r) for r in upgraded.conn.execute('SELECT * FROM '+table)], rows)
         self.assertTrue(TABLES <= {r[0] for r in upgraded.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")})

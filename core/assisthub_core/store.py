@@ -91,6 +91,7 @@ MIGRATIONS = [
     (34, SCHEMA_DIR / "schema_v34.sql"),
     (35, SCHEMA_DIR / "schema_v35.sql"),
     (36, SCHEMA_DIR / "schema_v36.sql"),
+    (37, SCHEMA_DIR / "schema_v37.sql"),
 ]
 
 
@@ -349,7 +350,13 @@ def _apply_migrations(conn, pending):
         raise
 
 
+def _check_migration_registry():
+    if not MIGRATIONS or [v for v, _ in MIGRATIONS] != list(range(1, c.SCHEMA_VERSION + 1)):
+        raise SchemaError("migration registry does not match supported schema version %d" % c.SCHEMA_VERSION)
+
+
 def _check_schema_version(conn, readonly):
+    _check_migration_registry()
     if not _table_exists(conn, "schema_meta"):
         if readonly:
             raise SchemaError("database not initialized")
@@ -373,8 +380,13 @@ def _check_schema_version(conn, readonly):
 
 def open_reader(path):
     """Open a read-only connection. Does not take the writer lock."""
+    _check_migration_registry()
     conn = _connect(path, readonly=True)
-    _check_schema_version(conn, readonly=True)
+    try:
+        _check_schema_version(conn, readonly=True)
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -386,6 +398,7 @@ class Store:
     """
 
     def __init__(self, db_path, blob_dir):
+        _check_migration_registry()
         self.db_path = str(db_path)
         self.blob_dir = str(blob_dir)
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -402,8 +415,18 @@ class Store:
                 "another writer already holds %s" % self._lock_path
             )
 
-        self.conn = _connect(self.db_path, readonly=False)
-        _check_schema_version(self.conn, readonly=False)
+        try:
+            self.conn = _connect(self.db_path, readonly=False)
+            try:
+                _check_schema_version(self.conn, readonly=False)
+            except BaseException:
+                self.conn.close()
+                raise
+        except BaseException:
+            fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
+            os.close(self._lock_fd)
+            self._lock_fd = -1
+            raise
 
     def close(self):
         with self._lock:

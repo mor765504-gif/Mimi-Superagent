@@ -76,6 +76,27 @@ class DerivedAuthorityTests(ProcessingInputs, unittest.TestCase):
         query = dict(ticket=read['ticket'], binding=self.native, material=material(), action='read')
         self.assertEqual(self.host.material_authority('check', query), {'allowed': True})
 
+    def test_school_source_remains_usable_with_ui26_delegate_registered(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from assisthub_core.ui26_material_authority import ASRMaterialAuthority
+        authority = self.server.services.material_authority
+        ui26 = ASRMaterialAuthority(authority, self.server.store,
+            SimpleNamespace(store=self.server.store), identity_for=lambda _: None,
+            native_context=lambda *_: None)
+        authority.register_ui26_asr(ui26)
+        payload = dict(binding=self.native, material=material(), action='read',
+                       tool='transcribe_audio', arguments=self.arguments)
+        with patch.object(ui26, 'begin', wraps=ui26.begin) as begin:
+            read = self.host.material_authority('begin', self.signed(payload, 'material_read', event()))
+            begin.assert_not_called()
+        query = dict(ticket=read['ticket'], binding=self.native, material=material(), action='read')
+        self.assertEqual(self.host.material_authority('check', query), {'allowed': True})
+        changed = dict(self.native, task='spoofed')
+        payload['binding'] = changed
+        with self.assertRaises(p.CoreError):
+            self.host.material_authority('begin', self.signed(payload, 'material_read', event()))
+
     def test_exact_relation_and_current_real_authorities(self):
         with self.assertRaises(PermissionError): self.check()
         self.derived.record(self.read, self.processing, self.relation)

@@ -168,6 +168,18 @@ class ProcessingBridgeContractOnlyTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in core.call_args_list],
             ['processing_begin','processing_check','processing_release'])
 
+    def test_derived_registration_denial_survives_actual_broker_socket(self):
+        from adapters.secretary_school.broker import BrokerClient
+        class Denied:
+            def attest(self, token, payload):
+                raise PermissionError('revoked')
+        self.broker.extraction_capability = Denied()
+        server = BrokerServer(self.root/'derived.sock', self.broker, school_uid=os.geteuid())
+        server.start(); self.addCleanup(server.stop)
+        args = dict(capability='opaque', original_query={}, processing_query={}, relation={})
+        result = BrokerClient(self.root/'derived.sock').call_sync('material_derived_register', args, {})
+        self.assertEqual(result['status'], 'needs_authorization')
+
     def test_real_school_socket_peer_uid_refusal_precedes_core(self):
         from adapters.secretary_school.broker import BrokerClient
         server = BrokerServer(self.root/'denied.sock', self.broker, school_uid=os.geteuid()+10000)

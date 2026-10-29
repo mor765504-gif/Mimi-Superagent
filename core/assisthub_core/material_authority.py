@@ -27,6 +27,23 @@ def fields(value, names):
         raise ContractError('material_authority_fields')
 
 
+class BrokerRegistryProxy:
+    """Host-configured broker registry; match must not call back into Core."""
+    def __init__(self, path):
+        from pathlib import Path
+        if not isinstance(path, str) or not Path(path).is_absolute():
+            raise ValueError('extraction_registry_socket_required')
+        self.path = path
+
+    def matches(self, token, payload):
+        from adapters.secretary_school.broker import BrokerClient
+        try:
+            return BrokerClient(self.path, timeout=2).call_sync('native_extraction_matches',
+                dict(token=token, payload=payload), {}) == {'status':'ok','data':{'allowed':True}}
+        except Exception:
+            return False
+
+
 class MaterialAuthority:
     def __init__(self, verifier):
         self.verifier = verifier
@@ -135,7 +152,11 @@ class MaterialAuthority:
             if (operation == 'begin' and self.ui26_asr is not None and
                     isinstance(args.get('payload'), dict) and
                     args['payload'].get('tool') == 'transcribe_audio'):
-                return self.ui26_asr.begin(args, connection)
+                # Route from the held, validated Core source row, never from a
+                # caller-supplied marker. The selected branch verifies the turn.
+                source = self._grant(args['payload'].get('binding'))
+                if 'ui26_asr' in source:
+                    return self.ui26_asr.begin(args, connection)
             if operation in ('manual_issue', 'manual_check', 'manual_release', 'manual_revoke'):
                 return self.manual.call(operation, args, connection)
             if operation in ('processing_begin', 'processing_check', 'processing_release', 'processing_revoke'):
