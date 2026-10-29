@@ -45,19 +45,21 @@ export function createAnswers(port, onChange = () => {}) {
 }
 export function answersHTML(state) {
   const a = state.answer;
-  return `<section class="finance-answers"><p>Current revision: ${esc(state.revision || 'unknown')}</p><p role="status">${esc(state.status)} ${esc(state.message)}</p><form data-finance-question><label>Question <input name="question" required></label><button ${state.status === 'waiting' ? 'disabled' : ''}>Ask</button></form>${a ? `<p>${esc(a.answer)}</p><ul>${a.citations.map(c => `<li>${esc(c.document_id)} · ${esc(c.revision)} · p${c.page} table ${c.table} row ${c.row} column ${c.column}: ${esc(c.text)} (${esc(c.verification_status)})</li>`).join('')}</ul><button data-finance-export ${state.status === 'waiting' ? 'disabled' : ''}>Export revision</button>` : ''}${state.exportResult ? `<p>Export: ${esc(state.exportResult.export_id)} · revision ${esc(state.exportResult.revision)}</p>` : ''}</section>`;
+  return `<section class="finance-answers"><p>Current revision: ${esc(state.revision || 'unknown')}</p><p role="status">${esc(state.status)} ${esc(state.message)}</p><form data-finance-question><label>Question <input name="question" required></label><button ${state.status === 'waiting' ? 'disabled' : ''}>Ask</button></form>${a ? `<p>${esc(a.answer)}</p><ul>${a.citations.map((c,i) => `<li>${esc(c.document_id)} · ${esc(c.revision)} · p${c.page} table ${c.table} row ${c.row} column ${c.column}: ${esc(c.text)} (${esc(c.verification_status)}) <button type="button" data-finance-source="${i}">打开原文</button></li>`).join('')}</ul><button data-finance-export ${state.status === 'waiting' ? 'disabled' : ''}>Export revision</button>` : ''}${state.exportResult ? `<p>Export: ${esc(state.exportResult.export_id)} · revision ${esc(state.exportResult.revision)}</p>` : ''}</section>`;
 }
 
 // Host supplies a revision and stable key generator; no global mount is installed.
 export function mountAnswers(root, port, {revision, newKey}) {
   let key;
-  const controller = createAnswers(port, state => { root.innerHTML = answersHTML(state); });
+  const controller = createAnswers(port, state => { root.innerHTML = answersHTML(state); if (typeof port.openSource!=='function') for (const button of root.querySelectorAll('[data-finance-source]')) { button.disabled=true; button.title='原文服务未配置'; } });
   const onSubmit = event => {
     if (!event.target.matches('[data-finance-question]')) return;
     event.preventDefault(); key = undefined;
     controller.ask(new FormData(event.target).get('question') || '');
   };
   const onClick = event => {
+    const source=event.target.closest('[data-finance-source]');
+    if (source) { const cell=controller.state.answer?.citations[Number(source.dataset.financeSource)]; if (cell && typeof port.openSource==='function') void port.openSource(cell).catch(e=>{ const status=root.querySelector('[role="status"]'); if(status)status.textContent=e.message; }); return; }
     if (!event.target.closest('[data-finance-export]')) return;
     key ||= newKey(); controller.export(key);
   };

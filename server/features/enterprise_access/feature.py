@@ -15,7 +15,7 @@ _STATES = frozenset(('available', 'unconfigured', 'paused', 'retired', 'failed')
 _CAPABILITIES = frozenset(('finance', 'meetings', 'browser'))
 _OPERATIONS = frozenset(('list_materials', 'get_revision', 'revise', 'revise_cell', 'answer', 'export',
                          'load_transcript', 'save_transcript', 'get_minutes', 'confirm_action',
-                         'receipt', 'receipt_by_key'))
+                         'receipt', 'receipt_by_key', 'original_open', 'original_read', 'original_release'))
 
 
 class HostAccess:

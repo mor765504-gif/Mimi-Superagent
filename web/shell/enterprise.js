@@ -1,3 +1,39 @@
+// A viewer owns its URL and server capability for one selection lifetime.
+export function createOriginalViewer(root, port) {
+  const win=root.ownerDocument.defaultView; let generation=0, active=null, objectURL=null, disposed=false;
+  const released=new Set();
+  const release = id => { if (id && !released.has(id)) { released.add(id); void Promise.resolve().then(()=>port.close(id)).catch(()=>{}); } };
+  function clear() { generation++; if (objectURL) { win.URL.revokeObjectURL(objectURL); objectURL=null; } root.replaceChildren(); const id=active; active=null; release(id); }
+  async function open(cell) {
+    if (disposed) throw Error('原文查看器已关闭');
+    clear(); const token=generation; let id;
+    try {
+      const {document_id,revision,page,table,row,column}=cell;
+      const info=await port.open({document_id,revision,citation:{page,table,row,column}}); id=info?.viewer_id;
+      if (disposed || token!==generation) { release(id); throw Error('原文请求已失效'); }
+      if (!info || !/^[0-9a-f]{32}$/.test(id || '') || info.document_id!==document_id || info.revision!==revision || info.mime!=='application/pdf' || info.locator?.kind!=='page' || info.locator.page!==page || !Number.isSafeInteger(info.size) || info.size<1 || !/^[0-9a-f]{64}$/.test(info.sha256 || '')) throw Error('原文元数据无效');
+      active=id; const chunks=[];
+      for (let offset=0;offset<info.size;) {
+        const length=Math.min(262144,info.size-offset), bytes=await port.read(id,offset,length);
+        if (disposed || token!==generation) throw Error('原文请求已失效');
+        if (!(bytes instanceof Uint8Array) || bytes.length<1 || bytes.length>length) throw Error('原文字节长度无效');
+        chunks.push(bytes); offset+=bytes.length;
+      }
+      const blob=new win.Blob(chunks,{type:'application/pdf'});
+      const digest=[...new Uint8Array(await win.crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))].map(x=>x.toString(16).padStart(2,'0')).join('');
+      if (disposed || token!==generation) throw Error('原文请求已失效');
+      if (digest!==info.sha256) throw Error('原文字节校验失败');
+      objectURL=win.URL.createObjectURL(blob);
+      const label=root.ownerDocument.createElement('p');label.textContent=`原文：第 ${page} 页 / 表 ${table} / 行 ${row} / 列 ${column}`;
+      const close=root.ownerDocument.createElement('button');close.type='button';close.textContent='关闭原文';close.addEventListener('click',clear);
+      const frame=root.ownerDocument.createElement('iframe');frame.title='财务原文 PDF';frame.className='finance-original-viewer';frame.width='100%';frame.height='512';frame.src=objectURL+'#page='+page;
+      root.replaceChildren(label,close,frame);
+      return {version:'c-f/1.0',outcome:'success',reason:null,payload:{document_id,revision,page,table,row,column}};
+    } catch (error) { if (id && active!==id) release(id); else if (token===generation) clear(); throw error; }
+  }
+  return {open,reset:clear,dispose(){if(disposed)return;disposed=true;clear();}};
+}
+
 // The host supplies domain ports and identifiers explicitly. No endpoint is assumed.
 export function mountEnterprise(ctx, id, config = {}) {
   const doc = ctx.root.ownerDocument;
@@ -37,9 +73,13 @@ export function mountEnterprise(ctx, id, config = {}) {
   };
   const ready = (async () => { if (id === 'enterprise_finance') {
     let selectedRevision = config.revision || null, answerController;
-    const onSelection = item => { if (config.followSelection) { selectedRevision = item?.revision || null; answerController?.setRevision(selectedRevision); } config.onSelection?.(item); };
-    await mount('财务资料', '../features/enterprise_finance/materials.js', 'mountMaterials', config.materials, (fn, root) => fn(root, {mode, api:config.materials, operationStore:config.operationStore, operationScope:config.operationScope, onSelection}));
-    await mount('财务问答', '../features/enterprise_finance/answers.js', 'mountAnswers', config.answers && config.newKey, (fn, root) => { answerController = fn(root, config.answers, {revision:selectedRevision, newKey:config.newKey}); return answerController; });
+    let viewer;
+    if (config.original) { viewer=createOriginalViewer(area(),config.original); cleanups.push(()=>viewer.dispose()); }
+    const materialPort = config.materials && (viewer ? {...config.materials,openSource:cell=>viewer.open(cell)} : config.materials);
+    const answerPort = config.answers && (viewer ? {...config.answers,openSource:cell=>viewer.open(cell)} : config.answers);
+    const onSelection = item => { viewer?.reset(); if (config.followSelection) { selectedRevision = item?.revision || null; answerController?.setRevision(selectedRevision); } config.onSelection?.(item); };
+    await mount('财务资料', '../features/enterprise_finance/materials.js', 'mountMaterials', materialPort, (fn, root) => fn(root, {mode, api:materialPort, operationStore:config.operationStore, operationScope:config.operationScope, onSelection}));
+    await mount('财务问答', '../features/enterprise_finance/answers.js', 'mountAnswers', answerPort && config.newKey, (fn, root) => { answerController = fn(root, answerPort, {revision:selectedRevision, newKey:config.newKey}); return answerController; });
   } else if (id === 'enterprise_meetings') {
     await mount('会议转录', '../features/enterprise_meetings/transcripts.js', 'mountTranscripts', config.transcripts && config.audio && config.version && config.transcriptId, (fn, root) => fn({root, audio:config.audio, port:config.transcripts, version:config.version, mode, transcriptId:config.transcriptId}));
     if (config.loadMeetingActions) {
@@ -278,8 +318,19 @@ export function startEnterpriseProducer(ctx) {
         const prefix = 'enterprise-finance:' + JSON.stringify([access.customer_id,access.principal_id,access.session_id]) + ':';
         const operationStore = {getItem:k=>storage.getItem(prefix+k),setItem:(k,v)=>storage.setItem(prefix+k,v),removeItem:k=>storage.removeItem(prefix+k)};
         let selectionGeneration = 0;
+        const originalAvailable = access.watch_available === true && ['original_open','original_read','original_release'].every(name=>opState(name)==='available');
+        const original = originalAvailable ? {
+          open:invoke('original_open',r=>post('enterprise_finance','viewer/open',r)),
+          read:invoke('original_read',async (viewer_id,offset,length)=>{
+            const params=new URLSearchParams({viewer_id,offset:String(offset),length:String(length)});
+            const response=await fetch('/api/features/enterprise_finance/viewer/read?'+params,{credentials:'same-origin',signal:controller.signal});
+            if (response.status!==206) throw Error('原文读取失败');
+            return new Uint8Array(await response.arrayBuffer());
+          }),
+          close:viewer_id=>ctx.http('/api/features/enterprise_finance/viewer/close',{method:'POST',body:{viewer_id},keepalive:true})
+        } : null;
         emit('enterprise_finance', {mode:ctx.fixture?'fixture':'live', operationStore, operationScope, followSelection:true,
-          onSelection: () => { selectionGeneration++; },
+          onSelection: () => { selectionGeneration++; }, original,
           materials:{list:invoke('list_materials',()=>ctx.http('/api/features/enterprise_finance/materials',{signal:controller.signal})),read:invoke('get_revision',r=>post('enterprise_finance','revision',r)),revise:invoke('revise',r=>post('enterprise_finance','revise',r))},
           answers:{ask:invoke('answer',r=>post('enterprise_finance','answer',r)),exportRevision:async r=>{
             const generation = selectionGeneration;
