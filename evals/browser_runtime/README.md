@@ -102,3 +102,69 @@ performance, action correctness or isolation. If the outer timeout interrupts
 the harness, its newly created session can outlive it and the final JSON may be
 missing. Use isolated host process controls to identify and clean up only this
 test's processes; do not infer ownership from a recycled numeric group ID.
+
+## BR04 real consumer candidate (epoch 5)
+
+`linux_consumer_driver.py` uses `benchmark.run` with the BR01 engine and
+BR01 BindingTest's controlled C-B fixture and validators. It drives only a
+local synthetic file and records navigation/readiness, PNG signature, click,
+keyboard DOM checks and close. The command launches a private child in each
+benchmark-created session; the action handshake has a 45-second deadline per
+phase and benchmark teardown has its existing bounded grace. The collector
+records snapshots, not continuous peaks. `launch_seconds` is process creation;
+`browser_readiness_seconds` is measured from the action's browser launch to
+successful local navigation and DOM read. Cold and warm are planned labels:
+Playwright creates a fresh user-data-dir for each launch, so profile reuse and a
+warm-profile measurement are **not established**. No percentile or comparison
+is supported by one iteration.
+
+The epoch 5 output bundle includes the BR01 engine, its test fixture, its
+smoke file for identity, and the C-B contract's package and direct imports.
+The driver verifies byte hashes against the supplied bundle manifest before
+running and emits them. A declared commit is not proof of target identity by
+itself. Actual browser/Playwright/Python/kernel versions are probed at the
+execution host. A private retained root owns the test TMPDIR and profiles; live
+proc metadata follows the live leader's descendant ancestry across process
+groups and sessions, recording identities and `--user-data-dir` values only for
+those descendants when readable. It verifies profile containment after path
+resolution, compares a candidate's executable with the requested browser, and
+limits scanning to two seconds and 32,768 records. Missing, unreadable, raced,
+reparented or short-lived processes leave coverage incomplete. The parent audits
+observed PID/start/group/session identities
+without signaling unrelated processes. Since snapshots cannot exclude unseen or
+escaped descendants, cleanup and overall status remain INCOMPLETE even when
+all observed actions succeed. Preserve the private root until C0 independently
+checks it and its processes. Browser flags do not establish network isolation;
+namespace/egress verification remains UNKNOWN and separate.
+
+For the exact copy, manifest, commands, and readback instructions see
+`work/d03/BR04/epoch5/output/COMMANDS.md`. The driver returns 2 for NOT_RUN,
+1 for INCOMPLETE and 0 only for a complete result; the current conservative
+cleanup audit cannot produce PASS. Do not add an outer kill timeout without a
+separate owned-process recovery plan. C0 owns target execution. No Linux run,
+resource savings, trusted cross-consumer authority, real customer/Profile, or
+production acceptance is claimed by the local boundary tests.
+
+Epoch 6 corrects the earlier group-only process discovery. Benchmark RSS/CPU
+still cover only the launched process group and the post-action sample occurs
+after browser close; they are not browser RSS/CPU measurements. The ancestry
+snapshot records an observation, not a complete browser process census. The
+actual browser candidate requires a matching executable and a user-data-dir
+inside the owned phase root; missing flags or unreadable executable metadata are
+unverified, not a successful profile check. The new bundle and commands are in
+`work/d03/BR04/epoch6/output/`; the epoch 5 bundle and Linux results remain
+historical evidence at their original scope.
+
+The epoch 6 next candidate uses a short private TMPDIR layout and checks the
+projected Linux Chrome singleton socket path in filesystem bytes before any
+browser probe or launch. The check reserves eight bytes below Linux's 107-byte
+pathname limit and allows ten digits for the phase PID. It requires an absolute,
+owner-only TMPDIR belonging to the executing user; there is no fallback to a
+shared or unrelated directory. A path exceeding the budget returns NOT_RUN and
+records the private root and projected length. The runtime keeps all roots for
+inspection. Browser launch and action exceptions are saved as private bounded
+tracebacks in the phase directory; the JSON references that file. Tracebacks over
+256 KiB are explicitly marked truncated and retain fatal lines and the tail.
+See `work/d03/BR04/epoch6/next/output/COMMANDS.md` for the short-root command.
+The socket budget is a preflight, not proof that a future Chrome version uses
+the same path format; Linux execution remains a separate check.
