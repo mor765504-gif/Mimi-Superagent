@@ -1,4 +1,4 @@
-"""v37 migration contract against the actual registered Store version."""
+"""Finance v37 migration contract against the current registered Store version."""
 import sqlite3
 import tempfile
 import unittest
@@ -30,7 +30,7 @@ class FinanceAnswerMigration(unittest.TestCase):
         return conn
 
     def open_at(self, version):
-        assert version == 37
+        assert version == 38
         return Store(self.db, self.blobs)
 
     def version(self, conn):
@@ -38,21 +38,25 @@ class FinanceAnswerMigration(unittest.TestCase):
 
     def test_fresh_v35_v36_upgrade_reopen_and_constraints(self):
         self.assertEqual(contracts.SCHEMA_VERSION, MIGRATIONS[-1][0])
-        self.assertEqual(contracts.SCHEMA_VERSION, 37)
-        for previous in (None, 35, 36):
+        self.assertEqual(contracts.SCHEMA_VERSION, 38)
+        for previous in (None, 35, 36, 37):
             with self.subTest(previous=previous), tempfile.TemporaryDirectory() as root:
                 self.db = Path(root) / 'core.db'
                 self.blobs = Path(root) / 'blobs'
                 if previous:
                     old = self.baseline(previous)
                     old.execute("INSERT INTO tasks(task_id,title,status,origin,created_at,updated_at) VALUES ('keep','x','open','manual','t','t')")
+                    if previous == 37:
+                        old.execute("INSERT INTO finance_answer_bindings VALUES ('old','p','s',1,'r','old-digest','{}')")
                     if previous == 36:
                         old.execute("INSERT INTO derived_materials VALUES ('task','attempt','relation')")
                         old.execute("INSERT INTO meeting_action_intents(request_key,binding,state) VALUES ('k','{}','pending')")
                     old.close()
-                st = self.open_at(37)
-                self.assertEqual(self.version(st.conn), '37')
+                st = self.open_at(38)
+                self.assertEqual(self.version(st.conn), '38')
                 c = st.conn
+                if previous == 37:
+                    self.assertEqual(c.execute("SELECT digest FROM finance_answer_bindings WHERE customer='old'").fetchone()[0], 'old-digest')
                 binding = ('c','p','s',1,'r','d','{}')
                 receipt = ('c','p','s',1,'key','fp','r','id',b'payload','d')
                 c.execute('INSERT INTO finance_answer_bindings VALUES (?,?,?,?,?,?,?)', binding)
@@ -72,9 +76,9 @@ class FinanceAnswerMigration(unittest.TestCase):
                     self.assertEqual(c.execute('SELECT relation FROM derived_materials').fetchone()[0], 'relation')
                     self.assertEqual(c.execute('SELECT state FROM meeting_action_intents').fetchone()[0], 'pending')
                 st.close()
-                st = self.open_at(37)
-                self.assertEqual(self.version(st.conn), '37')
-                self.assertEqual(st.conn.execute('SELECT count(*) FROM finance_answer_bindings').fetchone()[0], 1)
+                st = self.open_at(38)
+                self.assertEqual(self.version(st.conn), '38')
+                self.assertEqual(st.conn.execute('SELECT count(*) FROM finance_answer_bindings').fetchone()[0], 2 if previous == 37 else 1)
                 self.assertEqual(st.conn.execute('SELECT count(*) FROM finance_export_receipts').fetchone()[0], 1)
                 st.close()
 
@@ -84,25 +88,25 @@ class FinanceAnswerMigration(unittest.TestCase):
         st.execute("INSERT INTO derived_materials VALUES ('t','a','r')")
         st.close()
         with self.assertRaises(sqlite3.OperationalError):
-            self.open_at(37)
+            self.open_at(38)
         with sqlite3.connect(self.db) as c:
             self.assertEqual(self.version(c), '36')
             self.assertIsNone(c.execute("SELECT name FROM sqlite_master WHERE name='finance_answer_bindings'").fetchone())
             self.assertEqual(c.execute('SELECT relation FROM derived_materials').fetchone()[0], 'r')
             self.assertEqual(c.execute('PRAGMA table_info(finance_export_receipts)').fetchone()[1], 'collision')
             c.execute('DROP TABLE finance_export_receipts')
-        st = self.open_at(37)
-        self.assertEqual(self.version(st.conn), '37')
+        st = self.open_at(38)
+        self.assertEqual(self.version(st.conn), '38')
         with self.assertRaises(WriterLockError):
-            self.open_at(37)
+            self.open_at(38)
         st.close()
 
-    def test_v35_to_v37_is_one_atomic_upgrade(self):
+    def test_v35_to_current_is_one_atomic_upgrade(self):
         st = self.baseline(35)
         st.execute('CREATE TABLE finance_export_receipts (collision TEXT)')
         st.close()
         with self.assertRaises(sqlite3.OperationalError):
-            self.open_at(37)
+            self.open_at(38)
         with sqlite3.connect(self.db) as c:
             self.assertEqual(self.version(c), '35')
             for table in ('finance_documents', 'meeting_action_intents', 'derived_materials', 'finance_answer_bindings'):

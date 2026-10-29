@@ -92,6 +92,7 @@ MIGRATIONS = [
     (35, SCHEMA_DIR / "schema_v35.sql"),
     (36, SCHEMA_DIR / "schema_v36.sql"),
     (37, SCHEMA_DIR / "schema_v37.sql"),
+    (38, SCHEMA_DIR / "schema_v38.sql"),
 ]
 
 
@@ -416,11 +417,26 @@ class Store:
             )
 
         try:
-            self.conn = _connect(self.db_path, readonly=False)
+            # Pin a descriptor before SQLite opens the path and verify that the
+            # pathname still identifies it immediately after the open. Retain
+            # the descriptor for the lifetime of the SQLite connection.
+            self.database_path = os.path.realpath(self.db_path)
+            self._database_fd = os.open(self.database_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
             try:
-                _check_schema_version(self.conn, readonly=False)
+                before = os.fstat(self._database_fd)
+                self.conn = _connect(self.database_path, readonly=False)
+                try:
+                    after = os.stat(self.database_path, follow_symlinks=False)
+                    if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+                        raise RuntimeError('core_database_identity_changed_during_open')
+                    self.database_identity = (before.st_dev, before.st_ino)
+                    _check_schema_version(self.conn, readonly=False)
+                except BaseException:
+                    self.conn.close()
+                    raise
             except BaseException:
-                self.conn.close()
+                os.close(self._database_fd)
+                self._database_fd = -1
                 raise
         except BaseException:
             fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
@@ -438,6 +454,9 @@ class Store:
             try:
                 self.conn.close()
             finally:
+                if self._database_fd >= 0:
+                    os.close(self._database_fd)
+                    self._database_fd = -1
                 try:
                     fcntl.flock(lock_fd, fcntl.LOCK_UN)
                 finally:

@@ -73,6 +73,7 @@ class CoreServiceHost:
             raise ValueError("unknown_ui26_host_domain")
         from .material_authority import MaterialAuthority
         self.material_authority = MaterialAuthority(material_turn_verifier)
+        self.native_enterprise_bindings = None
         from .material_derivations import MaterialDerivations
         self.material_authority.derivations = MaterialDerivations(self.material_authority, store)
         self.material_staging_dir = os.environ.get('ASSISTHUB_MATERIAL_STAGING_DIR')
@@ -141,6 +142,13 @@ class CoreServiceHost:
             raise ValueError('invalid_or_duplicate_enterprise_host_binding')
         self.enterprise_hosts[domain] = handler
 
+    def install_native_enterprise_bindings(self, bindings):
+        from deploy.mimi_cli.enterprise_native_context import NativeEnterpriseIdentityBindings
+        if (type(bindings) is not NativeEnterpriseIdentityBindings or
+                bindings.material_authority is not self.material_authority or self.native_enterprise_bindings is not None):
+            raise ValueError('invalid_native_enterprise_bindings')
+        self.native_enterprise_bindings=bindings
+
     def call(self, domain, request, *, privileged=False, p34_authenticated=False, connection=None):
         if domain in HOST_ONLY_OPS and not privileged:
             raise ServiceRejected("host_channel_required")
@@ -160,6 +168,21 @@ class CoreServiceHost:
             if (not isinstance(request,dict) or set(request) != {'operation','args'} or
                     not isinstance(request['args'],dict)):
                 raise ContractError('invalid_material_authority_request')
+            if request['operation']=='enterprise_projection':
+                args=request['args']
+                if (set(args)!={'selector'} or type(args['selector']) is not str or
+                        not args['selector'] or args['selector']!=args['selector'].strip()):
+                    raise ContractError('invalid_enterprise_projection_request')
+                authority=self.material_authority
+                with authority._fence(),authority.lock:
+                    row=authority.grants.get(args['selector'])
+                    if row is None or row['connection'] is not connection:raise ServiceRejected('current_native_source_required')
+                    try:authority._grant(row['binding'])
+                    except PermissionError:raise ServiceRejected('current_native_source_required') from None
+                    if self.native_enterprise_bindings is None:raise ServiceUnavailable('enterprise_native_projection_unconfigured')
+                    projection=self.native_enterprise_bindings.read(row)
+                    if projection is None:raise ServiceUnavailable('enterprise_native_projection_unconfigured')
+                    return projection
             from .material_authority import AuthorityUnavailable
             try:
                 return self.material_authority.call(request['operation'],request['args'],connection)

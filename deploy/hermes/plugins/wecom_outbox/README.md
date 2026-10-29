@@ -158,6 +158,22 @@ media ancestor directories. Set `ASSISTHUB_WECOM_OUTBOX` if using a different
 path and configure `ASSISTHUB_WECOM_OWNER_USERID`. No credentials belong in this
 plugin. This package does not modify installation scripts or deploy services.
 
+Ordinary delivery also requires the trusted host to supply the existing Core
+database path as `ASSISTHUB_DB_PATH` (or the embedding host to pass
+`notification_db_path`). The database and its existing `.notification-fence`
+must be owned by the gateway's host user, with an owner-controlled parent; the
+database must not be group/world writable and the fence must be owner-only.
+The consumer pins both file identities and reads schema 38 in SQLite read-only
+mode while holding that same fence through the ordinary send and its receipt.
+It does not create or migrate the database or lock. This host setting must name
+the actual Store associated with this spool. A missing, changed or unreadable
+Store/fence leaves messages queued. A reserved ID additionally requires the
+live Core host socket and current native delivery authority. Without either
+trusted classification source, the consumer leaves the shared queue intact.
+When a Core host socket is configured, each offline classification first checks
+the Store and fence identities captured at Core startup through that socket; an
+unavailable or mismatched Core blocks delivery rather than falling back offline.
+
 ## Offline verification
 
 ```sh

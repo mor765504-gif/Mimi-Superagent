@@ -346,8 +346,16 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
             ReservedOutbox(notification['spool_dir'], source='ui26'),
             NotificationSources(notification['hermes_get'], service['mimi_feed_source']),
             TrustedChannels(service['connections'], notification['channels']))
-        host = NotificationHost(service['notifications'], identity_for)
+        host = NotificationHost(service['notifications'], identity_for,
+                                native_bindings=core_host.native_enterprise_bindings)
         core_host.bind_ui26('ui26_notifications', host.call)
+        def notification_lookup(request):
+            if (not isinstance(request,dict) or set(request)!={'outbox_id'} or
+                    not isinstance(request['outbox_id'],str) or not request['outbox_id']):
+                raise ServiceRejected('invalid_notification_lookup')
+            return {'protected':service['notifications'].lookup_outbox(request['outbox_id']) is not None}
+        if 'ui26_notification_lookup' not in core_host.ui26_hosts:
+            core_host.bind_ui26('ui26_notification_lookup',notification_lookup)
     if approval:
         from deploy.hermes.patch_hermes_approval import create_core_approval_service, install_native_approval_bridge
         service['approval'] = create_core_approval_service(store, approval['transport'], approval['action_bindings'])

@@ -58,7 +58,8 @@ class PreparedExtractionInvocation:
                 type(invocation['preparation']) is not dict):
             raise PermissionError('extraction_preparation_required')
         prep = invocation['preparation']
-        if set(prep) != {'source_binding', 'material', 'processing_ticket', 'processing_binding'}:
+        if set(prep) not in ({'source_binding', 'material', 'processing_ticket', 'processing_binding'},
+                             {'source_binding', 'material', 'processing_ticket', 'processing_binding', 'action'}):
             raise PermissionError('extraction_preparation_required')
         binding = prep['processing_binding']
         ProcessingBrokerAuthority._binding(binding)
@@ -1401,6 +1402,36 @@ def is_ingress_outbound_active(host_file, *, owner, chat) -> bool:
         return not value['quota_blocked']
     except Exception:
         return False
+
+
+def load_native_mcp_context(proof, arguments):
+    """Admit a native proof via the held Broker source before constructing context."""
+    from adapters.secretary_school.broker import BrokerClient
+    if (type(proof) is not dict or set(proof) !=
+            {'handle','preparation','read_envelope','processing_envelope'}):
+        raise PermissionError('native_extraction_proof_required')
+    path = Path(os.environ['ASSISTHUB_MULTIMODAL_HOST'])
+    if path.resolve() != path: raise ValueError('host_config_symlink')
+    info = path.stat()
+    if info.st_uid not in (0,os.geteuid()) or info.st_mode & 0o027:
+        raise ValueError('host_config_permissions')
+    config = read_json(path)
+    broker = config.get('material_authority_broker')
+    if config.get('material_authority_required') is not True or not isinstance(broker,str) or not Path(broker).is_absolute():
+        raise PermissionError('native_extraction_broker_required')
+    request = dict(proof, arguments=arguments)
+    try:
+        result = BrokerClient(broker,timeout=2).call_sync('native_extraction_admit', request, {})
+    except Exception:
+        raise MaterialAuthorityUnavailable('native_extraction_admission_unavailable') from None
+    if result != {'status':'ok','data':{'allowed':True}}:
+        raise PermissionError('native_extraction_admission_required')
+    binding = proof['preparation']['processing_binding']
+    ProcessingBrokerAuthority._binding(binding)
+    p = binding['principal']
+    identity = ProcessingHostContext(p['owner'],p['chat'],p['profile'],p['host'],p['task'],binding['attempt_id'])
+    return load_host_context(processing_context=identity,
+        extraction_invocation=dict(handle=proof['handle'],preparation=proof['preparation']))
 
 
 def load_host_context(*, processing_context=None, extraction_invocation=None):

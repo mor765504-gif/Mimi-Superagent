@@ -225,6 +225,7 @@ REGISTERED_CORE_FILES = (
     'core/assisthub_core/schema_v35.sql',
     'core/assisthub_core/schema_v36.sql',
     'core/assisthub_core/schema_v37.sql',
+    'core/assisthub_core/schema_v38.sql',
 )
 
 # Known UI26 source siblings outside that lifecycle closure. Recognize only these
@@ -258,8 +259,6 @@ KNOWN_UI26_SOURCE_FILES = (
     # Enterprise source siblings are recognized but are not part of the
     # installed Student/lifecycle closure. Pending fragments are not migrations.
     'core/assisthub_core/enterprise_contracts.py',
-    'core/assisthub_core/enterprise_auth/policy.py',
-    'core/assisthub_core/enterprise_auth/grants.py',
     'core/assisthub_core/enterprise_meetings/actions.py',
     'core/assisthub_core/enterprise_meetings/action_repository.py',
     'core/assisthub_core/enterprise_meetings/actions.pending.sql',
@@ -313,6 +312,20 @@ WECOM_CARD_FILES = ('deploy/hermes/wecom_cards.py',)
 # teaching it to accept arbitrary package discovery or a source-owned manifest.
 DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + REGISTERED_CORE_FILES + LARK_STATUS_FILES
                       + NOTIFY_FILES + WECOM_CARD_FILES + (
+    'core/assisthub_core/notification_delivery.py',
+    'core/assisthub_core/enterprise_auth/grants.py',
+    'core/assisthub_core/enterprise_auth/policy.py',
+    'deploy/mimi_cli/enterprise_binding.py',
+    'deploy/mimi_cli/enterprise_native_context.py',
+    'adapters/notify/ui26_notifications.py',
+    'adapters/ui26_connections.py',
+    'deploy/hermes/plugins/wecom_outbox/ui26_read_model.py',
+    'deploy/hermes/plugins/wecom_outbox/__init__.py',
+    'deploy/hermes/plugins/wecom_outbox/consumer.py',
+    'adapters/share_intake/cache.py',
+    'adapters/share_intake/delivery_recovery.py',
+    'adapters/share_intake/release_authority.py',
+    'adapters/share_intake/signer.py',
     'deploy/hermes/plugins/school_ingress/__init__.py',
     'deploy/hermes/plugins/school_ingress/plugin.yaml',
     'deploy/hermes/patch_hermes_student_identity.py',

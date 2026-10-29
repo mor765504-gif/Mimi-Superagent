@@ -184,6 +184,59 @@ def _evidence_result(result, material_ref, language):
         tuple(dict.fromkeys(gaps)), result.usage_refs, result.job_ref)
 
 
+def validate_unknown_recovery(row, material_ref, context, options):
+    """Match a current original to a durable uncertain attempt without a send."""
+    from .service import arguments_sha256
+    if row is None: raise PermissionError('original_attempt_required')
+    job, meta = row
+    origin = meta.get('processing_binding')
+    source = meta.get('source_material_ref')
+    relation = meta.get('derived_relation')
+    current = material_ref.to_dict()
+    principal = origin.get('principal') if isinstance(origin,dict) else None
+    expected = {'owner':context['owner_ref'],'chat':context['chat_id'],
+                'profile':context['profile_ref'],'host':context['host_ref']}
+    if (not isinstance(principal,dict) or any(principal.get(k)!=v for k,v in expected.items()) or
+            not isinstance(source,dict) or source.get('sha256') != current['sha256'] or
+            source.get('mime') != current['mime'] or source.get('kind') != 'original' or
+            source.get('source_ref',{}).get('surface') != 'school-lark' or
+            current.get('source_ref',{}).get('surface') != 'school-lark' or
+            origin.get('contract') != 'MM-PROCESS/1' or origin.get('operation') != 'transcribe_audio' or
+            origin.get('attempt_id') != job.attempt_id or principal.get('task') != job.task_ref or
+            origin.get('material_ref') != source or not isinstance(relation,dict) or
+            relation.get('parent') != source or relation.get('child') != meta.get('material_ref') or
+            relation.get('task') != job.task_ref or relation.get('attempt') != job.attempt_id or
+            relation.get('processing_binding') != origin or
+            relation.get('arguments') != dict(material_ref=source,options=meta.get('source_options')) or
+            origin.get('arguments_sha256') != arguments_sha256(relation['arguments']) or
+            meta.get('source_options') != {k:v for k,v in options.items() if k!='job_ref'} or
+            job.attempt_id != options.get('job_ref') or job.state != 'unknown' or
+            job.provider != 'bailian' or job.provider_job_id is not None or
+            meta.get('phase') not in ('submitting','submission_unknown')):
+        raise PermissionError('original_uncertain_attempt_mismatch')
+    return job
+
+
+def reconcile_unknown_attempt(material_ref, options, *, host_ctx, envelope):
+    """Current-source, independently approved status-only reconciliation."""
+    from .service import ProcessingAuthority, processing_binding
+    jobs = host_ctx['job_store']; attempt = options['job_ref']
+    args = dict(material_ref=material_ref.to_dict(),options=dict(options))
+    # Verify current registered bytes before consulting a durable attempt.
+    _load_material(material_ref, host_ctx=host_ctx)
+    with jobs.operation(attempt_id=attempt,kind='resume') as operation:
+        binding=processing_binding(host_ctx,material_ref,'transcribe_audio',args,attempt,operation.store_epoch)
+        authority=ProcessingAuthority(host_ctx.get('processing_authority'),envelope,binding,
+            grant_ttl_s=host_ctx.get('processing_grant_ttl_s',600))
+        authority.check('resume')
+        job=validate_unknown_recovery(jobs.load(attempt),material_ref,host_ctx,options)
+        if jobs.guard._head()['attempts'].get(attempt,{}).get('claimed') is not True:
+            raise PermissionError('original_dispatch_claim_required')
+        host_ctx['material_read_guard'].check(material_ref)
+        authority.check('release')
+        return CapabilityResult('unknown',None,(),('submission_unknown',),(),job.attempt_id)
+
+
 def resume_transcription(attempt_id: str, material_ref: MaterialRef, options, *, host_ctx, client) -> CapabilityResult:
     """Host-authorized read/poll of a bound job, no original/upload needed.
 

@@ -4,6 +4,7 @@ Consent comes from the injected native turn verifier, never socket possession.
 The actual held source connection owns each grant. No database/restored grants.
 """
 from copy import deepcopy
+from contextlib import nullcontext
 import json
 import re
 import socket
@@ -49,6 +50,7 @@ class MaterialAuthority:
         self.verifier = verifier
         self.epoch = uuid4().hex
         self.lock = threading.RLock()
+        self.effect_fence = None
         self.sources = {}; self.grants = {}; self.tickets = {}
         self.closed = False
         self.ui26_asr = None
@@ -61,7 +63,7 @@ class MaterialAuthority:
 
     def register_ui26_asr(self, delegate):
         """Trusted host construction only; never a socket/model operation."""
-        with self.lock:
+        with self._fence(), self.lock:
             if self.closed or self.ui26_asr is not None or delegate.authority is not self:
                 raise ValueError('ui26_asr_authority_already_bound_or_closed')
             self.ui26_asr = delegate
@@ -74,7 +76,7 @@ class MaterialAuthority:
             self.extraction_capability = delegate
 
     def disconnect(self, connection):
-        with self.lock:
+        with self._fence(), self.lock:
             self.sources.pop(connection, None)
             self.manual.disconnect(connection)
             self.processing.disconnect(connection)
@@ -87,7 +89,7 @@ class MaterialAuthority:
                 if grant['connection'] is connection: self.grants.pop(selector)
 
     def close(self):
-        with self.lock:
+        with self._fence(), self.lock:
             self.closed = True
             self.manual.close()
             self.processing.close()
@@ -102,6 +104,9 @@ class MaterialAuthority:
             return True
         except OSError:
             return False
+
+    def _fence(self):
+        return self.effect_fence.mutation() if self.effect_fence is not None else nullcontext()
 
     def _verify(self, packet, tool):
         fields(packet, ('payload','credential'))
@@ -125,7 +130,7 @@ class MaterialAuthority:
         return row
 
     def call(self, operation, args, connection):
-        with self.lock:
+        with self._fence(), self.lock:
             if self.closed or self.verifier is None:
                 raise AuthorityUnavailable('material_authority_unavailable')
             if operation in ('derived_register', 'derived_check'):

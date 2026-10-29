@@ -29,10 +29,24 @@ def call_tool(name, arguments, *, host_ctx=None):
     specs = {t['name']: t for t in tools_list()}
     if name not in specs:
         raise ValueError('unknown_tool')
-    ctx = host.load_host_context() if host_ctx is None else host.load_host_context(env={}, trusted=host_ctx)
     clean=dict(arguments)
+    native_extraction=clean.pop('_native_extraction',None)
     processing_envelope=clean.pop('_processing_turn',None)
     envelope=clean.pop('_material_turn',None)
+    if native_extraction is not None:
+        if host_ctx is not None or name != 'transcribe_audio' or processing_envelope is not None or envelope is not None:
+            return project(unavailable('native_extraction_admission_required'))
+        from .production import load_native_mcp_context
+        try:
+            normalized = dict(clean, options=clean.get('options', {}))
+            ctx = host.load_host_context(trusted=load_native_mcp_context(native_extraction, normalized))
+            clean = normalized
+            processing_envelope = native_extraction['processing_envelope']
+            envelope = native_extraction['read_envelope']
+        except Exception:
+            return project(unavailable('native_extraction_admission_required'))
+    else:
+        ctx = host.load_host_context() if host_ctx is None else host.load_host_context(env={}, trusted=host_ctx)
     args = validate_arguments(deepcopy(clean), specs[name]['inputSchema'], ctx)
     try:
         material = MaterialRef.from_dict(args['material_ref'])
@@ -87,6 +101,8 @@ def call_tool(name, arguments, *, host_ctx=None):
                 result = replace(result, status='unavailable')
         elif name == 'analyze_video':
             result = unavailable('processing_derived_attempts_unsupported')
+        elif name == 'transcribe_audio' and native_extraction is not None and args.get('options',{}).get('job_ref'):
+            result = asr.reconcile_unknown_attempt(material,args['options'],host_ctx=ctx,envelope=processing_envelope)
         elif ctx.get('client') is None or ctx.get('binding', ctx.get('bailian_binding')) is None:
             result = unavailable('bailian_host_binding_unconfigured')
         elif name in ('transcribe_audio', 'inspect_visual'):

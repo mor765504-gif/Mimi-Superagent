@@ -41,6 +41,8 @@ timeouts and connection errors as "not accepted" and keep their data.
 stdlib only, Python >= 3.9.
 """
 import json
+import array
+import os
 import socket
 import uuid
 
@@ -49,7 +51,7 @@ from assisthub_core import contracts
 PROTOCOL_VERSION = "1"
 MAX_LINE_BYTES = 8 * 1024 * 1024
 OPS = ("p34", "ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions", "research", "resources", "learning", "skills_release", "promotions", "learning_host", "subscription_provider_balance", "materials", "memory", "state_interpretation", "student_admin", "material_authority")
-UI26_HOST_OPS = ('ui26_connections', 'ui26_preferences', 'ui26_routines', 'ui26_notifications', 'ui26_chat_feedback', 'gu_renderer', 'ui26_groups', 'ui26_goals', 'ui26_feed_state', 'ui26_approval', 'ui26_org_actual', 'ui26_attachments', 'ui26_asr', 'gu_actions')
+UI26_HOST_OPS = ('ui26_connections', 'ui26_preferences', 'ui26_routines', 'ui26_notifications', 'ui26_notification_lookup', 'ui26_notification_store_identity', 'ui26_notification_delivery', 'ui26_chat_feedback', 'gu_renderer', 'ui26_groups', 'ui26_goals', 'ui26_feed_state', 'ui26_approval', 'ui26_org_actual', 'ui26_attachments', 'ui26_asr', 'gu_actions')
 ENTERPRISE_HOST_OPS = ('enterprise_finance', 'enterprise_meetings', 'enterprise_access')
 OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS
 ERROR_CODES = ("BAD_REQUEST", "UNKNOWN_OP", "INTERNAL", "SERVICE_REJECTED", "SERVICE_UNAVAILABLE")
@@ -119,6 +121,52 @@ class CoreClient:
 
     def material_authority(self, operation, args=None):
         return self.service('material_authority', operation, args)
+
+    def notification_lookup(self, outbox_id):
+        result=self.call('ui26_notification_lookup',{'outbox_id':outbox_id})
+        if not isinstance(result,dict) or set(result)!={'protected'} or type(result['protected']) is not bool:
+            raise CoreUnavailable('invalid_notification_lookup_response')
+        return result['protected']
+
+    def notification_store_identity(self):
+        result = self.call('ui26_notification_store_identity', {})
+        if (not isinstance(result, dict) or set(result) != {'path','db_dev','db_ino','fence_dev','fence_ino'} or
+                not isinstance(result['path'], str) or not os.path.isabs(result['path']) or
+                any(type(result[k]) is not int or result[k] < 0 for k in ('db_dev','db_ino','fence_dev','fence_ino'))):
+            raise CoreUnavailable('invalid_notification_store_identity')
+        return result
+
+    def notification_delivery_ready(self):
+        return self.call('ui26_notification_delivery',{'operation':'status','args':{}})=={'ready':True}
+
+    def notification_acquire(self, mid, message):
+        req_id=uuid.uuid4().hex
+        payload=encode({'v':PROTOCOL_VERSION,'id':req_id,'op':'ui26_notification_delivery',
+                        'args':{'operation':'acquire','args':{'outbox_id':mid,'message':message}}})
+        sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);fd=None
+        try:
+            sock.settimeout(self.timeout);sock.connect(self.socket_path);sock.sendall(payload)
+            data,ancillary,flags,_=sock.recvmsg(MAX_LINE_BYTES,socket.CMSG_SPACE(array.array('i').itemsize))
+            for level,kind,value in ancillary:
+                if level==socket.SOL_SOCKET and kind==socket.SCM_RIGHTS:
+                    fds=array.array('i');fds.frombytes(value[:len(value)-len(value)%fds.itemsize])
+                    if len(fds)!=1 or fd is not None:
+                        for item in fds:os.close(item)
+                        raise CoreUnavailable('invalid_notification_lease')
+                    fd=fds[0];os.set_inheritable(fd,False)
+            if flags & (socket.MSG_CTRUNC|socket.MSG_TRUNC):raise CoreUnavailable('notification_lease_truncated')
+            while not data.endswith(b'\n') and len(data)<=MAX_LINE_BYTES:
+                chunk=sock.recv(65536)
+                if not chunk:raise CoreUnavailable('notification_lease_closed')
+                data+=chunk
+            response=json.loads(data)
+            if response.get('id')!=req_id:raise CoreUnavailable('notification_lease_id_mismatch')
+            if not response.get('ok'):raise CoreError(response['error']['code'],response['error']['message'])
+            if fd is None or not isinstance(response.get('result'),dict):raise CoreUnavailable('notification_lease_missing_fd')
+            return sock,fd,response['result']
+        except BaseException:
+            if fd is not None:os.close(fd)
+            sock.close();raise
 
     def research(self, operation, args=None, *, scope="secretary"):
         return self.service("research", operation, args, scope=scope)

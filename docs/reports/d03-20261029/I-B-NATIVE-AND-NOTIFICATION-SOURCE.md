@@ -1,0 +1,33 @@
+# I-B native and notification source candidate
+
+Scope: source composition, controlled local consumers and affected checks. Original full D03 objective remains ACTIVE; no default installed host bootstrap, real provider/customer, original-PDF UI, GPU, production or complete A00-A14/R-* acceptance is claimed. Original run/deadline2026-10-29T16:44:45Z/AUTO_RESUMEfalse, all36 original owners/worktrees/native contexts and cumulative usage remain preserved.
+
+## Fixed pre-main tested candidate
+
+Original HEAD5317363c8de58beda75e4bfbcf3b71016b3f35fa plus retained final69 WIP, offline-classification76 and startup-binding79. Worker-exported source identities, each verified once in its scoped record:69 cumulative patch b0cf87ebd7a8ba48106e596d59dcdae38f3dbfb37ef8ef5ae95b5a1cc66e3317;76 incremental50b40774b8bf755cdd0f2332af538c918bf871d48aee9616c3b4439ae4c6e625;79 incremental1dcafcf58933ec3e8cd2517a41e33421278aaebe683fa6bef2f38afcbe1f125c. Later source/documentation/main-reconciliation commits do not replace this pre-main test baseline.
+
+The real local MM process kill path reacquires a current native source and independent resume/release approval for the same original durable job, preserves UNKNOWN and one fake POST across restart, and rejects wrong owner/material/expired/stopped/EOF/current-processing-revoked inputs. Original finally-close lifecycle stays intact. DD composition uses current Core-owned bindings, shared reentrant notification fence/FD lease, reserved digest and active current principal. Formal schema38 is registered; published35/36/37 fixtures and newer finance/meeting paths remain preserved. These are synthetic identities/signers and local mock transports, not actual provider/customer evidence.
+
+Ordinary WeCom delivery requires explicitly host-configured readonly access to the existing Core Store and its existing fence. Classification and ordinary effect/receipt linearization hold that fence; Core reservation uses the same fence. Missing/unsafe/replaced/unknown-schema inputs hold. Protected IDs still require live Core and current native authorization. With a configured Core socket, gateway first compares the pinned capability to Core's captured startup Store/fence identity through owner-only IPC; error or mismatch holds with no offline fallback. Unconfigured host remains held. Core retains a descriptor around SQLite construction and lifetime and checks path identity before/after open; this does not prove SQLite's internal descriptor identity against uncooperative replace-and-restore wholly during startup. Trusted host configuration/startup and controlled directory remain explicit prerequisites, not zero-access guarantees.
+
+## C0 independent verification
+
+Selected Python3.11.16, PYTHONPATH=core:., PYTHONDONTWRITEBYTECODE=1; native group uses existing run-local FFmpeg9.0.2. C0 actually executed:
+
+| Affected group | Observed result |
+| --- | --- |
+| Original Core-startup -> replace DB -> construct gateway counterexample | Core protected=true, offline=false, fake sends0, violation=false; before fix fake sends1 |
+| Package-qualified snapshot invocation | 1 PASS, exit0 |
+| Standalone discovery with real closed Store/fence, no live Core/fake negative lookup | 52 PASS, exit0 |
+| DD/current authority/digest/Core-kill/fence/startup binding | 49 PASS, exit0 |
+| Schema migration/finance/minutes/actions | 64 PASS, exit0 |
+| Finite installed/public | 17 PASS, exit0 |
+| Native same-attempt recovery/Student | 13 PASS, exit0 |
+
+Snapshot is separately invoked to verify the package import surface and is also covered by discovery; counts are suite executions, not a unique-test aggregate. Independent reviewer80 PASS for the two79 fixes under cooperative-host/trusted-startup assumptions. Reviewer73/78 FAIL reports, standalone52 RED(29 failures23 errors), original65 crash RED, partial DD splice failures, failed fixture intermediates and C0 initial NOT_NULL reproduction error remain retained. None is relabelled as a pass.
+
+## Integration gates
+
+This source snapshot must next reconcile actual origin/main, including F01 and SCH changes, with precise interfaces rather than old whole-file copies. Re-run changed/affected paths after reconciliation, then publish the new PR425 head and observe its required CI before normal merge. Old5317363c PR425 failures do not decide the new head. Do not alter workflow/check counts/protection/runner/admin policy. Actual installed gateway/spool/Core deployment binding is still NOT_RUN. I-U trusted identity/original PDF and other original full-scope gates remain open.
+
+Private raw proofs, logs, sessions, SQLite databases, media and original literature remain outside Git. Source rollback is through the normal scoped PR/commit path; preserve original job journals, schema history and user assets, never replay UNKNOWN or reset/clean original trees.

@@ -46,7 +46,7 @@ class EnterpriseMigration(unittest.TestCase):
 
     def test_fresh_and_upgrade_preserve_data(self):
         fresh = self.open()
-        self.assertEqual(fresh.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '37')
+        self.assertEqual(fresh.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '38')
         self.assertTrue(TABLES <= {r[0] for r in fresh.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")})
         fresh.close()
         self.db.unlink()
@@ -55,7 +55,7 @@ class EnterpriseMigration(unittest.TestCase):
         before = {t: [tuple(r) for r in old.conn.execute('SELECT * FROM '+t)] for t in ('source_events','tasks','blobs')}
         old.close()
         upgraded = self.open()
-        self.assertEqual(upgraded.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '37')
+        self.assertEqual(upgraded.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '38')
         for table, rows in before.items():
             self.assertEqual([tuple(r) for r in upgraded.conn.execute('SELECT * FROM '+table)], rows)
         self.assertTrue(TABLES <= {r[0] for r in upgraded.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")})

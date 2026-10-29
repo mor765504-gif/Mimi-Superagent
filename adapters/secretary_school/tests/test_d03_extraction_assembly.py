@@ -238,6 +238,92 @@ class ExtractionPreparationTests(ProcessingInputs, unittest.TestCase):
             dict(handle=handle, payload=payload), {})['data']['token']
         return handle, token, payload
 
+    def test_mcp_admission_uses_current_preparation_and_signed_proofs(self):
+        from adapters.multimodal.service import arguments_sha256
+        args = dict(material_ref=material(), options={})
+        self.bound['arguments_sha256'] = arguments_sha256(args)
+        self.grant = self.host.material_authority('processing_begin', self.begin_args())
+        handle = self.prepare()
+        preparation = dict(source_binding=self.source.binding, material=material(),
+            processing_ticket=self.grant['ticket'], processing_binding=self.bound)
+        read = dict(binding=self.source.binding, material=material(), action='read',
+                    tool='transcribe_audio', arguments=args)
+        read_envelope = self.signed(read, 'material_read', event())
+        processing = self.begin_args(who=event('mcp-approval', 'Approve MM processing'))['envelope']
+        request = dict(handle=handle, preparation=preparation, arguments=args,
+                       read_envelope=read_envelope, processing_envelope=processing)
+        result = self.client.call_sync('native_extraction_admit', request, {})
+        self.assertEqual(result, {'status':'ok', 'data':{'allowed':True}})
+        from unittest.mock import patch
+        from adapters.multimodal.production import load_native_mcp_context
+        data, control = self.root/'media', self.root/'control'
+        data.mkdir(mode=0o700); control.mkdir(mode=0o700)
+        config = self.root/'host.json'
+        config.write_text(json.dumps(dict(owner='owner',chat='chat',blob_root=str(data.resolve()),
+            mm_control_root=str(control.resolve()),profile_ref='secretary-school',host_ref='synthetic-native-host',
+            processing_authority_broker=str(self.root/'b'),material_authority_required=True,
+            material_authority_broker=str(self.root/'b'),free_quota_only_confirmed=False)))
+        config.chmod(0o640)
+        proof = {k:v for k,v in request.items() if k != 'arguments'}
+        with patch.dict(os.environ, {'ASSISTHUB_MULTIMODAL_HOST':str(config.resolve())}):
+            context = load_native_mcp_context(proof, args)
+            self.assertEqual(context['task_ref'], self.source.binding['task'])
+            self.assertEqual(context['attempt_id'], self.bound['attempt_id'])
+            self.assertIsNotNone(context['extraction_capabilities'])
+        # Real stdio MCP process; provider deliberately unconfigured. This
+        # checks admission and the next consumer gap, not extraction success.
+        import subprocess, sys
+        from adapters.capability_contracts import MaterialRef
+        context['job_store'].guard.initialize_live()
+        context['material_registry'].register(MaterialRef.from_dict(material()), b'synthetic', category='image')
+        repo = Path(__file__).resolve().parents[3]
+        request_mcp = dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(
+            name='transcribe_audio',arguments=dict(args, _native_extraction=proof)))
+        env = dict(PATH=os.defpath, PYTHONPATH=str(repo/'core')+':'+str(repo),
+                   PYTHONDONTWRITEBYTECODE='1', ASSISTHUB_MULTIMODAL_HOST=str(config.resolve()))
+        run = subprocess.run([sys.executable,'-B','-m','adapters.multimodal.mcp_server'],
+            input=json.dumps(request_mcp)+'\n',text=True,capture_output=True,env=env,timeout=20)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result_mcp = json.loads(json.loads(run.stdout)['result']['content'][0]['text'])
+        self.assertIn('bailian_host_binding_unconfigured', result_mcp['coverage_gaps'])
+        changed = deepcopy(request); changed['arguments']['options'] = {'language':'fr'}
+        with self.assertRaises(ValueError):
+            self.client.call_sync('native_extraction_admit', changed, {})
+        for field in ('read_envelope','processing_envelope'):
+            changed = deepcopy(request)
+            changed[field]['credential']['mac'] = '0'*64
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.client.call_sync('native_extraction_admit', changed, {})
+        self.now[0] += 301
+        with self.assertRaises(ValueError):
+            self.client.call_sync('native_extraction_admit', request, {})
+        self.source.close()
+        with self.assertRaises(ValueError):
+            self.client.call_sync('native_extraction_admit', request, {})
+
+    def test_resume_admission_requires_current_independent_processing(self):
+        from adapters.multimodal.service import arguments_sha256
+        args=dict(material_ref=material(),options={'job_ref':self.bound['attempt_id']})
+        self.bound['arguments_sha256']=arguments_sha256(args)
+        grant=self.host.material_authority('processing_begin',self.begin_args(actions=['resume','release']))
+        handle=self.source.prepare_extraction(material(),grant['ticket'],self.bound,action='resume')
+        preparation=dict(source_binding=self.source.binding,material=material(),processing_ticket=grant['ticket'],
+                         processing_binding=self.bound,action='resume')
+        read=dict(binding=self.source.binding,material=material(),action='read',tool='transcribe_audio',arguments=args)
+        processing=self.begin_args(actions=['resume','release'],who=event('resume-next','Approve exact resume'))['envelope']
+        request=dict(handle=handle,preparation=preparation,arguments=args,
+            read_envelope=self.signed(read,'material_read',event()),processing_envelope=processing)
+        self.assertEqual(self.client.call_sync('native_extraction_admit',request,{}),
+                         {'status':'ok','data':{'allowed':True}})
+        wrong=deepcopy(request);wrong['arguments']['options']['job_ref']='native-asr:'+'0'*32
+        with self.assertRaises(ValueError):self.client.call_sync('native_extraction_admit',wrong,{})
+        self.host.material_authority('processing_revoke',self.signed(
+            dict(ticket=grant['ticket'],binding=self.bound),'processing_revoke',event('stop-resume','/stop')))
+        with self.assertRaises(ValueError):self.client.call_sync('native_extraction_admit',request,{})
+        self.source.close()
+        with self.assertRaises(ValueError):
+            self.client.call_sync('native_extraction_admit', request, {})
+
     def test_active_token_refuses_revoked_processing_before_signing(self):
         handle, token, payload = self.active_token()
         self.host.material_authority('processing_revoke', self.signed(

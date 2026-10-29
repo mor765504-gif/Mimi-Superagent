@@ -58,7 +58,13 @@ class SQLiteJobsTest(unittest.TestCase):
         self.path = str(Path(self.tmp.name) / 'core.db')
         self.store = Store(self.path, str(Path(self.tmp.name) / 'blobs'))
         self.addCleanup(lambda: self.store.close())
-        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '36')
+        from assisthub_core import contracts
+        from assisthub_core.store import MIGRATIONS
+        self.assertEqual([version for version, _ in MIGRATIONS],
+                         list(range(1, contracts.SCHEMA_VERSION + 1)))
+        self.assertTrue(all(path.is_file() for _, path in MIGRATIONS))
+        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],
+                         str(contracts.SCHEMA_VERSION))
         expected = {
             'finance_documents': ['document_id', 'current_revision'],
             'finance_revisions': ['document_id', 'revision', 'cells_json'],

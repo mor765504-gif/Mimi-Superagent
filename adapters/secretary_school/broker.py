@@ -324,7 +324,7 @@ class BrokerClient:
             if name in ('processing_begin','processing_check','processing_release'):
                 _validate_processing_response(name,args,result)
                 return result
-            if name in ('material_begin','material_check','material_release', 'material_derived_check', 'material_derived_register', 'native_extraction_check', 'native_extraction_attest', 'native_extraction_matches', 'native_extraction_release'):
+            if name in ('material_begin','material_check','material_release', 'material_derived_check', 'material_derived_register', 'native_extraction_check', 'native_extraction_admit', 'native_extraction_attest', 'native_extraction_matches', 'native_extraction_release'):
                 if (not isinstance(result,dict) or result.get('status') not in
                         ('ok','needs_authorization','unavailable') or 'data' not in result):
                     raise ValueError('invalid_material_response')
@@ -384,7 +384,7 @@ class _ExtractionPreparations:
                 return False
             allowed = CoreClient(self.broker.material_host_socket, timeout=2).material_authority(
                 'processing_check', dict(ticket=row['ticket'], binding=row['processing'],
-                                         action='dispatch')) == {'allowed': True}
+                                         action=row['action'])) == {'allowed': True}
             return (allowed and self.broker.verifier.clock() < row['expires'] and
                     time.monotonic() < row['deadline'] and
                     not select.select([row['connection']], [], [], 0)[0])
@@ -396,7 +396,8 @@ class _ExtractionPreparations:
             raise PermissionError('held_native_source_required')
         event = self.broker.verifier.verify(credential, 'native_extraction_prepare', args)
         if (event != source_event or not isinstance(args, dict) or
-                set(args) != {'source_binding', 'material', 'processing_ticket', 'processing_binding'} or
+                set(args) not in ({'source_binding', 'material', 'processing_ticket', 'processing_binding'},
+                                  {'source_binding', 'material', 'processing_ticket', 'processing_binding', 'action'}) or
                 args['source_binding'] != source_binding or args['material'] not in refs or
                 not isinstance(args['processing_ticket'], str) or not args['processing_ticket'] or
                 not isinstance(args['processing_binding'], dict)):
@@ -409,7 +410,9 @@ class _ExtractionPreparations:
                 processing.get('operation') != 'transcribe_audio' or
                 not isinstance(processing.get('attempt_id'), str) or not processing['attempt_id'].strip()):
             raise PermissionError('native_extraction_processing_mismatch')
-        row = dict(connection=connection, expires=expires, deadline=deadline,
+        action=args.get('action','dispatch')
+        if action not in ('dispatch','resume'): raise PermissionError('native_extraction_action_required')
+        row = dict(connection=connection, expires=expires, deadline=deadline, action=action,
                    ticket=args['processing_ticket'], processing=deepcopy(processing),
                    arguments=deepcopy(args), event=deepcopy(event))
         with self.lock:
@@ -430,6 +433,50 @@ class _ExtractionPreparations:
         with self.lock:
             row = self.rows.get(handle) if isinstance(handle, str) else None
             return row is not None and row['arguments'] == arguments and self._current(row)
+
+    def admit(self, args):
+        from adapters.multimodal.service import arguments_sha256
+        if (not isinstance(args, dict) or set(args) != {'handle','preparation','arguments','read_envelope','processing_envelope'} or
+                not isinstance(args['handle'], str) or not isinstance(args['arguments'], dict)):
+            raise PermissionError('extraction_admission_required')
+        with self.lock:
+            row = self.rows.get(args['handle'])
+        if row is None or row['arguments'] != args['preparation'] or not self._current(row):
+            raise PermissionError('current_extraction_preparation_required')
+        prep = row['arguments']; binding = row['processing']
+        if (set(args['arguments']) != {'material_ref','options'} or
+                args['arguments']['material_ref'] != prep['material'] or
+                not isinstance(args['arguments']['options'],dict) or
+                (row['action']=='resume' and args['arguments']['options'].get('job_ref') != binding['attempt_id']) or
+                (row['action']=='dispatch' and 'job_ref' in args['arguments']['options']) or
+                arguments_sha256(args['arguments']) != binding['arguments_sha256']):
+            raise PermissionError('extraction_arguments_mismatch')
+        read = args['read_envelope']; processing = args['processing_envelope']
+        if (not isinstance(read,dict) or set(read) != {'payload','credential'} or
+                not isinstance(processing,dict) or set(processing) != {'payload','credential'}):
+            raise PermissionError('native_proofs_required')
+        read_payload = dict(binding=prep['source_binding'], material=prep['material'], action='read',
+                            tool='transcribe_audio', arguments=args['arguments'])
+        if read['payload'] != read_payload:
+            raise PermissionError('native_read_binding_mismatch')
+        try:
+            source_event = self.broker.verifier.verify(read['credential'], 'material_read', read_payload, consume=False)
+            approval = self.broker.verifier.verify(processing['credential'], 'processing_issue', processing['payload'], consume=False)
+        except (ValueError, TypeError, KeyError):
+            raise PermissionError('native_proofs_required') from None
+        payload = processing['payload']
+        if (source_event != row['event'] or not isinstance(payload,dict) or
+                set(payload) != {'binding','allowed_actions','consent'} or payload['binding'] != binding or
+                not isinstance(payload['allowed_actions'],list) or
+                not {row['action'],'release'} <= set(payload['allowed_actions']) or
+                any(a not in ('dispatch','resume','release') for a in payload['allowed_actions']) or
+                len(payload['allowed_actions']) != len(set(payload['allowed_actions'])) or
+                payload['consent'] != dict(kind='explicit_processing_approval',event_id=approval['event_id'],action='transcribe_audio') or
+                approval['event_id'] == source_event['event_id'] or
+                any(approval[k] != source_event[k] for k in ('sender','chat','profile')) or
+                not self._current(row)):
+            raise PermissionError('native_processing_proof_mismatch')
+        return True
 
     def disconnect(self, connection):
         removed = []
@@ -541,6 +588,8 @@ class _Handler(socketserver.StreamRequestHandler):
                     isinstance(request['arguments'], dict) and set(request['arguments']) == {'handle', 'preparation'}):
                 result = {'status':'ok', 'data':{'allowed':self.server.extraction_preparations.check(
                     request['arguments']['handle'], request['arguments']['preparation'])}}
+            elif request['tool'] == 'native_extraction_admit' and request['credential'] == {}:
+                result = {'status':'ok','data':{'allowed':self.server.extraction_preparations.admit(request['arguments'])}}
             elif request['credential'] == {} and isinstance(request['arguments'], dict) and request['tool'] in ('native_extraction_attest','native_extraction_matches','native_extraction_release'):
                 args = request['arguments']; operation = request['tool']
                 if operation == 'native_extraction_attest' and set(args) == {'handle','payload'}:
@@ -688,7 +737,7 @@ class BrokerServer:
 class MaterialSourceClient:
     """Native issuer only; one task held by actual gateway->broker->Core EOF."""
     def __init__(self,path,signer,event,materials):
-        self.signer=signer;self.event=event;self.lock=threading.Lock();self.close_lock=threading.Lock()
+        self.path=str(path);self.signer=signer;self.event=event;self.lock=threading.Lock();self.close_lock=threading.Lock()
         self.connection=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
         self.connection.settimeout(2)
         self.incoming=None
@@ -723,10 +772,11 @@ class MaterialSourceClient:
             self._send('material_revoke',payload,self.signer.issue(event,'material_revoke',payload))
             return self._receive()
 
-    def prepare_extraction(self, material, processing_ticket, processing_binding):
+    def prepare_extraction(self, material, processing_ticket, processing_binding, *, action='dispatch'):
         """Prepare one exact extraction against this held native source."""
         args = dict(source_binding=self.binding, material=material,
                     processing_ticket=processing_ticket, processing_binding=processing_binding)
+        if action != 'dispatch': args['action']=action
         credential = self.signer.issue(self.event, 'native_extraction_prepare', args)
         with self.lock:
             self._send('native_extraction_prepare', args, credential)

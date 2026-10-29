@@ -5,9 +5,12 @@ channel grants. Uses Store.conn/Store._lock; never opens or migrates a database.
 All queue UUIDs are durably reserved before publication. A crash never triggers
 an implicit second publication, even if no terminal receipt can be recovered.
 """
+import asyncio
 from datetime import datetime, timezone
 import hashlib
 import json
+import re
+import sqlite3
 import uuid
 from urllib.parse import quote
 from .outbox import WecomOutboxNotifier, atomic_json, validate_message
@@ -143,6 +146,23 @@ class NotificationService:
         row = cursor.fetchone()
         return dict(zip([d[0] for d in cursor.description], row)) if row else None
 
+    def lookup_outbox(self, outbox_id):
+        """Trusted host lookup by reserved queue ID; None means no Core record."""
+        with self.store._lock:
+            cursor = self.store.conn.execute('SELECT * FROM ui26_notifications WHERE outbox_id=?', (outbox_id,))
+            row = cursor.fetchone()
+            return dict(zip([d[0] for d in cursor.description], row)) if row else None
+
+    def query(self, identity, notification_id):
+        """SCH query: exact owner-scoped notification, including UNKNOWN."""
+        principal, profile = scope(identity)
+        text(notification_id, 'notification_id')
+        with self.store._lock:
+            row = self._row(principal, profile, nid=notification_id)
+            if row is None:
+                raise NotificationError('notification_not_found', 404)
+            return {'item': self._project(row, identity)}
+
     def _project(self, row, identity):
         ref = reference(json.loads(row['reference']), identity)
         read = self.store.conn.execute('SELECT read_at FROM ui26_notification_reads WHERE principal=? AND profile=? AND notification_id=?',
@@ -175,7 +195,13 @@ class NotificationService:
             self.store.conn.commit()
             return {'item': self._project(row, identity)}
 
-    def submit(self, identity, payload):
+    def submit(self, identity, payload, *, native_binding=None):
+        from contextlib import nullcontext
+        fence = getattr(self.store, 'notification_fence', None)
+        with fence.hold() if fence is not None else nullcontext():
+            return self._submit_fenced(identity, payload, native_binding=native_binding)
+
+    def _submit_fenced(self, identity, payload, *, native_binding=None):
         principal, profile = scope(identity)
         if not isinstance(payload, dict) or set(payload) != {'reference', 'channel_id', 'dedupe_key', 'action'} or payload.get('action') not in ('share', 'notify'):
             raise NotificationError('explicit_action_required')
@@ -189,19 +215,42 @@ class NotificationService:
         title = text(source.get('title'), 'title', 4000)
         intent = json.dumps(dict(reference=ref, channel_id=channel_id, action=payload['action'],
                                  target=channel['to']), sort_keys=True, ensure_ascii=False)
+        if native_binding is not None:
+            if (not isinstance(native_binding, tuple) or len(native_binding) != 5 or
+                    native_binding[2] != principal):
+                raise NotificationError('native_binding_invalid', 403)
+            intent = json.dumps(dict(reference=ref, channel_id=channel_id, action=payload['action'],
+                target=channel['to'], source_sha256=hashlib.sha256(content.encode('utf-8')).hexdigest()),
+                sort_keys=True, ensure_ascii=False)
         with self.store._lock:
-            old = self._row(principal, profile, key=key)
-            if old is not None:
-                if old['intent'] != intent:
-                    raise NotificationError('dedupe_conflict', 409)
-                return {'item': self._project(old, identity), 'replayed': True}
-            nid, mid = str(uuid.uuid4()), str(uuid.uuid4())
-            now = datetime.now(timezone.utc).isoformat()
-            outbox_key = 'ui26:' + hashlib.sha256(json.dumps([principal, profile, key]).encode()).hexdigest()
-            values = (nid, principal, profile, key, intent, json.dumps(ref), channel_id, channel['to'], mid,
-                      outbox_key, self.notifier.source, title, now, 'reserved')
-            self.store.conn.execute('INSERT INTO ui26_notifications VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', values)
-            self.store.conn.commit()  # BEFORE any queue publication; crash is never resend.
+            conn = self.store.conn
+            conn.execute('BEGIN IMMEDIATE')
+            try:
+                old = self._row(principal, profile, key=key)
+                if old is not None:
+                    if old['intent'] != intent:
+                        raise NotificationError('dedupe_conflict', 409)
+                    if native_binding is not None:
+                        previous = conn.execute('SELECT selector,customer,principal,session,generation FROM ui26_notification_native_bindings WHERE outbox_id=?', (old['outbox_id'],)).fetchone()
+                        if previous is None or tuple(previous) != native_binding:
+                            raise NotificationError('native_binding_conflict', 409)
+                    result = {'item': self._project(old, identity), 'replayed': True}
+                    conn.execute('COMMIT')
+                    return result
+                nid, mid = str(uuid.uuid4()), str(uuid.uuid4())
+                now = datetime.now(timezone.utc).isoformat()
+                outbox_key = 'ui26:' + hashlib.sha256(json.dumps([principal, profile, key]).encode()).hexdigest()
+                values = (nid, principal, profile, key, intent, json.dumps(ref), channel_id, channel['to'], mid,
+                          outbox_key, self.notifier.source, title, now, 'reserved')
+                conn.execute('INSERT INTO ui26_notifications VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', values)
+                if native_binding is not None:
+                    conn.execute('INSERT INTO ui26_notification_native_bindings VALUES (?,?,?,?,?,?)', (mid, *native_binding))
+                conn.execute('COMMIT')  # both rows durable before queue publication
+            except BaseException as error:
+                conn.execute('ROLLBACK')
+                if isinstance(error, sqlite3.Error):
+                    raise NotificationError('native_binding_unavailable', 503) from error
+                raise
             try:
                 self.notifier.publish(mid, content, to=channel['to'], dedupe_key=outbox_key, created_at=now)
             except Exception as error:
@@ -221,22 +270,97 @@ class NotificationHost:
     not a snapshot of browser fields. Route only on the existing owner-only
     Core socket; never register this as a model/public tool.
     """
-    def __init__(self, service, identity_for):
+    def __init__(self, service, identity_for, *, native_bindings=None):
         self.service, self.identity_for = service, identity_for
+        self.native_bindings = native_bindings
 
     def call(self, args):
         try:
             if not isinstance(args, dict) or set(args) != {'selector', 'operation', 'payload'}:
                 raise NotificationError('invalid_host_request')
+            operation, payload = args['operation'], args['payload']
+            if self.native_bindings is not None:
+                # Keep the same native fence across identity resolution, reads,
+                # and mutations, so revocation cannot overtake the operation.
+                with self.native_bindings.session_context(args['selector']) as current:
+                    if current is None:
+                        raise NotificationError('native_source_unavailable', 403)
+                    source, binding = current
+                    identity = self.identity_for(args['selector'])
+                    scope(identity)
+                    projection = source.current()
+                    if (projection is None or projection.binding != binding or
+                            binding.principal != identity['principal'] or
+                            source.native_profile() != identity['profile']):
+                        raise NotificationError('native_identity_mismatch', 403)
+                    authority = projection.authority
+                    if (getattr(authority, 'active', None) is not True or
+                            getattr(authority, 'principal', None) != binding.principal):
+                        raise NotificationError('native_authority_unavailable', 403)
+                    captured = (args['selector'], binding.customer, binding.principal,
+                                binding.session, binding.generation)
+                    return self._call_current(identity, operation, payload, captured)
             identity = self.identity_for(args['selector'])
             scope(identity)
-            operation, payload = args['operation'], args['payload']
-            if operation in ('list', 'channels') and payload is None:
-                return getattr(self.service, operation)(identity)
-            if operation == 'submit':
-                return self.service.submit(identity, payload)
-            if operation == 'mark_read':
-                return self.service.mark_read(identity, payload)
-            raise NotificationError('invalid_host_operation')
+            return self._call_current(identity, operation, payload, None)
         except NotificationError as error:
             return {'notification_error': dict(code=error.code, status=error.status, details=error.details)}
+
+    def _call_current(self, identity, operation, payload, native_binding):
+        if operation in ('list', 'channels') and payload is None:
+            return getattr(self.service, operation)(identity)
+        if operation == 'submit':
+            return self.service.submit(identity, payload, native_binding=native_binding)
+        if operation == 'mark_read':
+            return self.service.mark_read(identity, payload)
+        if operation == 'query':
+            return self.service.query(identity, payload)
+        raise NotificationError('invalid_host_operation')
+
+
+class NotificationDeliveryAuthority:
+    """I-B injects a host fence that serializes revocation and the awaited effect.
+
+    fence(outbox_id, callback) must invoke callback(identity, request, response)
+    while holding the current identity/session/channel/C-A effect fence, and
+    return its result. It must not call the callback after releasing that fence.
+    This class does not create or own an authority database or fence.
+    """
+    def __init__(self, service, fence):
+        self.service, self.fence = service, fence
+
+    def lookup(self, mid):
+        return self.service.lookup_outbox(mid) is not None
+
+    async def send_if_current(self, mid, message, effect):
+        async def checked_effect(identity, request, response):
+            # Native WeCom binding readback must run off the gateway event loop.
+            await asyncio.to_thread(self._check, mid, message, identity, request)
+            return await effect(request, response)
+        return await self.fence(mid, checked_effect)
+
+    def _check(self, mid, message, identity, request, *, require_reserved_digest=False):
+        row = self.service.lookup_outbox(mid)
+        if row is None or scope(identity) != (row['principal'], row['profile']):
+            raise PermissionError('notification_identity_changed')
+        try:
+            with self.service.store._lock:
+                native = self.service.store.conn.execute(
+                    'SELECT 1 FROM ui26_notification_native_bindings WHERE outbox_id=?', (mid,)).fetchone()
+            ref = reference(json.loads(row['reference']), identity)
+            channel = self.service.bindings.resolve(identity, row['channel_id'])
+            content = self.service.sources.resolve(identity, ref)['content']
+            if require_reserved_digest or native is not None:
+                intent = json.loads(row['intent'])
+                digest = intent.get('source_sha256') if isinstance(intent, dict) else None
+                if (not isinstance(digest, str) or re.fullmatch(r'[0-9a-f]{64}', digest) is None or
+                        not isinstance(content, str) or hashlib.sha256(content.encode('utf-8')).hexdigest() != digest):
+                    raise PermissionError('notification_reserved_content_changed')
+            if (channel['to'] != row['target'] or message.get('id') != mid or
+                message.get('to') != row['target'] or message.get('dedupe_key') != row['outbox_key'] or
+                message.get('source') != row['source'] or message.get('kind') != 'markdown' or
+                message.get('body') != {'content': content} or
+                not isinstance(request, dict) or request.get('principal') != {'id': row['principal']}):
+                raise PermissionError('notification_intent_changed')
+        except (NotificationError, KeyError, TypeError, ValueError, sqlite3.Error) as error:
+            raise PermissionError('notification_authority_denied') from error
