@@ -46,6 +46,13 @@ def _row(conn, event_id):
     return dict(zip(EVENT_FIELDS, row)) if row else None
 
 
+def _expected_version(args):
+    expected = args.get("expected_version")
+    if expected is not None and (type(expected) is not int or expected < 1):
+        raise TaskInputError("expected_version must be a positive integer")
+    return expected
+
+
 def record_event(conn, args, now):
     title = str(args.get("title") or "").strip()
     if not title:
@@ -81,11 +88,11 @@ def record_event(conn, args, now):
 
 
 def confirm_event(conn, args, now):
+    expected = _expected_version(args)
     event = _row(conn, str(args.get("event_id") or ""))
     if event is None:
         return {"applied": False, "reason": "not_found", "event": None}
-    expected = args.get("expected_version")
-    if expected is not None and int(expected) != event["version"]:
+    if expected is not None and expected != event["version"]:
         return {"applied": False, "reason": "version_conflict", "event": event}
     if event["status"] == "confirmed":
         return {"applied": False, "reason": "already_confirmed", "event": event}
@@ -97,9 +104,12 @@ def confirm_event(conn, args, now):
 
 
 def cancel_event(conn, args, now):
+    expected = _expected_version(args)
     event = _row(conn, str(args.get("event_id") or ""))
     if event is None:
         return {"applied": False, "reason": "not_found", "event": None}
+    if expected is not None and expected != event["version"]:
+        return {"applied": False, "reason": "version_conflict", "event": event}
     if event["status"] == "cancelled":
         return {"applied": False, "reason": "already_cancelled", "event": event}
     conn.execute("UPDATE events SET status = 'cancelled', version = ?, updated_at = ? WHERE event_id = ?",

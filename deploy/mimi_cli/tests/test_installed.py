@@ -510,6 +510,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'adapters/link_intake/locators.py',
             'adapters/link_intake/retention.py',
             'adapters/link_intake/service.py',
+            'core/assisthub_core/schedule_reminders.py',
             # Current registered Core lifecycle dependencies (Student pins unchanged).
             'core/assisthub_core/ui26_task_restore.py',
             'core/assisthub_core/schema_v20.sql',

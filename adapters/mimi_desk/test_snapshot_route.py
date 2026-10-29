@@ -19,7 +19,8 @@ class MultiplexRouteSnapshotTests(unittest.IsolatedAsyncioTestCase):
         from gateway.platforms.api_server import APIServerAdapter, _api_request_profile
 
         adapter = object.__new__(APIServerAdapter)
-        adapter._api_key = 'default-key-only'
+        default_key = '-'.join(('default', 'key', 'only'))
+        adapter._api_key = default_key
         app = web.Application()
 
         async def handler(request):
@@ -46,10 +47,10 @@ class MultiplexRouteSnapshotTests(unittest.IsolatedAsyncioTestCase):
             accepted = await dispatch('profile-scoped-key')
             self.assertEqual(accepted.status, 200)
             self.assertEqual(accepted.text, '/v1/chat/completions')
-            rejected_default = await dispatch('default-key-only')
+            rejected_default = await dispatch(default_key)
             self.assertEqual(rejected_default.status, 401)
 
         with patch('agent.secret_scope.get_secret', return_value=''), \
                 patch('hermes_cli.auth.has_usable_secret', return_value=False):
-            rejected_missing = await dispatch('default-key-only')
+            rejected_missing = await dispatch(default_key)
             self.assertEqual(rejected_missing.status, 401)

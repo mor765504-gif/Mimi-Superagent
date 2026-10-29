@@ -326,6 +326,7 @@ DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + REGISTERED_CORE_FI
     'adapters/share_intake/delivery_recovery.py',
     'adapters/share_intake/release_authority.py',
     'adapters/share_intake/signer.py',
+    'core/assisthub_core/schedule_reminders.py',
     'deploy/hermes/plugins/school_ingress/__init__.py',
     'deploy/hermes/plugins/school_ingress/plugin.yaml',
     'deploy/hermes/patch_hermes_student_identity.py',
