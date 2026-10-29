@@ -1,0 +1,3 @@
+.finance-answers { display: grid; gap: .75rem; }
+.finance-answers [role="status"] { color: var(--muted, #666); }
+.finance-answers ul { padding-inline-start: 1.5rem; }

@@ -295,6 +295,13 @@
         "tests/fixtures/genui-injection/",
         "tools/export-genui-catalog.mjs"
       ]
+    },
+    {
+      "owner": "I0",
+      "paths": [
+        "server/features/enterprise_access/"
+      ],
+      "rule": "仅服务端发现与访问上下文；无浏览器 feature。"
     }
   ],
   "clarifications": [

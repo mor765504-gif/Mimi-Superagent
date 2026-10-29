@@ -1,0 +1,3 @@
+.meeting-transcripts { display: grid; gap: .5rem; }
+.meeting-segment { display: flex; gap: .5rem; align-items: start; }
+.meeting-segment textarea { flex: 1; min-height: 3em; }

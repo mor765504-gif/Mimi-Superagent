@@ -25,4 +25,7 @@ export const featureEntries = [
   {id:"mimi_goals", owner:"U23", load:()=>import("/web/features/mimi_goals/feature.js")},
   {id:"mimi_feed_state", owner:"U24", load:()=>import("/web/features/mimi_feed_state/feature.js")},
   {id:"chat_feedback", owner:"U25", load:()=>import("/web/features/chat_feedback/feature.js")},
+  {id:"enterprise_finance", owner:"I0", load:()=>import("/web/features/enterprise_finance/feature.js")},
+  {id:"enterprise_meetings", owner:"I0", load:()=>import("/web/features/enterprise_meetings/feature.js")},
+  {id:"browser_runtime", owner:"I0", load:()=>import("/web/features/browser_runtime/feature.js")},
 ];

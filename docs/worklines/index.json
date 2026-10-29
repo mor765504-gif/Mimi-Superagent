@@ -214,6 +214,26 @@
       "branch": "feat/ui26-u26-gu_injection",
       "guide": "docs/worklines/U26/IMPLEMENTATION.md",
       "task": "docs/worklines/U26/task.json"
+    },
+    {
+      "id": "I0",
+      "feature_id": "enterprise_finance",
+      "name": "企业财务"
+    },
+    {
+      "id": "I0",
+      "feature_id": "enterprise_meetings",
+      "name": "企业会议"
+    },
+    {
+      "id": "I0",
+      "feature_id": "browser_runtime",
+      "name": "浏览器运行"
+    },
+    {
+      "id": "I0",
+      "feature_id": "enterprise_access",
+      "name": "企业访问上下文"
     }
   ],
   "direct_reuse": [
