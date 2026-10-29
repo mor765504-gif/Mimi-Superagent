@@ -71,14 +71,15 @@ class CoreFoundationClosureTests(_PublicExtractFixture, unittest.TestCase):
 
 
 class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
-    def test_schedule_reminder_exact_bytes_and_installed_import(self):
+    def _check_schedule_reminder_exact_bytes_and_installed_import(self):
         name = 'core/assisthub_core/schedule_reminders.py'
-        result = check.extract_payload(REPO, self.destination, profile='synthetic')
+        destination = self.base/'sch-artifact'
+        result = check.extract_payload(REPO, destination, profile='synthetic')
         self.assertEqual(result['state'], 'extracted', result)
         self.assertIn(name, result['relative_paths'])
-        self.assertEqual((self.destination/name).read_bytes(), (REPO/name).read_bytes())
-        root = self.base/'installed'
-        config = self.base/'desired.json'
+        self.assertEqual((destination/name).read_bytes(), (REPO/name).read_bytes())
+        root = self.base/'sch-installed'
+        config = self.base/'sch-desired.json'
         config.write_text(json.dumps(dict(version=1, profile='synthetic', timezone='UTC',
             model=dict(provider='synthetic', model='synthetic',
                        credential_ref=dict(file=str(self.base/'absent.json'), key='api_key')),
@@ -87,7 +88,7 @@ class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
                     'work':dict(scope='work:synthetic', read=True, write=True)}),
             search_backend='disabled', packs=[])))
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
-                   PYTHONPATH=os.pathsep.join((str(self.destination/'core'), str(self.destination))))
+                   PYTHONPATH=os.pathsep.join((str(destination/'core'), str(destination))))
         child = subprocess.run([sys.executable, '-B', '-m', 'deploy.mimi_cli', 'install',
             '--root', str(root), '--config', str(config)], cwd=self.base, env=env,
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=45)
@@ -191,6 +192,7 @@ print(json.dumps(origins, sort_keys=True))
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
                              (self.destination/'deploy/hermes/plugins/mimi_memory'/name).read_bytes())
         self.assertFalse(result['full_ready']); self.assertFalse(result['runtime_activated'])
+        self._check_schedule_reminder_exact_bytes_and_installed_import()
 
     def test_invalid_traversal_overlap_and_profile_refuse_before_publication(self):
         for source, target, profile in ((Path('relative'), self.destination, 'synthetic'),
