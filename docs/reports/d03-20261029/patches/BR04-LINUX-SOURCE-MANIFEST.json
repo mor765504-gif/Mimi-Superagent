@@ -1,0 +1,20 @@
+{
+  "sha256": {
+    "evals/browser_runtime/linux_consumer_driver.py": "0009f187ad32c5fe7a3d0b720f5906e6658c89a7f2319987930f8d9b9862610a",
+    "evals/browser_runtime/benchmark.py": "48e7c24a11b00bfccb2f88df1376e6f279575156ef721edc8eaeff674386894c",
+    "adapters/__init__.py": "79c49358fafa5b4a4962d89129bd7cdf59b1bbc4a6a47c75f866e01ebf41d392",
+    "adapters/browser_runtime/engine.py": "1948773feb1ffa89f209cb5568bce69f41bda6eeb8927e9da36b8a3f5b2db05a",
+    "work/d03/BR01/linux_smoke.py": "1b574b5b0fc39de6210824dd7912655f3a33e1af5c19cb139e900377fb9fc128",
+    "tests/browser_runtime/test_engine.py": "cd982aac4301b119248f1f204d01a0d48746af9f6030973a6e55f224cb1dcb66",
+    "core/assisthub_core/__init__.py": "160d7be0a2aab4d2d077460613fe7e405a837e3e2a081c53f467b83315917e26",
+    "core/assisthub_core/contracts.py": "5fc3852c8f399dd8be0a1c540de58e184e9303fb9551c3367d749e74563ae23e",
+    "core/assisthub_core/enterprise_contracts.py": "91baf86542bb4a186fa770e631d03f73046294d1c15da95ff1dce5c682ed1489"
+  },
+  "declared_candidates": {
+    "BR04": "4597691306b619c0ce050b728458ca2dab82f148",
+    "BR01": "605ab4415ece3fbb95734bdb58a10828b642ad0e",
+    "I-D": "d64f38d29340a8dc5d740ef75a786bbe09da117b"
+  },
+  "smoke": "untracked BR01 work file, bound by bytes not commit",
+  "lineage": "BR75 frozen dependencies unchanged; compact private paths, preflight and bounded failure diagnostics in driver"
+}
