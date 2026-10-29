@@ -1,0 +1,115 @@
+"""Private test-only Core process. All identity, signing and approvals are synthetic."""
+import hashlib,json,os,socket,sys,time
+from datetime import datetime,timedelta,timezone
+from pathlib import Path
+backend=Path(os.environ['D03_BACKEND_ROOT']).resolve();sys.path[:0]=[str(backend),str(backend/'core')]
+from adapters.capability_contracts import MaterialRef
+from adapters.multimodal.ui26_materials import DocumentRegistry
+from adapters.secretary_school.turn_auth import TurnSigner,TurnVerifier
+from assisthub_core.core_protocol import CoreClient,CoreSession
+from assisthub_core.enterprise_auth.grants import AuthoritySnapshot,FencedAuthorityPort,Grant
+from assisthub_core.enterprise_finance.repository import SQLiteRepository
+from assisthub_core.enterprise_finance.jobs import save_revision,begin_processing,complete_sourced_processing
+from assisthub_core.server import CoreServer
+from core.tests.test_material_authority import event
+from deploy.mimi_cli.enterprise_service import EnterpriseService
+root=Path(sys.argv[1]); control=socket.socket(fileno=int(sys.argv[2])); control.settimeout(120)
+asset=Path(os.environ['D03_PUBLIC_FINANCIAL_PDF']); metadata=json.loads((root/'extraction.json').read_text());pdf=asset.read_bytes(); assert len(pdf)==metadata['size'] and hashlib.sha256(pdf).hexdigest()==metadata['sha256']
+key=b'x'*32;signer=TurnSigner(key,owner='owner',chat='chat');sources=[];observed=[];start=datetime.now(timezone.utc).isoformat()
+server=CoreServer(root/'db',root/'blobs',root/'public.sock',host_socket_path=root/'host.sock',service_scopes={},material_turn_verifier=TurnVerifier(key,owner='owner',chat='chat'))
+bindings=server.install_native_enterprise_bindings();deadline=datetime.now(timezone.utc)+timedelta(minutes=20)
+grants=tuple(Grant('customer','owner','owner',kind,obj,action,deadline,False) for kind,obj,action in [('enterprise','context','read'),('financial_document','doc','read'),('financial_document','doc','write')])
+authority=FencedAuthorityPort(AuthoritySnapshot('owner',True,grants),server.notification_fence)
+def select(c,p,q,r):
+ if (c,p,q,r)!=('customer','owner','Revenue?','r1'):raise ValueError('test semantic selector mismatch')
+ return {'document_id':'doc','fact_ids':['revenue']}
+def answer(q,e):return 'Total revenue 2025: '+e['facts'][0]['payload']['value']+' USD million'
+service=EnterpriseService(server.store,bindings.session_context,material_listing=lambda c:[{'document_id':'doc','revision':'r1','title':'IBM 2025 Annual Report'}],finance_key=lambda c,d:c+':'+d,finance_selector=select,finance_answerer=answer).bind(server.services)
+server.start();stage=root/'stage';stage.mkdir(mode=0o700);(stage/'source.pdf').write_bytes(pdf)
+adopted=server.store.adopt_original(stage,staged_name='source.pdf',declared_mime='application/pdf',original_name='IBM-2025-Annual-Report.pdf',source_ref={'surface':'school-lark','event_id':'public-ibm'})
+assert adopted['sha256']==metadata['sha256']
+ref=dict(source_ref={'surface':'school-lark','event_id':'public-ibm'},revision='public-ibm',sha256=adopted['sha256'],mime='application/pdf',original_name='IBM-2025-Annual-Report.pdf',blob_ref=adopted['blob_ref'],fetched_at='2026-10-29T00:00:00Z',locators=[],kind='original')
+registry_root=root/'registry';registry_root.mkdir(mode=0o700);registry=DocumentRegistry(registry_root,'owner');registry.register(MaterialRef.from_dict(ref),pdf,category='document');del pdf
+point={k:metadata[k] for k in ('page','table','row','column')};doc='customer:doc';cell=dict(document_id=doc,revision='r1',**point,text=metadata['raw_value'],verification_status='unverified')
+repo=SQLiteRepository(server.store);save_revision(repo,doc,None,'r1',[cell]);job=begin_processing(repo,'public-job',doc,'r1');complete_sourced_processing(repo,'public-job',job['attempt'],doc,'r1',[dict(id='revenue',payload=dict(value=metadata['value'],currency='USD',unit='million',period=metadata['year']),sources=[cell])])
+client=CoreClient(root/'host.sock');current={'generation':0};read_query=None;processing_query=None
+
+def change():
+ global read_query,processing_query
+ gen=current['generation']+1;source=CoreSession(root/'host.sock').connect();sources.append(source)
+ challenge=source.material_authority('challenge',{});payload=dict(challenge=challenge,materials=[ref],actions=['read']);native=source.material_authority('issue',dict(payload=payload,credential=signer.issue(event('public-ibm'),'material_issue',payload)))
+ with server.notification_fence.hold():bindings.register(native,customer='customer',principal='owner',session='session',generation=gen,role='owner',authority=authority);current.update(selector=native['selector'],generation=gen)
+ payload=dict(binding=native,material=ref,action='read',tool='parse_document',arguments={'material_ref':ref});issued=source.material_authority('begin',dict(payload=payload,credential=signer.issue(event('public-ibm'),'material_read',payload)));read_query=dict(ticket=issued['ticket'],binding=native,material=ref,action='read')
+ principal={k:native[k] for k in ('owner','chat','profile','task')};principal['host']='synthetic-test-host'
+ binding=dict(contract='MM-PROCESS/1',principal=principal,material_ref=ref,operation='parse_document',arguments_sha256=hashlib.sha256(b'public-pdf-extraction').hexdigest(),attempt_id='attempt-'+str(gen),store_epoch='epoch')
+ approval=event('approval-'+str(gen),'Approve parsing this public report');payload=dict(binding=binding,allowed_actions=['release'],consent=dict(kind='explicit_processing_approval',event_id='approval-'+str(gen),action='parse_document'))
+ issued=source.material_authority('processing_begin',dict(binding=binding,envelope=dict(payload=payload,credential=signer.issue(approval,'processing_issue',payload))));processing_query=dict(ticket=issued['ticket'],binding=binding,action='release')
+ client.call('enterprise_finance',dict(selector=native['selector'],operation='answer',args=dict(question='Revenue?',revision='r1')))
+ service.register_original(native['selector'],document_id='doc',revision='r1',citation=point,material=ref,read_query=read_query,processing_query=processing_query,registry=registry)
+ return dict(selector=native['selector'],generation=gen,customer='customer',session='session')
+initial=change()
+def snapshot():
+ for token,row in list(service._original_handles.items()):
+  if not any(x[0]==token for x in observed):observed.append((token,row['stream'],row['stream'].fileno()))
+ return dict(active=len(service._original_handles),observed=[dict(fd=fd,closed=stream.closed) for _,stream,fd in observed])
+def negatives():
+ from assisthub_core.core_protocol import CoreError
+ def call(op,args,selector=None):return client.call('enterprise_finance',dict(selector=selector or current['selector'],operation=op,args=args))['payload']
+ def opened():
+  result=call('original_open',dict(document_id='doc',revision='r1',citation=point));row=service._original_handles[result['handle']];return result['handle'],row['stream']
+ def rejected(op,args,selector=None):
+  try:call(op,args,selector)
+  except CoreError as e:return e.code
+  raise AssertionError('expected Core denial')
+ closed_fds=[]
+ def closed(stream,fd):
+  until=time.monotonic()+4
+  while not stream.closed and time.monotonic()<until:time.sleep(.01)
+  assert stream.closed
+  try:os.fstat(fd)
+  except OSError as exc:
+   import errno
+   assert exc.errno==errno.EBADF;closed_fds.append(fd)
+  else:raise AssertionError('Core FD remains open')
+ token,stream=opened();fd=stream.fileno();bad_range=rejected('original_read',dict(handle=token,offset=0,length=262145));wrong=rejected('original_read',dict(handle=token,offset=0,length=1),'wrong-selector');assert not stream.closed
+ assert call('original_release',dict(handle=token))=={'released':True};closed(stream,fd)
+ assert sources[-1].material_authority('check',read_query)=={'allowed':True};assert sources[-1].material_authority('processing_release',processing_query)=={'allowed':True}
+ token,stream=opened();fd=stream.fileno();payload=dict(ticket=processing_query['ticket'],binding=processing_query['binding']);stop=event('stop-processing','/stop');sources[-1].material_authority('processing_revoke',dict(payload=payload,credential=signer.issue(stop,'processing_revoke',payload)));closed(stream,fd)
+ change();token,stream=opened();fd=stream.fileno();sources[-1].close();closed(stream,fd)
+ change();token,stream=opened();fd=stream.fileno();payload=dict(binding=sources_native());stop=event('stop-source','/stop');sources[-1].material_authority('revoke',dict(payload=payload,credential=signer.issue(stop,'material_revoke',payload)));closed(stream,fd)
+ change();token,stream=opened();fd=stream.fileno();change();closed(stream,fd)
+ return dict(range_denial=bad_range,wrong_selector_denial=wrong,explicit_close=True,read_and_processing_preserved=True,processing_revoke_closed=True,source_eof_closed=True,source_stop_closed=True,generation_replacement_closed=True,ebadf_observations=closed_fds,recovered_generation=current['generation'])
+def sources_native():return read_query['binding']
+def handle(op,args):
+ if op=='info':return dict(pid=os.getpid(),start=start,initial=initial,origins={name:sys.modules[name].__file__ for name in ('assisthub_core.server','assisthub_core.core_protocol','deploy.mimi_cli.enterprise_service')})
+ if op=='snapshot':return snapshot()
+ if op=='negatives':return negatives()
+ if op=='transition':return change()
+ if op=='permissions':return dict(read=sources[-1].material_authority('check',read_query),processing=sources[-1].material_authority('processing_release',processing_query))
+ if op=='eof':sources[-1].close();return {'closed':True}
+ if op=='shutdown':return {'stopping':True}
+ raise ValueError('unknown operation')
+def unique(pairs):
+ out={}
+ for k,v in pairs:
+  if k in out:raise ValueError('duplicate key')
+  out[k]=v
+ return out
+try:
+ stream=control.makefile('rb');last=0
+ while True:
+  line=stream.readline(65537)
+  if not line or len(line)>65536 or not line.endswith(b'\n'):break
+  request=None
+  try:
+   request=json.loads(line,object_pairs_hook=unique,parse_constant=lambda _:(_ for _ in ()).throw(ValueError()))
+   if type(request) is not dict or set(request)!={'id','op','args'} or type(request['id']) is not int or request['id']!=last+1 or request['id']>1000000 or type(request['op']) is not str or request['args']!={}:raise ValueError('invalid request')
+   last=request['id'];result=handle(request['op'],request['args']);response=dict(id=last,ok=True,result=result)
+  except Exception as exc:response=dict(id=request.get('id') if isinstance(request,dict) else None,ok=False,error=type(exc).__name__+': '+str(exc))
+  encoded=(json.dumps(response,separators=(',',':'),allow_nan=False)+'\n').encode()
+  if len(encoded)>65536:break
+  control.sendall(encoded)
+  if response['ok'] and request['op']=='shutdown':break
+finally:
+ for source in sources:source.close()
+ server.stop();control.close();print('CORE_CHILD_STOPPED',os.getpid(),flush=True)
