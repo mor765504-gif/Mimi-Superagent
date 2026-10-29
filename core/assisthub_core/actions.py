@@ -19,7 +19,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from . import contracts as c
-from .events import EVENT_FIELDS
+from .events import EVENT_FIELDS, _parse_instant
 from .tasks import TaskInputError
 
 # action_type -> permission level. move_event is the user's own calendar (P1); a
@@ -110,17 +110,25 @@ def _execute_move_event(conn, action, now):
         return False, {"reason": "event_not_found"}
     event = dict(zip(EVENT_FIELDS, row))
     new_start, new_end = payload.get("new_starts_at"), payload.get("new_ends_at")
-    if not new_start or not new_end or new_end <= new_start:
+    try:
+        start = _parse_instant(new_start, "new_starts_at")
+        end = _parse_instant(new_end, "new_ends_at")
+        start = start.astimezone(timezone.utc)
+        end = end.astimezone(timezone.utc)
+    except (TaskInputError, OverflowError):
         return False, {"reason": "invalid_new_times"}
+    if start >= end:
+        return False, {"reason": "invalid_new_times"}
+    new_start, new_end = _utc(start), _utc(end)
     if event["kind"] == "FIXED":
         return False, {"reason": "fixed_events_are_not_moved"}
     if event["status"] == "cancelled":
         return False, {"reason": "event_cancelled"}
     conn.execute("UPDATE events SET starts_at = ?, ends_at = ?, version = ?, updated_at = ? WHERE event_id = ?",
-                 (payload["new_starts_at"], payload["new_ends_at"], event["version"] + 1, _utc(now),
+                 (new_start, new_end, event["version"] + 1, _utc(now),
                   event["event_id"]))
     return True, {"event_id": event["event_id"], "from": {"starts_at": event["starts_at"], "ends_at": event["ends_at"]},
-                  "to": {"starts_at": payload["new_starts_at"], "ends_at": payload["new_ends_at"]}}
+                  "to": {"starts_at": new_start, "ends_at": new_end}}
 
 
 EXECUTORS = {"move_event": _execute_move_event}

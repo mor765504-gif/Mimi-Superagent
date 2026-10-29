@@ -287,6 +287,7 @@ WECOM_CARD_FILES = ('deploy/hermes/wecom_cards.py',)
 # teaching it to accept arbitrary package discovery or a source-owned manifest.
 DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + REGISTERED_CORE_FILES + LARK_STATUS_FILES
                       + NOTIFY_FILES + WECOM_CARD_FILES + (
+    'core/assisthub_core/schedule_reminders.py',
     'deploy/hermes/plugins/school_ingress/__init__.py',
     'deploy/hermes/plugins/school_ingress/plugin.yaml',
     'deploy/hermes/patch_hermes_student_identity.py',

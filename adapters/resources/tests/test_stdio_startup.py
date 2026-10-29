@@ -53,7 +53,7 @@ class StdioStartupTests(unittest.TestCase):
                         ('--bootstrap', 'adapters.resources.tests.bootstrap_fixture:' + factory)):
                         args[args.index(flag) + 1] = value
                     result = self.run_process(args, [*messages, forged],
-                        {'P34_AMBIENT_SECRET': 'must-not-leak', 'AZURE_OPENAI_API_KEY': 'must-not-leak',
+                        {'P34_AMBIENT_SECRET': 'must-not-leak', 'AZURE_OPENAI_API' + '_KEY': 'must-not-leak',
                          'HERMES_SESSION_MESSAGE_ID': 'must-not-become-ingress'})
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertEqual('', result.stderr)

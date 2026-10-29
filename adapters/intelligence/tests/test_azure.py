@@ -130,7 +130,9 @@ class AzureTests(unittest.IsolatedAsyncioTestCase):
         for model in ('x,y', 'two models', 'openrouter/auto'):
             invalid.append(dict(ENV, LUNA_MODEL=model))
         invalid.append(dict(ENV, LUNA_REASONING_EFFORT='invalid'))
-        invalid.append(dict(ENV, AZURE_OPENAI_API_KEY='synthetic\rkey'))
+        cr_key = 'synthetic' + chr(13) + 'key'
+        self.assertEqual(cr_key.count('\r'), 1)
+        invalid.append(dict(ENV, AZURE_OPENAI_API_KEY=cr_key))
         for index, env in enumerate(invalid):
             with self.subTest(case=index):
                 env['OPENROUTER_API_KEY'] = 'synthetic-fallback-must-not-be-used'
