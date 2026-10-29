@@ -111,6 +111,9 @@ def _score_pdf_parsed(gold, parsed, associations, pdf_bytes, bound):
         try:
             label_loc, value_loc = associations[label]
             label_loc, value_loc = tuple(label_loc), tuple(value_loc)
+            if any(len(loc) != 4 or any(type(x) is not int or x < 1 for x in loc)
+                   for loc in (label_loc, value_loc)):
+                raise ValueError('invalid association locator')
             label_cell, value_cell = indexed[label_loc], indexed[value_loc]
             raw = value_cell['text'].strip()
             # Do not interpret arbitrary surrounding prose or decimal scales.
@@ -181,8 +184,10 @@ def score_pdf_source(gold, pdf_bytes, associations, provider_facts=None, fact_re
                       and _number(fact['value']) is not None
                       and _number(fact['value']) == _number(reference['value']) == _number(fields[label]['decimal_value'])
                       and all(isinstance(reference[k], str) and bool(reference[k].strip()) and fact[k] == reference[k] for k in ('currency', 'unit', 'period'))
+                      and all(type(item['cell'][k]) is int and item['cell'][k] >= 1
+                              for k in ('page', 'table', 'row', 'column'))
                       and item['cell'] == expected_cell and result['fields'][label])
-            except (KeyError, TypeError, ValueError):
+            except (IndexError, KeyError, TypeError, ValueError):
                 pass
             checks[label] = bool(ok)
         result['provider_facts'] = checks

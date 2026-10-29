@@ -141,6 +141,61 @@ class PDFCandidateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 score_pdf_source(self.gold, self.data + b'x', self.mapping)
 
+    def _review66_inputs(self):
+        from types import ModuleType
+        doc = self.doc
+        class Source:
+            def __init__(self, data, pages): self.data, self.pages = data, pages
+        class Parser:
+            def parse(self, document_id, revision, source): return doc
+        module = ModuleType('adapters.enterprise_finance.pdf_parser')
+        module.PDFSource, module.PDFFinancialParser = Source, Parser
+        refs = {label: {'value': value, 'currency': 'USD', 'unit': 'million', 'period': '2025'}
+                for label, value in [('Sales', '1234'), ('Income', '56')]}
+        facts = {label: {'fact_ref': label, 'fact': dict(ref), 'cell': self.doc.cells[index].to_cf_cell()}
+                 for (label, ref), index in zip(refs.items(), (1, 3))}
+        return module, refs, facts
+
+    def test_epoch5_reject_coordinate_type_aliases(self):
+        from unittest.mock import patch
+        from candidate import score_pdf_source
+        module, refs, facts = self._review66_inputs()
+        with patch.dict('sys.modules', {'adapters.enterprise_finance.pdf_parser': module}):
+            for field in ('page', 'table', 'row', 'column'):
+                for alias_type in (bool, float):
+                    with self.subTest(kind='provider', field=field, alias=alias_type.__name__):
+                        bad = copy.deepcopy(facts)
+                        original = bad['Sales']['cell'][field]
+                        bad['Sales']['cell'][field] = alias_type(original)
+                        result = score_pdf_source(self.gold, self.data, self.mapping, bad, refs)
+                        self.assertFalse(result['provider_facts']['Sales'])
+                        self.assertFalse(result['pass'])
+            for locator_index in (0, 1):
+                for index in range(4):
+                    for alias_type in (bool, float):
+                        with self.subTest(kind='association', locator=locator_index, coordinate=index, alias=alias_type.__name__):
+                            mapping = copy.deepcopy(self.mapping)
+                            pair = [list(loc) for loc in mapping['Sales']]
+                            original = pair[locator_index][index]
+                            pair[locator_index][index] = alias_type(original)
+                            mapping['Sales'] = tuple(tuple(loc) for loc in pair)
+                            result = score_pdf_source(self.gold, self.data, mapping, facts, refs)
+                            self.assertFalse(result['fields']['Sales'])
+                            self.assertFalse(result['provider_facts']['Sales'])
+                            self.assertFalse(result['pass'])
+
+    def test_epoch5_empty_association_returns_failed_scores(self):
+        from unittest.mock import patch
+        from candidate import score_pdf_source
+        module, refs, facts = self._review66_inputs()
+        mapping = copy.deepcopy(self.mapping)
+        mapping['Sales'] = ()
+        with patch.dict('sys.modules', {'adapters.enterprise_finance.pdf_parser': module}):
+            result = score_pdf_source(self.gold, self.data, mapping, facts, refs)
+        self.assertFalse(result['fields']['Sales'])
+        self.assertFalse(result['provider_facts']['Sales'])
+        self.assertFalse(result['pass'])
+
     def test_reject_repeated_currency_symbol(self):
         self.doc.cells[1].text = '$1,234$'
         self.assertFalse(self.score()['fields']['Sales'])
