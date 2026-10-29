@@ -184,6 +184,13 @@ export function createEnterpriseSurface(ctx) {
   return () => { button.removeEventListener('click', toggle); body.hidden = false; delete ctx.slots.enterprise; surface.remove(); button.remove(); };
 }
 
+// Comparison is useful only when the host publishes a fenced generation.
+export function sameEnterpriseScope(a, b) {
+  return Number.isSafeInteger(a?.generation) && a.generation > 0 &&
+    Number.isSafeInteger(b?.generation) && b.generation > 0 &&
+    ['customer_id','principal_id','session_id','generation'].every(k => a[k] === b[k]);
+}
+
 // Default host producer. All authority comes from the authenticated context and
 // feature routes; a caller's explicit enterprise configuration takes precedence.
 export function startEnterpriseProducer(ctx) {
@@ -192,7 +199,7 @@ export function startEnterpriseProducer(ctx) {
   const status = doc.createElement('p'); status.setAttribute('role','status');
   status.textContent = '企业服务连接中…'; panel.append(status); (ctx.slots?.enterprise || ctx.root).append(panel);
   const controller = new AbortController(), configured = new Set(), operationScope = {};
-  let disposed = false, ownEvent = false;
+  let disposed = false, ownEvent = false, watch = null;
   const off = ctx.on('enterprise:configure', detail => { if (!ownEvent && detail?.id) configured.add(detail.id); });
   const emit = (id, config) => {
     if (disposed || configured.has(id)) return;
@@ -200,6 +207,7 @@ export function startEnterpriseProducer(ctx) {
     try { ctx.emit('enterprise:configure', {id, config}); } finally { ownEvent = false; }
   };
   const post = (base, action, body) => ctx.http(`/api/features/${base}/${action}`, {method:'POST', body, signal:controller.signal});
+  const releaseWatch = () => { const closing = watch; watch = null; if (closing) void ctx.http('/api/features/enterprise_access/watch/close', {method:'POST', body:closing, keepalive:true}).catch(() => {}); };
   const work = async () => {
     try {
       const access = await ctx.http('/api/features/enterprise_access/context', {signal:controller.signal});
@@ -208,11 +216,51 @@ export function startEnterpriseProducer(ctx) {
       if (access?.version !== 'enterprise-context/1' || !['session_id','customer_id','principal_id'].every(k => typeof access[k] === 'string' && access[k].trim() && access[k] === access[k].trim()) || !access.capabilities || !['finance','meetings','browser'].every(k => states.includes(access.capabilities[k]))) throw Error('企业上下文格式无效');
       const operations = access.operations;
       if (operations !== undefined && (!operations || typeof operations !== 'object' || Array.isArray(operations) || Object.entries(operations).some(([k,v]) => !k || !states.includes(v)))) throw Error('企业操作状态格式无效');
+      if (access.generation !== undefined && (!Number.isSafeInteger(access.generation) || access.generation < 1)) throw Error('企业代际格式无效');
+      if (access.watch_available !== undefined && typeof access.watch_available !== 'boolean') throw Error('企业观察状态格式无效');
+      if (access.watch_available === true) {
+        const first = await ctx.http('/api/features/enterprise_access/watch/open', {method:'POST', body:{}, signal:controller.signal});
+        if (first && typeof first.watch_id === 'string' && /^[0-9a-f]{32}$/.test(first.watch_id) && typeof first.stream_epoch === 'string' && first.stream_epoch.trim()) watch = {watch_id:first.watch_id, stream_epoch:first.stream_epoch, sequence:0};
+        if (disposed) { releaseWatch(); return; }
+        if (!first || Object.keys(first).sort().join() !== 'context,sequence,stream_epoch,type,version,watch_id' || first.version !== 'enterprise-watch/1' || first.type !== 'snapshot' || first.sequence !== 0 || typeof first.watch_id !== 'string' || !/^[0-9a-f]{32}$/.test(first.watch_id) || typeof first.stream_epoch !== 'string' || !first.stream_epoch.trim() || first.stream_epoch.length > 128 || !sameEnterpriseScope(access, first.context)) throw Error('企业观察快照无效');
+        const currentWatch = watch;
+        const loop = async () => {
+          try {
+            while (!disposed && watch === currentWatch) {
+              const frame = await ctx.http('/api/features/enterprise_access/watch/poll', {method:'POST', body:currentWatch, signal:controller.signal});
+              if (disposed || watch !== currentWatch) return;
+              const pending = frame && Object.keys(frame).sort().join() === 'sequence,stream_epoch,type,version' && frame.type === 'pending' && frame.sequence === 0;
+              const terminal = frame && Object.keys(frame).sort().join() === 'reason,sequence,stream_epoch,type,version' && frame.type === 'invalidate' && frame.sequence === 1 && ['binding_changed','authority_changed','revoked','expired','source_eof','stopped','server_closing','overflow'].includes(frame.reason);
+              if (frame?.version !== 'enterprise-watch/1' || frame.stream_epoch !== currentWatch.stream_epoch || (!pending && !terminal)) throw Error('企业观察帧无效');
+              if (terminal) { releaseWatch(); ctx.emit('enterprise:scope-changed', {}); return; }
+            }
+          } catch (error) {
+            if (!disposed && watch === currentWatch) { releaseWatch(); ctx.emit('enterprise:scope-changed', {}); }
+          }
+        };
+        void loop();
+      }
       const opState = name => operations === undefined ? 'available' : (operations[name] ?? 'unknown');
-      const invoke = (name, call) => (...args) => {
+      let invalidated = false;
+      const verifyScope = async () => {
+        if (access.generation === undefined) return; // legacy host cannot prove generation fencing
+        let fresh;
+        try { fresh = await ctx.http('/api/features/enterprise_access/context', {signal:controller.signal}); }
+        catch (error) { if (!disposed && !invalidated) { invalidated = true; ctx.emit('enterprise:scope-changed', {}); } throw error; }
+        if (disposed || !sameEnterpriseScope(access, fresh)) {
+          if (!disposed && !invalidated) { invalidated = true; ctx.emit('enterprise:scope-changed', {}); }
+          throw Error('企业身份已改变');
+        }
+      };
+      const invoke = (name, call) => async (...args) => {
         const state = opState(name);
-        if (state !== 'available') return Promise.reject(Error(`${name}: ${state}`));
-        return call(...args);
+        if (state !== 'available') throw Error(`${name}: ${state}`);
+        await verifyScope();
+        if (disposed) throw Error('企业身份已改变');
+        const value = await call(...args);
+        await verifyScope();
+        if (disposed) throw Error('企业身份已改变');
+        return value;
       };
       const operationNote = (label, names) => {
         if (operations === undefined) return;
@@ -221,6 +269,7 @@ export function startEnterpriseProducer(ctx) {
         panel.append(note);
       };
       status.textContent = `企业服务：财务 ${access.capabilities.finance} · 会议 ${access.capabilities.meetings} · 浏览器 ${access.capabilities.browser}`;
+      if (access.generation === undefined || access.watch_available !== true) { const note = doc.createElement('p'); note.setAttribute('role','status'); note.textContent = '当前宿主未提供可信代际观察；身份切换隔离未验证'; panel.append(note); }
       operationNote('财务操作', [['list_materials','列表'],['get_revision','读取'],['revise','修订'],['answer','问答'],['export','导出']]);
       operationNote('会议操作', [['load_transcript','加载'],['save_transcript','保存'],['get_minutes','纪要'],['confirm_action','任务确认']]);
       if (access.capabilities.finance === 'available' && !configured.has('enterprise_finance')) try {
@@ -232,13 +281,13 @@ export function startEnterpriseProducer(ctx) {
         emit('enterprise_finance', {mode:ctx.fixture?'fixture':'live', operationStore, operationScope, followSelection:true,
           onSelection: () => { selectionGeneration++; },
           materials:{list:invoke('list_materials',()=>ctx.http('/api/features/enterprise_finance/materials',{signal:controller.signal})),read:invoke('get_revision',r=>post('enterprise_finance','revision',r)),revise:invoke('revise',r=>post('enterprise_finance','revise',r))},
-          answers:{ask:invoke('answer',r=>post('enterprise_finance','answer',r)),exportRevision:invoke('export',async r=>{
+          answers:{ask:invoke('answer',r=>post('enterprise_finance','answer',r)),exportRevision:async r=>{
             const generation = selectionGeneration;
-            const result = await post('enterprise_finance','export',r);
+            const result = await invoke('export',r=>post('enterprise_finance','export',r))(r);
             if (!disposed && !controller.signal.aborted && generation === selectionGeneration && result?.outcome === 'success' && result.payload?.revision === r.revision && /^[A-Za-z0-9_-]{1,128}$/.test(result.payload?.export_id || ''))
               doc.defaultView.location.assign('/api/features/enterprise_finance/download?export_id=' + encodeURIComponent(result.payload.export_id));
             return result;
-          })},newKey:()=>crypto.randomUUID()});
+          }},newKey:()=>crypto.randomUUID()});
       } catch (error) { const p=doc.createElement('p'); p.setAttribute('role','status'); p.textContent='财务存储不可用：'+error.message; panel.append(p); }
       if (access.capabilities.meetings === 'available' && !configured.has('enterprise_meetings')) {
         const form=doc.createElement('form'), label=doc.createElement('label'), input=doc.createElement('input'), button=doc.createElement('button');
@@ -257,9 +306,10 @@ export function startEnterpriseProducer(ctx) {
         });
       }
     } catch (error) {
+      releaseWatch();
       if (!disposed) status.textContent = `企业上下文不可用：${error.message}`;
     }
   };
   void work();
-  return (options = {}) => { if (disposed) return; disposed=true; if (options.abort === false) { const timer = setTimeout(() => controller.abort(), 30000); timer?.unref?.(); } else controller.abort(); off(); panel.remove(); };
+  return (options = {}) => { if (disposed) return; disposed=true; releaseWatch(); if (options.abort === false) { const timer = setTimeout(() => controller.abort(), 30000); timer?.unref?.(); } else controller.abort(); off(); panel.remove(); };
 }
