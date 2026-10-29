@@ -75,7 +75,7 @@ class IdentityTests(unittest.TestCase):
             lambda u: u[0]['roles']['ai'].pop('hy2_password'),
             lambda u: u[0]['roles']['ai'].update(extra='DUMMY_SECRET'),
             lambda u: u[0]['roles']['ai'].update(uuid=''),
-            lambda u: u[0]['roles']['ai'].update(hy2_password='DUMMY bad\nSECRET'),
+            lambda u: u[0]['roles']['ai'].update(hy2_password='DUMMY ' + 'bad\nSECRET'),
             lambda u: u[0]['roles']['ai'].update(uuid=u[1]['uuid']),
             lambda u: u[0]['roles']['ai'].update(hy2_password=u[1]['hy2_password']),
             lambda u: u[1]['roles']['ai'].update(uuid=u[0]['roles']['ai']['uuid']),

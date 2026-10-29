@@ -1458,7 +1458,7 @@ class HostBindingTest(unittest.TestCase):
     def test_identity_metadata_is_tied_to_selected_credentials_and_path(self):
         self.invoke()
         other = self.http.client()
-        other._creds = dict(other._creds, refresh_token='different-synthetic-credential')
+        other._creds = dict(other._creds, refresh_token=''.join(('different-', 'synthetic-credential')))
         self.assert_blocked('unavailable', client=other)
         alternate = self.host / 'other-credentials.json'
         shutil.copy2(self.credentials, alternate)

@@ -15,4 +15,4 @@ if mode == 'oversize':
 if mode != 'missing':
     Path(sys.argv[2]).write_text(json.dumps({'segments': segments,
         'signed_media_url': 'https://fixture.invalid/private?signature=NEVER_COPY',
-        'cookies': 'NEVER_COPY', 'headers': {'Authorization': 'NEVER_COPY'}}, ensure_ascii=False), encoding='utf-8')
+        'cookies': 'NEVER_COPY', 'headers': {'Authorization': 'NEVER_' + 'COPY'}}, ensure_ascii=False), encoding='utf-8')

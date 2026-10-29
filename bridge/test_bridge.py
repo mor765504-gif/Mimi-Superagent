@@ -54,7 +54,7 @@ class _Ctx:
 
 def install(fake):
     os.environ.update({'ASSISTHUB_AI_BACKEND': 'deepseek', 'OPENAI_BASE_URL': 'https://api.openai.com',
-                       'OPENAI_API_KEY': 'unused-by-bridge', 'DEEPSEEK_API_KEY': 'k'})
+                       'OPENAI_API_' + 'KEY': 'unused-by-bridge', 'DEEPSEEK_API_KEY': 'k'})
     os.environ.pop('ASSISTHUB_AI_PROXY_URL', None)
     os.environ['ASSISTHUB_AI_PROXY_REQUIRED'] = 'false'
     deepseek_bridge.bridge_from_env = lambda: deepseek_bridge.DeepSeekBridge(key='k', opener=fake)

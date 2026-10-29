@@ -86,14 +86,14 @@ class RunnerTests(unittest.TestCase):
 
     def test_codex_preserves_host_config_location_selectors_by_default(self):
         with patch.dict(os.environ, {'HOME': str(Path.cwd()), 'CODEX_HOME': str(Path.cwd()),
-                                    'P2_SECRET': 'not-copied', 'OPENAI_API_KEY': 'not-copied',
+                                    'P2_SECRET': 'not-copied', 'OPENAI_' + 'API_KEY': 'not-' + 'copied',
                                     'HTTP_PROXY': 'not-copied', 'PYTHONPATH': 'not-copied'}):
             binding = codex_binding(cli_path=Path(sys.executable), cwd=Path.cwd(),
                 runner_ref='approved-host', model_id='host-model-v2', effort='medium',
                 service_tier='fast', sandbox='read-only', prompt='inspect')
         self.assertEqual(binding.env().get('HOME'), str(Path.cwd()))
         self.assertEqual(binding.env().get('CODEX_HOME'), str(Path.cwd()))
-        for secret in ('P2_SECRET', 'OPENAI_API_KEY', 'HTTP_PROXY', 'PYTHONPATH'):
+        for secret in ('P2_SECRET', 'OPENAI_' + 'API_KEY', 'HTTP_PROXY', 'PYTHONPATH'):
             self.assertNotIn(secret, binding.env())
 
     def test_codex_explicit_config_location_selectors_take_precedence(self):

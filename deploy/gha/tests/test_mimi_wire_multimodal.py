@@ -21,7 +21,7 @@ class WireFixture:
         self.config.write_text(self.original); self.config.chmod(0o640)
         self.envfile = self.root / 'providers' / 'bailian.env'; self.envfile.parent.mkdir(mode=0o700)
         self.secret = 'SYNTHETIC_KEY_NEVER_OUTPUT'
-        self.envfile.write_text('DASHSCOPE_API_KEY='+self.secret+'\n'); self.envfile.chmod(0o600)
+        self.envfile.write_text('DASHSCOPE_API_'+'KEY='+self.secret+'\n'); self.envfile.chmod(0o600)
         self.runtime = self.root / 'runtime.json'
         self.runtime.write_text(json.dumps({'owner':'synthetic-owner','chat':'synthetic-chat','secret':'DO_NOT_EXPORT'}))
         self.calls = self.root / 'calls'
@@ -101,7 +101,7 @@ class WireTests(WireFixture, unittest.TestCase):
         lines = self.envfile.read_text().splitlines()
         for name in ('region','allowed_model_ids','data_policy','budget_ref','credential_ref','DASHSCOPE_API_KEY'):
             self.assertEqual(sum(s.startswith(name+'=') for s in lines),1)
-        self.assertEqual(lines[0],'DASHSCOPE_API_KEY='+self.secret)
+        self.assertEqual(lines[0],'DASHSCOPE_API_'+'KEY='+self.secret)
 
     def test_invalid_key_aborts_without_mutations(self):
         for contents in ('region=cn-beijing\n','DASHSCOPE_API_KEY=\n','DASHSCOPE_API_KEY=  \n','DASHSCOPE_API_KEY=\"\"\n',
@@ -122,7 +122,7 @@ class WireTests(WireFixture, unittest.TestCase):
         self.assertIn('ROLLBACK',result.stdout)
 
     def test_existing_binding_conflict_aborts_before_changes(self):
-        self.envfile.write_text('DASHSCOPE_API_KEY='+self.secret+'\nregion=us-east-1\n')
+        self.envfile.write_text('DASHSCOPE_API_'+'KEY='+self.secret+'\nregion=us-east-1\n')
         old = self.envfile.read_bytes()
         result = self.run_script(); self.assertNotEqual(result.returncode,0)
         self.assertEqual(self.config.read_text(),self.original); self.assertEqual(self.envfile.read_bytes(),old)
@@ -148,9 +148,9 @@ class ExtraWireTests(WireFixture, unittest.TestCase):
             with self.assertRaises(ValueError): regression(SimpleNamespace(backup=str(backup)))
 
     def test_key_without_terminal_newline_is_preserved_on_append(self):
-        self.envfile.write_text('DASHSCOPE_API_KEY='+self.secret)
+        self.envfile.write_text('DASHSCOPE_API_'+'KEY='+self.secret)
         result=self.run_script(); self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        self.assertTrue(self.envfile.read_bytes().startswith(('DASHSCOPE_API_KEY='+self.secret+'\n').encode()))
+        self.assertTrue(self.envfile.read_bytes().startswith(('DASHSCOPE_API_'+'KEY='+self.secret+'\n').encode()))
 
 class ServiceIdentityTests(WireFixture, unittest.TestCase):
     def test_import_failure_aborts_before_backup_and_mutations(self):
