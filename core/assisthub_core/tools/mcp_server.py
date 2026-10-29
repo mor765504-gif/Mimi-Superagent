@@ -139,10 +139,11 @@ TOOL_SPECS = [
     {"name": "confirm_event", "description": "The user accepts a proposed work block; confirmed blocks are "
      "never moved by later planning. Check data.applied.",
      "inputSchema": {"type": "object", "properties": {
-         "event_id": {"type": "string"}, "expected_version": {"type": ["integer", "null"]}},
+         "event_id": {"type": "string"}, "expected_version": {"type": ["integer", "null"], "minimum": 1}},
          "required": ["event_id"], "additionalProperties": False}},
     {"name": "cancel_event", "description": "Cancel a commitment or a work block. Check data.applied.",
-     "inputSchema": {"type": "object", "properties": {"event_id": {"type": "string"}},
+     "inputSchema": {"type": "object", "properties": {"event_id": {"type": "string"},
+         "expected_version": {"type": ["integer", "null"], "minimum": 1}},
                      "required": ["event_id"], "additionalProperties": False}},
     {"name": "get_actions", "description": "Proposals and approvals: waiting_for_you (staged, nothing has "
      "happened), approved (agreed but not executed yet) and other.",
@@ -235,7 +236,14 @@ DAY_PLAN_TOOL_SPEC = {
                    "Does not change the task deadline or automatically roll unfinished work forward.",
     'inputSchema': {'type': 'object', 'properties': {
         'task_id': {'type': 'string'}, 'from_date': {'type': 'string', 'format': 'date'},
-        'to_date': {'type': 'string', 'format': 'date'}},
+        'to_date': {'type': 'string', 'format': 'date'},
+        'expected_plans': {'type': ['array', 'null'], 'items': {
+            'type': 'object', 'properties': {
+                'plan_id': {'type': 'string'}, 'minutes': {'type': 'integer'},
+                'plan_run_id': {'type': 'string'}, 'status': {'type': 'string', 'enum': ['planned', 'locked']},
+                'updated_at': {'type': 'string'}},
+            'required': ['plan_id', 'minutes', 'plan_run_id', 'status', 'updated_at'],
+            'additionalProperties': False}}},
         'required': ['task_id', 'from_date', 'to_date'], 'additionalProperties': False}}
 if DAY_PLAN_TOOL_SPEC['name'] in EXPOSED_TOOLS:
     TOOL_SPECS.append(DAY_PLAN_TOOL_SPEC)
