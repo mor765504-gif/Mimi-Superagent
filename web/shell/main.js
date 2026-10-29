@@ -1,7 +1,7 @@
 import { http } from '../shared/http.js';
 import { createRuntime } from './runtime.js';
 import { mountPrototype } from './prototype.js';
-import { startEnterpriseProducer } from './enterprise.js';
+import { startEnterpriseProducer, createEnterpriseSurface } from './enterprise.js';
 import { featureEntries } from './feature-registry.generated.js';
 
 const root = document.querySelector('#app');
@@ -19,9 +19,10 @@ try {
   const context = await http('/api/context');
   const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true,
     ui: { toast, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
-  let stopped = false, stopEnterprise = () => {};
-  addEventListener('pagehide', () => { stopped = true; stopEnterprise(); runtime.dispose(); }, { once: true });
+  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {};
+  addEventListener('pagehide', () => { stopped = true; offScope(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
   runtime.attachPrototype(mountPrototype(runtime.ctx));
+  stopSurface = createEnterpriseSurface(runtime.ctx);
   if (!context.fixture) document.querySelector('.mebtn .who b').textContent = context.auth.profile?.display_name || '访客';
   const banner = document.createElement('div'); banner.className = 'shell-mode'; banner.setAttribute('role', 'status');
   banner.textContent = context.fixture ? 'FIXTURE · 样例交互，未连接真实服务' : '本地组合候选 · 服务状态见各功能回执';
@@ -36,6 +37,14 @@ try {
   // Deliberate public integration port for producers and isolated browser tests.
   window.ui26 = Object.freeze({ ctx: runtime.ctx, mounted: [...runtime.mounted], failed, ready: true });
   stopEnterprise = startEnterpriseProducer(runtime.ctx);
+  // A trusted host that changes enterprise identity in-place must signal this
+  // after changing its binding. Retire all old consumers synchronously.
+  offScope = runtime.ctx.on('enterprise:scope-changed', () => {
+    if (stopped) return;
+    stopEnterprise({abort:false});
+    for (const id of ['enterprise_finance','enterprise_meetings','browser_runtime']) runtime.ctx.emit('enterprise:configure', {id,config:{}});
+    stopEnterprise = startEnterpriseProducer(runtime.ctx);
+  });
   runtime.ctx.emit('shell:ready', { mounted: [...runtime.mounted] });
 } catch (error) {
   if (error.code !== 'RUNTIME_DISPOSED') {

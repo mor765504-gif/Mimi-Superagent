@@ -5,6 +5,10 @@ TrustedFinance is an in-process implementation; its context factory must fence
 identity, policy, Core writer lock and transaction for the whole operation.
 """
 from copy import deepcopy
+import base64
+import hashlib
+import re
+from server.app import Response
 from server.shared.transport import ApiError
 
 
@@ -157,5 +161,30 @@ def register(app):
                     raise ApiError(502, 'INVALID_FINANCE_RESPONSE', 'Finance success response does not match request')
             return result
         return run
+    @app.route('GET', '/api/features/enterprise_finance/download')
+    def download(request):
+        if not request.auth.get('authenticated') or not request.auth.get('principal'):
+            raise ApiError(401, 'AUTH_REQUIRED', 'Trusted host identity is required')
+        values = request.query.get('export_id')
+        if set(request.query) != {'export_id'} or not isinstance(values, list) or len(values) != 1 or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', values[0]):
+            raise ApiError(400, 'INVALID_FINANCE_REQUEST', 'Invalid export identifier')
+        service = app.services.get('enterprise_finance')
+        if service is None or not callable(getattr(service, 'call', None)):
+            raise ApiError(503, 'FINANCE_UNAVAILABLE', 'Finance service is not configured')
+        try:
+            result = service.call('download', {'export_id': values[0]}, deepcopy(request.auth))
+            payload = result['payload']
+            if result['version'] != 'c-f/1.0' or result['outcome'] != 'success' or result['reason'] is not None or payload['export_id'] != values[0] or not isinstance(payload['revision'], str) or not payload['revision']:
+                raise ValueError('invalid receipt')
+            data = base64.b64decode(payload['data'], validate=True)
+            if len(data) > 16 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != payload['sha256']:
+                raise ValueError('invalid payload')
+        except ApiError:
+            raise
+        except PermissionError:
+            raise ApiError(403, 'FINANCE_DENIED', 'Finance authorization denied') from None
+        except Exception:
+            raise ApiError(503, 'FINANCE_DOWNLOAD_UNAVAILABLE', 'Authorized export is unavailable') from None
+        return Response(data, 'application/json', headers={'Content-Disposition':'attachment; filename="finance-export.json"'})
     for operation, (method, path, fields) in routes.items():
         app.route(method, path)(handler(operation, fields))

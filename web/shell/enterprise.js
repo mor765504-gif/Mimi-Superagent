@@ -6,7 +6,7 @@ export function mountEnterprise(ctx, id, config = {}) {
   const heading = doc.createElement('h2');
   heading.textContent = ({enterprise_finance:'企业财务', enterprise_meetings:'企业会议', browser_runtime:'浏览器运行'})[id];
   container.append(heading);
-  ctx.root.append(container);
+  (ctx.slots?.enterprise || ctx.root).append(container);
   const cleanups = [];
   let disposed = false;
   const unavailable = (name, error) => {
@@ -163,13 +163,34 @@ export function enterpriseFeature(id, config) {
   }};
 }
 
+// The existing detail panel owns the scrollable surface and its normal controls.
+export function createEnterpriseSurface(ctx) {
+  const body = ctx.slots['p-body'], panel = ctx.slots.panel;
+  if (!body || !panel) throw Error('enterprise panel slots unavailable');
+  const doc = ctx.root.ownerDocument, header = panel.querySelector('.t-head');
+  if (!header || !body.parentElement) throw Error('enterprise panel layout unavailable');
+  const button = doc.createElement('button');
+  button.type = 'button'; button.className = 'ghost enterprise-nav'; button.textContent = '企业';
+  button.setAttribute('aria-pressed', 'false');
+  const surface = doc.createElement('div'); surface.className = 'enterprise-surface';
+  surface.hidden = true; surface.setAttribute('aria-label', '企业服务');
+  header.append(button); body.parentElement.append(surface); ctx.slots.enterprise = surface;
+  const toggle = () => {
+    const show = surface.hidden;
+    surface.hidden = !show; body.hidden = show;
+    button.setAttribute('aria-pressed', String(show));
+  };
+  button.addEventListener('click', toggle);
+  return () => { button.removeEventListener('click', toggle); body.hidden = false; delete ctx.slots.enterprise; surface.remove(); button.remove(); };
+}
+
 // Default host producer. All authority comes from the authenticated context and
 // feature routes; a caller's explicit enterprise configuration takes precedence.
 export function startEnterpriseProducer(ctx) {
   const doc = ctx.root.ownerDocument, panel = doc.createElement('section');
   panel.dataset.enterpriseProducer = '';
   const status = doc.createElement('p'); status.setAttribute('role','status');
-  status.textContent = '企业服务连接中…'; panel.append(status); ctx.root.append(panel);
+  status.textContent = '企业服务连接中…'; panel.append(status); (ctx.slots?.enterprise || ctx.root).append(panel);
   const controller = new AbortController(), configured = new Set(), operationScope = {};
   let disposed = false, ownEvent = false;
   const off = ctx.on('enterprise:configure', detail => { if (!ownEvent && detail?.id) configured.add(detail.id); });
@@ -207,9 +228,17 @@ export function startEnterpriseProducer(ctx) {
         const storage = doc.defaultView.sessionStorage;
         const prefix = 'enterprise-finance:' + JSON.stringify([access.customer_id,access.principal_id,access.session_id]) + ':';
         const operationStore = {getItem:k=>storage.getItem(prefix+k),setItem:(k,v)=>storage.setItem(prefix+k,v),removeItem:k=>storage.removeItem(prefix+k)};
+        let selectionGeneration = 0;
         emit('enterprise_finance', {mode:ctx.fixture?'fixture':'live', operationStore, operationScope, followSelection:true,
+          onSelection: () => { selectionGeneration++; },
           materials:{list:invoke('list_materials',()=>ctx.http('/api/features/enterprise_finance/materials',{signal:controller.signal})),read:invoke('get_revision',r=>post('enterprise_finance','revision',r)),revise:invoke('revise',r=>post('enterprise_finance','revise',r))},
-          answers:{ask:invoke('answer',r=>post('enterprise_finance','answer',r)),exportRevision:invoke('export',r=>post('enterprise_finance','export',r))},newKey:()=>crypto.randomUUID()});
+          answers:{ask:invoke('answer',r=>post('enterprise_finance','answer',r)),exportRevision:invoke('export',async r=>{
+            const generation = selectionGeneration;
+            const result = await post('enterprise_finance','export',r);
+            if (!disposed && !controller.signal.aborted && generation === selectionGeneration && result?.outcome === 'success' && result.payload?.revision === r.revision && /^[A-Za-z0-9_-]{1,128}$/.test(result.payload?.export_id || ''))
+              doc.defaultView.location.assign('/api/features/enterprise_finance/download?export_id=' + encodeURIComponent(result.payload.export_id));
+            return result;
+          })},newKey:()=>crypto.randomUUID()});
       } catch (error) { const p=doc.createElement('p'); p.setAttribute('role','status'); p.textContent='财务存储不可用：'+error.message; panel.append(p); }
       if (access.capabilities.meetings === 'available' && !configured.has('enterprise_meetings')) {
         const form=doc.createElement('form'), label=doc.createElement('label'), input=doc.createElement('input'), button=doc.createElement('button');
@@ -232,5 +261,5 @@ export function startEnterpriseProducer(ctx) {
     }
   };
   void work();
-  return () => { if (disposed) return; disposed=true; controller.abort(); off(); panel.remove(); };
+  return (options = {}) => { if (disposed) return; disposed=true; if (options.abort === false) { const timer = setTimeout(() => controller.abort(), 30000); timer?.unref?.(); } else controller.abort(); off(); panel.remove(); };
 }
