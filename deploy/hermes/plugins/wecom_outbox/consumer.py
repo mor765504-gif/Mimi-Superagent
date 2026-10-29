@@ -30,6 +30,32 @@ PERSIST_ATTEMPTS = 3
 PREDECESSOR_TIMEOUT = 86400
 PREDECESSOR_ALERT = '有一条消息没能发出，请到私聊找我重发。'
 
+# Derived offline from the maintained v1-v18 migrations. The digest covers
+# sqlite_schema SQL and SQLite's generated autoindexes, plus table columns,
+# foreign keys, index membership and index columns. It excludes root pages and
+# the unstable sequence field in pragma_index_list.
+_SCHEMA18_STRUCTURE_SHA256 = 'c877f79b22eed1b61202b20424319cbcbadfb118f6f6e2cadc8adfeaac9586aa'
+
+
+def _verified_schema18(conn):
+    objects = [list(row) for row in conn.execute(
+        'SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name LIMIT 171')]
+    if len(objects) != 170:
+        return False
+    tables, indexes = {}, {}
+    for kind, name, table, sql in objects:
+        if kind == 'table':
+            columns = [list(row) for row in conn.execute('SELECT * FROM pragma_table_xinfo(?)', (name,))]
+            foreign = [list(row) for row in conn.execute('SELECT * FROM pragma_foreign_key_list(?)', (name,))]
+            members = [list(row)[1:] for row in conn.execute('SELECT * FROM pragma_index_list(?)', (name,))]
+            tables[name] = {'columns':columns, 'foreign_keys':foreign,
+                            'indexes':sorted(members, key=lambda row:row[0])}
+        elif kind == 'index':
+            indexes[name] = [list(row) for row in conn.execute('SELECT * FROM pragma_index_xinfo(?)', (name,))]
+    structure = {'objects':objects, 'tables':tables, 'indexes':indexes}
+    encoded = json.dumps(structure, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()
+    return hashlib.sha256(encoded).hexdigest() == _SCHEMA18_STRUCTURE_SHA256
+
 
 def connected(adapter) -> bool:
     return (adapter is not None and bool(adapter.is_connected) and
@@ -189,7 +215,13 @@ class OfflineNotificationStore:
         conn = sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)
         try:
             conn.execute('PRAGMA query_only=ON')
+            conn.execute('BEGIN')  # One read-only snapshot for version and full structure.
             version = conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()
+            if version == ('18',):
+                if not _verified_schema18(conn):
+                    raise RuntimeError('notification_schema_unknown')
+                self._check()
+                return False
             if version != (str(SCHEMA_VERSION),):
                 raise RuntimeError('notification_schema_unknown')
             row = conn.execute('SELECT 1 FROM ui26_notifications WHERE outbox_id=?', (mid,)).fetchone()

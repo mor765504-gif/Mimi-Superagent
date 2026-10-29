@@ -476,12 +476,13 @@ class CoreServer:
         self._sock_server = None
         try:
             from .notification_delivery import NotificationFence, NotificationDelivery
-            self.notification_fence=NotificationFence(str(db_path)+'.notification-fence')
-            # Provision the same owner-only lock inode before an offline reader
-            # can be handed this Store identity. Readers never create it.
-            with self.notification_fence.hold():
-                pass
-            self.store.notification_fence=self.notification_fence
+            self.notification_fence = getattr(self.store, 'notification_fence', None)
+            if self.notification_fence is None:
+                # RecoveryStore deliberately bypasses ordinary Store startup.
+                self.notification_fence = NotificationFence(os.path.realpath(db_path)+'.notification-fence')
+                with self.notification_fence.hold():
+                    pass
+                self.store.notification_fence = self.notification_fence
             self.notification_delivery=NotificationDelivery(self.store,self.notification_fence,notification_delivery_port)
             if recovery_record is not None:
                 from .memory_service import _LIVE_GUARDS

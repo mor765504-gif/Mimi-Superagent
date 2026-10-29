@@ -417,27 +417,28 @@ class Store:
             )
 
         try:
-            # Pin a descriptor before SQLite opens the path and verify that the
-            # pathname still identifies it immediately after the open. Retain
-            # the descriptor for the lifetime of the SQLite connection.
+            from .notification_delivery import NotificationFence
             self.database_path = os.path.realpath(self.db_path)
-            self._database_fd = os.open(self.database_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
-            try:
-                before = os.fstat(self._database_fd)
-                self.conn = _connect(self.database_path, readonly=False)
+            self.notification_fence = NotificationFence(self.database_path + '.notification-fence')
+            with self.notification_fence.hold():
+                # Retain the pinned descriptor across the SQLite connection lifetime.
+                self._database_fd = os.open(self.database_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
                 try:
-                    after = os.stat(self.database_path, follow_symlinks=False)
-                    if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
-                        raise RuntimeError('core_database_identity_changed_during_open')
-                    self.database_identity = (before.st_dev, before.st_ino)
-                    _check_schema_version(self.conn, readonly=False)
+                    before = os.fstat(self._database_fd)
+                    self.conn = _connect(self.database_path, readonly=False)
+                    try:
+                        after = os.stat(self.database_path, follow_symlinks=False)
+                        if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+                            raise RuntimeError('core_database_identity_changed_during_open')
+                        self.database_identity = (before.st_dev, before.st_ino)
+                        _check_schema_version(self.conn, readonly=False)
+                    except BaseException:
+                        self.conn.close()
+                        raise
                 except BaseException:
-                    self.conn.close()
+                    os.close(self._database_fd)
+                    self._database_fd = -1
                     raise
-            except BaseException:
-                os.close(self._database_fd)
-                self._database_fd = -1
-                raise
         except BaseException:
             fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
             os.close(self._lock_fd)
