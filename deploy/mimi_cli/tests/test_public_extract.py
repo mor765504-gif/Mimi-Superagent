@@ -71,6 +71,36 @@ class CoreFoundationClosureTests(_PublicExtractFixture, unittest.TestCase):
 
 
 class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
+    def test_schedule_reminder_exact_bytes_and_installed_import(self):
+        name = 'core/assisthub_core/schedule_reminders.py'
+        result = check.extract_payload(REPO, self.destination, profile='synthetic')
+        self.assertEqual(result['state'], 'extracted', result)
+        self.assertIn(name, result['relative_paths'])
+        self.assertEqual((self.destination/name).read_bytes(), (REPO/name).read_bytes())
+        root = self.base/'installed'
+        config = self.base/'desired.json'
+        config.write_text(json.dumps(dict(version=1, profile='synthetic', timezone='UTC',
+            model=dict(provider='synthetic', model='synthetic',
+                       credential_ref=dict(file=str(self.base/'absent.json'), key='api_key')),
+            lark=dict(enabled=False), google_accounts=[], memory=dict(owner_ref='synthetic-owner',
+                owner_user_id='synthetic-user', bindings={
+                    'work':dict(scope='work:synthetic', read=True, write=True)}),
+            search_backend='disabled', packs=[])))
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1',
+                   PYTHONPATH=os.pathsep.join((str(self.destination/'core'), str(self.destination))))
+        child = subprocess.run([sys.executable, '-B', '-m', 'deploy.mimi_cli', 'install',
+            '--root', str(root), '--config', str(config)], cwd=self.base, env=env,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=45)
+        self.assertEqual(child.returncode, 0, child.stdout+child.stderr)
+        installed = root/'app'/name
+        self.assertEqual(installed.read_bytes(), (REPO/name).read_bytes())
+        env['PYTHONPATH'] = os.pathsep.join((str(root/'app/core'), str(root/'app')))
+        child = subprocess.run([sys.executable, '-B', '-c',
+            'import assisthub_core.schedule_reminders as s; print(s.__file__)'],
+            cwd=self.base, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        self.assertEqual(child.returncode, 0, child.stdout+child.stderr)
+        self.assertEqual(Path(child.stdout.strip()), installed)
+
     def test_exact_payload_source_layout_and_generated_plugin_mapping(self):
         expected_lark = (
             'adapters/lark_status/__init__.py',
@@ -153,9 +183,9 @@ print(json.dumps(origins, sort_keys=True))
             for plugin,name in profile_members})
         # B15 + 24 School leaves + 17 current Core lifecycle dependencies.
         # Student's accepted 173-path baseline remains fixed above.
-        self.assertEqual(len(PATHS), 260)
+        self.assertEqual(len(PATHS), 261)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 266)
+        self.assertEqual(len(compiled), 267)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
