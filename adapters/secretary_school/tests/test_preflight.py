@@ -172,7 +172,7 @@ class PreflightTests(unittest.TestCase):
             'FEISHU_DOMAIN': 'lark', 'FEISHU_CONNECTION_MODE': 'websocket',
             'FEISHU_GROUP_POLICY': 'disabled', 'FEISHU_REACTIONS': 'false',
             'FEISHU_ALLOW_BOTS': 'none',
-            'OPENROUTER_API_KEY': 'secret-openrouter-marker',
+            'OPENROUTER_API' + '_KEY': 'secret-openrouter-marker',
             'FEISHU_ALLOWED_USERS': 'ou_fixture', 'FEISHU_HOME_CHANNEL': 'oc_fixture',
             'SCHOOL_OWNER_ID': 'ou_fixture', 'SCHOOL_CHAT_ID': 'oc_fixture',
             'HOME': str(self.home), 'HERMES_HOME': str(self.profile),

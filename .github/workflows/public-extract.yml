@@ -18,7 +18,8 @@ jobs:
     name: finite offline CLI (${{ matrix.platform }})
     # Fork PRs never execute on persistent agents; same rule as convergence-tests.
     runs-on: ${{ fromJSON((inputs.runner_mode == 'github-hosted' || vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && format('["{0}"]', matrix.os) || matrix.self_hosted) }}
-    timeout-minutes: 15
+    # A cold PR cannot seed the main-only cache; allow time for install and checks.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -36,24 +37,51 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONNOUSERSITE: '1'
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          path: public-extract-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
+      - name: Determine documentation-only routing
+        id: route
+        working-directory: public-extract-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          full=true
+          if [[ "$EVENT_NAME" == pull_request ]] &&
+             git diff --no-renames --name-status -z "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/ci-paths" &&
+             git diff --no-renames --unified=1000000 "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/ci-diff" &&
+             git show "$BASE_SHA:.github/scripts/ci_doc_route.py" > "$RUNNER_TEMP/ci-doc-route.py" &&
+             python3 "$RUNNER_TEMP/ci-doc-route.py" "$RUNNER_TEMP/ci-paths" "$RUNNER_TEMP/ci-diff"; then
+            full=false
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+      - name: Validate documentation changes
+        if: steps.route.outputs.full == 'false'
+        working-directory: public-extract-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --check "$BASE_SHA" "$HEAD_SHA"
+          python3 "$RUNNER_TEMP/ci-doc-route.py" --validate "$RUNNER_TEMP/ci-paths"
       - name: Allocate private job/run/attempt directory without ambient Python
+        if: steps.route.outputs.full != 'false'
         run: |
           umask 077
           canonical_temp=$(cd "$RUNNER_TEMP" && pwd -P)
           task_root=$(mktemp -d "$canonical_temp/public-extract-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-$RUNNER_OS-XXXXXX")
           mkdir "$task_root/evidence" "$task_root/tmp" "$task_root/home" "$task_root/dependency-home"
           printf 'PE_ROOT=%s\n' "$task_root" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          path: public-extract-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
       - uses: actions/setup-python@v5
-        if: runner.environment != 'self-hosted'
+        if: steps.route.outputs.full != 'false' && runner.environment != 'self-hosted'
         with:
           python-version: '3.11'
       - name: Set up relocatable isolated Python on the existing agent
-        if: runner.environment == 'self-hosted'
+        if: steps.route.outputs.full != 'false' && runner.environment == 'self-hosted'
         uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7; convergence-tests pin
         env:
           HOME: ${{ env.PE_ROOT }}/dependency-home
@@ -66,9 +94,10 @@ jobs:
           venv-path: ${{ env.PE_ROOT }}/venv
           enable-cache: false
       - name: Prepare hosted fallback venv
-        if: runner.environment != 'self-hosted'
+        if: steps.route.outputs.full != 'false' && runner.environment != 'self-hosted'
         run: python -m venv "$PE_ROOT/venv" < /dev/null
       - name: Verify explicit Python with clean environment and seed only its venv
+        if: steps.route.outputs.full != 'false'
         env:
           PE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
@@ -109,23 +138,51 @@ jobs:
             "$seed_exit" > "$PE_ROOT/evidence/ensurepip-exit.json"
           cat "$PE_ROOT/evidence/ensurepip.log"
           exit "$seed_exit"
-      - name: Install repository-pinned host prerequisites
+      - name: Identify locked dependency cache
+        if: steps.route.outputs.full != 'false'
+        id: dependency-cache
         run: |
+          "$PE_ROOT/venv/bin/python" - <<'PYCODE'
+          import hashlib, os, platform, sys, sysconfig
+          from pathlib import Path
+          lock = Path(os.environ['PE_SOURCE']) / 'adapters/secretary_school/ci-requirements.lock'
+          identity = '|'.join((platform.system(), platform.machine(), sys.implementation.cache_tag,
+                               sysconfig.get_platform(), sysconfig.get_config_var('SOABI') or ''))
+          key = hashlib.sha256((identity + '|' + hashlib.sha256(lock.read_bytes()).hexdigest()).encode()).hexdigest()
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('key=' + key + '\n')
+          PYCODE
+      - name: Restore trusted dependency download cache
+        if: steps.route.outputs.full != 'false'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.PE_ROOT }}/pip-cache
+          key: secretary-pip-v1-${{ steps.dependency-cache.outputs.key }}
+      - name: Install repository-pinned host prerequisites
+        if: steps.route.outputs.full != 'false'
+        run: |
+          echo "Preparing hash-locked host prerequisites in the isolated venv."
           set +e
           env -i PATH="$PE_ROOT/venv/bin:/usr/bin:/bin" \
             HOME="$PE_ROOT/dependency-home" TMPDIR="$PE_ROOT/tmp" \
-            PIP_CONFIG_FILE=/dev/null PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
-            "$PE_ROOT/venv/bin/python" -m pip install --disable-pip-version-check \
-              --no-input --no-cache-dir --retries 0 --index-url https://pypi.org/simple \
-              -r "$PE_SOURCE/adapters/secretary_school/requirements.txt" \
-              > "$PE_ROOT/evidence/dependencies.log" 2>&1 < /dev/null
-          dependency_exit=$?
+            PIP_CONFIG_FILE=/dev/null PIP_CACHE_DIR="$PE_ROOT/pip-cache" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+            "$PE_ROOT/venv/bin/python" -u -m pip install --disable-pip-version-check \
+              --no-input --require-hashes --only-binary=:all: --progress-bar off --retries 0 --index-url https://pypi.org/simple \
+              -r "$PE_SOURCE/adapters/secretary_school/ci-requirements.lock" \
+              2>&1 < /dev/null | tee "$PE_ROOT/evidence/dependencies.log"
+          dependency_exit=${PIPESTATUS[0]}
           set -e
           printf '{"phase":"host_dependencies","actual_exit_code":%s}\n' \
             "$dependency_exit" > "$PE_ROOT/evidence/dependency-exit.json"
-          cat "$PE_ROOT/evidence/dependencies.log"
           exit "$dependency_exit"
+      - name: Save trusted dependency download cache
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.dependency-cache.outputs.key != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.PE_ROOT }}/pip-cache
+          key: secretary-pip-v1-${{ steps.dependency-cache.outputs.key }}
       - name: Run exactly ten finite extraction checks, without skips
+        if: steps.route.outputs.full != 'false'
         run: |
           cat > "$PE_ROOT/runner.py" <<'PY'
           import contextlib
@@ -209,7 +266,7 @@ jobs:
           fi
           exit "$test_exit"
       - name: Retain only synthetic diagnostics
-        if: always()
+        if: always() && steps.route.outputs.full != 'false'
         uses: actions/upload-artifact@v4
         with:
           name: public-extract-${{ matrix.os }}-${{ github.run_attempt }}

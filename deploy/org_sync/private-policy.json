@@ -248,6 +248,9 @@
     "adapters/capability_contracts/tests/test_contracts.py": [
       "'needs_authorization': 'unavailable'"
     ],
+    "adapters/multimodal/ui26_asr.py": [
+      "'needs_authorization': 'needs_authorization'"
+    ],
     "adapters/intelligence/tests/test_azure.py": [
       "synthetic\\rkey"
     ],
@@ -255,10 +258,12 @@
       "refresh-1"
     ],
     "adapters/intelligence/tests/test_stdio_env.py": [
-      "ambient-secret"
+      "ambient-secret",
+      "'OPENROUTER_API_KEY': 'ambient-secret'"
     ],
     "adapters/intelligence/tests/test_transport.py": [
-      "Bearer synthetic-secret"
+      "Bearer synthetic-secret",
+      "'Authorization': 'Bearer synthetic-secret'"
     ],
     "adapters/mimi_desk/test_delegated_ingress.py": [
       "default-profile-test-key"
@@ -268,7 +273,8 @@
     ],
     "adapters/multimodal/tests/test_filetrans.py": [
       "Bearer synthetic",
-      "ss://temporary/synthetic/"
+      "ss://temporary/synthetic/",
+      "'Authorization':'Bearer synthetic'"
     ],
     "adapters/p34_host/tests/test_document_readback.py": [
       "Bearer dedicated-token",
@@ -295,7 +301,8 @@
       "unused-by-bridge"
     ],
     "core/assisthub_core/tools/attendance.py": [
-      "Bearer %s"
+      "Bearer %s",
+      "\"Authorization\": \"Bearer %s\""
     ],
     "core/tests/test_travel_contracts.py": [
       "Bearer private"

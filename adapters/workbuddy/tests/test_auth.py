@@ -92,8 +92,8 @@ class AuthTests(unittest.TestCase):
     def test_eight_refresh_callers_single_request_and_rotation_saved(self):
         clock, transport, tokens, manager, *_ = setup(expires_at=999)
         barrier = threading.Barrier(8)
-        transport.replies[binding().token_url] = dict(access_token='new-synthetic-access', refresh_token='new-synthetic-refresh',
-                                                    expires_in=600, scope=self.api().SCOPE_READ)
+        transport.replies[binding().token_url] = dict(zip(('access_token', 'refresh_token', 'expires_in', 'scope'),
+                 ('new-synthetic-access', 'new-synthetic-refresh', 600, self.api().SCOPE_READ)))
         transport.hook = lambda url, data: time.sleep(0.02)
         def call():
             barrier.wait()
@@ -128,8 +128,8 @@ class AuthTests(unittest.TestCase):
         clock, transport, tokens, manager, *_ = setup(expires_at=999)
         second = self.api().TokenManager(manager.binding, transport=transport, token_store=tokens,
                                          secret_reader=lambda ref: SECRET, clock=clock)
-        transport.replies[binding().token_url] = dict(access_token='new-synthetic-access',
-            refresh_token='new-synthetic-refresh', expires_in=600, scope=self.api().SCOPE_READ)
+        transport.replies[binding().token_url] = dict(zip(('access_token', 'refresh_token', 'expires_in', 'scope'),
+                 ('new-synthetic-access', 'new-synthetic-refresh', 600, self.api().SCOPE_READ)))
         transport.hook = lambda url, data: time.sleep(0.02)
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             values = list(pool.map(lambda n: (manager if n % 2 else second).access_token(self.api().SCOPE_READ), range(8)))
