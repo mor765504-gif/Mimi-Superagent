@@ -35,3 +35,12 @@ export function createReview(api) {
     }
   };
 }
+
+// Recovery success is a narrow, identity-bound C-F envelope.
+export function validateRecovery(result, request) {
+  if (!request || !['document_id','revision','request_key'].every(k=>typeof request[k]==='string' && request[k] && request[k]===request[k].trim() && Array.from(request[k]).length<=256)) throw new Error('修订恢复请求无效');
+  if (!result || Object.keys(result).sort().join() !== 'outcome,payload,reason,version' || result.version !== 'c-f/1.0' || result.outcome !== 'success' || result.reason !== null) throw new Error('修订恢复响应无效');
+  const p=result.payload;
+  if (!p || Object.keys(p).sort().join() !== 'attempt,document_id,evidence_digest,request_key,revision,state' || !['document_id','revision','request_key'].every(k=>p[k]===request[k]) || p.attempt!==1 || !((p.state==='UNKNOWN' && p.evidence_digest===null)||(p.state==='COMPLETE' && typeof p.evidence_digest==='string' && /^[0-9a-f]{64}$/.test(p.evidence_digest)))) throw new Error('修订恢复身份或状态无效');
+  return p;
+}

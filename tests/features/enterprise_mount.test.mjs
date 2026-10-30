@@ -325,3 +325,49 @@ test('normal meeting producer exposes gated C-M ports after opening a transcript
  assert.deepEqual(requests.at(-1),['/api/features/enterprise_meetings/load',{transcript_id:'transcript'}]);
  assert.ok(!requests.some(([p])=>p.endsWith('/confirm'))); stop();
 });
+
+test('recovery ports require both explicit operations and a live generation watch',async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');
+ for(const ops of [undefined,{}, {revision_status:'available'}, {revision_resume:'available'}, {revision_status:'available',revision_resume:'paused'}, {revision_status:'available',revision_resume:'available'}]){
+  const ctx=setup(),events=[];ctx.root.ownerDocument.defaultView={sessionStorage:{getItem(){return null},setItem(){},removeItem(){}}};ctx.on=()=>()=>{};ctx.emit=(_n,d)=>events.push(d);
+  ctx.http=async()=>({version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'unconfigured',browser:'unconfigured'},...(ops?{operations:ops}:{})});
+  const stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));const config=events.find(x=>x.id==='enterprise_finance').config;assert.equal(config.recoveryScope,null);assert.equal(config.materials.revisionStatus,undefined);stop();
+ }
+});
+test('unknown operation key remains rejected by shell',async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');const ctx=setup(),events=[];ctx.on=()=>()=>{};ctx.emit=(_n,d)=>events.push(d);ctx.http=async()=>({version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'unconfigured',browser:'unconfigured'},operations:{unknown_port:'available'}});const stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));assert.equal(events.length,0);assert.ok(texts(ctx.root).some(x=>x.includes('企业操作状态格式无效')));stop();
+});
+
+test('trusted watch plus both named ports enables bound status and terminal discards late response',async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');const ctx=setup(),events=[],listeners=new Set();let finishPoll,finishStatus,stop;
+ ctx.root.ownerDocument.defaultView={sessionStorage:{getItem(){return null},setItem(){},removeItem(){}}};ctx.on=(_n,fn)=>{listeners.add(fn);return()=>listeners.delete(fn)};
+ ctx.emit=(name,detail)=>{events.push({name,detail});for(const fn of listeners)fn(detail);if(name==='enterprise:scope-changed')stop()};
+ const context={version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',generation:1,watch_available:true,capabilities:{finance:'available',meetings:'unconfigured',browser:'unconfigured'},operations:{revision_status:'available',revision_resume:'available'}};
+ ctx.http=async(path)=>{if(path.endsWith('/context'))return context;if(path.endsWith('/watch/open'))return {version:'enterprise-watch/1',type:'snapshot',watch_id:'a'.repeat(32),stream_epoch:'e',sequence:0,context};if(path.endsWith('/watch/poll'))return new Promise(r=>finishPoll=r);if(path.endsWith('/revision/status'))return new Promise(r=>finishStatus=r);if(path.endsWith('/watch/close'))return {};throw Error(path)};
+ stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));const config=events.find(x=>x.detail?.id==='enterprise_finance').detail.config;assert.deepEqual(config.recoveryScope,{customer:'c',principal:'p',session:'s',generation:1});assert.equal(typeof config.materials.revisionResume,'function');
+ const pending=config.materials.revisionStatus({document_id:'d',revision:'2',request_key:'k'});await new Promise(r=>setImmediate(r));finishPoll({version:'enterprise-watch/1',type:'invalidate',stream_epoch:'e',sequence:1,reason:'revoked'});await new Promise(r=>setImmediate(r));finishStatus({version:'c-f/1.0',outcome:'success',reason:null,payload:{document_id:'d',revision:'2',request_key:'k',attempt:1,state:'UNKNOWN',evidence_digest:null}});await assert.rejects(pending,/身份已改变/);assert.ok(events.some(x=>x.name==='enterprise:scope-changed'));
+});
+
+test('scoped finance recovery disables answer fieldset when selection is cleared',async()=>{
+ const ctx=setup();let opts,gate;const dispose=enterpriseFeature('enterprise_finance',{followSelection:true,recoveryScope:{customer:'c',principal:'p',session:'s',generation:1},materials:{},answers:{},newKey:()=>1,loader:async path=>path.includes('materials')?{mountMaterials:(_root,o)=>{opts=o;return ()=>{}}}:{mountAnswers:(root)=>{gate=root;return {setRevision(){},dispose(){}}}}}).mount(ctx);
+ await dispose.ready;assert.equal(gate.disabled,true);opts.onSelection({revision:'r1'});assert.equal(gate.disabled,false);opts.onSelection(null);assert.equal(gate.disabled,true);dispose();
+});
+
+test('even with a real watch, one absent optional operation keeps recovery unconfigured',async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');
+ for(const operations of [{},{revision_status:'available'},{revision_resume:'available'}]){
+  const ctx=setup(),events=[];ctx.root.ownerDocument.defaultView={sessionStorage:{getItem(){return null},setItem(){},removeItem(){}}};ctx.on=()=>()=>{};ctx.emit=(name,detail)=>events.push({name,detail});
+  const context={version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',generation:1,watch_available:true,capabilities:{finance:'available',meetings:'unconfigured',browser:'unconfigured'},operations};
+  ctx.http=async path=>path.endsWith('/context')?context:path.endsWith('/watch/open')?{version:'enterprise-watch/1',type:'snapshot',watch_id:'a'.repeat(32),stream_epoch:'e',sequence:0,context}:path.endsWith('/watch/poll')?new Promise(()=>{}):{};
+  const stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));const config=events.find(x=>x.detail?.id==='enterprise_finance').detail.config;assert.equal(config.recoveryScope,null);assert.equal(config.materials.revisionStatus,undefined);stop();
+ }
+});
+
+test('152 live identity scope remains available while either recovery port is absent',async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');
+ for(const operations of [{},{revision_status:'available'},{revision_resume:'available'}]){
+  const ctx=setup(),events=[];ctx.root.ownerDocument.defaultView={sessionStorage:{getItem(){return null},setItem(){},removeItem(){}}};ctx.on=()=>()=>{};ctx.emit=(name,detail)=>events.push({name,detail});const context={version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',generation:7,watch_available:true,capabilities:{finance:'available',meetings:'unconfigured',browser:'unconfigured'},operations};
+  ctx.http=async path=>path.endsWith('/context')?context:path.endsWith('/watch/open')?{version:'enterprise-watch/1',type:'snapshot',watch_id:'a'.repeat(32),stream_epoch:'e',sequence:0,context}:path.endsWith('/watch/poll')?new Promise(()=>{}):{};
+  const stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));const config=events.find(x=>x.detail?.id==='enterprise_finance').detail.config;assert.deepEqual(config.intentScope,{customer:'c',principal:'p',session:'s',generation:7});assert.equal(config.recoveryScope,null);assert.equal(config.materials.revisionStatus,undefined);assert.equal(config.materials.revisionResume,undefined);stop();
+ }
+});
