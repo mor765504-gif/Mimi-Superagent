@@ -135,7 +135,7 @@ class EnterpriseWatchClient:
                             'confirm_action','receipt','receipt_by_key'} <= set(context['operations']) or
                         set(context['operations']) - {'list_materials','get_revision','revise','revise_cell',
                             'answer','export','load_transcript','save_transcript','get_minutes',
-                            'confirm_action','receipt','receipt_by_key','original_open','original_read','original_release'} or
+                            'confirm_action','receipt','receipt_by_key','original_open','original_read','original_release','revision_status','revision_resume'} or
                         any(type(value) is not str or value not in ('available','unconfigured','failed','paused','retired')
                             for value in (*context['capabilities'].values(), *context['operations'].values()))):
                     raise CoreUnavailable('enterprise_watch_context_invalid')

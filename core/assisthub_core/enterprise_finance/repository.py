@@ -8,6 +8,10 @@ from threading import RLock
 from .revisions import require_current
 
 
+class CurrentEvidenceUnavailable(ValueError):
+    """Current revision has no completed sourced processing evidence."""
+
+
 class FakeRepository:
     def __init__(self):
         self._lock = RLock()
@@ -154,8 +158,10 @@ class SQLiteRepository:
                 rows = [row for row in rows if row[0] == job_key]
             else:
                 rows = [row for row in rows if isinstance(json.loads(row[5]), dict) and json.loads(row[5]).get('type') == 'sourced-evidence/1']
+            if not rows:
+                raise CurrentEvidenceUnavailable('completed evidence unavailable')
             if len(rows) != 1:
-                raise ValueError('completed evidence missing or ambiguous')
+                raise ValueError('completed evidence ambiguous')
             row = rows[0]
             return validate_sourced_result(json.loads(row[5]), row[0], row[3], document_id, revision, cells)
 

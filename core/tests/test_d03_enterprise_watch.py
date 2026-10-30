@@ -57,6 +57,21 @@ class EnterpriseWatchTests(unittest.TestCase):
             time.sleep(.02)
         self.assertFalse(self.bindings._watches)
 
+    def test_optional_revision_recovery_operations_decode(self):
+        from assisthub_core.core_protocol import EnterpriseWatchClient
+        context=CoreClient(self.root/'host.sock').enterprise_access(self.native['selector'])
+        self.assertNotIn('revision_status',context['operations'])
+        self.assertNotIn('revision_resume',context['operations'])
+        self.service.finance_key=lambda customer,document:customer+':'+document
+        self.service.finance_revision_selector=lambda cells:[]
+        self.service.finance_recovery_resolver=lambda **kwargs:None
+        client=EnterpriseWatchClient(self.root/'host.sock',self.native['selector'],timeout=3)
+        try:
+            frame=client.next_frame()
+            self.assertEqual(frame['context']['operations']['revision_status'],'available')
+            self.assertEqual(frame['context']['operations']['revision_resume'],'available')
+        finally:client.close()
+
     def test_generation_from_held_source(self):
         self.assertEqual(CoreClient(self.root/'host.sock').enterprise_access(self.native['selector'])['generation'],1)
 
