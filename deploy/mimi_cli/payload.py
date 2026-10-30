@@ -265,18 +265,11 @@ KNOWN_UI26_SOURCE_FILES = (
     'core/assisthub_core/enterprise_meetings/minutes.py',
     'core/assisthub_core/enterprise_meetings/minutes.pending.sql',
     'core/assisthub_core/enterprise_meetings/minutes_repository.py',
-    'core/assisthub_core/enterprise_meetings/transcript.py',
     'core/assisthub_core/enterprise_meetings/transcripts.pending.sql',
-    'core/assisthub_core/enterprise_meetings/transcript_repository.py',
     'core/assisthub_core/enterprise_finance/facts.py',
-    'core/assisthub_core/enterprise_finance/answers.py',
-    'core/assisthub_core/enterprise_finance/exports.py',
     'core/assisthub_core/enterprise_finance/parsing.py',
-    'core/assisthub_core/enterprise_finance/revisions.py',
     'core/assisthub_core/enterprise_finance/schema.pending.sql',
     'core/assisthub_core/enterprise_finance/rules.py',
-    'core/assisthub_core/enterprise_finance/jobs.py',
-    'core/assisthub_core/enterprise_finance/repository.py',
     'core/assisthub_core/derived_materials.pending.sql',
 )
 LARK_STATUS_FILES = (
@@ -312,6 +305,15 @@ WECOM_CARD_FILES = ('deploy/hermes/wecom_cards.py',)
 # teaching it to accept arbitrary package discovery or a source-owned manifest.
 DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + REGISTERED_CORE_FILES + LARK_STATUS_FILES
                       + NOTIFY_FILES + WECOM_CARD_FILES + (
+    'deploy/mimi_cli/enterprise_service.py',
+    'adapters/multimodal/ui26_materials.py',
+    'core/assisthub_core/enterprise_finance/answers.py',
+    'core/assisthub_core/enterprise_finance/exports.py',
+    'core/assisthub_core/enterprise_finance/jobs.py',
+    'core/assisthub_core/enterprise_finance/repository.py',
+    'core/assisthub_core/enterprise_finance/revisions.py',
+    'core/assisthub_core/enterprise_meetings/transcript.py',
+    'core/assisthub_core/enterprise_meetings/transcript_repository.py',
     'core/assisthub_core/notification_delivery.py',
     'core/assisthub_core/enterprise_auth/grants.py',
     'core/assisthub_core/enterprise_auth/policy.py',

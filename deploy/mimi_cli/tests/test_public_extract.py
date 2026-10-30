@@ -70,7 +70,7 @@ class CoreFoundationClosureTests(_PublicExtractFixture, unittest.TestCase):
                 payload(self.base/'refused', 'synthetic')
             unknown.unlink()
             nested = source/'core/assisthub_core/enterprise_finance/unknown.py'
-            nested.parent.mkdir()
+            nested.parent.mkdir(exist_ok=True)
             nested.write_text('# unknown nested fixture source\n')
             with self.assertRaisesRegex(ValueError, '^payload_core_source_unrecognized$'):
                 payload(self.base/'refused', 'synthetic')
@@ -107,6 +107,9 @@ class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
             cwd=self.base, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
         self.assertEqual(child.returncode, 0, child.stdout+child.stderr)
         self.assertEqual(Path(child.stdout.strip()), installed)
+        # Exercise the installed enterprise consumer in this existing CI test ID.
+        from deploy.mimi_cli.tests.test_enterprise_installed import EnterpriseInstalledTests
+        EnterpriseInstalledTests('test_installed_original_material_consumer').test_installed_original_material_consumer()
 
     def test_exact_payload_source_layout_and_generated_plugin_mapping(self):
         # These actual source siblings are host-only: a checkout containing them
@@ -212,9 +215,9 @@ print(json.dumps(origins, sort_keys=True))
             for plugin,name in profile_members})
         # B15 + School leaves and current Core lifecycle dependencies.
         # Student's accepted 173-path baseline remains fixed above.
-        self.assertEqual(len(PATHS), 279)
+        self.assertEqual(len(PATHS), 288)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 285)
+        self.assertEqual(len(compiled), 294)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
