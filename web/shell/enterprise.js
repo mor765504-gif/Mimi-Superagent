@@ -328,6 +328,15 @@ export function startEnterpriseProducer(ctx) {
         panel.append(note);
       };
       status.textContent = `企业服务：财务 ${access.capabilities.finance} · 会议 ${access.capabilities.meetings} · 浏览器 ${access.capabilities.browser}`;
+      if (!configured.has('browser_runtime')) void (async () => {
+        try {
+          const [{createBrowserPort},{mountBrowser}]=await Promise.all([import('../shared/browser_runtime/port.js'),import('../shared/browser_runtime/preview.js')]);
+          const port=createBrowserPort(ctx.http,access.session_id), context=await port.context();
+          if (disposed || invalidated || (access.watch_available===true && !watch)) return;
+          if (context.availability==='available') { await verifyScope(); if (disposed || invalidated || (access.watch_available===true && !watch)) return; emit('browser_runtime',{browser:port,mountBrowser}); }
+          else { const note=doc.createElement('p');note.setAttribute('role','status');note.textContent=`浏览器服务：${context.availability}`;panel.append(note); }
+        } catch { if (!disposed) { const note=doc.createElement('p');note.setAttribute('role','status');note.textContent='浏览器服务不可用';panel.append(note); } }
+      })();
       if (access.generation === undefined || access.watch_available !== true) { const note = doc.createElement('p'); note.setAttribute('role','status'); note.textContent = '当前宿主未提供可信代际观察；身份切换隔离未验证'; panel.append(note); }
       operationNote('财务操作', [['list_materials','列表'],['get_revision','读取'],['revise','修订'],['answer','问答'],['export','导出']]);
       operationNote('会议操作', [['load_transcript','加载'],['save_transcript','保存'],['get_minutes','纪要'],['confirm_action','任务确认']]);

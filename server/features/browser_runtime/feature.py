@@ -1,0 +1,68 @@
+"""Authenticated UI bridge to an explicitly injected browser host port."""
+import base64
+import binascii
+import struct
+from copy import deepcopy
+from server.shared.transport import ApiError
+from server.features.groups.feature import authorize_session
+
+_STATES={'agent','self','other'}
+_STATUS={'confirmed','unknown','closed'}
+_ERRORS={400:'BROWSER_BAD_REQUEST',401:'AUTH_REQUIRED',403:'BROWSER_DENIED',409:'BROWSER_STALE',410:'BROWSER_HANDLE_EXPIRED',503:'BROWSER_UNAVAILABLE'}
+def bad(): raise ApiError(400,'BROWSER_BAD_REQUEST','Invalid browser request')
+def text(v,limit=256): return type(v) is str and bool(v) and v==v.strip() and len(v)<=limit and '\0' not in v
+def state(v):
+    if type(v) is not dict or set(v)!={'version','handle','generation','control','status','viewport'}: return False
+    p=v['viewport']
+    return v['version']=='browser-ui/1' and text(v['handle']) and type(v['generation']) is int and 1<=v['generation']<=9007199254740991 and type(v['control']) is str and v['control'] in _STATES and type(v['status']) is str and v['status'] in _STATUS and type(p) is dict and set(p)=={'width','height'} and type(p['width']) is int and 1<=p['width']<=2048 and type(p['height']) is int and 1<=p['height']<=1536
+
+def frame(v):
+    if type(v) is not dict or set(v)!={'state','frame'} or not state(v['state']): return False
+    f=v['frame'];p=v['state']['viewport']
+    if type(f) is not dict or set(f)!={'mime','data_base64','width','height'} or f['mime']!='image/png' or type(f['data_base64']) is not str or len(f['data_base64'])>5592408 or type(f['width']) is not int or type(f['height']) is not int or (f['width'],f['height'])!=(p['width'],p['height']): return False
+    try: raw=base64.b64decode(f['data_base64'],validate=True)
+    except (ValueError,binascii.Error): return False
+    return 24<=len(raw)<=4194304 and base64.b64encode(raw).decode()==f['data_base64'] and raw[:8]==b'\x89PNG\r\n\x1a\n' and raw[8:16]==b'\x00\x00\x00\rIHDR' and struct.unpack('>II',raw[16:24])==(p['width'],p['height'])
+
+def register(app):
+    def run(request,op):
+        auth=request.auth
+        if not auth.get('authenticated') or not text(auth.get('principal')) or not text(auth.get('profile')): raise ApiError(401,'AUTH_REQUIRED','Trusted identity required')
+        b=request.json
+        if request.query or type(b) is not dict: bad()
+        keys={'context':{'session_id'},'open':{'session_id'},'status':{'handle'},'frame':{'handle','generation'},'takeover':{'handle','generation'},'release':{'handle','generation'},'renew':{'handle','generation'},'disconnect':{'handle','generation'}}
+        if op=='input':
+            if b.get('kind')=='click': expected={'handle','generation','kind','x','y'}
+            elif b.get('kind')=='key': expected={'handle','generation','kind','key'}
+            else: bad()
+        else: expected=keys[op]
+        if set(b)!=expected: bad()
+        if op in ('context','open'):
+            if not text(b['session_id']): bad()
+            if not authorize_session(app,auth,b['session_id']): raise ApiError(403,'BROWSER_DENIED','Browser access denied')
+        else:
+            if not text(b['handle']): bad()
+            if 'generation' in b and (type(b['generation']) is not int or not 1<=b['generation']<=9007199254740991): bad()
+        if op=='input':
+            if b['kind']=='key' and (type(b['key']) is not str or not b['key'] or len(b['key'])>128 or '\0' in b['key']): bad()
+            if b['kind']=='click' and any(type(b[k]) not in (int,float) or not 0<=b[k]<limit for k,limit in [('x',2048),('y',1536)]): bad()
+        service=app.services.get('browser_runtime')
+        if service is None:
+            if op=='context': return {'version':'browser-ui/1','session_id':b['session_id'],'availability':'unconfigured'}
+            raise ApiError(503,'BROWSER_UNAVAILABLE','Browser service unavailable')
+        try: result=service.call(op,deepcopy(b),deepcopy(auth))
+        except Exception as e:
+            status=getattr(e,'status',None); code=getattr(e,'code',None)
+            if type(status) is int and status in _ERRORS and (code==_ERRORS[status] or status==503 and code=='BROWSER_UNKNOWN'): raise ApiError(status,code,'Browser request unavailable') from None
+            raise ApiError(503,'BROWSER_UNAVAILABLE','Browser service unavailable') from None
+        valid=(type(result) is dict and set(result)=={'version','session_id','availability'} and result['version']=='browser-ui/1' and result['session_id']==b.get('session_id') and result['availability'] in ('available','unconfigured','paused')) if op=='context' else (type(result) is dict and set(result)=={'released'} and type(result['released']) is bool) if op=='disconnect' else frame(result) if op=='frame' else state(result)
+        if valid and op not in ('context','open','disconnect'):
+            st=result['state'] if op=='frame' else result
+            valid=st['handle']==b['handle']
+            if valid and op in ('frame','input','renew'): valid=st['generation']==b['generation']
+            if valid and op in ('takeover','release') and st['status']=='confirmed': valid=st['generation']==b['generation']+1
+            if valid and op=='frame': valid=st['status']=='confirmed'
+        if not valid: raise ApiError(503,'BROWSER_UNKNOWN','Invalid browser service response')
+        return result
+    for op in ('context','open','status','frame','takeover','release','renew','input','disconnect'):
+        app.route('POST','/api/features/browser_runtime/'+op)(lambda request,op=op:run(request,op))

@@ -9,6 +9,11 @@ fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 
 class PublicFinancialContract(unittest.TestCase):
+    def test_scroll_geometry_probe(self):
+        import subprocess
+        result=subprocess.run(['node',str(Path(__file__).parent/'fixtures/d03_public_financial_browser.mjs'),'--probe','scroll'],capture_output=True,text=True,timeout=10)
+        self.assertEqual(result.returncode,0,result.stderr)
+
     def test_prepost_probe(self):
         import subprocess
         result=subprocess.run(['node',str(Path(__file__).parent/'fixtures/d03_public_financial_browser.mjs'),'--probe','intent'],capture_output=True,text=True,timeout=10)
