@@ -73,7 +73,7 @@ export function mountEnterprise(ctx, id, config = {}) {
   };
   const ready = (async () => { if (id === 'enterprise_finance') {
     let selectedRevision = config.revision || null, answerController, answerGate;
-    let viewer, materialRoot;
+    let viewer, materialRoot, answerRoot;
     if (config.original) { viewer=createOriginalViewer(area(),config.original); cleanups.push(()=>viewer.dispose()); }
     const sourcePort = port => {
       if (!port || !viewer) return port;
@@ -85,15 +85,17 @@ export function mountEnterprise(ctx, id, config = {}) {
     if (config.original?.subscribe) {
       const unsubscribe = config.original.subscribe(available => {
         if (!available) viewer.reset();
-        if (!materialRoot) return;
-        for (const button of materialRoot.querySelectorAll('.finance-cell button')) if (button.textContent === '打开原文位置') { button.disabled=!available; button.title=available ? '' : '原文服务未配置'; }
-        for (const note of materialRoot.querySelectorAll('p')) if (note.textContent === '原文服务未配置') note.hidden=available;
+        if (materialRoot) {
+          for (const button of materialRoot.querySelectorAll('.finance-cell button')) if (button.textContent === '打开原文位置') { button.disabled=!available; button.title=available ? '' : '原文服务未配置'; }
+          for (const note of materialRoot.querySelectorAll('p')) if (note.textContent === '原文服务未配置') note.hidden=available;
+        }
+        if (answerRoot) for (const button of answerRoot.querySelectorAll('[data-finance-source]')) { button.disabled=!available; button.title=available ? '' : '原文服务未配置'; }
       });
       cleanups.push(unsubscribe);
     }
     const onSelection = item => { viewer?.reset(); if (config.followSelection || config.intentScope || config.recoveryScope) { selectedRevision = item?.revision || null; answerController?.setRevision(selectedRevision); if (answerGate) answerGate.disabled=!selectedRevision; } config.onSelection?.(item); };
     await mount('财务资料', '../features/enterprise_finance/materials.js', 'mountMaterials', materialPort, (fn, root) => { materialRoot=root; return fn(root, {mode, api:materialPort, operationStore:config.operationStore, operationScope:config.operationScope, recoveryScope:config.recoveryScope, intentScope:config.intentScope, onSelection}); });
-    await mount('财务问答', '../features/enterprise_finance/answers.js', 'mountAnswers', answerPort && config.newKey, (fn, root) => { const target=(config.intentScope || config.recoveryScope) ? doc.createElement('fieldset') : root; if (target!==root) { target.disabled=!selectedRevision; target.setAttribute('style','border:0;margin:0;padding:0;min-width:0'); root.append(target); answerGate=target; } answerController = fn(target, answerPort, {revision:selectedRevision, newKey:config.newKey}); return answerController; });
+    await mount('财务问答', '../features/enterprise_finance/answers.js', 'mountAnswers', answerPort && config.newKey, (fn, root) => { const target=(config.intentScope || config.recoveryScope) ? doc.createElement('fieldset') : root; if (target!==root) { target.disabled=!selectedRevision; target.setAttribute('style','border:0;margin:0;padding:0;min-width:0'); root.append(target); answerGate=target; } answerRoot=target; answerController = fn(target, answerPort, {revision:selectedRevision, newKey:config.newKey}); return answerController; });
   } else if (id === 'enterprise_meetings') {
     await mount('会议转录', '../features/enterprise_meetings/transcripts.js', 'mountTranscripts', config.transcripts && config.audio && config.version && config.transcriptId, (fn, root) => fn({root, audio:config.audio, port:config.transcripts, version:config.version, mode, transcriptId:config.transcriptId}));
     if (config.loadMeetingActions) {
@@ -343,21 +345,22 @@ export function startEnterpriseProducer(ctx) {
         let originalAvailable = !!originalWatch && access.watch_available === true && !!operations && originalNames.every(name=>operations[name]==='available');
         const originalListeners = new Set(); let originalRefreshGeneration=0;
         const setOriginal = value => { if (originalAvailable !== value) { originalAvailable=value; for (const listener of originalListeners) listener(value); } };
-        const refreshOriginal = async (selectionToken = selectionGeneration) => {
+        const refreshOriginal = async (selectionToken = selectionGeneration, forAnswer = false) => {
           const requestGeneration=++originalRefreshGeneration;
           try {
             const fresh=await verifyScope();
-            if (disposed || invalidated || !originalWatch || watch !== originalWatch || selectionToken !== selectionGeneration || requestGeneration !== originalRefreshGeneration) return false;
+            if (disposed || invalidated || !originalWatch || watch !== originalWatch || selectionToken !== selectionGeneration || requestGeneration !== originalRefreshGeneration) { if (forAnswer) throw Error('企业观察已失效'); return false; }
+            if (forAnswer && (fresh?.version !== 'enterprise-context/1' || fresh.watch_available !== true || fresh.capabilities?.finance !== 'available' || (fresh.operations !== undefined && (!fresh.operations || typeof fresh.operations !== 'object' || Array.isArray(fresh.operations) || fresh.operations.answer !== 'available' || !Object.entries(fresh.operations).every(([name,state])=>allowedOps.has(name) && states.includes(state)))))) throw Error('财务服务不可用');
             const available = fresh?.version === 'enterprise-context/1' && fresh.watch_available === true && fresh.capabilities?.finance === 'available' && fresh.operations && typeof fresh.operations === 'object' && !Array.isArray(fresh.operations) && Object.entries(fresh.operations).every(([name,state])=>allowedOps.has(name) && states.includes(state)) && originalNames.every(name=>fresh.operations[name]==='available');
             setOriginal(!!available); return !!available;
-          } catch { if (!disposed && selectionToken === selectionGeneration && requestGeneration === originalRefreshGeneration) setOriginal(false); return false; }
+          } catch (error) { if (!disposed && selectionToken === selectionGeneration && requestGeneration === originalRefreshGeneration) setOriginal(false); if (forAnswer) throw error; return false; }
         };
         const originalCall = (call, discard) => async (...args) => {
           const token=selectionGeneration;
           if (!originalAvailable || !await refreshOriginal(token)) throw Error('原文服务不可用');
           let value;
           try { value=await call(...args); }
-          catch (error) { if (!disposed && watch===originalWatch && token===selectionGeneration) setOriginal(false); throw error; }
+          catch (error) { if (!disposed && watch===originalWatch && token===selectionGeneration) { originalRefreshGeneration++; setOriginal(false); } throw error; }
           if (!await refreshOriginal(token)) { discard?.(value); throw Error('原文服务不可用'); }
           return value;
         };
@@ -381,7 +384,7 @@ export function startEnterpriseProducer(ctx) {
             const value=await invoke('answer',r=>post('enterprise_finance','answer',r))(r);
             if (originalWatch && (disposed || invalidated || watch!==originalWatch)) throw Error('企业观察已失效');
             const p=value?.payload;
-            if (original && value && Object.keys(value).sort().join()==='outcome,payload,reason,version' && value.version==='c-f/1.0' && value.outcome==='success' && value.reason===null && p?.revision===r.revision && typeof p.answer==='string' && Array.isArray(p.citations) && p.citations.every(c=>c && c.revision===r.revision && typeof c.document_id==='string' && !!c.document_id && ['page','table','row','column'].every(k=>Number.isInteger(c[k]) && c[k]>0) && typeof c.text==='string' && c.verification_status==='unverified') && token===selectionGeneration) await refreshOriginal(token);
+            if (original && value && Object.keys(value).sort().join()==='outcome,payload,reason,version' && value.version==='c-f/1.0' && value.outcome==='success' && value.reason===null && p?.revision===r.revision && typeof p.answer==='string' && Array.isArray(p.citations) && p.citations.every(c=>c && c.revision===r.revision && typeof c.document_id==='string' && !!c.document_id && ['page','table','row','column'].every(k=>Number.isInteger(c[k]) && c[k]>0) && typeof c.text==='string' && c.verification_status==='unverified')) { await refreshOriginal(token,true); if (disposed || invalidated || watch!==originalWatch || token!==selectionGeneration) throw Error('企业观察已失效'); }
             return value;
           },exportRevision:async r=>{
             const generation = selectionGeneration;
