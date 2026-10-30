@@ -9,6 +9,16 @@ fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 
 class PublicFinancialContract(unittest.TestCase):
+    def test_prepost_probe(self):
+        import subprocess
+        result=subprocess.run(['node',str(Path(__file__).parent/'fixtures/d03_public_financial_browser.mjs'),'--probe','intent'],capture_output=True,text=True,timeout=10)
+        self.assertEqual(result.returncode,0,result.stderr)
+
+    def test_held_response_attribution_probe(self):
+        import subprocess
+        result=subprocess.run(['node',str(Path(__file__).parent/'fixtures/d03_public_financial_browser.mjs'),'--probe','held'],capture_output=True,text=True,timeout=10)
+        self.assertEqual(result.returncode,0,result.stderr)
+
     def test_nonempty_output_rejected_without_mutation(self):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as td:
@@ -21,6 +31,15 @@ class PublicFinancialContract(unittest.TestCase):
             link=Path(td)/'link'; link.symlink_to(Path(td)/'missing')
             with self.assertRaises(FileExistsError): fixture.make_output(link,Path(td))
             self.assertTrue(link.is_symlink())
+    def test_restart_requires_entire_material_identity(self):
+        import copy
+        ref=dict(source_ref=dict(surface='school-lark',event_id='event'),revision='r1',sha256='a'*64,mime='application/pdf',original_name='report.pdf',blob_ref='b',fetched_at='2026-10-29T00:00:00Z',locators=[],kind='original')
+        fixture.require_same_material(ref,copy.deepcopy(ref))
+        for field in ('revision','sha256','mime','fetched_at','source_ref','locators'):
+            altered=copy.deepcopy(ref);altered[field]='different'
+            with self.subTest(field=field),self.assertRaises(ValueError):fixture.require_same_material(ref,altered)
+        with self.assertRaises(ValueError):fixture.require_same_material(ref,{**ref,'extra':1})
+
     def test_state_fingerprint_detects_same_count_changes(self):
         cols=['key','state','payload','attempt']
         baseline=[('a','complete',b'actual',1),('b','running',None,2)]
