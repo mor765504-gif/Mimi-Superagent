@@ -610,25 +610,54 @@ def serve(db_path, blob_dir, socket_path, *, host_socket_path=None, memory_bindi
     """Blocking: run a CoreServer until SIGTERM/SIGINT, then shut down
     cleanly (socket unlinked, Store closed, writer lock released). Only
     installs signal handlers, so it must run on a process's main thread."""
-    server = CoreServer(db_path, blob_dir, socket_path, host_socket_path=host_socket_path,
-                        memory_bindings=memory_bindings, mail_bindings=mail_bindings, memory_authority_path=memory_authority_path)
-    server.start()
-
     stop_event = threading.Event()
 
     def _handle_signal(signum, frame):
         stop_event.set()
 
     old_handlers = {}
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        old_handlers[sig] = signal.signal(sig, _handle_signal)
+    server = None
     try:
+        # CoreServer binds its sockets in __init__, before start(). Install both
+        # handlers before construction can publish either socket.
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            old_handlers[sig] = signal.signal(sig, _handle_signal)
+        server = CoreServer(db_path, blob_dir, socket_path, host_socket_path=host_socket_path,
+                            memory_bindings=memory_bindings, mail_bindings=mail_bindings, memory_authority_path=memory_authority_path)
+        server.start()
         while not stop_event.is_set():
             stop_event.wait(0.2)
     finally:
-        server.stop()
-        for sig, handler in old_handlers.items():
-            signal.signal(sig, handler)
+        try:
+            if server is not None:
+                public_started = server._thread is not None and server._thread.ident is not None
+                host_started = (server._host_sock_server is None or
+                    (server._host_thread is not None and server._host_thread.ident is not None))
+                if public_started and host_started:
+                    server.stop()
+                else:
+                    # shutdown() waits forever for a serve_forever() that never
+                    # started. Close those listeners directly; drain only the
+                    # threads which actually started before an error.
+                    server.memory_guard.retire()
+                    server.services.material_authority.close()
+                    for listener, thread in ((server._host_sock_server, server._host_thread),
+                                             (server._sock_server, server._thread)):
+                        if listener is None:
+                            continue
+                        if thread is not None and thread.ident is not None:
+                            listener.shutdown()
+                        listener.server_close()
+                        try:
+                            os.unlink(listener.server_address)
+                        except FileNotFoundError:
+                            pass
+                        if thread is not None and thread.ident is not None:
+                            thread.join(timeout=5)
+                    server.store.close()
+        finally:
+            for sig, handler in old_handlers.items():
+                signal.signal(sig, handler)
 
 
 def load_startup_memory_bindings(path):
