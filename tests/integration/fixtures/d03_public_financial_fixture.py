@@ -9,7 +9,7 @@ def make_output(explicit,base):
   path=Path(explicit);path.mkdir(mode=0o700);return path
  base.mkdir(mode=0o700,parents=True,exist_ok=True);return Path(tempfile.mkdtemp(prefix='run-',dir=base))
 
-def extract_pdf(path):
+def visible_context(path):
  import pdfplumber
  digest=hashlib.sha256()
  with path.open('rb') as f:
@@ -22,18 +22,37 @@ def extract_pdf(path):
    row.append(word)
   lines=[sorted(x,key=lambda w:w['x0']) for x in lines];text=[' '.join(w['text'] for w in row) for row in lines]
   if not any('Consolidated Income Statement' in line for line in text):raise ValueError('visible page statement title missing')
+  if not any('($ in millions except per share amounts)' in line for line in text):raise ValueError('visible USD million context missing')
   header=next(row for row in lines if all(any(w['text']==y for w in row) for y in ('2025','2024','2023')))
   year=next(w for w in header if w['text']=='2025');line=next(row for row in lines if len(row)>2 and row[0]['text']=='Total' and row[1]['text']=='revenue')
   candidates=[w for w in line if re.fullmatch(r'[\d,]+',w['text'])];value=min(candidates,key=lambda w:abs(w['x1']-year['x1']))
   revenue_index=next(i for i,row in enumerate(lines) if len(row)==1 and row[0]['text']=='Revenue');total_index=lines.index(line)
   data_rows=[row for row in lines[revenue_index+1:total_index+1] if any(re.fullmatch(r'[\d,]+',w['text']) for w in row)]
   years=sorted((w for w in header if w['text'] in ('2025','2024','2023')),key=lambda w:w['x0'])
-  return dict(page=44,table=1,row=len(data_rows),column=years.index(year)+1,year=year['text'],raw_value=value['text'],value=value['text'].replace(',',''),size=path.stat().st_size,sha256=digest.hexdigest(),page_count=len(f.pages),bbox=[value[k] for k in ('x0','top','x1','bottom')],method='pdfplumber visible top region; first statement; 1-based numeric data rows after Revenue header, year columns left to right',source_line=' '.join(w['text'] for w in line))
+  return dict(page=44,table=1,row=len(data_rows),column=years.index(year)+1,year=year['text'],currency='USD',unit='million',raw_value=value['text'],value=value['text'].replace(',',''),size=path.stat().st_size,sha256=digest.hexdigest(),page_count=len(f.pages),bbox=[value[k] for k in ('x0','top','x1','bottom')],method='pdfplumber visible top region; first statement; 1-based numeric data rows after Revenue header, year columns left to right',source_line=' '.join(w['text'] for w in line))
+
+def extract_pdf(path):
+ # Visible text geometry corroborates financial context; locator and text come only from the product parser.
+ from adapters.enterprise_finance.pdf_parser import PDFFinancialParser, PDFSource
+ import adapters.enterprise_finance.pdf_parser as parser_module
+ context=visible_context(path)
+ raw=path.read_bytes()
+ parsed=PDFFinancialParser().parse('doc','r1',PDFSource(raw,(44,)))
+ candidates=[c for c in parsed.cells if c.text.strip().replace(',','')=='67535']
+ if len(candidates)!=1:raise ValueError('expected one product parser revenue candidate')
+ selected=candidates[0];cf=selected.to_cf_cell();box=selected.bbox
+ if cf['page']!=44 or cf['verification_status']!='unverified' or box is None:raise ValueError('invalid parser candidate')
+ if any(c.bbox is None or not (0<=c.bbox[0]<=c.bbox[2]<=594 and 0<=c.bbox[1]<=c.bbox[3]<=774) for c in parsed.cells):raise ValueError('parser produced off-page cell')
+ visual=context['bbox']
+ if not (box[0]<=visual[0] and box[1]<=visual[1]+1 and box[2]>=visual[2] and box[3]>=visual[3]-1):raise ValueError('parser cell does not cover visible 2025 revenue value')
+ if selected.text.strip()!=context['raw_value'] or context['year']!='2025':raise ValueError('parser text does not match visible revenue context')
+ return dict(context,**{k:cf[k] for k in ('page','table','row','column')},raw_value=cf['text'],cf_cell=cf,parser_bbox=list(box),parser_module=parser_module.__file__,parser_sha256=hashlib.sha256(Path(parser_module.__file__).read_bytes()).hexdigest(),parser_cell_count=len(parsed.cells),method='PDFFinancialParser.to_cf_cell; pdfplumber visible text cross-check only')
 
 def main():
- ui=Path(os.environ['D03_UI_ROOT']).resolve();backend=Path(os.environ['D03_BACKEND_ROOT']).resolve();dest=make_output(os.environ.get('D03_PUBLIC_FINANCIAL_OUT'),ui/'work/d03/I-U/epoch7/public109');print('ACTUAL_EVIDENCE_DIR',dest,flush=True)
+ ui=Path(os.environ['D03_UI_ROOT']).resolve();backend=Path(os.environ['D03_BACKEND_ROOT']).resolve();dest=make_output(os.environ.get('D03_PUBLIC_FINANCIAL_OUT'),ui/'work/d03/I-U/epoch7/product115');print('ACTUAL_EVIDENCE_DIR',dest,flush=True)
  asset=os.environ.get('D03_PUBLIC_FINANCIAL_PDF')
  if not asset or not Path(asset).is_absolute() or not Path(asset).is_file():raise SystemExit('D03_PUBLIC_FINANCIAL_PDF must name an existing absolute PDF')
+ sys.path[:0]=[str(ui),str(backend),str(backend/'core')]
  extraction=extract_pdf(Path(asset));(dest/'extraction.json').write_text(json.dumps(extraction,indent=2));(dest/'extraction.json').chmod(0o600);print('PUBLIC_PDF_EXTRACTION',json.dumps(extraction),flush=True)
  sys.path[:0]=[str(ui),str(backend),str(backend/'core')]
  from assisthub_core.core_protocol import CoreClient,EnterpriseWatchClient
@@ -48,9 +67,9 @@ def main():
   try:proc=subprocess.Popen([sys.executable,'-B',str(Path(__file__).with_name('d03_public_financial_core_child.py')),str(root),str(child.fileno())],pass_fds=(child.fileno(),),stdin=subprocess.DEVNULL,stdout=child_log,stderr=child_log)
   finally:child.close()
   control=mod.Control(parent,proc);info=control.call('info');assert info['pid']==proc.pid and proc.pid!=os.getpid()
-  hashes={p:hashlib.sha256((backend/p).read_bytes()).hexdigest() for p in ('deploy/mimi_cli/enterprise_service.py','deploy/mimi_cli/enterprise_native_context.py','core/assisthub_core/core_protocol.py')}
+  hashes={p:hashlib.sha256((backend/p).read_bytes()).hexdigest() for p in ('deploy/mimi_cli/enterprise_service.py','deploy/mimi_cli/enterprise_native_context.py','core/assisthub_core/core_protocol.py','adapters/enterprise_finance/pdf_parser.py','core/assisthub_core/enterprise_finance/parsing.py')}
   print('ACTUAL_PIDS',json.dumps({'core':proc.pid,'ui':os.getpid(),'child_start':info['start'],'origins':info['origins'],'hashes':hashes}),flush=True)
-  (dest/'identity.json').write_text(json.dumps(dict(core=proc.pid,ui=os.getpid(),child_start=info['start'],origins=info['origins'],hashes=hashes),indent=2));(dest/'identity.json').chmod(0o600)
+  (dest/'identity.json').write_text(json.dumps(dict(core=proc.pid,ui=os.getpid(),child_start=info['start'],origins=info['origins'],hashes=hashes,material_ref=info['material_ref'],parser_cf_cell=extraction['cf_cell'],parser_bbox=extraction['parser_bbox']),indent=2));(dest/'identity.json').chmod(0o600)
   client=CoreClient(root/'host.sock');current=info['initial'];guard=threading.Lock();terminals=[];reads=[]
   def getselector(auth):
    with guard:return current['selector'] if auth.get('principal')=='owner' and auth.get('profile')=='secretary-school' else None

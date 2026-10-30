@@ -30,8 +30,8 @@ adopted=server.store.adopt_original(stage,staged_name='source.pdf',declared_mime
 assert adopted['sha256']==metadata['sha256']
 ref=dict(source_ref={'surface':'school-lark','event_id':'public-ibm'},revision='public-ibm',sha256=adopted['sha256'],mime='application/pdf',original_name='IBM-2025-Annual-Report.pdf',blob_ref=adopted['blob_ref'],fetched_at='2026-10-29T00:00:00Z',locators=[],kind='original')
 registry_root=root/'registry';registry_root.mkdir(mode=0o700);registry=DocumentRegistry(registry_root,'owner');registry.register(MaterialRef.from_dict(ref),pdf,category='document');del pdf
-point={k:metadata[k] for k in ('page','table','row','column')};doc='customer:doc';cell=dict(document_id=doc,revision='r1',**point,text=metadata['raw_value'],verification_status='unverified')
-repo=SQLiteRepository(server.store);save_revision(repo,doc,None,'r1',[cell]);job=begin_processing(repo,'public-job',doc,'r1');complete_sourced_processing(repo,'public-job',job['attempt'],doc,'r1',[dict(id='revenue',payload=dict(value=metadata['value'],currency='USD',unit='million',period=metadata['year']),sources=[cell])])
+point={k:metadata[k] for k in ('page','table','row','column')};doc='customer:doc';cell=dict(metadata['cf_cell'],document_id=doc);assert all(cell[k]==point[k] for k in point)
+repo=SQLiteRepository(server.store);save_revision(repo,doc,None,'r1',[cell]);job=begin_processing(repo,'public-job',doc,'r1');complete_sourced_processing(repo,'public-job',job['attempt'],doc,'r1',[dict(id='revenue',payload=dict(value=metadata['value'],currency=metadata['currency'],unit=metadata['unit'],period=metadata['year']),sources=[cell])])
 client=CoreClient(root/'host.sock');current={'generation':0};read_query=None;processing_query=None
 
 def change():
@@ -81,7 +81,7 @@ def negatives():
  return dict(range_denial=bad_range,wrong_selector_denial=wrong,explicit_close=True,read_and_processing_preserved=True,processing_revoke_closed=True,source_eof_closed=True,source_stop_closed=True,generation_replacement_closed=True,ebadf_observations=closed_fds,recovered_generation=current['generation'])
 def sources_native():return read_query['binding']
 def handle(op,args):
- if op=='info':return dict(pid=os.getpid(),start=start,initial=initial,origins={name:sys.modules[name].__file__ for name in ('assisthub_core.server','assisthub_core.core_protocol','deploy.mimi_cli.enterprise_service')})
+ if op=='info':return dict(pid=os.getpid(),start=start,initial=initial,material_ref=ref,origins={name:sys.modules[name].__file__ for name in ('assisthub_core.server','assisthub_core.core_protocol','deploy.mimi_cli.enterprise_service')})
  if op=='snapshot':return snapshot()
  if op=='negatives':return negatives()
  if op=='transition':return change()

@@ -25,9 +25,14 @@ class PublicFinancialContract(unittest.TestCase):
     def test_pdf_source_extraction(self):
         path=os.environ.get('D03_PUBLIC_FINANCIAL_PDF')
         if not path: raise RuntimeError('D03_PUBLIC_FINANCIAL_PDF required for explicit external asset proof')
+        import sys
+        backend=Path(os.environ['D03_BACKEND_ROOT']).resolve()
+        sys.path[:0]=[str(backend),str(backend/'core')]
         value=fixture.extract_pdf(Path(path))
         self.assertEqual(value['page'],44)
         self.assertEqual(value['year'],'2025')
+        self.assertEqual(value['cf_cell']['text'],value['raw_value'])
+        self.assertEqual(value['cf_cell']['verification_status'],'unverified')
         self.assertEqual(value['value'],'67535')
         self.assertEqual(value['size'],3644305)
         self.assertEqual(value['sha256'],'2d31534fce2e7cc0a462ebaac864677a465bf0491c9871cd862586e1b0543114')
