@@ -31,6 +31,25 @@ def visible_context(path):
   years=sorted((w for w in header if w['text'] in ('2025','2024','2023')),key=lambda w:w['x0'])
   return dict(page=44,table=1,row=len(data_rows),column=years.index(year)+1,year=year['text'],currency='USD',unit='million',raw_value=value['text'],value=value['text'].replace(',',''),size=path.stat().st_size,sha256=digest.hexdigest(),page_count=len(f.pages),bbox=[value[k] for k in ('x0','top','x1','bottom')],method='pdfplumber visible top region; first statement; 1-based numeric data rows after Revenue header, year columns left to right',source_line=' '.join(w['text'] for w in line))
 
+def fingerprint_rows(columns, rows):
+ # Preserve all column names, SQL scalar types and content; blobs are hashed, not exposed.
+ def scalar(v):
+  if v is None:return ['null']
+  if isinstance(v,bytes):return ['blob',len(v),hashlib.sha256(v).hexdigest()]
+  if type(v) is int:return ['int',str(v)]
+  if type(v) is float:return ['float',v.hex()]
+  if type(v) is str:return ['text',v]
+  raise TypeError('unsupported SQL cell type')
+ normalized=sorted(json.dumps([scalar(v) for v in row],ensure_ascii=False,separators=(',',':')) for row in rows)
+ data=json.dumps({'columns':list(columns),'rows':normalized},ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
+ return {'count':len(normalized),'sha256':hashlib.sha256(data).hexdigest()}
+
+def revision_selection(cells, point, currency, unit, period):
+ # Controlled semantic selection only; the actual Core producer derives the value.
+ matches=[c for c in cells if all(c[k]==v for k,v in point.items())]
+ if len(matches)!=1:raise ValueError('expected one selected source cell')
+ return [dict(id='revenue',cell=dict(point),currency=currency,unit=unit,period=period)]
+
 def extract_pdf(path):
  # Visible text geometry corroborates financial context; locator and text come only from the product parser.
  from adapters.enterprise_finance.pdf_parser import PDFFinancialParser, PDFSource
@@ -48,8 +67,30 @@ def extract_pdf(path):
  if selected.text.strip()!=context['raw_value'] or context['year']!='2025':raise ValueError('parser text does not match visible revenue context')
  return dict(context,**{k:cf[k] for k in ('page','table','row','column')},raw_value=cf['text'],cf_cell=cf,parser_bbox=list(box),parser_module=parser_module.__file__,parser_sha256=hashlib.sha256(Path(parser_module.__file__).read_bytes()).hexdigest(),parser_cell_count=len(parsed.cells),method='PDFFinancialParser.to_cf_cell; pdfplumber visible text cross-check only')
 
+def verify_legacy(app,control,extraction,approved_intent,dest):
+ from server.app import Request
+ from server.shared.transport import ApiError
+ body=dict(document_id='doc',revision='r1',citation={k:extraction[k] for k in ('page','table','row','column')})
+ _,opened=app.handle(Request('POST','/api/features/enterprise_finance/viewer/open',{}, {},body));viewer=opened['viewer_id']
+ def denied(request,expected):
+  try:app.handle(request)
+  except ApiError as error:
+   if error.status==expected:return expected
+   raise
+  raise AssertionError('expected HTTP denial')
+ invalid=denied(Request('GET','/api/features/enterprise_finance/viewer/read',{'viewer_id':[viewer],'offset':['0'],'length':['262145']},{}),400)
+ app.auth_provider=lambda _:dict(authenticated=True,principal='owner',profile='other')
+ wrong=denied(Request('GET','/api/features/enterprise_finance/viewer/read',{'viewer_id':[viewer],'offset':['0'],'length':['1']},{}),403)
+ app.auth_provider=lambda _:None
+ anonymous=denied(Request('GET','/api/features/enterprise_finance/viewer/read',{'viewer_id':[viewer],'offset':['0'],'length':['1']},{}),401)
+ app.auth_provider=lambda _:dict(authenticated=True,principal='owner',profile='secretary-school')
+ _,valid=app.handle(Request('GET','/api/features/enterprise_finance/viewer/read',{'viewer_id':[viewer],'offset':['0'],'length':['5']},{}));assert valid.body==b'%PDF-'
+ _,result=app.handle(Request('POST','/api/features/enterprise_finance/viewer/close',{}, {},{'viewer_id':viewer}));assert result['released']
+ assert approved_intent;negatives=control.call('negatives',{'intent':approved_intent});negative_evidence=dict(ui_wrong_profile=wrong,ui_unauthenticated=anonymous,ui_oversize=invalid,owner_read_after_denials=True,core=negatives)
+ (dest/'negative-result.json').write_text(json.dumps(negative_evidence,indent=2));print('ACTUAL_NEGATIVES',json.dumps(negative_evidence),flush=True)
+
 def main():
- ui=Path(os.environ['D03_UI_ROOT']).resolve();backend=Path(os.environ['D03_BACKEND_ROOT']).resolve();dest=make_output(os.environ.get('D03_PUBLIC_FINANCIAL_OUT'),ui/'work/d03/I-U/epoch8/normal124');print('ACTUAL_EVIDENCE_DIR',dest,flush=True)
+ ui=Path(os.environ['D03_UI_ROOT']).resolve();backend=Path(os.environ['D03_BACKEND_ROOT']).resolve();dest=make_output(os.environ.get('D03_PUBLIC_FINANCIAL_OUT'),ui/'work/d03/I-U/epoch8/coverage142');print('ACTUAL_EVIDENCE_DIR',dest,flush=True)
  asset=os.environ.get('D03_PUBLIC_FINANCIAL_PDF')
  if not asset or not Path(asset).is_absolute() or not Path(asset).is_file():raise SystemExit('D03_PUBLIC_FINANCIAL_PDF must name an existing absolute PDF')
  sys.path[:0]=[str(ui),str(backend),str(backend/'core')]
@@ -60,7 +101,7 @@ def main():
  from server.features.enterprise_access.feature import HostAccess,register as access_register
  from server.features.enterprise_finance.feature import HostFinance,register as finance_register
  spec=importlib.util.spec_from_file_location('process103',ui/'tests/integration/fixtures/d03_native_watch_process_fixture.py');mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
- root=Path(tempfile.mkdtemp(prefix='d03-p109-',dir='/tmp')).resolve();root.chmod(0o700);(root/'extraction.json').write_text(json.dumps(extraction));print('PRIVATE_RUNTIME_ROOT',root,flush=True)
+ root=Path(tempfile.mkdtemp(prefix='d03-p109-',dir='/private/tmp/d03-ui142-_3jklkqz')).resolve();root.chmod(0o700);(root/'extraction.json').write_text(json.dumps(extraction));print('PRIVATE_RUNTIME_ROOT',root,flush=True)
  control=None;http=None;thread=None;chrome=None;cleanup=None;child_log=None;chrome_log=None
  try:
   parent,child=socket.socketpair();child_log=(dest/'core-child.log').open('x');os.chmod(dest/'core-child.log',0o600)
@@ -94,7 +135,8 @@ def main():
      body=json.loads(self.rfile.read(n));assert set(body)=={'idempotency_key','minute','assignee','deadline'};approved_intent.update(body);self.send_bytes(200,b'{}','application/json')
     else:super().do_POST()
    def do_GET(self):
-    if self.path=='/fixture-status':self.send_bytes(200,json.dumps({'terminal':terminals,'handles':control.call('snapshot'),'reads':reads,'pdf':extraction}).encode(),'application/json')
+    if self.path=='/fixture-finance-state':self.send_bytes(200,json.dumps(control.call('finance_state')).encode(),'application/json')
+    elif self.path=='/fixture-status':self.send_bytes(200,json.dumps({'terminal':terminals,'handles':control.call('snapshot'),'reads':reads,'pdf':extraction}).encode(),'application/json')
     elif self.path=='/fixture-permissions':self.send_bytes(200,json.dumps(control.call('permissions')).encode(),'application/json')
     elif self.path=='/fixture-host-replace':
      with guard:
@@ -112,26 +154,20 @@ def main():
   browser=subprocess.run(['node',str(Path(__file__).with_name('d03_public_financial_browser.mjs')),portfile.read_text().splitlines()[0],str(dest),str(http.server_port)],capture_output=True,text=True,timeout=180)
   print(browser.stdout,end='',flush=True);print(browser.stderr,end='',file=sys.stderr,flush=True)
   if browser.returncode:raise RuntimeError('public browser failed')
-  from server.app import Request
-  from server.shared.transport import ApiError
-  body=dict(document_id='doc',revision='r1',citation={k:extraction[k] for k in ('page','table','row','column')})
-  _,opened=app.handle(Request('POST','/api/features/enterprise_finance/viewer/open',{}, {},body));viewer=opened['viewer_id']
-  def denied(request,expected):
-   try:app.handle(request)
-   except ApiError as error:
-    if error.status==expected:return expected
-    raise
-   raise AssertionError('expected HTTP denial')
-  invalid=denied(Request('GET','/api/features/enterprise_finance/viewer/read',{'viewer_id':[viewer],'offset':['0'],'length':['262145']},{}),400)
-  app.auth_provider=lambda _:dict(authenticated=True,principal='owner',profile='other')
-  wrong=denied(Request('GET','/api/features/enterprise_finance/viewer/read',{'viewer_id':[viewer],'offset':['0'],'length':['1']},{}),403)
-  app.auth_provider=lambda _:None
-  anonymous=denied(Request('GET','/api/features/enterprise_finance/viewer/read',{'viewer_id':[viewer],'offset':['0'],'length':['1']},{}),401)
-  app.auth_provider=lambda _:dict(authenticated=True,principal='owner',profile='secretary-school')
-  _,valid=app.handle(Request('GET','/api/features/enterprise_finance/viewer/read',{'viewer_id':[viewer],'offset':['0'],'length':['5']},{}));assert valid.body==b'%PDF-'
-  _,result=app.handle(Request('POST','/api/features/enterprise_finance/viewer/close',{}, {},{'viewer_id':viewer}));assert result['released']
-  assert approved_intent;negatives=control.call('negatives',{'intent':approved_intent});negative_evidence=dict(ui_wrong_profile=wrong,ui_unauthenticated=anonymous,ui_oversize=invalid,owner_read_after_denials=True,core=negatives)
-  (dest/'negative-result.json').write_text(json.dumps(negative_evidence,indent=2));print('ACTUAL_NEGATIVES',json.dumps(negative_evidence),flush=True)
+  if os.environ.get('D03_FINANCE_REVISION')=='1':
+   from decimal import Decimal
+   import base64
+   result=json.loads((dest/'revision-result.json').read_text())
+   for stage in ('r1','revised'):
+    item=result[stage];receipt=control.call('receipt',{'export_id':item['export_id']});download=(dest/'downloads'/stage/'finance-export.json').read_bytes();actual=base64.b64decode(receipt['payload'],validate=True)
+    assert actual==download and receipt['length']==len(download) and receipt['digest']==hashlib.sha256(download).hexdigest() and receipt['revision']==item['revision']
+    payload=json.loads(download);fact=payload['facts'][0];source=fact['sources'][0]
+    assert payload['document_id']=='doc' and payload['revision']==item['revision'] and fact['id']=='revenue' and Decimal(fact['payload']['value'])==Decimal('67535') and (fact['payload']['currency'],fact['payload']['unit'],fact['payload']['period'])==('USD','million','2025')
+    assert source['document_id']=='doc' and source['revision']==item['revision'] and all(source[k]==extraction[k] for k in ('page','table','row','column')) and source['text']==('67,535' if stage=='r1' else '67535') and source['verification_status']=='unverified'
+    item.update(size=len(download),digest=receipt['digest'])
+   (dest/'receipt-verification.json').write_text(json.dumps(result,indent=2));print('REVISION_RECEIPTS_VERIFIED',json.dumps({k:{'revision':result[k]['revision'],'export_id':result[k]['export_id'],'size':result[k]['size'],'digest':result[k]['digest']} for k in ('r1','revised')}),flush=True)
+  else:
+   verify_legacy(app,control,extraction,approved_intent,dest)
  finally:
   if chrome:
    try:chrome.wait(timeout=5)

@@ -21,6 +21,25 @@ class PublicFinancialContract(unittest.TestCase):
             link=Path(td)/'link'; link.symlink_to(Path(td)/'missing')
             with self.assertRaises(FileExistsError): fixture.make_output(link,Path(td))
             self.assertTrue(link.is_symlink())
+    def test_state_fingerprint_detects_same_count_changes(self):
+        cols=['key','state','payload','attempt']
+        baseline=[('a','complete',b'actual',1),('b','running',None,2)]
+        original=fixture.fingerprint_rows(cols,baseline)
+        self.assertEqual(original,fixture.fingerprint_rows(cols,list(reversed(baseline))))
+        for replacement in ([('a','changed',b'actual',1),baseline[1]],
+                            [('a','complete',b'altered',1),baseline[1]],
+                            [baseline[0],('b','running',None,3)]):
+            self.assertEqual(len(replacement),len(baseline))
+            self.assertNotEqual(original,fixture.fingerprint_rows(cols,replacement))
+
+    def test_revision_selection_is_semantic_only(self):
+        point=dict(page=44,table=1,row=11,column=4)
+        cell=dict(point,document_id='customer:doc',revision='new',text='67535',verification_status='unverified')
+        result=fixture.revision_selection([cell],point,'USD','million','2025')
+        self.assertEqual(result,[dict(id='revenue',cell=point,currency='USD',unit='million',period='2025')])
+        self.assertNotIn('value',result[0])
+        with self.assertRaises(ValueError):fixture.revision_selection([cell,cell],point,'USD','million','2025')
+
     @unittest.skipUnless(os.environ.get('D03_PUBLIC_FINANCIAL_PDF'), 'explicit external public PDF not configured')
     def test_pdf_source_extraction(self):
         path=os.environ.get('D03_PUBLIC_FINANCIAL_PDF')

@@ -1,5 +1,5 @@
 """Private test-only Core process. All identity, signing and approvals are synthetic."""
-import hashlib,json,os,socket,sys,time
+import base64,hashlib,json,os,socket,sys,time
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 backend=Path(os.environ['D03_BACKEND_ROOT']).resolve();sys.path[:0]=[str(backend),str(backend/'core')]
@@ -12,22 +12,29 @@ from assisthub_core.enterprise_finance.repository import SQLiteRepository
 from assisthub_core.enterprise_finance.jobs import save_revision,begin_processing,complete_sourced_processing
 from assisthub_core.server import CoreServer
 from assisthub_core.enterprise_meetings.action_repository import encode
-from core.tests.test_material_authority import event
 from deploy.mimi_cli.enterprise_service import EnterpriseService
+from d03_public_financial_fixture import revision_selection, fingerprint_rows
+def event(message='request-1',text='Read this attached image locally'):
+ return dict(sender='owner',chat='chat',profile='secretary-school',event_id=message,text=text)
 root=Path(sys.argv[1]); control=socket.socket(fileno=int(sys.argv[2])); control.settimeout(120)
 asset=Path(os.environ['D03_PUBLIC_FINANCIAL_PDF']); metadata=json.loads((root/'extraction.json').read_text());pdf=asset.read_bytes(); assert len(pdf)==metadata['size'] and hashlib.sha256(pdf).hexdigest()==metadata['sha256']
 key=b'x'*32;signer=TurnSigner(key,owner='owner',chat='chat');sources=[];observed=[];start=datetime.now(timezone.utc).isoformat()
 server=CoreServer(root/'db',root/'blobs',root/'public.sock',host_socket_path=root/'host.sock',service_scopes={},material_turn_verifier=TurnVerifier(key,owner='owner',chat='chat'))
 bindings=server.install_native_enterprise_bindings();deadline=datetime.now(timezone.utc)+timedelta(minutes=20)
-grants=tuple(Grant('customer','owner','owner',kind,obj,action,deadline,False) for kind,obj,action in [('enterprise','context','read'),('financial_document','doc','read'),('financial_document','doc','write')])
+grants=tuple(Grant('customer','owner','owner',kind,obj,action,deadline,False) for kind,obj,action in [('enterprise','context','read'),('financial_document','doc','read'),('financial_document','doc','write'),('financial_document','doc','export')])
 proposal=hashlib.sha256(encode(['t',1,{'text':'synthetic proposed action','segmentIndexes':[0]}]).encode()).hexdigest()
 grants+=tuple(Grant('customer','owner','owner',kind,obj,action,deadline,False) for kind,obj,action in [('transcript','t','read'),('transcript','t','write'),('meeting_action',proposal,'read'),('meeting_action',proposal,'write')])
 authority=FencedAuthorityPort(AuthoritySnapshot('owner',True,grants),server.notification_fence)
 def select(c,p,q,r):
- if (c,p,q,r)!=('customer','owner','Revenue?','r1'):raise ValueError('test semantic selector mismatch')
+ if (c,p,q)!=('customer','owner','Revenue?') or not isinstance(r,str) or not r:raise ValueError('test semantic selector mismatch')
  return {'document_id':'doc','fact_ids':['revenue']}
 def answer(q,e):return 'Total revenue 2025: '+e['facts'][0]['payload']['value']+' USD million'
-service=EnterpriseService(server.store,bindings.session_context,material_listing=lambda c:[{'document_id':'doc','revision':'r1','title':'IBM 2025 Annual Report'}],finance_key=lambda c,d:c+':'+d,finance_selector=select,finance_answerer=answer,minutes_generator=lambda snapshot:{'decisions':[],'disagreements':[],'unresolved':[],'actions':[{'text':'synthetic proposed action','segment_indices':[0]}]}).bind(server.services)
+def listing(customer):
+ with server.store._lock: row=server.store.conn.execute('SELECT current_revision FROM finance_documents WHERE document_id=?',(customer+':doc',)).fetchone()
+ return [{'document_id':'doc','revision':row[0],'title':'IBM 2025 Annual Report'}] if row else []
+def revision_selector(cells):
+ return revision_selection(cells,point,metadata['currency'],metadata['unit'],metadata['year'])
+service=EnterpriseService(server.store,bindings.session_context,material_listing=listing,finance_key=lambda c,d:c+':'+d,finance_selector=select,finance_answerer=answer,finance_revision_selector=revision_selector,minutes_generator=lambda snapshot:{'decisions':[],'disagreements':[],'unresolved':[],'actions':[{'text':'synthetic proposed action','segment_indices':[0]}]}).bind(server.services)
 server.start();stage=root/'stage';stage.mkdir(mode=0o700);(stage/'source.pdf').write_bytes(pdf)
 adopted=server.store.adopt_original(stage,staged_name='source.pdf',declared_mime='application/pdf',original_name='IBM-2025-Annual-Report.pdf',source_ref={'surface':'school-lark','event_id':'public-ibm'})
 assert adopted['sha256']==metadata['sha256']
@@ -55,7 +62,33 @@ seed=client.call('enterprise_meetings',dict(selector=current['selector'],operati
 def snapshot():
  for token,row in list(service._original_handles.items()):
   if not any(x[0]==token for x in observed):observed.append((token,row['stream'],row['stream'].fileno()))
- return dict(tasks=server.store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0],active=len(service._original_handles),observed=[dict(fd=fd,closed=stream.closed) for _,stream,fd in observed])
+ with server.store._lock:
+  tasks=server.store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0]
+  current_revision=server.store.conn.execute('SELECT current_revision FROM finance_documents WHERE document_id=?',(doc,)).fetchone()[0]
+  receipts=server.store.conn.execute('SELECT count(*) FROM finance_export_receipts').fetchone()[0]
+  jobs=server.store.conn.execute('SELECT revision,state FROM finance_jobs WHERE document_id=?',(doc,)).fetchall()
+ baseline=repo.read_revision(doc,'r1')
+ return dict(tasks=tasks,active=len(service._original_handles),observed=[dict(fd=fd,closed=stream.closed) for _,stream,fd in observed],finance=dict(current_revision=current_revision,receipts=receipts,jobs=[list(x) for x in jobs],baseline=baseline))
+def finance_state():
+ # The edit table is keyed by customer only; answer/export tables
+ # are scoped by the complete host tuple and lack a document column. Capture
+ # their entire scoped rows rather than exclude a newly inserted wrong revision.
+ scope=('customer','owner','session',current['generation']);document='customer:doc';edit_prefix=json.dumps(['customer'],ensure_ascii=False,separators=(',',':'))[:-1]+','
+ queries={
+  'documents':('SELECT * FROM finance_documents WHERE document_id=?',(document,)),
+  'revisions':('SELECT * FROM finance_revisions WHERE document_id=?',(document,)),
+  'edits':('SELECT * FROM finance_edit_receipts WHERE substr(request_key,1,?)=?',(len(edit_prefix),edit_prefix)),
+  'jobs':('SELECT * FROM finance_jobs WHERE document_id=?',(document,)),
+  'attempts':('SELECT * FROM finance_attempts WHERE job_key IN (SELECT job_key FROM finance_jobs WHERE document_id=?)',(document,)),
+  'answers':('SELECT * FROM finance_answer_bindings WHERE customer=? AND principal=? AND session=? AND generation=?',scope),
+  'exports':('SELECT * FROM finance_export_receipts WHERE customer=? AND principal=? AND session=? AND generation=?',scope),
+ }
+ tables={}
+ with server.store._lock:
+  for name,(sql,params) in queries.items():
+   cursor=server.store.conn.execute(sql,params);columns=[x[0] for x in cursor.description];tables[name]=fingerprint_rows(columns,cursor.fetchall())
+ return dict(scope=dict(customer=scope[0],principal=scope[1],session=scope[2],generation=scope[3],document_id=document,edit_key_scope='customer_all_documents',answer_export_scope='full_session_all_documents'),tables=tables)
+
 def negatives(intent):
  from assisthub_core.core_protocol import CoreError
  def call(op,args,selector=None):return client.call('enterprise_finance',dict(selector=selector or current['selector'],operation=op,args=args))['payload']
@@ -91,6 +124,13 @@ def negatives(intent):
 def sources_native():return read_query['binding']
 def handle(op,args):
  if op=='info':return dict(pid=os.getpid(),start=start,initial=initial,material_ref=ref,origins={name:sys.modules[name].__file__ for name in ('assisthub_core.server','assisthub_core.core_protocol','deploy.mimi_cli.enterprise_service')})
+ if op=='receipt':
+  ident=args.get('export_id')
+  if set(args)!={'export_id'} or type(ident) is not str or not 1<=len(ident)<=128:raise ValueError('invalid export id')
+  with server.store._lock:rows=server.store.conn.execute('SELECT revision,payload,digest FROM finance_export_receipts WHERE export_id=?',(ident,)).fetchall()
+  if len(rows)!=1:raise ValueError('receipt missing')
+  revision,raw,digest=rows[0];raw=bytes(raw);return dict(export_id=ident,revision=revision,payload=base64.b64encode(raw).decode(),digest=digest,length=len(raw))
+ if op=='finance_state':return finance_state()
  if op=='snapshot':return snapshot()
  if op=='negatives':return negatives(args['intent'])
  if op=='transition':return change()
@@ -112,7 +152,7 @@ try:
   request=None
   try:
    request=json.loads(line,object_pairs_hook=unique,parse_constant=lambda _:(_ for _ in ()).throw(ValueError()))
-   if type(request) is not dict or set(request)!={'id','op','args'} or type(request['id']) is not int or request['id']!=last+1 or request['id']>1000000 or type(request['op']) is not str or type(request['args']) is not dict or (request['op']=='negatives' and set(request['args'])!={'intent'}) or (request['op']!='negatives' and request['args']!={}):raise ValueError('invalid request')
+   if type(request) is not dict or set(request)!={'id','op','args'} or type(request['id']) is not int or request['id']!=last+1 or request['id']>1000000 or type(request['op']) is not str or type(request['args']) is not dict or (request['op']=='negatives' and set(request['args'])!={'intent'}) or (request['op']=='receipt' and set(request['args'])!={'export_id'}) or (request['op'] not in ('negatives','receipt') and request['args']!={}):raise ValueError('invalid request')
    last=request['id'];result=handle(request['op'],request['args']);response=dict(id=last,ok=True,result=result)
   except Exception as exc:response=dict(id=request.get('id') if isinstance(request,dict) else None,ok=False,error=type(exc).__name__+': '+str(exc))
   encoded=(json.dumps(response,separators=(',',':'),allow_nan=False)+'\n').encode()
