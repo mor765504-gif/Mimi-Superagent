@@ -116,11 +116,14 @@ def test_crash_releases_lock_and_recovers_instance(tmp_path):
     ProfileManager(tmp_path, Credentials(), engine).open('profile', 'alice', 'ref').close()
     assert engine.recovered == ['opaque-instance']
 
-# BR01 and I-D are separately owned. Point these tests at immutable snapshots.
+# Use repository modules by default; explicit snapshot overrides remain available.
 import asyncio
+import hashlib
+import importlib
 import importlib.util
 import os
 import sys
+import types
 from copy import deepcopy
 from unittest.mock import AsyncMock, Mock
 
@@ -128,18 +131,26 @@ from adapters.browser_runtime.profiles import AsyncProfileManager
 
 
 def _dependencies():
-    engine_path = os.environ.get('BR01_ENGINE_SNAPSHOT')
-    core_path = os.environ.get('CB_CORE_SNAPSHOT')
-    if not engine_path or not core_path:
-        pytest.skip('BR01_ENGINE_SNAPSHOT and CB_CORE_SNAPSHOT required')
-    spec = importlib.util.spec_from_file_location('br01_frozen_engine', engine_path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    sys.path.insert(0, core_path)
-    try:
-        from assisthub_core import enterprise_contracts as cb
-    finally:
-        sys.path.remove(core_path)
+    if 'BR01_ENGINE_SNAPSHOT' in os.environ:
+        engine_path = os.environ['BR01_ENGINE_SNAPSHOT']
+        spec = importlib.util.spec_from_file_location('br01_frozen_engine', engine_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    else:
+        from adapters.browser_runtime import engine as module
+    if 'CB_CORE_SNAPSHOT' in os.environ:
+        package_dir = Path(os.environ['CB_CORE_SNAPSHOT']) / 'assisthub_core'
+        if not (package_dir / 'enterprise_contracts.py').is_file() or not (package_dir / 'contracts.py').is_file():
+            raise FileNotFoundError('C-B snapshot package unavailable')
+        package_name = '_br02_cb_' + hashlib.sha256(str(package_dir.resolve()).encode()).hexdigest()
+        if package_name not in sys.modules:
+            package = types.ModuleType(package_name)
+            package.__path__ = [str(package_dir)]
+            package.__package__ = package_name
+            sys.modules[package_name] = package
+        cb = importlib.import_module(package_name + '.enterprise_contracts')
+    else:
+        from core.assisthub_core import enterprise_contracts as cb
     return module, cb
 
 
@@ -332,12 +343,13 @@ def test_async_failed_close_requires_confirmed_recovery(tmp_path):
 
 def make_atomic_manager(root, ref, recover=None):
     br, cb = _dependencies()
-    path = os.environ.get('BR03_AUTHORITY_SNAPSHOT')
-    if not path:
-        pytest.skip('BR03_AUTHORITY_SNAPSHOT required')
-    spec = importlib.util.spec_from_file_location('br03_frozen_authority', path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    if 'BR03_AUTHORITY_SNAPSHOT' in os.environ:
+        path = os.environ['BR03_AUTHORITY_SNAPSHOT']
+        spec = importlib.util.spec_from_file_location('br03_frozen_authority', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    else:
+        from adapters.browser_runtime import takeover as module
     page = Mock()
     context, browser = Mock(close=AsyncMock()), Mock(close=AsyncMock())
     engine = br.BrowserEngine(page, context, browser)
