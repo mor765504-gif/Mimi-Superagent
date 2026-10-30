@@ -6,6 +6,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from deploy.hermes.plugins.wecom_outbox.tests import test_consumer as baseline
 
 from adapters.notify import WecomOutboxNotifier
 from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
@@ -48,7 +49,7 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
                     raise RuntimeError(operation)
             async def _send_request(self, cmd, body):
                 self.calls.append((cmd,body))
-                response = {'errcode':0}
+                response = {'errcode':0, 'headers':{'req_id':'fixture-ack'}}
                 if cmd == media.APP_CMD_UPLOAD_MEDIA_INIT:
                     response['body'] = {'upload_id':'upload-id'}
                 elif cmd == media.APP_CMD_UPLOAD_MEDIA_FINISH:
@@ -57,13 +58,15 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         adapter = Adapter()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            db = baseline.provision_offline_store(root)
             writer = WecomOutboxNotifier(root)
             path = root/'tiny.png'
             path.write_bytes(b'bytes')
             writer.send_markdown('proactive', to='chat:target')
             writer.send_file(path, to='chat:target')
             writer.send_image(path, to='chat:target')
-            await OutboxConsumer(root, lambda:adapter).process_once()
+            with patch.dict('os.environ', {'ASSISTHUB_DB_PATH':str(db)}, clear=True):
+                await OutboxConsumer(root, lambda:adapter).process_once()
             self.assertEqual(len(list((root/'sent').glob('*.receipt.json'))), 3)
         self.assertEqual(adapter.calls[0], ('aibot_send_msg',
                          {'chatid':'target','msgtype':'markdown','markdown':{'content':'proactive'}}))

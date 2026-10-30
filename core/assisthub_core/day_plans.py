@@ -50,9 +50,22 @@ def move_day_plan(conn, args, now):
         return {'applied': False, 'reason': 'not_found'}
     if task[0] != 'open':
         return {'applied': False, 'reason': 'not_open'}
-    rows = conn.execute("SELECT plan_id,minutes,plan_run_id FROM day_plans "
+    rows = conn.execute("SELECT plan_id,minutes,plan_run_id,status,updated_at FROM day_plans "
                         "WHERE task_id=? AND plan_date=? AND status IN ('planned','locked')",
                         (task_id, source)).fetchall()
+    basis = args.get('expected_plans')
+    current = sorted([dict(plan_id=r[0], minutes=r[1], plan_run_id=r[2], status=r[3], updated_at=r[4])
+                      for r in rows], key=lambda p: p['plan_id'])
+    if basis is not None:
+        fields = {'plan_id', 'minutes', 'plan_run_id', 'status', 'updated_at'}
+        if not isinstance(basis, list) or any(
+            not isinstance(p, dict) or set(p) != fields or type(p['minutes']) is not int
+            or any(not isinstance(p[k], str) for k in ('plan_id', 'plan_run_id', 'status', 'updated_at'))
+            or p['status'] not in ('planned', 'locked') for p in basis
+        ):
+            raise TaskInputError('expected_plans must be a list of plan snapshots')
+        if sorted(basis, key=lambda p: p['plan_id']) != current:
+            return {'applied': False, 'reason': 'version_conflict', 'current_plans': current}
     if not rows:
         return {'applied': False, 'reason': 'no_active_plans'}
     stamp = now.astimezone(timezone.utc).isoformat()

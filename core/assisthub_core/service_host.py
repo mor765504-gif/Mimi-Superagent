@@ -21,9 +21,9 @@ from .interpretation import MailInterpretationService, StudentDeadlineService, v
 
 SERVICE_OPS = ('research', 'resources', 'learning', 'skills_release', 'promotions', 'learning_host', 'materials', 'memory', 'state_interpretation', 'student_admin', 'material_authority')
 HOST_ONLY_OPS = ('learning_host', 'skills_release', 'materials', 'memory', 'state_interpretation', 'student_admin', 'material_authority')
-from .core_protocol import UI26_HOST_OPS
-SERVICE_OPS += UI26_HOST_OPS
-HOST_ONLY_OPS += UI26_HOST_OPS
+from .core_protocol import UI26_HOST_OPS, ENTERPRISE_HOST_OPS
+SERVICE_OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS
+HOST_ONLY_OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS
 RESEARCH_OPERATIONS = frozenset(('create_research_request', 'begin_attempt',
     'cancel_research_request', 'attempt_active', 'record_research_result',
     'record_usage_refs', 'read_research_result'))
@@ -68,10 +68,14 @@ class CoreServiceHost:
         mail_bindings = validate_mail_bindings(mail_bindings)
         self.store = store
         self.ui26_hosts = dict(ui26_hosts or {})
+        self.enterprise_hosts = {}
         if set(self.ui26_hosts) - set(UI26_HOST_OPS):
             raise ValueError("unknown_ui26_host_domain")
         from .material_authority import MaterialAuthority
         self.material_authority = MaterialAuthority(material_turn_verifier)
+        self.native_enterprise_bindings = None
+        from .material_derivations import MaterialDerivations
+        self.material_authority.derivations = MaterialDerivations(self.material_authority, store)
         self.material_staging_dir = os.environ.get('ASSISTHUB_MATERIAL_STAGING_DIR')
         self.material_max_bytes = 100*1024*1024
         if self.material_staging_dir is not None:
@@ -132,9 +136,27 @@ class CoreServiceHost:
             raise ValueError('invalid_or_duplicate_ui26_host_binding')
         self.ui26_hosts[domain] = handler
 
+    def bind_enterprise(self, domain, handler):
+        """Install a trusted host handler; never exposed as a wire operation."""
+        if domain not in ENTERPRISE_HOST_OPS or domain in self.enterprise_hosts or not callable(handler):
+            raise ValueError('invalid_or_duplicate_enterprise_host_binding')
+        self.enterprise_hosts[domain] = handler
+
+    def install_native_enterprise_bindings(self, bindings):
+        from deploy.mimi_cli.enterprise_native_context import NativeEnterpriseIdentityBindings
+        if (type(bindings) is not NativeEnterpriseIdentityBindings or
+                bindings.material_authority is not self.material_authority or self.native_enterprise_bindings is not None):
+            raise ValueError('invalid_native_enterprise_bindings')
+        self.native_enterprise_bindings=bindings
+
     def call(self, domain, request, *, privileged=False, p34_authenticated=False, connection=None):
         if domain in HOST_ONLY_OPS and not privileged:
             raise ServiceRejected("host_channel_required")
+        if domain in ENTERPRISE_HOST_OPS:
+            handler = self.enterprise_hosts.get(domain)
+            if handler is None:
+                raise ServiceUnavailable('enterprise_host_unconfigured:' + domain)
+            return handler(request)
         if domain in UI26_HOST_OPS:
             handler = self.ui26_hosts.get(domain)
             if handler is None:
@@ -146,6 +168,21 @@ class CoreServiceHost:
             if (not isinstance(request,dict) or set(request) != {'operation','args'} or
                     not isinstance(request['args'],dict)):
                 raise ContractError('invalid_material_authority_request')
+            if request['operation']=='enterprise_projection':
+                args=request['args']
+                if (set(args)!={'selector'} or type(args['selector']) is not str or
+                        not args['selector'] or args['selector']!=args['selector'].strip()):
+                    raise ContractError('invalid_enterprise_projection_request')
+                authority=self.material_authority
+                with authority._fence(),authority.lock:
+                    row=authority.grants.get(args['selector'])
+                    if row is None or row['connection'] is not connection:raise ServiceRejected('current_native_source_required')
+                    try:authority._grant(row['binding'])
+                    except PermissionError:raise ServiceRejected('current_native_source_required') from None
+                    if self.native_enterprise_bindings is None:raise ServiceUnavailable('enterprise_native_projection_unconfigured')
+                    projection=self.native_enterprise_bindings.read(row)
+                    if projection is None:raise ServiceUnavailable('enterprise_native_projection_unconfigured')
+                    return projection
             from .material_authority import AuthorityUnavailable
             try:
                 return self.material_authority.call(request['operation'],request['args'],connection)

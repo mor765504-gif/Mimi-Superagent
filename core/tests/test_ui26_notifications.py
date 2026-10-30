@@ -12,7 +12,7 @@ from assisthub_core.store import Store
 from adapters.notify.outbox import atomic_json
 from adapters.notify.ui26_notifications import (
     NotificationService, NotificationSources, TrustedChannels, ReservedOutbox,
-    NotificationError, NotificationHost)
+    NotificationError, NotificationHost, NotificationDeliveryAuthority)
 from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
 
 AUTH = dict(authenticated=True, principal='alice', profile='personal', allowed_sessions=['session-a'], allowed_seats=[])
@@ -86,19 +86,28 @@ class NotificationTests(unittest.TestCase):
     def current(self):
         return self.service.list(self.auth)['items'][0]
 
+    def authority(self):
+        async def fence(mid, callback):
+            request = {'version':'c-a/1.0', 'customer':{'id':'fixture'},
+                       'principal':{'id':'alice'}, 'object':{'kind':'notification', 'id':mid},
+                       'action':'notification.send'}
+            response = {'version':'c-a/1.0', 'request':request, 'outcome':'allow', 'reason':None}
+            return await callback(self.auth, request, response)
+        return NotificationDeliveryAuthority(self.service, fence)
+
     def test_queued_then_strict_consumer_ack_is_delivered_without_resend(self):
         item = self.submit()
         self.assertEqual(item['status'], 'queued')
         self.assertFalse(item['delivered'])
         adapter = AdapterFixture()
-        asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter).process_once())
+        asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter, notification_authority=self.authority()).process_once())
         self.assertEqual(len(adapter.calls), 1)
         self.assertEqual(self.current()['status'], 'sent')
         self.assertTrue(self.current()['delivered'])
         self.assertEqual(self.current()['remote_receipt_id'], 'fixture-remote-ack')
         replay = self.submit()
         self.assertEqual(replay['outbox_id'], item['outbox_id'])
-        asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter).process_once())
+        asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter, notification_authority=self.authority()).process_once())
         self.assertEqual(len(adapter.calls), 1)
 
     def test_missing_remote_ack_stays_unknown_without_resend(self):
@@ -108,12 +117,71 @@ class NotificationTests(unittest.TestCase):
             adapter.calls.append((chat, content))
             return dict(errcode=0)
         adapter._send_proactive_markdown = missing_ack
-        asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter).process_once())
+        asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter, notification_authority=self.authority()).process_once())
         self.assertEqual(self.current()['status'], 'delivery_unknown')
         self.assertFalse(self.current()['delivered'])
         self.assertEqual(self.submit()['outbox_id'], item['outbox_id'])
-        asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter).process_once())
+        asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter, notification_authority=self.authority()).process_once())
         self.assertEqual(len(adapter.calls), 1)
+
+    def test_core_id_classification_survives_mutable_marker_and_revocation(self):
+        item = self.submit()
+        path = self.notifier.spool_dir/'new'/(item['outbox_id']+'.json')
+        message = json.loads(path.read_text())
+        message['dedupe_key'] = 'changed'
+        atomic_json(self.notifier.spool_dir, path, message)
+        adapter = AdapterFixture()
+        authority = self.authority()
+        self.assertTrue(authority.lookup(item['outbox_id']))
+        asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter, notification_authority=authority).process_once())
+        self.assertEqual(adapter.calls, [])
+        self.assertEqual(json.loads((self.notifier.spool_dir/'failed'/(item['outbox_id']+'.receipt.json')).read_text())['status'], 'rejected')
+        self.payload['dedupe_key'] = 'revoked'
+        revoked = self.submit()
+        self.connections.allowed = False
+        asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter, notification_authority=authority).process_once())
+        self.assertEqual(adapter.calls, [])
+        self.assertEqual(self.service.query(self.auth, revoked['notification_id'])['item']['status'], 'rejected')
+
+    def test_lookup_unavailable_retains_queue_without_send(self):
+        item = self.submit()
+        adapter = AdapterFixture()
+        authority = self.authority()
+        with patch.object(authority, 'lookup', side_effect=OSError('unavailable')):
+            consumer = OutboxConsumer(self.notifier.spool_dir, lambda:adapter, notification_authority=authority)
+            with self.assertLogs('deploy.hermes.plugins.wecom_outbox.consumer', level='ERROR') as logs:
+                asyncio.run(consumer.process_once())
+                asyncio.run(consumer.process_once())
+            self.assertEqual(len(logs.output), 1)
+            self.assertIn('Core notification lookup unavailable', logs.output[0])
+        self.assertEqual(adapter.calls, [])
+        self.assertEqual(consumer.status()['blocked_reason'], 'notification_lookup_unavailable')
+        self.assertEqual(self.service.query(self.auth, item['notification_id'])['item']['status'], 'queued')
+
+    def test_revoke_and_effect_share_injected_fence(self):
+        item = self.submit()
+        adapter = AdapterFixture()
+        async def scenario():
+            lock = asyncio.Lock()
+            waiting = asyncio.Event()
+            async def fence(mid, callback):
+                waiting.set()
+                async with lock:
+                    request = {'version':'c-a/1.0', 'customer':{'id':'fixture'},
+                               'principal':{'id':'alice'}, 'object':{'kind':'notification', 'id':mid},
+                               'action':'notification.send'}
+                    return await callback(self.auth, request,
+                        {'version':'c-a/1.0', 'request':request, 'outcome':'allow', 'reason':None})
+            async with lock:
+                task = asyncio.create_task(OutboxConsumer(self.notifier.spool_dir, lambda:adapter,
+                    notification_authority=NotificationDeliveryAuthority(self.service, fence)).process_once())
+                await asyncio.wait_for(waiting.wait(), 2)
+                self.auth['allowed_sessions'] = []
+            await task
+        asyncio.run(scenario())
+        self.assertEqual(adapter.calls, [])
+        receipt = json.loads((self.notifier.spool_dir/'failed'/(item['outbox_id']+'.receipt.json')).read_text())
+        self.assertEqual(receipt['status'], 'rejected')
 
     def test_all_terminal_statuses_preserve_native_meaning(self):
         for status in ('sent', 'deduplicated', 'failed', 'rejected', 'delivery_unknown'):

@@ -10,6 +10,7 @@ import logging
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import time
 import uuid
 
@@ -28,6 +29,32 @@ RETRY_DELAYS = (5, 15, 30)
 PERSIST_ATTEMPTS = 3
 PREDECESSOR_TIMEOUT = 86400
 PREDECESSOR_ALERT = '有一条消息没能发出，请到私聊找我重发。'
+
+# Derived offline from the maintained v1-v18 migrations. The digest covers
+# sqlite_schema SQL and SQLite's generated autoindexes, plus table columns,
+# foreign keys, index membership and index columns. It excludes root pages and
+# the unstable sequence field in pragma_index_list.
+_SCHEMA18_STRUCTURE_SHA256 = 'c877f79b22eed1b61202b20424319cbcbadfb118f6f6e2cadc8adfeaac9586aa'
+
+
+def _verified_schema18(conn):
+    objects = [list(row) for row in conn.execute(
+        'SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name LIMIT 171')]
+    if len(objects) != 170:
+        return False
+    tables, indexes = {}, {}
+    for kind, name, table, sql in objects:
+        if kind == 'table':
+            columns = [list(row) for row in conn.execute('SELECT * FROM pragma_table_xinfo(?)', (name,))]
+            foreign = [list(row) for row in conn.execute('SELECT * FROM pragma_foreign_key_list(?)', (name,))]
+            members = [list(row)[1:] for row in conn.execute('SELECT * FROM pragma_index_list(?)', (name,))]
+            tables[name] = {'columns':columns, 'foreign_keys':foreign,
+                            'indexes':sorted(members, key=lambda row:row[0])}
+        elif kind == 'index':
+            indexes[name] = [list(row) for row in conn.execute('SELECT * FROM pragma_index_xinfo(?)', (name,))]
+    structure = {'objects':objects, 'tables':tables, 'indexes':indexes}
+    encoded = json.dumps(structure, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()
+    return hashlib.sha256(encoded).hexdigest() == _SCHEMA18_STRUCTURE_SHA256
 
 
 def connected(adapter) -> bool:
@@ -51,6 +78,25 @@ def checked(response):
     return remote
 
 
+def notification_allow(mid, request, response):
+    """Check the C-A fixture exchange; the host still owns trust and fencing."""
+    def ref(value, fields):
+        return (isinstance(value, dict) and set(value) == set(fields) and
+                all(isinstance(value[k], str) and value[k].strip() and
+                    value[k] == value[k].strip() for k in fields))
+    return (isinstance(request, dict) and
+            set(request) == {'version', 'customer', 'principal', 'object', 'action'} and
+            request['version'] == 'c-a/1.0' and
+            ref(request['customer'], ('id',)) and ref(request['principal'], ('id',)) and
+            ref(request['object'], ('kind', 'id')) and
+            request['object'] == {'kind':'notification', 'id':mid} and
+            request['action'] == 'notification.send' and
+            isinstance(response, dict) and
+            set(response) == {'version', 'request', 'outcome', 'reason'} and
+            response['version'] == 'c-a/1.0' and response['request'] == request and
+            response['outcome'] == 'allow' and response['reason'] is None)
+
+
 def body_length(value):
     """Count characters in JSON text values without retaining a derived secret."""
     if isinstance(value, str):
@@ -72,14 +118,139 @@ async def disk(function, *args, **kwargs):
         raise
 
 
+class CoreNotificationLookup:
+    """Owner-only Core socket lookup. A missing fence never authorizes delivery."""
+    def __init__(self, socket_path):
+        from assisthub_core.core_protocol import CoreClient
+        self.client = CoreClient(socket_path)
+
+    def lookup(self, mid):
+        return self.client.notification_lookup(mid)
+
+    def store_identity(self):
+        return self.client.notification_store_identity()
+
+    def ready(self):
+        return self.client.notification_delivery_ready()
+
+    async def send_if_current(self, mid, message, effect):
+        from assisthub_core.core_protocol import CoreError
+        task = asyncio.create_task(asyncio.to_thread(self.client.notification_acquire, mid, message))
+        try:
+            sock, fd, decision = await asyncio.shield(task)
+        except CoreError as exc:
+            if exc.code == 'SERVICE_REJECTED':
+                raise PermissionError('notification_authority_denied') from exc
+            raise
+        except asyncio.CancelledError:
+            try:
+                sock, fd, _ = await task
+            except Exception:
+                pass
+            else:
+                os.close(fd); sock.close()
+            raise
+        try:
+            return await effect(decision['request'], decision['response'])
+        finally:
+            os.close(fd)
+            sock.close()
+
+
+class OfflineNotificationStore:
+    """Read the explicitly supplied Core Store under its existing effect fence."""
+    def __init__(self, db_path):
+        supplied = Path(os.fspath(db_path))
+        if not supplied.is_absolute():
+            raise PermissionError('notification_database_path_unsafe')
+        if supplied.is_symlink():
+            raise PermissionError('notification_database_path_unsafe')
+        path = supplied.resolve(strict=True)
+        self.path = path
+        self.fence = Path(str(path) + '.notification-fence')
+        parent = path.parent.stat()
+        if parent.st_uid != os.geteuid() or parent.st_mode & 0o022:
+            raise PermissionError('notification_database_directory_unsafe')
+        self.db_id = self._identity(path, 0o022)
+        self.fence_id = self._identity(self.fence, 0o077)
+
+    @staticmethod
+    def _identity(path, forbidden):
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & forbidden):
+            raise PermissionError('notification_store_file_unsafe')
+        return info.st_dev, info.st_ino
+
+    def _check(self):
+        parent = self.path.parent.stat()
+        if (parent.st_uid != os.geteuid() or parent.st_mode & 0o022 or
+                os.path.realpath(self.path) != str(self.path) or
+                self._identity(self.path, 0o022) != self.db_id or
+                self._identity(self.fence, 0o077) != self.fence_id):
+            raise PermissionError('notification_store_identity_changed')
+
+    def identity(self):
+        self._check()
+        return {'path':str(self.path), 'db_dev':self.db_id[0], 'db_ino':self.db_id[1],
+                'fence_dev':self.fence_id[0], 'fence_ino':self.fence_id[1]}
+
+    def acquire(self):
+        self._check()
+        fd = os.open(self.fence, os.O_RDWR | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if (info.st_dev, info.st_ino) != self.fence_id:
+                raise PermissionError('notification_fence_changed')
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self._check()
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def lookup(self, mid):
+        from assisthub_core.contracts import SCHEMA_VERSION
+        self._check()
+        conn = sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)
+        try:
+            conn.execute('PRAGMA query_only=ON')
+            conn.execute('BEGIN')  # One read-only snapshot for version and full structure.
+            version = conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()
+            if version == ('18',):
+                if not _verified_schema18(conn):
+                    raise RuntimeError('notification_schema_unknown')
+                self._check()
+                return False
+            if version != (str(SCHEMA_VERSION),):
+                raise RuntimeError('notification_schema_unknown')
+            row = conn.execute('SELECT 1 FROM ui26_notifications WHERE outbox_id=?', (mid,)).fetchone()
+            self._check()
+            return row is not None
+        finally:
+            conn.close()
+
+
 class OutboxConsumer:
     def __init__(self, spool_dir=None, adapter_provider=None, *, clock=time.time,
-                 release_authority=None, receipt_journal=None):
+                 release_authority=None, receipt_journal=None, notification_authority=None,
+                 notification_db_path=None):
         self.root = Path(spool_dir or os.environ.get('ASSISTHUB_WECOM_OUTBOX') or DEFAULT_SPOOL)
         self.adapter_provider = adapter_provider
         self.clock = clock
         self.release_authority = release_authority
         self.receipt_journal = receipt_journal
+        socket_path = os.environ.get('ASSISTHUB_CORE_HOST_SOCKET')
+        self._core_store_lookup = CoreNotificationLookup(socket_path) if socket_path else None
+        self.notification_authority = (notification_authority if notification_authority is not None else
+                                       CoreNotificationLookup(socket_path) if socket_path else None)
+        db_path = notification_db_path if notification_db_path is not None else os.environ.get('ASSISTHUB_DB_PATH')
+        self.offline_store = None
+        if db_path:
+            try:
+                self.offline_store = OfflineNotificationStore(db_path)
+            except (OSError, ValueError, PermissionError):
+                log.error('WeCom outbox: invalid Core Store identity; delivery remains blocked')
         # Known acknowledgements survive failed writes for the lifetime of this consumer.
         # The pre-send journal independently protects against resend after a restart.
         self._completed = {}
@@ -355,7 +526,6 @@ class OutboxConsumer:
             repaired = set(self._completed)
             for mid, receipt in list(self._completed.items()):
                 await self._complete(self.root/'new'/f'{mid}.json', receipt, state)
-            self._blocked_reason = None
             for path in paths:
                 if path.stem not in repaired:
                     await self._process(path, state)
@@ -427,6 +597,47 @@ class OutboxConsumer:
         atomic_json(self.root, path, alert)
 
     async def _process(self, path, state):
+        if self.offline_store is None:
+            return await self._process_classified(path, state)
+        if self._core_store_lookup is not None:
+            try:
+                # This RPC never runs while the Core effect fence is held.
+                live = await disk(self._core_store_lookup.store_identity)
+                local = await disk(self.offline_store.identity)
+                if live != local:
+                    raise PermissionError('notification_core_store_mismatch')
+            except Exception:
+                self._blocked_reason = 'notification_lookup_unavailable'
+                return
+        task = asyncio.create_task(asyncio.to_thread(self.offline_store.acquire))
+        try:
+            fd = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            try:
+                fd = await task
+            except Exception:
+                pass
+            else:
+                os.close(fd)
+            raise
+        except Exception:
+            self._blocked_reason = 'notification_lookup_unavailable'
+            return
+        try:
+            try:
+                protected = await disk(self.offline_store.lookup, path.stem)
+            except Exception:
+                self._blocked_reason = 'notification_lookup_unavailable'
+                return
+            if not protected:
+                return await self._process_classified(path, state, offline_ordinary=True)
+        finally:
+            os.close(fd)
+        # Protected deliveries acquire their own Core-owned lease; never make
+        # an RPC to Core while holding the offline fence.
+        return await self._process_classified(path, state)
+
+    async def _process_classified(self, path, state, *, offline_ordinary=False):
         receipt = await disk(self._recover, path)
         if receipt:
             await self._complete(path, receipt, state)
@@ -435,6 +646,26 @@ class OutboxConsumer:
         if message is None:
             await self._complete(path, self._receipt(path, invalid, 'rejected'), state)
             return
+        # Classification is by Core's reserved ID, never by mutable envelope fields.
+        # If the host has not wired the lookup, leave every item queued: treating
+        # an unavailable lookup as a negative would bypass the protected path.
+        try:
+            if offline_ordinary:
+                protected = False
+            elif self.notification_authority is None:
+                raise RuntimeError('notification_lookup_unavailable')
+            else:
+                protected = await disk(self.notification_authority.lookup, path.stem)
+            if type(protected) is not bool:
+                raise RuntimeError('notification_lookup_invalid')
+            if not protected and not offline_ordinary:
+                raise RuntimeError('notification_database_unavailable')
+        except Exception:
+            if self._blocked_reason != 'notification_lookup_unavailable':
+                log.error('WeCom outbox blocked: Core notification lookup unavailable; queued messages retained')
+            self._blocked_reason = 'notification_lookup_unavailable'
+            return
+        self._blocked_reason = None
         try:
             await disk(self._authorize_release, message)
         except Exception:
@@ -453,7 +684,7 @@ class OutboxConsumer:
                 chain_head = cycle_key or message['after']
                 # A guarded intent must not create an unguarded later send.
                 # Its canonical failure is reported through reconciliation.
-                if 'release_binding' not in message:
+                if not protected and 'release_binding' not in message:
                     await disk(self._queue_predecessor_alert, message, chain_head)
                 receipt = self._receipt(path, message, 'failed')
                 receipt['reason'] = 'predecessor_failed'
@@ -475,6 +706,26 @@ class OutboxConsumer:
         adapter = self.adapter_provider()
         if not connected(adapter):
             return
+        try:
+            final_class = (await disk(self.offline_store.lookup, path.stem) if offline_ordinary else
+                           await disk(self.notification_authority.lookup, path.stem))
+            if type(final_class) is not bool or final_class != protected:
+                raise RuntimeError('notification_lookup_changed')
+        except Exception:
+            if self._blocked_reason != 'notification_lookup_unavailable':
+                log.error('WeCom outbox blocked: Core notification lookup unavailable or changed; queued messages retained')
+            self._blocked_reason = 'notification_lookup_unavailable'
+            return
+        if protected and not callable(getattr(self.notification_authority, 'send_if_current', None)):
+            self._blocked_reason = 'notification_fence_unavailable'
+            return
+        if protected and callable(getattr(self.notification_authority, 'ready', None)):
+            try:
+                if not await disk(self.notification_authority.ready):
+                    raise RuntimeError('notification_fence_unavailable')
+            except Exception:
+                self._blocked_reason = 'notification_fence_unavailable'
+                return
         pending = state['pending'].get(path.stem, {'attempts':0, 'next_at':0})
         if pending['attempts'] >= MAX_ATTEMPTS:
             await self._complete(path, self._receipt(path, message, 'failed', attempts=pending['attempts'], chat=chat), state)
@@ -491,14 +742,44 @@ class OutboxConsumer:
         await disk(self._save, state)
         receipt = self._receipt(path, message, 'sent', attempts=pending['attempts'], chat=chat)
         await disk(self._begin_send, receipt)
+        effect_started = False
+        effect_finished = False
         try:
-            receipt['remote_receipt_id'] = await self._send(adapter, message, chat)
+            if offline_ordinary:
+                await disk(self.offline_store._check)
+            if protected:
+                # Host port owns current lookup by immutable queue id and fences
+                # authorization and effect against revoke/replacement. It must
+                # invoke the callback only while that fence is held. Queue data
+                # is never itself an authorization decision.
+                if self.notification_authority is None:
+                    raise PermissionError('notification_authority_unavailable')
+                remote = None
+                async def effect(request, response):
+                    nonlocal effect_started, effect_finished, remote
+                    if effect_started or not notification_allow(message['id'], request, response):
+                        raise PermissionError('notification_authority_denied')
+                    effect_started = True
+                    remote = await self._send(adapter, message, chat)
+                    effect_finished = True
+                    return remote
+                result = await self.notification_authority.send_if_current(message['id'], message, effect)
+                if not effect_finished or result != remote:
+                    raise RuntimeError('notification_effect_result_unknown')
+                receipt['remote_receipt_id'] = remote
+            else:
+                receipt['remote_receipt_id'] = await self._send(adapter, message, chat)
         except PermissionError:
-            receipt['status'] = 'rejected'
-            receipt['reason'] = 'current_release_authority_required'
+            receipt['status'] = 'delivery_unknown' if effect_started else 'rejected'
+            if not effect_started:
+                receipt['reason'] = 'current_release_authority_required'
             await self._complete(path, receipt, state)
             return
         except RejectedAck:
+            if effect_finished:
+                receipt['status'] = 'delivery_unknown'
+                await self._complete(path, receipt, state)
+                return
             # An adapter failure follows the existing retry contract. A failure
             # to clear the journal stops retries conservatively, never blindly sends.
             await disk(self._forget_failed_send, path.stem)

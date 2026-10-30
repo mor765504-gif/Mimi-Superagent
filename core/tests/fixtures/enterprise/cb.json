@@ -1,0 +1,272 @@
+[
+  {
+    "version": "c-b/1.0",
+    "request": {
+      "operation": "observe",
+      "actor": "opaque:00000000000000000000000000000002",
+      "session": {
+        "customer_domain": "opaque:00000000000000000000000000000001",
+        "identity": "opaque:00000000000000000000000000000002",
+        "profile_ref": "opaque:00000000000000000000000000000003",
+        "runtime_instance": "opaque:00000000000000000000000000000004",
+        "generation": 1,
+        "control_owner": "opaque:00000000000000000000000000000002"
+      },
+      "closed": false
+    },
+    "outcome": "success",
+    "reason": null,
+    "session": {
+      "customer_domain": "opaque:00000000000000000000000000000001",
+      "identity": "opaque:00000000000000000000000000000002",
+      "profile_ref": "opaque:00000000000000000000000000000003",
+      "runtime_instance": "opaque:00000000000000000000000000000004",
+      "generation": 1,
+      "control_owner": "opaque:00000000000000000000000000000002"
+    },
+    "closed": false
+  },
+  {
+    "version": "c-b/1.0",
+    "request": {
+      "operation": "observe",
+      "actor": "opaque:00000000000000000000000000000005",
+      "session": {
+        "customer_domain": "opaque:00000000000000000000000000000001",
+        "identity": "opaque:00000000000000000000000000000002",
+        "profile_ref": "opaque:00000000000000000000000000000003",
+        "runtime_instance": "opaque:00000000000000000000000000000004",
+        "generation": 1,
+        "control_owner": "opaque:00000000000000000000000000000002"
+      },
+      "closed": false
+    },
+    "outcome": "success",
+    "reason": null,
+    "session": {
+      "customer_domain": "opaque:00000000000000000000000000000001",
+      "identity": "opaque:00000000000000000000000000000002",
+      "profile_ref": "opaque:00000000000000000000000000000003",
+      "runtime_instance": "opaque:00000000000000000000000000000004",
+      "generation": 1,
+      "control_owner": "opaque:00000000000000000000000000000002"
+    },
+    "closed": false
+  },
+  {
+    "version": "c-b/1.0",
+    "request": {
+      "operation": "input",
+      "actor": "opaque:00000000000000000000000000000002",
+      "session": {
+        "customer_domain": "opaque:00000000000000000000000000000001",
+        "identity": "opaque:00000000000000000000000000000002",
+        "profile_ref": "opaque:00000000000000000000000000000003",
+        "runtime_instance": "opaque:00000000000000000000000000000004",
+        "generation": 1,
+        "control_owner": "opaque:00000000000000000000000000000002"
+      },
+      "closed": false
+    },
+    "outcome": "success",
+    "reason": null,
+    "session": {
+      "customer_domain": "opaque:00000000000000000000000000000001",
+      "identity": "opaque:00000000000000000000000000000002",
+      "profile_ref": "opaque:00000000000000000000000000000003",
+      "runtime_instance": "opaque:00000000000000000000000000000004",
+      "generation": 1,
+      "control_owner": "opaque:00000000000000000000000000000002"
+    },
+    "closed": false
+  },
+  {
+    "version": "c-b/1.0",
+    "request": {
+      "operation": "input",
+      "actor": "opaque:00000000000000000000000000000005",
+      "session": {
+        "customer_domain": "opaque:00000000000000000000000000000001",
+        "identity": "opaque:00000000000000000000000000000002",
+        "profile_ref": "opaque:00000000000000000000000000000003",
+        "runtime_instance": "opaque:00000000000000000000000000000004",
+        "generation": 1,
+        "control_owner": "opaque:00000000000000000000000000000002"
+      },
+      "closed": false
+    },
+    "outcome": "denial",
+    "reason": "not_owner",
+    "session": {
+      "customer_domain": "opaque:00000000000000000000000000000001",
+      "identity": "opaque:00000000000000000000000000000002",
+      "profile_ref": "opaque:00000000000000000000000000000003",
+      "runtime_instance": "opaque:00000000000000000000000000000004",
+      "generation": 1,
+      "control_owner": "opaque:00000000000000000000000000000002"
+    },
+    "closed": false
+  },
+  {
+    "version": "c-b/1.0",
+    "request": {
+      "operation": "takeover",
+      "actor": "opaque:00000000000000000000000000000002",
+      "session": {
+        "customer_domain": "opaque:00000000000000000000000000000001",
+        "identity": "opaque:00000000000000000000000000000002",
+        "profile_ref": "opaque:00000000000000000000000000000003",
+        "runtime_instance": "opaque:00000000000000000000000000000004",
+        "generation": 1,
+        "control_owner": "opaque:00000000000000000000000000000002"
+      },
+      "closed": false
+    },
+    "outcome": "denial",
+    "reason": "already_owner",
+    "session": {
+      "customer_domain": "opaque:00000000000000000000000000000001",
+      "identity": "opaque:00000000000000000000000000000002",
+      "profile_ref": "opaque:00000000000000000000000000000003",
+      "runtime_instance": "opaque:00000000000000000000000000000004",
+      "generation": 1,
+      "control_owner": "opaque:00000000000000000000000000000002"
+    },
+    "closed": false
+  },
+  {
+    "version": "c-b/1.0",
+    "request": {
+      "operation": "takeover",
+      "actor": "opaque:00000000000000000000000000000005",
+      "session": {
+        "customer_domain": "opaque:00000000000000000000000000000001",
+        "identity": "opaque:00000000000000000000000000000002",
+        "profile_ref": "opaque:00000000000000000000000000000003",
+        "runtime_instance": "opaque:00000000000000000000000000000004",
+        "generation": 1,
+        "control_owner": "opaque:00000000000000000000000000000002"
+      },
+      "closed": false
+    },
+    "outcome": "success",
+    "reason": null,
+    "session": {
+      "customer_domain": "opaque:00000000000000000000000000000001",
+      "identity": "opaque:00000000000000000000000000000002",
+      "profile_ref": "opaque:00000000000000000000000000000003",
+      "runtime_instance": "opaque:00000000000000000000000000000004",
+      "generation": 2,
+      "control_owner": "opaque:00000000000000000000000000000005"
+    },
+    "closed": false
+  },
+  {
+    "version": "c-b/1.0",
+    "request": {
+      "operation": "release",
+      "actor": "opaque:00000000000000000000000000000002",
+      "session": {
+        "customer_domain": "opaque:00000000000000000000000000000001",
+        "identity": "opaque:00000000000000000000000000000002",
+        "profile_ref": "opaque:00000000000000000000000000000003",
+        "runtime_instance": "opaque:00000000000000000000000000000004",
+        "generation": 1,
+        "control_owner": "opaque:00000000000000000000000000000002"
+      },
+      "closed": false
+    },
+    "outcome": "success",
+    "reason": null,
+    "session": {
+      "customer_domain": "opaque:00000000000000000000000000000001",
+      "identity": "opaque:00000000000000000000000000000002",
+      "profile_ref": "opaque:00000000000000000000000000000003",
+      "runtime_instance": "opaque:00000000000000000000000000000004",
+      "generation": 2,
+      "control_owner": "opaque:00000000000000000000000000000002"
+    },
+    "closed": false
+  },
+  {
+    "version": "c-b/1.0",
+    "request": {
+      "operation": "release",
+      "actor": "opaque:00000000000000000000000000000005",
+      "session": {
+        "customer_domain": "opaque:00000000000000000000000000000001",
+        "identity": "opaque:00000000000000000000000000000002",
+        "profile_ref": "opaque:00000000000000000000000000000003",
+        "runtime_instance": "opaque:00000000000000000000000000000004",
+        "generation": 1,
+        "control_owner": "opaque:00000000000000000000000000000002"
+      },
+      "closed": false
+    },
+    "outcome": "denial",
+    "reason": "not_owner",
+    "session": {
+      "customer_domain": "opaque:00000000000000000000000000000001",
+      "identity": "opaque:00000000000000000000000000000002",
+      "profile_ref": "opaque:00000000000000000000000000000003",
+      "runtime_instance": "opaque:00000000000000000000000000000004",
+      "generation": 1,
+      "control_owner": "opaque:00000000000000000000000000000002"
+    },
+    "closed": false
+  },
+  {
+    "version": "c-b/1.0",
+    "request": {
+      "operation": "close",
+      "actor": "opaque:00000000000000000000000000000002",
+      "session": {
+        "customer_domain": "opaque:00000000000000000000000000000001",
+        "identity": "opaque:00000000000000000000000000000002",
+        "profile_ref": "opaque:00000000000000000000000000000003",
+        "runtime_instance": "opaque:00000000000000000000000000000004",
+        "generation": 1,
+        "control_owner": "opaque:00000000000000000000000000000002"
+      },
+      "closed": false
+    },
+    "outcome": "success",
+    "reason": null,
+    "session": {
+      "customer_domain": "opaque:00000000000000000000000000000001",
+      "identity": "opaque:00000000000000000000000000000002",
+      "profile_ref": "opaque:00000000000000000000000000000003",
+      "runtime_instance": "opaque:00000000000000000000000000000004",
+      "generation": 2,
+      "control_owner": "opaque:00000000000000000000000000000002"
+    },
+    "closed": true
+  },
+  {
+    "version": "c-b/1.0",
+    "request": {
+      "operation": "close",
+      "actor": "opaque:00000000000000000000000000000005",
+      "session": {
+        "customer_domain": "opaque:00000000000000000000000000000001",
+        "identity": "opaque:00000000000000000000000000000002",
+        "profile_ref": "opaque:00000000000000000000000000000003",
+        "runtime_instance": "opaque:00000000000000000000000000000004",
+        "generation": 1,
+        "control_owner": "opaque:00000000000000000000000000000002"
+      },
+      "closed": false
+    },
+    "outcome": "denial",
+    "reason": "not_owner",
+    "session": {
+      "customer_domain": "opaque:00000000000000000000000000000001",
+      "identity": "opaque:00000000000000000000000000000002",
+      "profile_ref": "opaque:00000000000000000000000000000003",
+      "runtime_instance": "opaque:00000000000000000000000000000004",
+      "generation": 1,
+      "control_owner": "opaque:00000000000000000000000000000002"
+    },
+    "closed": false
+  }
+]

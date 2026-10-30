@@ -420,7 +420,8 @@ def build_runtime(config, *, provider_env, student_selection_loader=None,
     if material_enabled:
         # The same private service verifies independent processing_issue proofs;
         # enabling this route does not promote material-read or import consent.
-        material={'material_turn_verifier':TurnVerifier(auth.key,owner=auth.owner,chat=auth.chat)}
+        material={'material_turn_verifier':TurnVerifier(auth.key,owner=auth.owner,chat=auth.chat),
+                  'extraction_registry_socket':config['broker_socket']}
     release=config['release']
     def replay_scenario_usage():
         sink=UsageSink(core.store.record_usage,config['usage_spool'])
@@ -484,9 +485,11 @@ def build_runtime(config, *, provider_env, student_selection_loader=None,
             from .native_authority import NativeAuthorityAssembly
             native_authority=NativeAuthorityAssembly(core.store,auth,config,
                 source_loader=native_source_loader)
+        from .turn_auth import TurnSigner
+        native_signer = TurnSigner(auth.key, owner=auth.owner, chat=auth.chat, clock=auth.clock) if material_enabled else None
         broker=SchoolBroker(core.store,auth,provider_env=provider_env,spool_dir=config['usage_spool'],release=core.services.release,moodle=moodle,student=student,student_inputs=inputs,
             student_manual=student_manual,student_document=student_document,
-            native_authority=native_authority,
+            native_authority=native_authority, native_signer=native_signer,
             material_host_socket=config['core']['host_socket'] if material_enabled else None)
         if material_enabled and 'student_inputs_file' in config:
             from .native_selection import NativeSelectionProducer

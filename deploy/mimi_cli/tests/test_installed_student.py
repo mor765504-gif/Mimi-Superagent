@@ -335,8 +335,10 @@ with ExitStack() as stack:
         receipt_before = self.receipt.read_bytes()
         self.start_runtime()
         result = self.installed_script(r'''
-import copy,hashlib,json,sys,time
+import copy,errno,hashlib,json,socket,sys,time
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
 from assisthub_core.core_protocol import CoreClient,CoreError
 from assisthub_core import contracts as c
 from adapters.secretary_school.broker import BrokerClient
@@ -350,6 +352,33 @@ event=dict(sender='legacy',chat='chat',profile='secretary-school',event_id='crea
 first=broker.call_sync('create_admin_case',args,signer.issue(event,'create_admin_case',args))
 assert first['applied'],first
 assert broker.call_sync('create_admin_case',args,signer.issue(event,'create_admin_case',args))==first
+peer_transport_errors=[]
+def denied_broker_call(mode, call):
+    try:return call()
+    except ValueError:return {'applied':False}
+    except OSError as error:
+        if mode != 'peer' or error.errno not in (errno.EPIPE, errno.ECONNRESET):
+            raise
+        peer_transport_errors.append(error.errno)
+        return {'applied':False}
+def fixture_error(code):
+    raise OSError(code, 'synthetic socket error')
+for code in (errno.EPIPE, errno.ECONNRESET):
+    assert denied_broker_call('peer',lambda:fixture_error(code)) == {'applied':False}
+    for other_mode in ('text','tamper','expired','selector'):
+        try:denied_broker_call(other_mode,lambda:fixture_error(code))
+        except OSError as error:assert error.errno == code
+        else:raise AssertionError(('other mode masked socket error',other_mode,code))
+try:denied_broker_call('peer',lambda:fixture_error(errno.EACCES))
+except OSError as error:assert error.errno == errno.EACCES
+else:raise AssertionError('unrelated peer socket error masked')
+peer_transport_errors.clear()
+original_connect=socket.socket.connect
+def delayed_peer_connect(connection,*arguments,**kwargs):
+    result=original_connect(connection,*arguments,**kwargs)
+    assert (root/'deny-peer').exists()
+    time.sleep(.05)  # exercise a real early close before the request write
+    return result
 for mode in ('text','tamper','expired','peer','selector'):
     e=dict(event,event_id='deny-'+mode)
     a=dict(args)
@@ -359,10 +388,13 @@ for mode in ('text','tamper','expired','peer','selector'):
     credential=s.issue(e,'create_admin_case',a)
     if mode=='tamper':credential['claims']['event']['event_id']='forged'
     if mode=='peer':(root/'deny-peer').touch()
-    try:value=broker.call_sync('create_admin_case',a,credential)
-    except ValueError:value={'applied':False}
+    try:
+        context=patch.object(socket.socket,'connect',delayed_peer_connect) if mode=='peer' else nullcontext()
+        with context:
+            value=denied_broker_call(mode,lambda:broker.call_sync('create_admin_case',a,credential))
     finally:(root/'deny-peer').unlink(missing_ok=True)
     assert not value.get('applied',False),(mode,value)
+    if mode=='peer':print('DENIED_PEER_TRANSPORT '+json.dumps(peer_transport_errors))
 def denied(function):
     try:function()
     except CoreError:return

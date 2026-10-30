@@ -217,7 +217,14 @@ def _load_material(material_ref, *, host_ctx, _consume=None):
             return
         from .production import MaterialAuthorityUnavailable
         try:
-            guard.check(material_ref)
+            if material_ref.to_dict() == guard.query['material']:
+                guard.check(material_ref)
+            else:
+                from .job_store import ProcessingJobStore
+                store = _host_value(host_ctx, 'processing_job_store')
+                if type(store) is not ProcessingJobStore:
+                    raise PermissionError('current_derived_authority_required')
+                store.check_derived_read(material_ref, guard, action='resume')
         except PermissionError:
             raise _IntakeError('current_material_authority_required',status='needs_authorization') from None
         except MaterialAuthorityUnavailable:

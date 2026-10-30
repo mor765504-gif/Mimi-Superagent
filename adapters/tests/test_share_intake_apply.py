@@ -49,6 +49,10 @@ class LocalCore:
 
     def __init__(self, tmp):
         self.store = st.Store(tmp / "core.db", tmp / "blobs")
+        from assisthub_core.notification_delivery import NotificationFence
+        self.store.notification_fence = NotificationFence(self.store.db_path + '.notification-fence')
+        with self.store.notification_fence.hold():
+            pass
         # Explicit host provisioning of this newly-created current fixture.
         self.memory_guard = bind_host_memory(self.store, provision=True)
         self.memory = MemoryService(self.store, {}, lambda: NOW, recovery_guard=self.memory_guard)
@@ -90,6 +94,8 @@ class FakeLark:
 
 class ApplyTest(unittest.TestCase):
     def setUp(self):
+        host_env = patch.dict(os.environ, {k:v for k,v in os.environ.items() if k != 'ASSISTHUB_CORE_HOST_SOCKET'}, clear=True)
+        host_env.start(); self.addCleanup(host_env.stop)
         self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.core, self.lark, self.clock = LocalCore(self.tmp), FakeLark(), [NOW]
         self.chat = FakeChat(FIXTURE_REPLY)
@@ -135,7 +141,8 @@ class ApplyTest(unittest.TestCase):
         adapter = Adapter()
         consumer = OutboxConsumer(notifier.spool_dir, lambda: adapter,
             clock=lambda: self.clock[0].timestamp(), release_authority=self.svc.authority,
-            receipt_journal=ShareReceiptJournal(self.tmp / 'si' / 'receipts'))
+            receipt_journal=ShareReceiptJournal(self.tmp / 'si' / 'receipts'),
+            notification_db_path=self.core.db)
         async def drain():
             for _ in range(5):
                 await consumer.process_once()
@@ -395,7 +402,8 @@ class ApplyTest(unittest.TestCase):
 
                 consumer = OutboxConsumer(notifier.spool_dir, Adapter, clock=lambda:clock[0],
                     release_authority=self.svc.authority,
-                    receipt_journal=ShareReceiptJournal(self.tmp / str(fail_companion) / 'si' / 'receipts'))
+                    receipt_journal=ShareReceiptJournal(self.tmp / str(fail_companion) / 'si' / 'receipts'),
+                    notification_db_path=self.core.db)
                 async def drain():
                     for _ in range(5):
                         await consumer.process_once()
@@ -437,14 +445,14 @@ class ApplyTest(unittest.TestCase):
                         'headers': {'req_id': 'FIXTURE-ONLY-REMINDER-ACK'}}
             async def _send_request(adapter, command, body):
                 raise AssertionError('failed predecessor cannot unlock its card')
-        consumer = OutboxConsumer(notifier.spool_dir, Adapter, clock=lambda: clock[0])
+        consumer = OutboxConsumer(notifier.spool_dir, Adapter, clock=lambda: clock[0], notification_db_path=self.core.db)
         async def drain():
             for _ in range(6):
                 await consumer.process_once()
                 clock[0] += 60
         with patch.dict(os.environ, {'ASSISTHUB_WECOM_OWNER_USERID': 'test-owner'}):
             asyncio.run(drain())
-            asyncio.run(OutboxConsumer(notifier.spool_dir, Adapter, clock=lambda: clock[0]).process_once())
+            asyncio.run(OutboxConsumer(notifier.spool_dir, Adapter, clock=lambda: clock[0], notification_db_path=self.core.db).process_once())
         receipt = json.loads((notifier.spool_dir / 'failed' / (child + '.receipt.json')).read_text())
         self.assertEqual(receipt['reason'], 'predecessor_failed')
         self.assertEqual(sum('重发' in text for _, text in calls), 1)

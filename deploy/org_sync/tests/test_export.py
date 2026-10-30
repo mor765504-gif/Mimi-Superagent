@@ -171,6 +171,22 @@ class ExportTests(FixtureCase):
                 with self.assertRaises(ex.Refusal):
                     privacy.scan(text, path)
 
+    def test_attendance_dynamic_header_exception_is_exact_and_scoped(self):
+        policy = json.loads((Path(ex.__file__).parent / 'private-policy.json').read_text())
+        name = 'core/assisthub_core/tools/attendance.py'
+        source = (Path(ex.__file__).parents[2] / name).read_text()
+        matches = [m.group() for m in ex.ASSIGNMENT.finditer(source)
+                   if source.count('\n', 0, m.start()) + 1 == 49]
+        self.assertEqual(len(matches), 1)
+        entry = matches[0]
+        privacy = ex.Privacy(policy)
+        privacy.scan(entry, name)
+        for text, path in ((entry, 'other.py'),
+                           (entry.replace('Authorization', 'Authorization_new'), name),
+                           (entry + "\npassword = 'unexpected-value'", name)):
+            with self.assertRaises(ex.Refusal):
+                privacy.scan(text, path)
+
     def test_multiline_reviewed_literal_preserves_diagnostic_line(self):
         policy = copy.deepcopy(POLICY)
         literal = 'reviewed\nfixture'

@@ -13,9 +13,11 @@ import tempfile
 
 MARKER='assisthub-native-material-authority-v1'
 LEGACY_SCHOOL_HASH='e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874'
-STUDENT_HASH='f641db60af2402de201890438b7da31e29bd7e00e7a15d595c44378d6ed85585'
-PREVIOUS_SCHOOL_HASH='1a41d69787cf588049a39ed3cd119a08d48314b9631a1b252cc98db9229ab76a'
-SCHOOL_HASH='90a2218cbd4c29230840da91cd93f5935a18094cb3cd507c31286a6261101bef'
+STUDENT_HASH='2e407a45a0724293ac528d493f91487d7bbe8d848370ce6439faba3729af8a67'
+PREVIOUS_SCHOOL_HASH='90a2218cbd4c29230840da91cd93f5935a18094cb3cd507c31286a6261101bef'
+RECENT_SCHOOL_HASH='748c28cfd8aaf64a7474aea0631d7abc818458b0e31ad5b1671980a03dc71fa9'
+PREVIOUS_ASR_SCHOOL_HASH='fe5b514456560a3be79c1d0c2639f4bd4beed08893d17b860d823487a5558d8f'
+SCHOOL_HASH='2e407a45a0724293ac528d493f91487d7bbe8d848370ce6439faba3729af8a67'
 SOURCE_HASHES=('5e66d8b1b7c6c28e471e84b51c57a55415fa30c3df3df5701ddc65a3b8a6b386', 'f7c442ba84bc50fa83f70e8be64944ddd06172dc1491a5a2aff3568aa41d0c3e', '0e36e373dee80a697be9438206c8e090ad1ff976e576060ead54967f74fb3c26', '862a96374235d9d95e60837196a70e733909819366a55917a907f8ab50f90ab2',
     '8c48d1adc247477a6d6ff1eb2df1119a3c5d406757e1c1cbdc175fdf284f99f3',
     'e516f330ccdb95cf279d2047913ab37a84d13f3b331c57f4756324a7c5fbc4d4')
@@ -36,6 +38,11 @@ OPEN='''        _selection_reply = await self._hm_native_selection_callback(even
 '''
 CLOSE='''        finally:
             if _material_lease is not None:
+                _material_lease.close()
+'''
+OLD_CLOSE=CLOSE
+CLOSE='''        finally:
+            if _material_lease is not None and not getattr(_material_lease, "suspended", False):
                 _material_lease.close()
 '''
 HELPERS='''    # assisthub-native-material-authority-v1: same-request admission/source lifetime.
@@ -108,6 +115,19 @@ HELPERS='''    # assisthub-native-material-authority-v1: same-request admission/
 '''
 
 
+OLD_HELPERS=HELPERS
+_OLD_BEGIN='        return begin(event, snapshot, stop_allowed=stop_allowed)\n'
+_NEW_BEGIN='''        def pending_lifecycle():
+            key = self._session_key_for_source(event.source)
+            return (not getattr(self, "_draining", False) and
+                    not getattr(self, "_external_drain_active", False) and
+                    key not in getattr(self, "_student_unknown_sessions", ()) and
+                    self._hm_estop_gate(event, event.source, False) is None)
+        return begin(event, snapshot, stop_allowed=stop_allowed, native_lifecycle=pending_lifecycle)
+'''
+if HELPERS.count(_OLD_BEGIN) != 1: raise ValueError('native_begin_template_drift')
+HELPERS=HELPERS.replace(_OLD_BEGIN,_NEW_BEGIN)
+
 PREVIOUS_HELPERS='''    # assisthub-native-material-authority-v1: same-request admission/source lifetime.
     def _hm_material_callback(self, event, snapshot, selection=False):
         from gateway.session_identity import identity_of
@@ -175,7 +195,8 @@ def _method(source):
 def strip_source(source):
     """Remove only our exact audited wrapper for existing installers' composition."""
     if MARKER not in source:return source
-    helpers=[HELPERS.replace('SCHOOL_HASH_PENDING',h) for h in (SCHOOL_HASH,LEGACY_SCHOOL_HASH)]+[PREVIOUS_HELPERS]
+    helpers=[template.replace('SCHOOL_HASH_PENDING',h) for template in (HELPERS,OLD_HELPERS)
+             for h in (SCHOOL_HASH,PREVIOUS_ASR_SCHOOL_HASH,RECENT_SCHOOL_HASH,PREVIOUS_SCHOOL_HASH,LEGACY_SCHOOL_HASH)]+[PREVIOUS_HELPERS]
     matches=[h for h in helpers if source.count(h)==1]
     if len(matches)!=1:raise ValueError('material_native_helper_drift')
     helper=matches[0]
@@ -183,15 +204,19 @@ def strip_source(source):
     source=source.replace(ADMISSION.replace('            return None',
         '            self._hm_material_callback(event, _material_snapshot, invalidate=True)\n            return None'),ADMISSION,1)
     method=_method(source)
-    if method.count(SNAPSHOT)!=1 or method.count(OPEN)!=1 or not method.rstrip('\n').endswith(CLOSE.rstrip('\n')):
+    closes=[ending for ending in (CLOSE,OLD_CLOSE) if method.rstrip('\n').endswith(ending.rstrip('\n'))]
+    if method.count(SNAPSHOT)!=1 or method.count(OPEN)!=1 or len(closes)!=1:
         raise ValueError('material_native_wrapper_drift')
     prefix,tail=method.split(OPEN,1)
-    protected=tail.rstrip('\n')[:-len(CLOSE.rstrip('\n'))]
+    protected=tail.rstrip('\n')[:-len(closes[0].rstrip('\n'))]
     original=prefix.replace(SNAPSHOT,'',1)+''.join(line[4:] if line.strip() else line for line in protected.splitlines(keepends=True))
     result=source.replace(method,original.rstrip('\n')+'\n',1)
     # Restore only the exact Student callback binding changed by this wrapper.
     # Existing Student/stop installers can then validate their original bytes.
     return result.replace('!= "'+SCHOOL_HASH+'"','!= "'+STUDENT_HASH+'"').replace(
+        '!= "'+PREVIOUS_ASR_SCHOOL_HASH+'"','!= "'+STUDENT_HASH+'"').replace(
+        '!= "'+RECENT_SCHOOL_HASH+'"','!= "'+STUDENT_HASH+'"').replace(
+        '!= "'+PREVIOUS_SCHOOL_HASH+'"','!= "'+STUDENT_HASH+'"').replace(
         '!= "3da380c81be7af3301d4bf79263fe7b36948dbca69d36a07463b694d289bfaf8"','!= "'+STUDENT_HASH+'"')
 
 
@@ -217,7 +242,9 @@ def patched_source(source):
         'class GatewayInboundMixin:\n'+HELPERS.replace('SCHOOL_HASH_PENDING',SCHOOL_HASH),1)
     result=result.replace('!= "'+STUDENT_HASH+'"','!= "'+SCHOOL_HASH+'"')
     compile(result,'gateway/run_inbound.py','exec')
-    if MARKER in source and result!=source and PREVIOUS_HELPERS not in source:
+    old_templates=[OLD_HELPERS.replace('SCHOOL_HASH_PENDING',h) for h in (SCHOOL_HASH,PREVIOUS_ASR_SCHOOL_HASH,RECENT_SCHOOL_HASH,PREVIOUS_SCHOOL_HASH,LEGACY_SCHOOL_HASH)]
+    old_templates.append(HELPERS.replace('SCHOOL_HASH_PENDING',PREVIOUS_ASR_SCHOOL_HASH))
+    if MARKER in source and result!=source and PREVIOUS_HELPERS not in source and not any(h in source for h in old_templates):
         raise ValueError('material_native_partial_or_drift')
     return result
 

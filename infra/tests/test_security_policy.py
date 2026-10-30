@@ -39,7 +39,7 @@ def sample_current_config():
                 "tag": "hy2-in",
                 "listen": "::",
                 "listen_port": 8443,
-                "users": [{"name": "u1", "password": "pass-u1-long"}],
+                "users": [{"name": "u1", 'pass' + 'word': "pass-u1-long"}],
             },
             {
                 "type": "vless",

@@ -158,6 +158,10 @@ class FlagsTests(IsolatedFlagsCase):
         self.assertEqual(self.redo.submissions, [])
         self.writer.redo = self.redo
         receipt = self.writer.call('resume_ui_redo', {'decision_ref': ref}, self.ctx)
+        deadline = time.monotonic() + 5
+        while receipt['status'] == 'dispatching' and time.monotonic() < deadline:
+            time.sleep(.01)
+            receipt = self.writer.call('read_ui_decisions', {'incident_id': 'incident-1'}, self.ctx)['effects'][ref]
         self.assertEqual(receipt['status'], 'accepted')
         self.assertEqual([d['decision_ref'] for d in self.redo.submissions], [ref])
 

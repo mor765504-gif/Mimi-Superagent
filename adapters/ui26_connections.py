@@ -421,6 +421,12 @@ class ConnectionService:
                     allowed_seats=list(identity.get('allowed_seats') or [])))
 
     def action(self, identity, payload):
+        from contextlib import nullcontext
+        fence=getattr(self.store,'notification_fence',None)
+        with fence.mutation() if fence is not None else nullcontext():
+            return self._action(identity,payload)
+
+    def _action(self, identity, payload):
         if not isinstance(payload, dict) or set(payload) != {'source', 'operation', 'request_key', 'expected_version'}:
             raise ConnectionError('action_fields_invalid', 400)
         source, operation = payload['source'], payload['operation']

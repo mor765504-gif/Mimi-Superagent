@@ -40,6 +40,17 @@ class FakeAdapter:
         return {'errcode':0, 'headers':{'req_id':'remote-id'}}
 
 
+def provision_offline_store(root):
+    from assisthub_core.store import Store
+    from assisthub_core.notification_delivery import NotificationFence
+    db = root/'core.db'
+    store = Store(db, root/'blobs')
+    with NotificationFence(str(db)+'.notification-fence').hold():
+        pass
+    store.close()
+    return db
+
+
 class ConsumerTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -48,7 +59,9 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
         self.writer = WecomOutboxNotifier(self.root, source='test')
         self.adapter = FakeAdapter()
         self.now = 100000.0
-        self.env = patch.dict('os.environ', {'ASSISTHUB_WECOM_OWNER_USERID':'owner-id'})
+        db = provision_offline_store(self.root)
+        self.env = patch.dict('os.environ', {'ASSISTHUB_WECOM_OWNER_USERID':'owner-id',
+                                             'ASSISTHUB_DB_PATH':str(db)}, clear=True)
         self.env.start()
         self.addCleanup(self.env.stop)
         self.consumer = self.make_consumer()
@@ -346,6 +359,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
+        db = provision_offline_store(root)
         writer = WecomOutboxNotifier(root)
         mid = writer.send_markdown('boot')
         adapter = FakeAdapter()
@@ -365,7 +379,8 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         ctx = SimpleNamespace(profile_name='default', on_unload=unload.append, spawn_task=spawn)
         runner = SimpleNamespace(_gateway_loop=loop)
         with patch.dict('os.environ', {'ASSISTHUB_WECOM_OUTBOX':str(root),
-                                      'ASSISTHUB_WECOM_OWNER_USERID':'owner-id'}), \
+                                      'ASSISTHUB_WECOM_OWNER_USERID':'owner-id',
+                                      'ASSISTHUB_DB_PATH':str(db)}, clear=True), \
                 patch('deploy.hermes.plugins.wecom_outbox.live_gateway', return_value=(runner,adapter)):
             await asyncio.to_thread(register, ctx)
             await asyncio.wait_for(sent.wait(), 3)

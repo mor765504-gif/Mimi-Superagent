@@ -23,7 +23,7 @@ NOW = "2026-09-22T08:00:00+00:00"
 
 def _short_tmpdir():
     # macOS AF_UNIX paths are capped at 104 bytes; keep socket dirs short.
-    return tempfile.mkdtemp(dir="/tmp")
+    return tempfile.mkdtemp(dir=os.environ.get('TMPDIR', '/tmp'))
 
 
 def _usage(attempt_id="a1"):
@@ -292,6 +292,93 @@ class StaleSocketTest(unittest.TestCase):
                 srv.CoreServer(os.path.join(tmp, "core2.db"), os.path.join(tmp, "blobs2"), socket_path)
         finally:
             server1.stop()
+
+
+class StartupSignalBoundaryTest(unittest.TestCase):
+    def test_real_constructor_and_start_signal_boundaries(self):
+        code = r'''import json,os,signal,sys
+from pathlib import Path
+from assisthub_core import server
+from assisthub_core.store import Store
+r=Path(sys.argv[1]); boundary=sys.argv[2]; sig=getattr(signal,sys.argv[3])
+old={n:signal.getsignal(n) for n in (signal.SIGTERM,signal.SIGINT)}
+original_init=server.CoreServer.__init__; original_start=server.CoreServer.start
+original_bind=server._UnixStreamServer.server_bind; bind_checks=[]
+def bind(self):
+ bind_checks.append(all(signal.getsignal(n)!=old[n] for n in old))
+ original_bind(self)
+def observe():
+ (r/'observed').write_text(json.dumps({'host':(r/'host.sock').exists(),'core':(r/'core.sock').exists(),
+  'term_installed':signal.getsignal(signal.SIGTERM)!=old[signal.SIGTERM],
+  'int_installed':signal.getsignal(signal.SIGINT)!=old[signal.SIGINT],
+  'bind_checks':bind_checks}))
+ os.kill(os.getpid(),sig)
+def init(self,*args,**kwargs):
+ original_init(self,*args,**kwargs)
+ if boundary=='constructor': observe()
+def start(self):
+ original_start(self)
+ if boundary=='started': observe()
+server.CoreServer.__init__=init; server.CoreServer.start=start; server._UnixStreamServer.server_bind=bind
+server.serve(r/'db',r/'blobs',r/'core.sock',host_socket_path=r/'host.sock')
+assert all(signal.getsignal(n)==old[n] for n in old)
+assert not (r/'host.sock').exists() and not (r/'core.sock').exists()
+st=Store(r/'db',r/'blobs'); st.close()
+print('cleanup-and-handlers-restored')
+'''
+        for boundary in ('constructor','started'):
+            for sig in ('SIGTERM','SIGINT'):
+                with self.subTest(boundary=boundary, sig=sig), tempfile.TemporaryDirectory(prefix='s', dir=os.environ.get('TMPDIR')) as tmp:
+                    proc=subprocess.run([sys.executable,'-c',code,tmp,boundary,sig],
+                        env=dict(os.environ,PYTHONDONTWRITEBYTECODE='1'),capture_output=True,text=True,timeout=15)
+                    with open(os.path.join(tmp,'observed')) as evidence:
+                        observed=json.load(evidence)
+                    self.assertEqual(proc.returncode,0,(proc.returncode,proc.stderr,observed))
+                    self.assertEqual(observed,{'host':True,'core':True,'term_installed':True,'int_installed':True,'bind_checks':[True,True]})
+                    self.assertIn('cleanup-and-handlers-restored',proc.stdout)
+
+    def test_constructor_and_partial_start_failures_restore_and_release(self):
+        code = r'''import os,signal,sys,threading
+from pathlib import Path
+from assisthub_core import server
+from assisthub_core.store import Store
+r=Path(sys.argv[1]); mode=sys.argv[2]
+old={n:signal.getsignal(n) for n in (signal.SIGTERM,signal.SIGINT)}
+orig_service=server.CoreServiceHost.__init__; orig_start=server.CoreServer.start; orig_stop=server.CoreServer.stop; orig_thread_start=threading.Thread.start
+def service_init(self,*args,**kwargs):
+ orig_service(self,*args,**kwargs)
+ if mode=='constructor':
+  assert signal.getsignal(signal.SIGTERM)!=old[signal.SIGTERM]
+  raise RuntimeError('injected_constructor_failure')
+def start_thread(t):
+ target=getattr(getattr(t,'_target',None),'__self__',None)
+ if target is not None and target.__class__.__name__=='_UnixStreamServer':
+  address=str(target.server_address)
+  if (mode=='before' and address.endswith('host.sock')) or (mode=='partial' and address.endswith('core.sock')):
+   raise RuntimeError('injected_thread_start_failure')
+ return orig_thread_start(t)
+def start(self):
+ orig_start(self)
+ if mode=='after': raise RuntimeError('injected_after_start_failure')
+ if mode=='stop_failure': os.kill(os.getpid(),signal.SIGTERM)
+def stop(self):
+ orig_stop(self)
+ if mode=='stop_failure': raise RuntimeError('injected_stop_failure')
+server.CoreServiceHost.__init__=service_init; server.CoreServer.start=start; server.CoreServer.stop=stop; threading.Thread.start=start_thread
+try: server.serve(r/'db',r/'blobs',r/'core.sock',host_socket_path=r/'host.sock')
+except RuntimeError as exc: assert str(exc).startswith('injected_')
+else: raise AssertionError('failure not propagated')
+assert all(signal.getsignal(n)==old[n] for n in old)
+assert not (r/'core.sock').exists() and not (r/'host.sock').exists()
+st=Store(r/'db',r/'blobs'); st.close()
+print('failure-cleanup-restored')
+'''
+        for mode in ('constructor','before','partial','after','stop_failure'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory(prefix='f', dir=os.environ.get('TMPDIR')) as tmp:
+                proc=subprocess.run([sys.executable,'-c',code,tmp,mode],
+                    env=dict(os.environ,PYTHONDONTWRITEBYTECODE='1'),capture_output=True,text=True,timeout=15)
+                self.assertEqual(proc.returncode,0,(proc.returncode,proc.stderr))
+                self.assertIn('failure-cleanup-restored',proc.stdout)
 
 
 class SigtermTest(unittest.TestCase):

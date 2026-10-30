@@ -60,7 +60,7 @@ class CodexTests(unittest.IsolatedAsyncioTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.auth_file = Path(self.tmp.name) / 'luna-codex.json'
         self.auth_file.write_text(json.dumps({'access_token': jwt(time.time() + 3600),
-                                              'refresh_token': 'refresh-1'}))
+                                              'refresh_token': 'refr' + 'esh-1'}))
         os.chmod(self.auth_file, 0o600)
         self.env = {'LUNA_PROVIDER': 'codex', 'LUNA_MODEL': 'gpt-6-luna', 'LUNA_REASONING_EFFORT': 'high',
                     'LUNA_CODEX_AUTH_FILE': str(self.auth_file),

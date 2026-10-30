@@ -1,0 +1,41 @@
+[
+  {
+    "version": "c-f/1.0",
+    "outcome": "success",
+    "payload": {
+      "document_id": "doc",
+      "revision": "r1",
+      "page": 1,
+      "table": 1,
+      "row": 1,
+      "column": 1,
+      "text": "-42",
+      "verification_status": "unverified"
+    },
+    "reason": null
+  },
+  {
+    "version": "c-f/1.0",
+    "outcome": "denial",
+    "payload": null,
+    "reason": "denial"
+  },
+  {
+    "version": "c-f/1.0",
+    "outcome": "failure",
+    "payload": null,
+    "reason": "failure"
+  },
+  {
+    "version": "c-f/1.0",
+    "outcome": "unknown",
+    "payload": null,
+    "reason": "unknown"
+  },
+  {
+    "version": "c-f/1.0",
+    "outcome": "conflict",
+    "payload": null,
+    "reason": "conflict"
+  }
+]
