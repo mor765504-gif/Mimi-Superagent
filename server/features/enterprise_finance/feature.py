@@ -24,7 +24,22 @@ class HostFinance:
         selector = self.selector_for_auth(auth)
         if not isinstance(selector, str) or not selector.strip():
             raise ApiError(503, 'FINANCE_SESSION_UNAVAILABLE', 'Trusted session binding unavailable')
-        return self.host_call('enterprise_finance', dict(selector=selector, operation=operation, args=args))
+        try:
+            return self.host_call('enterprise_finance', dict(selector=selector, operation=operation, args=args))
+        except ApiError:
+            raise
+        except Exception as error:
+            # The Core wire exposes finite codes; never forward its message or selector.
+            code = getattr(error, 'code', None)
+            if code == 'BAD_REQUEST':
+                raise ApiError(400, 'INVALID_FINANCE_REQUEST', '请求未通过校验，请刷新资料后重试') from None
+            if code == 'SERVICE_REJECTED':
+                raise ApiError(403, 'FINANCE_DENIED', 'Finance authorization denied') from None
+            # An uncoded transport PermissionError can be an OS failure, not
+            # an authorization decision. Local service contracts are separate.
+            if isinstance(error, (PermissionError, ValueError, KeyError, TypeError)):
+                raise RuntimeError('Finance host unavailable') from None
+            raise
 
 
 class TrustedFinance:
@@ -134,7 +149,9 @@ class ViewerBridge:
             return result['payload']
         except PermissionError: raise ApiError(403,'VIEWER_DENIED','原文授权不可用') from None
         except ApiError as error:
-            raise ApiError(403 if error.status==403 else 503,'VIEWER_DENIED' if error.status==403 else 'VIEWER_UNAVAILABLE','原文服务不可用') from None
+            if error.status==400:raise ApiError(400,'INVALID_VIEWER_REQUEST','原文请求未通过校验，请刷新资料后重试') from None
+            if error.status==403:raise ApiError(403,'VIEWER_DENIED','原文授权不可用') from None
+            raise ApiError(503,'VIEWER_UNAVAILABLE','原文服务不可用') from None
         except Exception as error:
             if getattr(error,'code',None)=='SERVICE_REJECTED':raise ApiError(403,'VIEWER_DENIED','原文授权不可用') from None
             raise ApiError(503,'VIEWER_UNAVAILABLE','原文服务不可用') from None
