@@ -128,7 +128,14 @@ try:
         service.finance_revision_selector=select
         kw=dict(document_id='doc',request_key='installed-edit',material=ref,read_query=read,processing_query=processing,registry=registry)
         status=service.reconcile_revision(native['selector'],**kw);assert status['state']=='UNKNOWN' and calls==['stage']
+        service.finance_recovery_resolver=lambda **bound:dict(material=ref,read_query=read,processing_query=processing,registry=registry)
+        owner_args=dict(document_id='doc',revision=revision,request_key='installed-edit')
+        rpc_status=call('revision_status',owner_args)
+        assert rpc_status==dict(document_id='doc',revision=revision,request_key='installed-edit',attempt=1,state='UNKNOWN',evidence_digest=None)
+        rpc_complete=call('revision_resume',owner_args);assert rpc_complete['state']=='COMPLETE'
+        assert call('revision_status',owner_args)==rpc_complete
         complete=service.reconcile_revision(native['selector'],resume=True,**kw)
+        assert rpc_complete['evidence_digest']==complete['digest']
         assert complete['state']=='COMPLETE' and complete['revision']==revision and complete['attempt']==1
         assert service.reconcile_revision(native['selector'],resume=True,**kw)==complete and calls==['stage','resume']
         result=call('answer',dict(question='Revenue?',revision=revision));assert result['citations'][0]['text']=='67,535'

@@ -194,7 +194,13 @@ try:
   bad=dict(processing,ticket='forged')
   try:service.reconcile_revision(native['selector'],**dict(kwargs,processing_query=bad),resume=True);raise AssertionError('forged processing accepted')
   except PermissionError:pass
+  service.finance_recovery_resolver=lambda **bound:dict(material=ref,read_query=read,processing_query=processing,registry=registry)
+  rpc=CoreClient(root/'host.sock');rpc_args=dict(document_id='doc',revision=saved['revision'],request_key='crash')
+  def rpc_call(op):return rpc.call('enterprise_finance',dict(selector=native['selector'],operation=op,args=rpc_args))['payload']
+  assert rpc_call('revision_status')==dict(document_id='doc',revision=saved['revision'],request_key='crash',attempt=1,state='UNKNOWN',evidence_digest=None)
+  rpc_result=rpc_call('revision_resume');assert rpc_result['state']=='COMPLETE' and rpc_result['attempt']==1
   result=service.reconcile_revision(native['selector'],**kwargs,resume=True);assert result['state']=='COMPLETE' and result['revision']==saved['revision']
+  assert rpc_result['evidence_digest']==result['digest'] and rpc_call('revision_status')==rpc_result
   assert service.reconcile_revision(native['selector'],**kwargs,resume=True)==result and trace==['select']
   import threading
   with Path(sys.argv[3]).open('w') as out:json.dump({'pid':os.getpid(),'result':result},out);out.flush();os.fsync(out.fileno())
@@ -485,3 +491,195 @@ finally:source.close();server.stop()
             dict(id='f',payload=dict(value='42',currency='USD',unit='one',period='2025'),sources=[cells[0]])])
         with self.assertRaises(CoreError) as ambiguous:f.call('answer',dict(question='Revenue?',revision='r1'))
         self.assertEqual(ambiguous.exception.code,'BAD_REQUEST')
+
+    def test_owner_recovery_operations_use_actual_held_source(self):
+        from assisthub_core.core_protocol import CoreError
+        f=self.fixture;f.register();calls=[];resolver_calls=[]
+        def fail(cells):calls.append('stage');raise ValueError('uncertain')
+        f.service.finance_revision_selector=fail
+        edit=dict(document_id='doc',revision='r1',cell=dict(document_id='doc',revision='r1',**f.citation),text='67,535',request_key='owner')
+        with self.assertRaises(CoreError):f.call('revise',edit)
+        revision=f.call('revise',edit)['revision']
+        def select(cells):
+            calls.append('resume');return [dict(id='f',cell=dict(page=1,table=1,row=1,column=1),currency='USD',unit='one',period='2025')]
+        f.service.finance_revision_selector=select
+        initial_args=dict(document_id='doc',revision=revision,request_key='owner')
+        with self.assertRaises(CoreError) as absent:f.call('revision_status',initial_args)
+        self.assertEqual(absent.exception.code,'SERVICE_UNAVAILABLE')
+        def resolver(**kw):
+            resolver_calls.append(kw)
+            return dict(material=f.ref,read_query=f.read,processing_query=f.processing,registry=f.registry)
+        f.service.finance_recovery_resolver=resolver
+        args=dict(document_id='doc',revision=revision,request_key='owner')
+        tables=('finance_documents','finance_revisions','finance_jobs','finance_attempts','finance_edit_receipts','finance_answer_bindings','finance_export_receipts')
+        def state():
+            with f.server.store._lock:
+                return {table:sorted(repr(tuple(row)) for row in f.server.store.conn.execute('SELECT * FROM '+table)) for table in tables}
+        before_status=state()
+        status=f.call('revision_status',args)
+        self.assertEqual(state(),before_status)
+        self.assertEqual(status,dict(document_id='doc',revision=revision,request_key='owner',attempt=1,state='UNKNOWN',evidence_digest=None))
+        self.assertEqual(calls,['stage'])
+        bad_processing=dict(f.processing,ticket='forged')
+        f.service.finance_recovery_resolver=lambda **kw:dict(material=f.ref,read_query=f.read,processing_query=bad_processing,registry=f.registry)
+        with self.assertRaises(CoreError) as denied:f.call('revision_resume',args)
+        self.assertEqual(denied.exception.code,'SERVICE_REJECTED');self.assertEqual(calls,['stage'])
+        f.service.finance_recovery_resolver=resolver
+        completed=f.call('revision_resume',args)
+        self.assertEqual(completed['state'],'COMPLETE');self.assertEqual(len(completed['evidence_digest']),64)
+        self.assertEqual(f.call('revision_status',args),completed)
+        self.assertEqual(f.call('revision_resume',args),completed)
+        self.assertEqual(calls,['stage','resume'])
+        before=len(resolver_calls)
+        for invalid in (dict(args,revision='r1'),dict(args,request_key='other'),dict(args,extra='x'),dict(args,revision=True)):
+            with self.assertRaises(CoreError) as caught:f.call('revision_status',invalid)
+            self.assertEqual(caught.exception.code,'BAD_REQUEST')
+        self.assertEqual(len(resolver_calls),before)
+
+    def test_recovery_availability_auth_validation_and_concurrent_resume(self):
+        import threading,time
+        from concurrent.futures import ThreadPoolExecutor
+        from datetime import datetime,timedelta,timezone
+        from assisthub_core.core_protocol import CoreError
+        from assisthub_core.enterprise_auth.grants import AuthoritySnapshot
+        f=self.fixture;f.register();calls=[];resolves=[]
+        self.assertNotIn('revision_status',f.host.enterprise_access(f.native['selector'])['operations'])
+        f.service.finance_revision_selector=lambda cells:(_ for _ in ()).throw(ValueError('uncertain'))
+        edit=dict(document_id='doc',revision='r1',cell=dict(document_id='doc',revision='r1',**f.citation),text='67,535',request_key='race')
+        with self.assertRaises(CoreError):f.call('revise',edit)
+        revision=f.call('revise',edit)['revision'];args=dict(document_id='doc',revision=revision,request_key='race')
+        def select(cells):
+            calls.append('run');time.sleep(.1)
+            return [dict(id='f',cell=dict(page=1,table=1,row=1,column=1),currency='USD',unit='one',period='2025')]
+        f.service.finance_revision_selector=select
+        def resolver(**kw):
+            resolves.append(kw);return dict(material=f.ref,read_query=f.read,processing_query=f.processing,registry=f.registry)
+        f.service.finance_recovery_resolver=resolver
+        ops=f.host.enterprise_access(f.native['selector'])['operations']
+        self.assertEqual((ops['revision_status'],ops['revision_resume']),('available','available'))
+        for bad in (dict(args,document_id=' '+args['document_id']),dict(args,request_key='x'*257),dict(args,revision='r1'),dict(args,request_key='other'),dict(args,material=f.ref),dict(args,revision=False)):
+            with self.assertRaises(CoreError) as e:f.call('revision_status',bad)
+            self.assertEqual(e.exception.code,'BAD_REQUEST')
+        self.assertEqual(resolves,[])
+        f.service.finance_recovery_resolver=lambda **kw:None
+        with self.assertRaises(CoreError) as e:f.call('revision_status',args)
+        self.assertEqual(e.exception.code,'SERVICE_UNAVAILABLE')
+        f.service.finance_recovery_resolver=resolver
+        snapshot=f.authority.current();f.authority.replace(AuthoritySnapshot('owner',True,tuple(g for g in snapshot.grants if g.action!='write')))
+        status=f.call('revision_status',args);self.assertEqual(status['state'],'UNKNOWN')
+        before=len(resolves)
+        with self.assertRaises(CoreError) as e:f.call('revision_resume',args)
+        self.assertEqual(e.exception.code,'SERVICE_REJECTED');self.assertEqual(len(resolves),before)
+        f.authority.replace(snapshot)
+        gate=threading.Barrier(2)
+        def resume(_):gate.wait();return f.call('revision_resume',args)
+        with ThreadPoolExecutor(max_workers=2) as pool:both=list(pool.map(resume,range(2)))
+        self.assertEqual(both[0],both[1]);self.assertEqual(both[0]['state'],'COMPLETE');self.assertEqual(calls,['run'])
+        with f.server.store._lock:
+            rows=f.server.store.conn.execute('SELECT attempt,state FROM finance_jobs WHERE revision=?',(revision,)).fetchall()
+        self.assertEqual([tuple(r) for r in rows],[(1,'complete')])
+        f.authority.replace(AuthoritySnapshot('owner',False,()))
+        before=len(resolves)
+        with self.assertRaises(CoreError) as e:f.call('revision_status',args)
+        self.assertEqual(e.exception.code,'SERVICE_REJECTED');self.assertEqual(len(resolves),before)
+
+    def test_recovery_resolver_authority_change_and_resume_lifecycle_fail_closed(self):
+        from assisthub_core.core_protocol import CoreError
+        from assisthub_core.enterprise_auth.grants import AuthoritySnapshot
+        f=self.fixture;f.register();runs=[]
+        f.service.finance_revision_selector=lambda cells:(_ for _ in ()).throw(ValueError('uncertain'))
+        edit=dict(document_id='doc',revision='r1',cell=dict(document_id='doc',revision='r1',**f.citation),text='67,535',request_key='guard')
+        with self.assertRaises(CoreError):f.call('revise',edit)
+        revision=f.call('revise',edit)['revision'];args=dict(document_id='doc',revision=revision,request_key='guard')
+        snapshot=f.authority.current();cap=dict(material=f.ref,read_query=f.read,processing_query=f.processing,registry=f.registry)
+        def revoke(**kw):
+            f.authority.replace(AuthoritySnapshot('owner',False,()));return cap
+        f.service.finance_recovery_resolver=revoke
+        with self.assertRaises(CoreError) as e:f.call('revision_status',args)
+        self.assertEqual(e.exception.code,'SERVICE_REJECTED')
+        f.authority.replace(snapshot);flag={'paused':False}
+        f.service.finance_recovery_resolver=lambda **kw:cap
+        f.service.lifecycle_status=lambda domain,op:'paused' if op=='revision_resume' and flag['paused'] else None
+        def select(cells):
+            runs.append('one');flag['paused']=True
+            return [dict(id='f',cell=dict(page=1,table=1,row=1,column=1),currency='USD',unit='one',period='2025')]
+        f.service.finance_revision_selector=select
+        with self.assertRaises(CoreError) as e:f.call('revision_resume',args)
+        self.assertEqual(e.exception.code,'SERVICE_UNAVAILABLE');self.assertEqual(runs,['one'])
+        with f.server.store._lock:
+            row=f.server.store.conn.execute('SELECT state,attempt,result_json FROM finance_jobs WHERE revision=?',(revision,)).fetchone()
+        self.assertEqual(tuple(row),('running',1,None))
+        flag['paused']=False
+        self.assertEqual(f.call('revision_status',args)['state'],'UNKNOWN')
+
+    def test_recovery_missing_storage_is_unavailable_on_actual_core(self):
+        import re
+        from datetime import datetime,timedelta,timezone
+        from unittest.mock import patch
+        from assisthub_core import store
+        from assisthub_core.core_protocol import CoreClient,CoreError,EnterpriseWatchClient
+        from assisthub_core.enterprise_auth.grants import AuthoritySnapshot,Grant
+        from core.tests.test_d03_enterprise_watch import EnterpriseWatchTests
+        original=store._split_sql_statements
+        for missing in ('finance_edit_receipts','finance_jobs','finance_attempts'):
+            with self.subTest(missing=missing):
+                # Create a separate synthetic Store with one migration statement
+                # omitted before initial creation; never modify an existing schema.
+                def initial_fixture(sql):
+                    return [stmt for stmt in original(sql) if not re.search(r'\bCREATE\s+TABLE\s+'+re.escape(missing)+r'\b',stmt,re.I)]
+                f=EnterpriseWatchTests('test_generation_from_held_source')
+                with patch.object(store,'_split_sql_statements',side_effect=initial_fixture):f.setUp()
+                try:
+                    snap=f.authority.current();deadline=datetime.now(timezone.utc)+timedelta(minutes=10)
+                    extras=tuple(Grant('customer','owner','owner','financial_document','doc',action,deadline,False) for action in ('read','write'))
+                    f.authority.replace(AuthoritySnapshot('owner',True,snap.grants+extras))
+                    called=[];f.service.finance_key=lambda c,d:c+':'+d
+                    f.service.finance_revision_selector=lambda cells:called.append('producer')
+                    f.service.finance_recovery_resolver=lambda **kw:called.append('resolver')
+                    with f.server.store._lock:
+                        conn=f.server.store.conn;actual={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                        self.assertNotIn(missing,actual)
+                        names=sorted(n for n in actual if n.startswith('finance_'))
+                        before={n:sorted(repr(tuple(r)) for r in conn.execute('SELECT * FROM '+n)) for n in names}
+                    watch=EnterpriseWatchClient(f.root/'host.sock',f.native['selector'],timeout=3)
+                    try:
+                        operations=watch.next_frame()['context']['operations']
+                        self.assertEqual((operations['revision_status'],operations['revision_resume']),('unconfigured','unconfigured'))
+                    finally:watch.close()
+                    f.service.lifecycle_status=lambda domain,op:'paused' if op in ('revision_status','revision_resume') else None
+                    paused=CoreClient(f.root/'host.sock').enterprise_access(f.native['selector'])['operations']
+                    self.assertEqual((paused['revision_status'],paused['revision_resume']),('unconfigured','unconfigured'))
+                    f.service.lifecycle_status=None
+                    host=CoreClient(f.root/'host.sock');args=dict(document_id='doc',revision='r1',request_key='key')
+                    for op in ('revision_status','revision_resume'):
+                        with self.assertRaises(CoreError) as err:host.call('enterprise_finance',dict(selector=f.native['selector'],operation=op,args=args))
+                        self.assertEqual(err.exception.code,'SERVICE_UNAVAILABLE');self.assertNotIn(str(f.root),str(err.exception))
+                    with f.server.store._lock:
+                        after={n:sorted(repr(tuple(r)) for r in conn.execute('SELECT * FROM '+n)) for n in names}
+                    self.assertEqual(before,after);self.assertEqual(called,[])
+                    f.service.finance_recovery_resolver=None
+                    self.assertNotIn('revision_status',host.enterprise_access(f.native['selector'])['operations'])
+                finally:f.doCleanups()
+
+    def test_recovery_resolver_denial_is_distinct_from_unavailable(self):
+        from assisthub_core.core_protocol import CoreError
+        f=self.fixture;f.register();calls=[]
+        def stage(cells):calls.append('producer');raise ValueError('controlled interruption')
+        f.service.finance_revision_selector=stage
+        edit=dict(document_id='doc',revision='r1',cell=dict(document_id='doc',revision='r1',**f.citation),text='67,535',request_key='denial')
+        with self.assertRaises(CoreError):f.call('revise',edit)
+        revision=f.call('revise',edit)['revision'];args=dict(document_id='doc',revision=revision,request_key='denial')
+        tables=('finance_documents','finance_revisions','finance_jobs','finance_attempts','finance_edit_receipts','finance_answer_bindings','finance_export_receipts')
+        def state():
+            with f.server.store._lock:return {t:sorted(repr(tuple(r)) for r in f.server.store.conn.execute('SELECT * FROM '+t)) for t in tables}
+        before=state()
+        def denied(**kw):raise PermissionError('/private/synthetic-path synthetic-capability')
+        def broken(**kw):raise RuntimeError('/private/synthetic-path synthetic-capability')
+        for resolver,code in ((denied,'SERVICE_REJECTED'),(broken,'SERVICE_UNAVAILABLE'),(lambda **kw:None,'SERVICE_UNAVAILABLE'),(lambda **kw:{},'SERVICE_UNAVAILABLE')):
+            for op in ('revision_status','revision_resume'):
+                with self.subTest(code=code,resolver=resolver,op=op):
+                    f.service.finance_recovery_resolver=resolver
+                    with self.assertRaises(CoreError) as err:f.call(op,args)
+                    self.assertEqual(err.exception.code,code)
+                    for secret in ('/private/synthetic-path','synthetic-capability',f.native['selector'],f.read['ticket'],f.processing['ticket']):self.assertNotIn(secret,str(err.exception))
+                    self.assertEqual(state(),before);self.assertEqual(calls,['producer'])
