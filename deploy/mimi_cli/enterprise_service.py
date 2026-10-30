@@ -17,8 +17,12 @@ must fence lifecycle and authorization through transaction commit.
 """
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import base64
 import hashlib
 import json
+import os
+import threading
+import time
 import uuid
 
 from assisthub_core.contracts import ContractError
@@ -46,7 +50,8 @@ def _finance_storage_ready(conn):
             return False
     return True
 
-FINANCE = frozenset(('download', 'list_materials', 'get_revision', 'revise', 'answer', 'export'))
+FINANCE = frozenset(('download', 'list_materials', 'get_revision', 'revise', 'answer', 'export',
+                     'original_open', 'original_read', 'original_release'))
 MEETINGS = frozenset(('load_transcript', 'save_transcript', 'get_minutes', 'confirm_action', 'receipt', 'receipt_by_key'))
 
 
@@ -102,6 +107,14 @@ class EnterpriseService:
         self.host = None
         self.handlers = {}
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self._original_mappings = {}
+        self._original_handles = {}
+        from deploy.mimi_cli.enterprise_native_context import NativeEnterpriseIdentityBindings
+        self._native_originals = getattr(session_context, '__self__', None)
+        if type(self._native_originals) is NativeEnterpriseIdentityBindings:
+            self._native_originals.add_original_listener(self._original_invalidate)
+        else:
+            self._native_originals = None
 
     def bind(self, host):
         if host.store is not self.store:
@@ -132,7 +145,7 @@ class EnterpriseService:
         if status is not None:
             raise ServiceUnavailable('enterprise_action_' + status + ':' + operation)
 
-    def _operations(self):
+    def _operations(self, selector=None):
         # Availability describes configured host paths, not per-object permission
         # or a guarantee that a particular document/provider request succeeds.
         with self.store._lock:
@@ -160,6 +173,9 @@ class EnterpriseService:
             'receipt': meetings and 'meeting_action_intents' in tables,
             'receipt_by_key': meetings and 'meeting_action_intents' in tables,
         }
+        if self._native_originals is not None:
+            configured.update({name:any(key[0]==selector for key in self._original_mappings) for name in
+                               ('original_open','original_read','original_release')})
         result = {}
         for operation, available in configured.items():
             domain = 'finance' if operation in FINANCE or operation == 'revise_cell' else 'meetings'
@@ -190,7 +206,7 @@ class EnterpriseService:
             check = CurrentPolicyProjection(source, binding, Policy, self.clock)
             if not check('enterprise', 'context', 'read'):
                 raise ServiceRejected('enterprise_authorization_denied')
-            operations = self._operations()
+            operations = self._operations(request['selector'])
             capabilities = dict(finance=self._capability(operations, ('list_materials', 'get_revision', 'revise')),
                                 meetings=self._capability(operations, ('load_transcript', 'save_transcript')),
                                 browser='unconfigured')
@@ -229,6 +245,8 @@ class EnterpriseService:
                 raise ServiceUnavailable('enterprise_policy_projection_unconfigured') from exc
             check = CurrentPolicyProjection(source, binding, Policy, self.clock)
             self._enforce_lifecycle(domain, op)
+            if domain == 'finance' and op in ('original_open','original_read','original_release'):
+                return self._original_call(selector, source, binding, check, op, args)
             if op in ('confirm_action', 'receipt', 'receipt_by_key'):
                 return self._confirmation(binding, check, op, args)
             if op == 'list_materials':
@@ -306,6 +324,247 @@ class EnterpriseService:
                 raise ServiceRejected('enterprise_authorization_denied') from exc
             except (ValueError, KeyError, TypeError) as exc:
                 raise ContractError('invalid_or_stale_enterprise_revision') from exc
+
+    @staticmethod
+    def _original_citation(value):
+        if (type(value) is not dict or set(value) != {'page','table','row','column'} or
+                any(type(value[k]) is not int or not 1 <= value[k] <= 9007199254740991 for k in value)):
+            raise ContractError('invalid_original_citation')
+        return tuple(value[k] for k in ('page','table','row','column'))
+
+    @staticmethod
+    def _original_identifier(value):
+        return _text(value) and len(value)<=256
+
+    @staticmethod
+    def _original_token(value):
+        return type(value) is str and len(value)==32 and all(c in '0123456789abcdef' for c in value)
+
+    def _original_evidence(self, binding, check, document, revision, citation):
+        from assisthub_core.enterprise_finance.answers import SQLiteRevisionReader, answer, evidence_digest
+        if not callable(self.finance_key) or not check('financial_document',document,'read'):
+            raise PermissionError('enterprise_authorization_denied')
+        def permission(request):
+            allowed = check('financial_document',request['object']['id'],request['action'])
+            return dict(version='c-a/1.0',request=request,outcome='allow' if allowed else 'deny',reason=None if allowed else 'denied')
+        with _transaction(self.store) as conn:
+            rows=conn.execute('SELECT binding_json FROM finance_answer_bindings WHERE customer=? AND principal=? AND session=? AND generation=? AND revision=?',
+                (binding.customer,binding.principal,binding.session,binding.generation,revision)).fetchall()
+            if len(rows)!=1: raise PermissionError('current_finance_evidence_required')
+            saved=json.loads(rows[0][0])
+            if saved.get('document_id') != document or saved.get('revision') != revision:
+                raise PermissionError('current_finance_evidence_required')
+            reader=SQLiteRevisionReader(SQLiteRepository(self.store,caller_owned=True),self.finance_key)
+            evidence=answer(reader,permission,customer=binding.customer,principal=binding.principal,
+                            document=document,revision=revision,fact_ids=saved['fact_ids'])
+            if evidence_digest(evidence)!=saved['digest']:
+                raise PermissionError('current_finance_evidence_required')
+            if not any(tuple(s[k] for k in ('page','table','row','column'))==citation
+                       for fact in evidence['facts'] for s in fact['sources']):
+                raise PermissionError('current_finance_citation_required')
+            return saved['digest']
+
+    def _original_current(self, selector, source, binding, check, record):
+        a=self._native_originals.material_authority
+        if source.current() is None or source.current().binding != binding or record['binding'] != binding:
+            raise PermissionError('current_enterprise_source_required')
+        entry=self._native_originals._entries.get(selector)
+        if entry is None or entry[0] != record['native']:
+            raise PermissionError('current_enterprise_source_required')
+        registered=record['registry']._lookup_row(record['material'].blob_ref)
+        if registered is None or registered['material']!=record['material'].to_dict():
+            raise PermissionError('current_original_registry_required')
+        source_grant=a._grant(record['native'])
+        ticket=a.processing._ticket(record['processing']['ticket'],record['processing']['binding'])
+        if (ticket is None or ticket['source_binding'] != record['native'] or
+                ticket['connection'] is not source_grant['connection']):
+            raise PermissionError('current_original_approval_required')
+        if (a.call('check',record['read'],None) != {'allowed':True} or
+                a.call('processing_release',record['processing'],None) != {'allowed':True}):
+            raise PermissionError('current_original_approval_required')
+        if self._original_evidence(binding,check,record['document'],record['revision'],record['citation']) != record['digest']:
+            raise PermissionError('current_finance_evidence_required')
+        with self.store._lock:
+            blob=self.store.conn.execute('SELECT media_type,bytes FROM blobs WHERE sha256=?',
+                                         (record['material'].sha256.lower(),)).fetchone()
+        if (blob is None or blob[0]!='application/pdf' or type(blob[1]) is not int or blob[1]<=0 or
+                (record.get('size') is not None and record['size']!=blob[1])):
+            raise PermissionError('current_original_adoption_required')
+        return blob[1]
+
+    def register_original(self, selector, *, document_id, revision, citation, material, read_query, processing_query, registry):
+        """Trusted host registration; never dispatched by the socket handler."""
+        from adapters.capability_contracts import MaterialRef
+        from adapters.multimodal.ui26_materials import DocumentRegistry
+        from deploy.mimi_cli.enterprise_binding import CurrentPolicyProjection
+        if self._native_originals is None:
+            raise ServiceUnavailable('enterprise_original_material_unconfigured')
+        point=self._original_citation(citation)
+        if not self._original_identifier(document_id) or not self._original_identifier(revision) or type(registry) is not DocumentRegistry:
+            raise ValueError('invalid_original_registration')
+        ref=MaterialRef.from_dict(material); ref.validate()
+        if ref.kind!='original' or ref.mime!='application/pdf': raise ValueError('original_pdf_required')
+        with self.session_context(selector) as context:
+            if context is None: raise PermissionError('current_enterprise_source_required')
+            source,binding=context
+            a=self._native_originals.material_authority
+            entry=self._native_originals._entries[selector]
+            native=entry[0]
+            if (type(read_query) is not dict or set(read_query)!={'ticket','binding','material','action'} or
+                    read_query['binding']!=native or read_query['material']!=material or read_query['action']!='read' or
+                    type(processing_query) is not dict or set(processing_query)!={'ticket','binding','action'} or
+                    processing_query['action']!='release' or type(processing_query['binding']) is not dict or
+                    processing_query['binding'].get('operation')!='parse_document' or
+                    processing_query['binding'].get('material_ref')!=material or
+                    registry.owner not in (binding.principal,json.dumps([binding.principal,native['profile']],ensure_ascii=False,sort_keys=True,separators=(',',':')))):
+                raise PermissionError('original_registration_binding_mismatch')
+            if registry.row(ref)['material']!=ref.to_dict(): raise PermissionError('original_registry_mismatch')
+            key=(selector,document_id,revision,point)
+            if key in self._original_mappings or len(self._original_mappings)>=128:
+                raise ValueError('original_registration_conflict')
+            check=CurrentPolicyProjection(source,binding,Policy,self.clock)
+            record={'binding':binding,'native':dict(native),'read':json.loads(json.dumps(read_query)),
+                    'processing':json.loads(json.dumps(processing_query)), 'document':document_id,
+                    'revision':revision,'citation':point,'material':ref,'registry':registry}
+            record['digest']=self._original_evidence(binding,check,document_id,revision,point)
+            record['size']=self._original_current(selector,source,binding,check,record)
+            def changed(): self._original_invalidate(selector,'authority_changed')
+            record['provider']=entry[4]; record['callback']=changed
+            entry[4].add_listener(changed)
+            self._original_mappings[key]=record
+
+    def _original_drop(self, token):
+        row=self._original_handles.pop(token,None)
+        if row is not None:
+            row['timer'].cancel()
+            row['context'].__exit__(None,None,None)
+
+    def _original_invalidate(self, selector, reason):
+        if self._native_originals is None: return
+        a=self._native_originals.material_authority
+        with a.lock:
+            for token,row in list(self._original_handles.items()):
+                if selector is None or row['selector']==selector:self._original_drop(token)
+            for key,row in list(self._original_mappings.items()):
+                if selector is None or key[0]==selector:
+                    self._original_mappings.pop(key)
+                    row['provider'].remove_listener(row['callback'])
+
+    @staticmethod
+    def _original_fingerprint(info):
+        return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+
+    def _original_call(self, selector, source, binding, check, op, args):
+        from adapters.multimodal.intake import _open_controlled, _IntakeError
+        if self._native_originals is None: raise ServiceUnavailable('enterprise_original_material_unconfigured')
+        if type(args) is not dict: raise ContractError('invalid_original_arguments')
+        a=self._native_originals.material_authority
+        if op=='original_open':
+            _fields(args,('document_id','revision','citation'))
+            point=self._original_citation(args['citation'])
+            if not self._original_identifier(args['document_id']) or not self._original_identifier(args['revision']):raise ContractError('invalid_original_arguments')
+            record=self._original_mappings.get((selector,args['document_id'],args['revision'],point))
+            if record is None: raise ServiceUnavailable('enterprise_original_material_unconfigured')
+            if len(self._original_handles)>=128: raise ServiceUnavailable('enterprise_original_handles_full')
+            try:
+                self._original_current(selector,source,binding,check,record)
+                query=record['processing']; ticket=a.processing._ticket(query['ticket'],query['binding'])
+                if ticket is None:raise PermissionError('current_original_approval_required')
+                current=source.current()
+                if current is None or current.binding!=binding:
+                    raise PermissionError('current_enterprise_source_required')
+                started=time.monotonic(); now=self.clock()
+                matching=[g for g in current.authority.grants if
+                    (g.domain,g.principal,g.role,g.object_kind,g.object_id,g.action)==
+                    (binding.customer,binding.principal,current.role,'financial_document',record['document'],'read')]
+                if any(g.revoked for g in matching):
+                    raise PermissionError('enterprise_authorization_denied')
+                utc_now=now.astimezone(timezone.utc)
+                live=[(g.expires_at.astimezone(timezone.utc)-utc_now).total_seconds() for g in matching
+                      if not g.revoked and g.expires_at.astimezone(timezone.utc)>utc_now]
+                if not live:raise PermissionError('enterprise_authorization_denied')
+                deadline=min(started+300.0,ticket['deadline'],
+                             started+ticket['expires_at']-a.verifier.clock(),started+max(live))
+                if deadline-time.monotonic()<1:raise PermissionError('current_original_approval_required')
+                ref=record['material']; registry=record['registry']
+                path=registry.resolve(ref)
+                cm=_open_controlled(path,registry.root)
+                stream,directory,filename=cm.__enter__()
+                try:
+                    before=os.fstat(stream.fileno())
+                    if before.st_size!=record['size'] or before.st_size>100*1024*1024:raise PermissionError('original_size_invalid')
+                    digest=hashlib.sha256(); head=b''
+                    while True:
+                        chunk=stream.read(262144)
+                        if not chunk:break
+                        if not head:head=chunk[:5]
+                        digest.update(chunk)
+                    after=os.fstat(stream.fileno()); path_info=os.stat(filename,dir_fd=directory,follow_symlinks=False)
+                    fingerprint=self._original_fingerprint(after)
+                    if (head!=b'%PDF-' or digest.hexdigest()!=ref.sha256.lower() or
+                            self._original_fingerprint(before)!=fingerprint or self._original_fingerprint(path_info)!=fingerprint):
+                        raise PermissionError('original_integrity_failed')
+                    self._original_current(selector,source,binding,check,record)
+                    remaining=deadline-time.monotonic()
+                    if remaining < 1:raise PermissionError('current_original_approval_required')
+                    token=uuid.uuid4().hex
+                    def expire():
+                        with a.lock:self._original_drop(token)
+                    timer=threading.Timer(max(0,deadline-time.monotonic()),expire);timer.daemon=True
+                    self._original_handles[token]={'selector':selector,'record':record,'context':cm,'stream':stream,
+                        'directory':directory,'filename':filename,'fingerprint':fingerprint,'timer':timer,
+                        'deadline':deadline}
+                    try:timer.start()
+                    except BaseException:
+                        self._original_handles.pop(token,None)
+                        raise
+                    remaining=deadline-time.monotonic()
+                    if remaining < 1:
+                        self._original_handles.pop(token,None)
+                        timer.cancel()
+                        raise PermissionError('current_original_approval_required')
+                    return _result('c-f/1.0',dict(handle=token,document_id=args['document_id'],revision=args['revision'],
+                        locator={'kind':'page','page':point[0]},mime='application/pdf',size=before.st_size,
+                        sha256=ref.sha256.lower(),expires_in_s=int(remaining)))
+                except BaseException:
+                    cm.__exit__(None,None,None);raise
+            except PermissionError as exc:raise ServiceRejected(str(exc)) from exc
+            except (OSError,ValueError,KeyError,TypeError,_IntakeError) as exc:raise ServiceUnavailable('enterprise_original_unavailable') from exc
+        if op=='original_read':
+            _fields(args,('handle','offset','length'))
+            if (not self._original_token(args['handle']) or type(args['offset']) is not int or not 0<=args['offset']<=9007199254740991 or
+                    type(args['length']) is not int or not 1<=args['length']<=262144):
+                raise ContractError('invalid_original_range')
+        else:
+            _fields(args,('handle',))
+            if not self._original_token(args['handle']):raise ContractError('invalid_original_handle')
+        token=args['handle']; row=self._original_handles.get(token)
+        if row is None or row['selector']!=selector or row['record']['binding']!=binding:
+            raise ServiceRejected('current_original_handle_required')
+        try:
+            if time.monotonic()>=row['deadline']:raise PermissionError('original_handle_expired')
+            self._original_current(selector,source,binding,check,row['record'])
+            if op=='original_release':
+                self._original_drop(token)
+                return _result('c-f/1.0',{'released':True})
+            size=row['fingerprint'][2]
+            if args['offset']>size:raise ValueError('invalid_original_range')
+            def valid_file():
+                return (self._original_fingerprint(os.fstat(row['stream'].fileno()))==row['fingerprint'] and
+                        self._original_fingerprint(os.stat(row['filename'],dir_fd=row['directory'],follow_symlinks=False))==row['fingerprint'])
+            if not valid_file():raise PermissionError('original_integrity_failed')
+            data=os.pread(row['stream'].fileno(),args['length'],args['offset'])
+            if len(data)!=min(args['length'],size-args['offset']):
+                raise PermissionError('original_read_incomplete')
+            if not valid_file():raise PermissionError('original_integrity_failed')
+            encoded=base64.b64encode(data).decode('ascii')
+            self._original_current(selector,source,binding,check,row['record'])
+            if time.monotonic()>=row['deadline']:raise PermissionError('original_handle_expired')
+            return _result('c-f/1.0',dict(handle=token,offset=args['offset'],data_base64=encoded,
+                                         total_bytes=size,eof=args['offset']+len(data)>=size))
+        except (PermissionError,OSError,ValueError,KeyError,TypeError) as exc:
+            self._original_drop(token)
+            raise ServiceRejected('current_original_authority_required') from exc
 
     def _finance_question(self, conn, binding, check, op, args):
         from assisthub_core.enterprise_finance.answers import SQLiteRevisionReader, AnswerProvider, answer, evidence_digest

@@ -70,6 +70,7 @@ class NativeEnterpriseIdentityBindings:
         self._retired = set()
         self._generation = {}
         self._watches = set()
+        self._original_listeners = set()
         if material_authority.enterprise_watch_listener is not None:
             raise ValueError('enterprise_watch_listener_already_bound')
         material_authority.enterprise_watch_listener = self._invalidate
@@ -79,6 +80,14 @@ class NativeEnterpriseIdentityBindings:
             for watch in tuple(self._watches):
                 if selector is None or watch.selector == selector:
                     watch.invalidate(reason)
+            for callback in tuple(self._original_listeners):
+                callback(selector, reason)
+
+    def add_original_listener(self, callback):
+        if not callable(callback):
+            raise ValueError('invalid_original_listener')
+        with self.material_authority.lock:
+            self._original_listeners.add(callback)
 
     def subscribe(self, selector, snapshot_factory, clock):
         from assisthub_core.enterprise_auth.grants import FencedAuthorityPort

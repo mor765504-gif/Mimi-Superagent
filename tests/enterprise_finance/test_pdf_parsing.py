@@ -72,6 +72,46 @@ class PDFParsingTests(unittest.TestCase):
         self.assertEqual({c.provenance.page for c in parsed.cells}, {1, 2})
         self.assertEqual(parsed.cells[0].provenance.page, 2)
 
+    def test_visible_page_excludes_off_page_table_before_detection(self):
+        out = io.BytesIO()
+        pdf = canvas.Canvas(out, pagesize=(612, 792), pageCompression=0)
+        for i in range(8):
+            y = 700 - 24 * i
+            pdf.drawString(60, y, f"Visible{i}")
+            pdf.drawString(300, y, str(1000 + i))
+            pdf.drawString(420, y, str(2000 + i))
+            pdf.drawString(700, y, f"Offpage{i}")
+            pdf.drawString(850, y, str(9000 + i))
+        pdf.save()
+        result = self.parser.parse('d', 'r', PDFSource(out.getvalue(), (1,)))
+        self.assertTrue(any(c.text == 'Visible3' for c in result.cells))
+        self.assertTrue(any(c.text == '1003' for c in result.cells))
+        self.assertFalse(any('Offpage' in c.text or '9003' in c.text for c in result.cells))
+        self.assertTrue(all(0 <= c.bbox[0] <= c.bbox[2] <= 612 and 0 <= c.bbox[1] <= c.bbox[3] <= 792 for c in result.cells))
+
+    def test_crop_and_rotation_boundaries_preserve_page_coordinates(self):
+        from pypdf import PdfReader, PdfWriter
+        import pdfplumber
+        for rotation in (0, 90, 180, 270):
+            with self.subTest(rotation=rotation):
+                reader = PdfReader(io.BytesIO(self.data)); page = reader.pages[0]
+                page.cropbox.lower_left = (40, 100); page.cropbox.upper_right = (500, 750)
+                page.rotate(rotation)
+                writer = PdfWriter(); writer.add_page(page); out = io.BytesIO(); writer.write(out)
+                data = out.getvalue()
+                with pdfplumber.open(io.BytesIO(data)) as pdf:
+                    p = pdf.pages[0]
+                    bounds = (max(p.mediabox[0],p.cropbox[0]),max(p.mediabox[1],p.cropbox[1]),
+                              min(p.mediabox[2],p.cropbox[2]),min(p.mediabox[3],p.cropbox[3]))
+                if rotation in (90, 270):
+                    # Text strategy does not recognize vertical glyph tables; fail closed.
+                    with self.assertRaisesRegex(PDFExtractionError, 'no extractable tables'):
+                        self.parser.parse('d', 'r', PDFSource(data, (1,)))
+                    continue
+                result = self.parser.parse('d', 'r', PDFSource(data, (1,)))
+                self.assertTrue(result.cells)
+                self.assertTrue(all(bounds[0] <= c.bbox[0] <= c.bbox[2] <= bounds[2] and bounds[1] <= c.bbox[1] <= c.bbox[3] <= bounds[3] for c in result.cells))
+
     def test_no_table_is_explicitly_unsupported(self):
         out = io.BytesIO()
         pdf = canvas.Canvas(out)

@@ -130,9 +130,12 @@ class EnterpriseWatchClient:
                         type(context['capabilities']) is not dict or
                         set(context['capabilities']) != {'finance','meetings','browser'} or
                         type(context['operations']) is not dict or
-                        set(context['operations']) != {'list_materials','get_revision','revise','revise_cell',
+                        not {'list_materials','get_revision','revise','revise_cell',
                             'answer','export','load_transcript','save_transcript','get_minutes',
-                            'confirm_action','receipt','receipt_by_key'} or
+                            'confirm_action','receipt','receipt_by_key'} <= set(context['operations']) or
+                        set(context['operations']) - {'list_materials','get_revision','revise','revise_cell',
+                            'answer','export','load_transcript','save_transcript','get_minutes',
+                            'confirm_action','receipt','receipt_by_key','original_open','original_read','original_release'} or
                         any(type(value) is not str or value not in ('available','unconfigured','failed','paused','retired')
                             for value in (*context['capabilities'].values(), *context['operations'].values()))):
                     raise CoreUnavailable('enterprise_watch_context_invalid')

@@ -151,9 +151,16 @@ def _extract(document_id, revision, data, pages):
                         raise PDFExtractionError("page dimensions exceed limit")
                     if sum(len(objects) for objects in page.objects.values()) > MAX_PAGE_OBJECTS:
                         raise PDFExtractionError("page object limit exceeded")
-                    # Text-based table detection works on common unruled statements.
-                    # It can merge or clip cells; callers must inspect source geometry.
-                    tables = page.find_tables({"vertical_strategy": "text", "horizontal_strategy": "text", "min_words_vertical": 5})
+                    # PDF objects can extend beyond the rendered physical page.
+                    # Crop before detection, retaining pdfplumber's original page coordinates.
+                    media, crop = page.mediabox, page.cropbox
+                    visible = (max(media[0], crop[0]), max(media[1], crop[1]),
+                               min(media[2], crop[2]), min(media[3], crop[3]))
+                    if visible[0] >= visible[2] or visible[1] >= visible[3]:
+                        raise PDFExtractionError("page has no visible area")
+                    visible_page = page.crop(visible)
+                    # Text-based detection may merge or clip cells; inspect source geometry.
+                    tables = visible_page.find_tables({"vertical_strategy": "text", "horizontal_strategy": "text", "min_words_vertical": 5})
                     if len(tables) > MAX_TABLES:
                         raise PDFExtractionError("table limit exceeded")
                     if not tables:
