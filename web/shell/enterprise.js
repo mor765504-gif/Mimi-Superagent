@@ -73,12 +73,26 @@ export function mountEnterprise(ctx, id, config = {}) {
   };
   const ready = (async () => { if (id === 'enterprise_finance') {
     let selectedRevision = config.revision || null, answerController, answerGate;
-    let viewer;
+    let viewer, materialRoot;
     if (config.original) { viewer=createOriginalViewer(area(),config.original); cleanups.push(()=>viewer.dispose()); }
-    const materialPort = config.materials && (viewer ? {...config.materials,openSource:cell=>viewer.open(cell)} : config.materials);
-    const answerPort = config.answers && (viewer ? {...config.answers,openSource:cell=>viewer.open(cell)} : config.answers);
+    const sourcePort = port => {
+      if (!port || !viewer) return port;
+      const wrapped = {...port};
+      Object.defineProperty(wrapped, 'openSource', {get: () => config.original.available === false ? undefined : cell => viewer.open(cell)});
+      return wrapped;
+    };
+    const materialPort = sourcePort(config.materials), answerPort = sourcePort(config.answers);
+    if (config.original?.subscribe) {
+      const unsubscribe = config.original.subscribe(available => {
+        if (!available) viewer.reset();
+        if (!materialRoot) return;
+        for (const button of materialRoot.querySelectorAll('.finance-cell button')) if (button.textContent === '打开原文位置') { button.disabled=!available; button.title=available ? '' : '原文服务未配置'; }
+        for (const note of materialRoot.querySelectorAll('p')) if (note.textContent === '原文服务未配置') note.hidden=available;
+      });
+      cleanups.push(unsubscribe);
+    }
     const onSelection = item => { viewer?.reset(); if (config.followSelection || config.intentScope || config.recoveryScope) { selectedRevision = item?.revision || null; answerController?.setRevision(selectedRevision); if (answerGate) answerGate.disabled=!selectedRevision; } config.onSelection?.(item); };
-    await mount('财务资料', '../features/enterprise_finance/materials.js', 'mountMaterials', materialPort, (fn, root) => fn(root, {mode, api:materialPort, operationStore:config.operationStore, operationScope:config.operationScope, recoveryScope:config.recoveryScope, intentScope:config.intentScope, onSelection}));
+    await mount('财务资料', '../features/enterprise_finance/materials.js', 'mountMaterials', materialPort, (fn, root) => { materialRoot=root; return fn(root, {mode, api:materialPort, operationStore:config.operationStore, operationScope:config.operationScope, recoveryScope:config.recoveryScope, intentScope:config.intentScope, onSelection}); });
     await mount('财务问答', '../features/enterprise_finance/answers.js', 'mountAnswers', answerPort && config.newKey, (fn, root) => { const target=(config.intentScope || config.recoveryScope) ? doc.createElement('fieldset') : root; if (target!==root) { target.disabled=!selectedRevision; target.setAttribute('style','border:0;margin:0;padding:0;min-width:0'); root.append(target); answerGate=target; } answerController = fn(target, answerPort, {revision:selectedRevision, newKey:config.newKey}); return answerController; });
   } else if (id === 'enterprise_meetings') {
     await mount('会议转录', '../features/enterprise_meetings/transcripts.js', 'mountTranscripts', config.transcripts && config.audio && config.version && config.transcriptId, (fn, root) => fn({root, audio:config.audio, port:config.transcripts, version:config.version, mode, transcriptId:config.transcriptId}));
@@ -292,6 +306,7 @@ export function startEnterpriseProducer(ctx) {
           if (!disposed && !invalidated) { invalidated = true; ctx.emit('enterprise:scope-changed', {}); }
           throw Error('企业身份已改变');
         }
+        return fresh;
       };
       const invoke = (name, call) => async (...args) => {
         const state = opState(name);
@@ -323,10 +338,34 @@ export function startEnterpriseProducer(ctx) {
         const intentScope = access.watch_available === true && watch !== null && Number.isSafeInteger(access.generation) && access.generation > 0 ? {customer:access.customer_id,principal:access.principal_id,session:access.session_id,generation:access.generation} : null;
         const recoveryAvailable = intentScope && operations && ['revision_status','revision_resume'].every(name=>operations[name]==='available');
         const recoveryScope = recoveryAvailable ? intentScope : null;
-        const originalAvailable = access.watch_available === true && ['original_open','original_read','original_release'].every(name=>opState(name)==='available');
-        const original = originalAvailable ? {
-          open:invoke('original_open',r=>post('enterprise_finance','viewer/open',r)),
-          read:invoke('original_read',async (viewer_id,offset,length)=>{
+        const originalWatch = watch;
+        const originalNames = ['original_open','original_read','original_release'];
+        let originalAvailable = !!originalWatch && access.watch_available === true && !!operations && originalNames.every(name=>operations[name]==='available');
+        const originalListeners = new Set(); let originalRefreshGeneration=0;
+        const setOriginal = value => { if (originalAvailable !== value) { originalAvailable=value; for (const listener of originalListeners) listener(value); } };
+        const refreshOriginal = async (selectionToken = selectionGeneration) => {
+          const requestGeneration=++originalRefreshGeneration;
+          try {
+            const fresh=await verifyScope();
+            if (disposed || invalidated || !originalWatch || watch !== originalWatch || selectionToken !== selectionGeneration || requestGeneration !== originalRefreshGeneration) return false;
+            const available = fresh?.version === 'enterprise-context/1' && fresh.watch_available === true && fresh.capabilities?.finance === 'available' && fresh.operations && typeof fresh.operations === 'object' && !Array.isArray(fresh.operations) && Object.entries(fresh.operations).every(([name,state])=>allowedOps.has(name) && states.includes(state)) && originalNames.every(name=>fresh.operations[name]==='available');
+            setOriginal(!!available); return !!available;
+          } catch { if (!disposed && selectionToken === selectionGeneration && requestGeneration === originalRefreshGeneration) setOriginal(false); return false; }
+        };
+        const originalCall = (call, discard) => async (...args) => {
+          const token=selectionGeneration;
+          if (!originalAvailable || !await refreshOriginal(token)) throw Error('原文服务不可用');
+          let value;
+          try { value=await call(...args); }
+          catch (error) { if (!disposed && watch===originalWatch && token===selectionGeneration) setOriginal(false); throw error; }
+          if (!await refreshOriginal(token)) { discard?.(value); throw Error('原文服务不可用'); }
+          return value;
+        };
+        const original = originalWatch ? {
+          get available() { return originalAvailable && !disposed && !invalidated && watch === originalWatch; },
+          subscribe(listener) { originalListeners.add(listener); return () => originalListeners.delete(listener); },
+          open:originalCall(r=>post('enterprise_finance','viewer/open',r), value=>{ if (/^[0-9a-f]{32}$/.test(value?.viewer_id || '')) void ctx.http('/api/features/enterprise_finance/viewer/close',{method:'POST',body:{viewer_id:value.viewer_id},keepalive:true}).catch(()=>{}); }),
+          read:originalCall(async (viewer_id,offset,length)=>{
             const params=new URLSearchParams({viewer_id,offset:String(offset),length:String(length)});
             const response=await fetch('/api/features/enterprise_finance/viewer/read?'+params,{credentials:'same-origin',signal:controller.signal});
             if (response.status!==206) throw Error('原文读取失败');
@@ -337,7 +376,14 @@ export function startEnterpriseProducer(ctx) {
         emit('enterprise_finance', {mode:ctx.fixture?'fixture':'live', operationStore, operationScope, recoveryScope, intentScope, followSelection:true,
           onSelection: () => { selectionGeneration++; }, original,
           materials:{list:invoke('list_materials',()=>ctx.http('/api/features/enterprise_finance/materials',{signal:controller.signal})),read:invoke('get_revision',r=>post('enterprise_finance','revision',r)),revise:invoke('revise',r=>post('enterprise_finance','revise',r)),...(recoveryAvailable ? {revisionStatus:invoke('revision_status',r=>post('enterprise_finance','revision/status',r)),revisionResume:invoke('revision_resume',r=>post('enterprise_finance','revision/resume',r))}:{})},
-          answers:{ask:invoke('answer',r=>post('enterprise_finance','answer',r)),exportRevision:async r=>{
+          answers:{ask:async r=>{
+            const token=selectionGeneration;
+            const value=await invoke('answer',r=>post('enterprise_finance','answer',r))(r);
+            if (originalWatch && (disposed || invalidated || watch!==originalWatch)) throw Error('企业观察已失效');
+            const p=value?.payload;
+            if (original && value && Object.keys(value).sort().join()==='outcome,payload,reason,version' && value.version==='c-f/1.0' && value.outcome==='success' && value.reason===null && p?.revision===r.revision && typeof p.answer==='string' && Array.isArray(p.citations) && p.citations.every(c=>c && c.revision===r.revision && typeof c.document_id==='string' && !!c.document_id && ['page','table','row','column'].every(k=>Number.isInteger(c[k]) && c[k]>0) && typeof c.text==='string' && c.verification_status==='unverified') && token===selectionGeneration) await refreshOriginal(token);
+            return value;
+          },exportRevision:async r=>{
             const generation = selectionGeneration;
             const result = await invoke('export',r=>post('enterprise_finance','export',r))(r);
             if (!disposed && !controller.signal.aborted && generation === selectionGeneration && result?.outcome === 'success' && result.payload?.revision === r.revision && /^[A-Za-z0-9_-]{1,128}$/.test(result.payload?.export_id || ''))
