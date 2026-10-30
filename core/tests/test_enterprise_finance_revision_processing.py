@@ -2,6 +2,17 @@
 import unittest
 import core.tests.test_enterprise_original_material as original_fixture
 
+
+def _publish_marker(path, data):
+    """Publish a complete child-process handoff to the polling parent."""
+    import json, os
+    temporary = path.with_name(path.name + '.tmp')
+    with temporary.open('x') as out:
+        json.dump(data, out)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(temporary, path)
+
 class RevisionProducerTests(unittest.TestCase):
     def setUp(self):
         self.fixture=original_fixture.ActualOriginalMaterialTests('test_actual_signed_source_registration_open_range_and_release')
@@ -372,10 +383,11 @@ finally:source.close();server.stop()
 import json,os,sys,threading
 from pathlib import Path
 from core.tests.test_enterprise_original_material import ActualOriginalMaterialTests
+from core.tests.test_enterprise_finance_revision_processing import _publish_marker
 f=ActualOriginalMaterialTests('test_actual_signed_source_registration_open_range_and_release');f.setUp();f.register()
 def stop_after_stage(cells):
     path=Path(sys.argv[1]);data={'pid':os.getpid(),'root':str(f.root),'ref':f.ref,'revision':cells[0]['revision']}
-    with path.open('w') as out:json.dump(data,out);out.flush();os.fsync(out.fileno())
+    _publish_marker(path,data)
     threading.Event().wait()
 f.service.finance_revision_selector=stop_after_stage
 f.call('revise',dict(document_id='doc',revision='r1',cell=dict(document_id='doc',revision='r1',**f.citation),text='67,535',request_key='crash'))
@@ -391,6 +403,7 @@ from assisthub_core.core_protocol import CoreClient,CoreSession,CoreError
 from assisthub_core.enterprise_auth.grants import AuthoritySnapshot,FencedAuthorityPort,Grant
 from deploy.mimi_cli.enterprise_service import EnterpriseService
 from core.tests.test_material_authority import event
+from core.tests.test_enterprise_finance_revision_processing import _publish_marker
 saved=json.loads(Path(sys.argv[1]).read_text());root=Path(saved['root']);ref=saved['ref'];key=b'x'*32
 server=CoreServer(root/'db',root/'blobs',root/'core.sock',host_socket_path=root/'host.sock',service_scopes={},material_turn_verifier=TurnVerifier(key,owner='owner',chat='chat'))
 bindings=server.install_native_enterprise_bindings(); trace=[]
@@ -435,7 +448,7 @@ try:
    job_key=service._revision_job_key(bindings._entries[native['selector']][2],'doc',saved['revision'],ref)
    evidence=SQLiteRepository(store).read_completed_evidence('customer:doc',saved['revision'],job_key)
    digest=evidence_digest(evidence)
-   with Path(sys.argv[3]).open('w') as out:json.dump({'pid':os.getpid(),'digest':digest,'revision':saved['revision']},out);out.flush();os.fsync(out.fileno())
+   _publish_marker(Path(sys.argv[3]),{'pid':os.getpid(),'digest':digest,'revision':saved['revision']})
    threading.Event().wait()
   service_module._transaction=pause_after_commit
   result=service.reconcile_revision(native['selector'],**kwargs,resume=True)
@@ -471,6 +484,9 @@ finally:source.close();server.stop()
                 while not completed.exists() and worker.poll() is None and time.monotonic()<deadline:time.sleep(.02)
                 self.assertTrue(completed.exists(),restart_log.read_text())
                 self.assertEqual(json.loads(completed.read_text())['pid'],worker.pid);self.assertIsNone(worker.poll())
+                completion=json.loads(completed.read_text())
+                self.assertEqual(completion['revision'],data['revision'])
+                self.assertRegex(completion['digest'],r'^[0-9a-f]{64}$')
                 self.assertFalse(Path(str(completed)+'.caller').exists())
                 worker.kill();self.assertEqual(worker.wait(timeout=10),-9)
             finally:
