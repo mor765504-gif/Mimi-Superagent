@@ -49,7 +49,7 @@ def extract_pdf(path):
  return dict(context,**{k:cf[k] for k in ('page','table','row','column')},raw_value=cf['text'],cf_cell=cf,parser_bbox=list(box),parser_module=parser_module.__file__,parser_sha256=hashlib.sha256(Path(parser_module.__file__).read_bytes()).hexdigest(),parser_cell_count=len(parsed.cells),method='PDFFinancialParser.to_cf_cell; pdfplumber visible text cross-check only')
 
 def main():
- ui=Path(os.environ['D03_UI_ROOT']).resolve();backend=Path(os.environ['D03_BACKEND_ROOT']).resolve();dest=make_output(os.environ.get('D03_PUBLIC_FINANCIAL_OUT'),ui/'work/d03/I-U/epoch7/product115');print('ACTUAL_EVIDENCE_DIR',dest,flush=True)
+ ui=Path(os.environ['D03_UI_ROOT']).resolve();backend=Path(os.environ['D03_BACKEND_ROOT']).resolve();dest=make_output(os.environ.get('D03_PUBLIC_FINANCIAL_OUT'),ui/'work/d03/I-U/epoch8/normal124');print('ACTUAL_EVIDENCE_DIR',dest,flush=True)
  asset=os.environ.get('D03_PUBLIC_FINANCIAL_PDF')
  if not asset or not Path(asset).is_absolute() or not Path(asset).is_file():raise SystemExit('D03_PUBLIC_FINANCIAL_PDF must name an existing absolute PDF')
  sys.path[:0]=[str(ui),str(backend),str(backend/'core')]
@@ -70,7 +70,7 @@ def main():
   hashes={p:hashlib.sha256((backend/p).read_bytes()).hexdigest() for p in ('deploy/mimi_cli/enterprise_service.py','deploy/mimi_cli/enterprise_native_context.py','core/assisthub_core/core_protocol.py','adapters/enterprise_finance/pdf_parser.py','core/assisthub_core/enterprise_finance/parsing.py')}
   print('ACTUAL_PIDS',json.dumps({'core':proc.pid,'ui':os.getpid(),'child_start':info['start'],'origins':info['origins'],'hashes':hashes}),flush=True)
   (dest/'identity.json').write_text(json.dumps(dict(core=proc.pid,ui=os.getpid(),child_start=info['start'],origins=info['origins'],hashes=hashes,material_ref=info['material_ref'],parser_cf_cell=extraction['cf_cell'],parser_bbox=extraction['parser_bbox']),indent=2));(dest/'identity.json').chmod(0o600)
-  client=CoreClient(root/'host.sock');current=info['initial'];guard=threading.Lock();terminals=[];reads=[]
+  client=CoreClient(root/'host.sock');current=info['initial'];guard=threading.Lock();terminals=[];reads=[];approved_intent={}
   def getselector(auth):
    with guard:return current['selector'] if auth.get('principal')=='owner' and auth.get('profile')=='secretary-school' else None
   def call(domain,request):
@@ -84,14 +84,21 @@ def main():
     return frame
   access=AuditedAccess(call,getselector,watch_factory=lambda selector:EnterpriseWatchClient(root/'host.sock',selector,timeout=310),poll_wait=1)
   def build(core_host,ui_root,state_root):
-   app=App(root=ui_root,services={'enterprise_access':access,'enterprise_finance':HostFinance(call,getselector)});app.set_auth_provider(lambda _:dict(authenticated=True,principal='owner',profile='secretary-school'));access_register(app);finance_register(app);return app,access.close
+   app=App(root=ui_root,services={'enterprise_access':access,'enterprise_finance':HostFinance(call,getselector),'enterprise_meetings':{'client':client,'selectors':{('owner','secretary-school'):current['selector']}}});app.set_auth_provider(lambda _:dict(authenticated=True,principal='owner',profile='secretary-school'));app.register_features();return app,access.close
   app,cleanup=build(client,ui,root);http=create_server(app,0);base=http.RequestHandlerClass
   class Handler(base):
+   def do_POST(self):
+    if self.path=='/fixture-capture-intent':
+     n=int(self.headers.get('Content-Length','0'))
+     if not 0<n<=8192:raise ValueError('invalid fixture intent size')
+     body=json.loads(self.rfile.read(n));assert set(body)=={'idempotency_key','minute','assignee','deadline'};approved_intent.update(body);self.send_bytes(200,b'{}','application/json')
+    else:super().do_POST()
    def do_GET(self):
     if self.path=='/fixture-status':self.send_bytes(200,json.dumps({'terminal':terminals,'handles':control.call('snapshot'),'reads':reads,'pdf':extraction}).encode(),'application/json')
     elif self.path=='/fixture-permissions':self.send_bytes(200,json.dumps(control.call('permissions')).encode(),'application/json')
     elif self.path=='/fixture-host-replace':
-     with guard:changed=control.call('transition');current.update(changed)
+     with guard:
+      changed=control.call('transition');current.update(changed);app.services['enterprise_meetings']['selectors'][('owner','secretary-school')]=current['selector']
      self.send_bytes(200,json.dumps({k:changed[k] for k in ('generation','customer','session')}).encode(),'application/json')
     else:super().do_GET()
   http.RequestHandlerClass=Handler;thread=threading.Thread(target=http.serve_forever,daemon=True);thread.start();chrome_log=(dest/'chrome.log').open('x');os.chmod(dest/'chrome.log',0o600)
@@ -123,7 +130,7 @@ def main():
   app.auth_provider=lambda _:dict(authenticated=True,principal='owner',profile='secretary-school')
   _,valid=app.handle(Request('GET','/api/features/enterprise_finance/viewer/read',{'viewer_id':[viewer],'offset':['0'],'length':['5']},{}));assert valid.body==b'%PDF-'
   _,result=app.handle(Request('POST','/api/features/enterprise_finance/viewer/close',{}, {},{'viewer_id':viewer}));assert result['released']
-  negatives=control.call('negatives');negative_evidence=dict(ui_wrong_profile=wrong,ui_unauthenticated=anonymous,ui_oversize=invalid,owner_read_after_denials=True,core=negatives)
+  assert approved_intent;negatives=control.call('negatives',{'intent':approved_intent});negative_evidence=dict(ui_wrong_profile=wrong,ui_unauthenticated=anonymous,ui_oversize=invalid,owner_read_after_denials=True,core=negatives)
   (dest/'negative-result.json').write_text(json.dumps(negative_evidence,indent=2));print('ACTUAL_NEGATIVES',json.dumps(negative_evidence),flush=True)
  finally:
   if chrome:

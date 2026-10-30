@@ -11,6 +11,7 @@ from assisthub_core.enterprise_auth.grants import AuthoritySnapshot,FencedAuthor
 from assisthub_core.enterprise_finance.repository import SQLiteRepository
 from assisthub_core.enterprise_finance.jobs import save_revision,begin_processing,complete_sourced_processing
 from assisthub_core.server import CoreServer
+from assisthub_core.enterprise_meetings.action_repository import encode
 from core.tests.test_material_authority import event
 from deploy.mimi_cli.enterprise_service import EnterpriseService
 root=Path(sys.argv[1]); control=socket.socket(fileno=int(sys.argv[2])); control.settimeout(120)
@@ -19,12 +20,14 @@ key=b'x'*32;signer=TurnSigner(key,owner='owner',chat='chat');sources=[];observed
 server=CoreServer(root/'db',root/'blobs',root/'public.sock',host_socket_path=root/'host.sock',service_scopes={},material_turn_verifier=TurnVerifier(key,owner='owner',chat='chat'))
 bindings=server.install_native_enterprise_bindings();deadline=datetime.now(timezone.utc)+timedelta(minutes=20)
 grants=tuple(Grant('customer','owner','owner',kind,obj,action,deadline,False) for kind,obj,action in [('enterprise','context','read'),('financial_document','doc','read'),('financial_document','doc','write')])
+proposal=hashlib.sha256(encode(['t',1,{'text':'synthetic proposed action','segmentIndexes':[0]}]).encode()).hexdigest()
+grants+=tuple(Grant('customer','owner','owner',kind,obj,action,deadline,False) for kind,obj,action in [('transcript','t','read'),('transcript','t','write'),('meeting_action',proposal,'read'),('meeting_action',proposal,'write')])
 authority=FencedAuthorityPort(AuthoritySnapshot('owner',True,grants),server.notification_fence)
 def select(c,p,q,r):
  if (c,p,q,r)!=('customer','owner','Revenue?','r1'):raise ValueError('test semantic selector mismatch')
  return {'document_id':'doc','fact_ids':['revenue']}
 def answer(q,e):return 'Total revenue 2025: '+e['facts'][0]['payload']['value']+' USD million'
-service=EnterpriseService(server.store,bindings.session_context,material_listing=lambda c:[{'document_id':'doc','revision':'r1','title':'IBM 2025 Annual Report'}],finance_key=lambda c,d:c+':'+d,finance_selector=select,finance_answerer=answer).bind(server.services)
+service=EnterpriseService(server.store,bindings.session_context,material_listing=lambda c:[{'document_id':'doc','revision':'r1','title':'IBM 2025 Annual Report'}],finance_key=lambda c,d:c+':'+d,finance_selector=select,finance_answerer=answer,minutes_generator=lambda snapshot:{'decisions':[],'disagreements':[],'unresolved':[],'actions':[{'text':'synthetic proposed action','segment_indices':[0]}]}).bind(server.services)
 server.start();stage=root/'stage';stage.mkdir(mode=0o700);(stage/'source.pdf').write_bytes(pdf)
 adopted=server.store.adopt_original(stage,staged_name='source.pdf',declared_mime='application/pdf',original_name='IBM-2025-Annual-Report.pdf',source_ref={'surface':'school-lark','event_id':'public-ibm'})
 assert adopted['sha256']==metadata['sha256']
@@ -48,11 +51,12 @@ def change():
  service.register_original(native['selector'],document_id='doc',revision='r1',citation=point,material=ref,read_query=read_query,processing_query=processing_query,registry=registry)
  return dict(selector=native['selector'],generation=gen,customer='customer',session='session')
 initial=change()
+seed=client.call('enterprise_meetings',dict(selector=current['selector'],operation='save_transcript',args=dict(transcript_id='t',expected_revision=0,segments=[dict(text='SYNTHETIC MEETING SEGMENT',start_ms=0,end_ms=1000)])));assert seed['payload']['revision']==1
 def snapshot():
  for token,row in list(service._original_handles.items()):
   if not any(x[0]==token for x in observed):observed.append((token,row['stream'],row['stream'].fileno()))
- return dict(active=len(service._original_handles),observed=[dict(fd=fd,closed=stream.closed) for _,stream,fd in observed])
-def negatives():
+ return dict(tasks=server.store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0],active=len(service._original_handles),observed=[dict(fd=fd,closed=stream.closed) for _,stream,fd in observed])
+def negatives(intent):
  from assisthub_core.core_protocol import CoreError
  def call(op,args,selector=None):return client.call('enterprise_finance',dict(selector=selector or current['selector'],operation=op,args=args))['payload']
  def opened():
@@ -77,13 +81,18 @@ def negatives():
  token,stream=opened();fd=stream.fileno();payload=dict(ticket=processing_query['ticket'],binding=processing_query['binding']);stop=event('stop-processing','/stop');sources[-1].material_authority('processing_revoke',dict(payload=payload,credential=signer.issue(stop,'processing_revoke',payload)));closed(stream,fd)
  change();token,stream=opened();fd=stream.fileno();sources[-1].close();closed(stream,fd)
  change();token,stream=opened();fd=stream.fileno();payload=dict(binding=sources_native());stop=event('stop-source','/stop');sources[-1].material_authority('revoke',dict(payload=payload,credential=signer.issue(stop,'material_revoke',payload)));closed(stream,fd)
+ before=server.store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0]
+ try:client.call('enterprise_meetings',dict(selector=current['selector'],operation='confirm_action',args=intent))
+ except CoreError as e:revoked_denial=e.code
+ else:raise AssertionError('revoked meeting intent accepted')
+ assert server.store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0]==before==1
  change();token,stream=opened();fd=stream.fileno();change();closed(stream,fd)
- return dict(range_denial=bad_range,wrong_selector_denial=wrong,explicit_close=True,read_and_processing_preserved=True,processing_revoke_closed=True,source_eof_closed=True,source_stop_closed=True,generation_replacement_closed=True,ebadf_observations=closed_fds,recovered_generation=current['generation'])
+ return dict(range_denial=bad_range,wrong_selector_denial=wrong,explicit_close=True,read_and_processing_preserved=True,processing_revoke_closed=True,source_eof_closed=True,source_stop_closed=True,revoked_meeting_denial=revoked_denial,tasks_after_revocation=before,generation_replacement_closed=True,ebadf_observations=closed_fds,recovered_generation=current['generation'])
 def sources_native():return read_query['binding']
 def handle(op,args):
  if op=='info':return dict(pid=os.getpid(),start=start,initial=initial,material_ref=ref,origins={name:sys.modules[name].__file__ for name in ('assisthub_core.server','assisthub_core.core_protocol','deploy.mimi_cli.enterprise_service')})
  if op=='snapshot':return snapshot()
- if op=='negatives':return negatives()
+ if op=='negatives':return negatives(args['intent'])
  if op=='transition':return change()
  if op=='permissions':return dict(read=sources[-1].material_authority('check',read_query),processing=sources[-1].material_authority('processing_release',processing_query))
  if op=='eof':sources[-1].close();return {'closed':True}
@@ -103,7 +112,7 @@ try:
   request=None
   try:
    request=json.loads(line,object_pairs_hook=unique,parse_constant=lambda _:(_ for _ in ()).throw(ValueError()))
-   if type(request) is not dict or set(request)!={'id','op','args'} or type(request['id']) is not int or request['id']!=last+1 or request['id']>1000000 or type(request['op']) is not str or request['args']!={}:raise ValueError('invalid request')
+   if type(request) is not dict or set(request)!={'id','op','args'} or type(request['id']) is not int or request['id']!=last+1 or request['id']>1000000 or type(request['op']) is not str or type(request['args']) is not dict or (request['op']=='negatives' and set(request['args'])!={'intent'}) or (request['op']!='negatives' and request['args']!={}):raise ValueError('invalid request')
    last=request['id'];result=handle(request['op'],request['args']);response=dict(id=last,ok=True,result=result)
   except Exception as exc:response=dict(id=request.get('id') if isinstance(request,dict) else None,ok=False,error=type(exc).__name__+': '+str(exc))
   encoded=(json.dumps(response,separators=(',',':'),allow_nan=False)+'\n').encode()
