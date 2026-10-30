@@ -503,3 +503,61 @@ def test_atomic_cancel_close_owner_needs_recovery(tmp_path):
         await lease.recover_unknown(proof)
         assert json.loads(lease._path.read_text())['status'] == 'active'
     asyncio.run(run())
+
+
+def test_async_open_context_receives_locked_actual_profile_and_unwinds(tmp_path):
+    import fcntl
+    async def run():
+        ref = reference()
+        manager, _, launched, _, _, _, _ = make_async_manager(tmp_path, ref)
+        calls = []
+        class Guard:
+            def __init__(self, snapshot, actor, directory, lock):
+                self.snapshot, self.actor, self.directory, self.lock = snapshot, actor, directory, lock
+            def __enter__(self):
+                assert self.snapshot == ref and self.snapshot is not ref and self.actor == token(2)
+                self.snapshot['identity'] = token(99)
+                calls.append('enter')
+                return self
+            def check(self):
+                assert os.fstat(self.lock.fileno()).st_ino == (self.directory / '.lock').stat().st_ino
+                with open(self.directory / '.lock', 'rb') as probe:
+                    with pytest.raises(BlockingIOError):
+                        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                calls.append('check')
+            def __exit__(self, *_): calls.append('exit')
+        manager.open_context = lambda snapshot, actor, directory, lock: Guard(snapshot, actor, directory, lock)
+        lease = await manager.open(ref, token(2), 'ref')
+        assert ref['identity'] == token(2) and launched[0][0] == lease._path.parent
+        assert calls[0] == 'enter' and calls[-1] == 'exit' and calls.count('check') >= 2
+        await lease.close(token(2), ref)
+    asyncio.run(run())
+
+
+def test_async_known_engine_cleanup_after_atomic_authority_unknown(tmp_path):
+    async def run():
+        ref = reference()
+        manager, authority, _, context, browser = make_atomic_manager(tmp_path, ref)
+        original_launch = manager.launch
+        returned = False
+        class Guard:
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def check(self):
+                if returned:
+                    raise ProfileError('guard failed after launch')
+        async def launch(*args):
+            nonlocal returned
+            engine = await original_launch(*args)
+            returned = True
+            return engine
+        manager.launch = launch
+        manager.open_context = lambda *_: Guard()
+        with pytest.raises(ProfileError, match='profile launch failed'):
+            await manager.open(ref, token(2), 'ref')
+        assert (await authority.query())['status'] == 'unknown'
+        context.close.assert_awaited_once()
+        browser.close.assert_awaited_once()
+        assert manager.pending_recovery(ref['profile_ref']) is None
+        assert json.loads(next(tmp_path.glob('*/.profile-state.json')).read_text())['status'] == 'starting'
+    asyncio.run(run())
