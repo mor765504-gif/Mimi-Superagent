@@ -29,7 +29,7 @@ from assisthub_core.contracts import ContractError
 from assisthub_core.service_host import ServiceRejected, ServiceUnavailable
 from assisthub_core.enterprise_auth.policy import Policy
 from assisthub_core.enterprise_finance.jobs import save_revision
-from assisthub_core.enterprise_finance.repository import SQLiteRepository
+from assisthub_core.enterprise_finance.repository import SQLiteRepository, CurrentEvidenceUnavailable
 from assisthub_core.enterprise_meetings.transcript import Segment, revision_payload, save_revision_result
 from assisthub_core.enterprise_meetings.transcript_repository import SQLiteTranscriptRepository
 
@@ -86,7 +86,7 @@ def _transaction(store):
 class EnterpriseService:
     def __init__(self, store, session_context, *, material_listing=None, finance_key=None,
                  clock=None, lifecycle_status=None, minutes_generator=None,
-                 finance_selector=None, finance_answerer=None):
+                 finance_selector=None, finance_answerer=None, finance_revision_selector=None):
         if not callable(session_context):
             raise ValueError('trusted_session_context_required')
         if material_listing is not None and not callable(material_listing):
@@ -99,6 +99,9 @@ class EnterpriseService:
             raise ValueError('invalid_minutes_generator')
         if any(x is not None and not callable(x) for x in (finance_selector, finance_answerer)):
             raise ValueError('invalid_finance_question_callbacks')
+        if finance_revision_selector is not None and not callable(finance_revision_selector):
+            raise ValueError('invalid_finance_revision_selector')
+        self.finance_revision_selector = finance_revision_selector
         self.finance_selector, self.finance_answerer = finance_selector, finance_answerer
         self.store, self.session_context = store, session_context
         self.material_listing, self.finance_key = material_listing, finance_key
@@ -109,6 +112,7 @@ class EnterpriseService:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self._original_mappings = {}
         self._original_handles = {}
+        self._revision_sources = {}
         from deploy.mimi_cli.enterprise_native_context import NativeEnterpriseIdentityBindings
         self._native_originals = getattr(session_context, '__self__', None)
         if type(self._native_originals) is NativeEnterpriseIdentityBindings:
@@ -281,7 +285,8 @@ class EnterpriseService:
                         if len(bindings)!=1: raise ValueError('missing_or_ambiguous_binding')
                         saved=json.loads(bindings[0][0]); document=saved['document_id']
                         def permission(request):
-                            allowed=check('financial_document',request['object']['id'],request['action'])
+                            allowed=(check('financial_document',request['object']['id'],request['action']) and
+                                     self._revision_authorized(conn,selector,source,binding,check,request['object']['id'],revision))
                             return dict(version='c-a/1.0',request=request,outcome='allow' if allowed else 'deny',reason=None if allowed else 'denied')
                         reader=SQLiteRevisionReader(SQLiteRepository(self.store,caller_owned=True),self.finance_key)
                         current=export(reader,permission,customer=binding.customer,principal=binding.principal,document=document,revision=revision,fact_ids=saved['fact_ids'])
@@ -290,15 +295,20 @@ class EnterpriseService:
                         if not check('financial_document',document,'read') or not check('financial_document',document,'export'): raise PermissionError('denied')
                         return _result('c-f/1.0',dict(export_id=args['export_id'],revision=revision,data=base64.b64encode(current).decode('ascii'),sha256=digest))
                 except PermissionError as exc: raise ServiceRejected('enterprise_authorization_denied') from exc
+                except CurrentEvidenceUnavailable as exc: raise ServiceUnavailable('enterprise_finance_evidence_unavailable') from exc
                 except (ValueError,KeyError,TypeError) as exc: raise ContractError('invalid_export') from exc
             if domain == 'finance' and op in ('answer', 'export') and 'document_id' not in args:
                 try:
                     with _transaction(self.store) as conn:
-                        result = self._finance_question(conn, binding, check, op, args)
+                        result = self._finance_question(conn, selector, source, binding, check, op, args)
                         self._enforce_lifecycle(domain, op)
-                        return result
+                    if op == 'answer' and self.finance_revision_selector is not None:
+                        self._revision_original_after_answer(selector, binding, result['payload'])
+                    return result
                 except PermissionError as exc:
                     raise ServiceRejected('enterprise_authorization_denied') from exc
+                except CurrentEvidenceUnavailable as exc:
+                    raise ServiceUnavailable('enterprise_finance_evidence_unavailable') from exc
                 except (ValueError, KeyError, TypeError) as exc:
                     raise ContractError('invalid_or_stale_enterprise_revision') from exc
             id_field = 'document_id' if domain == 'finance' else 'transcript_id'
@@ -310,20 +320,246 @@ class EnterpriseService:
             if not check(kind, obj, action):
                 raise ServiceRejected('enterprise_authorization_denied')
             try:
+                revision_record = None
+                if (domain == 'finance' and op == 'revise' and self.finance_revision_selector is not None
+                        and set(args) == {'document_id', 'revision', 'cell', 'text', 'request_key'}):
+                    revision_record = self._revision_source(selector, source, binding, check, obj, args)
                 with _transaction(self.store) as conn:
                     if domain == 'finance':
-                        result = self._finance(conn, binding, check, op, obj, args)
+                        result = self._finance(conn, selector, source, binding, check, op, obj, args)
+                        revision_job = None
+                        if revision_record is not None:
+                            revision_job = self._revision_begin(conn, selector, source, binding, check, obj,
+                                                                result['payload'], revision_record)
                     else:
                         result = self._meeting(conn, binding.customer, check, op, obj, args)
                     self._enforce_lifecycle(domain, op)
                     if not check(kind, obj, action):
                         raise ServiceRejected('enterprise_authorization_denied')
                     self._enforce_lifecycle(domain, op)
-                    return result
+                if domain == 'finance' and revision_record is not None:
+                    with _transaction(self.store) as conn:
+                        self._revision_produce(conn, selector, source, binding, check, obj,
+                                               result['payload'], revision_record, revision_job)
+                return result
             except PermissionError as exc:
                 raise ServiceRejected('enterprise_authorization_denied') from exc
+            except CurrentEvidenceUnavailable as exc:
+                raise ServiceUnavailable('enterprise_finance_evidence_unavailable') from exc
             except (ValueError, KeyError, TypeError) as exc:
                 raise ContractError('invalid_or_stale_enterprise_revision') from exc
+
+    def _revision_authorized(self, conn, selector, source, binding, check, document, revision):
+        key = self.finance_key(binding.customer, document)
+        rows = conn.execute("SELECT job_key FROM finance_jobs WHERE document_id=? AND revision=? AND state='complete'", (key, revision)).fetchall()
+        if not any(row[0].startswith('reviewed:') for row in rows):
+            return True  # Existing non-producer evidence retains its own contract.
+        records = [r for (sel, doc, _, _), r in self._original_mappings.items()
+                   if sel == selector and doc == document and r['binding'] == binding]
+        pending = self._revision_sources.get((selector, document, revision))
+        if pending is not None: records.append(pending)
+        if not records:
+            return False
+        identity = lambda r: (r['native'],r['read'],r['processing'],r['material'],r['registry'])
+        if any(identity(r) != identity(records[0]) for r in records[1:]):
+            return False
+        expected = self._revision_job_key(binding,document,revision,records[0]['material'].to_dict())
+        if not any(row[0] == expected for row in rows):
+            return False
+        try:
+            self._revision_processing_current(selector, source, binding, check, document, records[0], require_write=False)
+            return True
+        except (PermissionError, ValueError, KeyError, TypeError):
+            return False
+
+    def _revision_source(self, selector, source, binding, check, document, args):
+        # A committed edit receipt is replayed by the existing edit port. It
+        # must never start another attempt or require the retired base revision.
+        if not _text(args.get('request_key')):
+            raise ContractError('invalid_edit_request_key')
+        key = json.dumps([binding.customer, args['request_key']], ensure_ascii=False, separators=(',', ':'))
+        with self.store._lock:
+            prior = self.store.conn.execute('SELECT 1 FROM finance_edit_receipts WHERE request_key=?', (key,)).fetchone()
+        if prior:
+            return None
+        records = [r for (sel, doc, rev, _), r in self._original_mappings.items()
+                   if (sel, doc, rev) == (selector, document, args['revision'])]
+        if not records:
+            raise ServiceUnavailable('enterprise_revision_source_unconfigured')
+        record = records[0]
+        identity = lambda r: (r['native'],r['read'],r['processing'],r['material'],r['registry'])
+        if any(identity(candidate) != identity(record) for candidate in records[1:]):
+            raise ServiceUnavailable('enterprise_revision_source_ambiguous')
+        self._original_current(selector, source, binding, check, record)
+        return record
+
+    def _revision_processing_current(self, selector, source, binding, check, document, record, *, require_write=True):
+        a = self._native_originals.material_authority
+        entry = self._native_originals._entries.get(selector)
+        current = source.current()
+        if current is None or current.binding != binding or entry is None or entry[0] != record['native']:
+            raise PermissionError('current_enterprise_source_required')
+        grant = a._grant(record['native'])
+        ticket = a.processing._ticket(record['processing']['ticket'], record['processing']['binding'])
+        if (ticket is None or ticket['source_binding'] != record['native'] or ticket['connection'] is not grant['connection']
+                or not check('financial_document', document, 'read')
+                or (require_write and not check('financial_document', document, 'write'))
+                or a.call('check', record['read'], None) != {'allowed': True}
+                or a.call('processing_release', record['processing'], None) != {'allowed': True}):
+            raise PermissionError('current_original_approval_required')
+
+    @staticmethod
+    def _revision_job_key(binding, document, revision, material):
+        identity = [binding.customer,binding.principal,binding.session,binding.generation,
+                    document,revision,'reviewed_revision',material]
+        return 'reviewed:' + hashlib.sha256(json.dumps(identity,ensure_ascii=False,sort_keys=True,
+                                                       separators=(',',':')).encode()).hexdigest()
+
+    def reconcile_revision(self, selector, *, document_id, request_key, material,
+                           read_query, processing_query, registry, resume=False):
+        """Trusted host-only reconciliation; running is UNKNOWN, never auto-resumed."""
+        from adapters.capability_contracts import MaterialRef
+        from adapters.multimodal.ui26_materials import DocumentRegistry
+        from deploy.mimi_cli.enterprise_binding import CurrentPolicyProjection
+        from assisthub_core.enterprise_finance.repository import SQLiteRepository
+        from assisthub_core.enterprise_finance.answers import evidence_digest
+        if (self._native_originals is None or not callable(self.finance_revision_selector) or
+                not self._original_identifier(document_id) or not _text(request_key) or type(resume) is not bool or
+                type(registry) is not DocumentRegistry):
+            raise ServiceUnavailable('enterprise_revision_recovery_unconfigured')
+        ref=MaterialRef.from_dict(material);ref.validate()
+        if ref.kind!='original' or ref.mime!='application/pdf':raise PermissionError('original_pdf_required')
+        with self.session_context(selector) as context:
+            if context is None: raise PermissionError('current_enterprise_source_required')
+            source,binding=context
+            entry=self._native_originals._entries.get(selector)
+            if entry is None:raise PermissionError('current_enterprise_source_required')
+            native=entry[0]
+            if (type(read_query) is not dict or set(read_query)!={'ticket','binding','material','action'} or
+                    read_query['binding']!=native or read_query['material']!=material or read_query['action']!='read' or
+                    type(processing_query) is not dict or set(processing_query)!={'ticket','binding','action'} or
+                    processing_query['action']!='release' or type(processing_query['binding']) is not dict or
+                    processing_query['binding'].get('operation')!='parse_document' or
+                    processing_query['binding'].get('material_ref')!=material or
+                    registry.owner not in (binding.principal,json.dumps([binding.principal,native['profile']],ensure_ascii=False,sort_keys=True,separators=(',',':')))):
+                raise PermissionError('original_registration_binding_mismatch')
+            if registry.row(ref)['material']!=ref.to_dict():raise PermissionError('original_registry_mismatch')
+            record={'binding':binding,'native':dict(native),'read':json.loads(json.dumps(read_query)),
+                    'processing':json.loads(json.dumps(processing_query)),'document':document_id,
+                    'material':ref,'registry':registry}
+            check=CurrentPolicyProjection(source,binding,Policy,self.clock)
+            self._revision_processing_current(selector,source,binding,check,document_id,record,require_write=resume)
+            with _transaction(self.store) as conn:
+                blob=conn.execute('SELECT media_type,bytes FROM blobs WHERE sha256=?',(ref.sha256.lower(),)).fetchone()
+                if blob is None or blob[0]!='application/pdf' or type(blob[1]) is not int or blob[1]<=0:
+                    raise PermissionError('current_original_adoption_required')
+                repo=SQLiteRepository(self.store,caller_owned=True)
+                scoped=json.dumps([binding.customer,request_key],ensure_ascii=False,separators=(',',':'))
+                receipt=repo.lookup_edit(scoped)
+                key=self.finance_key(binding.customer,document_id)
+                if receipt is None or receipt['document_id']!=key:
+                    raise PermissionError('current_revision_receipt_required')
+                revision=receipt['revision']; record['revision']=revision
+                current=conn.execute('SELECT current_revision FROM finance_documents WHERE document_id=?',(key,)).fetchone()
+                if current is None or current[0]!=revision:raise PermissionError('current_revision_required')
+                job_key=self._revision_job_key(binding,document_id,revision,material)
+                row=conn.execute('SELECT document_id,revision,attempt,state,result_json FROM finance_jobs WHERE job_key=?',(job_key,)).fetchone()
+                if row is None or row[0]!=key or row[1]!=revision or row[2]!=1:
+                    raise PermissionError('original_revision_attempt_required')
+                attempt=conn.execute('SELECT state FROM finance_attempts WHERE job_key=? AND attempt=?',(job_key,row[2])).fetchone()
+                if attempt is None or attempt[0]!=row[3]:raise PermissionError('original_revision_attempt_required')
+                if row[3]=='running' and not resume:
+                    return dict(state='UNKNOWN',revision=revision,attempt=row[2])
+                if row[3]=='running':
+                    self._revision_produce(conn,selector,source,binding,check,document_id,receipt,record,(job_key,row[2]))
+                elif row[3]!='complete':
+                    raise PermissionError('original_revision_attempt_unavailable')
+                data=repo.read_completed_evidence(key,revision,job_key)
+                digest=evidence_digest(data)
+                self._revision_processing_current(selector,source,binding,check,document_id,record,require_write=resume)
+            existing=self._revision_sources.get((selector,document_id,revision))
+            if existing is None and len(self._revision_sources)>=128:raise ServiceUnavailable('enterprise_revision_sources_full')
+            if existing is None:
+                record['provider']=entry[4]
+                record['callback']=lambda:self._original_invalidate(selector,'authority_changed')
+                entry[4].add_listener(record['callback'])
+                self._revision_sources[(selector,document_id,revision)]=record
+            return dict(state='COMPLETE',revision=revision,attempt=row[2],digest=digest)
+
+    def _revision_begin(self, conn, selector, source, binding, check, document, receipt, record):
+        from assisthub_core.enterprise_finance.jobs import begin_processing
+        key = self.finance_key(binding.customer, document)
+        revision = receipt['revision']
+        self._revision_processing_current(selector, source, binding, check, document, record)
+        job_key = self._revision_job_key(binding, document, revision, record['material'].to_dict())
+        if conn.execute('SELECT 1 FROM finance_jobs WHERE document_id=? AND revision=?', (key,revision)).fetchone():
+            raise ValueError('revision_job_already_exists')
+        job = begin_processing(SQLiteRepository(self.store, caller_owned=True), job_key, key, revision)
+        return (job_key, job['attempt'])
+
+    def _revision_produce(self, conn, selector, source, binding, check, document, receipt, record, job):
+        import re
+        from decimal import Decimal, InvalidOperation
+        from copy import deepcopy
+        from assisthub_core.enterprise_finance.jobs import complete_sourced_processing
+        key = self.finance_key(binding.customer, document)
+        revision = receipt['revision']
+        repo = SQLiteRepository(self.store, caller_owned=True)
+        cells = repo.read_revision(key, revision)
+        self._revision_processing_current(selector, source, binding, check, document, record)
+        selections = self.finance_revision_selector(deepcopy(cells))
+        if type(selections) is not list or not 1 <= len(selections) <= 100:
+            raise ValueError('invalid_revision_selection')
+        facts = []
+        for selection in selections:
+            if type(selection) is not dict or set(selection) != {'id','cell','currency','unit','period'}:
+                raise ValueError('invalid_revision_selection')
+            if not all(_text(selection[k]) for k in ('id','currency','unit','period')):
+                raise ValueError('invalid_revision_selection')
+            coord = selection['cell']
+            if type(coord) is not dict or set(coord) != {'page','table','row','column'} or any(type(v) is not int or v < 1 for v in coord.values()):
+                raise ValueError('invalid_revision_selection')
+            matches = [c for c in cells if all(c[k] == v for k, v in coord.items())]
+            if len(matches) != 1:
+                raise ValueError('invalid_revision_selection')
+            text = matches[0]['text'].strip()
+            if not re.fullmatch(r'[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?', text):
+                raise ValueError('invalid_revision_number')
+            try:
+                number = Decimal(text.replace(',', ''))
+                if not number.is_finite(): raise ValueError('invalid_revision_number')
+            except InvalidOperation as exc:
+                raise ValueError('invalid_revision_number') from exc
+            facts.append(dict(id=selection['id'],payload=dict(value=str(number),currency=selection['currency'],
+                              unit=selection['unit'],period=selection['period']),sources=[matches[0]]))
+        self._enforce_lifecycle('finance', 'revise')
+        self._revision_processing_current(selector, source, binding, check, document, record)
+        complete_sourced_processing(repo, job[0], job[1], key, revision, facts)
+        self._revision_processing_current(selector, source, binding, check, document, record)
+        self._enforce_lifecycle('finance', 'revise')
+
+    def _revision_original_after_answer(self, selector, binding, payload):
+        revision = payload['revision']
+        for citation in payload['citations']:
+            document = citation['document_id']
+            point = tuple(citation[k] for k in ('page','table','row','column'))
+            if (selector,document,revision,point) in self._original_mappings:
+                continue
+            old = [r for (sel,doc,rev,loc),r in self._original_mappings.items()
+                   if sel == selector and doc == document and rev != revision and loc == point and r['binding'] == binding]
+            pending = self._revision_sources.get((selector,document,revision))
+            if pending is not None: old.append(pending)
+            if not old:
+                continue
+            record = old[0]
+            # Multiple earlier citations may point at the same approved source;
+            # never choose between competing source or approval identities.
+            identity = lambda r: (r['native'],r['read'],r['processing'],r['material'],r['registry'])
+            if any(identity(candidate) != identity(record) for candidate in old[1:]):
+                continue
+            self.register_original(selector,document_id=document,revision=revision,
+                citation={k:citation[k] for k in ('page','table','row','column')},material=record['material'].to_dict(),
+                read_query=record['read'],processing_query=record['processing'],registry=record['registry'])
 
     @staticmethod
     def _original_citation(value):
@@ -445,6 +681,10 @@ class EnterpriseService:
         with a.lock:
             for token,row in list(self._original_handles.items()):
                 if selector is None or row['selector']==selector:self._original_drop(token)
+            for key,row in list(self._revision_sources.items()):
+                if selector is None or key[0]==selector:
+                    self._revision_sources.pop(key)
+                    row['provider'].remove_listener(row['callback'])
             for key,row in list(self._original_mappings.items()):
                 if selector is None or key[0]==selector:
                     self._original_mappings.pop(key)
@@ -566,7 +806,7 @@ class EnterpriseService:
             self._original_drop(token)
             raise ServiceRejected('current_original_authority_required') from exc
 
-    def _finance_question(self, conn, binding, check, op, args):
+    def _finance_question(self, conn, selector, source, binding, check, op, args):
         from assisthub_core.enterprise_finance.answers import SQLiteRevisionReader, AnswerProvider, answer, evidence_digest
         from assisthub_core.enterprise_finance.exports import ExportProvider, export
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -577,7 +817,8 @@ class EnterpriseService:
         reader = SQLiteRevisionReader(SQLiteRepository(self.store, caller_owned=True), self.finance_key)
         def permission(request):
             obj = request['object']['id']
-            allowed = check('financial_document', obj, request['action'])
+            allowed = (check('financial_document', obj, request['action']) and
+                       self._revision_authorized(conn,selector,source,binding,check,obj,args['revision']))
             return dict(version='c-a/1.0', request=request, outcome='allow' if allowed else 'deny',
                         reason=None if allowed else 'denied')
         saved = []
@@ -628,7 +869,7 @@ class EnterpriseService:
         self._enforce_lifecycle('finance', op)
         return _result('c-f/1.0', result)
 
-    def _finance(self, conn, binding, check, op, document, args):
+    def _finance(self, conn, selector, source, binding, check, op, document, args):
         customer = binding.customer
         if self.finance_key is None:
             raise ServiceUnavailable('enterprise_finance_key_unconfigured')
@@ -643,7 +884,8 @@ class EnterpriseService:
             if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='finance_jobs'").fetchone() is None:
                 raise ServiceUnavailable('enterprise_finance_evidence_unconfigured')
             def permission(request):
-                allowed = check('financial_document', document, request['action'])
+                allowed = (check('financial_document', document, request['action']) and
+                           self._revision_authorized(conn,selector,source,binding,check,document,args['revision']))
                 return dict(version='c-a/1.0', request=request, outcome='allow' if allowed else 'deny',
                             reason=None if allowed else 'denied')
             reader = SQLiteRevisionReader(repo, self.finance_key)

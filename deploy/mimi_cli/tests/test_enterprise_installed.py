@@ -116,38 +116,57 @@ try:
     except OSError:pass
     assert source.material_authority('check',read)=={'allowed':True}
     assert source.material_authority('processing_release',processing)=={'allowed':True}
-    item=call('original_open',args);fd=service._original_handles[item['handle']]['stream'].fileno()
-    authority.replace(AuthoritySnapshot('owner',False,()))
-    denied(lambda:call('original_read',dict(handle=item['handle'],offset=0,length=1)))
-    try:os.fstat(fd);raise AssertionError('revoked fd remains open')
-    except OSError:pass
-    authority.replace(AuthoritySnapshot('owner',True,grants(datetime.now(timezone.utc)+timedelta(seconds=3))))
-    register();item=call('original_open',args);time.sleep(3.2)
-    denied(lambda:call('original_read',dict(handle=item['handle'],offset=0,length=1)))
-    authority.replace(AuthoritySnapshot('owner',True,grants(datetime.now(timezone.utc)+timedelta(minutes=20))))
-    register();item=call('original_open',args);fd=service._original_handles[item['handle']]['stream'].fileno()
-    if sys.argv[2]=='generation':
-        second=CoreSession(root/'host.sock').connect()
-        try:
-            newref=dict(ref,source_ref={'surface':'school-lark','event_id':'new-event'},revision='new-event')
-            challenge=second.material_authority('challenge',{})
-            payload={'challenge':challenge,'materials':[newref],'actions':['read']}
-            new=second.material_authority('issue',{'payload':payload,'credential':signer.issue(event('new-event'),'material_issue',payload)})
-            bindings.register(new,customer='customer',principal='owner',session='session',generation=2,role='owner',authority=authority)
-            denied(lambda:call('original_read',dict(handle=item['handle'],offset=0,length=1),selector=new['selector']))
-        finally:second.close()
-    elif sys.argv[2]=='processing':
-        payload={'ticket':processing['ticket'],'binding':processing['binding']}
-        source.material_authority('processing_revoke',{'payload':payload,
-            'credential':signer.issue(event('stop-processing','/stop'),'processing_revoke',payload)})
-        denied(lambda:call('original_read',dict(handle=item['handle'],offset=0,length=1)))
+    if sys.argv[2]=='revision':
+        calls=[]
+        def fail(cells):calls.append('stage');raise ValueError('uncertain')
+        service.finance_revision_selector=fail
+        edit=dict(document_id='doc',revision='r1',cell=dict(document_id='doc',revision='r1',**citation),text='67,535',request_key='installed-edit')
+        denied(lambda:call('revise',edit));revision=call('revise',edit)['revision']
+        def select(cells):
+            calls.append('resume')
+            return [dict(id='f',cell=dict(page=1,table=1,row=1,column=1),currency='USD',unit='one',period='2025')]
+        service.finance_revision_selector=select
+        kw=dict(document_id='doc',request_key='installed-edit',material=ref,read_query=read,processing_query=processing,registry=registry)
+        status=service.reconcile_revision(native['selector'],**kw);assert status['state']=='UNKNOWN' and calls==['stage']
+        complete=service.reconcile_revision(native['selector'],resume=True,**kw)
+        assert complete['state']=='COMPLETE' and complete['revision']==revision and complete['attempt']==1
+        assert service.reconcile_revision(native['selector'],resume=True,**kw)==complete and calls==['stage','resume']
+        result=call('answer',dict(question='Revenue?',revision=revision));assert result['citations'][0]['text']=='67,535'
+        opened=call('original_open',dict(document_id='doc',revision=revision,citation=citation));assert opened['sha256']==ref['sha256']
+        print('INSTALLED_REVISION_RECOVERY_OK')
     else:
-        source.close();deadline=time.monotonic()+3
-        while item['handle'] in service._original_handles and time.monotonic()<deadline:time.sleep(.01)
-        assert item['handle'] not in service._original_handles
+        item=call('original_open',args);fd=service._original_handles[item['handle']]['stream'].fileno()
+        authority.replace(AuthoritySnapshot('owner',False,()))
         denied(lambda:call('original_read',dict(handle=item['handle'],offset=0,length=1)))
-    try:os.fstat(fd);raise AssertionError('invalidated fd remains open')
-    except OSError:pass
+        try:os.fstat(fd);raise AssertionError('revoked fd remains open')
+        except OSError:pass
+        authority.replace(AuthoritySnapshot('owner',True,grants(datetime.now(timezone.utc)+timedelta(seconds=3))))
+        register();item=call('original_open',args);time.sleep(3.2)
+        denied(lambda:call('original_read',dict(handle=item['handle'],offset=0,length=1)))
+        authority.replace(AuthoritySnapshot('owner',True,grants(datetime.now(timezone.utc)+timedelta(minutes=20))))
+        register();item=call('original_open',args);fd=service._original_handles[item['handle']]['stream'].fileno()
+        if sys.argv[2]=='generation':
+            second=CoreSession(root/'host.sock').connect()
+            try:
+                newref=dict(ref,source_ref={'surface':'school-lark','event_id':'new-event'},revision='new-event')
+                challenge=second.material_authority('challenge',{})
+                payload={'challenge':challenge,'materials':[newref],'actions':['read']}
+                new=second.material_authority('issue',{'payload':payload,'credential':signer.issue(event('new-event'),'material_issue',payload)})
+                bindings.register(new,customer='customer',principal='owner',session='session',generation=2,role='owner',authority=authority)
+                denied(lambda:call('original_read',dict(handle=item['handle'],offset=0,length=1),selector=new['selector']))
+            finally:second.close()
+        elif sys.argv[2]=='processing':
+            payload={'ticket':processing['ticket'],'binding':processing['binding']}
+            source.material_authority('processing_revoke',{'payload':payload,
+                'credential':signer.issue(event('stop-processing','/stop'),'processing_revoke',payload)})
+            denied(lambda:call('original_read',dict(handle=item['handle'],offset=0,length=1)))
+        else:
+            source.close();deadline=time.monotonic()+3
+            while item['handle'] in service._original_handles and time.monotonic()<deadline:time.sleep(.01)
+            assert item['handle'] not in service._original_handles
+            denied(lambda:call('original_read',dict(handle=item['handle'],offset=0,length=1)))
+        try:os.fstat(fd);raise AssertionError('invalidated fd remains open')
+        except OSError:pass
     for name,module in tuple(sys.modules.items()):
         if name.startswith(('assisthub_core.','adapters.','deploy.mimi_cli.')) and getattr(module,'__file__',None):
             path=Path(module.__file__).resolve(); assert path.is_relative_to(app),(name,path)
@@ -157,7 +176,7 @@ try:
 finally:
     source.close();server.stop()
 """
-            for phase in ('eof','generation','processing'):
+            for phase in ('eof','generation','processing','revision'):
                 case=root/phase;case.mkdir()
                 result=subprocess.run([sys.executable,'-I','-B','-c',code,str(app),phase],cwd=case,
                     env={'PATH':'/usr/bin:/bin','HOME':str(case),'TMPDIR':str(case)},
