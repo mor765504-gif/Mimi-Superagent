@@ -39,6 +39,7 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
   const el = (tag, text, parent = root) => { const n = document.createElement(tag); if (text != null) n.textContent = text; parent.appendChild(n); return n; };
   root.replaceChildren(); root.classList.add('finance-materials');
   el('h2', '财务资料'); el('p', mode === 'fixture' ? '测试数据（fixture）' : '实时模式');
+  if (typeof api.openSource !== 'function') el('p', '原文服务未配置');
   el('p', '未确认的修订及其内容保存在本标签页的会话存储中，用于恢复提交。');
   const status = el('p', '', root); status.setAttribute('role', 'status');
   const operation = el('section'); operation.setAttribute('aria-label', '修订状态');
@@ -102,6 +103,7 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
         el('p', `第 ${cell.page} 页 / 表 ${cell.table} / 行 ${cell.row} / 列 ${cell.column} · 待核对`, row);
         el('p', `原文：${cell.text}`, row);
         const source = el('button', '打开原文位置', row);
+        source.disabled = typeof api.openSource !== 'function'; if (source.disabled) source.title = '原文服务未配置';
         source.addEventListener('click', async () => { try { await review.openSource(cell); if (!destroyed && token === generation) status.textContent = '已打开原文位置'; } catch (e) { if (!destroyed && token === generation) error(e); } });
         const input = el('textarea', null, row); input.value = cell.text; input.setAttribute('aria-label', '修订内容');
         const save = el('button', '提交修订', row);

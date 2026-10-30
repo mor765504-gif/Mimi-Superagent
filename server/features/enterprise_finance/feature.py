@@ -8,6 +8,9 @@ from copy import deepcopy
 import base64
 import hashlib
 import re
+import threading
+import time
+import uuid
 from server.app import Response
 from server.shared.transport import ApiError
 
@@ -109,7 +112,131 @@ def _success(payload):
     return dict(version='c-f/1.0', outcome='success', payload=payload, reason=None)
 
 
+class ViewerBridge:
+    """Short-lived UI capabilities, never exposing the Core handle."""
+    def __init__(self, app):
+        self.app=app; self.lock=threading.Lock(); self.entries={}
+    def scope(self, auth):
+        from server.features.enterprise_access.feature import HostAccess, _project
+        access=self.app.services.get('enterprise_access'); service=self.app.services.get('enterprise_finance')
+        if not isinstance(access,HostAccess) or not isinstance(service,HostFinance): raise ApiError(503,'VIEWER_UNAVAILABLE','原文服务未配置')
+        if not auth.get('authenticated') or not auth.get('principal') or not auth.get('profile'): raise ApiError(401,'AUTH_REQUIRED','Trusted identity required')
+        try:
+            context=_project(access.read_context(auth),auth); selector=access.selector_for_auth(auth)
+            if not isinstance(selector,str) or not selector or selector!=service.selector_for_auth(auth) or type(context.get('generation')) is not int: raise ValueError('scope unavailable')
+        except Exception: raise ApiError(403,'VIEWER_DENIED','原文授权不可用') from None
+        return (auth['principal'],auth['profile'],context['customer_id'],context['session_id'],context['generation'],selector)
+    def call(self, auth, op, args):
+        try:
+            result=self.app.services['enterprise_finance'].call(op,args,deepcopy(auth))
+            if type(result) is dict and result.get('outcome')=='denial':raise PermissionError('denied')
+            if type(result) is not dict or set(result)!={'version','outcome','reason','payload'} or result['version']!='c-f/1.0' or result['outcome']!='success' or result['reason'] is not None or type(result['payload']) is not dict: raise ValueError('invalid host response')
+            return result['payload']
+        except PermissionError: raise ApiError(403,'VIEWER_DENIED','原文授权不可用') from None
+        except ApiError as error:
+            raise ApiError(403 if error.status==403 else 503,'VIEWER_DENIED' if error.status==403 else 'VIEWER_UNAVAILABLE','原文服务不可用') from None
+        except Exception as error:
+            if getattr(error,'code',None)=='SERVICE_REJECTED':raise ApiError(403,'VIEWER_DENIED','原文授权不可用') from None
+            raise ApiError(503,'VIEWER_UNAVAILABLE','原文服务不可用') from None
+    def expire(self, ident):
+        with self.lock:row=self.entries.pop(ident,None)
+        if row is not None:self.release(row)
+    def release(self, entry):
+        timer=entry.get('timer')
+        if timer:timer.cancel()
+        try:
+            result=self.call(entry['auth'],'original_release',{'handle':entry['handle']})
+            return set(result)=={'released'} and type(result['released']) is bool and result['released'] is True
+        except Exception:return False
+    def prune(self):
+        now=time.monotonic();expired=[]
+        with self.lock:
+            for key,row in list(self.entries.items()):
+                if row['until']<=now:expired.append(self.entries.pop(key))
+        for row in expired:self.release(row)
+    def open(self, auth, body):
+        if type(body) is not dict or set(body)!={'document_id','revision','citation'} or any(type(body.get(k)) is not str or not body[k] or body[k]!=body[k].strip() for k in ('document_id','revision')): raise ApiError(400,'INVALID_VIEWER_REQUEST','原文请求无效')
+        citation=body['citation']
+        if type(citation) is not dict or set(citation)!={'page','table','row','column'} or any(type(v) is not int or v<1 or v>9007199254740991 for v in citation.values()): raise ApiError(400,'INVALID_VIEWER_REQUEST','原文位置无效')
+        self.prune();scope=self.scope(auth)
+        with self.lock:
+            if len(self.entries)>=128:raise ApiError(503,'VIEWER_UNAVAILABLE','原文容量已满')
+        p=self.call(auth,'original_open',deepcopy(body))
+        if set(p)!={'handle','document_id','revision','locator','mime','size','sha256','expires_in_s'} or not isinstance(p['handle'],str) or not p['handle'] or len(p['handle'])>512 or p['document_id']!=body['document_id'] or p['revision']!=body['revision'] or type(p['locator']) is not dict or set(p['locator'])!={'kind','page'} or p['locator']['kind']!='page' or type(p['locator']['page']) is not int or p['locator']['page']!=citation['page'] or p['mime']!='application/pdf' or type(p['size']) is not int or not 0<p['size']<=9007199254740991 or not isinstance(p['sha256'],str) or not re.fullmatch('[0-9a-f]{64}',p['sha256']) or type(p['expires_in_s']) is not int or not 1<=p['expires_in_s']<=300:
+            if isinstance(p.get('handle'),str) and p['handle']:
+                try:self.call(auth,'original_release',{'handle':p['handle']})
+                except ApiError:pass
+            raise ApiError(502,'INVALID_VIEWER_RESPONSE','原文响应无效')
+        row=dict(handle=p['handle'],auth=deepcopy(auth),scope=scope,until=time.monotonic()+p['expires_in_s'],size=p['size'])
+        try:
+            if self.scope(auth)!=scope:raise ApiError(403,'VIEWER_DENIED','身份已改变')
+            with self.lock:
+                if len(self.entries)>=128:raise ApiError(503,'VIEWER_UNAVAILABLE','原文容量已满')
+                ident=uuid.uuid4().hex;self.entries[ident]=row
+                timer=threading.Timer(p['expires_in_s'],self.expire,args=(ident,));timer.daemon=True;row['timer']=timer
+                try:timer.start()
+                except Exception:self.entries.pop(ident,None);raise
+        except Exception:self.release(row);raise
+        return dict(viewer_id=ident,document_id=p['document_id'],revision=p['revision'],locator=p['locator'],mime=p['mime'],size=p['size'],sha256=p['sha256'],expires_in_s=p['expires_in_s'])
+    def get(self,auth,ident):
+        if not isinstance(ident,str) or not re.fullmatch('[0-9a-f]{32}',ident):raise ApiError(400,'INVALID_VIEWER_REQUEST','原文标识无效')
+        self.prune()
+        with self.lock:row=self.entries.get(ident)
+        if row is None:raise ApiError(403,'VIEWER_DENIED','原文已失效')
+        if (auth.get('principal'),auth.get('profile')) != row['scope'][:2]:raise ApiError(403,'VIEWER_DENIED','身份不匹配')
+        try:valid=self.scope(auth)==row['scope']
+        except ApiError:valid=False
+        if not valid:
+            with self.lock:self.entries.pop(ident,None)
+            self.release(row);raise ApiError(403,'VIEWER_DENIED','身份已改变')
+        return row
+    def close(self,auth,ident):
+        row=self.get(auth,ident)
+        with self.lock:self.entries.pop(ident,None)
+        return {'closed':True,'released':self.release(row)}
+    def read(self,auth,ident,offset,length):
+        if type(offset) is not int or type(length) is not int or offset<0 or not 1<=length<=262144:raise ApiError(400,'INVALID_VIEWER_REQUEST','原文范围无效')
+        row=self.get(auth,ident)
+        if offset>=row['size']:raise ApiError(416,'INVALID_VIEWER_RANGE','原文范围无效')
+        try:p=self.call(auth,'original_read',dict(handle=row['handle'],offset=offset,length=length))
+        except ApiError:
+            with self.lock:
+                removed=self.entries.pop(ident,None)
+            if removed is row:self.release(row)
+            raise
+        try:
+            if set(p)!={'handle','offset','data_base64','total_bytes','eof'} or p['handle']!=row['handle'] or type(p['offset']) is not int or p['offset']!=offset or type(p['total_bytes']) is not int or p['total_bytes']!=row['size'] or type(p['eof']) is not bool:raise ValueError()
+            if type(p['data_base64']) is not str or len(p['data_base64'])>4*((length+2)//3):raise ValueError()
+            data=base64.b64decode(p['data_base64'],validate=True)
+            if not 0<len(data)<=min(length,row['size']-offset) or p['eof']!=(offset+len(data)==row['size']):raise ValueError()
+        except Exception:
+            with self.lock:removed=self.entries.pop(ident,None)
+            if removed is row:self.release(row)
+            raise ApiError(502,'INVALID_VIEWER_RESPONSE','原文字节无效') from None
+        if self.get(auth,ident) is not row:raise ApiError(403,'VIEWER_DENIED','身份已改变')
+        return Response(data,'application/pdf',status=206,headers={'Content-Range':f'bytes {offset}-{offset+len(data)-1}/{row["size"]}'})
+
+
 def register(app):
+    viewer=ViewerBridge(app)
+    def checked(request):
+        if not request.auth.get('authenticated'):raise ApiError(401,'AUTH_REQUIRED','Trusted identity required')
+        return request.auth
+    @app.route('POST','/api/features/enterprise_finance/viewer/open')
+    def viewer_open(request):
+        if request.query:raise ApiError(400,'INVALID_VIEWER_REQUEST','原文请求无效')
+        return viewer.open(checked(request),request.json)
+    @app.route('POST','/api/features/enterprise_finance/viewer/close')
+    def viewer_close(request):
+        if request.query or type(request.json) is not dict or set(request.json)!={'viewer_id'}:raise ApiError(400,'INVALID_VIEWER_REQUEST','原文请求无效')
+        return viewer.close(checked(request),request.json['viewer_id'])
+    @app.route('GET','/api/features/enterprise_finance/viewer/read')
+    def viewer_read(request):
+        checked(request)
+        if request.body or request.json is not None or set(request.query)!={'viewer_id','offset','length'} or any(type(v) is not list or len(v)!=1 for v in request.query.values()):raise ApiError(400,'INVALID_VIEWER_REQUEST','原文请求无效')
+        ident=request.query['viewer_id'][0];offset=request.query['offset'][0];length=request.query['length'][0]
+        if not re.fullmatch(r'0|[1-9][0-9]{0,15}',offset) or not re.fullmatch(r'[1-9][0-9]{0,5}',length):raise ApiError(400,'INVALID_VIEWER_REQUEST','原文范围无效')
+        return viewer.read(request.auth,ident,int(offset),int(length))
     routes = {
         'list_materials': ('GET', '/api/features/enterprise_finance/materials', set()),
         'get_revision': ('POST', '/api/features/enterprise_finance/revision', {'document_id', 'revision'}),
