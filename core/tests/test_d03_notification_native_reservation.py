@@ -71,7 +71,7 @@ def process_core(root_string, control):
 class SeparateProcessTests(unittest.TestCase):
     def test_formal_schema_core_death_during_real_native_send(self):
         from assisthub_core.contracts import SCHEMA_VERSION
-        self.assertEqual(SCHEMA_VERSION, 38, 'formal migration must be registered, fixture is insufficient')
+        self.assertEqual(SCHEMA_VERSION, 41, 'formal migration must be registered, fixture is insufficient')
         with tempfile.TemporaryDirectory(prefix='d03-corekill-') as tmp:
             root=Path(tmp); parent,child=multiprocessing.get_context('spawn').Pipe()
             proc=multiprocessing.get_context('spawn').Process(target=process_core,args=(str(root),child)); proc.start(); child.close()

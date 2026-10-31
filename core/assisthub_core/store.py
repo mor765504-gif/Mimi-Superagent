@@ -93,6 +93,9 @@ MIGRATIONS = [
     (36, SCHEMA_DIR / "schema_v36.sql"),
     (37, SCHEMA_DIR / "schema_v37.sql"),
     (38, SCHEMA_DIR / "schema_v38.sql"),
+    (39, SCHEMA_DIR / "schema_v39.sql"),
+    (40, SCHEMA_DIR / "schema_v40.sql"),
+    (41, SCHEMA_DIR / "schema_v41.sql"),
 ]
 
 
