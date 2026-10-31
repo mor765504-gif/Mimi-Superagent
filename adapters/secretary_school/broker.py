@@ -321,6 +321,13 @@ class BrokerClient:
             if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'):
                 raise ValueError('invalid_school_response')
             result=json.loads(raw)
+            if name == 'native_extraction_completion_lookup':
+                if (not isinstance(result,dict) or set(result)!={'status','data'} or result['status']!='ok'
+                        or not isinstance(result['data'],dict) or set(result['data'])!={'preparation','arguments'}
+                        or not isinstance(result['data']['preparation'],dict)
+                        or not isinstance(result['data']['arguments'],dict)):
+                    raise ValueError('invalid_completion_lookup_response')
+                return result
             if name in ('processing_begin','processing_check','processing_release'):
                 _validate_processing_response(name,args,result)
                 return result
@@ -434,6 +441,14 @@ class _ExtractionPreparations:
             row = self.rows.get(handle) if isinstance(handle, str) else None
             return row is not None and row['arguments'] == arguments and self._current(row)
 
+    def completion_lookup(self, handle):
+        # Only a live held source may resolve its opaque preparation.
+        with self.lock:
+            row = self.rows.get(handle) if isinstance(handle, str) else None
+        if row is None or not self._current(row) or not isinstance(row.get('admitted_arguments'),dict):
+            raise PermissionError('current_extraction_preparation_required')
+        return {'preparation':deepcopy(row['arguments']),'arguments':deepcopy(row['admitted_arguments'])}
+
     def admit(self, args):
         from adapters.multimodal.service import arguments_sha256
         if (not isinstance(args, dict) or set(args) != {'handle','preparation','arguments','read_envelope','processing_envelope'} or
@@ -476,6 +491,10 @@ class _ExtractionPreparations:
                 any(approval[k] != source_event[k] for k in ('sender','chat','profile')) or
                 not self._current(row)):
             raise PermissionError('native_processing_proof_mismatch')
+        with self.lock:
+            if self.rows.get(args['handle']) is not row:
+                raise PermissionError('current_extraction_preparation_required')
+            row['admitted_arguments']=deepcopy(args['arguments'])
         return True
 
     def disconnect(self, connection):
@@ -568,26 +587,76 @@ class _ExtractionPreparations:
             return True
 
 
+def _read_initial_request(connection, *, allow_eof=False):
+    """Read a first line without losing unsolicited SCM_RIGHTS to buffering."""
+    import array
+    raw=bytearray()
+    while len(raw)<=MAX_LINE_BYTES:
+        data,anc,flags,_=connection.recvmsg(1,socket.CMSG_SPACE(256),getattr(socket,'MSG_CMSG_CLOEXEC',0))
+        found=False
+        for level,kind,payload in anc:
+            found=True
+            if level==socket.SOL_SOCKET and kind==socket.SCM_RIGHTS:
+                fds=array.array('i')
+                fds.frombytes(payload[:len(payload)-(len(payload)%fds.itemsize)])
+                for fd in fds:
+                    try:os.close(fd)
+                    except OSError:pass
+        if found or flags&(socket.MSG_CTRUNC|socket.MSG_TRUNC):
+            raise PermissionError('unexpected_ancillary')
+        if not data:
+            if allow_eof and not raw:return b''
+            raise ValueError('invalid_request')
+        raw.extend(data)
+        if data==b'\n':return bytes(raw)
+    raise ValueError('invalid_request')
+
+
 class _Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(300)
         try:
             peer = peer_uid(self.connection)
-            if peer != self.server.school_uid and not (os.geteuid() == 0 and peer == 0):
+            if (peer != self.server.school_uid and peer != self.server.core_uid and
+                    not (os.geteuid() == 0 and peer == 0)):
                 raise PermissionError('school_peer_required')
-            raw=self.rfile.readline(MAX_LINE_BYTES+1)
+            raw=_read_initial_request(self.connection)
             if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'): raise ValueError('invalid_request')
             request=json.loads(raw)
             if not isinstance(request,dict) or set(request)!={'tool','arguments','credential'}: raise ValueError('invalid_request')
-            if peer != self.server.school_uid and request['tool'] != 'native_extraction_matches':
-                raise PermissionError('school_peer_required')
+            if peer != self.server.school_uid:
+                allowed_core_lookup = (peer == self.server.core_uid and
+                    request['tool'] == 'native_extraction_completion_lookup' and
+                    request['credential'] == {} and type(request['arguments']) is dict and
+                    set(request['arguments']) == {'handle'} and
+                    type(request['arguments']['handle']) is str and
+                    len(request['arguments']['handle']) == 64 and
+                    all(c in '0123456789abcdef' for c in request['arguments']['handle']))
+                allowed_root_match = (os.geteuid() == 0 and peer == 0 and
+                                      request['tool'] == 'native_extraction_matches')
+                if not (allowed_core_lookup or allowed_root_match):
+                    raise PermissionError('school_peer_required')
             if request == {'tool':'material_source','arguments':{},'credential':{}}:
                 self._material_source()
                 return
-            if (request['tool'] == 'native_extraction_check' and request['credential'] == {} and
+            if request['tool'] in ('native_asr_guard_register', 'native_asr_guard_commit'):
+                delegate = self.server.delegated_completion
+                args = request['arguments']
+                if delegate is None or request['credential'] != {} or type(args) is not dict:
+                    raise PermissionError('delegated_completion_unconfigured')
+                if request['tool'] == 'native_asr_guard_register' and set(args) == {'handle','operation_id'}:
+                    result = {'status':'ok','data':delegate.register(peer=peer, **args)}
+                elif request['tool'] == 'native_asr_guard_commit' and set(args) == {'handle','request','token'}:
+                    result = {'status':'ok','data':delegate.commit(self.connection,peer=peer,**args)}
+                else:
+                    raise ValueError('invalid_delegated_request')
+            elif (request['tool'] == 'native_extraction_check' and request['credential'] == {} and
                     isinstance(request['arguments'], dict) and set(request['arguments']) == {'handle', 'preparation'}):
                 result = {'status':'ok', 'data':{'allowed':self.server.extraction_preparations.check(
                     request['arguments']['handle'], request['arguments']['preparation'])}}
+            elif (request['tool'] == 'native_extraction_completion_lookup' and request['credential'] == {}
+                    and isinstance(request['arguments'],dict) and set(request['arguments']) == {'handle'}):
+                result = {'status':'ok','data':self.server.extraction_preparations.completion_lookup(request['arguments']['handle'])}
             elif request['tool'] == 'native_extraction_admit' and request['credential'] == {}:
                 result = {'status':'ok','data':{'allowed':self.server.extraction_preparations.admit(request['arguments'])}}
             elif request['credential'] == {} and isinstance(request['arguments'], dict) and request['tool'] in ('native_extraction_attest','native_extraction_matches','native_extraction_release'):
@@ -627,18 +696,35 @@ class _Handler(socketserver.StreamRequestHandler):
                         if suspended is not None:
                             suspended.current()
                             self.connection.settimeout(max(.001,suspended.deadline-time.monotonic()))
-                        raw=self.rfile.readline(MAX_LINE_BYTES+1)
+                        raw=_read_initial_request(self.connection,allow_eof=True)
                         if not raw:return
                         if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'):raise ValueError('invalid_material_control')
                         packet=json.loads(raw)
                         if (not isinstance(packet,dict) or set(packet)!={'tool','arguments','credential'} or
-                                packet['tool'] not in ('material_issue','material_revoke','manual_issue','native_selection_import','native_processing_resume','native_extraction_prepare')):
+                                packet['tool'] not in ('material_issue','material_revoke','manual_issue','native_selection_import','native_processing_resume','native_extraction_prepare','native_transcript_resolve')):
                             raise ValueError('invalid_material_control')
                         if packet['tool']=='material_issue' and source_event is not None:
                             raise PermissionError('native_source_cannot_be_renewed')
                         if suspended is not None and packet['tool'] != 'native_processing_resume':
                             raise PermissionError('native_continuation_only_resume_or_close')
-                        if packet['tool'] == 'native_extraction_prepare':
+                        if packet['tool'] == 'native_transcript_resolve':
+                            from assisthub_core.core_protocol import CoreClient
+                            args=packet['arguments']
+                            if (source_event is None or source_binding is None or not isinstance(args,dict)
+                                    or set(args)!={'source_binding','transcript_id'} or args['source_binding']!=source_binding
+                                    or not isinstance(args['transcript_id'],str) or not args['transcript_id'].strip()
+                                    or self.server.broker.verifier.clock()>=source_expires or time.monotonic()>=source_deadline):
+                                raise PermissionError('current_native_transcript_required')
+                            observed=self.server.broker.verifier.verify(packet['credential'],'native_transcript_resolve',args)
+                            if observed!=source_event:raise PermissionError('native_transcript_event_mismatch')
+                            result=CoreClient(path,timeout=3).enterprise_meetings(source_binding['selector'],'load_transcript',{'transcript_id':args['transcript_id']})['payload']
+                            if (not isinstance(result,dict) or result.get('transcript_id')!=args['transcript_id']
+                                    or type(result.get('revision')) is not int or result['revision']<1
+                                    or not isinstance(result.get('segments'),list)):
+                                raise PermissionError('native_transcript_invalid')
+                            preview=next((x.get('text','') for x in result['segments'] if isinstance(x,dict) and isinstance(x.get('text'),str)), '')
+                            result={'transcript_id':args['transcript_id'],'expected_revision':result['revision'],'preview':preview[:100]}
+                        elif packet['tool'] == 'native_extraction_prepare':
                             handle = self.server.extraction_preparations.prepare(self.connection, source_event,
                                 source_binding, refs, source_expires, source_deadline,
                                 packet['arguments'], packet['credential'])
@@ -706,14 +792,18 @@ class _Handler(socketserver.StreamRequestHandler):
 
 
 class BrokerServer:
-    def __init__(self, path, broker, *, school_uid):
+    def __init__(self, path, broker, *, school_uid, core_uid=None, delegated_factory=None):
+        if core_uid is not None and (type(core_uid) is not int or core_uid != os.geteuid()):
+            raise ValueError('core_peer_uid_must_match_runtime')
         self.path=Path(path)
         # Never reap a live or stale socket silently; owned RuntimeDirectory clears
         # on stop, or an operator investigates crash leftovers before restarting.
         if self.path.exists() or self.path.is_symlink(): raise FileExistsError('broker_socket_exists')
         self.server=_Server(str(self.path),_Handler)
-        self.server.broker=broker; self.server.school_uid=school_uid
+        self.server.broker=broker; self.server.school_uid=school_uid; self.server.core_uid=core_uid
         self.server.extraction_preparations=_ExtractionPreparations(broker)
+        self.server.delegated_completion = (delegated_factory(self.server.extraction_preparations)
+                                            if delegated_factory is not None else None)
         if broker.extraction_capability is None or isinstance(broker.extraction_capability, _ExtractionPreparations):
             broker.extraction_capability=self.server.extraction_preparations
         self.server.material_sources=set();self.server.material_sources_lock=threading.Lock()
@@ -771,6 +861,18 @@ class MaterialSourceClient:
             payload={'binding':self.binding}
             self._send('material_revoke',payload,self.signer.issue(event,'material_revoke',payload))
             return self._receive()
+
+    def resolve_transcript(self, transcript_id):
+        args=dict(source_binding=self.binding,transcript_id=transcript_id)
+        credential=self.signer.issue(self.event,'native_transcript_resolve',args)
+        with self.lock:
+            self._send('native_transcript_resolve',args,credential)
+            result=self._receive()
+        if (not isinstance(result,dict) or set(result)!={'transcript_id','expected_revision','preview'}
+                or result['transcript_id']!=transcript_id or type(result['expected_revision']) is not int
+                or result['expected_revision']<1 or not isinstance(result['preview'],str)):
+            raise ValueError('invalid_native_transcript_resolution')
+        return result
 
     def prepare_extraction(self, material, processing_ticket, processing_binding, *, action='dispatch'):
         """Prepare one exact extraction against this held native source."""

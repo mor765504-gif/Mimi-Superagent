@@ -109,7 +109,14 @@ def _wait(result, runner, host_ctx):
 
 
 def _options(options):
-    if not isinstance(options, Mapping) or set(options) - {'track_id', 'language', 'terms', 'job_ref'}:
+    if not isinstance(options, Mapping) or set(options) - {'track_id', 'language', 'terms', 'job_ref', '_transcript_target'}:
+        return False
+    target=options.get('_transcript_target')
+    if target is not None and (not isinstance(target,dict) or set(target)!={'mode','transcript_id','expected_revision'} or target['mode'] not in ('new','existing')
+            or not isinstance(target['transcript_id'],str) or not target['transcript_id'].strip()
+            or type(target['expected_revision']) is not int or target['expected_revision']<0
+            or (target['mode']=='new' and target['expected_revision']!=0)
+            or (target['mode']=='existing' and target['expected_revision']<1)):
         return False
     if 'track_id' in options and type(options['track_id']) is not int:
         return False
@@ -237,6 +244,41 @@ def reconcile_unknown_attempt(material_ref, options, *, host_ctx, envelope):
         return CapabilityResult('unknown',None,(),('submission_unknown',),(),job.attempt_id)
 
 
+def reconcile_unknown_original_wav(material_ref, options, *, host_ctx, envelope):
+    """Fresh signed current source can inspect, never resend, the same unknown WAV."""
+    from copy import deepcopy
+    from .production import same_native_original_audio
+    from .service import ProcessingAuthority, processing_binding, arguments_sha256
+    jobs=host_ctx['job_store'];attempt=options['job_ref']
+    _load_material(material_ref,host_ctx=host_ctx)
+    with jobs.operation(attempt_id=attempt,kind='resume') as operation:
+        row=jobs.load(attempt)
+        if row is None:raise PermissionError('original_attempt_required')
+        job,meta=row
+        if job.state!='unknown':return None
+        origin=meta.get('processing_binding');principal=origin.get('principal') if isinstance(origin,dict) else None
+        old=meta.get('material_ref'); expected={'owner':host_ctx['owner_ref'],'chat':host_ctx['chat_id'],
+            'profile':host_ctx['profile_ref'],'host':host_ctx['host_ref']}
+        original_options=deepcopy(dict(options));original_options.pop('job_ref',None)
+        original_args=dict(material_ref=old,options=original_options)
+        if (not isinstance(principal,dict) or any(principal.get(k)!=v for k,v in expected.items())
+                or principal.get('task')!=job.task_ref or origin.get('attempt_id')!=attempt
+                or origin.get('material_ref')!=old or origin.get('operation')!='transcribe_audio'
+                or origin.get('arguments_sha256')!=arguments_sha256(original_args)
+                or not same_native_original_audio(old,material_ref)
+                or meta.get('approved_transcript_target')!=options.get('_transcript_target')
+                or meta.get('source_material_ref') is not None or meta.get('derived_relation') is not None
+                or job.provider_job_id is not None or meta.get('phase') not in ('submitting','submission_unknown')
+                or jobs.guard._head()['attempts'].get(attempt,{}).get('claimed') is not True):
+            raise PermissionError('original_uncertain_attempt_mismatch')
+        args=dict(material_ref=material_ref.to_dict(),options=dict(options))
+        binding=processing_binding(host_ctx,material_ref,'transcribe_audio',args,attempt,operation.store_epoch)
+        authority=ProcessingAuthority(host_ctx.get('processing_authority'),envelope,binding,
+            grant_ttl_s=host_ctx.get('processing_grant_ttl_s',600))
+        authority.check('resume');host_ctx['material_read_guard'].check(material_ref);authority.check('release')
+        return CapabilityResult('unknown',None,(),('submission_unknown',),(),attempt)
+
+
 def resume_transcription(attempt_id: str, material_ref: MaterialRef, options, *, host_ctx, client) -> CapabilityResult:
     """Host-authorized read/poll of a bound job, no original/upload needed.
 
@@ -270,7 +312,19 @@ def resume_transcription(attempt_id: str, material_ref: MaterialRef, options, *,
             or meta.get('binding_fingerprint') != _fingerprint(binding)
             or meta.get('options_fingerprint') != _options_fingerprint({'options':requested})):
         return _failure_result('attempt_binding_mismatch','needs_authorization')
-    result = JobRunner(client,store,sink).resume(attempt_id)
+    runner = JobRunner(client,store,sink)
+    from .production import PreparedExtractionInvocation
+    if (type(_host_value(host_ctx,'extraction_preparation')) is PreparedExtractionInvocation
+            and material_ref.kind == 'original' and material_ref.mime == 'audio/wav'
+            and isinstance(meta.get('filetrans_input'),dict)):
+        from .job_store import ProcessingClient
+        from .asr_filetrans_coverage import ObservedBailian, FiletransRunner
+        base=client._client
+        observed=ObservedBailian(base.binding,base._transport,base.secret_reader,base.usage_sink,
+                                 store,_host_value(host_ctx,'material_registry'))
+        runner=FiletransRunner(ProcessingClient(observed,store),store,sink,
+                               _host_value(host_ctx,'material_registry'))
+    result = runner.resume(attempt_id)
     return _evidence_result(result,material_ref,requested.get('language'))
 
 
@@ -387,6 +441,26 @@ def transcribe_audio(material_ref: MaterialRef, options, *, host_ctx, client) ->
         failed = True
     if failed:
         return _failure_result('job_store_unavailable', 'unknown')
+    # Only an admitted, held native preparation may attest whole-WAV coverage.
+    # Other formats and existing generic invocations keep their prior runner.
+    from .production import PreparedExtractionInvocation
+    preparation = _host_value(host_ctx, 'extraction_preparation')
+    if (type(preparation) is PreparedExtractionInvocation and material_ref.kind == 'original'
+            and material_ref.mime == 'audio/wav' and source_ref is None
+            and not asynchronous and track_id == 0 and row is None):
+        from .asr_coverage import SingleWavCoverageRunner
+        runner = SingleWavCoverageRunner(client, store, artifact_sink,
+                                          _host_value(host_ctx, 'material_registry'))
+    elif (type(preparation) is PreparedExtractionInvocation and material_ref.kind == 'original'
+            and material_ref.mime == 'audio/wav' and source_ref is None
+            and asynchronous and track_id == 0 and row is None):
+        from .job_store import ProcessingClient
+        from .asr_filetrans_coverage import ObservedBailian, FiletransRunner
+        base=client._client
+        observed=ObservedBailian(base.binding,base._transport,base.secret_reader,base.usage_sink,
+                                store,_host_value(host_ctx,'material_registry'))
+        client=ProcessingClient(observed,store)
+        runner=FiletransRunner(client,store,artifact_sink,_host_value(host_ctx,'material_registry'))
     prepared = getattr(store, 'is_extracted_prepared', None)
     if row is not None and not (callable(prepared) and prepared(attempt_id)):
         result = runner.start(task, binding, material_ref=material_ref, track_ids=[track_id],

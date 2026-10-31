@@ -1,0 +1,82 @@
+{
+  "repository": "https://github.com/NousResearch/hermes-agent",
+  "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+  "archive_prefix": "hermes-agent-c07501ec411b5364e5b12b7258c25a6a4c758545/",
+  "license": "MIT",
+  "license_path": "LICENSE",
+  "license_sha256": "821556e6336796450ab852d375117b48a4887e71d255794fd6318d99982a5ab6",
+  "modifications": "none; all ten source files are byte-identical to the pinned upstream archive",
+  "boundary": "Test-only pinned native source fixtures. Tests may extract methods and apply audited patches to temporary copies; this does not establish a deployed Hermes runtime or customer acceptance.",
+  "files": [
+    {
+      "path": "gateway/platforms/base.py",
+      "source_url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/base.py",
+      "source_sha256": "7141d0c1dd939ad4ab9f78c0b494cc6dc94e4a53a2a70647a9239b79efbd4c87",
+      "fixture_sha256": "7141d0c1dd939ad4ab9f78c0b494cc6dc94e4a53a2a70647a9239b79efbd4c87",
+      "modifications": "none"
+    },
+    {
+      "path": "gateway/platforms/event.py",
+      "source_url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/platforms/event.py",
+      "source_sha256": "472dfc8a00b51469c8a50d5b6d7a4356fa9e29dbcd0db24229ed6c2460c01e5b",
+      "fixture_sha256": "472dfc8a00b51469c8a50d5b6d7a4356fa9e29dbcd0db24229ed6c2460c01e5b",
+      "modifications": "none"
+    },
+    {
+      "path": "gateway/run.py",
+      "source_url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/run.py",
+      "source_sha256": "99c6d4281fcb2b0dc9d37067bcad0be10827177e9ed0c625955b77d70bfa0b10",
+      "fixture_sha256": "99c6d4281fcb2b0dc9d37067bcad0be10827177e9ed0c625955b77d70bfa0b10",
+      "modifications": "none"
+    },
+    {
+      "path": "gateway/run_busy.py",
+      "source_url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/run_busy.py",
+      "source_sha256": "a8a61ec7f080011b7d9cd84e9d220b673c744eec5d22d6b80c7f655b858e8ef7",
+      "fixture_sha256": "a8a61ec7f080011b7d9cd84e9d220b673c744eec5d22d6b80c7f655b858e8ef7",
+      "modifications": "none"
+    },
+    {
+      "path": "gateway/run_inbound.py",
+      "source_url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/run_inbound.py",
+      "source_sha256": "5e66d8b1b7c6c28e471e84b51c57a55415fa30c3df3df5701ddc65a3b8a6b386",
+      "fixture_sha256": "5e66d8b1b7c6c28e471e84b51c57a55415fa30c3df3df5701ddc65a3b8a6b386",
+      "modifications": "none"
+    },
+    {
+      "path": "gateway/run_turn.py",
+      "source_url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/run_turn.py",
+      "source_sha256": "cf9e97756ef52d79d50c4d858bc5c276500898742163de1bce3a1f187e3b908b",
+      "fixture_sha256": "cf9e97756ef52d79d50c4d858bc5c276500898742163de1bce3a1f187e3b908b",
+      "modifications": "none"
+    },
+    {
+      "path": "gateway/session_context.py",
+      "source_url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/session_context.py",
+      "source_sha256": "76cb6383168db1c6fd8f70f963e1436b101a9f810f13724cd812bf57a777dbe2",
+      "fixture_sha256": "76cb6383168db1c6fd8f70f963e1436b101a9f810f13724cd812bf57a777dbe2",
+      "modifications": "none"
+    },
+    {
+      "path": "gateway/session_identity.py",
+      "source_url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/gateway/session_identity.py",
+      "source_sha256": "9ad91ff2ae1bbce835b6a44c0926d0bbf56c15c91a81c5d595c16f561a0d4d7c",
+      "fixture_sha256": "9ad91ff2ae1bbce835b6a44c0926d0bbf56c15c91a81c5d595c16f561a0d4d7c",
+      "modifications": "none"
+    },
+    {
+      "path": "hermes_cli/commands.py",
+      "source_url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/hermes_cli/commands.py",
+      "source_sha256": "4b00ecf404fce59a049c8e8898c731e442ba6dede57b34b6740bf8b8a23b2446",
+      "fixture_sha256": "4b00ecf404fce59a049c8e8898c731e442ba6dede57b34b6740bf8b8a23b2446",
+      "modifications": "none"
+    },
+    {
+      "path": "plugins/platforms/feishu/adapter.py",
+      "source_url": "https://github.com/NousResearch/hermes-agent/blob/c07501ec411b5364e5b12b7258c25a6a4c758545/plugins/platforms/feishu/adapter.py",
+      "source_sha256": "84063471469b60b084504ecc670849a2bab0bec5ae0cfc19a37f490613b79c05",
+      "fixture_sha256": "84063471469b60b084504ecc670849a2bab0bec5ae0cfc19a37f490613b79c05",
+      "modifications": "none"
+    }
+  ]
+}

@@ -87,6 +87,18 @@ class PreparedExtractionInvocation:
             raise PermissionError('current_extraction_preparation_required')
 
 
+def same_native_original_audio(old, current):
+    """Provenance match only; caller still checks fresh signed permissions."""
+    try:
+        a=MaterialRef.from_dict(old) if isinstance(old,dict) else old
+        b=MaterialRef.from_dict(current) if isinstance(current,dict) else current
+        a.validate();b.validate()
+        return (a.kind==b.kind=='original' and a.mime==b.mime=='audio/wav' and a.sha256==b.sha256
+                and a.source_ref.get('surface')=='school-lark' and b.source_ref.get('surface')=='school-lark')
+    except (ValueError,TypeError,AttributeError,KeyError):
+        return False
+
+
 class MaterialReadGuard:
     """Real current Core decisions via the existing narrow broker, never a grant cache."""
     def __init__(self,path,envelope,*,tool,arguments,owner,chat):
@@ -737,9 +749,9 @@ class MMRecoveryGuard:
     def _lease(self, kind, attempt_id=''):
         if self.control is None: self._head()
         try:
-            with _file_lock(self.control_root/'lifecycle.lock',exclusive=False,wait=False):
+            with _file_lock(self.control_root/'lifecycle.lock',exclusive=False,wait=False) as lifecycle_fd:
                 operation_id=uuid.uuid4().hex
-                with _file_lock(self.control_root/('lease-'+operation_id+'.lock')):
+                with _file_lock(self.control_root/('lease-'+operation_id+'.lock')) as lease_fd:
                     # Serialize admission validation with all domain writers,
                     # not with provider RPC. Target files cannot self-certify a
                     # silently replaced/rolled-back root as current authority.
@@ -765,12 +777,17 @@ class MMRecoveryGuard:
                     leases=getattr(_local,'leases',None)
                     if leases is None: leases=_local.leases={}
                     leases[self._key()]=op
+                    capfds=getattr(_local,'capfds',None)
+                    if capfds is None: _local.capfds=capfds={}
+                    capfds[self._key()]=dict(lifecycle=lifecycle_fd,lease=lease_fd,delegated=False)
                     try:
                         yield op
                     finally:
+                        delegated=capfds.pop(self._key(),{}).get('delegated',False)
                         leases.pop(self._key(),None)
-                        with self._control() as head:
-                            head['leases'].pop(operation_id,None)
+                        if not delegated:
+                            with self._control() as head:
+                                head['leases'].pop(operation_id,None)
         except BlockingIOError:
             raise MMRecoveryError('mm_recovery_quarantined') from None
 
@@ -787,9 +804,48 @@ class MMRecoveryGuard:
         if self._current() is not None: raise MMRecoveryError('mm_nested_operation')
         with self._lease(kind,attempt_id) as op:
             name='attempt-'+hashlib.sha256(attempt_id.encode()).hexdigest()+'.lock'
-            with _file_lock(self.control_root/name):
+            with _file_lock(self.control_root/name) as attempt_fd:
                 self.assert_epoch(op.store_epoch)
-                yield op
+                _local.capfds[self._key()]['attempt']=attempt_fd
+                try: yield op
+                finally: _local.capfds[self._key()].pop('attempt',None)
+
+    def duplicate_publication_guards(self):
+        """Host-only copies of the *held* open-file descriptions; caller closes.
+
+        SCM_RIGHTS transfers descriptions, not integer identity. Closing any
+        one copy never calls LOCK_UN; the final close releases kernel locks.
+        Only valid inside current publication after all original checks.
+        """
+        op=self._current()
+        if op is None: raise MMRecoveryError('mm_operation_required')
+        with self._control() as head:
+            row=head['leases'].get(op.operation_id,{})
+            if head['store_epoch']!=op.store_epoch or head['state']!='READY' or row.get('publication') is not True:
+                raise MMRecoveryError('mm_result_release_quiescing')
+        fds=getattr(_local,'capfds',{}).get(self._key(),{})
+        if not {'lifecycle','lease','attempt','delegated'} <= set(fds):raise MMRecoveryError('mm_operation_required')
+        result=[]
+        try:
+            for name in ('lifecycle','lease','attempt'):
+                result.append(os.dup(fds[name]))
+            fds['delegated']=True
+            return tuple(result)
+        except BaseException:
+            for fd in result: os.close(fd)
+            raise
+
+    def duplicate_guard_bundle(self):
+        """Duplicate lifecycle, lease, attempt and currently held writer OFDs."""
+        fds=getattr(_local,'capfds',{}).get(self._key(),{})
+        if 'writer' not in fds:raise MMRecoveryError('mm_writer_required')
+        result=list(self.duplicate_publication_guards())
+        try:
+            result.append(os.dup(fds['writer']))
+            return tuple(result)
+        except BaseException:
+            for fd in result:os.close(fd)
+            raise
 
     @contextmanager
     def writer(self):
@@ -804,18 +860,23 @@ class MMRecoveryGuard:
         if self._key() in depths:
             yield
             return
-        with _file_lock(self.control_root/'writers.lock'):
+        with _file_lock(self.control_root/'writers.lock') as writer_fd:
             depths.add(self._key())
+            capfds=getattr(_local,'capfds',{}).get(self._key(),{})
+            capfds['writer']=writer_fd
             try:
                 self.assert_epoch(op.store_epoch)
                 yield
                 files=self._files()
-                with self._control() as head:
-                    if head['store_epoch']!=op.store_epoch: raise MMRecoveryError('mm_recovery_fence_changed')
-                    if files!=head['current_files']:
+                head=self._head()
+                if head['store_epoch']!=op.store_epoch: raise MMRecoveryError('mm_recovery_fence_changed')
+                if files!=head['current_files']:
+                    with self._control() as head:
+                        if head['store_epoch']!=op.store_epoch: raise MMRecoveryError('mm_recovery_fence_changed')
                         head['current_files']=files
                         head['authority_revision']=uuid.uuid4().hex
             finally:
+                capfds.pop('writer',None)
                 depths.discard(self._key())
 
     def authorize_attempt(self, attempt_id):
@@ -869,9 +930,10 @@ class MMRecoveryGuard:
             head['leases'][op.operation_id]['publication']=True
         try:yield
         finally:
-            with self._control() as head:
-                if head['store_epoch']!=epoch:raise MMRecoveryError('mm_recovery_fence_changed')
-                head['leases'][op.operation_id]['publication']=False
+            if not getattr(_local,'capfds',{}).get(self._key(),{}).get('delegated',False):
+                with self._control() as head:
+                    if head['store_epoch']!=epoch:raise MMRecoveryError('mm_recovery_fence_changed')
+                    head['leases'][op.operation_id]['publication']=False
 
     def status(self):
         try:
@@ -1483,6 +1545,11 @@ def load_host_context(*, processing_context=None, extraction_invocation=None):
     if extraction_invocation is not None:
         if not required or type(processing_context) is not ProcessingHostContext:
             raise PermissionError('trusted_extraction_context_required')
+        completion_socket=config.get('asr_completion_socket')
+        if completion_socket is not None:
+            if not isinstance(completion_socket,str) or not Path(completion_socket).is_absolute():
+                raise ValueError('invalid_asr_completion_socket')
+            ctx['asr_completion_socket']=completion_socket
         ctx['extraction_preparation'] = PreparedExtractionInvocation(broker, extraction_invocation, processing_context)
         from .media import RemoteExtractionCapabilities
         ctx['extraction_capabilities'] = RemoteExtractionCapabilities(ctx['media_tools'], ctx['extraction_preparation'])

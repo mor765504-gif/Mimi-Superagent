@@ -464,7 +464,7 @@ class NativeASRProcessingPending(NativeProcessingPending):
     does not itself install a model hook or persist the source/approval.
     """
     def __init__(self, key, lease, source_event, material, options, jobs, host_ref,
-                 native_binding, host, lifecycle):
+                 native_binding, host, lifecycle, transcript_choice=None):
         from copy import deepcopy
         from uuid import uuid4
         from adapters.capability_contracts import MaterialRef
@@ -475,6 +475,14 @@ class NativeASRProcessingPending(NativeProcessingPending):
                 source_event != lease.source.event or not isinstance(options,dict) or
                 not _options(options) or not isinstance(host_ref,str) or not host_ref.strip()):
             raise PermissionError('native_asr_source_required')
+        if '_transcript_target' in options:
+            raise PermissionError('native_transcript_target_untrusted')
+        choice=deepcopy(transcript_choice)
+        if choice is not None:
+            if (not isinstance(choice,dict) or choice.get('mode') not in ('new','existing') or
+                    set(choice)!=({'mode'} if choice.get('mode')=='new' else {'mode','transcript_id'}) or
+                    (choice['mode']=='existing' and (not isinstance(choice['transcript_id'],str) or not choice['transcript_id'].strip()))):
+                raise PermissionError('native_transcript_choice_required')
         ref = MaterialRef.from_dict(material); ref.validate()
         status = jobs.guard.status()
         if status['state'] != 'READY' or status['authority_state'] != 'current':
@@ -484,6 +492,34 @@ class NativeASRProcessingPending(NativeProcessingPending):
             import re
             if not re.fullmatch(r'native-asr:[0-9a-f]{32}',attempt):
                 raise PermissionError('native_asr_attempt_required')
+        target=None; target_description=None
+        if 'job_ref' in options:
+            with jobs.operation(attempt_id=attempt,kind='resume'):
+                saved=jobs.load(attempt)
+            if saved is None: raise PermissionError('native_asr_attempt_required')
+            origin=saved[1].get('processing_binding',{});principal=origin.get('principal',{})
+            from adapters.multimodal.production import same_native_original_audio
+            if (saved[0].attempt_id!=attempt or not same_native_original_audio(saved[1].get('material_ref'),ref) or
+                    any(principal.get(k)!=v for k,v in (('owner',lease.source.binding['owner']),
+                        ('chat',lease.source.binding['chat']),('profile',lease.source.binding['profile']),('host',host_ref)))):
+                raise PermissionError('native_asr_attempt_mismatch')
+            target=deepcopy(saved[1].get('approved_transcript_target'))
+            if target is not None:
+                if (not isinstance(target,dict) or set(target)!={'mode','transcript_id','expected_revision'} or
+                        target['mode'] not in ('new','existing') or
+                        (choice is not None and (choice['mode']!=target['mode'] or
+                         (choice['mode']=='existing' and choice['transcript_id']!=target['transcript_id'])))):
+                    raise PermissionError('native_transcript_target_mismatch')
+                choice={'mode':target['mode']}
+                if target['mode']=='existing':choice['transcript_id']=target['transcript_id']
+                target_description='先前确认的会议转录'
+            elif choice is not None:raise PermissionError('native_transcript_target_mismatch')
+        elif choice is not None and choice['mode']=='existing':
+            resolved=lease.source.resolve_transcript(choice['transcript_id'])
+            target=dict(mode='existing',transcript_id=resolved['transcript_id'],expected_revision=resolved['expected_revision'])
+            target_description='已有会议转录：'+(resolved['preview'] or '（空转录）')
+        elif choice is not None:
+            target_description='新建会议转录'
         native = lease.source.binding
         identity = dict(owner_ref=native['owner'],chat_id=native['chat'],profile_ref=native['profile'],
                         host_ref=host_ref,task_ref=native['task'],attempt_id=attempt)
@@ -494,9 +530,12 @@ class NativeASRProcessingPending(NativeProcessingPending):
             allowed_actions=(['resume','release'] if 'job_ref' in options else ['dispatch','resume','release']))
         super().__init__(key,lease,approval,deepcopy(source_event),lifecycle)
         self.jobs, self.claimed = jobs, False
+        self.transcript_choice,self.transcript_target,self.target_description=choice,target,target_description
+        self.host_ref,self.store_epoch=host_ref,status['store_epoch']
 
     def issue(self, choice):
         from copy import deepcopy
+        from uuid import uuid4
         from adapters.multimodal.production import ProcessingBrokerAuthority
         capture = _native_selection_capture.get()
         if choice != 'native-processing' or capture is None or self.claimed:
@@ -516,6 +555,19 @@ class NativeASRProcessingPending(NativeProcessingPending):
                 raise PermissionError('current_native_processing_required')
         self.claimed = True
         binding = deepcopy(approval['binding']); args = deepcopy(approval['arguments'])
+        if self.transcript_choice is not None:
+            target=deepcopy(self.transcript_target)
+            if target is None:
+                if self.transcript_choice['mode']!='new':raise PermissionError('native_transcript_target_required')
+                target=dict(mode='new',transcript_id='meeting:'+uuid4().hex,expected_revision=0)
+                self.transcript_target=deepcopy(target)
+            args['options']['_transcript_target']=target
+            from adapters.capability_contracts import MaterialRef
+            from adapters.multimodal.service import processing_binding
+            binding=processing_binding(dict(owner_ref=binding['principal']['owner'],chat_id=binding['principal']['chat'],
+                profile_ref=binding['principal']['profile'],host_ref=binding['principal']['host'],task_ref=binding['principal']['task']),
+                MaterialRef.from_dict(args['material_ref']),'transcribe_audio',args,binding['attempt_id'],binding['store_epoch'])
+            approval['binding']=deepcopy(binding);approval['arguments']=deepcopy(args)
         self.jobs.guard.assert_epoch(binding['store_epoch'],ready=True)
         action='resume' if 'job_ref' in args['options'] else 'dispatch'
         if action == 'dispatch': self.jobs.guard.authorize_attempt(binding['attempt_id'])
@@ -542,6 +594,14 @@ class NativeASRProcessingPending(NativeProcessingPending):
             self.ended.set()
             proof = self.issue(choice)
             result = await asyncio.to_thread(_native_asr_stdio, proof, self.approval['arguments'])
+            if self.transcript_target is not None and isinstance(result,dict) and result.get('status')=='ok':
+                receipt=result.get('data',{}).get('capability_result',{}).get('data',{}).get('transcript_receipt')
+                if (not isinstance(receipt,dict) or set(receipt)!={'outcome','transcript_id','revision'}
+                        or receipt['outcome'] not in ('saved','replayed')
+                        or receipt['transcript_id']!=self.transcript_target['transcript_id']):
+                    raise ValueError('native_transcript_receipt_invalid')
+                return json.dumps(dict(status='ok',transcript_id=receipt['transcript_id'],
+                    message='会议转录已保存，可在会议中打开。'),ensure_ascii=False)
             return json.dumps(result,ensure_ascii=False)
         except Exception:
             # The only exposed identifier is the host-generated durable attempt;
@@ -555,6 +615,7 @@ class NativeASRProcessingPending(NativeProcessingPending):
         action = ('重新核对原任务状态，不会重新发送音频。' if 'job_ref' in self.approval['arguments']['options']
                   else '转写将使用所选原件和以下选项，并向配置的处理服务发送音频。')
         return ('PROCESSING pending: '+action+'\n'+
+            (('输出目标：'+self.target_description+'\n') if self.target_description else '')+
             json.dumps(dict(material=self.approval['arguments']['material_ref'],
                 options=self.approval['arguments']['options']),ensure_ascii=False,sort_keys=True)+'\n'+
             '回复 school process '+self.approval['nonce']+' '+','.join(self.approval['allowed_actions'])+'；取消 school cancel '+self.approval['nonce']+'。')
@@ -572,10 +633,14 @@ def _native_asr_stdio(proof, arguments):
     if any(not isinstance(k,str) or not isinstance(v,str) for k,v in environment.items()):
         raise ValueError('native_mcp_environment_invalid')
     env.update(environment)
+    actual_arguments=dict(arguments,_native_extraction=proof)
+    target=arguments.get('options',{}).get('_transcript_target')
+    if target is not None:
+        actual_arguments['_native_completion']={k:target[k] for k in ('transcript_id','expected_revision')}
     request = dict(jsonrpc='2.0',id='native-asr',method='tools/call',
-        params=dict(name='transcribe_audio',arguments=dict(arguments,_native_extraction=proof)))
+        params=dict(name='transcribe_audio',arguments=actual_arguments))
     result = subprocess.run([sys.executable,'-B','-m','adapters.multimodal.mcp_server'],
-        input=json.dumps(request,ensure_ascii=False)+'\n',text=True,capture_output=True,env=env,timeout=700)
+        input=json.dumps(request,ensure_ascii=False)+'\n',text=True,capture_output=True,env=env,cwd='/',timeout=700)
     if result.returncode != 0: raise RuntimeError('native_mcp_outcome_unknown')
     response=json.loads(result.stdout)
     if response.get('id') != 'native-asr':raise ValueError('native_mcp_response_invalid')
@@ -1070,7 +1135,7 @@ def pre_tool_call(tool_name='', args=None, **kwargs):
                         from adapters.multimodal.mcp_server import tools_list
                         from adapters.grounding.mcp_server import validate_arguments
                         clean=dict(args or {})
-                        for key in ('_material_turn','_processing_turn','_native_extraction'):clean.pop(key,None)
+                        for key in ('_material_turn','_processing_turn','_native_extraction','_native_completion'):clean.pop(key,None)
                         tool=tool_name.removeprefix('mcp__multimodal__')
                         specs={s['name']:s for s in tools_list()}
                         if tool not in ('inspect_media','parse_document','transcribe_audio'):raise ValueError('material_read_only')
@@ -1079,6 +1144,7 @@ def pre_tool_call(tool_name='', args=None, **kwargs):
                         if lease is None or getattr(lease,'native_only',False):raise ValueError('admitted_material_task_required')
                         if clean['material_ref'] not in event.get('materials',[]):raise ValueError('selected_material_required')
                         if tool == 'transcribe_audio':
+                            transcript_choice=clean.pop('transcript_target',None)
                             from tools import slash_confirm
                             from adapters.multimodal.production import MMJobStore
                             from adapters.multimodal.asr import _options
@@ -1091,7 +1157,7 @@ def pre_tool_call(tool_name='', args=None, **kwargs):
                             jobs=MMJobStore(projection['blob_root'],control_root=projection['mm_control_root'])
                             pending=NativeASRProcessingPending(key,lease,_signed_material_event(event),
                                 clean['material_ref'],options,jobs,projection['host_ref'],lease.native_binding,
-                                lease.native_host,lease.native_lifecycle)
+                                lease.native_host,lease.native_lifecycle,transcript_choice=transcript_choice)
                             _native_pending_cleanup(slash_confirm)
                             try:
                                 slash_confirm.register(key,pending.approval['nonce'],'school-processing',pending)

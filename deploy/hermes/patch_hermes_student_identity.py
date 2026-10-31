@@ -29,7 +29,8 @@ WECOM_BLOB='98a1a753f6077b9b2d48d0173a70dd2d76e5a62d'
 SNAPSHOT_TURN_BLOB='23eb0d3eb5c2b50ae5aa05e7595d222a9984a4a4'
 HERE=Path(__file__).resolve().parent
 # Callback bytes are audited without importing a second school plugin/registry.
-SCHOOL_PLUGIN_SHA256='2e407a45a0724293ac528d493f91487d7bbe8d848370ce6439faba3729af8a67'
+SCHOOL_PLUGIN_SHA256='d041b0184ef51b7f6e5df33a5b1949b4ce03a96ac73fd2cd9a4e2885783dd0a9'
+PREVIOUS_308_SCHOOL_PLUGIN_SHA256='2e407a45a0724293ac528d493f91487d7bbe8d848370ce6439faba3729af8a67'
 PREVIOUS_CURRENT_SCHOOL_PLUGIN_SHA256='90a2218cbd4c29230840da91cd93f5935a18094cb3cd507c31286a6261101bef'
 PREVIOUS_ASR_SCHOOL_PLUGIN_SHA256='fe5b514456560a3be79c1d0c2639f4bd4beed08893d17b860d823487a5558d8f'
 LEGACY_SCHOOL_PLUGIN_SHA256='e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874'
@@ -436,7 +437,7 @@ def patched_source(relative,source):
         # Only the complete immediately preceding helper is an upgrade input;
         # no arbitrary hash or historical command-set combinations are admitted.
         new=INBOUND_HELPERS.replace('SCHOOL_HASH_PENDING',SCHOOL_PLUGIN_SHA256)
-        for previous_hash in (PREVIOUS_CURRENT_SCHOOL_PLUGIN_SHA256,PREVIOUS_ASR_SCHOOL_PLUGIN_SHA256):
+        for previous_hash in (PREVIOUS_308_SCHOOL_PLUGIN_SHA256,PREVIOUS_CURRENT_SCHOOL_PLUGIN_SHA256,PREVIOUS_ASR_SCHOOL_PLUGIN_SHA256):
             old=INBOUND_HELPERS.replace('SCHOOL_HASH_PENDING',previous_hash)
             if source.count(old)==1:
                 source=_once(source,old,new)
@@ -577,6 +578,8 @@ def rollback(root,*,check=False):
         # Current output is accepted above; historical output must match one
         # installer version's exact callback hash AND command gate together.
         if relative=='gateway/run_inbound.py' and installed.count(SCHOOL_PLUGIN_SHA256)==1:
+            previous308=installed.replace(SCHOOL_PLUGIN_SHA256,PREVIOUS_308_SCHOOL_PLUGIN_SHA256,1)
+            accepted.add(_digest(previous308.encode()))
             previous=installed.replace(SCHOOL_PLUGIN_SHA256,PREVIOUS_CURRENT_SCHOOL_PLUGIN_SHA256,1)
             accepted.add(_digest(previous.encode()))
             previous_asr=installed.replace(SCHOOL_PLUGIN_SHA256,PREVIOUS_ASR_SCHOOL_PLUGIN_SHA256,1)
