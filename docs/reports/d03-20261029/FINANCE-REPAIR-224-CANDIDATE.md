@@ -1,0 +1,7 @@
+# D0.3 repair224 candidate checkpoint
+
+C0 reproduced the original counterexamples against the current candidate, reviewed the scoped fix and performed affected checks. Backend final-expiry UDS tests:2 passed. Frontend mounted/controller/material/original-viewer/watch checks:98 passed, zero skips. The material-list fix takes a fresh common response-time authorization instant. The answer-controller fix binds pending work to generation and prevents an old completion releasing a newer request's duplicate fence.
+
+The candidate is NOT accepted as the complete financial consumer. The actual Core/HTTP/Chrome two-owned-crash regression225 exited1 after150.5023s: second resume COMMIT-before-return crash/restart occurred, then the browser timed out waiting for 'lost resume requires check'. No final reload or weaker crash/assertion was used. Prior202 acceptance remains tied to its earlier source. Root cause of the new combined-consumer failure is not yet established; F03-Q226 is continuing on the original native context.
+
+The previous actual source parents were backend82489f12b7aefbeb969ab6d3cd94f79e7122b232 and UId30227e99ab75ab36f2a365e3ccf587368170462. This commit is a bounded code/evidence checkpoint, not proof of current-head CI, main integration, Linux/customer/human or production acceptance. Original run, all36 CONTROL/RUNTIME scope, no-deadline authorization and cumulative history are preserved. A normal main fetch attempt timed out before merge; reconciliation remains pending. Private runtime logs, profiles, PDFs and databases are excluded.

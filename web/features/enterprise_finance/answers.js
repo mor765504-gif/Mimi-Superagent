@@ -4,11 +4,12 @@ const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 // outcome envelope with payload {revision, answer, citations: FinancialCell[]}.
 export function createAnswers(port, onChange = () => {}) {
   const state = {revision: null, answer: null, status: 'idle', message: '', exportResult: null};
-  let busy = false, disposed = false, generation = 0;
+  let pending = null, disposed = false, generation = 0;
   const update = patch => { if (!disposed) { Object.assign(state, patch); onChange({...state}); } };
   async function run(operation, initial = {}) {
-    if (busy || disposed) return;
-    busy = true; const token = generation; update({status:'waiting', message:'', ...initial});
+    if (disposed || pending?.generation === generation) return;
+    const token = generation, operationToken = {generation: token};
+    pending = operationToken; update({status:'waiting', message:'', ...initial});
     try {
       const result = await operation();
       if (disposed || token !== generation) return;
@@ -16,7 +17,7 @@ export function createAnswers(port, onChange = () => {}) {
       if (result.outcome !== 'success') { update({status:result.outcome, message:result.reason || 'Unknown error'}); return; }
       update({status:'success', message:''});
     } catch (error) { if (token === generation) update({status:'error', message:error.message || String(error)}); }
-    finally { busy = false; }
+    finally { if (pending === operationToken) pending = null; }
   }
   return {
     state,

@@ -255,7 +255,7 @@ export function startEnterpriseProducer(ctx) {
   const status = doc.createElement('p'); status.setAttribute('role','status');
   status.textContent = '企业服务连接中…'; panel.append(status); (ctx.slots?.enterprise || ctx.root).append(panel);
   const controller = new AbortController(), configured = new Set(), operationScope = {};
-  let disposed = false, ownEvent = false, watch = null;
+  let disposed = false, ownEvent = false, watch = null, retryTimer = null, startupRetries = 0;
   const off = ctx.on('enterprise:configure', detail => { if (!ownEvent && detail?.id) configured.add(detail.id); });
   const emit = (id, config) => {
     if (disposed || configured.has(id)) return;
@@ -265,6 +265,7 @@ export function startEnterpriseProducer(ctx) {
   const post = (base, action, body) => ctx.http(`/api/features/${base}/${action}`, {method:'POST', body, signal:controller.signal});
   const releaseWatch = () => { const closing = watch; watch = null; if (closing) void ctx.http('/api/features/enterprise_access/watch/close', {method:'POST', body:closing, keepalive:true}).catch(() => {}); };
   const work = async () => {
+    let starting = true;
     try {
       const access = await ctx.http('/api/features/enterprise_access/context', {signal:controller.signal});
       if (disposed) return;
@@ -297,6 +298,7 @@ export function startEnterpriseProducer(ctx) {
         };
         void loop();
       }
+      starting = false;
       const opState = name => operations === undefined ? 'available' : (operations[name] ?? 'unknown');
       let invalidated = false;
       const verifyScope = async () => {
@@ -421,9 +423,17 @@ export function startEnterpriseProducer(ctx) {
       }
     } catch (error) {
       releaseWatch();
-      if (!disposed) status.textContent = `企业上下文不可用：${error.message}`;
+      if (!disposed) {
+        status.textContent = `企业上下文不可用：${error.message}`;
+        // Retry only a transient startup 503. Each attempt rereads context and
+        // establishes a fresh watch before publishing any enterprise ports.
+        if (starting && error?.status === 503 && startupRetries < 7) {
+          const delay = Math.min(250 * 2 ** startupRetries++, 4000);
+          retryTimer = setTimeout(() => { retryTimer = null; if (!disposed) void work(); }, delay);
+        }
+      }
     }
   };
   void work();
-  return (options = {}) => { if (disposed) return; disposed=true; releaseWatch(); if (options.abort === false) { const timer = setTimeout(() => controller.abort(), 30000); timer?.unref?.(); } else controller.abort(); off(); panel.remove(); };
+  return (options = {}) => { if (disposed) return; disposed=true; if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } releaseWatch(); if (options.abort === false) { const timer = setTimeout(() => controller.abort(), 30000); timer?.unref?.(); } else controller.abort(); off(); panel.remove(); };
 }
