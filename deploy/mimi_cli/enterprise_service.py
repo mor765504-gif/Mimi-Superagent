@@ -292,6 +292,12 @@ class EnterpriseService:
                     if check('financial_document', item['document_id'], 'read'):
                         visible.append(dict(item))
                 self._enforce_lifecycle(domain, op)
+                # Re-evaluate the assembled rows at one fresh response-time instant.
+                # Policy checks share that instant, rather than request-start time.
+                final_now = self.clock()
+                final_check = CurrentPolicyProjection(source, binding, Policy, lambda: final_now)
+                visible = [item for item in visible
+                           if final_check('financial_document', item['document_id'], 'read')]
                 return _result('c-f/1.0', visible)
             if domain == 'finance' and op == 'download':
                 import base64
