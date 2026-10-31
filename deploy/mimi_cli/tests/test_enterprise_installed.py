@@ -100,6 +100,18 @@ try:
         try:fn()
         except (CoreError,PermissionError,ValueError,TypeError):return
         raise AssertionError('operation unexpectedly allowed')
+    def owned_stream(item):
+        stream=service._original_handles[item['handle']]['stream']
+        assert not stream.closed and not stream.raw.closed and stream.raw.closefd is True
+        os.fstat(stream.fileno())
+        return stream
+    def assert_closed(item,stream):
+        assert item['handle'] not in service._original_handles
+        assert stream.closed and stream.raw.closed and stream.raw.closefd is True
+        try:stream.fileno()
+        except ValueError:pass
+        else:raise AssertionError('original stream remains open')
+        denied(lambda:call('original_read',dict(handle=item['handle'],offset=0,length=1)))
     denied(lambda:register(None))
     forged=deepcopy(processing);forged['ticket']='forged';denied(lambda:register(forged))
     register()
@@ -108,12 +120,11 @@ try:
     denied(lambda:call('original_open',args,selector='wrong'))
     item=call('original_open',args);assert item['locator']=={'kind':'page','page':1}
     assert (item['size'],item['sha256'])==(len(pdf),hashlib.sha256(pdf).hexdigest())
-    fd=service._original_handles[item['handle']]['stream'].fileno()
+    stream=owned_stream(item)
     result=call('original_read',dict(handle=item['handle'],offset=0,length=262144))
     assert base64.b64decode(result['data_base64'])==pdf
     assert call('original_release',{'handle':item['handle']})=={'released':True}
-    try:os.fstat(fd);raise AssertionError('released fd remains open')
-    except OSError:pass
+    assert_closed(item,stream)
     assert source.material_authority('check',read)=={'allowed':True}
     assert source.material_authority('processing_release',processing)=={'allowed':True}
     if sys.argv[2]=='revision':
@@ -142,16 +153,16 @@ try:
         opened=call('original_open',dict(document_id='doc',revision=revision,citation=citation));assert opened['sha256']==ref['sha256']
         print('INSTALLED_REVISION_RECOVERY_OK')
     else:
-        item=call('original_open',args);fd=service._original_handles[item['handle']]['stream'].fileno()
+        item=call('original_open',args);stream=owned_stream(item)
         authority.replace(AuthoritySnapshot('owner',False,()))
         denied(lambda:call('original_read',dict(handle=item['handle'],offset=0,length=1)))
-        try:os.fstat(fd);raise AssertionError('revoked fd remains open')
-        except OSError:pass
+        assert_closed(item,stream)
         authority.replace(AuthoritySnapshot('owner',True,grants(datetime.now(timezone.utc)+timedelta(seconds=3))))
-        register();item=call('original_open',args);time.sleep(3.2)
+        register();item=call('original_open',args);stream=owned_stream(item);time.sleep(3.2)
         denied(lambda:call('original_read',dict(handle=item['handle'],offset=0,length=1)))
+        assert_closed(item,stream)
         authority.replace(AuthoritySnapshot('owner',True,grants(datetime.now(timezone.utc)+timedelta(minutes=20))))
-        register();item=call('original_open',args);fd=service._original_handles[item['handle']]['stream'].fileno()
+        register();item=call('original_open',args);stream=owned_stream(item)
         if sys.argv[2]=='generation':
             second=CoreSession(root/'host.sock').connect()
             try:
@@ -172,8 +183,7 @@ try:
             while item['handle'] in service._original_handles and time.monotonic()<deadline:time.sleep(.01)
             assert item['handle'] not in service._original_handles
             denied(lambda:call('original_read',dict(handle=item['handle'],offset=0,length=1)))
-        try:os.fstat(fd);raise AssertionError('invalidated fd remains open')
-        except OSError:pass
+        assert_closed(item,stream)
     for name,module in tuple(sys.modules.items()):
         if name.startswith(('assisthub_core.','adapters.','deploy.mimi_cli.')) and getattr(module,'__file__',None):
             path=Path(module.__file__).resolve(); assert path.is_relative_to(app),(name,path)
