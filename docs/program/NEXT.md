@@ -54,6 +54,7 @@ D0.3 的 C0 在派工或接班前必须读 [C0-RUNBOOK](../plans/2026-10-28-d03-
 | Persona 内容 v2 | PR 未合并 + `DEPLOYMENT_RECORDED` + `REPO_LIVE_DRIFT` | [#380](https://github.com/mor765504-gif/assisthub/pull/380) 当前 open；[v2 报告][persona-v2] 记录 2026-10-25 18:21 +08 在四个 profile 加载 `mimi-persona-v2-20261025`，并记录六题盲测。 | main 的 card 含尚未上线段落，线上含仓库没有的示例/选用差异。不得从 main 重建后直接覆盖线上；本次未登录 VPS 复读。手机端品味验收与加载成功不是同一结论。 |
 | 上下文装配与 Core 记忆 | 已有实现；U05 为 UI26 `ACCEPTED_SCOPE` 的一部分 | [mimi_tavern 源码][context-engine]、[mimi_memory 接口与行为][memory-readme]；[UI26 U05][ui26-final] 记录记忆恢复、撤回后下一次请求不注入等断言。 | 源码能力、主机启用配置、实际请求载荷、体验评估分别取证。2,000 字符是记忆提示块预算，不是总上下文窗口。未实现的可选 hook 不等于整个上下文系统缺失。 |
 | 零访问隐私网关 | `DESIGN_ONLY` | [Issue #411](https://github.com/mor765504-gif/assisthub/issues/411)：客户自付 Token，Harness 统一隐私路径，中心网关运营方不可读的目标。 | 不宣称已实现 TEE、端到端零访问或生产部署；普通 API 脱敏与全链路零访问不混同。 |
+| D0.3 supervisor 测试夹具 | `ACCEPTED_SCOPE`（本地候选） | [Mac fixture 263](../reports/d03-20261029/MAC-SUPERVISOR-FIXTURE-263.md)：同 token 调和并拒绝 UNKNOWN 发布；C0 定向 22 项通过，exit 0。 | 只修改测试夹具；生产 supervisor、CI 延迟根因、远端检查和合并状态分别核对。 |
 | VPS 当前整体状态 | 本次现场状态 `UNVERIFIED` | 具名部署报告、[SERVER_STATE](../SERVER_STATE.md) 和 `state/vps` 是各自带日期的证据源。 | 本页没有执行现场探测。不能从 main、PR 状态或文档日期推断现在运行的所有服务版本。 |
 
 ### 已验收结果如何延续
