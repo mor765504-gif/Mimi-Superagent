@@ -59,6 +59,9 @@ bash scripts/crop.sh ./片子/video.mp4 340 0 0 852 480 ./片子/c340.jpg 2
 | 提交信息 | `docs(teardowns): 归档 <标题>（B 站 <BV号>）` |
 | 推送失败 | 自动 fetch + rebase 重试一次；仍失败返回 2，**不阻塞交付** |
 
+> 这份脚本与 `douyin-video-teardown/scripts/publish.py` **同源同一份**，靠 `meta.json` 自动识别平台
+> （`bvid` → B 站，`aweme_id` → 抖音）。改动要同步到另一边，别只改一处。
+
 ```bash
 --no-push   只本地提交        --dry-run   只打印不落盘
 --repo PATH 换仓库            --slug NAME 换目录名
@@ -69,7 +72,8 @@ bash scripts/crop.sh ./片子/video.mp4 340 0 0 852 480 ./片子/c340.jpg 2
 
 见 [references/bilibili-quirks.md](references/bilibili-quirks.md)：480P 天花板、`quality` 字段骗人、
 DASH 与 durl 两套、m4s 不是标准 MP4、弹幕 deflate、CC 要登录、章节接口常空、接口不吃代理。
-归档侧另有三坑（push 被拒、图片超 500 KB、沙箱 `mkdir(exist_ok=True)` 抛 EEXIST），写在 `SKILL.md` 的「常见坑」。
+归档侧另有五坑（push 被拒、图片超 500 KB、沙箱 `mkdir(exist_ok=True)` 抛 EEXIST、
+`git reset --hard` 会吞掉脚本改动、图片正则要保留 alt 文本），写在 `SKILL.md` 的「常见坑」。
 
 ## 运行时分发
 

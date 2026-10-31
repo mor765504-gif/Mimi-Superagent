@@ -163,6 +163,9 @@ bash scripts/subband.sh ./<项目名>/video.mp4 325 36 /tmp/sub.jpg 110 3
 退出码：`0` 成功（含"无变更"）｜`2` 已提交但推送失败（**不阻塞交付**，告诉用户手动 push）｜`3` 前置条件不满足。
 `--no-push` 只提交、`--dry-run` 只打印、`--repo` 换仓库、`--slug` 换目录名。
 
+> `publish.py` 与 `douyin-video-teardown/scripts/publish.py` **同源同一份**：它读 `meta.json` 自动识别平台
+> （`bvid` → B 站，`aweme_id` → 抖音），再决定证据基线与 commit message。改一处要同步另一处。
+
 > 归档完成后，交付话术里要给出 commit 号或 `docs/teardowns/README.md` 的路径，
 > 让用户能一眼看到"这条片子进库了没有"。
 
@@ -189,7 +192,7 @@ git -C ~/Documents/Codex/assisthub log -1 --stat  # 归档提交里有拆解.md 
 `references/bilibili-quirks.md` 记了实测踩过的几条（480P 天花板、qn 与实际码流不一致、durl 与 DASH 的区别、
 弹幕是 deflate 压缩、CC 字幕要登录、章节接口常常是空的、B 站接口不吃代理）。动手前扫一眼。
 
-归档这一步另外三个：
+归档这一步另外五个：
 
 - **push 被拒（`rejected / fetch first`）**：仓库是多人共用的，别人先推过。`publish.py` 会自动
   `fetch + rebase --autostash` 再推一次；冲突时它会 `rebase --abort` 保留本地提交并返回 2，别硬来。
@@ -197,6 +200,9 @@ git -C ~/Documents/Codex/assisthub log -1 --stat  # 归档提交里有拆解.md 
   压完还超就打印警告——这时应该换一张更小的裁剪图，而不是放宽上限。
 - **沙箱里 `mkdir(exist_ok=True)` 可能抛 EEXIST**：脚本已用 `if not exists` 兜住。
   自己写脚本时注意，别把"目录已存在"当成失败。
+- **`git reset --hard` 会连脚本改动一起吞掉**——`publish.py` 本身在仓库里，调试时先 commit 或 stash 再回退。
+- **图片引用正则要保留 alt 文本**：替换目标是 `![alt](path)` 整段，只替换 `](path)` 会吃掉 alt，
+  `img/` 前缀要排在外层分组之后。
 
 ## 边界
 

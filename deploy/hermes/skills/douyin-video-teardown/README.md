@@ -30,11 +30,28 @@ bash scripts/setup.sh --check    # 体检：ffmpeg / chrome / uv / playwright
 bash scripts/frames.sh ./片子/video.mp4 ./片子 5
 bash scripts/crop.sh ./片子/video.mp4 21 60 150 1180 520 ./片子/grid21.jpg 2
 .venv/bin/python scripts/report.py ./片子
+.venv/bin/python scripts/publish.py ./片子 --slug <主题名>     # 归档 + 推 GitHub
 ```
 
 产物：`video.mp4` / `meta.json` / `comments.txt` / `frames/` / `sheets/` / `storyboard.jpg` / `拆解.md`。
 
 实测（2026-10-29，金鹰 omni 路演片 3′44″）：抓片 32 s、15.9 MB、45 帧、8 张 sheet、一屏分镜。
+
+## 归档（最后一步，默认会推 GitHub）
+
+`publish.py` 把 `拆解.md` + 拆解里引用到的证据图写进 `assisthub` 仓库的 `docs/teardowns/<主题>/`，
+补四行状态头、压图到 500 KB、更新 `docs/teardowns/README.md` 的「当前清单」，然后 commit + push。
+
+```bash
+.venv/bin/python scripts/publish.py ./片子 --slug 主题名 --summary "一句话结论"
+.venv/bin/python scripts/publish.py ./片子 --dry-run     # 只看要做什么
+.venv/bin/python scripts/publish.py ./片子 --no-push     # 只本地提交
+```
+
+退出码：`0` 成功（含"无变更"）｜`2` 已提交但推送失败｜`3` 前置条件不满足（缺 `拆解.md`、仓库不是 git、没有 github remote）。
+
+> 这份脚本与 `bilibili-video-teardown/scripts/publish.py` **同源同一份**，靠 `meta.json` 自动识别平台
+> （`aweme_id` → 抖音，`bvid` → B 站）。改动要同步到另一边，别只改一处。
 
 ## 坑
 

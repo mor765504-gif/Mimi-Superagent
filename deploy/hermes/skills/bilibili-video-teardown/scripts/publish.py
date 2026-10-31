@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """把拆解产物归档进 assisthub 仓库的 docs/teardowns/，并推送到 GitHub。
 
+平台自适应：读 meta.json 判断来源（有 bvid → B 站；有 aweme_id → 抖音），
+据此生成「证据基线」与 commit message，因此 B 站版与抖音版共用同一份代码。
+
 用法:
   .venv/bin/python scripts/publish.py ./<项目名> [选项]
 
@@ -33,6 +36,11 @@ from pathlib import Path
 
 MAX_IMG = 500 * 1024  # 单张图上限，README 里写死的规矩
 HERE = Path(__file__).resolve().parent
+SKILL = HERE.parent.name          # bilibili-video-teardown / douyin-video-teardown
+
+# 图片引用：排除外链、已归档路径、data URI。三段分组 = ![alt]( / 路径 / )
+IMG_REF = re.compile(
+    r"(!\[[^\]]*\]\()(?!https?:|data:|img/)([^)\s]+\.(?:jpg|jpeg|png))(\))", re.I)
 
 
 def log(msg: str) -> None:
@@ -51,8 +59,10 @@ def ffmpeg() -> str | None:
 
 
 def slugify(title: str) -> str:
-    """标题 → 目录名：去标点、截断，保留中文。"""
-    s = re.sub(r"[《》【】「」（）()\[\]:：?!？!，,。.、/\\|*\"<>]", "", title)
+    """标题 → 目录名：去掉话题标签、emoji、标点，保留中文。"""
+    s = re.sub(r"#\S+", "", title)                              # 抖音的 #话题
+    s = re.sub(r"[《》【】「」（）()\[\]:：?!？!，,。.、/\\|*\"'<>~`@$%^&+=]", "", s)
+    s = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", "", s)  # emoji
     s = re.sub(r"\s+", "", s)
     return s[:24] or "untitled"
 
@@ -81,34 +91,110 @@ def shrink(img: Path) -> int:
     return img.stat().st_size
 
 
-def build_archive_md(src: Path, meta: dict, slug: str) -> str:
+# ---------- 平台差异都收在这里 ----------
+
+def platform_of(meta: dict) -> str:
+    if meta.get("bvid"):
+        return "bilibili"
+    if meta.get("aweme_id"):
+        return "douyin"
+    return "unknown"
+
+
+def count_lines(p: Path) -> int:
+    return len(p.read_text(encoding="utf-8").splitlines()) if p.exists() else 0
+
+
+def evidence_base(meta: dict, proj: Path, frames_n: int) -> str:
+    """拼「证据基线」那一行：来源 + 时长 + 拿到了哪几层证据。"""
+    plat = platform_of(meta)
+    if plat == "bilibili":
+        dur = int(meta.get("duration_s") or 0)
+        head = [f"B 站 {meta['bvid']}"]
+        if meta.get("quality_name"):
+            head.append(str(meta["quality_name"]))
+        if dur:
+            head.append(f"{dur // 60}:{dur % 60:02d}")
+        ev = []
+        n_sub = count_lines(proj / "subtitle.txt")
+        n_dm = count_lines(proj / "danmaku.txt")
+        if n_sub:
+            ev.append(f"CC 字幕 {n_sub} 条")
+        if n_dm:
+            ev.append(f"弹幕 {n_dm} 条")
+        if frames_n:
+            ev.append(f"{frames_n} 帧分镜")
+        return " · ".join(head) + (" · " + " + ".join(ev) if ev else "")
+
+    if plat == "douyin":
+        dur = int((meta.get("duration_ms") or 0) / 1000)
+        head = [f"抖音 {meta['aweme_id']}"]
+        if meta.get("author"):
+            head.append(f"@{meta['author']}")
+        if dur:
+            head.append(f"{dur // 60}:{dur % 60:02d}")
+        ev = []
+        n_cm = count_lines(proj / "comments.txt")
+        if n_cm:
+            ev.append(f"评论区 {n_cm} 条")
+        if frames_n:
+            ev.append(f"{frames_n} 帧分镜")
+        return " · ".join(head) + (" · " + " + ".join(ev) if ev else "")
+
+    return f"{meta.get('title') or '来源未知'} · {frames_n} 帧分镜"
+
+
+def commit_subject(title: str, meta: dict) -> str:
+    plat = platform_of(meta)
+    if plat == "bilibili":
+        return f"docs(teardowns): 归档 {title}（B 站 {meta.get('bvid')}）"
+    if plat == "douyin":
+        return f"docs(teardowns): 归档 {title}（抖音 {meta.get('aweme_id')}）"
+    return f"docs(teardowns): 归档 {title}"
+
+
+def build_archive_md(src: Path, meta: dict, slug: str, frames_n: int, proj: Path) -> str:
     """读本地 拆解.md，补状态头、改写图片路径、去掉 sheets 嵌入。"""
     text = src.read_text(encoding="utf-8")
 
     # 去掉 3×2 拼图（体积大且与 storyboard 重复）
     text = "\n".join(l for l in text.splitlines() if "sheets/" not in l)
 
-    # 图片路径 → img/
-    text = re.sub(r"\]\((?!img/|http)([^)/]+\.jpg)\)", r"](img/\1)", text)
+    # 图片路径 → img/（统一扁平化，见 collect_images）
+    text = IMG_REF.sub(
+        lambda m: f"{m.group(1)}img/{Path(m.group(2)).name}{m.group(3)}", text)
 
     # 补四行状态头（已有就不动）
     if "**状态**" not in text.split("\n## ")[0]:
         title_line = next((l for l in text.splitlines() if l.startswith("# ")), f"# 拆解 · {slug}")
-        n_sub = meta.get("subtitle_lines") or 0
-        n_dm = meta.get("danmaku_lines") or 0
-        n_frames = meta.get("frames") or 0
-        base = (f"B 站 {meta.get('bvid', '?')} · {meta.get('quality_name', '?')} "
-                f"（{meta.get('duration_s', 0) // 60}:{meta.get('duration_s', 0) % 60:02d}）"
-                f" · CC 字幕 {n_sub} 条 + 弹幕 {n_dm} 条 + {n_frames} 帧分镜")
         head = (
             f"{title_line}\n\n"
             f"> **状态**：当前 ｜ **日期**：{date.today().isoformat()} ｜ "
-            f"**证据基线**：{base} ｜ **取代关系**：无（首版）\n>\n"
-            f"> 生成工具：[`bilibili-video-teardown`](../../../deploy/hermes/skills/"
-            f"bilibili-video-teardown/SKILL.md)\n"
+            f"**证据基线**：{evidence_base(meta, proj, frames_n)} ｜ **取代关系**：无（首版）\n>\n"
+            f"> 生成工具：[`{SKILL}`](../../../deploy/hermes/skills/{SKILL}/SKILL.md)\n"
         )
         text = head + text[len(title_line):]
     return text
+
+
+def collect_images(md: Path, proj: Path) -> list[Path]:
+    """只归档「拆解.md 里真正引用到」的图：报告里的证据图，不放抽帧全集。
+
+    引用可能写成 c845.jpg、frames/0034.jpg 或 ../foo.jpg——统一按文件名找，
+    归档后都扁平化到 img/ 下。sheets/ 那几行会在归档时删掉，不算引用。
+    """
+    body = "\n".join(l for l in md.read_text(encoding="utf-8").splitlines()
+                     if "sheets/" not in l)
+    seen: dict[str, Path] = {}
+    for m in IMG_REF.finditer(body):
+        ref = m.group(2)
+        cand: Path | None = proj / ref
+        if not cand.exists():
+            hits = [p for p in proj.rglob(Path(ref).name) if p.is_file()]
+            cand = hits[0] if hits else None
+        if cand and cand.exists():
+            seen.setdefault(cand.name, cand)
+    return list(seen.values())
 
 
 def update_index(repo: Path, slug: str, summary: str) -> bool:
@@ -139,14 +225,14 @@ def update_index(repo: Path, slug: str, summary: str) -> bool:
 
 
 def first_sentence(text: str) -> str:
-    """从「## 五、结论」里取第一句当清单摘要。"""
-    m = re.search(r"##\s*五、结论[^\n]*\n+([^\n]+)", text)
+    """从结论小节取第一句当清单摘要（B 站是「五、结论」，抖音是「四、结论」）。"""
+    m = re.search(r"##\s*[一二三四五六七八九十]+、结论[^\n]*\n+([^\n]+)", text)
     if not m:
         return "待补一句话结论"
     s = m.group(1).lstrip("> *")
     s = re.sub(r"\*\*", "", s).strip()
     parts = re.split(r"(?<=[。；])", s)
-    return (parts[0] if parts else s)[:90]
+    return (parts[0] if parts else s).rstrip("；;，, ")[:90]
 
 
 def main() -> int:
@@ -178,30 +264,26 @@ def main() -> int:
     mf = proj / "meta.json"
     if mf.exists():
         meta = json.loads(mf.read_text(encoding="utf-8"))
-    for key, fname, pat in (("subtitle_lines", "subtitle.txt", None),
-                            ("danmaku_lines", "danmaku.txt", None)):
-        f = proj / fname
-        meta[key] = len(f.read_text(encoding="utf-8").splitlines()) if f.exists() else 0
     frames = proj / "frames"
-    meta["frames"] = len(list(frames.glob("*.jpg"))) if frames.is_dir() else 0
+    frames_n = len(list(frames.glob("*.jpg"))) if frames.is_dir() else 0
 
     title = meta.get("title") or md.stem
     slug = a.slug or slugify(title)
     dest = repo / "docs" / "teardowns" / slug
-    # 只归档"拆解.md 里真正引用到"的图：报告里的证据图，不放抽帧全集
-    refs = re.findall(r"!\[[^\]]*\]\((?!http)([^)]+\.jpg)\)", md.read_text(encoding="utf-8"))
-    wanted = []
-    for r in refs:
-        name = Path(r).name
-        if name not in wanted:
-            wanted.append(name)
-    imgs = [proj / n for n in wanted if (proj / n).exists()]
-    if not imgs and (proj / "storyboard.jpg").exists():
-        imgs = [proj / "storyboard.jpg"]
+    imgs = collect_images(md, proj)
+    archived = bool(re.search(r"\]\(img/", md.read_text(encoding="utf-8")))
+    if not imgs and not archived and (proj / "storyboard.jpg").exists():
+        imgs = [proj / "storyboard.jpg"]   # 拆解里没嵌图，至少放一张全片分镜
 
     log(f"[*] 归档：{title}")
-    log(f"[*] 目标：docs/teardowns/{slug}/  （{len(imgs)} 张图）")
+    log(f"[*] 来源：{platform_of(meta)} ｜ 证据基线：{evidence_base(meta, proj, frames_n)}")
+    if not imgs and archived:
+        log(f"[*] 目标：docs/teardowns/{slug}/  （沿用已归档的 img/，不重复拷贝）")
+    else:
+        log(f"[*] 目标：docs/teardowns/{slug}/  （{len(imgs)} 张图）")
     if a.dry_run:
+        for i in imgs:
+            log(f"    · {i.relative_to(proj)} → img/{i.name}")
         log("[*] --dry-run：不落盘、不提交")
         return 0
 
@@ -212,7 +294,7 @@ def main() -> int:
             except FileExistsError:  # 某些沙箱里 exist_ok 不生效
                 pass
 
-    text = build_archive_md(md, meta, slug)
+    text = build_archive_md(md, meta, slug, frames_n, proj)
     (dest / "拆解.md").write_text(text, encoding="utf-8")
     log("[✓] 拆解.md")
 
@@ -234,7 +316,7 @@ def main() -> int:
         log("[*] 没有变更，无需提交")
         return 0
 
-    msg = f"docs(teardowns): 归档 {title}（B 站 {meta.get('bvid', '?')}）"
+    msg = commit_subject(title, meta)
     code, out = run(["git", "commit", "-m", msg], cwd=repo)
     if code != 0:
         log(f"[x] commit 失败：{out[:300]}")
