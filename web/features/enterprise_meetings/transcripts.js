@@ -52,7 +52,7 @@ export function createTranscriptController({port, audio, version, mode, onChange
 }
 
 // I-U supplies the mount point, audio and port. No implicit fixture or network client.
-export function mountTranscripts({root, audio, port, version, mode, transcriptId}) {
+export function mountTranscripts({root, audio, port, version, mode, transcriptId, onRevision = () => {}}) {
   if (!root) throw Error('mount_root_required');
   if (!port || typeof port.load !== 'function' || typeof port.save !== 'function' || !version || !['fixture','live'].includes(mode) || !audio || typeof audio.currentTime !== 'number') throw Error('explicit_port_mode_required');
   const doc=root.ownerDocument, panel=doc.createElement('section'); panel.className='meeting-transcripts'; let editingInput=false;
@@ -61,6 +61,7 @@ export function mountTranscripts({root, audio, port, version, mode, transcriptId
   function render(state, patch) {
     // Edits are already reflected by the textarea; do not replace the next click target.
     if (editingInput && Object.keys(patch).length === 1 && 'draft' in patch) return;
+    onRevision(state.status==='ready' && state.transcript ? {transcript_id:state.transcript.transcript_id,revision:state.transcript.revision} : null);
     panel.replaceChildren();
     if (mode === 'fixture') { const label=doc.createElement('p'); label.textContent='FIXTURE（示例数据）'; panel.append(label); }
     const status=doc.createElement('p'); status.setAttribute('role','status'); status.textContent=state.status+(state.error ? ': '+state.error : ''); panel.append(status);
@@ -71,5 +72,5 @@ export function mountTranscripts({root, audio, port, version, mode, transcriptId
     if(['conflict','failure','denial','unknown'].includes(state.status)){const reload=doc.createElement('button'); reload.type='button'; reload.textContent=state.draft?'重新加载（放弃未保存的修改）':'重新加载'; reload.addEventListener('click',()=>{void api.load(state.transcriptId);}); panel.append(reload);}
     if(state.draft){const save=doc.createElement('button'); save.type='button'; save.textContent='保存修订'; save.disabled=!editable; save.addEventListener('click',()=>{void api.save().catch(e=>{status.textContent=e.message;});}); panel.append(save);}
   }
-  void api.load(transcriptId); return {api,dispose(){api.dispose();panel.remove();style.remove();}};
+  void api.load(transcriptId); return {api,dispose(){api.dispose();onRevision(null);panel.remove();style.remove();}};
 }

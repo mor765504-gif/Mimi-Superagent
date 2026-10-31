@@ -97,7 +97,7 @@ export function mountEnterprise(ctx, id, config = {}) {
     await mount('财务资料', '../features/enterprise_finance/materials.js', 'mountMaterials', materialPort, (fn, root) => { materialRoot=root; return fn(root, {mode, api:materialPort, operationStore:config.operationStore, operationScope:config.operationScope, recoveryScope:config.recoveryScope, intentScope:config.intentScope, onSelection}); });
     await mount('财务问答', '../features/enterprise_finance/answers.js', 'mountAnswers', answerPort && config.newKey, (fn, root) => { const target=(config.intentScope || config.recoveryScope) ? doc.createElement('fieldset') : root; if (target!==root) { target.disabled=!selectedRevision; target.setAttribute('style','border:0;margin:0;padding:0;min-width:0'); root.append(target); answerGate=target; } answerRoot=target; answerController = fn(target, answerPort, {revision:selectedRevision, newKey:config.newKey}); return answerController; });
   } else if (id === 'enterprise_meetings') {
-    await mount('会议转录', '../features/enterprise_meetings/transcripts.js', 'mountTranscripts', config.transcripts && config.audio && config.version && config.transcriptId, (fn, root) => fn({root, audio:config.audio, port:config.transcripts, version:config.version, mode, transcriptId:config.transcriptId}));
+    await mount('会议转录', '../features/enterprise_meetings/transcripts.js', 'mountTranscripts', config.transcripts && config.audio && config.version && config.transcriptId, (fn, root) => fn({root, audio:config.audio, port:config.transcripts, version:config.version, mode, transcriptId:config.transcriptId, onRevision:config.onRevision}));
     if (config.loadMeetingActions) {
       const root = area(), button = doc.createElement('button'), status = doc.createElement('p'), content = doc.createElement('div');
       button.type = 'button'; button.textContent = '加载会议纪要'; status.setAttribute('role', 'status'); root.append(button, status, content);
@@ -247,6 +247,30 @@ export function sameEnterpriseScope(a, b) {
     ['customer_id','principal_id','session_id','generation'].every(k => a[k] === b[k]);
 }
 
+export function createMeetingAudioBinding({audio,api,verify,isCurrent,onStatus=()=>{}}) {
+ let epoch=0,disposed=false,selected=null,available=false,busy=false,handle=null;
+ const live=t=>!disposed&&t===epoch&&isCurrent();
+ const release=h=>{if(h)void api.release({handle:h}).catch(()=>{});};
+ function clear(releaseNow=true){audio.pause?.();audio.removeAttribute('src');audio.load?.();const old=handle;handle=null;if(releaseNow)release(old);return old;}
+ async function checked(t){if(!live(t))throw Error('会议音频身份已失效');await verify();if(!live(t))throw Error('会议音频身份已失效');}
+ const exact=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join()===k.slice().sort().join();
+ function setRevision(transcript_id,revision){
+  if(selected && selected.transcript_id===transcript_id && selected.revision===revision && !disposed && isCurrent()) return;
+  const token=++epoch;available=false;busy=false;selected=null;clear();onStatus('unconfigured');
+  if(disposed||!isCurrent()||typeof transcript_id!=='string'||!transcript_id.trim()||!Number.isSafeInteger(revision)||revision<1)return;
+  selected={transcript_id,revision};const req={...selected};
+  void (async()=>{try{await checked(token);const v=await api.status(req);await checked(token);if(!exact(v,['version','transcript_id','revision','availability'])||v.version!=='meeting-audio/1'||v.transcript_id!==req.transcript_id||v.revision!==req.revision||!['available','unconfigured'].includes(v.availability))throw Error('会议音频状态无效');available=v.availability==='available';onStatus(v.availability)}catch{if(live(token)){available=false;onStatus('unconfigured')}}})();
+ }
+ async function open(){
+  if(!selected||!available||disposed||busy)throw Error('会议录音未配置或正在加载');const token=epoch,req={...selected};busy=true;onStatus('loading');let received=null;
+  try{await checked(token);const previous=clear(false);if(previous){try{await api.release({handle:previous});}catch(error){if(error?.status!==410)throw error;}await checked(token);}const v=await api.open(req);received=v?.handle;await checked(token);
+   if(!exact(v,['version','transcript_id','revision','handle','mime','total_bytes','sha256','resource'])||v.version!=='meeting-audio/1'||v.transcript_id!==req.transcript_id||v.revision!==req.revision||!/^[0-9a-f]{32}$/.test(v.handle)||!['audio/wav','audio/mpeg','audio/ogg','audio/webm','audio/mp4'].includes(v.mime)||!Number.isSafeInteger(v.total_bytes)||v.total_bytes<1||!/^[0-9a-f]{64}$/.test(v.sha256)||v.resource!==`/api/features/enterprise_meetings/audio/stream?handle=${v.handle}`)throw Error('会议音频回执无效');
+   clear();handle=v.handle;received=null;audio.src=v.resource;onStatus('ready');
+  }catch(error){if(received&&received!==handle&&/^[0-9a-f]{32}$/.test(received))release(received);if(!live(token))return;available=false;clear();onStatus('unconfigured');throw error}finally{if(token===epoch)busy=false}
+ }
+ return {setRevision,open,dispose(){if(disposed)return;disposed=true;epoch++;selected=null;available=false;clear();onStatus('unconfigured')}};
+}
+
 // Default host producer. All authority comes from the authenticated context and
 // feature routes; a caller's explicit enterprise configuration takes precedence.
 export function startEnterpriseProducer(ctx) {
@@ -255,7 +279,7 @@ export function startEnterpriseProducer(ctx) {
   const status = doc.createElement('p'); status.setAttribute('role','status');
   status.textContent = '企业服务连接中…'; panel.append(status); (ctx.slots?.enterprise || ctx.root).append(panel);
   const controller = new AbortController(), configured = new Set(), operationScope = {};
-  let disposed = false, ownEvent = false, watch = null, retryTimer = null, startupRetries = 0;
+  let disposed = false, ownEvent = false, watch = null, meetingAudio = null, retryTimer = null, startupRetries = 0;
   const off = ctx.on('enterprise:configure', detail => { if (!ownEvent && detail?.id) configured.add(detail.id); });
   const emit = (id, config) => {
     if (disposed || configured.has(id)) return;
@@ -263,7 +287,7 @@ export function startEnterpriseProducer(ctx) {
     try { ctx.emit('enterprise:configure', {id, config}); } finally { ownEvent = false; }
   };
   const post = (base, action, body) => ctx.http(`/api/features/${base}/${action}`, {method:'POST', body, signal:controller.signal});
-  const releaseWatch = () => { const closing = watch; watch = null; if (closing) void ctx.http('/api/features/enterprise_access/watch/close', {method:'POST', body:closing, keepalive:true}).catch(() => {}); };
+  const releaseWatch = () => { meetingAudio?.dispose(); const closing = watch; watch = null; if (closing) void ctx.http('/api/features/enterprise_access/watch/close', {method:'POST', body:closing, keepalive:true}).catch(() => {}); };
   const work = async () => {
     let starting = true;
     try {
@@ -411,14 +435,17 @@ export function startEnterpriseProducer(ctx) {
         let audio;
         form.addEventListener('submit', event => {
           event.preventDefault(); const transcriptId=input.value.trim(); if (!transcriptId || disposed || configured.has('enterprise_meetings')) return;
-          audio?.remove(); audio=doc.createElement('audio'); audio.controls=true; panel.append(audio);
+          meetingAudio?.dispose(); audio?.remove(); audio=doc.createElement('audio'); audio.controls=true; audio.preload='none'; panel.append(audio);
+          const audioStatus=doc.createElement('p'), audioButton=doc.createElement('button'); audioStatus.setAttribute('role','status'); audioButton.type='button'; audioButton.textContent='加载会议录音'; audioButton.disabled=true; panel.append(audioStatus,audioButton);
+          meetingAudio=createMeetingAudioBinding({audio, verify:verifyScope,isCurrent:()=>!disposed&&!invalidated&&access.watch_available===true&&!!watch&&Number.isSafeInteger(access.generation),api:{status:r=>post('enterprise_meetings','audio/status',r),open:r=>post('enterprise_meetings','audio/open',r),release:r=>ctx.http('/api/features/enterprise_meetings/audio/release',{method:'POST',body:r,keepalive:true})},onStatus:state=>{audioStatus.textContent=({unconfigured:'会议录音未配置',available:'会议录音可用',loading:'正在打开会议录音',ready:'会议录音已就绪'})[state];audioButton.disabled=!['available','ready'].includes(state);}});
+          audioButton.addEventListener('click',()=>{void meetingAudio.open().catch(()=>{});});
           const transcripts={load:invoke('load_transcript',r=>post('enterprise_meetings','load',r)),save:invoke('save_transcript',r=>post('enterprise_meetings','save',r))};
           const ports=createMeetingActionPorts(post, invoke);
           const loadMeetingActions=createMeetingActionsLoader({transcriptId,transcripts,ports,scope:{session:access.session_id,domain:JSON.stringify([access.customer_id,access.principal_id]),proposal:transcriptId},openStore:async()=>{
             const {createMeetingIntentStore}=await import('../features/enterprise_meetings/intent_store.js');
             return createMeetingIntentStore();
           }});
-          emit('enterprise_meetings',{mode:ctx.fixture?'fixture':'live',transcriptId,audio,version:'c-m/1.0',transcripts,loadMeetingActions});
+          emit('enterprise_meetings',{mode:ctx.fixture?'fixture':'live',transcriptId,audio,version:'c-m/1.0',transcripts,loadMeetingActions,onRevision:r=>meetingAudio?.setRevision(r?.transcript_id,r?.revision)});
         });
       }
     } catch (error) {
@@ -435,5 +462,5 @@ export function startEnterpriseProducer(ctx) {
     }
   };
   void work();
-  return (options = {}) => { if (disposed) return; disposed=true; if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } releaseWatch(); if (options.abort === false) { const timer = setTimeout(() => controller.abort(), 30000); timer?.unref?.(); } else controller.abort(); off(); panel.remove(); };
+  return (options = {}) => { if (disposed) return; disposed=true; meetingAudio?.dispose(); if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } releaseWatch(); if (options.abort === false) { const timer = setTimeout(() => controller.abort(), 30000); timer?.unref?.(); } else controller.abort(); off(); panel.remove(); };
 }
