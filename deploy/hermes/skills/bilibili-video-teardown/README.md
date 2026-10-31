@@ -37,6 +37,7 @@ bash scripts/setup.sh --check    # 只体检
 bash scripts/frames.sh ./片子/video.mp4 ./片子 auto
 bash scripts/crop.sh ./片子/video.mp4 340 0 0 852 480 ./片子/c340.jpg 2
 .venv/bin/python scripts/report.py ./片子
+.venv/bin/python scripts/publish.py ./片子 --slug <主题名>   # 归档 + 推 GitHub
 ```
 
 产物：`video.mp4` / `meta.json` / `danmaku.txt` / `comments.txt` / `frames/` / `sheets/` / `storyboard.jpg` / `拆解.md`。
@@ -44,10 +45,31 @@ bash scripts/crop.sh ./片子/video.mp4 340 0 0 852 480 ./片子/c340.jpg 2
 实测（2026-10-30，小Lin说《一口气搞清避税天堂的资本游戏》17′22″）：
 抓片 40 s、64.5 MB（480P）、61 帧、11 张 sheet、弹幕 3600 条、一屏分镜。
 
+## 归档（publish.py）
+
+最后一步会把结果推 GitHub，**跑之前就该知道**：
+
+| 项 | 说明 |
+|---|---|
+| 去哪 | `assisthub` 仓库 `docs/teardowns/<主题>/拆解.md` + `img/` |
+| 仓库位置 | `~/Documents/Codex/assisthub`（或 `$TEARDOWN_REPO` / `--repo`） |
+| 进什么 | 拆解.md + **报告里引用到的**证据图（单张 ≤500 KB，超了自动压） |
+| 不进什么 | `video.mp4`、`frames/`、`sheets/`、弹幕/评论原文 |
+| 顺带做 | 补四行状态头、改写图片路径、在 `docs/teardowns/README.md` 清单加一行 |
+| 提交信息 | `docs(teardowns): 归档 <标题>（B 站 <BV号>）` |
+| 推送失败 | 自动 fetch + rebase 重试一次；仍失败返回 2，**不阻塞交付** |
+
+```bash
+--no-push   只本地提交        --dry-run   只打印不落盘
+--repo PATH 换仓库            --slug NAME 换目录名
+--summary "…" 清单里的一句话结论（不填则取「结论」第一句）
+```
+
 ## 坑
 
 见 [references/bilibili-quirks.md](references/bilibili-quirks.md)：480P 天花板、`quality` 字段骗人、
 DASH 与 durl 两套、m4s 不是标准 MP4、弹幕 deflate、CC 要登录、章节接口常空、接口不吃代理。
+归档侧另有三坑（push 被拒、图片超 500 KB、沙箱 `mkdir(exist_ok=True)` 抛 EEXIST），写在 `SKILL.md` 的「常见坑」。
 
 ## 运行时分发
 

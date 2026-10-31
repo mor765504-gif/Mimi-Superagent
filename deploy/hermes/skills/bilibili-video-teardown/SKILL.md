@@ -1,6 +1,6 @@
 ---
 name: bilibili-video-teardown
-description: B 站视频链接 → 原片 + 抽帧分镜 + 弹幕/评论/字幕三层证据 + 八问拆解。用于"帮我拆一下这个视频/这条 B 站视频讲了什么、靠不靠谱、结构怎么写的"。Bilibili link → download, keyframes, storyboard, danmaku peaks, claim-vs-evidence teardown.
+description: B 站视频链接 → 原片 + 抽帧分镜 + 弹幕/评论/字幕三层证据 + 八问拆解，跑完自动归档到 assisthub 仓库并推 GitHub。用于"帮我拆一下这个视频/这条 B 站视频讲了什么、靠不靠谱、结构怎么写的"。Bilibili link → download, keyframes, storyboard, danmaku peaks, claim-vs-evidence teardown, auto-publish to GitHub.
 version: 1.0.0
 metadata:
   hermes:
@@ -16,6 +16,20 @@ metadata:
 
 与 `douyin-video-teardown` 的关系：同一套产物格式（`video.mp4 / frames / sheets / storyboard.jpg / 拆解.md`），
 但**抓取层完全不同**——B 站接口是开放的，不需要浏览器；反过来多了**弹幕**这一层独有证据。
+
+## ⚠ 用前须知：跑完会推 GitHub
+
+**这个 skill 的最后一步是自动归档到 GitHub，动手前就要知道。**
+
+拆解写完，`publish.py` 会把 `拆解.md` + 证据图写进 `assisthub` 仓库的 `docs/teardowns/<主题>/`，
+更新归档清单，然后 `git commit + git push`。前置条件只有两条：
+
+1. 仓库已 clone 在本地（默认 `~/Documents/Codex/assisthub`，可用 `$TEARDOWN_REPO` 或 `--repo` 改）；
+2. `git push` 有权限（`gh auth status` 能看到 `repo` scope 即可）。
+
+不想推的时候：`--no-push` 只本地提交、`--dry-run` 只打印不落盘。
+**原片 `video.mp4`、`frames/`、`sheets/` 一律不入库**，只归档分析与证据图。
+用户明确说"不要上传"时，必须带 `--no-push`，并在交付时说明"已归档到本地仓库，未推送"。
 
 ## 0. 环境（只做一次）
 
@@ -129,30 +143,64 @@ bash scripts/subband.sh ./<项目名>/video.mp4 325 36 /tmp/sub.jpg 110 3
 7. **它缺什么 / 我补得上什么**。
 8. **可复用的方法论**——选题切口、结构、可视化手法、节奏，不是内容本身。
 
-## 4. 交付
+## 4. 归档到 GitHub（默认执行）
+
+```bash
+.venv/bin/python scripts/publish.py ./<项目名> --slug <主题名> [--summary "一句话结论"]
+```
+
+| 动作 | 说明 |
+|---|---|
+| 落盘 | `docs/teardowns/<主题名>/拆解.md` + `img/`（只拷拆解里**引用到**的图，不放抽帧全集） |
+| 补头 | 自动补四行状态：状态 / 日期 / 证据基线 / 取代关系（已有则不动） |
+| 压图 | 单张 >500 KB 自动压到 1600 宽、q=5~16，压到 500 KB 以内 |
+| 改链 | `c845.jpg` → `img/c845.jpg`；`sheets/` 的嵌入行直接删掉 |
+| 清单 | 在 `docs/teardowns/README.md` 的「当前清单」表末尾追加一行 |
+| 提交 | `docs(teardowns): 归档 <标题>（B 站 <BV号>）` |
+| 推送 | `git push origin HEAD`；远端有新提交时自动 fetch + rebase 重试一次，冲突则回退并保留本地提交 |
+
+`--summary` 不填就从「## 五、结论」里取第一句当清单摘要。
+退出码：`0` 成功（含"无变更"）｜`2` 已提交但推送失败（**不阻塞交付**，告诉用户手动 push）｜`3` 前置条件不满足。
+`--no-push` 只提交、`--dry-run` 只打印、`--repo` 换仓库、`--slug` 换目录名。
+
+> 归档完成后，交付话术里要给出 commit 号或 `docs/teardowns/README.md` 的路径，
+> 让用户能一眼看到"这条片子进库了没有"。
+
+## 5. 交付
 
 - 正文放 2–4 张图：`storyboard.jpg` + 1 张关键帧 + 1 张放大裁剪；
 - `present` 两个文件：`拆解.md` 和 `storyboard.jpg`；
 - 结论先给判断（可信/半可信/纯叙事），再给证据；每个判断挂时间码，别按剧情顺序复述。
 
-## 5. 验收（跑完自查）
+## 6. 验收（跑完自查）
 
 ```bash
 head -c 12 ./<项目名>/video.mp4 | xxd | head -1   # 应含 ftyp
 ls ./<项目名>/frames | wc -l                      # ≈ 时长/间隔
 wc -l ./<项目名>/danmaku.txt                      # 弹幕条数，几千条属正常
+git -C ~/Documents/Codex/assisthub log -1 --stat  # 归档提交里有拆解.md + img/
 ```
 
-三条齐了才算抓到：`frames` 数量对、`storyboard.jpg` 每格有时间码、`meta.json` 有 owner 和 duration_s。
+四条齐了才算跑完：`frames` 数量对、`storyboard.jpg` 每格有时间码、`meta.json` 有 owner 和 duration_s、
+**归档提交已推送**（或明确告知用户未推送）。
 
 ## 常见坑
 
 `references/bilibili-quirks.md` 记了实测踩过的几条（480P 天花板、qn 与实际码流不一致、durl 与 DASH 的区别、
 弹幕是 deflate 压缩、CC 字幕要登录、章节接口常常是空的、B 站接口不吃代理）。动手前扫一眼。
 
+归档这一步另外三个：
+
+- **push 被拒（`rejected / fetch first`）**：仓库是多人共用的，别人先推过。`publish.py` 会自动
+  `fetch + rebase --autostash` 再推一次；冲突时它会 `rebase --abort` 保留本地提交并返回 2，别硬来。
+- **图片超 500 KB**：`docs/teardowns/README.md` 的规矩。脚本会压到 1600 宽、q=5~16；
+  压完还超就打印警告——这时应该换一张更小的裁剪图，而不是放宽上限。
+- **沙箱里 `mkdir(exist_ok=True)` 可能抛 EEXIST**：脚本已用 `if not exists` 兜住。
+  自己写脚本时注意，别把"目录已存在"当成失败。
+
 ## 边界
 
 只分析已公开发布的视频；不碰付费/私密内容、不绕登录墙（cookie 由使用者自己提供）、不把原片搬去二次发布。
-抽帧与弹幕产物留在本地工作目录。
+抽帧与弹幕产物留在本地工作目录；**进 GitHub 的只有 `拆解.md` 和报告里引用到的证据图**。
 
 > `.venv/`（约 47 MB，只有 imageio-ffmpeg）是本地缓存，跟着项目复制时删掉，第一次用跑一次 `setup.sh` 重建。
