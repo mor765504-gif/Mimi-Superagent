@@ -85,7 +85,7 @@ try:
  # Deliberately uncooperative host-map replacement during the read: never return B bytes to A.
  ka=mapkey;kb=next(k for k in service._original_mappings if k[0]==b['native']['selector']);ra=service._original_mappings[ka];rb2=service._original_mappings[kb]
  entered_map=threading.Event();release_map=threading.Event();results=[];failures=[];original_reader=CaseHost._read_registered
- def blocked_map(record):entered_map.set();assert release_map.wait(5);return original_reader(record)
+ def blocked_map(record, *, offset=0, length=262144):entered_map.set();assert release_map.wait(5);return original_reader(record, offset=offset, length=length)
  def read_a():
   try:results.append(call(a,'read_source',target(a)))
   except CoreError:pass
@@ -101,8 +101,8 @@ try:
  for op in ('link','read_source'):denied(lambda:call(a,op,target(a)))
  # Concurrent revocation must wait for the held effect fence; no foreign bytes may be returned.
  entered=threading.Event();release=threading.Event();changed=threading.Event();answers=[];errors=[];orig=CaseHost._read_registered
- def blocked(record):
-  entered.set();assert release.wait(5);return orig(record)
+ def blocked(record, *, offset=0, length=262144):
+  entered.set();assert release.wait(5);return orig(record, offset=offset, length=length)
  def reader():
   try:answers.append(call(b,'read_source',target(b)))
   except Exception as e:errors.append(e)

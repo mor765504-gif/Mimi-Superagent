@@ -46,8 +46,32 @@ finally:s.stop()'''
    p=subprocess.run([sys.executable,'-I','-B','-c',default_code,str(app)],cwd=default,env=env,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=30)
    self.assertEqual(p.returncode,0,p.stdout+p.stderr);self.assertIn('DEFAULT_DENY_FINANCE_BOUND',p.stdout)
    dual=base/'dual';dual.mkdir()
+   self.assertEqual(list(dual.iterdir()),[])
    fixture=ROOT/'deploy/mimi_cli/tests/case_dual_fixture.py'
    p=subprocess.run([sys.executable,'-I','-B',str(fixture),str(app)],cwd=dual,env=env,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=60)
    self.assertEqual(p.returncode,0,p.stdout+p.stderr)
    for marker in ('INSTALLED_PRODUCT_ORIGINS_OK','DUAL_CASE_OK','NORMAL_SHUTDOWN'):self.assertIn(marker,p.stdout)
    print('CASE_FIXTURE',p.stdout.strip(),flush=True)
+   # 467 helper assumes cwd is disposable: isolate it from all source trees.
+   continuation=base/'continuation';continuation.mkdir()
+   self.assertEqual(list(continuation.iterdir()),[])
+   fixture=ROOT/'deploy/mimi_cli/tests/case_continuation_fixture.py'
+   continuation_code="""import runpy,sys
+from pathlib import Path
+fixture,app=sys.argv[1:];sys.argv=[fixture,app]
+runpy.run_path(fixture,run_name='__main__')
+checked=[]
+for name,module in tuple(sys.modules.items()):
+ if name.startswith(('assisthub_core','adapters','deploy.mimi_cli','deploy.hermes')):
+  path=getattr(module,'__file__',None)
+  if path:
+   assert Path(path).resolve().is_relative_to(Path(app).resolve()),(name,path)
+   checked.append(name)
+assert {'deploy.mimi_cli.case_host','deploy.mimi_cli.enterprise_service','assisthub_core.server'} <= set(checked)
+print('CONTINUATION_INSTALLED_ORIGINS_OK',len(checked),flush=True)
+"""
+   p=subprocess.run([sys.executable,'-I','-B','-c',continuation_code,str(fixture),str(app)],cwd=continuation,env=env,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=60)
+   self.assertEqual(p.returncode,0,p.stdout+p.stderr)
+   self.assertIn('LARGE_CASE_CHUNKS_OK 300453',p.stdout)
+   self.assertIn('CONTINUATION_INSTALLED_ORIGINS_OK',p.stdout)
+   print('CONTINUATION_FIXTURE',p.stdout.strip(),flush=True)

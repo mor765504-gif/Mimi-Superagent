@@ -34,8 +34,13 @@ class CaseHost:
         if type(selector) is not str or not selector.strip() or type(args) is not dict:
             raise ContractError('invalid_case_request')
         required = {'case_id', 'kind', 'document_id', 'revision', 'citation'}
-        if op not in ('link', 'list', 'read_source') or set(args) != ({'case_id'} if op == 'list' else required):
+        allowed = required | ({'offset', 'length'} if op == 'read_source' else set())
+        if op not in ('link', 'list', 'read_source') or (set(args) != {'case_id'} if op == 'list' else not required <= set(args) <= allowed):
             raise ContractError('invalid_case_request')
+        offset, length = args.get('offset', 0), args.get('length', 262144)
+        if op == 'read_source' and (type(offset) is not int or offset < 0 or
+                                    type(length) is not int or not 1 <= length <= 262144):
+            raise ContractError('invalid_case_source_range')
         if type(args['case_id']) is not str or not args['case_id'].strip():
             raise ContractError('invalid_case_id')
         with self.originals.session_context(selector) as held:
@@ -83,12 +88,12 @@ class CaseHost:
                         else:
                             def reader(selected):
                                 if selected != ref: raise PermissionError('case_reference_changed')
-                                return self._read_registered(record)
+                                return self._read_registered(record, offset=offset, length=length)
                             data = cases.read_case_material(conn, args['case_id'], kind, document,
                                 owner_ref=binding.principal, scope=binding.customer, authority=authority,
                                 host_map=mapping, read_target=reader)
                             result = dict(document_id=document, revision=revision, sha256=ref['sha256'],
-                                          offset=0, total_bytes=record['size'], eof=len(data)==record['size'],
+                                          offset=offset, total_bytes=record['size'], eof=offset+len(data)==record['size'],
                                           data_base64=base64.b64encode(data).decode('ascii'))
                         if not check('case', args['case_id'], 'write' if op == 'link' else 'read') or not check('financial_document', document, 'read'):
                             raise PermissionError('case_current_authority_required')
@@ -107,29 +112,39 @@ class CaseHost:
                 raise ServiceRejected(exc.refusal.reason) from exc
             except PermissionError as exc:
                 raise ServiceRejected(str(exc)) from exc
+            except ContractError:
+                raise
             except (OSError, ValueError, KeyError, TypeError, _IntakeError) as exc:
                 raise ServiceUnavailable('case_source_unavailable') from exc
 
     @staticmethod
-    def _read_registered(record):
+    def _read_registered(record, *, offset=0, length=262144):
         from adapters.multimodal.intake import _open_controlled
         registry, material = record['registry'], record['material']
+        if offset > record['size']:
+            raise ContractError('invalid_case_source_range')
         path = registry.resolve(material)
         with _open_controlled(path, registry.root) as (stream, directory, filename):
             before = os.fstat(stream.fileno())
             if before.st_size > 100*1024*1024 or before.st_size != record['size']:
                 raise PermissionError('case_source_size_invalid')
             digest = hashlib.sha256()
-            data = b''
+            pieces = []
+            pos = 0
             while True:
                 chunk = stream.read(262144)
                 if not chunk: break
-                if not data: data = chunk
                 digest.update(chunk)
+                start, end = max(offset, pos), min(offset + length, pos + len(chunk))
+                if start < end:
+                    pieces.append(chunk[start-pos:end-pos])
+                pos += len(chunk)
+            data = b''.join(pieces)
             after = os.fstat(stream.fileno())
             path_stat = os.stat(filename, dir_fd=directory, follow_symlinks=False)
             fingerprint = EnterpriseService._original_fingerprint
-            if (digest.hexdigest() != material.sha256.lower()
+            if (pos != before.st_size or len(data) != min(length, before.st_size - offset)
+                    or digest.hexdigest() != material.sha256.lower()
                     or fingerprint(before) != fingerprint(after) or fingerprint(after) != fingerprint(path_stat)):
                 raise PermissionError('case_source_integrity_failed')
             return data
