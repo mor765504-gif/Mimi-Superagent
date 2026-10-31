@@ -3,6 +3,12 @@ export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
 const esc = escapeHTML;
 const clock = value => value == null ? '' : new Date(value * 1000).toLocaleString();
+// Lane rows show a short time: hh:mm today, otherwise month-day.
+const shortClock = value => {
+  if (value == null) return '';
+  const d = new Date(value * 1000), now = new Date(), two = n => String(n).padStart(2, '0');
+  return d.toDateString() === now.toDateString() ? `${two(d.getHours())}:${two(d.getMinutes())}` : `${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+};
 
 export function projectTasks(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.tasks) || !Array.isArray(snapshot.attempts) ||
@@ -22,14 +28,83 @@ export function projectTasks(snapshot) {
   });
 }
 
+// Lane view: one thin line per task under a 总控 trunk. laneOf only reads the
+// authoritative task state and the current attempt's state at render time; it is
+// a display mapping, never stored on the projection and never a transition.
+const LANE_NODES = ['派出', '运行中', 'worker 完成', '已收结果', '已验收', '已交付'];
+const LAST = LANE_NODES.length - 1;
+
+// at: index of the furthest node reached (-1 = not dispatched yet).
+// kind: run (flowing toward the next node), wait (worker exited, result not
+// collected), bad (needs a decision), queue, hold, done.
+// ACCEPTED stops at 已验收: delivery is a separate service and not in this snapshot.
+export function laneOf(t) {
+  const a = t.attempt?.state, reached = a === 'EXITED' ? 2 : t.attempt ? 1 : 0;
+  switch (t.state) {
+    case 'PLANNED': return {at: -1, kind: 'queue', label: '排队，等依赖'};
+    case 'READY': return {at: -1, kind: 'queue', label: '待派出'};
+    case 'RUNNING':
+      if (a === 'RESERVED' || a === 'STARTING') return {at: 0, kind: 'run', label: '刚派出，正在启动'};
+      if (a === 'RUNNING') return {at: 1, kind: 'run', label: '在做'};
+      if (a === 'EXITED') return {at: 2, kind: 'wait', label: '写完了，等总控收结果'};
+      if (a === 'FAILED') return {at: 1, kind: 'bad', label: 'worker 失败了，收结果后可重派'};
+      if (a === 'CANCEL_REQUESTED' || a === 'CANCELLED') return {at: 1, kind: 'hold', label: '正在停止 worker'};
+      return {at: 1, kind: 'bad', label: '进程状态不明，正在核实'};
+    case 'REVIEW_READY': return {at: 3, kind: 'run', label: '已收结果，等验收'};
+    case 'INTEGRATION_READY': return {at: 3, kind: 'run', label: '验收检查已过，正在记录'};
+    case 'ACCEPTED': return {at: 4, kind: 'done', label: '已验收'};
+    case 'BLOCKED': return {at: reached, kind: 'bad', label: '卡住了，等你定要不要重派'};
+    case 'CANCEL_REQUESTED': return {at: reached, kind: 'hold', label: '正在停止'};
+    case 'CANCELLED': return {at: reached, kind: 'hold', label: '已停止'};
+    default: return {at: -1, kind: 'queue', label: t.state};
+  }
+}
+
+const LANE_ORDER = {bad: 0, wait: 1, run: 2, queue: 3, hold: 4, done: 5};
+// Remembers how far each lane was drawn, so a refresh that advances a lane plays
+// the grow animation once and a newly appearing task grows out of the trunk.
+// Panels re-render back to back, so a negative delay resumes instead of restarting.
+const laneSeen = new Map(), FRESH_MS = 1200;
+
+function laneTrack(t, lane) {
+  const at = lane.at, now = performance.now();
+  let r = laneSeen.get(t.id);
+  if (!r) { r = {at, from: null, t: now, born: laneSeen.size ? now : null}; laneSeen.set(t.id, r); }
+  else if (at !== r.at) { r = {at, from: at > r.at ? r.at : null, t: now, born: r.born}; laneSeen.set(t.id, r); }
+  const age = now - r.t, live = r.from != null && age < FRESH_MS;
+  const fresh = i => live && i > r.from && i <= at ? ` fresh" style="--ld:${-Math.round(age)}ms` : '';
+  const k = lane.kind;
+  let h = '';
+  for (let i = 0; i <= LAST; i++) {
+    if (i) {
+      const c = i <= at ? 'done' + fresh(i) : i === at + 1 ? ({run: 'flow', wait: 'gap', bad: 'bad'}[k] ?? '') : '';
+      h += `<i class="sg ${c}"></i>`;
+    }
+    const c = k === 'done' && i === at ? 'ok' : i < at ? 'done' : i === at ? ({run: 'now', done: 'done', hold: 'done'}[k] ?? k) : '';
+    h += `<i class="nd ${c}${fresh(i)}" title="${LANE_NODES[i]}">${c === 'ok' ? '<svg viewBox="0 0 8 8"><path d="M1.6 4.2l1.6 1.6 3.2-3.4" fill="none" stroke="var(--sheet)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ''}</i>`;
+  }
+  const bornAge = r.born == null ? Infinity : now - r.born;
+  return {html: h, born: bornAge < FRESH_MS ? ` style="--bd:${-Math.round(bornAge)}ms" data-born="1"` : ''};
+}
+
 export function tasksHTML(tasks) {
-  return tasks.map(t => `<button class="trow" data-act="tdetail" data-id="${esc(t.id)}"><i class="pip"></i><span class="t"><b>${esc(t.name)}</b><span class="s">${esc(t.owner)} · ${esc(t.state)}</span></span><time>${esc(clock(t.events.at(-1)?.occurred_at ?? t.events.at(-1)?.observed_at))}</time></button>`).join('') || '<p class="ro">没有任务记录。</p>';
+  if (!tasks.length) return '<p class="ro">没有任务记录。</p>';
+  const lanes = tasks.map(t => ({t, lane: laneOf(t)}))
+    .sort((x, y) => LANE_ORDER[x.lane.kind] - LANE_ORDER[y.lane.kind]);
+  const row = ({t, lane}) => {
+    const trk = laneTrack(t, lane);
+    const when = shortClock(t.events.at(-1)?.occurred_at ?? t.events.at(-1)?.observed_at);
+    return `<button class="lane st-${lane.kind}"${trk.born} data-act="tdetail" data-id="${esc(t.id)}" title="${esc(t.state)}${t.attempt ? ' · ' + esc(t.attempt.state) : ''}" aria-label="${esc(t.name)}：${esc(lane.label)}（${esc(t.state)}）"><svg class="fork" viewBox="0 0 26 20" aria-hidden="true"><path d="M7.25 0C7.25 7 9 10 16 10H26"/></svg><span class="lt"><b>${esc(t.name)}</b><time>${esc(when)}</time></span><span class="ls">${t.owner ? esc(t.owner) + ' · ' : ''}${esc(lane.label)}</span><span class="trk" aria-hidden="true">${trk.html}</span></button>`;
+  };
+  return `<div class="lanes"><div class="lhead"><i></i><b>总控</b><span>派出 ${lanes.filter(x => x.lane.at >= 0).length} 包</span></div>${lanes.map(row).join('')}</div>` +
+    '<div class="llegend"><span><i style="background:var(--steel)"></i>在做</span><span><i style="background:var(--busy)"></i>写完没人收</span><span><i style="background:var(--bad)"></i>卡住</span><span><i style="background:var(--ok)"></i>已验收</span></div>';
 }
 
 export function taskSummary(tasks) {
-  const counts = new Map();
-  tasks.forEach(t => counts.set(t.state, (counts.get(t.state) ?? 0) + 1));
-  return `${tasks.length} 包：${[...counts].map(([state,n]) => `${state} ${n}`).join('，')}`;
+  const n = kind => tasks.filter(t => laneOf(t).kind === kind).length;
+  const parts = [[n('bad'), '包等你定'], [n('wait'), '包写完没人收'], [n('run'), '包在做'],
+    [n('queue'), '包排队'], [n('hold'), '包已停'], [n('done'), '包已验收']].filter(([count]) => count);
+  return `${tasks.length} 包：${parts.map(([count, text]) => `${count} ${text}`).join('，')}`;
 }
 
 export function taskDetail(t, redoIntent = null) {
