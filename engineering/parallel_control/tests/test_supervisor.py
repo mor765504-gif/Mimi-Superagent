@@ -11,6 +11,63 @@ from engineering.parallel_control.contracts import Attempt, ProcessRef, to_wire,
 from engineering.parallel_control.runners import RunnerBinding
 from engineering.parallel_control.supervisor import Supervisor, StartUnknown
 
+def start_and_reconcile(start, supervisor, attempt, *, client=None, timeout=8):
+    """Fixture returns only a freshly verified active handle, never respawns."""
+    expected = None
+    try:
+        expected = start()
+        token = expected.start_token
+        uncertain = False
+    except StartUnknown as exc:
+        token = exc.start_token
+        uncertain = True
+    deadline = time.monotonic() + timeout
+    published = False
+    while True:
+        observed = supervisor.reconcile(attempt.attempt_id)
+        process = observed.process_ref
+        if process is not None and process.start_token != token:
+            raise AssertionError('reconciled start token mismatch')
+        if expected is not None and process is not None and process != expected:
+            raise AssertionError('reconciled process identity mismatch')
+        if observed.state in ('EXITED', 'CANCELLED'):
+            raise AssertionError('fixture requires active process; terminal receipt is not an active handle')
+        if process is not None and observed.state == 'RUNNING':
+            if expected is None:
+                expected = process
+            if client is None:
+                return process
+            snapshot = client.snapshot('r')
+            current = next((item for item in snapshot.attempts if item.attempt_id == attempt.attempt_id), None)
+            if current is None:
+                raise AssertionError('control attempt missing')
+            if current.process_ref is not None and current.process_ref != expected:
+                raise AssertionError('control process identity mismatch')
+            if uncertain and not published and current.state in ('STARTING', 'RUNNING'):
+                result = supervisor.publish_control(attempt.attempt_id, client=client, repo_id='r')
+                published = True
+                if result.status != 'ok':
+                    raise AssertionError('running publication failed: ' + result.status)
+                snapshot = client.snapshot('r')
+                current = next((item for item in snapshot.attempts if item.attempt_id == attempt.attempt_id), None)
+                if current is None:
+                    raise AssertionError('control attempt missing')
+            if current.process_ref is not None and current.process_ref != expected:
+                raise AssertionError('control process identity mismatch')
+            if current.state in ('EXITED', 'CANCELLED'):
+                raise AssertionError('control attempt terminal; not an active handle')
+            # Status ok does not imply RUNNING: recheck both control and supervisor.
+            fresh = supervisor.reconcile(attempt.attempt_id)
+            if fresh.process_ref is not None and fresh.process_ref != expected:
+                raise AssertionError('fresh process identity mismatch')
+            if fresh.state in ('EXITED', 'CANCELLED'):
+                raise AssertionError('fixture requires active process; terminal receipt is not an active handle')
+            if current.state == 'RUNNING' and current.process_ref == expected and fresh.state == 'RUNNING' and fresh.process_ref == expected:
+                return expected
+        if time.monotonic() >= deadline:
+            raise StartUnknown(token)
+        time.sleep(.02)
+
 class SupervisorTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(prefix='p2-supervisor-')
@@ -42,9 +99,86 @@ class SupervisorTests(unittest.TestCase):
         return supervisor,binding,attempt
     def start(self,*args):
         supervisor,binding,attempt=args or self.setup_runner()
-        process=supervisor.start(attempt,binding)
+        process=start_and_reconcile(lambda: supervisor.start(attempt,binding),supervisor,attempt)
         self.processes.append((supervisor,process))
         return supervisor,binding,attempt,process
+    def test_late_guardian_ack_resolves_same_token_without_respawn(self):
+        from unittest.mock import patch
+        count=self.root/'starts'
+        script=(f"from pathlib import Path; import time; p=Path({str(count)!r}); "
+                "p.write_text(p.read_text()+'x' if p.exists() else 'x'); time.sleep(1)")
+        supervisor,binding,attempt=self.setup_runner(script)
+        original=subprocess.Popen
+        guard_spawns=[]
+        unknown_tokens=[]
+        actual_start=supervisor.start
+        def capture_unknown(*args, **kwargs):
+            try: return actual_start(*args, **kwargs)
+            except StartUnknown as exc:
+                unknown_tokens.append(exc.start_token)
+                raise
+        def delayed(argv,*args,**kwargs):
+            if '--guard' in argv:
+                guard_spawns.append(1)
+                code=("import runpy,sys,time; time.sleep(3.5); "
+                      "sys.argv=[sys.argv[1],sys.argv[2],sys.argv[3]]; "
+                      "runpy.run_path(sys.argv[0],run_name='__main__')")
+                argv=[argv[0],'-B','-c',code,argv[2],argv[3],argv[4]]
+            return original(argv,*args,**kwargs)
+        try:
+            with patch.object(supervisor,'start',side_effect=capture_unknown), patch('engineering.parallel_control.supervisor.subprocess.Popen',side_effect=delayed):
+                _,_,_,process=self.start(supervisor,binding,attempt)
+            self.assertEqual(unknown_tokens,[process.start_token])
+            self.assertEqual(len(guard_spawns),1)
+            self.assertEqual(supervisor.reconcile('a').process_ref,process)
+            self.assertEqual(json.loads((supervisor.root/'a'/'starting.json').read_text())['start_token'],process.start_token)
+            self.until(lambda: supervisor.inspect(process).confirmed_terminal,timeout=8)
+            self.assertEqual(count.read_text(),'x')
+            self.assertEqual(len(list(supervisor.root.glob('*/terminal.json'))),1)
+        finally:
+            # Allow the bounded fake worker to finish even on RED; do not kill unknown PIDs.
+            time.sleep(3)
+
+    def test_uncertain_start_never_respawns_or_accepts_wrong_token(self):
+        from unittest.mock import Mock
+        supervisor,binding,attempt=self.setup_runner()
+        start=Mock(side_effect=StartUnknown('original-token'))
+        supervisor.reconcile=Mock(return_value=type('Observation',(),{'process_ref':None,'state':'UNKNOWN'})())
+        with self.assertRaises(StartUnknown) as raised:
+            start_and_reconcile(start,supervisor,attempt,timeout=.05)
+        self.assertEqual(raised.exception.start_token,'original-token')
+        start.assert_called_once_with()
+        self.assertTrue(all(call.args == ('a',) for call in supervisor.reconcile.call_args_list))
+        supervisor.reconcile=Mock(return_value=type('Observation',(),{
+            'process_ref':type('Ref',(),{'start_token':'other-token'})(),'state':'RUNNING'})())
+        with self.assertRaisesRegex(AssertionError,'token mismatch'):
+            start_and_reconcile(lambda: (_ for _ in ()).throw(StartUnknown('original-token')),supervisor,attempt,timeout=.05)
+
+    def test_fixture_rejects_terminal_starting_and_changed_identity(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import Mock
+        supervisor,binding,attempt=self.setup_runner()
+        ref=ProcessRef(start_token='same',pid=123,start_identity='i',boot_identity='b',runner_ref='synthetic')
+        wrong=replace(ref,start_identity='different')
+        def obs(state, process=ref): return NS(state=state,process_ref=process)
+        def client_for(state, process=ref):
+            return NS(snapshot=Mock(return_value=NS(attempts=[NS(attempt_id='a',state=state,process_ref=process)])))
+        supervisor.reconcile=Mock(return_value=obs('EXITED'))
+        with self.assertRaisesRegex(AssertionError,'terminal'):
+            start_and_reconcile(lambda: ref,supervisor,attempt,timeout=.05)
+        supervisor.reconcile=Mock(return_value=obs('RUNNING'))
+        with self.assertRaisesRegex(AssertionError,'control process identity mismatch'):
+            start_and_reconcile(lambda: ref,supervisor,attempt,client=client_for('RUNNING',wrong),timeout=.05)
+        supervisor.reconcile=Mock(side_effect=[obs('RUNNING'),obs('RUNNING',wrong)])
+        with self.assertRaisesRegex(AssertionError,'fresh process identity mismatch'):
+            start_and_reconcile(lambda: ref,supervisor,attempt,client=client_for('RUNNING'),timeout=.05)
+        supervisor.reconcile=Mock(return_value=obs('RUNNING'))
+        supervisor.publish_control=Mock(return_value=NS(status='ok'))
+        def unknown(): raise StartUnknown('same')
+        with self.assertRaises(StartUnknown):
+            start_and_reconcile(unknown,supervisor,attempt,client=client_for('STARTING',None),timeout=.05)
+        supervisor.publish_control.assert_called_once()
+
     def test_actual_contract_identity_and_idempotent_restart(self):
         supervisor,binding,attempt,process=self.start()
         self.assertIsInstance(process,ProcessRef)
@@ -343,8 +477,80 @@ class P1ConnectionTests(unittest.TestCase):
         return attempt,binding
     def launch(self,script="import time; print('ready',flush=True); time.sleep(20)"):
         attempt,binding=self.claim(script)
-        self.process=self.supervisor.start_controlled(attempt,binding,client=self.client,repo_id='r')
+        self.process=start_and_reconcile(lambda: self.supervisor.start_controlled(attempt,binding,client=self.client,repo_id='r'),self.supervisor,attempt,client=self.client)
         return attempt,binding
+    def test_publication_unknown_never_returns_stale_active_handle(self):
+        from unittest.mock import patch
+        from engineering.parallel_control.runners import ProcessObservation
+        count=self.repo/'starts'
+        script=(f"from pathlib import Path; import time; p=Path({str(count)!r}); "
+                "p.write_text(p.read_text()+'x' if p.exists() else 'x'); time.sleep(20)")
+        attempt,binding=self.claim(script)
+        real_start=self.supervisor.start_controlled
+        real_reconcile=self.supervisor.reconcile
+        guard_spawns=[]
+        original_popen=subprocess.Popen
+        def counted(argv,*args,**kwargs):
+            if '--guard' in argv: guard_spawns.append(1)
+            return original_popen(argv,*args,**kwargs)
+        patcher=None
+        def start_then_lose_observation():
+            nonlocal patcher
+            self.process=real_start(attempt,binding,client=self.client,repo_id='r')
+            self.until(count.exists)
+            observations=[0]
+            def observe(a):
+                observations[0]+=1
+                if observations[0] == 1: return real_reconcile(a)
+                return ProcessObservation(process_ref=self.process,state='UNKNOWN',reason='process_identity_unverified')
+            patcher=patch.object(self.supervisor,'reconcile',side_effect=observe)
+            patcher.start()
+            raise StartUnknown(self.process.start_token)
+        try:
+            with patch('engineering.parallel_control.supervisor.subprocess.Popen',side_effect=counted):
+                with self.assertRaises(StartUnknown) as error:
+                    start_and_reconcile(start_then_lose_observation,self.supervisor,attempt,client=self.client,timeout=.3)
+            self.assertEqual(error.exception.start_token,self.process.start_token)
+            current=self.client.snapshot('r').attempts[0]
+            self.assertEqual(current.state,'UNKNOWN')
+            self.assertEqual(current.process_ref,self.process)
+            self.assertEqual(guard_spawns,[1])
+            self.assertEqual(count.read_text(),'x')
+        finally:
+            if patcher is not None: patcher.stop()
+
+    def test_late_controlled_ack_publishes_same_process_once(self):
+        from unittest.mock import patch
+        count=self.repo/'starts'
+        gate=self.repo/'gate'
+        script=(f"from pathlib import Path; import time; p=Path({str(count)!r}); "
+                f"p.write_text(p.read_text()+'x' if p.exists() else 'x')\nwhile not Path({str(gate)!r}).exists(): time.sleep(.02)")
+        original=subprocess.Popen
+        spawns=[]
+        def delayed(argv,*args,**kwargs):
+            if '--guard' in argv:
+                spawns.append(1)
+                code=("import runpy,sys,time; time.sleep(3.5); "
+                      "sys.argv=[sys.argv[1],sys.argv[2],sys.argv[3]]; "
+                      "runpy.run_path(sys.argv[0],run_name='__main__')")
+                argv=[argv[0],'-B','-c',code,argv[2],argv[3],argv[4]]
+            return original(argv,*args,**kwargs)
+        try:
+            with patch('engineering.parallel_control.supervisor.subprocess.Popen',side_effect=delayed):
+                attempt,binding=self.launch(script)
+            self.assertEqual(len(spawns),1)
+            current=self.client.snapshot('r').attempts[0]
+            self.assertEqual(current.state,'RUNNING')
+            self.assertEqual(current.process_ref,self.process)
+            self.assertEqual(self.supervisor.reconcile(attempt.attempt_id).process_ref,self.process)
+            self.until(count.exists)
+            self.assertEqual(count.read_text(),'x')
+            gate.touch()
+            self.until(lambda: self.supervisor.inspect(self.process).confirmed_terminal)
+            self.assertEqual(len(list(self.supervisor.root.glob('*/terminal.json'))),1)
+        finally:
+            gate.touch()
+
     def test_socket_claim_spawn_receipt_release_and_event_payload(self):
         from engineering.parallel_control.contracts import ReleaseResources
         attempt,binding=self.launch("import time; print('complete',flush=True); time.sleep(.2)")
