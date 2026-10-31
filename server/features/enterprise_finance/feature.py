@@ -17,16 +17,61 @@ from server.shared.transport import ApiError
 
 class HostFinance:
     """Connect the frozen privileged host operation via a trusted selector resolver."""
-    def __init__(self, host_call, selector_for_auth):
+    def __init__(self, host_call, selector_for_auth, *, approval_actions=None):
         self.host_call, self.selector_for_auth = host_call, selector_for_auth
+        self.approval_actions = approval_actions
 
     def call(self, operation, args, auth):
-        selector = self.selector_for_auth(auth)
+        is_approval = operation in ('import_approve_read', 'import_approve_processing')
+        if is_approval and (type(auth) is not dict or auth.get('authenticated') is not True or any(type(auth.get(k)) is not str or not auth[k].strip() or auth[k] != auth[k].strip() for k in ('principal','profile'))):
+            raise ApiError(401, 'AUTH_REQUIRED', 'Trusted host identity is required')
+        try:
+            selector = self.selector_for_auth(auth)
+        except Exception as error:
+            if is_approval:
+                status = 403 if isinstance(error, PermissionError) or getattr(error, 'status', None) == 403 else 503
+                raise ApiError(status, 'FINANCE_APPROVAL_UNAVAILABLE', 'Finance approval is unavailable') from None
+            raise
         if not isinstance(selector, str) or not selector.strip():
             raise ApiError(503, 'FINANCE_SESSION_UNAVAILABLE', 'Trusted session binding unavailable')
+        if is_approval:
+            if type(args) is not dict or set(args) != {'request_id'} or type(args['request_id']) is not str or not args['request_id'] or args['request_id'] != args['request_id'].strip() or len(args['request_id']) > 256:
+                raise ApiError(400, 'INVALID_FINANCE_REQUEST', 'Invalid finance request fields')
+            admit = getattr(self.approval_actions, 'admit', None)
+            if not callable(admit):
+                raise ApiError(503, 'FINANCE_APPROVAL_UNAVAILABLE', 'Finance approval is unavailable')
+            try:
+                envelope = admit(selector=selector, operation=operation, request_id=args['request_id'], identity=deepcopy(auth))
+                if type(envelope) is not dict or set(envelope) != {'payload','credential'} or type(envelope['payload']) is not dict or not envelope['credential']:
+                    raise ValueError('invalid envelope')
+                if self.selector_for_auth(deepcopy(auth)) != selector:
+                    raise PermissionError('binding changed')
+            except PermissionError:
+                raise ApiError(403, 'FINANCE_DENIED', 'Finance authorization denied') from None
+            except Exception:
+                raise ApiError(503, 'FINANCE_APPROVAL_UNAVAILABLE', 'Finance approval is unavailable') from None
+            args = {'request_id':args['request_id'], 'authenticated_action':deepcopy(envelope)}
         try:
-            return self.host_call('enterprise_finance', dict(selector=selector, operation=operation, args=args))
-        except ApiError:
+            result = self.host_call('enterprise_finance', dict(selector=selector, operation=operation, args=args))
+            if is_approval:
+                # Do not relay arbitrary host data, selectors or signed action envelopes.
+                if type(result) is not dict or set(result) != {'version','outcome','reason','payload'} or result.get('version') != 'c-f/1.0' or result.get('outcome') not in ('success','denial','failure','unknown','conflict','processing'):
+                    raise ApiError(502, 'INVALID_FINANCE_RESPONSE', 'Invalid finance response')
+                if result['outcome'] == 'success':
+                    payload = result.get('payload')
+                    if result['reason'] is not None or type(payload) is not dict or payload.get('request_id') != args['request_id'] or payload.get('state') not in ('AWAITING_READ','AWAITING_PROCESSING','APPROVED','UNKNOWN','COMPLETE','DENIED'):
+                        raise ApiError(502, 'INVALID_FINANCE_RESPONSE', 'Invalid finance response')
+                    safe = {'request_id':payload['request_id'],'state':payload['state']}
+                    if payload['state'] == 'COMPLETE':
+                        safe.update({k:payload.get(k) for k in ('document_id','revision','attempt','digest')})
+                    result = dict(version='c-f/1.0',outcome='success',reason=None,payload=safe)
+                else:
+                    result = dict(version='c-f/1.0',outcome=result['outcome'],reason='审批结果未确认',payload=None)
+            return result
+        except ApiError as error:
+            if is_approval:
+                status = error.status if error.status in (400,403,502,503) else 503
+                raise ApiError(status, 'FINANCE_APPROVAL_REJECTED', 'Finance approval is unavailable') from None
             raise
         except Exception as error:
             # The Core wire exposes finite codes; never forward its message or selector.

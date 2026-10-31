@@ -19,11 +19,21 @@ class PrivilegedClient:
         return self.host.call(operation, request or {}, privileged=True)
 
 
+def _bind_finance_approval_actions(service, approval_actions):
+    """Compose an explicit host-owned admitter into an existing Core adapter."""
+    if approval_actions is None:
+        return service
+    from server.features.enterprise_finance.feature import HostFinance
+    if not isinstance(service, HostFinance) or not callable(getattr(approval_actions, 'admit', None)):
+        raise ValueError('finance_approval_host_binding_required')
+    return HostFinance(service.host_call, service.selector_for_auth, approval_actions=approval_actions)
+
+
 def create_application(core_host, *, root, identity_for, verify_session,
                        native_for, selectors, target_role=None,
                        native_session_stores=None,
                        preference_profiles=None, memory_grants=(),
-                       genui_capability_provider=None, services=None, **ports):
+                       genui_capability_provider=None, services=None, finance_approval_actions=None, **ports):
     from deploy.mimi_cli.ui26_host import compose, MemoryPort, NativeSessionOwnership
     from server.features.mimi_today_brief.adapter import BoundCoreTools
     from server.features.mimi_memory.feature import MemoryBackend
@@ -103,6 +113,8 @@ def create_application(core_host, *, root, identity_for, verify_session,
         if name in app.services:
             raise ValueError('duplicate_host_service:' + name)
         app.services[name] = value
+    if finance_approval_actions is not None:
+        app.services['enterprise_finance'] = _bind_finance_approval_actions(app.services.get('enterprise_finance'), finance_approval_actions)
     app.register_features()
     # HTTP JSON capacity includes base64 expansion of the actual Core policy.
     materials = app.services.get('attachments')
