@@ -11,6 +11,7 @@ and link_case_object attaches the returned context_id with type admin_phase.
 The builder does not write, grant authority, apply a decision or close a Case.
 """
 import uuid
+from copy import deepcopy
 
 from . import contracts as c, case_persistence as p
 
@@ -90,12 +91,13 @@ def get_cases(conn, include_closed=False, *, owner_ref, scope):
     return [dict(zip(p.CASE_ROW_FIELDS, row)) for row in rows]
 
 
-def link_case_object(conn, args, now, *, owner_ref, scope):
+def link_case_object(conn, args, now, *, owner_ref, scope, authority=None, host_map=None):
     """Internal typed five-field relation helper, with current actual authority.
 
     args exactly case_id/object_kind/object_id/relation_type/source_ref.
     Task/Waiting/Event: legacy/shared only. Context: exact stored owner AND scope.
-    Material/Evidence: authority_unavailable. source_ref grants no permission.
+    Material/Evidence: injected host map and current Core read ticket; default denies.
+    source_ref grants no permission. Real host must fence decision and effect.
     Identical five-field links return the same successful relation receipt and
     never duplicate rows; a different type/source creates a distinct relation.
     This is relation identity retry, NOT a separate request-key command ledger.
@@ -105,7 +107,7 @@ def link_case_object(conn, args, now, *, owner_ref, scope):
     p._transaction(conn)
     args = c.validate_case_relation(args)
     p.require_object_authority(conn, "case", args["case_id"], owner_ref=owner_ref, scope=scope)
-    p.require_object_authority(conn, args["object_kind"], args["object_id"], owner_ref=owner_ref, scope=scope)
+    p.require_object_authority(conn, args["object_kind"], args["object_id"], owner_ref=owner_ref, scope=scope, authority=authority, host_map=host_map)
     row = conn.execute("SELECT " + ",".join(RELATION_FIELDS) + " FROM case_relations "
                        "WHERE case_id=? AND object_kind=? AND object_id=? AND relation_type=? AND source_ref IS ? "
                        "ORDER BY created_at,relation_id LIMIT 1",
@@ -115,14 +117,15 @@ def link_case_object(conn, args, now, *, owner_ref, scope):
         relation = dict(zip(RELATION_FIELDS, row))
     else:
         relation = p.insert_case_relation(conn, args, now, relation_id=uuid.uuid4().hex,
-                                         owner_ref=owner_ref, scope=scope)
+                                         owner_ref=owner_ref, scope=scope, authority=authority, host_map=host_map)
     return {"applied": True, "reason": None, "relation": relation}
 
 
 def get_case_relations(conn, case_id, *, owner_ref, scope):
     """Read typed links only after resolving the Case's actual scoped authority.
 
-    Returns original seven-field relation rows in created_at/relation_id order.
+    Returns Case-authorized metadata, including target identifiers and source refs,
+    even if target access is revoked, in created_at/relation_id order.
     A stored relation records a link, not ongoing permission to consume its target:
     the consuming domain must refresh target authority before reading/deriving.
     """
@@ -130,6 +133,31 @@ def get_case_relations(conn, case_id, *, owner_ref, scope):
     rows = conn.execute("SELECT " + ",".join(RELATION_FIELDS) + " FROM case_relations WHERE case_id=? "
                         "ORDER BY created_at,relation_id", (case_id,)).fetchall()
     return [dict(zip(RELATION_FIELDS, row)) for row in rows]
+
+
+def read_case_material(conn, case_id, object_kind, object_id, *, owner_ref, scope,
+                       authority, host_map, read_target):
+    """Read a linked target through a trusted host callback under the grant lock.
+
+    Host owns map and callback, resolving the exact mapped material; neither is
+    supplied by a model. Association and metadata do not grant read access.
+    """
+    from .material_authority import MaterialAuthority
+    if object_kind not in ('material', 'evidence') or not isinstance(authority, MaterialAuthority):
+        _abort('authority_unavailable')
+    with authority._fence(), authority.lock:
+        p.require_object_authority(conn, 'case', case_id, owner_ref=owner_ref, scope=scope)
+        if not conn.execute('SELECT 1 FROM case_relations WHERE case_id=? AND object_kind=? AND object_id=?',
+                            (case_id, object_kind, object_id)).fetchone():
+            _abort('not_found')
+        mapped = p.require_object_authority(conn, object_kind, object_id, owner_ref=owner_ref, scope=scope,
+                                            authority=authority, host_map=host_map)
+        value = read_target(deepcopy(mapped['material']))
+        if host_map.get((object_kind, object_id)) != mapped:
+            _abort('authority_unavailable')
+        p.require_object_authority(conn, object_kind, object_id, owner_ref=owner_ref, scope=scope,
+                                   authority=authority, host_map={(object_kind, object_id): mapped})
+        return value
 
 
 def admin_phase_context_args(case_id, phase, *, source_ref, expected_version, request_key):

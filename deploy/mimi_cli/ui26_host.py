@@ -245,7 +245,7 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
             feed_providers=None, preference_profiles=None, routine_providers=None,
             routine_bindings=(), memory_grants=(), registry=None, observations=None,
             materials=None, material_registry_factory=None, asr_executor=None, mm_bindings=None, native_asr=None, notification=None, approval=None,
-            clock=None, source_bindings=None, routine_producer_selectors=None, enterprise=None, native_ui26_source=None):
+            clock=None, source_bindings=None, routine_producer_selectors=None, enterprise=None, native_ui26_source=None, finance_import=None, schedule=None):
     """Return concrete services for App, reusing exactly core_host.store.
 
     legacy_scopes explicitly authorizes access to the WHOLE legacy Core store:
@@ -345,7 +345,7 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
             request_authority=authority.request if authority is not None else None)
     if notification:
         from adapters.notify.ui26_notifications import (NotificationService, NotificationSources,
-            TrustedChannels, ReservedOutbox, NotificationHost)
+            TrustedChannels, ReservedOutbox, NotificationHost, NotificationError)
         # Existing native outbox only. No consumer/thread is started by composition.
         service['notifications'] = NotificationService(store,
             ReservedOutbox(notification['spool_dir'], source='ui26'),
@@ -361,6 +361,31 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
             return {'protected':service['notifications'].lookup_outbox(request['outbox_id']) is not None}
         if 'ui26_notification_lookup' not in core_host.ui26_hosts:
             core_host.bind_ui26('ui26_notification_lookup',notification_lookup)
+    if schedule is not None:
+        required={'server','notification_identity_for','can_read','channel_for','quiet_for'}
+        if (not notification or not isinstance(schedule,dict) or
+                not required <= set(schedule) or set(schedule) - required - {'tick_seconds'}):
+            raise ValueError('trusted_schedule_configuration_required')
+        server=schedule['server']
+        if getattr(server,'services',None) is not core_host or getattr(core_host,'native_enterprise_bindings',None) is None:
+            raise ValueError('trusted_schedule_core_mismatch')
+        _,admission,_=server.configure_native_schedule_runtime(service['notifications'],identity_for=identity_for,
+            notification_identity_for=schedule['notification_identity_for'],can_read=schedule['can_read'],
+            channel_for=schedule['channel_for'],quiet_for=schedule['quiet_for'],clock=clock)
+        def schedule_request(request):
+            if (not isinstance(request,dict) or set(request)!={'selector','operation','args'} or
+                    request['operation']!='queue' or not isinstance(request['selector'],str) or
+                    not isinstance(request['args'],dict) or
+                    set(request['args'])!={'event_id','version','advance_seconds','channel'}):
+                raise ServiceRejected('invalid_schedule_request')
+            try:
+                result=admission.queue(request['selector'],now=clock(),**request['args'])
+            except (PermissionError,NotificationError) as exc:
+                raise ServiceRejected('schedule_admission_denied') from exc
+            server._schedule_wakeup.set()
+            return result
+        server.enable_schedule_tick(schedule.get('tick_seconds',1.0))
+        core_host.bind_ui26('ui26_schedule_reminders',schedule_request)
     if approval:
         from deploy.hermes.patch_hermes_approval import create_core_approval_service, install_native_approval_bridge
         service['approval'] = create_core_approval_service(store, approval['transport'], approval['action_bindings'])
@@ -436,7 +461,26 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
                 actual = actual['core']
                 operations = GroupsService.OPERATIONS
             core_host.bind_ui26(domain, SelectorDomain(actual, identity_for, operations))
-    if enterprise is not None:
+    if finance_import is not None:
+        if enterprise is not None:
+            raise ValueError('duplicate_enterprise_binding')
+        if 'attachments' not in service or 'ui26.native_material_source' not in service:
+            raise ValueError('finance_import_requires_native_attachments')
+        if not isinstance(finance_import, dict):
+            raise ValueError('invalid_finance_import_options')
+        options = dict(finance_import)
+        provider_factory = options.pop('native_provider_factory', None)
+        if provider_factory is not None:
+            if not callable(provider_factory) or 'native_provider' in options:
+                raise ValueError('invalid_native_finance_provider_factory')
+            options['native_provider'] = provider_factory(service['ui26.native_material_source'])
+            if options['native_provider'] is None:
+                raise ValueError('native_finance_provider_factory_unconfigured')
+        from deploy.mimi_cli.finance_import_factory import bind_finance_import
+        service['enterprise'], service['enterprise.finance_import_port'] = bind_finance_import(
+            core_host, bindings=core_host.native_enterprise_bindings,
+            materials=service['attachments'], **options)
+    elif enterprise is not None:
         from deploy.mimi_cli.enterprise_service import bind_enterprise
         service['enterprise'] = bind_enterprise(core_host, **enterprise)
     return service

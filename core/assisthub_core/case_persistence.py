@@ -52,18 +52,32 @@ def load_case(conn, case_id, *, owner_ref, scope):
     return dict(zip(CASE_ROW_FIELDS, row)) if row is not None else None
 
 
-def require_object_authority(conn, object_kind, object_id, *, owner_ref, scope):
-    """D06 actual target resolution; return None or raise a typed refusal.
+def require_object_authority(conn, object_kind, object_id, *, owner_ref, scope, authority=None, host_map=None):
+    """D06 actual target resolution; raise a typed refusal if unavailable.
 
     Task/waiting/event authority is legacy/shared only. Context/Case must match
-    their actual stored binding. Material/evidence are unavailable, even if an
-    ID happens to exist elsewhere. This does not check mutable CAS/freshness.
+    their actual stored binding. Material/evidence require a trusted host mapping
+    to an existing Core material read ticket. Return the checked private snapshot
+    for those targets; this check alone is not a read fence.
     """
     c.validate_host_binding(owner_ref, scope)
     c._nonblank(object_id, "object_id")
     c._require(object_kind in c.RELATION_OBJECT_KINDS + ("case",), "unsupported authority object_kind")
     if object_kind in ("material", "evidence"):
-        _refuse("authority_unavailable")
+        from copy import deepcopy
+        from .material_authority import MaterialAuthority
+        try:
+            entry = deepcopy(host_map[(object_kind, object_id)])
+            if not isinstance(authority, MaterialAuthority) or entry['owner_ref'] != owner_ref or entry['scope'] != scope:
+                _refuse('authority_unavailable')
+            check = {k: entry[k] for k in ('ticket', 'binding', 'material')}
+            check['action'] = 'read'
+            allowed = authority.call('check', check, None).get('allowed') is True
+        except Exception:
+            allowed = False
+        if not allowed:
+            _refuse("authority_unavailable")
+        return entry
     if object_kind in ("task", "waiting", "event") and (owner_ref, scope) != ("legacy", "shared"):
         _refuse("authority_unavailable")
     # Identifiers are selected only from this finite local mapping, never labels.
@@ -76,7 +90,7 @@ def require_object_authority(conn, object_kind, object_id, *, owner_ref, scope):
         _refuse("authority_unavailable")
 
 
-def insert_case_relation(conn, args, now, *, relation_id, owner_ref, scope):
+def insert_case_relation(conn, args, now, *, relation_id, owner_ref, scope, authority=None, host_map=None):
     """Insert one validated five-field relation -> seven-field row dict.
 
     S supplies relation identity and replay policy. Polymorphic targets are
@@ -87,7 +101,7 @@ def insert_case_relation(conn, args, now, *, relation_id, owner_ref, scope):
     args = c.validate_case_relation(args)
     c._nonblank(relation_id, "relation_id")
     require_object_authority(conn, "case", args["case_id"], owner_ref=owner_ref, scope=scope)
-    require_object_authority(conn, args["object_kind"], args["object_id"], owner_ref=owner_ref, scope=scope)
+    require_object_authority(conn, args["object_kind"], args["object_id"], owner_ref=owner_ref, scope=scope, authority=authority, host_map=host_map)
     result = {"relation_id": relation_id, **args, "created_at": _stamp(now)}
     columns = ("relation_id", "case_id", "object_kind", "object_id", "relation_type", "source_ref", "created_at")
     conn.execute("INSERT INTO case_relations VALUES (?,?,?,?,?,?,?)", [result[k] for k in columns])

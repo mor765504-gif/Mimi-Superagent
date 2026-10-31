@@ -50,9 +50,11 @@ class NotificationFence:
             return
         fd = self.acquire()
         self._local.fd = fd
+        self._local.token = object()
         try:
             yield fd
         finally:
+            del self._local.token
             del self._local.fd
             os.close(fd)
 

@@ -84,8 +84,20 @@ class GroupsService:
         }[operation]
         if set(payload) - allowed:
             raise GroupError(400, 'INVALID_INPUT', 'Unexpected operation fields')
-        with self.store._lock:
+        # Capture this thread's pre-existing ownership, before reentering the
+        # existing fence; acquiring it here is not proof the caller held it.
+        from .memory_service import _WriterFence
+        writer_fence = self.store._lock
+        caller_held = (isinstance(writer_fence, _WriterFence) and
+                       getattr(writer_fence.local, 'depth', 0) > 0)
+        with writer_fence:
             conn = self.store.conn
+            if conn.in_transaction:
+                if operation not in ('list','get','session_access','session_binding'):
+                    raise RuntimeError('group_write_requires_outermost_transaction')
+                if not caller_held:
+                    raise RuntimeError('group_read_requires_held_writer_fence')
+                return self._call(conn, operation, payload, identity, owner, profile)
             conn.execute('BEGIN' if operation in ('list','get','session_access','session_binding') else 'BEGIN IMMEDIATE')
             try:
                 result = self._call(conn, operation, payload, identity, owner, profile)

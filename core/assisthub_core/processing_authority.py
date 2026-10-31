@@ -7,6 +7,7 @@ Only a separately signed explicit processing event can open this gate; the
 native signer must obtain actual processing consent before signing this purpose.
 """
 from copy import deepcopy
+import json
 import re
 from time import monotonic
 from uuid import uuid4
@@ -81,7 +82,7 @@ class ProcessingAuthority:
         if 'ui26_native' in source:
             if row.get('ui26_read_approval') != source['ui26_native'].get('approval'):
                 raise PermissionError('ui26_read_approval_changed')
-            parent.ui26_native_source.processing_event(source, row['event'])
+            parent.ui26_native_source.processing_event(source, row['event'], json.loads(row['binding']))
         if row['connection'] not in parent.sources:
             raise PermissionError('held_processing_source_required')
 
@@ -132,7 +133,7 @@ class ProcessingAuthority:
                     any(event[k] != source['event'][k] for k in ('sender', 'chat', 'profile'))):
                 raise PermissionError('native_processing_consent_mismatch')
             if 'ui26_native' in source:
-                parent.ui26_native_source.processing_event(source, event)
+                parent.ui26_native_source.processing_event(source, event, args['binding'])
             claims = packet['credential']['claims']
             lifetime = claims['expires'] - parent.verifier.clock()
             if not 0 < lifetime <= 300:
