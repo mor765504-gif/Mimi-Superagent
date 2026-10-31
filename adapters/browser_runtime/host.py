@@ -1,0 +1,468 @@
+"""Owner-loop composition of an existing C-B browser, without browser creation."""
+import asyncio
+import base64
+from concurrent.futures import TimeoutError as FutureTimeout
+from copy import deepcopy
+import inspect
+import math
+import struct
+import threading
+import time
+from types import MappingProxyType
+import uuid
+import zlib
+
+from assisthub_core import enterprise_contracts as cb
+from .engine import BoundBrowserSession
+from .takeover import AtomicSessionAuthority
+
+
+class BrowserHostError(Exception):
+    def __init__(self, status, code):
+        self.status, self.code = status, code
+        super().__init__(code)
+
+
+def _error(status, code):
+    return BrowserHostError(status, code)
+
+
+def _text(value):
+    return type(value) is str and bool(value) and value == value.strip() and len(value) <= 256 and '\x00' not in value
+
+
+class BrowserHostService:
+    """Trusted registrations and all browser effects live on a single owner loop."""
+    def __init__(self, loop, authorizer, *, clock=time.monotonic, timeout=30, reconcile_verifier=None):
+        if not isinstance(loop, asyncio.AbstractEventLoop) or not loop.is_running() or loop.is_closed():
+            raise ValueError('running_owner_loop_required')
+        if not callable(authorizer) or not callable(clock) or type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError('invalid_host_configuration')
+        if reconcile_verifier is not None and not callable(reconcile_verifier):
+            raise ValueError('invalid_reconcile_verifier')
+        self.loop, self.authorizer, self.clock, self.timeout = loop, authorizer, clock, timeout
+        self.reconcile_verifier = reconcile_verifier
+        self._bindings, self._handles = {}, {}
+        self._closed = False
+        self._uncertain = threading.Event()
+        self._shutdown_task = None
+        self._shutdown_cancelled = False
+
+    def _owner_loop(self):
+        try:
+            return asyncio.get_running_loop() is self.loop
+        except RuntimeError:
+            return False
+
+    async def register(self, *, principal, profile, session_id, reference, bound, authority, viewport, close_callback):
+        if not self._owner_loop():raise RuntimeError('owner_loop_required')
+        if self._closed or not all(_text(x) for x in (principal, profile, session_id)) or not callable(close_callback):
+            raise ValueError('invalid_registration')
+        if type(bound) is not BoundBrowserSession or type(authority) is not AtomicSessionAuthority or bound.authority is not authority or bound.engine is not authority.engine:
+            raise ValueError('invalid_browser_binding')
+        if (bound._validate_request is not cb.validate_cb_operational_request or bound._validate_result is not cb.validate_cb_result or
+            authority._validate_request is not cb.validate_cb_operational_request or authority._validate_result is not cb.validate_cb_result or authority._version != cb.CB_VERSION):
+            raise ValueError('invalid_browser_contract')
+        cb.validate_cb_operational_request(dict(operation='observe',actor=reference['identity'],session=reference,closed=False))
+        if type(viewport) is not dict or set(viewport) != {'width','height'} or type(viewport['width']) is not int or type(viewport['height']) is not int or not 1 <= viewport['width'] <= 2048 or not 1 <= viewport['height'] <= 1536:
+            raise ValueError('invalid_viewport')
+        scope=(principal,profile,session_id)
+        self._authorize(scope)
+        current=await authority.query()
+        self._authorize(scope)
+        if current != dict(session=reference,closed=False,status='confirmed') or any(bound._identity[k] != reference[k] for k in bound._identity):
+            raise ValueError('stale_browser_binding')
+        if scope in self._bindings or any(v['authority'] is authority or v['bound'].engine is bound.engine for v in self._bindings.values()):
+            raise ValueError('duplicate_browser_binding')
+        self._bindings[scope]=dict(scope=scope,bound=bound,authority=authority,reference=deepcopy(reference),viewport=dict(viewport),close=close_callback,lock=asyncio.Lock(),closing=False,uncertain=threading.Event(),uncertainty_guard=threading.Lock(),uncertainty_seq=0)
+
+    def call(self, operation, payload, identity):
+        if self._owner_loop():raise _error(503,'BROWSER_UNAVAILABLE')
+        if not self.loop.is_running() or self.loop.is_closed():raise _error(503,'BROWSER_UNAVAILABLE')
+        if type(payload) is not dict:raise _error(400,'BROWSER_BAD_REQUEST')
+        if type(identity) is not dict:raise _error(401,'AUTH_REQUIRED')
+        payload,identity=dict(payload),dict(identity)
+        ticket={'timed_out':threading.Event(),'binding':None}
+        future=asyncio.run_coroutine_threadsafe(self._call(operation,payload,identity,ticket),self.loop)
+        try:return future.result(self.timeout)
+        except FutureTimeout:
+            ticket['timed_out'].set()
+            binding=ticket['binding']
+            if binding is None:self._uncertain.set()
+            else:
+                with binding['uncertainty_guard']:
+                    binding['uncertainty_seq']+=1
+                    binding['uncertain'].set()
+            # Do not cancel the in-flight effect or release its fence.
+            raise _error(503,'BROWSER_UNKNOWN') from None
+        except BrowserHostError:raise
+        except Exception:raise _error(503,'BROWSER_UNKNOWN') from None
+
+    def _identity(self, identity):
+        if type(identity) is not dict or identity.get('authenticated') is not True or not _text(identity.get('principal')) or not _text(identity.get('profile')):
+            raise _error(401,'AUTH_REQUIRED')
+        return identity['principal'],identity['profile']
+
+    def _authorize(self, scope):
+        try:allowed=self.authorizer(principal=scope[0],profile=scope[1],session_id=scope[2])
+        except Exception:allowed=False
+        if allowed is not True:raise _error(403,'BROWSER_DENIED')
+
+    def _unknown(self, binding):
+        return self._uncertain.is_set() or binding['uncertain'].is_set()
+
+    def _attach(self, ticket, binding):
+        ticket['binding']=binding
+        if ticket['timed_out'].is_set():
+            with binding['uncertainty_guard']:
+                binding['uncertainty_seq']+=1
+                binding['uncertain'].set()
+            raise _error(503,'BROWSER_UNKNOWN')
+
+    @staticmethod
+    def _validate_current(binding, current):
+        try:
+            bound,authority=binding['bound'],binding['authority']
+            if (bound.authority is not authority or bound.engine is not authority.engine or
+                    type(current) is not dict or set(current)!={'session','closed','status'} or
+                    type(current['closed']) is not bool or current['status'] not in ('confirmed','unknown')):
+                raise ValueError('binding_changed')
+            ref=current['session']
+            cb.validate_cb_operational_request(dict(operation='observe',actor=ref['identity'],session=ref,closed=current['closed']))
+            if any(ref[k]!=binding['reference'][k] for k in BoundBrowserSession._identity_fields):
+                raise ValueError('binding_changed')
+        except Exception:
+            binding['uncertain'].set()
+            raise _error(503,'BROWSER_UNKNOWN') from None
+
+    @staticmethod
+    def _fields(payload, keys):
+        if type(payload) is not dict or set(payload)!=set(keys):raise _error(400,'BROWSER_BAD_REQUEST')
+
+    @staticmethod
+    def _state(binding, row, current, uncertain):
+        ref=current['session'];owner=ref['control_owner']
+        return dict(version='browser-ui/1',handle=row['handle'],generation=ref['generation'],
+            control='agent' if owner==ref['identity'] else ('self' if owner==row['actor'] else 'other'),
+            status='closed' if current['closed'] else ('unknown' if uncertain or current['status']=='unknown' else 'confirmed'),viewport=dict(binding['viewport']))
+
+    @staticmethod
+    def _result(result):
+        if result['outcome']=='success':return
+        if result['outcome']=='unknown':raise _error(503,'BROWSER_UNKNOWN')
+        if result['reason']=='stale':raise _error(409,'BROWSER_STALE')
+        raise _error(403,'BROWSER_DENIED')
+
+    def _timer(self, row):
+        if row.get('timer') is not None:row['timer'].cancel()
+        row['timer']=self.loop.call_later(max(0,row['deadline']-self.clock()),self._start_expiry,row['handle'])
+
+    def _start_expiry(self, handle):
+        if handle in self._handles:asyncio.create_task(self._expire(handle))
+
+    async def _expire(self, handle):
+        row=self._handles.get(handle)
+        if row is None:return
+        binding=row['binding']
+        async with binding['lock']:
+            if self._handles.get(handle) is not row:return
+            if self.clock() < row['deadline']:
+                self._timer(row);return
+            self._handles.pop(handle,None)
+            if self._unknown(binding):return
+            current=await binding['authority'].query()
+            try:self._validate_current(binding,current)
+            except BrowserHostError:return
+            ref=current['session']
+            if current['status']=='unknown':return
+            if row['owned_generation']==ref['generation'] and ref['control_owner']==row['actor']:
+                try:self._authorize(binding['scope'])
+                except BrowserHostError:
+                    binding['uncertain'].set()
+                    return
+                try:self._result(await binding['bound'].release(row['actor'],ref))
+                except BaseException:binding['uncertain'].set()
+
+    async def _call(self, operation, payload, identity, ticket):
+        if self._closed:raise _error(503,'BROWSER_UNAVAILABLE')
+        principal,profile=self._identity(identity)
+        if operation in ('context','open'):
+            self._fields(payload,('session_id',))
+            if not _text(payload['session_id']):raise _error(400,'BROWSER_BAD_REQUEST')
+            scope=(principal,profile,payload['session_id']);self._authorize(scope)
+            binding=self._bindings.get(scope)
+            if binding is not None:self._attach(ticket,binding)
+            if operation=='context':
+                if binding is None:return dict(version='browser-ui/1',session_id=scope[2],availability='unconfigured')
+                async with binding['lock']:
+                    self._authorize(scope)
+                    current=await binding['authority'].query()
+                    self._validate_current(binding,current)
+                    self._authorize(scope)
+                    availability='paused' if self._unknown(binding) or current['status']=='unknown' or current['closed'] else 'available'
+                    return dict(version='browser-ui/1',session_id=scope[2],availability=availability)
+            if binding is None:raise _error(503,'BROWSER_UNAVAILABLE')
+            async with binding['lock']:
+                self._authorize(scope)
+                if self._unknown(binding):raise _error(503,'BROWSER_UNKNOWN')
+                current=await binding['authority'].query()
+                self._validate_current(binding,current)
+                self._authorize(scope)
+                if self._unknown(binding):raise _error(503,'BROWSER_UNKNOWN')
+                if current['status']=='unknown':raise _error(503,'BROWSER_UNKNOWN')
+                if current['closed']:raise _error(503,'BROWSER_UNAVAILABLE')
+                if len(self._handles)>=128:raise _error(503,'BROWSER_UNAVAILABLE')
+                handle=uuid.uuid4().hex;now=self.clock()
+                row=dict(handle=handle,actor='opaque:'+uuid.uuid4().hex,binding=binding,deadline=now+30,last_renew=now-10,owned_generation=None,timer=None)
+                self._handles[handle]=row;self._timer(row)
+                return self._state(binding,row,current,False)
+        if operation not in ('status','frame','takeover','release','renew','input','disconnect'):
+            raise _error(400,'BROWSER_BAD_REQUEST')
+        if operation=='status':self._fields(payload,('handle',))
+        elif operation=='input':
+            if type(payload) is not dict or payload.get('kind') not in ('click','key'):raise _error(400,'BROWSER_BAD_REQUEST')
+            self._fields(payload,('handle','generation','kind','x','y') if payload['kind']=='click' else ('handle','generation','kind','key'))
+        else:self._fields(payload,('handle','generation'))
+        handle=payload.get('handle')
+        if type(handle) is not str or len(handle)!=32 or any(x not in '0123456789abcdef' for x in handle):raise _error(400,'BROWSER_BAD_REQUEST')
+        if operation!='status' and (type(payload['generation']) is not int or payload['generation']<1):raise _error(400,'BROWSER_BAD_REQUEST')
+        row=self._handles.get(handle)
+        if row is None:raise _error(410,'BROWSER_HANDLE_EXPIRED')
+        binding=row['binding'];scope=binding['scope']
+        if (principal,profile)!=scope[:2]:raise _error(403,'BROWSER_DENIED')
+        self._attach(ticket,binding)
+        async with binding['lock']:
+            if self._handles.get(handle) is not row:raise _error(410,'BROWSER_HANDLE_EXPIRED')
+            if self.clock()>=row['deadline']:
+                # Drop only on the owner loop; cleanup remains serialized.
+                self.loop.call_soon(self._start_expiry,handle)
+                raise _error(410,'BROWSER_HANDLE_EXPIRED')
+            self._authorize(scope)
+            current=await binding['authority'].query()
+            self._validate_current(binding,current)
+            self._authorize(scope)
+            if self.clock()>=row['deadline']:
+                self.loop.call_soon(self._start_expiry,handle)
+                raise _error(410,'BROWSER_HANDLE_EXPIRED')
+            if operation=='status':return self._state(binding,row,current,self._unknown(binding))
+            if self._unknown(binding) or current['status']=='unknown':raise _error(503,'BROWSER_UNKNOWN')
+            ref=current['session']
+            if ref['generation']!=payload['generation']:raise _error(409,'BROWSER_STALE')
+            if current['closed']:raise _error(410,'BROWSER_HANDLE_EXPIRED')
+            if operation=='renew':
+                now=self.clock()
+                if now-row['last_renew']<10:raise _error(400,'BROWSER_BAD_REQUEST')
+                row['last_renew']=now;row['deadline']=now+30;self._timer(row)
+                return self._state(binding,row,current,False)
+            if operation=='disconnect':
+                released=False
+                if row['owned_generation']==ref['generation'] and ref['control_owner']==row['actor']:
+                    result=await binding['bound'].release(row['actor'],ref);self._result(result);released=True
+                self._handles.pop(handle,None);row['timer'].cancel()
+                return dict(released=released)
+            if operation=='takeover':
+                result=await binding['bound'].takeover(row['actor'],ref);self._result(result);row['owned_generation']=result['session']['generation']
+            elif operation=='release':
+                result=await binding['bound'].release(row['actor'],ref);self._result(result);row['owned_generation']=None
+            else:
+                if operation=='input' and payload['kind']=='click':
+                    x,y=payload['x'],payload['y'];v=binding['viewport']
+                    if any(type(n) not in (int,float) or not math.isfinite(n) for n in (x,y)) or not 0<=x<v['width'] or not 0<=y<v['height']:raise _error(400,'BROWSER_BAD_REQUEST')
+                    effect=lambda:binding['bound'].engine.click(x,y)
+                elif operation=='input':
+                    key=payload['key']
+                    if type(key) is not str or not key or len(key)>128 or '\x00' in key:raise _error(400,'BROWSER_BAD_REQUEST')
+                    effect=lambda:binding['bound'].engine.key(key)
+                else:effect=binding['bound'].engine.screenshot
+                denied=[False];expired=[False]
+                async def guarded():
+                    if self._unknown(binding):raise _error(503,'BROWSER_UNKNOWN')
+                    if self.clock()>=row['deadline']:
+                        expired[0]=True
+                        raise _error(410,'BROWSER_HANDLE_EXPIRED')
+                    try:self._authorize(scope)
+                    except BrowserHostError:
+                        denied[0]=True
+                        raise
+                    return await effect()
+                result,value=await binding['bound']._execute('observe' if operation=='frame' else 'input',row['actor'],ref,guarded)
+                if expired[0]:
+                    self.loop.call_soon(self._start_expiry,handle)
+                    raise _error(410,'BROWSER_HANDLE_EXPIRED')
+                if denied[0]:raise _error(403,'BROWSER_DENIED')
+                self._result(result)
+                if operation=='frame':
+                    v=binding['viewport']
+                    if (type(value) is not bytes or not 33<=len(value)<=4*1024*1024 or value[:8]!=b'\x89PNG\r\n\x1a\n' or value[8:16]!=b'\x00\x00\x00\rIHDR' or struct.unpack('>II',value[16:24])!=(v['width'],v['height']) or struct.unpack('>I',value[29:33])[0]!=(zlib.crc32(value[12:29]) & 0xffffffff)):
+                        raise _error(503,'BROWSER_UNAVAILABLE')
+                    current=await binding['authority'].query()
+                    self._validate_current(binding,current);self._authorize(scope)
+                    if self._unknown(binding):raise _error(503,'BROWSER_UNKNOWN')
+                    if current['status']=='unknown':raise _error(503,'BROWSER_UNKNOWN')
+                    if current['session']!=result['session'] or current['closed']!=result['closed']:
+                        raise _error(409,'BROWSER_STALE')
+                    state=self._state(binding,row,current,False)
+                    encoded=base64.b64encode(value).decode('ascii')
+                    if self.clock()>=row['deadline']:
+                        self.loop.call_soon(self._start_expiry,handle)
+                        raise _error(410,'BROWSER_HANDLE_EXPIRED')
+                    return dict(state=state,frame=dict(mime='image/png',data_base64=encoded,width=v['width'],height=v['height']))
+            current=await binding['authority'].query()
+            self._validate_current(binding,current);self._authorize(scope)
+            if self._unknown(binding):raise _error(503,'BROWSER_UNKNOWN')
+            return self._state(binding,row,current,False)
+
+    async def agent_call(self, *, principal, profile, session_id, reference, operation, payload):
+        if not self._owner_loop():raise RuntimeError('owner_loop_required')
+        scope=(principal,profile,session_id);binding=self._bindings.get(scope)
+        if binding is None:raise _error(503,'BROWSER_UNAVAILABLE')
+        async with binding['lock']:
+            self._authorize(scope)
+            if self._unknown(binding):raise _error(503,'BROWSER_UNKNOWN')
+            current=await binding['authority'].query()
+            self._validate_current(binding,current)
+            if self._unknown(binding) or current['status']=='unknown':raise _error(503,'BROWSER_UNKNOWN')
+            self._authorize(scope)
+            if current['session']!=reference:raise _error(409,'BROWSER_STALE')
+            if operation=='navigate' and type(payload) is dict and set(payload)=={'url'} and _text(payload['url']):
+                effect=lambda:binding['bound'].engine.navigate(payload['url'])
+            elif operation=='key' and type(payload) is dict and set(payload)=={'key'} and type(payload['key']) is str and payload['key'] and len(payload['key'])<=128 and '\x00' not in payload['key']:
+                effect=lambda:binding['bound'].engine.key(payload['key'])
+            elif operation=='click' and type(payload) is dict and set(payload)=={'x','y'}:
+                x,y=payload['x'],payload['y'];v=binding['viewport']
+                if any(type(n) not in (int,float) or not math.isfinite(n) for n in (x,y)) or not 0<=x<v['width'] or not 0<=y<v['height']:raise _error(400,'BROWSER_BAD_REQUEST')
+                effect=lambda:binding['bound'].engine.click(x,y)
+            else:raise _error(400,'BROWSER_BAD_REQUEST')
+            denied=[False]
+            async def guarded():
+                if self._unknown(binding):raise _error(503,'BROWSER_UNKNOWN')
+                try:self._authorize(scope)
+                except BrowserHostError:
+                    denied[0]=True
+                    raise
+                return await effect()
+            result,value=await binding['bound']._execute('input',reference['identity'],reference,guarded)
+            if denied[0]:raise _error(403,'BROWSER_DENIED')
+            self._result(result);return result,value
+
+    async def reconcile(self, *, principal, profile, session_id, reference, bound, authority):
+        """Install an independently host-reconciled authority for the same engine.
+
+        This trusted-only method does not inspect browser state or infer that an
+        uncertain effect succeeded. The host must establish that state first.
+        """
+        if not self._owner_loop():raise RuntimeError('owner_loop_required')
+        if self._closed or self._uncertain.is_set():raise _error(503,'BROWSER_UNKNOWN')
+        reference=deepcopy(reference)
+        scope=(principal,profile,session_id);binding=self._bindings.get(scope)
+        if binding is None:raise _error(503,'BROWSER_UNAVAILABLE')
+        async with binding['lock']:
+            self._authorize(scope)
+            old=await binding['authority'].query()
+            self._validate_current(binding,old)
+            if not binding['uncertain'].is_set() and old['status']!='unknown':
+                raise ValueError('reconciliation_not_required')
+            if (type(bound) is not BoundBrowserSession or type(authority) is not AtomicSessionAuthority or
+                    bound.authority is not authority or bound.engine is not authority.engine or
+                    bound.engine is not binding['bound'].engine or
+                    bound._validate_request is not cb.validate_cb_operational_request or bound._validate_result is not cb.validate_cb_result or
+                    authority._validate_request is not cb.validate_cb_operational_request or authority._validate_result is not cb.validate_cb_result or authority._version!=cb.CB_VERSION):
+                raise ValueError('invalid_browser_binding')
+            if any(other is not binding and (other['authority'] is authority or other['bound'].engine is bound.engine)
+                   for other in self._bindings.values()):
+                raise ValueError('duplicate_browser_binding')
+            cb.validate_cb_operational_request(dict(operation='observe',actor=reference['identity'],session=reference,closed=False))
+            current=await authority.query()
+            self._authorize(scope)
+            if (current!=dict(session=reference,closed=False,status='confirmed') or
+                    any(reference[k]!=binding['reference'][k] or bound._identity[k]!=reference[k] for k in bound._identity) or
+                    reference['generation']<old['session']['generation'] or reference['control_owner']!=reference['identity']):
+                raise ValueError('invalid_reconciled_browser_state')
+            verifier=self.reconcile_verifier
+            if not callable(verifier):raise _error(503,'BROWSER_UNKNOWN')
+            old_authority=binding['authority'];engine=binding['bound'].engine
+            with binding['uncertainty_guard']:
+                uncertainty_seq=binding['uncertainty_seq']
+            try:
+                verdict=verifier(scope=scope,old_reference=MappingProxyType(deepcopy(old['session'])),
+                    proposed_reference=MappingProxyType(deepcopy(reference)),engine=engine,
+                    old_authority=old_authority,new_authority=authority)
+                if inspect.isawaitable(verdict):verdict=await verdict
+            except asyncio.CancelledError:
+                binding['uncertain'].set()
+                raise
+            except Exception:
+                binding['uncertain'].set()
+                raise _error(503,'BROWSER_UNKNOWN') from None
+            if verdict is not True:
+                binding['uncertain'].set()
+                raise _error(503,'BROWSER_UNKNOWN')
+            try:
+                old_after=await old_authority.query()
+                new_after=await authority.query()
+                self._authorize(scope)
+            except BaseException:
+                binding['uncertain'].set()
+                raise
+            if (self._closed or self._uncertain.is_set() or binding['authority'] is not old_authority or
+                    binding['bound'].authority is not old_authority or old_authority.engine is not engine or
+                    binding['bound'].engine is not engine or bound.authority is not authority or
+                    bound.engine is not engine or authority.engine is not engine or
+                    any(bound._identity[k]!=reference[k] for k in bound._identity) or
+                    bound._validate_request is not cb.validate_cb_operational_request or bound._validate_result is not cb.validate_cb_result or
+                    authority._validate_request is not cb.validate_cb_operational_request or authority._validate_result is not cb.validate_cb_result or authority._version!=cb.CB_VERSION or
+                    old_after!=old or new_after!=current):
+                binding['uncertain'].set()
+                raise _error(503,'BROWSER_UNKNOWN')
+            with binding['uncertainty_guard']:
+                if binding['uncertainty_seq']!=uncertainty_seq:
+                    binding['uncertain'].set()
+                    raise _error(503,'BROWSER_UNKNOWN')
+                for handle,row in list(self._handles.items()):
+                    if row['binding'] is binding:
+                        row['timer'].cancel();self._handles.pop(handle)
+                binding['reference']=deepcopy(reference);binding['bound']=bound;binding['authority']=authority
+                binding['uncertain'].clear()
+
+    async def shutdown(self):
+        if not self._owner_loop():raise RuntimeError('owner_loop_required')
+        if self._shutdown_task is None:
+            self._closed=True
+            for row in tuple(self._handles.values()):row['timer'].cancel()
+            self._shutdown_task=self.loop.create_task(self._shutdown_owned())
+        try:
+            result = await asyncio.shield(self._shutdown_task)
+            if self._shutdown_cancelled or self._uncertain.is_set():
+                raise _error(503,'BROWSER_UNKNOWN')
+            return result
+        except asyncio.CancelledError:
+            self._shutdown_cancelled=True
+            self._uncertain.set()
+            raise
+
+    async def _shutdown_owned(self):
+        unknown=False
+        for binding in self._bindings.values():
+            async with binding['lock']:
+                if binding['uncertain'].is_set():unknown=True
+                if self._shutdown_cancelled:
+                    binding['uncertain'].set();unknown=True
+                    break
+                binding['closing']=True
+                try:
+                    value=binding['close']()
+                    if inspect.isawaitable(value):value=await value
+                    if value is not None:raise ValueError('unverifiable_close_result')
+                except asyncio.CancelledError:
+                    binding['uncertain'].set();unknown=True
+                except Exception:
+                    binding['uncertain'].set();unknown=True
+                if self._shutdown_cancelled:
+                    binding['uncertain'].set();unknown=True
+                if not binding['uncertain'].is_set():
+                    for handle,row in list(self._handles.items()):
+                        if row['binding'] is binding:self._handles.pop(handle)
+                if self._shutdown_cancelled:break
+        if unknown:
+            self._uncertain.set()
+            raise _error(503,'BROWSER_UNKNOWN')
