@@ -10,9 +10,9 @@ D0.3 的 C0 在派工或接班前必须读 [C0-RUNBOOK](../plans/2026-10-28-d03-
 
 详细CONTROL/PARALLEL/RUNTIME使用指南内的固定来源 `31faf9811b587fe1fd071bf1ed585d097fb32fa6`，不能因main已有指南就认定原PR #416全部合入或已施工。本次只发布文档入口，没有修改现场派工器、启动worker、确认40路实跑或桌面自动接班，也不认定现场没有正在运行的D0.3。C0核对原run/owner/工件与后续相关差量，继承原deadline、预算和有效证据，不重启或重计时，不建立第二本账。
 
-D0.3 宿主候选的 main 对齐与本地定向验证见 [Host canonical 262](../reports/d03-20261029/HOST-CANONICAL-262.md)：固定源码 `6061248` 上 53 项、4 个子测试通过（exit 0）；旧超时仍保留，新远端检查、合并及生产状态分开核对。
+D0.3 当前有界进展见 [C0 V33](../reports/d03-20261029/C0-E7-ACTIVE-CONTINUATION-V33.md)：原 all36/run/T0/累计记录继续，不设截止时间。Host439、UI35、Mac440 和 Native issuer442 已按各自范围正常合入；完整 D0.3 仍未验收完成。
 
-D0.3 UI26 原生授权增量候选见 [Native issuer325](../reports/d03-20261029/UI26-NATIVE-ISSUER-325.md)：当前分支中8项、5个子测试通过（exit0），旧反例和 school-lark 范围保留；实际 U01、首次导入浏览器组合、远端检查与合并另计。
+[Schema41 候选](../reports/d03-20261029/SCHEMA41-363.md)已通过 C0 实际111项 Core、3项完整源码提取/离线生命周期和1项安装清单检查；main 仍为38，远端检查及正常合并另计。财报真实浏览器五个隔离场景通过，重开恢复仍失败；Linux Core0/School995 委托链路八场景通过，但全 Gateway、Core 硬崩溃及最终版本组合仍待验收。原调度、客户、资源、豆包 App 与生产边界保留。
 
 ## 当前结论
 
