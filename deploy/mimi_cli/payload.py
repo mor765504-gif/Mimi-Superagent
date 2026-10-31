@@ -226,6 +226,9 @@ REGISTERED_CORE_FILES = (
     'core/assisthub_core/schema_v36.sql',
     'core/assisthub_core/schema_v37.sql',
     'core/assisthub_core/schema_v38.sql',
+    'core/assisthub_core/schema_v39.sql',
+    'core/assisthub_core/schema_v40.sql',
+    'core/assisthub_core/schema_v41.sql',
 )
 
 # Known UI26 source siblings outside that lifecycle closure. Recognize only these
