@@ -54,6 +54,7 @@ class MaterialAuthority:
         self.sources = {}; self.grants = {}; self.tickets = {}
         self.closed = False
         self.ui26_asr = None
+        self.ui26_native_source = None
         self.derivations = None
         self.extraction_capability = None
         self.enterprise_watch_listener = None
@@ -61,6 +62,12 @@ class MaterialAuthority:
         self.manual = ManualAuthority(self)
         from .processing_authority import ProcessingAuthority
         self.processing = ProcessingAuthority(self)
+
+    def register_ui26_native_source(self, delegate):
+        with self._fence(), self.lock:
+            if self.closed or self.ui26_native_source is not None or delegate.authority is not self:
+                raise ValueError('ui26_native_source_invalid_or_bound')
+            self.ui26_native_source = delegate
 
     def register_ui26_asr(self, delegate):
         """Trusted host construction only; never a socket/model operation."""
@@ -134,6 +141,10 @@ class MaterialAuthority:
         if (row is None or row['binding'] != binding or not row['active'] or
                 row['generation'] != binding['generation'] or not self._alive(row['connection'])):
             raise PermissionError('current_material_authority_required')
+        if 'ui26_native' in row:
+            if self.ui26_native_source is None:
+                raise PermissionError('ui26_native_source_unconfigured')
+            self.ui26_native_source.revalidate(row)
         if 'ui26_asr' in row:
             self.ui26_asr.current(row)
         return row
@@ -161,6 +172,11 @@ class MaterialAuthority:
                 fields(args, ('original_query', 'processing_query', 'relation', 'action'))
                 self.derivations.check(args['original_query'], args['processing_query'], args['relation'], action=args['action'])
                 return {'allowed': True}
+            if operation in ('ui26_source_issue','ui26_original_issue'):
+                if self.ui26_native_source is None:
+                    raise AuthorityUnavailable('ui26_native_source_unconfigured')
+                return (self.ui26_native_source.source_issue(args, connection) if operation == 'ui26_source_issue'
+                        else self.ui26_native_source.original_issue(args, connection))
             if operation == 'ui26_asr_issue' and self.ui26_asr is not None:
                 return self.ui26_asr.issue(args, connection)
             if (operation == 'begin' and self.ui26_asr is not None and
@@ -229,7 +245,9 @@ class MaterialAuthority:
                 event = self._verify(args, 'material_read'); payload = args['payload']
                 fields(payload, ('binding','material','action','tool','arguments'))
                 row = self._grant(payload['binding'])
-                if (event != row['event'] or payload['action'] != 'read' or
+                if 'ui26_native' in row:
+                    self.ui26_native_source.event(row['ui26_native'].get('approval', {}), event)
+                if (('ui26_native' not in row and event != row['event']) or payload['action'] != 'read' or
                         payload['tool'] not in ('inspect_media','parse_document','transcribe_audio') or
                         not isinstance(payload['arguments'],dict) or
                         payload['arguments'].get('material_ref') != payload['material'] or
@@ -239,6 +257,9 @@ class MaterialAuthority:
                 ticket = uuid4().hex
                 self.tickets[ticket] = dict(connection=row['connection'], binding=dict(row['binding']),
                     material=canonical(payload['material']), action='read')
+                if 'ui26_native' in row:
+                    self.tickets[ticket]['ui26_approval'] = deepcopy(row['ui26_native']['approval'])
+                    self.tickets[ticket]['ui26_event'] = deepcopy(event)
                 return {'ticket':ticket, 'binding':dict(row['binding'])}
             if operation in ('check','release'):
                 fields(args, ('ticket','binding','material','action'))
@@ -246,7 +267,11 @@ class MaterialAuthority:
                 allowed = False
                 if ticket is not None:
                     try:
-                        self._grant(args['binding'])
+                        source = self._grant(args['binding'])
+                        if 'ui26_native' in source:
+                            if ticket.get('ui26_approval') != source['ui26_native']['approval']:
+                                raise PermissionError('ui26_read_approval_changed')
+                            self.ui26_native_source.event(ticket['ui26_approval'], ticket['ui26_event'])
                         allowed = (ticket['binding'] == args['binding'] and
                             ticket['material'] == canonical(args['material']) and args['action'] == ticket['action'])
                     except PermissionError:

@@ -77,7 +77,11 @@ class ProcessingAuthority:
                 monotonic() >= row['deadline'] or
                 not row['issued_at'] <= parent.verifier.clock() < row['expires_at']):
             raise PermissionError('current_processing_authority_required')
-        parent._grant(row['source_binding'])
+        source = parent._grant(row['source_binding'])
+        if 'ui26_native' in source:
+            if row.get('ui26_read_approval') != source['ui26_native'].get('approval'):
+                raise PermissionError('ui26_read_approval_changed')
+            parent.ui26_native_source.processing_event(source, row['event'])
         if row['connection'] not in parent.sources:
             raise PermissionError('held_processing_source_required')
 
@@ -117,6 +121,8 @@ class ProcessingAuthority:
             # A read/upload source event cannot be relabelled as a new approval.
             # Structured approval is attested by the separate signing purpose;
             # native event text alone is never parsed into authority here.
+            if ('ui26_native' in source and event['event_id'] == source['ui26_native'].get('approval', {}).get('event_id')):
+                raise PermissionError('distinct_ui26_processing_approval_required')
             if (consent['kind'] != 'explicit_processing_approval' or
                     consent['event_id'] != event['event_id'] or
                     consent['action'] != args['binding']['operation'] or
@@ -125,6 +131,8 @@ class ProcessingAuthority:
                     not event['text'].strip() or event['text'].lstrip().startswith('/') or
                     any(event[k] != source['event'][k] for k in ('sender', 'chat', 'profile'))):
                 raise PermissionError('native_processing_consent_mismatch')
+            if 'ui26_native' in source:
+                parent.ui26_native_source.processing_event(source, event)
             claims = packet['credential']['claims']
             lifetime = claims['expires'] - parent.verifier.clock()
             if not 0 < lifetime <= 300:
@@ -136,6 +144,8 @@ class ProcessingAuthority:
                 source_binding=deepcopy(source['binding']), connection=source['connection'],
                 event=deepcopy(event), issued_at=claims['issued'], expires_at=claims['expires'],
                 deadline=monotonic() + lifetime)
+            if 'ui26_native' in source:
+                self.tickets[ticket]['ui26_read_approval'] = deepcopy(source['ui26_native']['approval'])
             return dict(ticket=ticket, binding=deepcopy(args['binding']), allowed_actions=list(actions))
         if operation in ('processing_check', 'processing_release'):
             fields(args, ('ticket', 'binding', 'action'))

@@ -245,7 +245,7 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
             feed_providers=None, preference_profiles=None, routine_providers=None,
             routine_bindings=(), memory_grants=(), registry=None, observations=None,
             materials=None, material_registry_factory=None, asr_executor=None, mm_bindings=None, native_asr=None, notification=None, approval=None,
-            clock=None, source_bindings=None, routine_producer_selectors=None, enterprise=None):
+            clock=None, source_bindings=None, routine_producer_selectors=None, enterprise=None, native_ui26_source=None):
     """Return concrete services for App, reusing exactly core_host.store.
 
     legacy_scopes explicitly authorizes access to the WHOLE legacy Core store:
@@ -308,6 +308,11 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
     if materials:
         from adapters.multimodal.ui26_materials import AttachmentMaterials, HermesMessageReader
         service['attachments'] = AttachmentMaterials(core_host, **materials)
+        if native_ui26_source is not None:
+            from deploy.mimi_cli.ui26_native_material import UI26NativeSource
+            source = UI26NativeSource(core_host, service['attachments'], identity_for=identity_for, **native_ui26_source)
+            core_host.material_authority.register_ui26_native_source(source)
+            service['ui26.native_material_source'] = source
         if native_asr is not None:
             from deploy.mimi_cli.ui26_asr_authority import NativeASRAuthority, NativeASRScopeVerifier
             # The verifier is installed at Core construction, never swapped on
