@@ -260,6 +260,11 @@ def register(app):
         'revise': ('POST', '/api/features/enterprise_finance/revise', {'document_id', 'revision', 'cell', 'text', 'request_key'}),
         'revision_status': ('POST', '/api/features/enterprise_finance/revision/status', {'document_id','revision','request_key'}),
         'revision_resume': ('POST', '/api/features/enterprise_finance/revision/resume', {'document_id','revision','request_key'}),
+        'import_prepare': ('POST', '/api/features/enterprise_finance/import/prepare', {'upload_key','request_key','pages'}),
+        'import_approve_read': ('POST', '/api/features/enterprise_finance/import/approve_read', {'request_id'}),
+        'import_approve_processing': ('POST', '/api/features/enterprise_finance/import/approve_processing', {'request_id'}),
+        'import_commit': ('POST', '/api/features/enterprise_finance/import/commit', {'request_id'}),
+        'import_status': ('POST', '/api/features/enterprise_finance/import/status', {'request_id'}),
         'answer': ('POST', '/api/features/enterprise_finance/answer', {'question', 'revision'}),
         'export': ('POST', '/api/features/enterprise_finance/export', {'revision', 'idempotencyKey'}),
     }
@@ -271,12 +276,17 @@ def register(app):
             if operation in ('revision_status','revision_resume') and (type(auth.get('profile')) is not str or not auth['profile'].strip()):
                 raise ApiError(401, 'AUTH_REQUIRED', 'Trusted host identity is required')
             args = {} if operation == 'list_materials' else request.json
-            if not isinstance(args, dict) or set(args) != fields:
+            if not isinstance(args, dict) or (set(args) != fields and not (operation=='import_status' and set(args)=={'upload_key','request_key','pages'})):
                 raise ApiError(400, 'INVALID_FINANCE_REQUEST', 'Invalid finance request fields')
             if request.query:
                 raise ApiError(400, 'INVALID_FINANCE_REQUEST', 'Query parameters are not supported')
             if operation in ('revision_status','revision_resume') and any(type(v) is not str or not v or v!=v.strip() or len(v)>256 for v in args.values()):
                 raise ApiError(400, 'INVALID_FINANCE_REQUEST', 'Invalid recovery request')
+            if operation.startswith('import_'):
+                def ident(x): return type(x) is str and bool(x) and x==x.strip() and len(x)<=256
+                if operation=='import_prepare' or (operation=='import_status' and 'upload_key' in args):
+                    if not ident(args['upload_key']) or not ident(args['request_key']) or type(args['pages']) is not list or not 1<=len(args['pages'])<=128 or any(type(x) is not int or x<1 or x>9007199254740991 for x in args['pages']) or len(set(args['pages']))!=len(args['pages']): raise ApiError(400,'INVALID_FINANCE_REQUEST','Invalid import request')
+                elif not ident(args['request_id']): raise ApiError(400,'INVALID_FINANCE_REQUEST','Invalid import request')
             service = app.services.get('enterprise_finance')
             if service is None or not callable(getattr(service, 'call', None)):
                 raise ApiError(503, 'FINANCE_UNAVAILABLE', 'Finance service is not configured')
@@ -307,6 +317,9 @@ def register(app):
                     valid = valid and isinstance(payload, dict) and payload.get('request_key') == args['request_key'] and payload.get('document_id') == args['document_id'] and payload.get('base_revision') == args['revision'] and type(payload.get('applied')) is bool and isinstance(payload.get('cell'), dict) and isinstance(args.get('cell'), dict) and all(payload['cell'].get(k) == args['cell'].get(k) and type(payload['cell'].get(k)) is int and payload['cell'][k] > 0 for k in ('page','table','row','column')) and isinstance(payload.get('revision'), str) and bool(payload['revision']) and ((payload['revision'] != args['revision']) if payload['applied'] else (payload['revision'] == args['revision']))
                 elif operation in ('revision_status','revision_resume'):
                     valid = valid and type(payload) is dict and set(payload)=={'document_id','revision','request_key','attempt','state','evidence_digest'} and all(payload[k]==args[k] for k in ('document_id','revision','request_key')) and type(payload['attempt']) is int and payload['attempt']==1 and ((payload['state']=='UNKNOWN' and payload['evidence_digest'] is None) or (payload['state']=='COMPLETE' and type(payload['evidence_digest']) is str and re.fullmatch('[0-9a-f]{64}',payload['evidence_digest']) is not None))
+                elif operation.startswith('import_'):
+                    valid = valid and type(payload) is dict and isinstance(payload.get('request_id'),str) and bool(payload['request_id']) and len(payload['request_id'])<=256 and payload.get('state') in ('AWAITING_READ','AWAITING_PROCESSING','APPROVED','UNKNOWN','COMPLETE','DENIED') and ('request_id' not in args or payload['request_id']==args['request_id'])
+                    if valid and payload['state']=='COMPLETE': valid = all(isinstance(payload.get(k),str) and bool(payload[k]) for k in ('document_id','revision')) and type(payload.get('attempt')) is int and payload['attempt']>0 and isinstance(payload.get('digest'),str) and re.fullmatch('[0-9a-f]{64}',payload['digest']) is not None
                 elif operation == 'answer':
                     valid = valid and isinstance(payload, dict) and payload.get('revision') == args['revision'] and isinstance(payload.get('answer'), str) and isinstance(payload.get('citations'), list) and all(isinstance(c, dict) and c.get('revision') == args['revision'] and isinstance(c.get('document_id'), str) and bool(c['document_id']) and isinstance(c.get('text'), str) and c.get('verification_status') == 'unverified' and all(type(c.get(k)) is int and c[k] > 0 for k in ('page','table','row','column')) for c in payload['citations'])
                 elif operation == 'export':
