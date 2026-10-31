@@ -13,11 +13,12 @@ import tempfile
 
 MARKER='assisthub-native-material-authority-v1'
 LEGACY_SCHOOL_HASH='e96ba0f99742111705e1dc989c8774abd37e80bf21631aeaef34035413d57874'
-STUDENT_HASH='2e407a45a0724293ac528d493f91487d7bbe8d848370ce6439faba3729af8a67'
+STUDENT_HASH='d041b0184ef51b7f6e5df33a5b1949b4ce03a96ac73fd2cd9a4e2885783dd0a9'
 PREVIOUS_SCHOOL_HASH='90a2218cbd4c29230840da91cd93f5935a18094cb3cd507c31286a6261101bef'
 RECENT_SCHOOL_HASH='748c28cfd8aaf64a7474aea0631d7abc818458b0e31ad5b1671980a03dc71fa9'
 PREVIOUS_ASR_SCHOOL_HASH='fe5b514456560a3be79c1d0c2639f4bd4beed08893d17b860d823487a5558d8f'
-SCHOOL_HASH='2e407a45a0724293ac528d493f91487d7bbe8d848370ce6439faba3729af8a67'
+PREVIOUS_308_SCHOOL_HASH='2e407a45a0724293ac528d493f91487d7bbe8d848370ce6439faba3729af8a67'
+SCHOOL_HASH='d041b0184ef51b7f6e5df33a5b1949b4ce03a96ac73fd2cd9a4e2885783dd0a9'
 SOURCE_HASHES=('5e66d8b1b7c6c28e471e84b51c57a55415fa30c3df3df5701ddc65a3b8a6b386', 'f7c442ba84bc50fa83f70e8be64944ddd06172dc1491a5a2aff3568aa41d0c3e', '0e36e373dee80a697be9438206c8e090ad1ff976e576060ead54967f74fb3c26', '862a96374235d9d95e60837196a70e733909819366a55917a907f8ab50f90ab2',
     '8c48d1adc247477a6d6ff1eb2df1119a3c5d406757e1c1cbdc175fdf284f99f3',
     'e516f330ccdb95cf279d2047913ab37a84d13f3b331c57f4756324a7c5fbc4d4')
@@ -196,7 +197,7 @@ def strip_source(source):
     """Remove only our exact audited wrapper for existing installers' composition."""
     if MARKER not in source:return source
     helpers=[template.replace('SCHOOL_HASH_PENDING',h) for template in (HELPERS,OLD_HELPERS)
-             for h in (SCHOOL_HASH,PREVIOUS_ASR_SCHOOL_HASH,RECENT_SCHOOL_HASH,PREVIOUS_SCHOOL_HASH,LEGACY_SCHOOL_HASH)]+[PREVIOUS_HELPERS]
+             for h in (SCHOOL_HASH,PREVIOUS_308_SCHOOL_HASH,PREVIOUS_ASR_SCHOOL_HASH,RECENT_SCHOOL_HASH,PREVIOUS_SCHOOL_HASH,LEGACY_SCHOOL_HASH)]+[PREVIOUS_HELPERS]
     matches=[h for h in helpers if source.count(h)==1]
     if len(matches)!=1:raise ValueError('material_native_helper_drift')
     helper=matches[0]
@@ -214,6 +215,7 @@ def strip_source(source):
     # Restore only the exact Student callback binding changed by this wrapper.
     # Existing Student/stop installers can then validate their original bytes.
     return result.replace('!= "'+SCHOOL_HASH+'"','!= "'+STUDENT_HASH+'"').replace(
+        '!= "'+PREVIOUS_308_SCHOOL_HASH+'"','!= "'+STUDENT_HASH+'"').replace(
         '!= "'+PREVIOUS_ASR_SCHOOL_HASH+'"','!= "'+STUDENT_HASH+'"').replace(
         '!= "'+RECENT_SCHOOL_HASH+'"','!= "'+STUDENT_HASH+'"').replace(
         '!= "'+PREVIOUS_SCHOOL_HASH+'"','!= "'+STUDENT_HASH+'"').replace(
@@ -242,8 +244,9 @@ def patched_source(source):
         'class GatewayInboundMixin:\n'+HELPERS.replace('SCHOOL_HASH_PENDING',SCHOOL_HASH),1)
     result=result.replace('!= "'+STUDENT_HASH+'"','!= "'+SCHOOL_HASH+'"')
     compile(result,'gateway/run_inbound.py','exec')
-    old_templates=[OLD_HELPERS.replace('SCHOOL_HASH_PENDING',h) for h in (SCHOOL_HASH,PREVIOUS_ASR_SCHOOL_HASH,RECENT_SCHOOL_HASH,PREVIOUS_SCHOOL_HASH,LEGACY_SCHOOL_HASH)]
+    old_templates=[OLD_HELPERS.replace('SCHOOL_HASH_PENDING',h) for h in (SCHOOL_HASH,PREVIOUS_308_SCHOOL_HASH,PREVIOUS_ASR_SCHOOL_HASH,RECENT_SCHOOL_HASH,PREVIOUS_SCHOOL_HASH,LEGACY_SCHOOL_HASH)]
     old_templates.append(HELPERS.replace('SCHOOL_HASH_PENDING',PREVIOUS_ASR_SCHOOL_HASH))
+    old_templates.append(HELPERS.replace('SCHOOL_HASH_PENDING',PREVIOUS_308_SCHOOL_HASH))
     if MARKER in source and result!=source and PREVIOUS_HELPERS not in source and not any(h in source for h in old_templates):
         raise ValueError('material_native_partial_or_drift')
     return result

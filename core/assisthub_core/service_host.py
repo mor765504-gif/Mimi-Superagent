@@ -20,9 +20,9 @@ from .memory_service import MemoryService, validate_memory_bindings
 from .interpretation import MailInterpretationService, StudentDeadlineService, validate_mail_bindings
 
 SERVICE_OPS = ('research', 'resources', 'learning', 'skills_release', 'promotions', 'learning_host', 'materials', 'memory', 'state_interpretation', 'student_admin', 'material_authority')
-HOST_ONLY_OPS = ('learning_host', 'skills_release', 'materials', 'memory', 'state_interpretation', 'student_admin', 'material_authority')
+HOST_ONLY_OPS = ('asr_archive_commit', 'learning_host', 'skills_release', 'materials', 'memory', 'state_interpretation', 'student_admin', 'material_authority')
 from .core_protocol import UI26_HOST_OPS, ENTERPRISE_HOST_OPS
-SERVICE_OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS
+SERVICE_OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS + ('asr_archive_commit',)
 HOST_ONLY_OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS
 RESEARCH_OPERATIONS = frozenset(('create_research_request', 'begin_attempt',
     'cancel_research_request', 'attempt_active', 'record_research_result',
@@ -69,6 +69,7 @@ class CoreServiceHost:
         self.store = store
         self.ui26_hosts = dict(ui26_hosts or {})
         self.enterprise_hosts = {}
+        self.asr_completion = None
         if set(self.ui26_hosts) - set(UI26_HOST_OPS):
             raise ValueError("unknown_ui26_host_domain")
         from .material_authority import MaterialAuthority
@@ -152,6 +153,9 @@ class CoreServiceHost:
     def call(self, domain, request, *, privileged=False, p34_authenticated=False, connection=None):
         if domain in HOST_ONLY_OPS and not privileged:
             raise ServiceRejected("host_channel_required")
+        if domain == 'asr_archive_commit':
+            if self.asr_completion is None: raise ServiceUnavailable('asr_completion_unconfigured')
+            return self.asr_completion.call(request)
         if domain in ENTERPRISE_HOST_OPS:
             handler = self.enterprise_hosts.get(domain)
             if handler is None:

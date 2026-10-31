@@ -18,7 +18,7 @@ def tools_list():
             tool('parse_document', 'Parse native text locally with locators. Scanned pages report an OCR gap; provider OCR requires independent MM-PROCESS/1 parent and exact batch grants. Retain job_ref to resume the same PDF/options. ' + host.load_pdf_reader()[1],
                  {'material_ref': material, 'options': options}, ['material_ref']),
             tool('transcribe_audio', 'Transcribe original wav/mp3/flac/ogg audio with current MM-PROCESS/1 authority and durable host ports. Extracted m4a/aac/video tracks require a separate processing contract. Long jobs wait up to the host limit (default 600 s); retain job_ref and resume with the same material/options.',
-                 {'material_ref': material, 'options': options}, ['material_ref']),
+                 {'material_ref': material, 'options': options, 'transcript_target': {'type':'object'}}, ['material_ref']),
             tool('inspect_visual', 'Inspect an original image with current MM-PROCESS/1 authority and durable host ports. Retain job_ref to resume the same question/options without resending. Derived images and video frames are unsupported.',
                  {'material_ref': material, 'question': {'type': 'string'}, 'options': options}, ['material_ref', 'question']),
             tool('analyze_video', 'Video processing is unavailable until separate exact child-attempt processing contracts are wired.',
@@ -31,8 +31,22 @@ def call_tool(name, arguments, *, host_ctx=None):
         raise ValueError('unknown_tool')
     clean=dict(arguments)
     native_extraction=clean.pop('_native_extraction',None)
+    native_completion=clean.pop('_native_completion',None)
+    if 'transcript_target' in clean:
+        return project(unavailable('native_transcript_approval_required'))
     processing_envelope=clean.pop('_processing_turn',None)
     envelope=clean.pop('_material_turn',None)
+    options=clean.get('options',{})
+    target=options.get('_transcript_target') if isinstance(options,dict) else None
+    if target is not None and (native_extraction is None or not isinstance(target,dict) or
+            native_completion!={k:target.get(k) for k in ('transcript_id','expected_revision')}):
+        return project(unavailable('native_completion_admission_required'))
+    if native_completion is not None and (native_extraction is None or name!='transcribe_audio'
+            or not isinstance(native_completion,dict) or set(native_completion)!={'transcript_id','expected_revision'}
+            or not isinstance(native_completion['transcript_id'],str) or not native_completion['transcript_id'].strip()
+            or type(native_completion['expected_revision']) is not int or native_completion['expected_revision']<0
+            or not isinstance(target,dict) or native_completion!={k:target.get(k) for k in ('transcript_id','expected_revision')}):
+        return project(unavailable('native_completion_admission_required'))
     if native_extraction is not None:
         if host_ctx is not None or name != 'transcribe_audio' or processing_envelope is not None or envelope is not None:
             return project(unavailable('native_extraction_admission_required'))
@@ -101,8 +115,13 @@ def call_tool(name, arguments, *, host_ctx=None):
                 result = replace(result, status='unavailable')
         elif name == 'analyze_video':
             result = unavailable('processing_derived_attempts_unsupported')
-        elif name == 'transcribe_audio' and native_extraction is not None and args.get('options',{}).get('job_ref'):
+        elif (name == 'transcribe_audio' and native_extraction is not None and
+              args.get('options',{}).get('job_ref') and material.mime != 'audio/wav'):
             result = asr.reconcile_unknown_attempt(material,args['options'],host_ctx=ctx,envelope=processing_envelope)
+        elif (name == 'transcribe_audio' and native_extraction is not None
+              and args.get('options',{}).get('job_ref') and material.mime=='audio/wav'
+              and (unknown:=asr.reconcile_unknown_original_wav(material,args['options'],host_ctx=ctx,envelope=processing_envelope)) is not None):
+            result=unknown
         elif ctx.get('client') is None or ctx.get('binding', ctx.get('bailian_binding')) is None:
             result = unavailable('bailian_host_binding_unconfigured')
         elif name in ('transcribe_audio', 'inspect_visual'):
@@ -119,6 +138,48 @@ def call_tool(name, arguments, *, host_ctx=None):
                         host_ctx=processing_ctx, client=client)
                 # Includes evidence produced AFTER JobRunner's release callback.
                 result = store.release_final(result)
+        # Exit the MM attempt/publication guard before making Core IPC.
+        if native_completion is not None and result.status == 'ok':
+            from .delegated_sender import complete, CompletionUnknown
+            from .guard_port import GuardDenied
+            socket_path=ctx.get('asr_completion_socket')
+            if not isinstance(socket_path,str):
+                result=unavailable('asr_completion_unconfigured')
+            else:
+                try:
+                    request=dict(handle=native_extraction['handle'],**native_completion)
+                    store=ctx.get('job_store'); registry=ctx.get('material_registry')
+                    from collections.abc import Mapping
+                    job=result.data.get('job') if isinstance(result.data,Mapping) else None
+                    if (store is None or registry is None or material.mime!='audio/wav' or
+                            not isinstance(job,Mapping) or not isinstance(job.get('task_ref'),str) or
+                            not isinstance(result.job_ref,str)):
+                        raise GuardDenied('delegated_original_wav_required')
+                    packet=complete(ctx['material_authority_broker'],store=store,registry=registry,
+                        original=material,handle=request['handle'],transcript_id=request['transcript_id'],
+                        expected_revision=request['expected_revision'],task_ref=job['task_ref'],attempt_id=result.job_ref)
+                    if not isinstance(packet,dict) or set(packet)!={'status','data'} or packet['status']!='ok':
+                        raise GuardDenied('delegated_commit_denied')
+                    receipt=packet['data']
+                    if receipt == {'outcome':'conflict'}:
+                        result=CapabilityResult('failed',None,(),('asr_attempt_intent_conflict',),(),result.job_ref)
+                    elif receipt == {'outcome':'revision_conflict'}:
+                        result=CapabilityResult('failed',None,(),('asr_transcript_revision_conflict',),(),result.job_ref)
+                    elif receipt == {'outcome':'invalid_audio_bounds'}:
+                        result=CapabilityResult('failed',None,(),('asr_audio_bounds_invalid',),(),result.job_ref)
+                    elif (not isinstance(receipt,dict) or set(receipt)!={'outcome','transcript_id','revision'}
+                            or receipt['outcome'] not in ('saved','replayed')
+                            or receipt['transcript_id']!=native_completion['transcript_id']
+                            or type(receipt['revision']) is not int or receipt['revision']<1):
+                        result=CapabilityResult('unknown',None,(),('asr_completion_outcome_unknown',),(),result.job_ref)
+                    else:
+                        result=replace(result,data=dict(result.data,transcript_receipt=receipt))
+                except GuardDenied:
+                    result=CapabilityResult('needs_authorization',None,(),('asr_completion_rejected',),(),result.job_ref)
+                except CompletionUnknown:
+                    result=CapabilityResult('unknown',None,(),('asr_completion_outcome_unknown',),(),result.job_ref)
+                except Exception:
+                    result=CapabilityResult('unknown',None,(),('asr_completion_outcome_unknown',),(),result.job_ref)
     except PermissionError:
         result = CapabilityResult('needs_authorization', None, (), ('media_access_denied',), (), None)
     except ProcessingAuthorityUnavailable:
@@ -137,9 +198,11 @@ def call_tool(name, arguments, *, host_ctx=None):
             try:
                 guard.release()
             except PermissionError:
-                result = CapabilityResult('needs_authorization', None, (), ('media_access_denied',), (), None)
+                if result.status != 'unknown':
+                    result = CapabilityResult('needs_authorization', None, (), ('media_access_denied',), (), None)
             except MaterialAuthorityUnavailable:
-                result = unavailable('current_material_authority_unavailable')
+                if result.status != 'unknown':
+                    result = unavailable('current_material_authority_unavailable')
     return project(result)
 
 

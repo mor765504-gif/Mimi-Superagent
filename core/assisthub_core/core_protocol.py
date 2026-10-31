@@ -53,7 +53,7 @@ MAX_LINE_BYTES = 8 * 1024 * 1024
 OPS = ("p34", "ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions", "research", "resources", "learning", "skills_release", "promotions", "learning_host", "subscription_provider_balance", "materials", "memory", "state_interpretation", "student_admin", "material_authority")
 UI26_HOST_OPS = ('ui26_connections', 'ui26_preferences', 'ui26_routines', 'ui26_notifications', 'ui26_notification_lookup', 'ui26_notification_store_identity', 'ui26_notification_delivery', 'ui26_chat_feedback', 'gu_renderer', 'ui26_groups', 'ui26_goals', 'ui26_feed_state', 'ui26_approval', 'ui26_org_actual', 'ui26_attachments', 'ui26_asr', 'gu_actions')
 ENTERPRISE_HOST_OPS = ('enterprise_finance', 'enterprise_meetings', 'enterprise_access')
-OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS + ('enterprise_watch',)
+OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS + ('enterprise_watch','asr_archive_commit')
 ERROR_CODES = ("BAD_REQUEST", "UNKNOWN_OP", "INTERNAL", "SERVICE_REJECTED", "SERVICE_UNAVAILABLE")
 
 

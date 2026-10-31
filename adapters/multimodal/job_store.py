@@ -177,14 +177,38 @@ class ProcessingJobStore:
             if canonical(meta.get('processing_input')) != canonical(batch):
                 raise PermissionError('processing_pdf_batch_mismatch')
             self._validate_pdf_parent()
+        approved_target=meta.get('approved_transcript_target')
+        if approved_target != self._arguments.get('options',{}).get('_transcript_target'):
+            raise PermissionError('processing_transcript_target_mismatch')
         origin = meta.get('processing_binding')
         # The saved issuance epoch is provenance, not the epoch of a fresh
         # authorization to resume this same job after a legitimate fence.
         if (not isinstance(origin, dict) or set(origin) != set(self._origin)
-                or not isinstance(origin.get('store_epoch'), str) or not origin['store_epoch'].strip()
-                or canonical({k:v for k,v in origin.items() if k != 'store_epoch'})
-                   != canonical({k:v for k,v in self._origin.items() if k != 'store_epoch'})):
+                or not isinstance(origin.get('store_epoch'), str) or not origin['store_epoch'].strip()):
             raise PermissionError('processing_disk_binding_mismatch')
+        original_identity=deepcopy({k:v for k,v in origin.items() if k != 'store_epoch'})
+        current_identity=deepcopy({k:v for k,v in self._origin.items() if k != 'store_epoch'})
+        rebound=False
+        if canonical(original_identity) != canonical(current_identity):
+            # A new held native source can reauthorize the same original WAV
+            # attempt; only its ephemeral task changes, never owner/bytes/options.
+            from .production import PreparedExtractionInvocation, MaterialReadGuard
+            preparation=self._ctx.get('extraction_preparation')
+            guard=self._ctx.get('material_read_guard')
+            old_principal=original_identity.get('principal'); new_principal=current_identity.get('principal')
+            if (not self._resume or self._tool!='transcribe_audio' or self.material_ref.mime!='audio/wav'
+                    or meta.get('derived_relation') is not None or meta.get('source_material_ref') is not None
+                    or type(preparation) is not PreparedExtractionInvocation or type(guard) is not MaterialReadGuard
+                    or not isinstance(old_principal,dict) or not isinstance(new_principal,dict)
+                    or guard.query.get('material')!=self.material_ref.to_dict()):
+                raise PermissionError('processing_disk_binding_mismatch')
+            old_task=old_principal.pop('task',None); new_task=new_principal.pop('task',None)
+            if (not isinstance(old_task,str) or not old_task or not isinstance(new_task,str) or not new_task
+                    or job.task_ref!=old_task or new_task!=self._ctx.get('task_ref')
+                    or canonical(original_identity)!=canonical(current_identity)):
+                raise PermissionError('processing_disk_binding_mismatch')
+            preparation.check()
+            rebound=True
         relation = meta.get('derived_relation')
         if relation is not None:
             origin_arguments = deepcopy(self._arguments)
@@ -198,7 +222,7 @@ class ProcessingJobStore:
                 raise PermissionError('processing_disk_binding_mismatch')
         elif meta.get('material_ref') != self.material_ref.to_dict() or meta.get('source_material_ref') is not None:
             raise PermissionError('processing_disk_binding_mismatch')
-        if job.attempt_id != self.attempt_id or job.task_ref != self._ctx['task_ref']:
+        if job.attempt_id != self.attempt_id or (not rebound and job.task_ref != self._ctx['task_ref']):
             raise PermissionError('processing_disk_binding_mismatch')
 
     def load(self, attempt_id):
@@ -212,6 +236,8 @@ class ProcessingJobStore:
         if metadata.get('derived_relation') is not None or metadata.get('source_material_ref') is not None:
             raise PermissionError('derived_creation_requires_extractor')
         metadata = dict(metadata, processing_binding=deepcopy(self._origin))
+        if self._arguments.get('options',{}).get('_transcript_target') is not None:
+            metadata['approved_transcript_target']=deepcopy(self._arguments['options']['_transcript_target'])
         if 'processing_input' in self._arguments:
             metadata['processing_input'] = deepcopy(self._arguments['processing_input'])
         self._validate_row((job, metadata))
@@ -226,7 +252,7 @@ class ProcessingJobStore:
             raise PermissionError('processing_origin_missing')
         if 'processing_binding' in metadata and canonical(metadata['processing_binding']) != canonical(prior[1]['processing_binding']):
             raise PermissionError('processing_origin_changed')
-        for key in ('processing_input', 'pdf_batches', 'derived_relation', 'material_ref', 'source_material_ref'):
+        for key in ('processing_input', 'pdf_batches', 'derived_relation', 'material_ref', 'source_material_ref', 'approved_transcript_target'):
             if key in prior[1]:
                 if key in metadata and canonical(metadata[key]) != canonical(prior[1][key]):
                     raise PermissionError('processing_origin_changed')

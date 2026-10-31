@@ -567,6 +567,15 @@ class CoreServer:
             raise ValueError('native_notification_host_unavailable')
         self.notification_delivery.port=NativeNotificationPort(self.store,self.notification_fence,bindings,service,identity_for)
 
+    def configure_asr_completion(self, *, broker_socket, mm_root, mm_control_root):
+        """Trusted pre-start composition; wire callers cannot supply store roots."""
+        from .asr_completion import ASRCompletion
+        if self._thread is not None or self.services.asr_completion is not None or self.services.native_enterprise_bindings is None:
+            raise ValueError('asr_completion_host_unavailable')
+        self.services.asr_completion=ASRCompletion(self.store,self.services.native_enterprise_bindings,
+            broker_socket=broker_socket,mm_root=mm_root,mm_control_root=mm_control_root)
+        return self.services.asr_completion
+
     def start(self):
         if self._host_sock_server is not None:
             self._host_thread = threading.Thread(target=self._host_sock_server.serve_forever, daemon=True)

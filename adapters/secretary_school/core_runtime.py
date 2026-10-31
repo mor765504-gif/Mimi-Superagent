@@ -393,6 +393,27 @@ def close_unstarted_core(core):
     core.store.close()
 
 
+def configure_asr_completion_host(core, config, *, material_enabled):
+    """Optional host-only archive resolver; tenant authority remains native/current."""
+    settings=config.get('asr_completion')
+    if settings is None: return None
+    if (not material_enabled or type(settings) is not dict or
+            set(settings)!={'mm_root','mm_control_root'} or
+            not all(isinstance(settings[k],str) and Path(settings[k]).is_absolute() for k in settings)):
+        raise ValueError('asr_completion_host_unconfigured')
+    if core.services.native_enterprise_bindings is None:
+        core.install_native_enterprise_bindings()
+    # PORT336: delegated constructor must not open the School-owned MM store.
+    from assisthub_core.asr_completion import ASRCompletion
+    if core.services.asr_completion is not None or core._thread is not None:
+        raise ValueError('asr_completion_host_unavailable')
+    completion = ASRCompletion(core.store, core.services.native_enterprise_bindings, delegated_only=True)
+    if not callable(getattr(completion, 'call_delegated', None)):
+        raise ValueError('delegated_asr_core_required')
+    core.services.asr_completion = completion
+    return completion
+
+
 def build_runtime(config, *, provider_env, student_selection_loader=None,
         student_selection_authority=None, student_manual_consent=None,
         student_document_consent=None, student_document_context=None,
@@ -458,6 +479,7 @@ def build_runtime(config, *, provider_env, student_selection_loader=None,
         host_socket_path=config['core']['host_socket'],service_scopes=scopes,release_factory=factory,
         mail_bindings=mail_bindings,memory_bindings=memory_bindings,**gateway,**student_shared,**material)
     try:
+        completion = configure_asr_completion_host(core,config,material_enabled=material_enabled)
         from assisthub_core.skills_release.runtime import refresh_visibility
         refresh_visibility(core.store,core.services.release,config['owner'])
         from .core_port import MoodleCorePort
@@ -494,7 +516,18 @@ def build_runtime(config, *, provider_env, student_selection_loader=None,
         if material_enabled and 'student_inputs_file' in config:
             from .native_selection import NativeSelectionProducer
             broker.native_selection_producer = NativeSelectionProducer(core.store, auth, config)
-        ipc=BrokerServer(config['broker_socket'],broker,school_uid=school.pw_uid)
+        delegated_factory = None
+        if completion is not None:
+            from adapters.multimodal import guard_port
+            from .delegated_completion import DelegatedCompletion
+            settings = config['asr_completion']
+            def delegated_factory(preparations):
+                return DelegatedCompletion(school_uid=school.pw_uid, mm_root=settings['mm_root'],
+                    mm_control_root=settings['mm_control_root'], preparations=preparations,
+                    core=completion, guard_api=guard_port)
+        ipc=BrokerServer(config['broker_socket'],broker,school_uid=school.pw_uid,
+                         core_uid=os.geteuid() if completion is not None else None,
+                         delegated_factory=delegated_factory)
         return core,ipc
     except BaseException:
         close_unstarted_core(core);raise
