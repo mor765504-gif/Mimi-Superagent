@@ -48,7 +48,12 @@ class HostFinance:
                     raise PermissionError('binding changed')
             except PermissionError:
                 raise ApiError(403, 'FINANCE_DENIED', 'Finance authorization denied') from None
-            except Exception:
+            except Exception as error:
+                code = getattr(error, 'code', None)
+                if code == 'SERVICE_REJECTED':
+                    raise ApiError(403, 'FINANCE_DENIED', 'Finance authorization denied') from None
+                if code == 'BAD_REQUEST':
+                    raise ApiError(400, 'INVALID_FINANCE_REQUEST', '请求未通过校验，请刷新资料后重试') from None
                 raise ApiError(503, 'FINANCE_APPROVAL_UNAVAILABLE', 'Finance approval is unavailable') from None
             args = {'request_id':args['request_id'], 'authenticated_action':deepcopy(envelope)}
         try:
