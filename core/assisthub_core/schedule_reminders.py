@@ -135,38 +135,5 @@ def query_reminder(journal: Journal, key: str) -> dict | None:
 
 def dispatch_reminder(conn, payload: dict, now: datetime, journal: Journal, notifier: Notifier,
                       quiet_hours: tuple[str, str, str] | None = None) -> dict:
-    """Process a due job. NEW reservation must be committed before notifier call.
-
-    Returns not_due, stale, inactive, expired, quiet, unknown/existing or
-    enqueued. An exception from the producer leaves the reservation UNKNOWN.
-    The caller must not automatically resend an existing reservation.
-    """
-    if now.tzinfo is None or now.utcoffset() is None:
-        raise ValueError('now must include offset')
-    key = reminder_key(payload['event_id'], payload['version'], payload['advance_seconds'], payload['channel'])
-    if payload.get('key') != key:
-        raise ValueError('reminder key mismatch')
-    _validate_destination(payload['channel'])
-    previous = journal.query(key)
-    if previous is not None:
-        return {'status': 'existing', 'key': key, 'delivery': previous}
-    row = conn.execute('SELECT version,status,starts_at,title,ends_at FROM events WHERE event_id=?', (payload['event_id'],)).fetchone()
-    if row is None or row[0] != payload['version']:
-        return {'status': 'stale', 'key': key}
-    if row[1] != 'confirmed':
-        return {'status': 'inactive', 'key': key}
-    starts = _instant(row[2])
-    now_utc = now.astimezone(timezone.utc)
-    if now_utc < starts - timedelta(seconds=payload['advance_seconds']):
-        return {'status': 'not_due', 'key': key}
-    if now_utc >= _instant(row[4]):
-        return {'status': 'expired', 'key': key}
-    if _quiet(now, quiet_hours):
-        return {'status': 'quiet', 'key': key}
-    content = _outgoing_body(row[3], starts, key, payload['channel'])
-    if not journal.reserve(key):
-        return {'status': 'existing', 'key': key, 'delivery': journal.query(key)}
-    outbox_id = notifier.send_markdown(content,
-                                       to=payload['channel'], dedupe_key=key, sensitive=True)
-    journal.record_enqueued(key, outbox_id)
-    return {'status': 'enqueued', 'key': key, 'outbox_id': outbox_id}
+    """Retired unprotected route; existing journals require reconciliation."""
+    raise RuntimeError('protected_schedule_host_required')

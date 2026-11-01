@@ -247,3 +247,46 @@ class SQLiteRepository:
             conn.execute("UPDATE finance_attempts SET state='complete' WHERE job_key=? AND attempt=?", (key, attempt))
             job.update(state='complete', result=deepcopy(result))
             return job
+
+    def lookup_initial_import(self, identity, intent_json, document_id):
+        """Read a receipt only inside a caller-authorized Core transaction.
+
+        This primitive is not an authorization boundary. Verify the historical
+        sourced result independently; newer manual revisions are permitted.
+        """
+        import json
+        from .answers import evidence_digest
+        from .jobs import validate_sourced_result
+        if not self.caller_owned or not self.store.conn.in_transaction:
+            raise RuntimeError('initial_import_requires_caller_transaction')
+        conn = self.store.conn
+        row = conn.execute('SELECT intent_json,document_id,revision,job_key,attempt,evidence_digest '
+            'FROM finance_initial_import_receipts WHERE customer=? AND principal=? AND profile=? AND request_key=?', identity).fetchone()
+        if row is None:
+            return None
+        stored_intent, doc, revision, job_key, attempt, digest = row
+        if stored_intent != intent_json or doc != document_id:
+            raise ValueError('initial_import_key_conflict')
+        document = conn.execute('SELECT 1 FROM finance_documents WHERE document_id=?', (doc,)).fetchone()
+        cells = conn.execute('SELECT cells_json FROM finance_revisions WHERE document_id=? AND revision=?', (doc, revision)).fetchone()
+        job = conn.execute('SELECT document_id,revision,attempt,state,result_json FROM finance_jobs WHERE job_key=?', (job_key,)).fetchone()
+        attempts = conn.execute('SELECT attempt,state FROM finance_attempts WHERE job_key=?', (job_key,)).fetchall()
+        if (not document or not cells or not job or tuple(job[:4]) != (doc,revision,attempt,'complete')
+                or [tuple(x) for x in attempts] != [(attempt,'complete')]
+                or attempt != 1 or job[4] is None):
+            raise ValueError('initial_import_partial_state')
+        try:
+            evidence = validate_sourced_result(json.loads(job[4]), job_key, attempt, doc, revision, json.loads(cells[0]))
+            if evidence_digest(evidence) != digest:
+                raise ValueError('initial_import_digest_mismatch')
+        except (ValueError, TypeError, KeyError) as exc:
+            raise ValueError('initial_import_invalid_evidence') from exc
+        return dict(document_id=doc, revision=revision, state='COMPLETE', attempt=attempt, digest=digest)
+
+    def record_initial_import(self, identity, intent_json, document_id, revision, job_key, attempt, digest):
+        """Insert and verify the receipt in the same protected transaction."""
+        if not self.caller_owned or not self.store.conn.in_transaction:
+            raise RuntimeError('initial_import_requires_caller_transaction')
+        self.store.conn.execute('INSERT INTO finance_initial_import_receipts VALUES (?,?,?,?,?,?,?,?,?,?)',
+                                tuple(identity) + (intent_json, document_id, revision, job_key, attempt, digest))
+        return self.lookup_initial_import(identity, intent_json, document_id)

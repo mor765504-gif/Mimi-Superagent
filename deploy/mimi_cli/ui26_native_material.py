@@ -18,6 +18,7 @@ class UI26NativeSource:
         self.authority, self.materials = core_host.material_authority, materials
         self.identity_for, self.ownership, self.generation_for, self.message_for = identity_for, ownership, generation_for, message_for
         self.bindings = core_host.native_enterprise_bindings
+        self.finance_journal = None
         if self.bindings is None or self.bindings.material_authority is not self.authority:
             raise ValueError('native_enterprise_bindings_required')
 
@@ -50,12 +51,48 @@ class UI26NativeSource:
         return identity, event
 
     def event(self, selection, event):
+        if isinstance(event, dict) and str(event.get('event_id', '')).startswith('ui26-action:'):
+            row, identity, _ = self.finance_action(selection, event)
+            return identity
         identity, message = self.current(selection)
         if (event.get('sender') != identity['principal'] or event.get('profile') != identity['profile'] or
             event.get('chat') != selection['session_id'] or event.get('event_id') != selection['event_id'] or
             event.get('text') != message['content'] or event['text'].lstrip().startswith('/')):
             raise PermissionError('exact_ui26_native_event_required')
         return identity
+
+    def finance_action(self, selection, event):
+        from deploy.mimi_cli.ui26_finance_action_journal import NativeFinanceActionJournal, _canonical
+        if type(self.finance_journal) is not NativeFinanceActionJournal:
+            raise PermissionError('native_finance_journal_unconfigured')
+        candidates = [row for row in self.authority.grants.values() if 'ui26_native' in row and
+            all(row['ui26_native']['selection'].get(k) == selection.get(k)
+                for k in ('selector', 'session_id', 'generation'))]
+        if len(candidates) != 1 or selection.get('event_id') != event.get('event_id'):
+            raise PermissionError('current_finance_action_source_required')
+        row = candidates[0]
+        identity, _ = self.current(row['ui26_native']['selection'])
+        action_id = event['event_id'].removeprefix('ui26-action:')
+        record = self.finance_journal.read(identity, session_id=selection['session_id'], action_id=action_id)
+        intent = record['intent']
+        if (intent['principal'] != identity['principal'] or intent['profile'] != identity['profile'] or
+                intent['session_id'] != selection['session_id'] or intent['generation'] != selection['generation'] or
+                event != dict(sender=identity['principal'],chat=selection['session_id'],profile=identity['profile'],
+                              event_id='ui26-action:'+action_id,text=_canonical(intent))):
+            raise PermissionError('current_finance_action_scope_required')
+        self.check_policy(row)
+        from deploy.mimi_cli.enterprise_native_context import _decode_projection
+        from assisthub_core.enterprise_auth.policy import Policy
+        projection = _decode_projection(self.bindings.read(row))
+        if (projection is None or projection.binding.customer != intent['customer'] or
+                projection.binding.principal != intent['principal'] or
+                projection.binding.session != intent['session_id'] or
+                projection.binding.generation != intent['generation'] or
+                not Policy(type('A', (), {'current':lambda _: projection.authority})()).authorize(
+                    domain=intent['customer'], role=projection.role, object_kind='financial_document',
+                    object_id=intent['document_id'], action='write', now=datetime.now(timezone.utc)).allowed):
+            raise PermissionError('current_finance_action_policy_required')
+        return row, identity, intent
 
     def source_issue(self, packet, connection):
         parent = self.authority
@@ -113,8 +150,17 @@ class UI26NativeSource:
             self.validate_ref(row, ref)
             self.check_policy(row)
 
-    def processing_event(self, row, event):
+    def processing_event(self, row, event, binding=None):
         selection = dict(row['ui26_native']['selection'], event_id=event['event_id'])
+        if event['event_id'].startswith('ui26-action:'):
+            _, _, intent = self.finance_action(selection, event)
+            if intent['action'] != 'processing' or binding is None or intent['material_ref'] != binding['material_ref']:
+                raise PermissionError('current_finance_processing_scope_required')
+            args = dict(material_ref=intent['material_ref'],pages=intent['pages'],document_id=intent['document_id'])
+            digest = hashlib.sha256(json.dumps(args,sort_keys=True,separators=(',', ':'),ensure_ascii=False).encode()).hexdigest()
+            if digest != binding['arguments_sha256']:
+                raise PermissionError('current_finance_processing_scope_required')
+            return
         self.event(selection, event)
 
     def check_policy(self, row):
@@ -143,6 +189,10 @@ class UI26NativeSource:
         if any(selection[k] != old[k] for k in ('selector','session_id','generation')) or selection['event_id'] == old['event_id']:
             raise PermissionError('distinct_ui26_read_approval_required')
         self.event(selection, event)
+        if event['event_id'].startswith('ui26-action:'):
+            _, _, intent = self.finance_action(selection, event)
+            if intent['action'] != 'read' or intent['material_ref'] != ref:
+                raise PermissionError('current_finance_read_scope_required')
         self.validate_ref(row, ref)
         self.check_policy(row)
         if row['ui26_native']['ref'] not in (None, ref):

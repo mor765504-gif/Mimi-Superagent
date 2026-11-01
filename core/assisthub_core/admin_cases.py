@@ -203,7 +203,7 @@ def close_admin_case(conn,args,now,*,owner_ref,scope):
     return {'applied':True,'reason':None,'case':receipt['case'],'phase_context':phase,'relations':[relation]}
 
 
-def read_admin_case(conn,case_id,*,owner_ref,scope):
+def read_admin_case(conn,case_id,*,owner_ref,scope,authority=None,host_map=None):
     """Read actual Case/current Context, never cached phases or linked authority.
 
     Current phase must match linked context_id/domain/subject, finite enum,
@@ -231,7 +231,8 @@ def read_admin_case(conn,case_id,*,owner_ref,scope):
         if (kind,target) in seen: continue
         seen.add((kind,target))
         try:
-            p.require_object_authority(conn,kind,target,owner_ref=owner_ref,scope=scope)
+            p.require_object_authority(conn,kind,target,owner_ref=owner_ref,scope=scope,
+                                       authority=authority,host_map=host_map)
         except c.CommandAbort:
             gaps.append('admin_'+kind+'_authority_unavailable');continue
         if kind in ('task','waiting','event'):

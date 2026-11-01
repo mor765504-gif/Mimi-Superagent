@@ -195,13 +195,25 @@ class NotificationService:
             self.store.conn.commit()
             return {'item': self._project(row, identity)}
 
-    def submit(self, identity, payload, *, native_binding=None):
+    def submit(self, identity, payload, *, native_binding=None, schedule_claim=None):
         from contextlib import nullcontext
+        from assisthub_core.schedule_notification import PREFIX
+        ref=payload.get('reference') if isinstance(payload,dict) else None
+        schedule=(isinstance(ref,dict) and isinstance(ref.get('content_id'),str) and ref['content_id'].startswith(PREFIX))
+        admission=getattr(self,'schedule_admission',None)
+        if schedule:
+            from assisthub_core.schedule_admission import ScheduleAdmission
+            if (type(admission) is not ScheduleAdmission or admission.store is not self.store or
+                    admission.host.producer.service is not self or not isinstance(schedule_claim,tuple) or len(schedule_claim)!=3 or
+                    not isinstance(native_binding,tuple) or len(native_binding)!=5):
+                raise PermissionError('schedule_admission_required')
+            admission._require_fence()
+            admission.verify_current(schedule_claim[0],schedule_claim[1],schedule_claim[2],native_binding,identity)
         fence = getattr(self.store, 'notification_fence', None)
         with fence.hold() if fence is not None else nullcontext():
-            return self._submit_fenced(identity, payload, native_binding=native_binding)
+            return self._submit_fenced(identity, payload, native_binding=native_binding, schedule_claim=schedule_claim if schedule else None)
 
-    def _submit_fenced(self, identity, payload, *, native_binding=None):
+    def _submit_fenced(self, identity, payload, *, native_binding=None, schedule_claim=None):
         principal, profile = scope(identity)
         if not isinstance(payload, dict) or set(payload) != {'reference', 'channel_id', 'dedupe_key', 'action'} or payload.get('action') not in ('share', 'notify'):
             raise NotificationError('explicit_action_required')
@@ -226,6 +238,13 @@ class NotificationService:
             conn = self.store.conn
             conn.execute('BEGIN IMMEDIATE')
             try:
+                # Mandatory for SCH at the actual transaction boundary, before
+                # both an existing reservation lookup and a new reservation.
+                from assisthub_core.schedule_notification import PREFIX
+                if isinstance(ref.get('content_id'),str) and ref['content_id'].startswith(PREFIX):
+                    if schedule_claim is None or key != schedule_claim[2].get('key') or payload['action'] != 'notify':
+                        raise PermissionError('schedule_admission_required')
+                    self.schedule_admission.verify_reservation_locked(schedule_claim[0],schedule_claim[1],schedule_claim[2],native_binding,identity,channel_id,ref,channel['to'])
                 old = self._row(principal, profile, key=key)
                 if old is not None:
                     if old['intent'] != intent:
@@ -310,6 +329,10 @@ class NotificationHost:
         if operation in ('list', 'channels') and payload is None:
             return getattr(self.service, operation)(identity)
         if operation == 'submit':
+            ref=payload.get('reference') if isinstance(payload,dict) else None
+            content_id=ref.get('content_id') if isinstance(ref,dict) else None
+            if isinstance(content_id,str) and content_id.startswith('sch-reminder-v1:'):
+                raise NotificationError('reserved_schedule_reference',403)
             return self.service.submit(identity, payload, native_binding=native_binding)
         if operation == 'mark_read':
             return self.service.mark_read(identity, payload)

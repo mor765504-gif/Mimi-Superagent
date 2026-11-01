@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 import zipfile
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -39,6 +40,10 @@ SCHEMA_DIR = Path(__file__).resolve().parent
 # creating Python containers so hostile documents cannot exhaust the call stack.
 ORIGINAL_JSON_MAX_BYTES = 2 * 1024 * 1024
 ORIGINAL_JSON_MAX_DEPTH = 64
+
+EVENT_MUTATING_COMMANDS = frozenset(('record_event','confirm_event','cancel_event','plan_schedule',
+    'execute_approved_action','sync_source_events','sync_timetable','sync_email_items',
+    'apply_interpretation','apply_mail_interpretation'))
 
 
 def _confirmation(payload, observed_at):
@@ -681,7 +686,7 @@ class Store:
                     self.conn.execute("ROLLBACK")
                     raise
             prepared = _events.compute_plan_schedule(snapshot)
-        with self._lock:
+        with (self.notification_fence.mutation() if name in EVENT_MUTATING_COMMANDS else nullcontext()), self._lock:
             self.conn.execute("BEGIN IMMEDIATE")
             try:
                 if name == "plan_schedule":

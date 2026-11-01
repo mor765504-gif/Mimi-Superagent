@@ -5,6 +5,7 @@ stdlib only, Python >= 3.9.
 """
 import json
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
 from . import contracts as c
@@ -78,7 +79,7 @@ def _row_to_job(row):
     }
 
 
-def lease(store, kind, lease_seconds):
+def _lease_unfenced(store, kind, lease_seconds):
     now_dt = _now()
     now = _iso(now_dt)
     lease_until = _iso(now_dt + timedelta(seconds=lease_seconds))
@@ -112,7 +113,19 @@ def lease(store, kind, lease_seconds):
     return _row_to_job(updated)
 
 
-def complete(store, job_id, attempt_id, result):
+def lease(store, kind, lease_seconds):
+    if kind != 'schedule_reminder':
+        return _lease_unfenced(store, kind, lease_seconds)
+    if getattr(store.notification_fence._local, 'fd', None) is None:
+        raise PermissionError('schedule_lease_requires_effect_fence')
+    with store.notification_fence.hold():
+        now = _iso(_now())
+        with store._lock:
+            store.conn.execute("UPDATE jobs SET state='uncertain',lease_until=NULL,last_error='schedule_dispatch_outcome_unknown',updated_at=? WHERE kind='schedule_reminder' AND (state='queued' OR (state='leased' AND lease_until<=?)) AND id IN (SELECT job_id FROM schedule_native_admissions WHERE state IN ('dispatch_started','reserved'))", (now, now))
+        return _lease_unfenced(store, kind, lease_seconds)
+
+
+def _complete_unfenced(store, job_id, attempt_id, result):
     now = _iso(_now())
     with store._lock:
         store.conn.execute("BEGIN IMMEDIATE")
@@ -131,7 +144,7 @@ def complete(store, job_id, attempt_id, result):
         _raise_complete_error(store, job_id)
 
 
-def fail(store, job_id, attempt_id, error, run_after=None):
+def _fail_unfenced(store, job_id, attempt_id, error, run_after=None):
     now_dt = _now()
     now = _iso(now_dt)
     next_run_after = _iso(run_after) if run_after is not None else now
@@ -184,3 +197,19 @@ def _raise_fail_error(store, job_id):
     raise StaleAttemptError(
         "job %r attempt no longer holds the lease (state=%s)" % (job_id, row["state"])
     )
+
+
+def _job_effect_fence(store, job_id):
+    with store._lock:
+        row = store.conn.execute('SELECT kind FROM jobs WHERE id=?', (job_id,)).fetchone()
+    return store.notification_fence.hold() if row and row['kind'] == 'schedule_reminder' else nullcontext()
+
+
+def complete(store, job_id, attempt_id, result):
+    with _job_effect_fence(store, job_id):
+        return _complete_unfenced(store, job_id, attempt_id, result)
+
+
+def fail(store, job_id, attempt_id, error, run_after=None):
+    with _job_effect_fence(store, job_id):
+        return _fail_unfenced(store, job_id, attempt_id, error, run_after)

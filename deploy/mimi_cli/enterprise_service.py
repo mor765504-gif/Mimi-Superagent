@@ -63,6 +63,7 @@ def _recovery_storage_ready(store):
 
 FINANCE = frozenset(('download', 'list_materials', 'get_revision', 'revise', 'answer', 'export',
                      'original_open', 'original_read', 'original_release', 'revision_status', 'revision_resume'))
+FINANCE = FINANCE | frozenset(('import_prepare', 'import_action_scope', 'import_approve_read', 'import_approve_processing', 'import_status', 'import_commit'))
 MEETINGS = frozenset(('load_transcript', 'save_transcript', 'get_minutes', 'confirm_action', 'receipt', 'receipt_by_key'))
 
 
@@ -97,7 +98,7 @@ def _transaction(store):
 class EnterpriseService:
     def __init__(self, store, session_context, *, material_listing=None, finance_key=None,
                  clock=None, lifecycle_status=None, minutes_generator=None,
-                 finance_selector=None, finance_answerer=None, finance_revision_selector=None, finance_recovery_resolver=None):
+                 finance_selector=None, finance_answerer=None, finance_revision_selector=None, finance_recovery_resolver=None, native_import_port=None):
         if not callable(session_context):
             raise ValueError('trusted_session_context_required')
         if material_listing is not None and not callable(material_listing):
@@ -117,6 +118,7 @@ class EnterpriseService:
             raise ValueError('invalid_finance_recovery_resolver')
         self.finance_recovery_resolver = finance_recovery_resolver
         self.finance_selector, self.finance_answerer = finance_selector, finance_answerer
+        self.native_import_port = native_import_port
         self.store, self.session_context = store, session_context
         self.material_listing, self.finance_key = material_listing, finance_key
         self.lifecycle_status = lifecycle_status
@@ -137,7 +139,10 @@ class EnterpriseService:
     def bind(self, host):
         if host.store is not self.store:
             raise ValueError('enterprise_requires_core_store')
-        if any(domain in host.enterprise_hosts for domain in ('enterprise_finance', 'enterprise_meetings', 'enterprise_access')):
+        domains = ('enterprise_finance', 'enterprise_meetings', 'enterprise_access')
+        if self._native_originals is not None:
+            domains += ('enterprise_cases',)
+        if any(domain in host.enterprise_hosts for domain in domains):
             raise ValueError('duplicate_enterprise_host_binding')
         self.handlers = {'finance': lambda r: self.call('finance', r),
                          'meetings': lambda r: self.call('meetings', r)}
@@ -145,6 +150,9 @@ class EnterpriseService:
         host.bind_enterprise('enterprise_meetings', self.handlers['meetings'])
         host.bind_enterprise('enterprise_access', self.read_context)
         self.host = host
+        if self._native_originals is not None:
+            from deploy.mimi_cli.case_host import CaseHost
+            CaseHost(self.store, self).bind(host)
         return self
 
     def _lifecycle(self, domain, operation):
@@ -177,7 +185,7 @@ class EnterpriseService:
         meetings = bound['meetings'] and 'enterprise_transcript_revisions' in tables
         from assisthub_core.enterprise_finance import jobs
         configured = {
-            'list_materials': bound['finance'] and callable(self.material_listing),
+            'list_materials': bound['finance'] and (callable(self.material_listing) or self.native_import_port is not None),
             'get_revision': finance,
             'revise': finance,
             'revise_cell': finance and 'finance_edit_receipts' in tables and callable(getattr(jobs, 'edit_cell', None)),
@@ -260,6 +268,39 @@ class EnterpriseService:
         selector, op, args = request['selector'], request['operation'], request['args']
         if not _text(selector) or not isinstance(args, dict) or not isinstance(op, str) or op not in (FINANCE if domain == 'finance' else MEETINGS):
             raise ContractError('invalid_enterprise_request')
+        if domain == 'finance' and op.startswith('import_'):
+            # The port acquires its own session fence; do not nest flock leases.
+            port = self.native_import_port
+            if port is None:
+                raise ServiceUnavailable('enterprise_import_unconfigured')
+            try:
+                if op == 'import_prepare':
+                    _fields(args, ('upload_key', 'request_key', 'pages'))
+                    return port.prepare(selector, **args)
+                if op == 'import_status' and set(args) == {'upload_key','request_key','pages'}:
+                    from deploy.mimi_cli.finance_first_import import status_intent
+                    return _result('c-f/1.0',status_intent(self,port,selector,args))
+                if op == 'import_action_scope':
+                    _fields(args, ('request_id', 'action'))
+                    return _result('c-f/1.0', port.action_scope(selector, **args))
+                if op in ('import_approve_read', 'import_approve_processing'):
+                    _fields(args, ('request_id', 'authenticated_action'))
+                    return (port.request_read(selector, **args) if op == 'import_approve_read'
+                            else port.request_processing(selector, **args))
+                _fields(args, ('request_id',))
+                if op == 'import_status':
+                    current=port.status(selector, **args)
+                    if current['payload']['state'] != 'APPROVED': return current
+                if op in ('import_commit','import_status'):
+                    from deploy.mimi_cli.finance_first_import import execute
+                    return _result('c-f/1.0',execute(self,port,selector,args['request_id'],op))
+                raise ServiceUnavailable('enterprise_import_unconfigured')
+            except PermissionError as exc:
+                raise ServiceRejected('enterprise_import_denied') from exc
+            except (ValueError, KeyError, TypeError) as exc:
+                raise ContractError('invalid_enterprise_import') from exc
+            except RuntimeError as exc:
+                raise ServiceUnavailable('enterprise_import_unavailable') from exc
         # A context is created only by trusted host configuration, never JSON.
         with self.session_context(selector) as context:
             if context is None:
@@ -279,9 +320,9 @@ class EnterpriseService:
                 return self._confirmation(binding, check, op, args)
             if op == 'list_materials':
                 _fields(args, ())
-                if self.material_listing is None:
+                if self.material_listing is None and self.native_import_port is None:
                     raise ServiceUnavailable('enterprise_material_listing_unconfigured')
-                items = self.material_listing(binding.customer)
+                items = self.material_listing(binding.customer) if self.material_listing is not None else []
                 if not isinstance(items, list):
                     raise ServiceUnavailable('enterprise_material_listing_invalid')
                 visible = []
@@ -291,6 +332,23 @@ class EnterpriseService:
                         raise ServiceUnavailable('enterprise_material_listing_invalid')
                     if check('financial_document', item['document_id'], 'read'):
                         visible.append(dict(item))
+                seen = {item['document_id'] for item in visible}
+                for (sel, document, revision), record in tuple(self._revision_sources.items()):
+                    if sel != selector or record['binding'] != binding or document in seen:
+                        continue
+                    try:
+                        self._revision_processing_current(selector,source,binding,check,document,record,require_write=False)
+                        key=self.finance_key(binding.customer,document)
+                        with self.store._lock:
+                            current=self.store.conn.execute('SELECT current_revision FROM finance_documents WHERE document_id=?',(key,)).fetchone()
+                        if current is None or current[0] != revision:
+                            continue
+                        title=record['material'].original_name
+                        if not _text(title):
+                            continue
+                        visible.append(dict(document_id=document,title=title,revision=revision)); seen.add(document)
+                    except (PermissionError,KeyError,ValueError,TypeError):
+                        continue
                 self._enforce_lifecycle(domain, op)
                 # Re-evaluate the assembled rows at one fresh response-time instant.
                 # Policy checks share that instant, rather than request-start time.
@@ -382,6 +440,15 @@ class EnterpriseService:
     def _revision_authorized(self, conn, selector, source, binding, check, document, revision):
         key = self.finance_key(binding.customer, document)
         rows = conn.execute("SELECT job_key FROM finance_jobs WHERE document_id=? AND revision=? AND state='complete'", (key, revision)).fetchall()
+        if any(row[0].startswith('first-import/1:') for row in rows):
+            record = self._revision_sources.get((selector,document,revision))
+            if record is None or record['binding'] != binding:
+                return False
+            try:
+                self._revision_processing_current(selector,source,binding,check,document,record,require_write=False)
+                return True
+            except (PermissionError, ValueError, KeyError, TypeError):
+                return False
         if not any(row[0].startswith('reviewed:') for row in rows):
             return True  # Existing non-producer evidence retains its own contract.
         records = [r for (sel, doc, _, _), r in self._original_mappings.items()

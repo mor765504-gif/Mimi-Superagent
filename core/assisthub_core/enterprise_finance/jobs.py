@@ -92,3 +92,127 @@ def validate_sourced_result(result, key, attempt, document_id, revision, cells):
             if source not in cells:
                 raise ValueError('source is not a saved cell')
     return snapshot
+
+
+def _initial_import_identity(binding, request_key, intent, document_id):
+    """Validate the host-projected identity; generation is never a receipt key."""
+    import json
+    if type(binding) is not dict or set(binding) != {'customer','principal','profile','session','generation'}:
+        raise ValueError('invalid_import_binding')
+    if any(not _text(binding[k]) or len(binding[k]) > 256 for k in ('customer','principal','profile','session')):
+        raise ValueError('invalid_import_binding')
+    if type(binding['generation']) is not int or binding['generation'] < 1:
+        raise ValueError('invalid_import_binding')
+    if not _text(request_key) or len(request_key) > 256 or not _text(document_id):
+        raise ValueError('invalid_import_identity')
+    if type(intent) is not dict or set(intent) != {'upload_key','material','pages'}:
+        raise ValueError('invalid_import_intent')
+    pages = intent['pages']
+    if (not _text(intent['upload_key']) or type(intent['material']) is not dict or not intent['material']
+            or type(pages) is not list or not 1 <= len(pages) <= 10
+            or any(type(p) is not int or p < 1 for p in pages) or len(set(pages)) != len(pages)):
+        raise ValueError('invalid_import_intent')
+    # Only a complete, registered UI26 AttachmentMaterials original shape is
+    # admissible. This validates identity, not native or enterprise authority.
+    import hashlib
+    import re
+    from adapters.capability_contracts import MaterialRef
+    material = intent['material']
+    try:
+        ref = MaterialRef.from_dict(material)
+        ref.validate()
+        canonical_ref = ref.to_dict()
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ValueError('invalid_initial_import_material') from exc
+    source = canonical_ref['source_ref']
+    upload_key = intent['upload_key']
+    name = canonical_ref['original_name']
+    if (canonical_ref != material or type(source) is not dict or
+            set(source) != {'surface','session_id','request_key'} or
+            source['surface'] != 'ui26-attachments' or
+            not _text(source['session_id']) or len(source['session_id']) > 256 or
+            not re.fullmatch(r'[A-Za-z0-9_-]{1,160}', upload_key) or
+            source['request_key'] != upload_key or canonical_ref['revision'] != upload_key or
+            canonical_ref['kind'] != 'original' or canonical_ref['mime'] != 'application/pdf' or
+            canonical_ref['locators'] != [] or type(name) is not str or not name.strip() or
+            len(name) > 255 or any(ord(c) < 32 or c in '/\\' for c in name) or
+            not re.fullmatch(r'[0-9a-f]{64}', canonical_ref['sha256'])):
+        raise ValueError('invalid_initial_import_material')
+    # Match the existing AttachmentMaterials scope-derived immutable blob_ref.
+    scoped = json.dumps([binding['principal'],binding['profile'],source['session_id'],
+                         upload_key,canonical_ref['sha256']], ensure_ascii=False,
+                        sort_keys=True,separators=(',', ':'))
+    expected_blob = 'blob:ui26-attachments/' + hashlib.sha256(scoped.encode('utf-8')).hexdigest()
+    if canonical_ref['blob_ref'] != expected_blob:
+        raise ValueError('invalid_initial_import_material_scope')
+    encoded = json.dumps(intent,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False)
+    if json.loads(encoded) != intent:
+        raise ValueError('invalid_import_intent')
+    return (binding['customer'],binding['principal'],binding['profile'],request_key), encoded
+
+
+def _initial_authorize(check_authority, binding, intent):
+    from copy import deepcopy
+    if not callable(check_authority) or check_authority(deepcopy(binding),deepcopy(intent)) is not True:
+        raise PermissionError('initial_import_authorization_denied')
+
+
+def initial_import_status(repo, binding, request_key, intent, document_id, check_authority):
+    """Lookup only with a caller-held current native authority fence; never parse."""
+    import json
+    from copy import deepcopy
+    from .repository import SQLiteRepository
+    binding = deepcopy(binding)
+    identity, encoded = _initial_import_identity(binding,request_key,intent,document_id)
+    intent = json.loads(encoded)
+    with repo._transaction():
+        owned = SQLiteRepository(repo.store,caller_owned=True)
+        _initial_authorize(check_authority,binding,intent)
+        result = owned.lookup_initial_import(identity,encoded,document_id)
+        _initial_authorize(check_authority,binding,intent)
+        return result
+
+
+def first_import(repo, binding, request_key, intent, document_id, revision, produce, check_authority):
+    """Commit parser output and receipt atomically; caller holds authority fence.
+
+    produce(doc, revision) must return actual parser-derived (cells, sourced facts).
+    Caller acknowledges the returned receipt only after the outermost commit.
+    If repo is caller-owned, the caller retains that commit responsibility.
+    """
+    import hashlib
+    import json
+    from copy import deepcopy
+    from .answers import evidence_digest
+    from .repository import SQLiteRepository
+    binding = deepcopy(binding)
+    identity, encoded = _initial_import_identity(binding,request_key,intent,document_id)
+    intent = json.loads(encoded)
+    if not _text(revision) or not callable(produce):
+        raise ValueError('invalid_initial_import_producer')
+    with repo._transaction():
+        owned = SQLiteRepository(repo.store,caller_owned=True)
+        _initial_authorize(check_authority,binding,intent)
+        prior = owned.lookup_initial_import(identity,encoded,document_id)
+        if prior is not None:
+            _initial_authorize(check_authority,binding,intent)
+            return prior
+        # An existing document without this exact committed receipt must never
+        # be used to backfill or manufacture an initial import receipt.
+        if repo.store.conn.execute('SELECT 1 FROM finance_documents WHERE document_id=?',(document_id,)).fetchone():
+            raise ValueError('initial_import_existing_document')
+        cells, facts = produce(document_id,revision)
+        if (not isinstance(cells, list) or not cells or
+                any(not isinstance(cell, dict) or cell.get('page') not in intent['pages'] for cell in cells)):
+            raise ValueError('initial_import_unapproved_page')
+        save_revision(owned,document_id,None,revision,cells)
+        key_bytes = owned._json(list(identity)).encode('utf-8')
+        job_key = 'first-import/1:' + hashlib.sha256(key_bytes).hexdigest()
+        job = begin_processing(owned,job_key,document_id,revision)
+        if job['attempt'] != 1 or job['state'] != 'running':
+            raise ValueError('initial_import_partial_state')
+        complete_sourced_processing(owned,job_key,1,document_id,revision,facts)
+        evidence = owned.read_completed_evidence(document_id,revision,job_key)
+        receipt = owned.record_initial_import(identity,encoded,document_id,revision,job_key,1,evidence_digest(evidence))
+        _initial_authorize(check_authority,binding,intent)
+        return receipt

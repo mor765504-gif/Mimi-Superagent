@@ -242,6 +242,36 @@ class _RequestHandler(socketserver.StreamRequestHandler):
             _log("error BAD_REQUEST: missing args for op=%s" % (op,))
             return
 
+        # Track accepted owner queue handlers through their response; the
+        # condition is never held across Store, authority or socket operations.
+        owner = self.server.owner_server
+        condition = getattr(owner, '_schedule_condition', None)
+        if op == 'ui26_schedule_reminders' and self.server.privileged and condition is not None:
+            with condition:
+                closing = owner._schedule_stopping
+                if not closing:
+                    owner._schedule_queue_active += 1
+            if closing:
+                self._respond(core_protocol.make_response(req_id, error_code='SERVICE_UNAVAILABLE', message='schedule_worker_stopping'))
+                return
+            try:
+                self._dispatch_operation(req_id, op, args)
+            except BaseException:
+                # No response is possible on an escaping hard exception. Make
+                # EOF observable before declaring this handler drained.
+                try:
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                raise
+            finally:
+                with condition:
+                    owner._schedule_queue_active -= 1
+                    condition.notify_all()
+            return
+        self._dispatch_operation(req_id, op, args)
+
+    def _dispatch_operation(self, req_id, op, args):
         try:
             if op == 'enterprise_watch':
                 self._terminal_stream = True
@@ -337,6 +367,21 @@ class _RequestHandler(socketserver.StreamRequestHandler):
                 raise contracts.ContractError(
                     "report_health needs args.observations as a list of objects")
             return {"updated": st.report_health(observations)}
+        if op == 'ui26_schedule_worker':
+            if not self.server.privileged: raise ServiceRejected('host_channel_required')
+            owner=self.server.owner_server
+            worker = getattr(owner, 'schedule_worker', None)
+            if worker is None: raise ServiceUnavailable('schedule_worker_unconfigured')
+            if args != {'operation':'step','args':{}}: raise contracts.ContractError('invalid_schedule_worker_operation')
+            with owner._schedule_condition:
+                if owner._schedule_stopping: raise ServiceUnavailable('schedule_worker_stopping')
+                owner._schedule_active += 1
+            try:
+                return worker.step()
+            finally:
+                with owner._schedule_condition:
+                    owner._schedule_active -= 1
+                    owner._schedule_condition.notify_all()
         if op in SERVICE_OPS:
             return self.server.owner_server.services.call(op, args, privileged=self.server.privileged,
                 connection=getattr(self, "connection", None))
@@ -576,35 +621,172 @@ class CoreServer:
             broker_socket=broker_socket,mm_root=mm_root,mm_control_root=mm_control_root)
         return self.services.asr_completion
 
+    def configure_schedule_notifications(self, service, *, identity_for, notification_identity_for, can_read, channel_for):
+        """Bind a protected schedule producer to this host before serving requests."""
+        from .schedule_notification import ScheduleSources, ScheduleProducer, ScheduleHost
+        if (self._thread is not None or self.services.native_enterprise_bindings is None or
+                self.notification_delivery.port is not None or getattr(self,'schedule_notifications',None) is not None or
+                service.store is not self.store or not all(callable(x) for x in
+                (identity_for,notification_identity_for,can_read,channel_for))):
+            raise ValueError('trusted_schedule_host_required')
+        old_sources=service.sources
+        try:
+            service.sources=ScheduleSources(self.store,old_sources,can_read)
+            host=ScheduleHost(ScheduleProducer(self.store,service),self.services.native_enterprise_bindings,
+                              identity_for,channel_for,self.notification_delivery)
+            self.configure_native_notification(self.services.native_enterprise_bindings,service,notification_identity_for)
+            self.schedule_notifications=host
+            return host
+        except BaseException:
+            service.sources=old_sources
+            raise
+
+    def configure_schedule_worker(self, quiet_for, *, clock=None):
+        from .schedule_worker import ScheduleWorker
+        from .schedule_admission import ScheduleAdmission
+        if self._thread is not None or getattr(self, 'schedule_worker', None) is not None or getattr(self, 'schedule_notifications', None) is None:
+            raise ValueError('trusted_schedule_worker_unavailable')
+        self.schedule_admission = ScheduleAdmission(self.store, self.schedule_notifications, clock=clock)
+        self.schedule_worker = ScheduleWorker(self.store, self.schedule_notifications, self.schedule_admission, quiet_for, clock=clock)
+        self._schedule_condition = threading.Condition()
+        self._schedule_active = 0
+        self._schedule_queue_active = 0
+        self._schedule_stopping = False
+        self.schedule_notifications.producer.service.schedule_admission = self.schedule_admission
+        return self.schedule_worker
+
+    def configure_native_schedule_runtime(self, service, *, identity_for, notification_identity_for,
+                                          can_read, channel_for, quiet_for, clock=None):
+        """Pre-start composition from trusted host ports; never socket identity."""
+        old_sources = service.sources
+        host = self.configure_schedule_notifications(service, identity_for=identity_for,
+            notification_identity_for=notification_identity_for, can_read=can_read, channel_for=channel_for)
+        try:
+            worker = self.configure_schedule_worker(quiet_for, clock=clock)
+            return host, self.schedule_admission, worker
+        except BaseException:
+            self.notification_delivery.port = None
+            self.schedule_notifications = None
+            self.schedule_admission = None
+            self.schedule_worker = None
+            service.sources = old_sources
+            raise
+
+    def enable_schedule_tick(self, interval=1.0):
+        """Enable the ordinary startup tick only after trusted host composition."""
+        if (self._thread is not None or self._host_sock_server is None or
+                getattr(self,'schedule_worker',None) is None or
+                getattr(self,'_schedule_stop',None) is not None or
+                isinstance(interval,bool) or not isinstance(interval,(int,float)) or not 0.05 <= interval <= 60):
+            raise ValueError('trusted_schedule_tick_unavailable')
+        self._schedule_stop=threading.Event()
+        self._schedule_wakeup=threading.Event()
+        self._schedule_interval=float(interval)
+
+    def _schedule_loop(self):
+        from .core_protocol import CoreClient
+        client=CoreClient(self._host_sock_server.server_address,timeout=2)
+        while not self._schedule_stop.is_set():
+            try:
+                client.call('ui26_schedule_worker',{'operation':'step','args':{}})
+            except Exception as exc:
+                _log('schedule tick failed: %s' % type(exc).__name__)
+            self._schedule_wakeup.wait(self._schedule_interval)
+            self._schedule_wakeup.clear()
+
     def start(self):
+        if self._thread is not None: raise ValueError('core_already_started')
         if self._host_sock_server is not None:
             self._host_thread = threading.Thread(target=self._host_sock_server.serve_forever, daemon=True)
             self._host_thread.start()
         self._thread = threading.Thread(target=self._sock_server.serve_forever, daemon=True)
         self._thread.start()
+        if getattr(self,'_schedule_stop',None) is not None:
+            self._schedule_thread=threading.Thread(target=self._schedule_loop,daemon=True,name='core-schedule-tick')
+            self._schedule_thread.start()
 
     def stop(self):
+        if getattr(self,'_schedule_condition',None) is not None:
+            with self._schedule_condition:
+                self._schedule_stopping=True
+        if getattr(self,'_schedule_stop',None) is not None:
+            self._schedule_stop.set(); self._schedule_wakeup.set()
+            thread=getattr(self,'_schedule_thread',None)
+            if thread is not None and thread.ident is not None:
+                thread.join(timeout=5)
+                if thread.is_alive(): raise RuntimeError('schedule_tick_did_not_stop')
+        if getattr(self,'_schedule_condition',None) is not None:
+            with self._schedule_condition:
+                if not self._schedule_condition.wait_for(lambda:self._schedule_active==0 and self._schedule_queue_active==0,timeout=5):
+                    raise RuntimeError('schedule_requests_did_not_stop')
         # Retire before draining sockets: queued/old references cannot publish.
         self.memory_guard.retire()
         self.services.material_authority.close()
-        if self._host_sock_server is not None:
-            self._host_sock_server.shutdown()
-            self._host_sock_server.server_close()
+        host_started = (self._host_sock_server is not None and self._host_thread is not None
+                        and self._host_thread.ident is not None)
+        public_started = self._thread is not None and self._thread.ident is not None
+        parallel = host_started and public_started
+        start_error = None
+        host_stopped = False
+        if parallel:
+            host_errors = []
+            def stop_host():
+                try:
+                    self._host_sock_server.shutdown()
+                except BaseException as exc:
+                    host_errors.append(exc)
+            helper = None
             try:
-                os.unlink(self._host_sock_server.server_address)
+                helper = threading.Thread(target=stop_host)
+                helper.start()
+            except Exception as exc:
+                start_error = exc
+                parallel = False
+                if helper is not None and helper.ident is not None:
+                    try:
+                        helper.join()
+                    except BaseException as cleanup_error:
+                        raise start_error from cleanup_error
+                    host_stopped = not host_errors
+            else:
+                public_error = None
+                try:
+                    self._sock_server.shutdown()
+                except BaseException as exc:
+                    public_error = exc
+                finally:
+                    helper.join()
+                if public_error is not None:
+                    if host_errors:
+                        raise public_error from host_errors[0]
+                    raise public_error
+                if host_errors:
+                    raise host_errors[0]
+        try:
+            if self._host_sock_server is not None:
+                if host_started and not parallel and not host_stopped:
+                    self._host_sock_server.shutdown()
+                self._host_sock_server.server_close()
+                try:
+                    os.unlink(self._host_sock_server.server_address)
+                except FileNotFoundError:
+                    pass
+                if self._host_thread is not None and self._host_thread.ident is not None:
+                    self._host_thread.join(timeout=5)
+            if public_started and not parallel:
+                self._sock_server.shutdown()
+            self._sock_server.server_close()
+            self.store.close()
+            try:
+                os.unlink(self.socket_path)
             except FileNotFoundError:
                 pass
-            if self._host_thread is not None:
-                self._host_thread.join(timeout=5)
-        self._sock_server.shutdown()
-        self._sock_server.server_close()
-        self.store.close()
-        try:
-            os.unlink(self.socket_path)
-        except FileNotFoundError:
-            pass
-        if self._thread is not None:
-            self._thread.join(timeout=5)
+            if self._thread is not None and self._thread.ident is not None:
+                self._thread.join(timeout=5)
+        except BaseException as cleanup_error:
+            if start_error is not None:
+                raise start_error from cleanup_error
+            raise
         _log("stop: closed %s" % self.socket_path)
 
     def __enter__(self):
@@ -615,7 +797,7 @@ class CoreServer:
         self.stop()
 
 
-def serve(db_path, blob_dir, socket_path, *, host_socket_path=None, memory_bindings=None, mail_bindings=None, memory_authority_path=None):
+def serve(db_path, blob_dir, socket_path, *, host_socket_path=None, memory_bindings=None, mail_bindings=None, memory_authority_path=None, material_turn_verifier=None, trusted_host_setup=None):
     """Blocking: run a CoreServer until SIGTERM/SIGINT, then shut down
     cleanly (socket unlinked, Store closed, writer lock released). Only
     installs signal handlers, so it must run on a process's main thread."""
@@ -631,8 +813,12 @@ def serve(db_path, blob_dir, socket_path, *, host_socket_path=None, memory_bindi
         # handlers before construction can publish either socket.
         for sig in (signal.SIGTERM, signal.SIGINT):
             old_handlers[sig] = signal.signal(sig, _handle_signal)
+        material = {} if material_turn_verifier is None else {'material_turn_verifier':material_turn_verifier}
         server = CoreServer(db_path, blob_dir, socket_path, host_socket_path=host_socket_path,
-                            memory_bindings=memory_bindings, mail_bindings=mail_bindings, memory_authority_path=memory_authority_path)
+                            memory_bindings=memory_bindings, mail_bindings=mail_bindings, memory_authority_path=memory_authority_path, **material)
+        if trusted_host_setup is not None:
+            if not callable(trusted_host_setup): raise ValueError('trusted_host_setup_required')
+            trusted_host_setup(server)
         server.start()
         while not stop_event.is_set():
             stop_event.wait(0.2)

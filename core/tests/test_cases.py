@@ -5,6 +5,8 @@ command map exercises Store.command's real lock/BEGIN/commit/rollback; it does
 not prove registry, socket, MCP or live acceptance. No substitute persistence.
 """
 import importlib
+import hashlib
+import socket
 import json
 import tempfile
 import unittest
@@ -284,6 +286,111 @@ class CaseTests(unittest.TestCase):
                 self.assertEqual(self.link(item, kind, target, owner="alice", scope="admin"),
                                  {"applied": False, "reason": reason})
         self.assertEqual(self.counts(), (1, 1, 0))
+
+    def test_material_relation_uses_current_core_ticket_at_read(self):
+        from assisthub_core.material_authority import MaterialAuthority
+        from assisthub_core.notification_delivery import NotificationFence
+        from adapters.secretary_school.turn_auth import TurnSigner, TurnVerifier
+        key = b'x' * 32
+        signer = TurnSigner(key, owner='owner', chat='chat')
+        authority = MaterialAuthority(TurnVerifier(key, owner='owner', chat='chat'))
+        authority.effect_fence = NotificationFence(self.store.db_path + '.notification-fence')
+        source, peer = socket.socketpair()
+        self.addCleanup(source.close)
+        self.addCleanup(peer.close)
+        self.addCleanup(lambda: (setattr(authority, 'effect_fence', None), authority.close()))
+        event = dict(sender='owner', chat='chat', profile='secretary-school',
+                     event_id='request-1', text='Read this attachment')
+        ref = dict(source_ref={'surface':'school-lark', 'event_id':'request-1'},
+                   revision='request-1', sha256=hashlib.sha256(b'synthetic').hexdigest(),
+                   mime='image/png', original_name=None, blob_ref='blob:school-media/'+('a'*64),
+                   fetched_at='2026-10-09T00:00:00Z', locators=[], kind='original')
+        challenge = authority.call('challenge', {}, source)
+        payload = dict(challenge=challenge, materials=[ref], actions=['read'])
+        binding = authority.call('issue', dict(payload=payload, credential=signer.issue(event, 'material_issue', payload)), source)
+        payload = dict(binding=binding, material=ref, action='read', tool='inspect_media', arguments={'material_ref':ref})
+        ticket = authority.call('begin', dict(payload=payload, credential=signer.issue(event, 'material_read', payload)), source)['ticket']
+        host_map = {(kind, 'doc'): dict(owner_ref='alice', scope='admin', binding=binding,
+                                        material=ref, ticket=ticket) for kind in ('material', 'evidence')}
+        item = self.create(owner='alice', scope='admin')
+        def link(kind, target='doc'):
+            args = dict(case_id=item['case_id'], object_kind=kind, object_id=target,
+                        relation_type='step', source_ref='source')
+            return self.mutate(lambda conn, unused, now, **kw: cases().link_case_object(
+                conn, args, now, authority=authority, host_map=host_map, **kw), owner='alice', scope='admin')
+        def read(kind, target='doc', owner='alice', scope='admin', callback=lambda material: material['sha256']):
+            return cases().read_case_material(self.store.conn, item['case_id'], kind, target,
+                owner_ref=owner, scope=scope, authority=authority, host_map=host_map, read_target=callback)
+        for kind in ('material', 'evidence'):
+            first = link(kind)
+            self.assertTrue(first['applied'])
+            self.assertEqual(link(kind), first)
+            self.assertEqual(read(kind), ref['sha256'])
+            self.assertEqual(link(kind, 'missing')['reason'], 'authority_unavailable')
+            with self.assertRaises(c.CommandAbort): read(kind, 'missing')
+            with self.assertRaises(c.CommandAbort): read(kind, owner='bob')
+            with self.assertRaises(c.CommandAbort): read(kind, scope='other')
+            saved = host_map[(kind, 'doc')]
+            for changed in (dict(saved, material=dict(ref, revision='wrong')),
+                            dict(saved, scope='other'), dict(saved, owner_ref='bob')):
+                host_map[(kind, 'doc')] = changed
+                with self.assertRaises(c.CommandAbort): read(kind)
+            host_map[(kind, 'doc')] = saved
+        # A mapping can change between lookups without taking authority.lock.
+        # The callback must only see the exact ref checked against the ticket,
+        # even though the later change check rejects the result.
+        class ChangingMap:
+            def __init__(self, first, second):
+                self.first, self.second, self.lookups = first, second, 0
+
+            def __getitem__(self, key):
+                self.lookups += 1
+                return self.first if self.lookups == 1 else self.second
+
+            def get(self, key):
+                return self[key]
+
+        granted = host_map[('material', 'doc')]
+        changed = dict(granted, material=dict(ref, revision='ungranted'))
+        changing = ChangingMap(granted, changed)
+        observed = []
+        with self.assertRaises(c.CommandAbort):
+            cases().read_case_material(self.store.conn, item['case_id'], 'material', 'doc',
+                owner_ref='alice', scope='admin', authority=authority, host_map=changing,
+                read_target=lambda material: observed.append(material))
+        self.assertEqual(observed, [ref])
+        self.assertEqual(changing.lookups, 2)
+
+        # A callback cannot modify the snapshot used by the post-read check.
+        def mutate_callback_ref(material):
+            material['revision'] = 'callback-change'
+            return 'read'
+        self.assertEqual(read('material', callback=mutate_callback_ref), 'read')
+        self.assertEqual(host_map[('material', 'doc')]['material'], ref)
+        from assisthub_core.admin_cases import read_admin_case
+        view = read_admin_case(self.store.conn, item['case_id'], owner_ref='alice', scope='admin',
+                               authority=authority, host_map=host_map)
+        self.assertNotIn('admin_material_authority_unavailable', view['gaps'])
+        self.assertNotIn('admin_evidence_authority_unavailable', view['gaps'])
+        payload = {'binding': binding}
+        stop = dict(event, event_id='stop-1', text='/stop')
+        def revoke_during_read(material):
+            authority.call('revoke', dict(payload=payload,
+                credential=signer.issue(stop, 'material_revoke', payload)), source)
+            return 'must not escape'
+        with self.assertRaises(c.CommandAbort): read('material', callback=revoke_during_read)
+        called = []
+        for kind in ('material', 'evidence'):
+            self.assertEqual(link(kind)['reason'], 'authority_unavailable')
+            with self.assertRaises(c.CommandAbort): read(kind, callback=lambda ref: called.append(ref))
+        self.assertEqual(called, [])
+        view = read_admin_case(self.store.conn, item['case_id'], owner_ref='alice', scope='admin',
+                               authority=authority, host_map=host_map)
+        self.assertIn('admin_material_authority_unavailable', view['gaps'])
+        self.assertIn('admin_evidence_authority_unavailable', view['gaps'])
+        # Metadata remains Case-authorized, even after target revocation.
+        self.assertEqual(len(cases().get_case_relations(self.store.conn, item['case_id'], owner_ref='alice', scope='admin')), 2)
+        self.assertEqual(self.counts(), (1, 1, 2))
 
     def test_relation_source_case_authority_and_structure_are_checked(self):
         item = self.create(owner="alice", scope="admin")
