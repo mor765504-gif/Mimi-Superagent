@@ -1,4 +1,5 @@
 """F02-Q host over current Core Store; selector and answerer are synthetic fixtures."""
+import importlib
 import importlib.util
 import json
 import hashlib
@@ -14,10 +15,8 @@ sys.path.insert(0, str(BACKEND))
 sys.path.insert(0, str(BACKEND / 'core'))
 import deploy.mimi_cli
 import deploy.mimi_cli.enterprise_binding  # frozen trusted projection
-spec = importlib.util.spec_from_file_location('deploy.mimi_cli.enterprise_service', ROOT / 'deploy/mimi_cli/enterprise_service.py')
-service_module = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = service_module
-spec.loader.exec_module(service_module)
+# Preserve the canonical module identity shared by CaseHost and other suites.
+service_module = importlib.import_module('deploy.mimi_cli.enterprise_service')
 spec = importlib.util.spec_from_file_location('frozen_enterprise_host_tests', BACKEND / 'core/tests/test_enterprise_host.py')
 base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
@@ -30,6 +29,18 @@ class FinancePorts(base.EnterpriseSocketTests):
         import assisthub_core.enterprise_finance.exports as exports
         self.assertEqual(Path(answers.__file__).resolve(), (BACKEND / 'core/assisthub_core/enterprise_finance/answers.py').resolve())
         self.assertEqual(Path(exports.__file__).resolve(), (BACKEND / 'core/assisthub_core/enterprise_finance/exports.py').resolve())
+
+    def test_unconfigured_case_uses_canonical_service_and_stays_unavailable(self):
+        from deploy.mimi_cli import case_host
+        from assisthub_core.core_protocol import CoreError
+        self.assertIs(case_host.EnterpriseService, service_module.EnterpriseService)
+        service = self.bind()
+        self.assertIsNone(service._native_originals)
+        self.assertNotIn('enterprise_cases', self.server.services.enterprise_hosts)
+        with self.assertRaises(CoreError) as rejected:
+            self.client.call('enterprise_cases', dict(selector='trusted', operation='list',
+                                                      args={'case_id': 'case'}))
+        self.assertEqual(rejected.exception.code, 'SERVICE_UNAVAILABLE')
 
     def setup_finance(self):
         from assisthub_core.enterprise_finance.repository import SQLiteRepository

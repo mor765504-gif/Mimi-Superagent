@@ -43,9 +43,10 @@ class ProviderHost(SubscriptionFixture, unittest.TestCase):
 
     def test_host_and_worker_wire_dispatch(self):
         handlers={}
+        owner=SimpleNamespace(store=self.store)
         for name,privileged in (('worker',False),('host',True)):
             handler=object.__new__(_RequestHandler)
-            handler.server=SimpleNamespace(store=self.store,privileged=privileged)
+            handler.server=SimpleNamespace(store=self.store,privileged=privileged,owner_server=owner)
             handlers[name]=handler
         class RoutedSocket:
             def __enter__(sock): return sock

@@ -722,8 +722,34 @@ class CoreServer:
         # Retire before draining sockets: queued/old references cannot publish.
         self.memory_guard.retire()
         self.services.material_authority.close()
+        host_started = (self._host_sock_server is not None and self._host_thread is not None
+                        and self._host_thread.ident is not None)
+        public_started = self._thread is not None and self._thread.ident is not None
+        parallel = host_started and public_started
+        if parallel:
+            host_errors = []
+            def stop_host():
+                try:
+                    self._host_sock_server.shutdown()
+                except BaseException as exc:
+                    host_errors.append(exc)
+            helper = threading.Thread(target=stop_host)
+            helper.start()
+            public_error = None
+            try:
+                self._sock_server.shutdown()
+            except BaseException as exc:
+                public_error = exc
+            finally:
+                helper.join()
+            if public_error is not None:
+                if host_errors:
+                    raise public_error from host_errors[0]
+                raise public_error
+            if host_errors:
+                raise host_errors[0]
         if self._host_sock_server is not None:
-            if self._host_thread is not None and self._host_thread.ident is not None:
+            if host_started and not parallel:
                 self._host_sock_server.shutdown()
             self._host_sock_server.server_close()
             try:
@@ -732,7 +758,7 @@ class CoreServer:
                 pass
             if self._host_thread is not None and self._host_thread.ident is not None:
                 self._host_thread.join(timeout=5)
-        if self._thread is not None and self._thread.ident is not None:
+        if public_started and not parallel:
             self._sock_server.shutdown()
         self._sock_server.server_close()
         self.store.close()
