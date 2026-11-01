@@ -10,9 +10,15 @@ D0.3 的 C0 在派工或接班前必须读 [C0-RUNBOOK](../plans/2026-10-28-d03-
 
 详细CONTROL/PARALLEL/RUNTIME使用指南内的固定来源 `31faf9811b587fe1fd071bf1ed585d097fb32fa6`，不能因main已有指南就认定原PR #416全部合入或已施工。本次只发布文档入口，没有修改现场派工器、启动worker、确认40路实跑或桌面自动接班，也不认定现场没有正在运行的D0.3。C0核对原run/owner/工件与后续相关差量，继承原deadline、预算和有效证据，不重启或重计时，不建立第二本账。
 
-D0.3 当前有界进展见 [C0 V33](../reports/d03-20261029/C0-E7-ACTIVE-CONTINUATION-V33.md)：原 all36/run/T0/累计记录继续，不设截止时间。Host439、UI35、Mac440 和 Native issuer442 已按各自范围正常合入；完整 D0.3 仍未验收完成。
+D0.3 当前有界进展见 [C0 V55](https://github.com/mor765504-gif/assisthub/blob/c337c9b6735d244d455edb3e6b2ab736e1019ffd/docs/reports/d03-20261029/C0-E7-ACTIVE-CONTINUATION-V55.md) 和 [C0 V56](https://github.com/mor765504-gif/assisthub/blob/aa3fb194346f58bc462a9ac214a8a9abad1689f9/docs/reports/d03-20261029/C0-E7-RESCHEDULE-V56.md)：原 run、T0、累计历史与预算继续，不设截止时间，不重建总控或另立账本。完整 D0.3 尚未验收完成。
 
-[Schema41](../reports/d03-20261029/SCHEMA41-363.md)已通过 C0 实际111项 Core、3项完整源码提取/离线生命周期和1项安装清单检查；PR443 六项检查成功，正常合入 de00e8b，Git 主线现为41，生产迁移另计。[后续消费证据](../reports/d03-20261029/FINANCE-UID-POST-V33.md)记录财报六个控制场景分别通过（包括同进程重开恢复）及 Linux Core0/School995 八场景通过；全 Gateway、硬进程崩溃和最终版本组合继续验收。豆包 App 对照由用户暂缓，保持未执行，不宣称胜出；其余原调度、客户、资源与生产边界保留。
+**源码集成与受控验收分开。** 财报后端 [PR446](https://github.com/mor765504-gif/assisthub/pull/446) 和前端 [PR37](https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/37) 已合入，各自当前 main 已核对；runtime 32–35 与 [gate 36](https://github.com/mor765504-gif/research-agent-v2/pull/36) 按各自证据范围接受。已通过有界的同槽自动收集与续派；全局 SDK 覆盖、实际总数及 36 路利用率仍为 UNVERIFIED。财报合入和受控结果不等于客户、完整 RC 或生产验收。
+
+后续[单条当前回执接续验收](https://github.com/mor765504-gif/assisthub/blob/c4b945d3bb8d8feaeadc05a2bfbb9c8c5b6ffebe/docs/reports/d03-20261029/C0-E7-ACTIVE-CONTINUATION-V57.md)记录调度仓库 [PR37](https://github.com/mor765504-gif/research-agent-v2/pull/37) 已合并并安装：FIFO 阻塞修正经定向验证，原权限下仅一条 S01 已收取记录完成当前取证，旧字段与回执保持，原会话派工及退出收取通过。这不证明历史原件字节、包语义验收或批量历史释放。
+
+历史证据继续有效，旧快照用于追溯，不覆盖上面的当前源码集成状态。Host439、UI35、Mac440 和 Native issuer442 的原有合入范围不变。
+
+[Schema41](../reports/d03-20261029/SCHEMA41-363.md)已通过 C0 实际111项 Core、3项完整源码提取/离线生命周期和1项安装清单检查；PR443 六项检查成功，正常合入 de00e8b，当时 Git 主线为41，生产迁移另计。[后续消费证据](../reports/d03-20261029/FINANCE-UID-POST-V33.md)记录财报六个控制场景分别通过（包括同进程重开恢复）及 Linux Core0/School995 八场景通过；全 Gateway、硬进程崩溃和最终版本组合继续验收。豆包 App 对照由用户暂缓，保持未执行，不宣称胜出；其余原调度、客户、资源与生产边界保留。真实 provider、客户质量和生产边界继续暂缓或另行验收。
 
 ## 当前结论
 
