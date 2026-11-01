@@ -73,7 +73,7 @@ export function mountEnterprise(ctx, id, config = {}) {
   };
   const ready = (async () => { if (id === 'enterprise_finance') {
     let selectedRevision = config.revision || null, answerController, answerGate;
-    let viewer, materialRoot, answerRoot;
+    let viewer, materialRoot, materialController, answerRoot;
     if (config.original) { viewer=createOriginalViewer(area(),config.original); cleanups.push(()=>viewer.dispose()); }
     const sourcePort = port => {
       if (!port || !viewer) return port;
@@ -94,7 +94,8 @@ export function mountEnterprise(ctx, id, config = {}) {
       cleanups.push(unsubscribe);
     }
     const onSelection = item => { viewer?.reset(); if (config.followSelection || config.intentScope || config.recoveryScope) { selectedRevision = item?.revision || null; answerController?.setRevision(selectedRevision); if (answerGate) answerGate.disabled=!selectedRevision; } config.onSelection?.(item); };
-    await mount('财务资料', '../features/enterprise_finance/materials.js', 'mountMaterials', materialPort, (fn, root) => { materialRoot=root; return fn(root, {mode, api:materialPort, operationStore:config.operationStore, operationScope:config.operationScope, recoveryScope:config.recoveryScope, intentScope:config.intentScope, onSelection}); });
+    await mount('财务资料', '../features/enterprise_finance/materials.js', 'mountMaterials', materialPort, (fn, root) => { materialRoot=root; materialController=fn(root, {mode, api:materialPort, operationStore:config.operationStore, operationScope:config.operationScope, recoveryScope:config.recoveryScope, intentScope:config.intentScope, onSelection}); return materialController; });
+    if (config.uploadImport) await mount('财报导入', '../features/enterprise_finance/upload_import.js', 'mountUploadImport', config.uploadImport, (fn, root) => fn(root, {...config.uploadImport, refresh:async()=>{if(disposed||typeof materialController?.refresh!=='function')throw Error('资料列表不可用');const rows=await materialController.refresh();if(disposed||!Array.isArray(rows))throw Error('资料列表不可用');return rows;}}));
     await mount('财务问答', '../features/enterprise_finance/answers.js', 'mountAnswers', answerPort && config.newKey, (fn, root) => { const target=(config.intentScope || config.recoveryScope) ? doc.createElement('fieldset') : root; if (target!==root) { target.disabled=!selectedRevision; target.setAttribute('style','border:0;margin:0;padding:0;min-width:0'); root.append(target); answerGate=target; } answerRoot=target; answerController = fn(target, answerPort, {revision:selectedRevision, newKey:config.newKey}); return answerController; });
   } else if (id === 'enterprise_meetings') {
     await mount('会议转录', '../features/enterprise_meetings/transcripts.js', 'mountTranscripts', config.transcripts && config.audio && config.version && config.transcriptId, (fn, root) => fn({root, audio:config.audio, port:config.transcripts, version:config.version, mode, transcriptId:config.transcriptId, onRevision:config.onRevision}));
@@ -296,7 +297,7 @@ export function startEnterpriseProducer(ctx) {
       const states = ['available','unconfigured','paused','retired','failed'];
       if (access?.version !== 'enterprise-context/1' || !['session_id','customer_id','principal_id'].every(k => typeof access[k] === 'string' && access[k].trim() && access[k] === access[k].trim()) || !access.capabilities || !['finance','meetings','browser'].every(k => states.includes(access.capabilities[k]))) throw Error('企业上下文格式无效');
       const operations = access.operations;
-      const allowedOps=new Set(['list_materials','get_revision','revise','revise_cell','answer','export','load_transcript','save_transcript','get_minutes','confirm_action','receipt','receipt_by_key','original_open','original_read','original_release','revision_status','revision_resume']);
+      const allowedOps=new Set(['list_materials','get_revision','revise','revise_cell','answer','export','load_transcript','save_transcript','get_minutes','confirm_action','receipt','receipt_by_key','original_open','original_read','original_release','revision_status','revision_resume','import_prepare','import_approve_read','import_approve_processing','import_commit','import_status']);
       if (operations !== undefined && (!operations || typeof operations !== 'object' || Array.isArray(operations) || Object.entries(operations).some(([k,v]) => !allowedOps.has(k) || !states.includes(v)))) throw Error('企业操作状态格式无效');
       if (access.generation !== undefined && (!Number.isSafeInteger(access.generation) || access.generation < 1)) throw Error('企业代际格式无效');
       if (access.watch_available !== undefined && typeof access.watch_available !== 'boolean') throw Error('企业观察状态格式无效');
@@ -376,6 +377,22 @@ export function startEnterpriseProducer(ctx) {
         const recoveryAvailable = intentScope && operations && ['revision_status','revision_resume'].every(name=>operations[name]==='available');
         const recoveryScope = recoveryAvailable ? intentScope : null;
         const originalWatch = watch;
+        // Attachment UI retains the boot identity. Never read a pending import
+        // under another live profile, even when enterprise IDs are unchanged.
+        const readImportProfile = async (retire=false) => {
+          try {
+            const context=await ctx.http('/api/context',{signal:controller.signal});
+            const auth=context?.auth;
+            if (!auth?.authenticated || typeof auth.profile!=='string' || !auth.profile.trim() || auth.profile!==auth.profile.trim() || auth.principal!==access.principal_id || auth.principal!==ctx.auth?.principal || auth.profile!==ctx.auth?.profile || !Array.isArray(auth.allowed_sessions) || !auth.allowed_sessions.includes(access.session_id)) throw Error('导入身份已改变');
+            return auth.profile;
+          } catch(error) {
+            if(retire && !disposed && !invalidated){invalidated=true;ctx.emit('enterprise:scope-changed',{});}
+            throw error;
+          }
+        };
+        let importProfile=null;
+        if(intentScope && typeof ctx.auth?.profile==='string' && ctx.auth?.principal===access.principal_id) try {await verifyScope();importProfile=await readImportProfile();await verifyScope();} catch { importProfile=null; }
+        if (disposed || invalidated || (intentScope && (!watch || watch!==originalWatch))) return;
         const originalNames = ['original_open','original_read','original_release'];
         let originalAvailable = !!originalWatch && access.watch_available === true && !!operations && originalNames.every(name=>operations[name]==='available');
         const originalListeners = new Set(); let originalRefreshGeneration=0;
@@ -411,7 +428,22 @@ export function startEnterpriseProducer(ctx) {
           }),
           close:viewer_id=>ctx.http('/api/features/enterprise_finance/viewer/close',{method:'POST',body:{viewer_id},keepalive:true})
         } : null;
-        emit('enterprise_finance', {mode:ctx.fixture?'fixture':'live', operationStore, operationScope, recoveryScope, intentScope, followSelection:true,
+        const uploadImport = intentScope && importProfile ? {
+          scope:{...intentScope,profile:importProfile}, store:operationStore,
+          uploads:()=>[],
+          api:Object.fromEntries(['prepare','approve_read','approve_processing','commit','status'].map(name=>[name,async args=>{
+            if(disposed || invalidated || !watch || watch!==originalWatch)throw Error('企业观察已失效');
+            await verifyScope();if(await readImportProfile(true)!==importProfile || disposed || invalidated || watch!==originalWatch)throw Error('企业观察已失效');
+            const result=await post('enterprise_finance','import/'+name,args);
+            await verifyScope();if(await readImportProfile(true)!==importProfile || disposed || invalidated || watch!==originalWatch)throw Error('企业观察已失效');return result;
+          }]))
+        } : null;
+        if(uploadImport) {
+          const {getAttachments}=await import('../features/attachments/feature.js');
+          uploadImport.uploads=()=>getAttachments(ctx).items();
+          if(disposed || invalidated || !watch || watch!==originalWatch) return;
+        }
+        emit('enterprise_finance', {mode:ctx.fixture?'fixture':'live', operationStore, operationScope, recoveryScope, intentScope, followSelection:true, uploadImport,
           onSelection: () => { selectionGeneration++; }, original,
           materials:{list:invoke('list_materials',()=>ctx.http('/api/features/enterprise_finance/materials',{signal:controller.signal})),read:invoke('get_revision',r=>post('enterprise_finance','revision',r)),revise:invoke('revise',r=>post('enterprise_finance','revise',r)),...(recoveryAvailable ? {revisionStatus:invoke('revision_status',r=>post('enterprise_finance','revision/status',r)),revisionResume:invoke('revision_resume',r=>post('enterprise_finance','revision/resume',r))}:{})},
           answers:{ask:async r=>{

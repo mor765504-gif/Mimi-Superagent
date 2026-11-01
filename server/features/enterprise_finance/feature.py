@@ -17,16 +17,66 @@ from server.shared.transport import ApiError
 
 class HostFinance:
     """Connect the frozen privileged host operation via a trusted selector resolver."""
-    def __init__(self, host_call, selector_for_auth):
+    def __init__(self, host_call, selector_for_auth, *, approval_actions=None):
         self.host_call, self.selector_for_auth = host_call, selector_for_auth
+        self.approval_actions = approval_actions
 
     def call(self, operation, args, auth):
-        selector = self.selector_for_auth(auth)
+        is_approval = operation in ('import_approve_read', 'import_approve_processing')
+        if is_approval and (type(auth) is not dict or auth.get('authenticated') is not True or any(type(auth.get(k)) is not str or not auth[k].strip() or auth[k] != auth[k].strip() for k in ('principal','profile'))):
+            raise ApiError(401, 'AUTH_REQUIRED', 'Trusted host identity is required')
+        try:
+            selector = self.selector_for_auth(auth)
+        except Exception as error:
+            if is_approval:
+                status = 403 if isinstance(error, PermissionError) or getattr(error, 'status', None) == 403 else 503
+                raise ApiError(status, 'FINANCE_APPROVAL_UNAVAILABLE', 'Finance approval is unavailable') from None
+            raise
         if not isinstance(selector, str) or not selector.strip():
             raise ApiError(503, 'FINANCE_SESSION_UNAVAILABLE', 'Trusted session binding unavailable')
+        if is_approval:
+            if type(args) is not dict or set(args) != {'request_id'} or type(args['request_id']) is not str or not args['request_id'] or args['request_id'] != args['request_id'].strip() or len(args['request_id']) > 256:
+                raise ApiError(400, 'INVALID_FINANCE_REQUEST', 'Invalid finance request fields')
+            admit = getattr(self.approval_actions, 'admit', None)
+            if not callable(admit):
+                raise ApiError(503, 'FINANCE_APPROVAL_UNAVAILABLE', 'Finance approval is unavailable')
+            try:
+                envelope = admit(selector=selector, operation=operation, request_id=args['request_id'], identity=deepcopy(auth))
+                if type(envelope) is not dict or set(envelope) != {'payload','credential'} or type(envelope['payload']) is not dict or not envelope['credential']:
+                    raise ValueError('invalid envelope')
+                if self.selector_for_auth(deepcopy(auth)) != selector:
+                    raise PermissionError('binding changed')
+            except PermissionError:
+                raise ApiError(403, 'FINANCE_DENIED', 'Finance authorization denied') from None
+            except Exception as error:
+                code = getattr(error, 'code', None)
+                if code == 'SERVICE_REJECTED':
+                    raise ApiError(403, 'FINANCE_DENIED', 'Finance authorization denied') from None
+                if code == 'BAD_REQUEST':
+                    raise ApiError(400, 'INVALID_FINANCE_REQUEST', '请求未通过校验，请刷新资料后重试') from None
+                raise ApiError(503, 'FINANCE_APPROVAL_UNAVAILABLE', 'Finance approval is unavailable') from None
+            args = {'request_id':args['request_id'], 'authenticated_action':deepcopy(envelope)}
         try:
-            return self.host_call('enterprise_finance', dict(selector=selector, operation=operation, args=args))
-        except ApiError:
+            result = self.host_call('enterprise_finance', dict(selector=selector, operation=operation, args=args))
+            if is_approval:
+                # Do not relay arbitrary host data, selectors or signed action envelopes.
+                if type(result) is not dict or set(result) != {'version','outcome','reason','payload'} or result.get('version') != 'c-f/1.0' or result.get('outcome') not in ('success','denial','failure','unknown','conflict','processing'):
+                    raise ApiError(502, 'INVALID_FINANCE_RESPONSE', 'Invalid finance response')
+                if result['outcome'] == 'success':
+                    payload = result.get('payload')
+                    if result['reason'] is not None or type(payload) is not dict or payload.get('request_id') != args['request_id'] or payload.get('state') not in ('AWAITING_READ','AWAITING_PROCESSING','APPROVED','UNKNOWN','COMPLETE','DENIED'):
+                        raise ApiError(502, 'INVALID_FINANCE_RESPONSE', 'Invalid finance response')
+                    safe = {'request_id':payload['request_id'],'state':payload['state']}
+                    if payload['state'] == 'COMPLETE':
+                        safe.update({k:payload.get(k) for k in ('document_id','revision','attempt','digest')})
+                    result = dict(version='c-f/1.0',outcome='success',reason=None,payload=safe)
+                else:
+                    result = dict(version='c-f/1.0',outcome=result['outcome'],reason='审批结果未确认',payload=None)
+            return result
+        except ApiError as error:
+            if is_approval:
+                status = error.status if error.status in (400,403,502,503) else 503
+                raise ApiError(status, 'FINANCE_APPROVAL_REJECTED', 'Finance approval is unavailable') from None
             raise
         except Exception as error:
             # The Core wire exposes finite codes; never forward its message or selector.
@@ -260,6 +310,11 @@ def register(app):
         'revise': ('POST', '/api/features/enterprise_finance/revise', {'document_id', 'revision', 'cell', 'text', 'request_key'}),
         'revision_status': ('POST', '/api/features/enterprise_finance/revision/status', {'document_id','revision','request_key'}),
         'revision_resume': ('POST', '/api/features/enterprise_finance/revision/resume', {'document_id','revision','request_key'}),
+        'import_prepare': ('POST', '/api/features/enterprise_finance/import/prepare', {'upload_key','request_key','pages'}),
+        'import_approve_read': ('POST', '/api/features/enterprise_finance/import/approve_read', {'request_id'}),
+        'import_approve_processing': ('POST', '/api/features/enterprise_finance/import/approve_processing', {'request_id'}),
+        'import_commit': ('POST', '/api/features/enterprise_finance/import/commit', {'request_id'}),
+        'import_status': ('POST', '/api/features/enterprise_finance/import/status', {'request_id'}),
         'answer': ('POST', '/api/features/enterprise_finance/answer', {'question', 'revision'}),
         'export': ('POST', '/api/features/enterprise_finance/export', {'revision', 'idempotencyKey'}),
     }
@@ -271,12 +326,17 @@ def register(app):
             if operation in ('revision_status','revision_resume') and (type(auth.get('profile')) is not str or not auth['profile'].strip()):
                 raise ApiError(401, 'AUTH_REQUIRED', 'Trusted host identity is required')
             args = {} if operation == 'list_materials' else request.json
-            if not isinstance(args, dict) or set(args) != fields:
+            if not isinstance(args, dict) or (set(args) != fields and not (operation=='import_status' and set(args)=={'upload_key','request_key','pages'})):
                 raise ApiError(400, 'INVALID_FINANCE_REQUEST', 'Invalid finance request fields')
             if request.query:
                 raise ApiError(400, 'INVALID_FINANCE_REQUEST', 'Query parameters are not supported')
             if operation in ('revision_status','revision_resume') and any(type(v) is not str or not v or v!=v.strip() or len(v)>256 for v in args.values()):
                 raise ApiError(400, 'INVALID_FINANCE_REQUEST', 'Invalid recovery request')
+            if operation.startswith('import_'):
+                def ident(x): return type(x) is str and bool(x) and x==x.strip() and len(x)<=256
+                if operation=='import_prepare' or (operation=='import_status' and 'upload_key' in args):
+                    if not ident(args['upload_key']) or not ident(args['request_key']) or type(args['pages']) is not list or not 1<=len(args['pages'])<=128 or any(type(x) is not int or x<1 or x>9007199254740991 for x in args['pages']) or len(set(args['pages']))!=len(args['pages']): raise ApiError(400,'INVALID_FINANCE_REQUEST','Invalid import request')
+                elif not ident(args['request_id']): raise ApiError(400,'INVALID_FINANCE_REQUEST','Invalid import request')
             service = app.services.get('enterprise_finance')
             if service is None or not callable(getattr(service, 'call', None)):
                 raise ApiError(503, 'FINANCE_UNAVAILABLE', 'Finance service is not configured')
@@ -307,6 +367,9 @@ def register(app):
                     valid = valid and isinstance(payload, dict) and payload.get('request_key') == args['request_key'] and payload.get('document_id') == args['document_id'] and payload.get('base_revision') == args['revision'] and type(payload.get('applied')) is bool and isinstance(payload.get('cell'), dict) and isinstance(args.get('cell'), dict) and all(payload['cell'].get(k) == args['cell'].get(k) and type(payload['cell'].get(k)) is int and payload['cell'][k] > 0 for k in ('page','table','row','column')) and isinstance(payload.get('revision'), str) and bool(payload['revision']) and ((payload['revision'] != args['revision']) if payload['applied'] else (payload['revision'] == args['revision']))
                 elif operation in ('revision_status','revision_resume'):
                     valid = valid and type(payload) is dict and set(payload)=={'document_id','revision','request_key','attempt','state','evidence_digest'} and all(payload[k]==args[k] for k in ('document_id','revision','request_key')) and type(payload['attempt']) is int and payload['attempt']==1 and ((payload['state']=='UNKNOWN' and payload['evidence_digest'] is None) or (payload['state']=='COMPLETE' and type(payload['evidence_digest']) is str and re.fullmatch('[0-9a-f]{64}',payload['evidence_digest']) is not None))
+                elif operation.startswith('import_'):
+                    valid = valid and type(payload) is dict and isinstance(payload.get('request_id'),str) and bool(payload['request_id']) and len(payload['request_id'])<=256 and payload.get('state') in ('AWAITING_READ','AWAITING_PROCESSING','APPROVED','UNKNOWN','COMPLETE','DENIED') and ('request_id' not in args or payload['request_id']==args['request_id'])
+                    if valid and payload['state']=='COMPLETE': valid = all(isinstance(payload.get(k),str) and bool(payload[k]) for k in ('document_id','revision')) and type(payload.get('attempt')) is int and payload['attempt']>0 and isinstance(payload.get('digest'),str) and re.fullmatch('[0-9a-f]{64}',payload['digest']) is not None
                 elif operation == 'answer':
                     valid = valid and isinstance(payload, dict) and payload.get('revision') == args['revision'] and isinstance(payload.get('answer'), str) and isinstance(payload.get('citations'), list) and all(isinstance(c, dict) and c.get('revision') == args['revision'] and isinstance(c.get('document_id'), str) and bool(c['document_id']) and isinstance(c.get('text'), str) and c.get('verification_status') == 'unverified' and all(type(c.get(k)) is int and c[k] > 0 for k in ('page','table','row','column')) for c in payload['citations'])
                 elif operation == 'export':

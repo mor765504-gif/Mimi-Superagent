@@ -139,6 +139,7 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
     } finally { ops.busy = false; ops.notify(); }
   }
   async function load() {
+    if (destroyed) return;
     const token = ++generation; status.textContent = '加载中…'; list.replaceChildren(); detail.replaceChildren(); selected = null; onSelection(null);
     try {
       const items = unwrap(await api.list());
@@ -146,6 +147,7 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
       if (destroyed || token !== generation) return;
       status.textContent = items.length ? '' : '暂无资料';
       for (const item of items) { const b = el('button', `${item.title} · ${item.revision}`, list); b.addEventListener('click', () => open(item)); }
+      return items;
     } catch (e) { if (!destroyed && token === generation) error(e); }
   }
   async function open(item) {
@@ -179,5 +181,7 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
     } catch (e) { if (!destroyed && token === generation) error(e); } finally { if (token===generation) reading=false; }
   }
   refresh.addEventListener('click', load); load();
-  return () => { destroyed = true; generation++; ops.listeners.delete(changed); other?.listeners.delete(changed); root.replaceChildren(); };
+  const dispose = () => { destroyed = true; generation++; ops.listeners.delete(changed); other?.listeners.delete(changed); root.replaceChildren(); };
+  dispose.refresh = load;
+  return dispose;
 }
