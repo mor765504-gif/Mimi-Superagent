@@ -726,6 +726,8 @@ class CoreServer:
                         and self._host_thread.ident is not None)
         public_started = self._thread is not None and self._thread.ident is not None
         parallel = host_started and public_started
+        start_error = None
+        host_stopped = False
         if parallel:
             host_errors = []
             def stop_host():
@@ -733,41 +735,58 @@ class CoreServer:
                     self._host_sock_server.shutdown()
                 except BaseException as exc:
                     host_errors.append(exc)
-            helper = threading.Thread(target=stop_host)
-            helper.start()
-            public_error = None
+            helper = None
             try:
-                self._sock_server.shutdown()
-            except BaseException as exc:
-                public_error = exc
-            finally:
-                helper.join()
-            if public_error is not None:
+                helper = threading.Thread(target=stop_host)
+                helper.start()
+            except Exception as exc:
+                start_error = exc
+                parallel = False
+                if helper is not None and helper.ident is not None:
+                    try:
+                        helper.join()
+                    except BaseException as cleanup_error:
+                        raise start_error from cleanup_error
+                    host_stopped = not host_errors
+            else:
+                public_error = None
+                try:
+                    self._sock_server.shutdown()
+                except BaseException as exc:
+                    public_error = exc
+                finally:
+                    helper.join()
+                if public_error is not None:
+                    if host_errors:
+                        raise public_error from host_errors[0]
+                    raise public_error
                 if host_errors:
-                    raise public_error from host_errors[0]
-                raise public_error
-            if host_errors:
-                raise host_errors[0]
-        if self._host_sock_server is not None:
-            if host_started and not parallel:
-                self._host_sock_server.shutdown()
-            self._host_sock_server.server_close()
+                    raise host_errors[0]
+        try:
+            if self._host_sock_server is not None:
+                if host_started and not parallel and not host_stopped:
+                    self._host_sock_server.shutdown()
+                self._host_sock_server.server_close()
+                try:
+                    os.unlink(self._host_sock_server.server_address)
+                except FileNotFoundError:
+                    pass
+                if self._host_thread is not None and self._host_thread.ident is not None:
+                    self._host_thread.join(timeout=5)
+            if public_started and not parallel:
+                self._sock_server.shutdown()
+            self._sock_server.server_close()
+            self.store.close()
             try:
-                os.unlink(self._host_sock_server.server_address)
+                os.unlink(self.socket_path)
             except FileNotFoundError:
                 pass
-            if self._host_thread is not None and self._host_thread.ident is not None:
-                self._host_thread.join(timeout=5)
-        if public_started and not parallel:
-            self._sock_server.shutdown()
-        self._sock_server.server_close()
-        self.store.close()
-        try:
-            os.unlink(self.socket_path)
-        except FileNotFoundError:
-            pass
-        if self._thread is not None and self._thread.ident is not None:
-            self._thread.join(timeout=5)
+            if self._thread is not None and self._thread.ident is not None:
+                self._thread.join(timeout=5)
+        except BaseException as cleanup_error:
+            if start_error is not None:
+                raise start_error from cleanup_error
+            raise
         _log("stop: closed %s" % self.socket_path)
 
     def __enter__(self):

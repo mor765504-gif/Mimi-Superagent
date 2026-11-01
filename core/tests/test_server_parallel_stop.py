@@ -98,3 +98,74 @@ class ParallelStopTests(unittest.TestCase):
         with server.store._lock:
             self.assertEqual(server.store.conn.execute('SELECT 1').fetchone()[0],1)
         server.stop()
+
+    def test_helper_start_failure_falls_back_and_closes_real_core(self):
+        server=self.server;server.start()
+        from assisthub_core.core_protocol import CoreClient
+        CoreClient(self.root/'public').ping();CoreClient(self.root/'host').ping()
+        original=threading.Thread.start
+        def fail_helper(thread):
+            if getattr(thread._target,'__name__',None)=='stop_host':
+                raise RuntimeError('helper_start_failed')
+            return original(thread)
+        try:
+            with patch.object(threading.Thread,'start',fail_helper):
+                try: server.stop()
+                except RuntimeError:
+                    print('RED_SOCKETS', (self.root/'public').exists(), (self.root/'host').exists(),
+                          'STORE',server.store.conn.execute('SELECT 1').fetchone()[0],flush=True)
+                    raise
+            self.assertFalse((self.root/'public').exists());self.assertFalse((self.root/'host').exists())
+            self.assertFalse(server._thread.is_alive());self.assertFalse(server._host_thread.is_alive())
+            import sqlite3
+            with self.assertRaises(sqlite3.ProgrammingError):server.store.conn.execute('SELECT 1')
+        finally:
+            if (self.root/'public').exists():server.stop()
+
+    def test_helper_constructor_failure_falls_back(self):
+        server=self.server;server.start()
+        with patch('assisthub_core.server.threading.Thread',side_effect=RuntimeError('helper_construct_failed')):
+            server.stop()
+        self.assertFalse((self.root/'public').exists());self.assertFalse((self.root/'host').exists())
+        self.assertFalse(server._thread.is_alive());self.assertFalse(server._host_thread.is_alive())
+
+    def test_start_raises_after_helper_started_joins_without_double_shutdown(self):
+        server=self.server;server.start();original=threading.Thread.start;started=[]
+        host_shutdown=server._host_sock_server.shutdown
+        def after_start(thread):
+            result=original(thread)
+            if getattr(thread._target,'__name__',None)=='stop_host':
+                started.append(thread);raise RuntimeError('helper_after_start')
+            return result
+        with patch.object(threading.Thread,'start',after_start), patch.object(server._host_sock_server,'shutdown',wraps=host_shutdown) as shutdown:
+            server.stop()
+        self.assertEqual(len(started),1);self.assertFalse(started[0].is_alive());self.assertEqual(shutdown.call_count,1)
+        self.assertFalse((self.root/'public').exists());self.assertFalse((self.root/'host').exists())
+
+    def test_start_failure_with_fallback_failure_preserves_cause(self):
+        server=self.server;server.start();original=threading.Thread.start
+        def fail_helper(thread):
+            if getattr(thread._target,'__name__',None)=='stop_host':raise RuntimeError('helper_start_failed')
+            return original(thread)
+        def fail_cleanup():raise OSError('fallback_shutdown_failed')
+        try:
+            with patch.object(threading.Thread,'start',fail_helper), patch.object(server._host_sock_server,'shutdown',fail_cleanup):
+                with self.assertRaisesRegex(RuntimeError,'helper_start_failed') as error:server.stop()
+                self.assertIsInstance(error.exception.__cause__,OSError)
+                self.assertEqual(str(error.exception.__cause__),'fallback_shutdown_failed')
+            self.assertEqual(server.store.conn.execute('SELECT 1').fetchone()[0],1)
+        finally:server.stop()
+
+    def test_start_failure_with_public_cleanup_failure_preserves_cause(self):
+        server=self.server;server.start();original=threading.Thread.start
+        def fail_helper(thread):
+            if getattr(thread._target,'__name__',None)=='stop_host':raise RuntimeError('helper_start_failed')
+            return original(thread)
+        def fail_cleanup():raise OSError('public_shutdown_failed')
+        try:
+            with patch.object(threading.Thread,'start',fail_helper), patch.object(server._sock_server,'shutdown',fail_cleanup):
+                with self.assertRaisesRegex(RuntimeError,'helper_start_failed') as error:server.stop()
+                self.assertIsInstance(error.exception.__cause__,OSError)
+                self.assertEqual(str(error.exception.__cause__),'public_shutdown_failed')
+            self.assertEqual(server.store.conn.execute('SELECT 1').fetchone()[0],1)
+        finally:server.stop()
