@@ -1,6 +1,6 @@
 # Hermes 搜索策略 v1
 
-2026-11-02。交付对象：原生策略插件 0.1.0；已安装到 VPS default profile；首次 CLI 注入通过但工具被拦截，随后用户授权的桌面后台单题检索已跑通，在线 gateway 未重启。基线为 AssistHub `52cc5cdc331c1d64bf7a500d9e6f1d2bba93ecd2`，接线依据为 Hermes `c07501ec411b5364e5b12b7258c25a6a4c758545`。
+2026-11-03 核对：原生策略插件 0.1.0 已安装 VPS default profile，原生桌面后台单题搜索与提取已跑通。后续调度部署已重启生产 gateway，并读回确认搜索插件仍在启用列表；生产 gateway 的搜索请求尚未单独取证。代码集成状态见 [PR #453](https://github.com/mor765504-gif/assisthub/pull/453)。插件实现基线仍为 `c6f79ed132631fc53a99f565ff0fb108162038af`，原生接口参考为 Hermes `c07501ec411b5364e5b12b7258c25a6a4c758545`。
 
 ## 固定设计
 
@@ -219,3 +219,50 @@ Parallel 后端、统计局网站或正文提取质量。单次进程退出码 0
 私有证据目录：`/home/hermes/.hermes/logs/search-strategy-pr453-desktop-20261102/`，
 含原题、原生 RPC 事件、session 元数据及最终结果。全量事件不进 Git；没有新增测试套件、
 评测工程或修改插件实现，实测插件基线仍为 `c6f79ed132631fc53a99f565ff0fb108162038af`。
+
+## 2026-11-03 接入核对与生产进程后续记录
+
+本次核对读取 PR #453 的 `676b5cf9f635ad3eefa7fabee8ae0aeeac45e5af`、
+main 的 `b3ff7cc5f97f98a70e373658525dacb25686ce7a` 及后续 Actions 原始日志。
+四个运行文件与已安装、已实测的 `c6f79ed` 相同；仅补正文档与状态索引，不重新安装、
+替换配置、修改业务插件或重复启动搜索试用。
+
+- **安装及注册：已有记录。** 目标仍是 `/home/hermes/.hermes/plugins/mimi_search_strategy/`，
+  default 的 `config.yaml` 已追加启用项。无需再复制目录或重写整个插件列表。
+- **真实生效：桌面后台单题已证明。** 沿用上节原生 session 的策略输入、两次
+  `web_search` 和两次 `web_extract` 成功证据；未变代码无需因文档更新重新测试。
+- **生产进程：后续已经刷新。** [PR #454](https://github.com/mor765504-gif/assisthub/pull/454)
+  的[部署记录](https://github.com/mor765504-gif/assisthub/blob/b3ff7cc5f97f98a70e373658525dacb25686ce7a/docs/reports/mimi-orchestration-v1-deployment.md)
+  记载旧 PID `1457756` 经原生 drain 后退出，新 PID `1787235` 启动。
+  [后置检查原始日志](https://github.com/mor765504-gif/assisthub/actions/runs/41487433782/job/125421354929)
+  在 2026-11-03 01:03:52 +08（2026-11-02 17:03:52 UTC）读回
+  `configuration.enabled_plugins`，包含原九项、`mimi_search_strategy` 与后加的
+  `mimi_orchestration`；同次控制 socket/API 为 running、HTTP 200，drain 标记已移除。
+  因此上文“未重启”仅描述 11 月 2 日两次试用当时，不能继续作为待办。
+- **证据边界：** 配置读回和进程重启不替代生产 gateway 某一真实请求的 hook/工具证据。
+  本次环境没有 VPS SSH 凭据，以上是读取具名日志，不是本次现场操作；
+  不声称所有生产入口或其他 profile 已完成搜索实测。
+
+需要在宿主复读时，复用已有只读检查；不重跑部署脚本：
+
+```sh
+# 在 VPS 的 assisthub checkout 仓库根目录执行。
+sudo systemctl show hermes-gateway-7944f2ae.service \
+  -p ActiveState -p SubState -p MainPID -p User -p WorkingDirectory -p ExecStart
+sudo bash deploy/gha/mimi-vnext-inspect.sh
+```
+
+该脚本已在上述后置检查实际运行，读取同一 default profile 的启用列表、原生控制状态及
+现有 API 健康，不调用模型、不写配置。它是安装/运行状态读回，不冒充搜索 hook 调用检查。
+无需因这次主线集成再次重启；也不把 `systemctl reload` 当成已证明的插件热加载方式。
+若需要补生产行为证据，只在原已授权入口发一个检索问题，核对本轮策略输入及原生
+搜索/提取回执；不通过修改 `default_ingress` 放行独立 CLI。
+
+### 本次代码与 CI 边界
+
+原生发现、manifest、`register(ctx)` 和 `pre_llm_call` 契约复核未发现需修补项。
+现有 [required job 125369942667](https://github.com/mor765504-gif/assisthub/actions/runs/41472639554/job/125369942667)
+在安装依赖时因 `OSError: [Errno 28] No space left on device` 退出，产品 suite 尚未开始；
+installed-student/public-extract 的作业也停在依赖安装环节，两个 engineering 作业成功。
+不将这些未运行检查记为通过，不修改 CI、依赖或分支保护来消除失败。PR 普通合并状态以
+GitHub 为准，与以上安装、实测和 CI 事实分别报告。
