@@ -1,0 +1,68 @@
+# 网关 / Harness 原生调度 v1：候选实现与验收记录
+
+2026-11-02（Asia/Shanghai）。状态：**实现候选，真实模型贯通未验收，未部署**。本报告不更新原 D0.3 的接受范围，也不把候选代码或模拟 provider 当作上线证明。
+
+## 基线与结果
+
+设计与接口保持 [research-agent-v2 d3d45aa6 的冻结 v1](https://github.com/mor765504-gif/research-agent-v2/blob/d3d45aa6f92926e1bfbc91d5e4a1eb1de9e9d015/docs/plans/2026-11-02-vnext-next-round/GATEWAY_HARNESS_DESIGN.md)及[实现合同](https://github.com/mor765504-gif/research-agent-v2/blob/d3d45aa6f92926e1bfbc91d5e4a1eb1de9e9d015/docs/plans/2026-11-02-vnext-next-round/CONTRACT_IDENTITY_CAPABILITIES.md)。AssistHub 起点为 `52cc5cdc331c1d64bf7a500d9e6f1d2bba93ecd2`，真实上游源码固定 Hermes `c07501ec411b5364e5b12b7258c25a6a4c758545`。这是源码基线，不是 VPS 部署版本。
+
+代码测试基线：[89fd38af785e9c748dcfedfe04d848c250be13e8](https://github.com/mor765504-gif/assisthub/commit/89fd38af785e9c748dcfedfe04d848c250be13e8)。最终集成检查由协调者在冻结文件上执行：**69 PASS、零 skipped，34.01 秒**；随后只增加本报告和 NEXT 文档，不改变该产品测试基线。
+
+实现位于 `deploy/hermes/plugins/mimi_orchestration/`，通过四个专属 patch 接到原有 schema、原生委派、请求/工具边界和网关生命周期。六个 C0 控制方法和五个 Harness 方法保持冻结合同。唯一语义 C0、单调度 writer、Core 权限/事实/业务接口均保留；没有用工程 CLI 代替产品原生会话，也没有新开服务或第二业务数据库。
+
+## 实现行为
+
+- 接单、幂等映射和待执行动作先持久提交；容量满保持排队。就绪任务按依赖和实际资源继续推进，不等待主对话或通知交付。
+- 原生启动按同 attempt 绑定，响应未知先查询。writer 接续仍接收当前有效旧 attempt 的结果；旧 writer 在执行动作边界被拒。
+- 逻辑输入与投递分开；必要修改在首个或后续实际请求前持久补齐，最终请求与后续响应提供独立证据。修改后的旧依据工具不再开始；已发生动作仍保留事实。
+- 原始结果先保留，当前投影依据 attempt、要求/依赖版本和具名结果条件判定；结果可用、验证满足、原生安静、通知交付分别记账。
+- 停止请求丢失时保留相同 stop_id 重投；未得到 quiet 证据不释放资源。未消费输入的明确跟进只在原执行安静后进行，具名验证失败不会自动重跑整个任务。
+- 网关配置默认不启用新入口；安装和接单/排空回滚方式见[插件 README](../../deploy/hermes/plugins/mimi_orchestration/README.md)。
+
+## 独立技术复盘
+
+工程实现、独立发现与修复分阶段记录。A 原实现由无头 Astra 完成，另一 Astra 先只读复核再接手 A 修复；C 的作者随后独立复验 A/B，I 负责实际原生组合。没有把作者自测称作独立验收。
+
+| 复现问题 | 修复与检查 |
+|---|---|
+| stop 请求发送前超时后被标为 DONE，物理执行可能无限继续 | 相同 stop_id 持久重投至 quiet；覆盖丢请求、丢响应、INFLIGHT 恢复与资源保留 |
+| INFLIGHT 提交后、真正原生调用前 writer 被接替 | 在实际动作调用轮重查 writer；A→B 持久准入间无事件循环让出，旧 writer 启动数为零 |
+| 真实 SessionDB 使用非重入 Lock，Store 嵌套读写自锁 | Store 保留底层宿主 mutex，封装本线程嵌套；B 共享宿主锁，原生事件投影在释放 native lock 后执行 |
+| 首次启动前已保存的必要修改未投递就开始请求 | C 在首请求前按稳定 ID 持久补齐必要输入；缺失/写失败阻止请求，A 保留早到证据并补投影 |
+| 未消费结果结束后 OPEN 无原因、永不推进 | 明确 WAIT_INPUT/修复原因；quiet 后受限输入移交；原反例现 generation=1 即 SATISFIED，无需重跑 |
+| 冷恢复历史 started 回放覆写 UNKNOWN 的当前对账状态 | 保留历史事实与当前对账结论的区别；不得因旧 started 报当前存活，资源保留直至 quiet |
+
+冷恢复的原生工厂、profile 身份和结果库路由由独立 reviewer 定位并复核；原身份重新计算并经当前 ACL 检查，按 profile 读取会话和原生回执，恢复构造使用局部 runner 防止 service tier 串用。回执查询不重建模型、不读取凭据；缺回执仍 UNKNOWN，不创建新 attempt。最终实测范围见下一节。全部原始故障保留在本轮私有工程日志，本报告仅发布必要脱敏结论。
+
+## 验证边界
+
+实际 GatewayRunner、SessionDB、AIAgent、child 构建、原生 async registry、请求/响应 hooks 用于隔离组合测试；provider 网络方法使用明确的确定性 fixture。测试通过控制入口提交计划，因此**不证明真实秘秘模型自主规划，也不证明真实模型理解修改或六条真实任务全链完成**。
+
+已观察的隔离轨迹：A/B 原生并行；运行中新任务 D 持久排队；修改进入 A 后续请求；A 有效完成后 C 自动开始而 B 仍在执行；单项注入 provider 错误不阻止独立任务；同宿主 writer 接续不重复启动；旧回执重放不覆盖当前结果。独立进程崩溃/重启后，已接单待执行 G 无需新用户轮即启动并 SATISFIED；未知旧 H 保持 generation=1、quiet=false、RECONCILING，不重派。原生事实重放不会把该 UNKNOWN 当前状态伪装成 RUNNING。
+
+最终组合复跑（解释器包含固定 Hermes 依赖；两个源码路径分别指向原始固定源码和应用八个补丁的隔离副本）：
+
+```sh
+HERMES_SOURCE=/path/to/hermes-c07501ec \
+HERMES_PATCHED_ROOT=/path/to/hermes-patched \
+python -m pytest -q deploy/hermes/plugins/mimi_orchestration/tests \
+  deploy/hermes/test_patch_hermes_orchestration_{schema,native,input,gateway}.py
+```
+
+工具注册测试同时核对完整节点/依赖/结果条件 schema；省略 result_gate 仍遵守默认 result_verified。新测试全部在本轮正式 Python 3.11 隔离环境通过，不代表未运行的外部业务或生产检查。
+
+兼容性检查：既有 delegation、Core readonly ACL、session profile、memory prompt 四个脚本和四个新脚本，对真实固定源码按序连续应用两遍通过。Core ACL/session profile 回归为 12 PASS、1 Linux 实内核检查在 macOS 跳过。旧 delegation 套件为 17 PASS、1 FAIL：历史断言固定原生 suite 有 3 项，当前固定源码实际有 4 项；原始 main 在相同源码上同样失败。此基线差异未改写为通过，也未修改无关已验收业务。
+
+## 真实 provider 阻碍与尚未验收项
+
+使用现有只读 Codex OAuth 导入路径，在隔离环境通过 Hermes 原生 provider resolver、Responses transport 和实际 SDK 请求精确 `gpt-6-astra`。直连得到 APIConnectionError；仅本进程借用本机已有代理后得到 **HTTP 403 / PermissionDeniedError**。没有刷新/复制 token、换模型或修改系统网络配置。测试仅发送无工具的固定短输入，未发送业务消息。
+
+因此真实模型六场景、实际秘秘规划、目标 VPS 当前版本、生产部署均未验收。需要已有可正常调用 Astra 的宿主或连接配置后继续同一候选验证；不得通过降低模型消费证据要求将这部分计为完成。
+
+## 工程编排与交付
+
+三条独立施工线 A/B/C，加一个 I 集成 owner，职责协调与产品唯一 C0 分开。全部新 worker/reviewer 明确选用 Astra。原机器 `~/.control-plane/VNEXT_RULES.md` 与正式 dispatcher 未迁移；本轮在隔离目录适配历史 dispatcher，四个 CLI 的日志均观察到 gpt-6-astra。C 启动两次路由失败，B/I 后续连接中断；确认原执行停止后转交平台 Astra，保留同一工作树、写集与事实。该偏差不宣称正式 vNext 控制平面已恢复。
+
+未改原 D0.3 运行账本、预算、既有接受报告或研究 PR #31。工程原始日志、会话、数据库和凭据不进入 Git。GitHub 候选发布不等于合并或部署；远端提交与 PR 状态由协调者另行核实。
+
+回滚关闭新接单，保留已接任务原生对账/收取至安静，再退出 runtime；保留所有追加表、输入与原始回执。不能仅回退代码就重放 UNKNOWN 工作。
