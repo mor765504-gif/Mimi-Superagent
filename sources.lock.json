@@ -1,5 +1,12 @@
 {
   "format_version": 1,
+  "migration": {
+    "date": "2026-11-03",
+    "import_commit": "83989e3798333d7afe18d7c3253abbcabbc0053e",
+    "repository": "mor765504-gif/Mimi-Superagent",
+    "tooling_source_commit": "b2d614e7f2120359d9be310d7e5228ec10de6e9e",
+    "visibility": "public"
+  },
   "sources": {
     "backend": {
       "ref": "90d1adc2e885c0a6f62f27a57f31347ccaca0320",
