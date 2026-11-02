@@ -67,6 +67,7 @@ D0.3 先前有界进展见 [C0 V55](https://github.com/mor765504-gif/assisthub/b
 | 上下文装配与 Core 记忆 | 已有实现；U05 为 UI26 `ACCEPTED_SCOPE` 的一部分 | [mimi_tavern 源码][context-engine]、[mimi_memory 接口与行为][memory-readme]；[UI26 U05][ui26-final] 记录记忆恢复、撤回后下一次请求不注入等断言。 | 源码能力、主机启用配置、实际请求载荷、体验评估分别取证。2,000 字符是记忆提示块预算，不是总上下文窗口。未实现的可选 hook 不等于整个上下文系统缺失。 |
 | 零访问隐私网关 | `DESIGN_ONLY` | [Issue #411](https://github.com/mor765504-gif/assisthub/issues/411)：客户自付 Token，Harness 统一隐私路径，中心网关运营方不可读的目标。 | 不宣称已实现 TEE、端到端零访问或生产部署；普通 API 脱敏与全链路零访问不混同。 |
 | D0.3 supervisor 测试夹具 | `ACCEPTED_SCOPE`（本地候选） | [Mac fixture 263](../reports/d03-20261029/MAC-SUPERVISOR-FIXTURE-263.md)：同 token 调和并拒绝 UNKNOWN 发布；C0 定向 22 项通过，exit 0。 | 只修改测试夹具；生产 supervisor、CI 延迟根因、远端检查和合并状态分别核对。 |
+| 代理/VPN 修复与容量调度 | `DESIGN_ONLY`（2026-11-02） | [修复方案](../plans/2026-11-02-vpn-repair.md)：配置持久化、路由修复、共享配额治理、分批发布与验收。 | 本轮仅方案交付；已记录探测有时间和范围，不表示实际业务恢复或 VPS 已部署；不重启其他既有工程。 |
 | VPS 当前整体状态 | 本次现场状态 `UNVERIFIED` | 具名部署报告、[SERVER_STATE](../SERVER_STATE.md) 和 `state/vps` 是各自带日期的证据源。 | 本页没有执行现场探测。不能从 main、PR 状态或文档日期推断现在运行的所有服务版本。 |
 
 ### 已验收结果如何延续

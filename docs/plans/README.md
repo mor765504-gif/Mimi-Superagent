@@ -27,6 +27,7 @@
 
 | 规划 | 状态 | 板块 | 详情 |
 |---|---|---|---|
+| 代理/VPN 修复与容量调度（2026-11-02） | DESIGN_ONLY；方案已整理，未执行现网修复 | infra / secretary | [修复方案](2026-11-02-vpn-repair.md) |
 | vNext18：D0.2 未完成能力的实质重启与修复（2026-10-18 起） | 施工中；截至 2026-10-19，S01 #316 / S02 #318 / B01 #319 已合入；整体里程碑独立验收 | program / core / MM / ingest / release | [稳定计划](2026-10-18-vnext18/CONTROL.md) |
 | 并行工程工作流 vNext（2026-10-03 工程工具）：可换班主控、资源协调、连续调度与证据验收 | 2026-10-19 更正：P0–P9 已合入仓库范围；P9 为合成/dry-run，真实宿主/生产启用仍未证明 | program / engineering | [工具计划](2026-10-03-parallel-workflow-vnext/CONTROL.md)、[组件现状](../../engineering/parallel_control/README.md) |
 | 秘秘能力扩张：Moodle融合、可信搜索、百炼多模态、原生上下文、资料包、交付与可选WorkBuddy | DESIGN_READY（文档前置；七交付面、25节点；未实施本轮扩张） | program / attendance / core / secretary / adapters | [总控入口](2026-10-03-mimi-expansion/CONTROL.md) |
