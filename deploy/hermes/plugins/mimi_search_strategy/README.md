@@ -1,6 +1,6 @@
 # Hermes 搜索策略 v1
 
-2026-11-02。交付对象：原生策略插件 0.1.0；已安装到 VPS default profile，独立进程注入已验证，检索被原入口守卫拦截，在线 gateway 未重启。基线为 AssistHub `52cc5cdc331c1d64bf7a500d9e6f1d2bba93ecd2`，接线依据为 Hermes `c07501ec411b5364e5b12b7258c25a6a4c758545`。
+2026-11-02。交付对象：原生策略插件 0.1.0；已安装到 VPS default profile；首次 CLI 注入通过但工具被拦截，随后用户授权的桌面后台单题检索已跑通，在线 gateway 未重启。基线为 AssistHub `52cc5cdc331c1d64bf7a500d9e6f1d2bba93ecd2`，接线依据为 Hermes `c07501ec411b5364e5b12b7258c25a6a4c758545`。
 
 ## 固定设计
 
@@ -76,7 +76,7 @@ HERMES_HOME=/path/to/profile hermes plugins enable mimi_search_strategy
 
 ## 2026-11-02 安装与唯一一次实际试用
 
-结论：**安装与当前轮策略注入 PASS；原文检索与引用检查未通过。** 原有
+该次 CLI 结论：**安装与当前轮策略注入 PASS；原文检索与引用检查未通过。** 原有
 `default_ingress` 拒绝独立 CLI 会话的工具调用；没有搜索后端成功结果、原文读取或
 已核验引用。本轮不改设计、不新增测试套件或评测工程、不修改入口权限、不再跑第二条。
 
@@ -160,3 +160,62 @@ Parallel 后端、统计局网站或正文提取质量。单次进程退出码 0
   `/home/hermes/.hermes/logs/search-strategy-pr453-20261102/`：
   `wire.jsonl`、`tool-events.json`、`stdout.jsonl`、`stderr.log`、单次启动/观察脚本及题目。
   全量会话、配置备份和凭据不进入 Git。公开交付仅为本节摘要和 NEXT 索引。
+
+
+## 2026-11-02 桌面后台追加试用（用户后续授权）
+
+**本次桌面后台单题链路 PASS：真实中文搜索 → 原文提取 → 有来源的最终回答。**
+先前 CLI 的七次入口拒绝保留为真实历史；不能据此推断 Hermes Desktop 后台也不可用。
+用户先要求改走 GUI，但 Computer 工具没有获准控制 Hermes，未实际操作 GUI；
+随后用户明确要求后台测试，本节只报告原生桌面后台接口结果，不冒充 GUI 点击验收。
+
+### 入口与注入证据
+
+- 桌面连接配置指向 `hermes@103.69.128.18`，实际已运行的独立后台为 PID `1676152`，
+  `hermes serve --isolated --host 127.0.0.1 --port 0 …`，现场端口 `35285`。
+- 通过该后台正常提供的 loopback bootstrap 认证和 `/api/ws` JSON-RPC，执行
+  `session.create(profile=default)`、`prompt.submit`，只发送与前次相同的中文题目。
+  不改后台源码，不改会话认证或守卫，不伪装飞书/企微身份，不覆盖模型、工具集或权限。
+  临时客户端不操作桌面窗口；认证 token 仅在进程内使用，不写入交付记录。
+- 新 runtime session `2ee891db`，持久化 session `20261102_232526_f0ff75`，
+  `source=desktop`，标题“搜索策略 PR453：桌面后台检索检查”；模型 `deepseek-flash`。
+  后台返回 `status=complete`，`api_call_count=4`、`tool_call_count=4`。
+- 本轮 user row `10132` 的显示内容不含“秘秘搜索策略 v1”，实际模型输入侧的
+  `api_content` 含该标记（2967 字符），SHA-256 为
+  `131e5866418e3e5965d1bdf14ae35459a091743a9fbea0905653859c86b9fdb0`。
+  这是本轮持久化的模型输入装配副本，不是模型自述；与上一节 CLI 的 HTTP 发送边界观察
+  是两种分别注明范围的证据，本次没有给正在运行的桌面服务注入抓包代码。
+
+### 实际工具与引用
+
+| 顺序 | 工具及参数 | 观察结果 |
+|---|---|---|
+| 1 | `web_search(query="国家统计局 2024年城镇单位就业人员年平均工资 非私营单位 私营单位", limit=8)` | `success=true`，8 条结果，约 1.23 秒 |
+| 2 | `web_search(query="site:stats.gov.cn 2024年城镇单位就业人员年平均工资情况", limit=8)` | `success=true`，8 条结果，约 1.24 秒 |
+| 3 | `web_extract(urls=[统计局主发布页], char_limit=30000)` | 提取 3310 字符，`error=null`，约 2.38 秒 |
+| 4 | `web_extract(urls=[同文信息公开版], char_limit=40000)` | 提取 6122 字符，含统计范围等附注，`error=null`，约 0.99 秒 |
+
+两次已成功提取的原文是
+[主发布页](https://www.stats.gov.cn/sj/zxfb/202505/t20250516_1959826.html)和
+[信息公开版](https://www.stats.gov.cn/xxgk/sjfb/zxfb2020/202505/t20250516_1959826.html)。
+最终回答给出非私营 124110 元、私营 69476 元，2025-05-16 发布，并解释注册类型、
+5 人及以上城镇法人单位、排除个体工商户/自由职业者、税前工资等口径；这些核心结论
+在本次提取正文中有依据。第二次提取补齐第一份提取中没有完整给出的附注。
+
+最终还引用了[统计局解读](https://www.stats.gov.cn/sj/sjjd/202505/t20250516_1959829.html)及
+[英文版](https://www.stats.gov.cn/english/PressRelease/202505/t20250520_1959885.html)；
+两者出现在本次真实搜索结果中，但没有单独执行正文提取，不能将四条引用全部称为
+已经完整读过原文。“结构上自然偏高”等解释也不是本次检查证明的因果结论。
+本节证明的是这一题的搜索、阅读和回答链路，不证明全面搜索质量提升。
+
+### 保持现状与记录
+
+本轮无工具错误，未再次触发 CLI 的入口拒绝。主模型、Parallel 搜索/提取后端、人物、
+记忆、权限和原有插件文件未改。与首次安装备份对比，只有两项额外的
+`display.in_app_tips`、`display.in_app_tours` 显示设置；配置 mtime 为
+2026-11-02 23:00:42 +08，早于本轮 23:25 的后台请求，本轮没有回滚这些先前更改。
+线上 gateway 仍为 PID `1457756`、启动于 2026-10-28 06:16:06 +08，未重启。
+
+私有证据目录：`/home/hermes/.hermes/logs/search-strategy-pr453-desktop-20261102/`，
+含原题、原生 RPC 事件、session 元数据及最终结果。全量事件不进 Git；没有新增测试套件、
+评测工程或修改插件实现，实测插件基线仍为 `c6f79ed132631fc53a99f565ff0fb108162038af`。
