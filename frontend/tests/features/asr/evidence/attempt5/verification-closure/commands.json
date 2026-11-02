@@ -1,0 +1,83 @@
+{
+  "fixed_inputs": {
+    "lab": "10cb68313f20fc0d1f2bad7d82220ce71a0e4143",
+    "backend": "1dfdd015e6db92783e90b3bc0b90e01babf54622",
+    "i0_ui": "921ea7659805085c7392a4e95f52bec095c97bdb",
+    "i0_backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146"
+  },
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "python": "/private/tmp/ui26-i0-a5-runtime/bin/python",
+  "evidence_level": "local fake transport/key and synthetic account/audio; real client/native/Core/U09/U10",
+  "source_before": {
+    "tests/features/asr/attempt5/account_usage.py": "28103eb67f0a0a6416954f0a7312a11b231553048c0469ea600445d91ae79760",
+    "tests/features/asr/attempt5/bootstrap.py": "f4324668ae7d9a289703dcce3cd288a5aef95bf94f67f60e83a114d58e1b2064",
+    "tests/features/asr/attempt5/live_candidate.py": "b6004baf0c821079207840550a87afd06acaa34b136a622a73a9e93eb524d074",
+    "tests/features/asr/attempt5/real_provider.py": "87760665fffd3a358e2770980b3cdb9ec7dbb399fc53ffcdee7188993628fbd7",
+    "tests/features/asr/attempt5/run_canary.py": "5ee825d2df5df7b3397e0f83c04d7fe0e6155e607c4fbefcab9d0b068295af05",
+    "tests/features/asr/attempt5/test_live_candidate.py": "ad3db54b0d3ad94d4ea1d18aabd4352dd65c0ad788e10ff7dbffa417e33d6d0a",
+    "tests/features/asr/attempt5/browser_adapter.mjs": "3755e387c6203f1bf6c978ffebd4c3eefde5ed4f718256436323ddba4ea49bb3",
+    "tests/features/asr/check_attempt5.py": "d739489b7af30e1982ce4fb508ce001a2a86f50b218eca545898c1b202adb770"
+  },
+  "source_after": {
+    "tests/features/asr/attempt5/account_usage.py": "28103eb67f0a0a6416954f0a7312a11b231553048c0469ea600445d91ae79760",
+    "tests/features/asr/attempt5/bootstrap.py": "f4324668ae7d9a289703dcce3cd288a5aef95bf94f67f60e83a114d58e1b2064",
+    "tests/features/asr/attempt5/live_candidate.py": "b6004baf0c821079207840550a87afd06acaa34b136a622a73a9e93eb524d074",
+    "tests/features/asr/attempt5/real_provider.py": "87760665fffd3a358e2770980b3cdb9ec7dbb399fc53ffcdee7188993628fbd7",
+    "tests/features/asr/attempt5/run_canary.py": "5ee825d2df5df7b3397e0f83c04d7fe0e6155e607c4fbefcab9d0b068295af05",
+    "tests/features/asr/attempt5/test_live_candidate.py": "ad3db54b0d3ad94d4ea1d18aabd4352dd65c0ad788e10ff7dbffa417e33d6d0a",
+    "tests/features/asr/attempt5/browser_adapter.mjs": "3755e387c6203f1bf6c978ffebd4c3eefde5ed4f718256436323ddba4ea49bb3",
+    "tests/features/asr/check_attempt5.py": "d739489b7af30e1982ce4fb508ce001a2a86f50b218eca545898c1b202adb770"
+  },
+  "source_unchanged": true,
+  "producer_drift": [],
+  "checks": [
+    {
+      "name": "local-focused",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "tests/features/asr/attempt5/test_live_candidate.py"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+      "expected_exit": 0,
+      "exit": 0,
+      "status": "PASS",
+      "started_at": "2026-10-26T05:31:26.636288+00:00",
+      "finished_at": "2026-10-26T05:31:35.783970+00:00",
+      "log": "local-focused.log",
+      "sha256": "0a48f05cda34a08f82f1ed4a3fa512135e2684cc4373f62a062221caba813684"
+    },
+    {
+      "name": "browser-syntax",
+      "command": [
+        "node",
+        "--check",
+        "tests/features/asr/attempt5/browser_adapter.mjs"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+      "expected_exit": 0,
+      "exit": 0,
+      "status": "PASS",
+      "started_at": "2026-10-26T05:31:35.784280+00:00",
+      "finished_at": "2026-10-26T05:31:35.821707+00:00",
+      "log": "browser-syntax.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "no-implicit-provider",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "tests/features/asr/attempt5/run_canary.py"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U10",
+      "expected_exit": 2,
+      "exit": 2,
+      "status": "PASS",
+      "started_at": "2026-10-26T05:31:35.821884+00:00",
+      "finished_at": "2026-10-26T05:31:35.845395+00:00",
+      "log": "no-implicit-provider.log",
+      "sha256": "7730d5501964187fb29d31836b73c71962ca9f8473a9f40fbbfffdcb06dbec22"
+    }
+  ],
+  "real_provider": "NOT_RUN: C0 exactly-one canary after independent review",
+  "independent_luna": "NOT_RUN: C0 owns subsequent gpt-6-luna high dispatch"
+}

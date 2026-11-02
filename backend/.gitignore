@@ -1,0 +1,40 @@
+__pycache__/
+*.pyc
+node_modules/
+venv/
+.env
+*.env
+.DS_Store
+__pycache__/
+*.pyc
+
+# Local construction worktrees
+.worktrees/
+
+# Secrets and session state never enter Git (templates use *.example)
+!*.env.example
+*.pem
+*.key
+*.p12
+secrets/
+auth/
+*credentials*.json
+*token*.json
+!**/tests/**/fixtures/**
+
+# Persona build artifacts and eval runs (local only)
+.build/
+
+# Multimodal test scratch roots. These live inside the source tree on purpose:
+# production.py:private_root() rejects a root whose resolve() differs from the
+# path it was given, and on macOS the system temp dir is /var/folders/... which
+# resolves to /private/var/folders/... -- so the platform temp dir can never be
+# a valid private root. Cleanup is best-effort (TemporaryDirectory), so a killed
+# or errored run leaks the directory; ignore the prefixes instead of committing
+# them. Each is <tests-dir>/<prefix><random>/ and contains only test data.
+adapters/multimodal/tests/audio-fixture-*/
+adapters/multimodal/tests/fixture-*/
+adapters/multimodal/tests/mm-recovery-*/
+adapters/multimodal/tests/video-fixture-*/
+adapters/multimodal/tests/visual-fixture-*/
+adapters/multimodal/tests/tmp*/

@@ -1,0 +1,9 @@
+# Actual separate Core process consumer
+
+Source `38e016fea3faac60462659eaebc589c65c7d4202` factors only the controlled test host; product App/UI,97 fixture and browser driver remain unchanged. Core child owns the real CoreServer/Store/native bindings/material authority; normal App parent owns actual CoreClient/EnterpriseWatchClient over private AF_UNIX. No second model/controller/product API is created. Synthetic identity/signer/grants/content/semantic selection remain explicit.
+
+C0 independently ran lifecycle6 PASS and the actual root UI/HTTP/Chrome scenario exit0. Core child94903 differs from UI parent94898; loaded origins point to frozen backend101. Four snapshots/three native terminal events drove same-page clearing. Old answer/export network and Response.json bodies completed after native invalidation without stale display/download; current270-byte export matched the real child Store receipt/digest9a8c449395366aaee3a08be93e36783c898701dc8f84523540ec43cbab1d3c93. Meeting task count0 before Review/Confirm and1 after, with a real receipt. Child exit0 and EOF-driven server_closing/socket removal were measured.
+
+The private inherited control socket is test-only, bounded65536 bytes, strict JSON/schema/correlated request IDs, serialized concurrency and timeout/EOF cleanup. Only exact owned Popen children can be terminated. Output uses new0700 directories; raw receipts/screenshots/downloads/DBs/profiles remain outsideGit.
+
+Fetched main `e55cd2704579ea0fc8ccf09e17b01066ed33d6f8` is already an ancestor. New-head remote checks/normal merge remain pending. Controlled local separate-process composition does not establish original user PDF/locator/viewer, real OS identity/customer/provider, default installed bootstrap, Linux UI/browser composition, user visual approval, deployment or full D03. Prior same-process93/97 and28 FAIL/PARTIAL retain their original scopes.

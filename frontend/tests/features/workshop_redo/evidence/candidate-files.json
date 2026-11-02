@@ -1,0 +1,18 @@
+{
+  "assigned_feature_head": "da222219f0421031d512687269284db1c8b7bef7",
+  "assigned_backend_base": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+  "working_files_sha256": {
+    "web/features/workshop_redo/feature.js": "6fc6154724cb2119746a47a381bd1ffe0ed7e00feb3b9888beb761c716dbfe45",
+    "web/shared/workshop/collect.js": "415dbd3482b264fb5ba864f31cd6f3d6b77f2cc40c027e92b531ae0f02d60004",
+    "web/shared/workshop/tasks.js": "33a73cc2611fb48ccec04b3de06dc31ab6ce771ec4cea0b86e16cbf4778c3e17",
+    "server/features/workshop_redo/CONTRACT.md": "c332bd603aa4fe33a6252b49f182167e2ef2b505b7c422d8af21417ceb7b2456",
+    "server/features/workshop_redo/feature.py": "b25a3baaf860d6104ca461dc0d4b91f0af912911a1f6b3ad894dab4a337967fe",
+    ".local/backend/engineering/parallel_control/ui26_workshop_redo.py": "8286d9d73ec95130178ee1f16dd28c5c115d4c90f7db099f49333b06c2392327",
+    ".local/backend/tests/ui26/workshop_redo/test_fixture.py": "b0ffc47d12a814e89c2e0c1ce8e4d01ebe1f8ee59adac2517174aa486f4f588e",
+    ".local/backend/tests/ui26/workshop_redo/test_redo.py": "12c2865e9f7c8987f4fb972be603753f810f737b5cfef25254f8b4ab55c4bcdc",
+    "tests/features/workshop_redo/test_adapter.py": "99db19df9b4a9fd42e2e438484310662970def6ce7edf97aab6842a43bcebd00",
+    "tests/features/workshop_redo/application_smoke.py": "a51eb1307379b5357911170b6c552d0224f60123d55d91ae2146d881f1a82e69",
+    "tests/features/workshop_redo/ui.test.mjs": "cfaa0cdb7bc50620d8ef2312f1a7d0c45348583bc296334f4f084ab2da9f52f3",
+    "tests/features/workshop_redo/u17-companion-registration.patch": "37e10b27f981fcd254eb2a0995114e4a415d799ec8768ac6509336a0a97b63a8"
+  }
+}

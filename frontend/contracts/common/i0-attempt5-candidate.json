@@ -1,0 +1,1168 @@
+{
+  "attempt": 5,
+  "kind": "STATIC_FIXED_CANDIDATE_HANDOFF_NOT_C0_STATE",
+  "recorded_at": "2026-10-25T21:13:49.496249+00:00",
+  "input_manifest_sha256": "14b036fdd92ed51dba18d2dae96c79aee8e1fca32d0971b291eb6fc76d2aec84",
+  "input_manifest": {
+    "status": "PROVISIONAL_COMPOSITION_NOT_ACCEPTED",
+    "created_at": "2026-10-25T20:39:51.583516+00:00",
+    "lab_base": "9ae1cf96d2100e85f8e58ef78d535088d339df36",
+    "backend_base": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+    "shell_head": "86ba4fc0ad3d0dda5fa85462c60ab925caf45962",
+    "items": [
+      {
+        "id": "U01",
+        "feature_id": "target_role",
+        "lab_head": "5169792a9435faa2b3e6cf82358899075399f28e",
+        "backend_head": "f81e664b01316fe0de7e574e77d4900167c0afe6",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/1",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U01",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U01/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U01/server/features/target_role/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "固定 session/seat/dispatch 契约、拒绝结果与独占写集即可；U15/U02 页面完成不是启动条件。",
+          "integration_requires": "U07/I0 可信身份和流式同源挂载、U15 正式 seat 提供者、同线定向派发接点可用。",
+          "acceptance_requires": "隔离真实 Hermes + ControlClient 宿主、可派发岗位与必要模型可用；群联合行为再组合 U02，U13 只消费事件。"
+        }
+      },
+      {
+        "id": "U02",
+        "feature_id": "groups",
+        "lab_head": "07e7f68d39ba5429d8c972b1c503debf51a666ba",
+        "backend_head": "71a508929e94eaf649b7feb64e579cd94d2a1c2b",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/5",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U02",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U02/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U02/tests/features/groups/I0-wiring.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "group/session/member 契约、CRUD/fork fixture 和独占写集固定即可，先不依赖 U01/U15 页面完成。",
+          "integration_requires": "同线 Core 群持久层、U01 原生会话/发送、U15 正式 seat 提供者、U07 可信 dm/group 绑定可用。",
+          "acceptance_requires": "隔离 Core/Hermes 测试资源和可派发成员；群内权限、刷新及删除隔离获得真实应用证据。"
+        }
+      },
+      {
+        "id": "U03",
+        "feature_id": "mimi_today_brief",
+        "lab_head": "9644e18912d184d9a63f635760b53b94915b5f1c",
+        "backend_head": "7179d2fcbe612c3733a14341b5924bb58367a957",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/2",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U03",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U03/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U03/tests/features/mimi_today_brief/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "get_brief/日程读写及 Feed/Goal/job 计数契约固定即可，允许同契约 fixture 并行。",
+          "integration_requires": "现有 Core 读写可达，U23/U24 的真实聚合读口与 U22 job 配置提供者就绪，I0 挂载 schedule.js。",
+          "acceptance_requires": "可信测试 owner、隔离日历/job 数据和必要计数来源；退休源验收使用包含 PR374 的实际部署候选，外部发送另记 live。"
+        }
+      },
+      {
+        "id": "U04",
+        "feature_id": "mimi_tasks",
+        "lab_head": "6da6e2c6cfe40cc12cc1864680a16730342a637a",
+        "backend_head": "2711a7572ab56ee08a8f92b436d7b38478ca2ada",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/3",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U04",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U04/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U04/tests/features/mimi_tasks/I0-registration.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "task/waiting/subscription 字段、版本/请求键和各类型处理/恢复契约冻结即可，可用 fixture 并行。",
+          "integration_requires": "U07/I0 的可信 Core 调用、同线 reopen/恢复差量、U03 event 契约和实际后端命令可用。",
+          "acceptance_requires": "隔离 Core 持久数据与真实 owner/scope；所有承诺可恢复类型获得回读，外部投影仅约束对应节点。"
+        }
+      },
+      {
+        "id": "U05",
+        "feature_id": "mimi_memory",
+        "lab_head": "bd5e547168b0306da100ec8cf96dc34651469e98",
+        "backend_head": "c64f9c74a24073a6d9695dbaf3458706710c27a8",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/7",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U05",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U05/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U05/server/features/mimi_memory/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "context/snapshot/remember/forget 与 revision 契约固定即可；provider 修复未部署不阻塞 UI/fixture 开工。",
+          "integration_requires": "U07 可信 owner/scope，现有 Core/provider 调用入口，实际候选按原 owner 组合 PR361/368。",
+          "acceptance_requires": "隔离真实 Core/provider/Hermes 请求组装环境；跨会话下一轮使用包含修复的宿主，外部模型 live 仅在相应场景确需时执行。"
+        }
+      },
+      {
+        "id": "U06",
+        "feature_id": "mimi_feed_source",
+        "lab_head": "834288ebb575813091e9edc26cefb367ab5f29b5",
+        "backend_head": "4c19d6fea8b758fb0f80bda0ecd4dfe49c795d8a",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/4",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U06",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U06/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U06/web/features/mimi_feed_source/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "content_id、FeedItem、provenance 契约固定后即可用缓存 fixture 开工，不等外部来源登录。",
+          "integration_requires": "启用的 ai_daily/B站实际读取提供者、同线稳定投影、U01 发送与 U07 来源绑定可用；U24 只需共同 ID 契约。",
+          "acceptance_requires": "受控真实来源产物与 Hermes 测试会话；外部最新抓取需实际来源配置/授权，B站必须显式选定运行版本。"
+        }
+      },
+      {
+        "id": "U07",
+        "feature_id": "connections",
+        "lab_head": "f61f64e56d17b0ec7d0b153d02f8a6e036a33297",
+        "backend_head": "f08dbcf135cb2499e67c1ae6529ffa50f51e1457",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/6",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U07",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U07/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U07/tests/features/connections/I0-registration.md",
+          "/Users/run176504/Documents/Codex/ui26/U07/server/features/connections/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "身份、SourceStatus、逐源动作/回执契约可冻结即可；来源未登录不阻塞 UI/adapter fixture。",
+          "integration_requires": "五类来源实际操作提供者或同线最小补齐可用；I0 挂载公共认证，U01 负责流式语义。",
+          "acceptance_requires": "逐来源真实测试账号/配置、有效观察和授权；五类承诺逐项回读，缺凭据仅约束该来源 live 节点。"
+        }
+      },
+      {
+        "id": "U08",
+        "feature_id": "preferences",
+        "lab_head": "605794fcc43c968a1a27cc6feec191692ddd419c",
+        "backend_head": "8ed6ef9108a34d116aea0fd6b1f9c3f6fb954be6",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/8",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U08",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U08/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U08/tests/features/preferences/I0-registration.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "三个字段、时区、默认值、评分输入和实际消费者契约明确即可；用固定时钟/来源 fixture 并行。",
+          "integration_requires": "同线 Core 配置、实际 B站/主动提议消费者及缺失动作可用；U07 来源绑定，U22 调度钩子和 U06 内容身份可接。",
+          "acceptance_requires": "隔离持久配置与可调用的三类真实消费者；B站独立候选/实际账号决定相关外部 live，未绑定消费者不得报本线完成。"
+        }
+      },
+      {
+        "id": "U09",
+        "feature_id": "attachments",
+        "lab_head": "0f45e9418bedc8fc9239d32594c099c40fae836c",
+        "backend_head": "ce9e0fa30a0c359238a5af4ba78f3248f3677e21",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/10",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U09",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U09/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U09/tests/features/attachments/I0-registration.md",
+          "/Users/run176504/Documents/Codex/ui26/U09/server/features/attachments/README.md",
+          "/Users/run176504/Documents/Codex/ui26/U09/web/features/attachments/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "upload/staging、完整 MaterialRef、阶段回执及消息引用契约固定即可，可用受控临时文件并行。",
+          "integration_requires": "U07/I0 可信上传挂载、Core adopt_original/MaterialRegistry/原件授权读取可用，U01 发送桥和既有 LinkHost 接线。",
+          "acceptance_requires": "隔离私有 staging/材料存储、真实测试会话与原件读回；外部链接来源/签名宿主只约束相应 live 节点，U10 可先用本线 fixture。"
+        }
+      },
+      {
+        "id": "U10",
+        "feature_id": "asr",
+        "lab_head": "93a16527119064c40e5dd081eb027bc172677986",
+        "backend_head": "7ced75dbc25584c3d41663b783f2e7f5fd28d03c",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/9",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U10",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U10/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U10/tests/features/asr/INTEGRATION.md",
+          "/Users/run176504/Documents/Codex/ui26/U10/web/features/asr/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "冻结 Blob/格式、MaterialRef、job/attempt 和草稿归属契约即可用 fixture 开工。",
+          "integration_requires": "U09 的真实登记入口、U01 草稿归属、I0 服务注册及同线格式/宿主 companion PR 可接线。",
+          "acceptance_requires": "麦克风权限、真实处理授权、可用 ASR provider 与持久 store；不要求其他前端先 ACCEPTED。"
+        }
+      },
+      {
+        "id": "U11",
+        "feature_id": "approval",
+        "lab_head": "c724f6d70c9d3811d903895c9d64fcac80901e32",
+        "backend_head": "a48b58345f87e23e61235503863351ebf75a858c",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/11",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U11",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U11/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U11/tests/features/approval/I0-INTEGRATION.md",
+          "/Users/run176504/Documents/Codex/ui26/U11/server/features/approval/README.md",
+          "/Users/run176504/Documents/Codex/ui26/U11/web/features/approval/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "原 run/approval 事件、request_id 映射和 action receipt 契约冻结即可独立开工。",
+          "integration_requires": "U01 会话事件、U07 身份与宿主 approval patch；本线撤销接点需要相同候选的 companion PR。",
+          "acceptance_requires": "真实 Hermes approval/stop 可访问，测试动作能产生可追溯执行结果，原承诺撤销路径已实现。"
+        }
+      },
+      {
+        "id": "U12",
+        "feature_id": "notifications",
+        "lab_head": "6faf7d9361d9ff0663373a2be5fecdb0aed4ae8a",
+        "backend_head": "6852f5a4035e33a3f0886fdafe72211198d3a0e1",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/13",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U12",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U12/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U12/tests/features/notifications/I0-registration.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "notification/outbox/receipt/read_at 契约固定即可 fixture 开工，不等待通知通道上线。",
+          "integration_requires": "原 outbox/consumer 可读、U07 可信通道绑定和本线读模型/已读 companion PR 完成接线。",
+          "acceptance_requires": "严格送达需要包含 PR369 修复的测试宿主及有效 remote ACK；已读持久化必须通过真实应用入口。"
+        }
+      },
+      {
+        "id": "U13",
+        "feature_id": "gu_renderer",
+        "lab_head": "a7cac341452e715755b345215e4d729aaa7e1778",
+        "backend_head": "00d76ef583236ac3258ab06de9166c58b259b2c8",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/12",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U13",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U13/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U13/web/features/gu_renderer/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "固定 U01 事件、blocks、catalog 和 state 身份即可并行；不等待真实模型稳定生成。",
+          "integration_requires": "U01 真实流/history、已冻结 U14 动作契约与必要服务端历史接点；U14 契约 fixture 即可消费，不等 U14/U26 全功能完成。",
+          "acceptance_requires": "同一候选/目录版本下与 U26 提示导出、U14 动作组合完成真实生成—展示—回传—刷新恢复；不以 GU_EX 冒充模型接入。"
+        }
+      },
+      {
+        "id": "U14",
+        "feature_id": "gu_actions",
+        "lab_head": "00ab13cc10e0356843aeddd85084eb711bc874a5",
+        "backend_head": "102588b0128bf66920cc7c40c865e1ebb7b3ac71",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/18",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U14",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U14/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/INTEGRATION.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "catalog、blocks、action envelope 和 stub send 冻结后可独立开发；不等待模型 live。",
+          "integration_requires": "U13 renderer/state/gate、U01 普通发送和历史、渠道适配及本线 companion 接点可用。",
+          "acceptance_requires": "同一候选真实生成后改状态并回发下一轮；必要渠道项有真实接收证据，App 隔离和稳定性在浏览器证明。"
+        }
+      },
+      {
+        "id": "U15",
+        "feature_id": "org_formal",
+        "lab_head": "ef8e026d548bd1b90e7ec460a0b3d4e9e3605b01",
+        "backend_head": "e42b527934ecdf7548ba4a0cde56e50a47466d04",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/14",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U15",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U15/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U15/server/features/org_formal/README.md",
+          "/Users/run176504/Documents/Codex/ui26/U15/web/features/org_formal/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "现有 schema、共享 seats fixture、独立写集满足即可开工，不等待真实宿主文件部署。",
+          "integration_requires": "可信读路径、I0/U07 身份配置和 U01/U02/U16 的同版 seats 契约消费就绪。",
+          "acceptance_requires": "正式文件存在且可读、来源版本可核验；真实新增/停用回读使用隔离测试配置，不擅改生产组织。"
+        }
+      },
+      {
+        "id": "U16",
+        "feature_id": "org_actual",
+        "lab_head": "15b1e2a4386013203c02832cc5ccb1cbfd08c16e",
+        "backend_head": "88ae2090e2f487218a361c7158b05a0dce371360",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/16",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U16",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U16/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U16/tests/features/org_actual/INTEGRATION.md",
+          "/Users/run176504/Documents/Codex/ui26/U16/web/features/org_actual/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "run/seat/call、时间窗/覆盖与 proposal 决定契约固定即可开发，不等待 30 天真实观察。",
+          "integration_requires": "U15 seats、历史事件源、可信控制宿主及本线决定/配置写回 companion PR；群变更使用 U02 契约。",
+          "acceptance_requires": "声明窗口有对应覆盖证据，cloud 来源时间可验证；采纳/撤销真实写回和刷新回读已完成。"
+        }
+      },
+      {
+        "id": "U17",
+        "feature_id": "workshop_hold_stop",
+        "lab_head": "b965876ec1f94f3e1bcf5385ad27542c7b94495b",
+        "backend_head": "a792bf0c858619a47d514c377f22da65977dc0b2",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/19",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U17",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U17/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U17/server/features/workshop_hold_stop/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "task/attempt、hold/resume 与取消/退出回执契约固定即可；U18 不需等本线页面完成才能用既有后端原语。",
+          "integration_requires": "真实 ControlClient/Supervisor 绑定、共享 workshop_control 适配及本线 hold/resume companion PR 可接线。",
+          "acceptance_requires": "隔离宿主可启动并核验真实进程，confirm_exit 可登记，claims 释放可读；未知状态不得被计作停止通过。"
+        }
+      },
+      {
+        "id": "U18",
+        "feature_id": "workshop_redo",
+        "lab_head": "ab3eac366ea438c79c6a29c431fe5817867efe7b",
+        "backend_head": "75492eeecb7d2a85dfe061968f5cbb42f66c138c",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/15",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U18",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U18/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U18/server/features/workshop_redo/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "现有状态边、attempt/资源/claim/start 及新任务关联契约冻结即可；不等待 U17 按钮验收。",
+          "integration_requires": "U17 唯一宿主适配、真实 Store/Supervisor 和本线重派编排 companion PR；U19–U21 使用同一对象身份。",
+          "acceptance_requires": "confirm_exit、资源释放、ClaimTask/start_controlled 与真实 runner 已绑定；两种重派路径及收集均有应用证据。"
+        }
+      },
+      {
+        "id": "U19",
+        "feature_id": "workshop_accept",
+        "lab_head": "7efcdf8d4391947e48792de5329b4a9f6d439b12",
+        "backend_head": "64e5ed536a0656a45d8a50dc57b71cf5cc468857",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/17",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U19",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U19/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U19/server/features/workshop_accept/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "固定源码、candidate/evidence 字段及只读 runner fixture；不等待 U18 页面验收。",
+          "integration_requires": "U17 控制宿主适配、I0 注册、实际 Integration 与 Store gate 绑定；需后端差量时关联同线 companion PR。",
+          "acceptance_requires": "隔离候选仓库、可执行的既有检查、独立可信 producer 和当前 candidate；与 U18→U19 组合核对身份。"
+        }
+      },
+      {
+        "id": "U20",
+        "feature_id": "workshop_deliver",
+        "lab_head": "3017054b0b0005392f07c216aff93b254b16d9ef",
+        "backend_head": "e9bf04b63a41e25ca1aa8db2e31f91873e01df41",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/25",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U20",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U20/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U20/server/features/workshop_deliver/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "明确隔离 Git 目标、target/action/version 与 receipt fixture；不等待 U19 前端页面通过。",
+          "integration_requires": "U17 控制适配、I0 命名 finalizer/授权注册、U19 candidate/evidence 输出；产物读取对接 U09。",
+          "acceptance_requires": "隔离目标真实 CAS 执行和 readback、授权产物存储；组合 U19→U20，外部 live 仅验证已授权目标。"
+        }
+      },
+      {
+        "id": "U21",
+        "feature_id": "workshop_flags",
+        "lab_head": "db703a1c4f28d1356b046a296f79b1dd6057234b",
+        "backend_head": "be03b64ce089399d31adf7679c4ceb04d2b33e8b",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/22",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U21",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U21/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U21/tests/features/workshop_flags/I0-registration.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "incident/decision/supersedes、版本与动作字段 fixture；不等待 U18 页面或 live monitor。",
+          "integration_requires": "U17 控制适配、同线决定持久化 companion PR、I0 公共注册；重做出口对接 U18。",
+          "acceptance_requires": "真实疑点/事件读源、持久事务及重载回读；重做组合路径需要 U18 的真实 attempt 转换。"
+        }
+      },
+      {
+        "id": "U22",
+        "feature_id": "routines_guard",
+        "lab_head": "f816f5c8d0450cf15c867e681c03ace521c125d6",
+        "backend_head": "bf0211c91adc09617163010109a387b2ba94ccfb",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/20",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U22",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U22/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/I0-registration.md",
+          "/Users/run176504/Documents/Codex/ui26/U22/server/features/routines_guard/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "provider/job_id、计数与时间口径 fixture、可控时钟；可与 U07/U11 并行。",
+          "integration_requires": "真实 jobs/timer 适配、Core guard 存储、实际提示消费者、I0 注册；quota.js 接现有 monitor/ledger。",
+          "acceptance_requires": "隔离 job/timer 可读写，重启后策略仍生效；来源身份与 U07、必要审批语义与 U11 组合。"
+        }
+      },
+      {
+        "id": "U23",
+        "feature_id": "mimi_goals",
+        "lab_head": "c9a598358e2632a345897ebf8f34806fde41d7e8",
+        "backend_head": "b139587bcdcef8917e00fb86d1c67ad30d584529",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/21",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U23",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U23/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U23/tests/features/mimi_goals/INTEGRATION.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "本线 Goal/Step 最小契约及原生消息 fixture；无需等待另一套目标系统或聊天页面完成。",
+          "integration_requires": "同线 Core companion PR、I0 迁移/服务注册、U07 owner 绑定；推进出口接 U01。",
+          "acceptance_requires": "真实 Core 持久化与重启回读、真实会话发送；U03 摘要和 U01 推进只做受影响组合。"
+        }
+      },
+      {
+        "id": "U24",
+        "feature_id": "mimi_feed_state",
+        "lab_head": "55e246d6cc38dad993855b33813b4fbe444e7a43",
+        "backend_head": "4867db4e5ff4e773d722e249cd9f49e6ddb831e0",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/23",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U24",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U24/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U24/tests/features/mimi_feed_state/integration-request.md",
+          "/Users/run176504/Documents/Codex/ui26/U24/web/features/mimi_feed_state/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "U06 content_id 契约与固定内容 fixture；不等真实抓取或来源页面验收。",
+          "integration_requires": "同线 Core companion PR、I0 迁移/注册、U06 真实身份、U07 owner；可选习惯交点对接 U08。",
+          "acceptance_requires": "真实内容 ID 联调、Core 写回与重载/并发回读；U03 未读摘要使用同一集合口径。"
+        }
+      },
+      {
+        "id": "U25",
+        "feature_id": "chat_feedback",
+        "lab_head": "4e409d5cc90cd8138c95ec1e8f0d053bccf07b29",
+        "backend_head": "487c06c57e6e81a278b096aa293f5fb6d281202d",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/24",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U25",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U25/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U25/tests/features/chat_feedback/I0-registration.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "原生助手消息 ID fixture 与最小评价契约；不需要反馈分析系统。",
+          "integration_requires": "同线 Core companion PR、I0 迁移/注册、U01 身份/history、U07 owner 与真实消息归属验证。",
+          "acceptance_requires": "真实助手消息和可校验会话归属、持久服务重载；主聊/侧聊切换组合只验受影响路径。"
+        }
+      },
+      {
+        "id": "U26",
+        "feature_id": "gu_injection",
+        "lab_head": "ede34ac717abc332020a27edbec2194d16c2dbfe",
+        "backend_head": "607e393841a0c95b84774e0b30cfa3dc587c899d",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/26",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U26",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U26/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U26/tests/features/gu_injection/producer-wiring-request.md",
+          "/Users/run176504/Documents/Codex/ui26/U26/server/features/gu_injection/INTEGRATION.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "U13 catalog/块协议和 U14 action 语义冻结，使用现有16标签及 prompt 捕获 fixture；三线可并行。",
+          "integration_requires": "U13 catalog.js/renderer、U14 action/fallback、U01 消息发送、I0/U07 可信 channel/profile 与 Hermes 接点。",
+          "acceptance_requires": "真实模型通道、可观测的能力版本注入和同候选 U13/U14；完成一次生成→控件→下一轮组合。"
+        }
+      }
+    ],
+    "upstream_dependencies": [
+      {
+        "pr": 369,
+        "head": "dbb2856a91266847e2d4f10c726ed036f702a28b",
+        "scope": "strict remote ACK and direct receipt caller closure; actual patch in private results/upstream-369.patch"
+      },
+      {
+        "pr": 374,
+        "head": "b3cf0b6f4968a3965933b536a1b36d4b7fe37c36",
+        "scope": "only relevant brief prompt/checker producer compatibility; U03 carries a scoped checker patch; do not merge unrelated deployment/history docs"
+      }
+    ],
+    "pending_owner_updates": [
+      "U03",
+      "U05 independent recheck",
+      "U06",
+      "U09",
+      "U10",
+      "U11",
+      "U12 tests",
+      "U13",
+      "U18",
+      "U20",
+      "U21",
+      "U22"
+    ],
+    "rules": "Only a fixed input combination; not an additional mutable ledger. C0 sole STATE remains authoritative. No production changes/external sends."
+  },
+  "repositories": {
+    "lab": {
+      "branch": "codex/ui26-i0",
+      "merge_head": "06a23c151b83f2de7ccecc6e1e8ac60cfb3dec67",
+      "uncommitted_files": [
+        {
+          "path": "docs/ownership.json",
+          "sha256": "90babb7111d1c6c47b870e3546620655c9374b8f1020472fa60bef53667f5fd3"
+        },
+        {
+          "path": "package.json",
+          "sha256": "010e3cedd8e3528210e481b53fd50fce8ae19563ba2610d92684f10501ebacab"
+        },
+        {
+          "path": "requirements.txt",
+          "sha256": "0b6083277b3aaadfde7f29cf13498a12f9d06f9145c1bb30d4b554474a2f42b7"
+        },
+        {
+          "path": "server/app.py",
+          "sha256": "35dbf9c35b405da855099d008a0c12c270b3fbe8930e1d273f97aef9e7f58689"
+        },
+        {
+          "path": "server/auth/host.py",
+          "sha256": "1e78fd238086eb8af23356a277f6ccc3e186bb6fb8b524f6e18889a35b6b1b3d"
+        },
+        {
+          "path": "server/shared/ui26_host.py",
+          "sha256": "cbb10e95d5c632d006669364bc05eb18a0cd9f6260ac44a2404fd2c6d8be0872"
+        },
+        {
+          "path": "tests/integration/ui26/browser-check.mjs",
+          "sha256": "eca15512f053ca12eabf86dec974699ca78dfe4682ada7304706205b9717d4b3"
+        },
+        {
+          "path": "tests/integration/ui26/composition.test.mjs",
+          "sha256": "009c71d255fdbdfa21ec28a6e9af378182e0ca7c046ad90da16fc75349e7fc9b"
+        },
+        {
+          "path": "tests/integration/ui26/isolated_host.py",
+          "sha256": "2e8420692b40740924aad3bf1e5b4c55e141b1db94b8ace21e3b793f48222db5"
+        },
+        {
+          "path": "tests/integration/ui26/test_candidate.py",
+          "sha256": "e7b51680a1e3bd713feb4a15cb044aab07f1a7b9f97f6d950b1f4a4de5601f4d"
+        },
+        {
+          "path": "tests/integration/ui26/test_capacity.py",
+          "sha256": "2b9a82b6792d673c43979266a0430244ca8c3e237225a7cdda03e2b3e5b30a68"
+        },
+        {
+          "path": "tests/integration/ui26/test_group_binding.py",
+          "sha256": "9df2b56fdc8463076754a55175051209c4376a023a2d472c0bb035735d7162ff"
+        },
+        {
+          "path": "tests/integration/ui26/test_owner_gates.py",
+          "sha256": "6fa4c3836886065fd22ced414fe3db38aa308c3075a0d8241fbdee9e07cd9701"
+        },
+        {
+          "path": "tests/integration/ui26/test_persistence.py",
+          "sha256": "6230f7d3d571072775aaa14ee94c6dafa4cd1493fce3776d333dd180f6761385"
+        },
+        {
+          "path": "tests/integration/ui26/test_read_binding.py",
+          "sha256": "217c1aec86320f0cdd044279f24bf269707d224f7893535a4e4352482597d4a0"
+        },
+        {
+          "path": "tests/integration/vps/README.md",
+          "sha256": "20dae484678e0727b58d01c23f427147dd6e068270fb77dd490d5e0635740550"
+        },
+        {
+          "path": "tests/integration/vps/stage-candidate.sh",
+          "sha256": "1c848c6eeb59f33ff5be655d931bc8dd6d80bebe04ee3108b262b9630dc940e8"
+        },
+        {
+          "path": "tools/run-ui26.py",
+          "sha256": "acdaeaecd9d68eec3e0d979a48efd0ee3decdb71e3591be41cf809397a1aacb4"
+        },
+        {
+          "path": "web/shell/feature-registry.generated.js",
+          "sha256": "7ed8019242cab3b3dc21ed66cbf73d45092b76e3daef4d65425faf1733581bc8"
+        },
+        {
+          "path": "web/shell/main.js",
+          "sha256": "2acc8eaeac8c390cd23525c53bc755c68d7ddc82f16fadc958349064bc3f95a6"
+        },
+        {
+          "path": "web/shell/prototype.js",
+          "sha256": "23c683a6684ec97b60d4279e33bea6b5b2d0862ca65d3d5356976c1f2572cfca"
+        },
+        {
+          "path": "web/shell/runtime.js",
+          "sha256": "02f6e3b664b5cf2d29e59e9dc3557f7cdaab537a85df026fefec8ccb7d48b8db"
+        }
+      ]
+    },
+    "backend": {
+      "branch": "codex/ui26-i0-backend",
+      "merge_head": "4a7b2466e62e4002e2388534d342d5bfd07b4ecb",
+      "uncommitted_files": [
+        {
+          "path": "core/assisthub_core/contracts.py",
+          "sha256": "f28f294a3954df60425684e55bd6156a21699fa5c562444caf3d767436a97202"
+        },
+        {
+          "path": "core/assisthub_core/core_protocol.py",
+          "sha256": "11e1ffd3ac626b3aac3ab813c35bfe833031743c76e94fa27654de41016cd459"
+        },
+        {
+          "path": "core/assisthub_core/schema_v21.sql",
+          "sha256": "b7935779b028569ede173802e7e4a4fb96ce8b66f1af59faea8d9f98359f30e5"
+        },
+        {
+          "path": "core/assisthub_core/schema_v22.sql",
+          "sha256": "dbdc3e979bede4e47e45e846af702842dbaaef0b733199dae2568ecc7fc400b7"
+        },
+        {
+          "path": "core/assisthub_core/schema_v23.sql",
+          "sha256": "44fd346f0a50849c2d006672c4a1e69eb7ad8fe269e8532a184ddc924ae21efd"
+        },
+        {
+          "path": "core/assisthub_core/schema_v24.sql",
+          "sha256": "14f6d3b9edb72e346337f2bc6d7dd2b41907664360c9d943ffcfd48f0abebfed"
+        },
+        {
+          "path": "core/assisthub_core/schema_v25.sql",
+          "sha256": "995b98572f6ad694b140ab413d71cd5bc69d0160b147ff7ec8628ca70ea10996"
+        },
+        {
+          "path": "core/assisthub_core/schema_v26.sql",
+          "sha256": "675adca660f0e19cb99ca513d9a13b72c50d76d941478a380811dd0242730bdc"
+        },
+        {
+          "path": "core/assisthub_core/schema_v27.sql",
+          "sha256": "37ca6f35a4b740b1f7c8b7a8553b21ddbefaec36a82aeef3147dd366fa5b1f4e"
+        },
+        {
+          "path": "core/assisthub_core/schema_v28.sql",
+          "sha256": "3faf34c02993bdd86f872ce029b87f17036660eed5d68d46bd70f7e2dc8b9330"
+        },
+        {
+          "path": "core/assisthub_core/schema_v29.sql",
+          "sha256": "df92b977f47537e8298c0d120871d97ed5fd7dd2105b2720cd8dd4ce28b51884"
+        },
+        {
+          "path": "core/assisthub_core/schema_v30.sql",
+          "sha256": "42dca31d177354c2a8a33f683112c8aaf0d1c78bbbc05926e6b5e337407c365f"
+        },
+        {
+          "path": "core/assisthub_core/schema_v31.sql",
+          "sha256": "edcaaf1071bc285e6a1261cb8bd1ac7862938ebcb6a3d712414581087713455d"
+        },
+        {
+          "path": "core/assisthub_core/schema_v32.sql",
+          "sha256": "92368a21cc00dae6935b5c013fa029c2de86b100ccaf2dd34690ae5598829eac"
+        },
+        {
+          "path": "core/assisthub_core/schema_v33.sql",
+          "sha256": "91d789230d6b480f6ac847e77d127f0bb7d729c430a73ae1b1d20061de4f540b"
+        },
+        {
+          "path": "core/assisthub_core/schema_v34.sql",
+          "sha256": "8dace608e42441b2dbe7a92cb4340579719002eb789480b9e765da19c81529ed"
+        },
+        {
+          "path": "core/assisthub_core/schema_v35.sql",
+          "sha256": "d28495849ef2ba913c22aa6cc8f2b4e1a8f9c264ef81c1d832ed1309eb5e1ef7"
+        },
+        {
+          "path": "core/assisthub_core/service_host.py",
+          "sha256": "b61161e6ae077beec31f09e85489f32fcfb94edd3661cc3349b2258148cf249e"
+        },
+        {
+          "path": "core/assisthub_core/store.py",
+          "sha256": "bb2e8aba57ee6602cff5293e7363303eb31869809000424bd52da70d06a1da0a"
+        },
+        {
+          "path": "core/assisthub_core/tools/registry.py",
+          "sha256": "e9d1375e8cf357a296637acd1d394ad61ab3df2a94a0d61abd7ad2cbce81ed3e"
+        },
+        {
+          "path": "deploy/hermes/cron/check_prompt.py",
+          "sha256": "169ddeb627996641e76fa685c22c0ec353387c5baf4c359f2cc48267365f2ae3"
+        },
+        {
+          "path": "deploy/hermes/cron/test_check_prompt.py",
+          "sha256": "12df5c27927b22d7bc2fdc5225db7355ee9fc2be29afb09d40e7dc010d39a7d6"
+        },
+        {
+          "path": "deploy/mimi_cli/ui26_host.py",
+          "sha256": "aca809d65f7f5de2ea05e6d3ab724899f22cce108b3ccce2a1d87ee1a67aff99"
+        },
+        {
+          "path": "engineering/parallel_control/ui26_host.py",
+          "sha256": "faaa7b8357e1d3ca31cc40f65820f0687af8f8b485eb2d4819b2e7cc31d20b46"
+        }
+      ]
+    }
+  },
+  "input_ancestry": [
+    {
+      "repository": "lab",
+      "owner": "U01",
+      "input_head": "5169792a9435faa2b3e6cf82358899075399f28e",
+      "merge_commit": "fe8d2f35275cde6b97d38d6e0e63225e4ce3e8c9",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U02",
+      "input_head": "07e7f68d39ba5429d8c972b1c503debf51a666ba",
+      "merge_commit": "a4b0fc55667fe2d5c2c5d0b158aff6dd3c24e262",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U03",
+      "input_head": "9644e18912d184d9a63f635760b53b94915b5f1c",
+      "merge_commit": "39d937284537927bebf0bbd854336032c2e93dad",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U04",
+      "input_head": "6da6e2c6cfe40cc12cc1864680a16730342a637a",
+      "merge_commit": "966761a0280da65ee295e3e6e78e629cce678662",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U05",
+      "input_head": "bd5e547168b0306da100ec8cf96dc34651469e98",
+      "merge_commit": "d4aab75b8b46d80405d970d6975228c76cea53ae",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U06",
+      "input_head": "834288ebb575813091e9edc26cefb367ab5f29b5",
+      "merge_commit": "c18964973cbbc0cb1f928090ccc9275e389da452",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U07",
+      "input_head": "f61f64e56d17b0ec7d0b153d02f8a6e036a33297",
+      "merge_commit": "99c55b7870ac28f9e01e876ff777a616987f3523",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U08",
+      "input_head": "605794fcc43c968a1a27cc6feec191692ddd419c",
+      "merge_commit": "cff726188b0e701b68517b44ee78f7a07a9a531a",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U09",
+      "input_head": "0f45e9418bedc8fc9239d32594c099c40fae836c",
+      "merge_commit": "617410ad5fb538a549df7ed499c387156e678228",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U10",
+      "input_head": "93a16527119064c40e5dd081eb027bc172677986",
+      "merge_commit": "adb5903c7c72925847cfc86e41e6fce115221012",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U11",
+      "input_head": "c724f6d70c9d3811d903895c9d64fcac80901e32",
+      "merge_commit": "51f1e14afd8eda9c1f9bf75712e29220867a279e",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U12",
+      "input_head": "6faf7d9361d9ff0663373a2be5fecdb0aed4ae8a",
+      "merge_commit": "7d5b61b94c664a5ad4677f3fef026b5d6fa39708",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U13",
+      "input_head": "a7cac341452e715755b345215e4d729aaa7e1778",
+      "merge_commit": "6bee2e98302491e9297b55a2c37b6d488fed9e00",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U14",
+      "input_head": "00ab13cc10e0356843aeddd85084eb711bc874a5",
+      "merge_commit": "9d758063367fbf614861f55b5ebec71782911f32",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U15",
+      "input_head": "ef8e026d548bd1b90e7ec460a0b3d4e9e3605b01",
+      "merge_commit": "c8b9696ca535d946c89f4b6155d4872784ff9646",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U16",
+      "input_head": "15b1e2a4386013203c02832cc5ccb1cbfd08c16e",
+      "merge_commit": "aac330fc9af137cdae3c86895ff2c498fa2fa2b3",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U17",
+      "input_head": "b965876ec1f94f3e1bcf5385ad27542c7b94495b",
+      "merge_commit": "86ddc7f85a53748ed33a05ecc0c7f77861dc238b",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U18",
+      "input_head": "ab3eac366ea438c79c6a29c431fe5817867efe7b",
+      "merge_commit": "8c21c3e5bd12f6278ea179efa093ae6ffc856bbf",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U19",
+      "input_head": "7efcdf8d4391947e48792de5329b4a9f6d439b12",
+      "merge_commit": "014eedce3bf64da5ed554e8e178ac83ae45e4d6f",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U20",
+      "input_head": "3017054b0b0005392f07c216aff93b254b16d9ef",
+      "merge_commit": "8a2adfbce8750b34e38707e18e99398e6f22155c",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U21",
+      "input_head": "db703a1c4f28d1356b046a296f79b1dd6057234b",
+      "merge_commit": "12bcb66879fa6cc2a5907197852332ec93f4414a",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U22",
+      "input_head": "f816f5c8d0450cf15c867e681c03ace521c125d6",
+      "merge_commit": "8ba8f9dde709fd9113afe1e733b448a71de3c590",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U23",
+      "input_head": "c9a598358e2632a345897ebf8f34806fde41d7e8",
+      "merge_commit": "256b71e209e4913bae67fd6d9bcba4b729b27c24",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U24",
+      "input_head": "55e246d6cc38dad993855b33813b4fbe444e7a43",
+      "merge_commit": "0f9bde3bcdda15d53afc3816c22a13bf726a2580",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U25",
+      "input_head": "4e409d5cc90cd8138c95ec1e8f0d053bccf07b29",
+      "merge_commit": "66d8cd95b7cc1669767b3ee57d83b5114ca7e556",
+      "ancestor": true
+    },
+    {
+      "repository": "lab",
+      "owner": "U26",
+      "input_head": "ede34ac717abc332020a27edbec2194d16c2dbfe",
+      "merge_commit": "06a23c151b83f2de7ccecc6e1e8ac60cfb3dec67",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U01",
+      "input_head": "f81e664b01316fe0de7e574e77d4900167c0afe6",
+      "merge_commit": "33aa57099aac7be38cb538a88a6ec973afcf027d",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U02",
+      "input_head": "71a508929e94eaf649b7feb64e579cd94d2a1c2b",
+      "merge_commit": "e4f7be1a02fca3d1145be3687aee715297b019c3",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U03",
+      "input_head": "7179d2fcbe612c3733a14341b5924bb58367a957",
+      "merge_commit": "8320778455f85403cabb97563b25a18627870862",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U04",
+      "input_head": "2711a7572ab56ee08a8f92b436d7b38478ca2ada",
+      "merge_commit": "b1b9749cba66e9df8f173c5893a4ad24f3725286",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U05",
+      "input_head": "c64f9c74a24073a6d9695dbaf3458706710c27a8",
+      "merge_commit": "e66f97ea7607478f177f8498039c122709cd8927",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U06",
+      "input_head": "4c19d6fea8b758fb0f80bda0ecd4dfe49c795d8a",
+      "merge_commit": "9dd2d6dd00792452fce009c26d1dc6e1935ba609",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U07",
+      "input_head": "f08dbcf135cb2499e67c1ae6529ffa50f51e1457",
+      "merge_commit": "7cda5005287ca287af9f135ad24b0af7b162ee45",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U08",
+      "input_head": "8ed6ef9108a34d116aea0fd6b1f9c3f6fb954be6",
+      "merge_commit": "b783e75bdfbef6cfa123e32ec2b61c8c09ac891e",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U09",
+      "input_head": "ce9e0fa30a0c359238a5af4ba78f3248f3677e21",
+      "merge_commit": "48cb60615aebfd29d6718f665f7ddf43ce0fe761",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U10",
+      "input_head": "7ced75dbc25584c3d41663b783f2e7f5fd28d03c",
+      "merge_commit": "974e6db2f5480c99ce97f4755748d76f4f224a19",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U11",
+      "input_head": "a48b58345f87e23e61235503863351ebf75a858c",
+      "merge_commit": "c183e9b28d6f064db2ee4f11984db745d7baa60a",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U12",
+      "input_head": "6852f5a4035e33a3f0886fdafe72211198d3a0e1",
+      "merge_commit": "fd3e8544dbc1c4a5a81fae214faeff9278e6b02d",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U13",
+      "input_head": "00d76ef583236ac3258ab06de9166c58b259b2c8",
+      "merge_commit": "0eec9ba47892aa404ee6e6cc8aca5c47758f38ee",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U14",
+      "input_head": "102588b0128bf66920cc7c40c865e1ebb7b3ac71",
+      "merge_commit": "5f04ae220c286d8984e21668ed426c2356499753",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U15",
+      "input_head": "e42b527934ecdf7548ba4a0cde56e50a47466d04",
+      "merge_commit": "af8ae8dd5788970ea74ba8ca8851c470d9001f51",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U16",
+      "input_head": "88ae2090e2f487218a361c7158b05a0dce371360",
+      "merge_commit": "f0201c6d07a03f54600e3da329235c309f34fafc",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U17",
+      "input_head": "a792bf0c858619a47d514c377f22da65977dc0b2",
+      "merge_commit": "8ab938f874cd31f06720466bba3a0586a2b3cf03",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U18",
+      "input_head": "75492eeecb7d2a85dfe061968f5cbb42f66c138c",
+      "merge_commit": "2ff565f14beed740944e9ccc5a2c34a4179899a3",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U19",
+      "input_head": "64e5ed536a0656a45d8a50dc57b71cf5cc468857",
+      "merge_commit": "483cdf1180d3add8485b9916657e8c8a85b6096c",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U20",
+      "input_head": "e9bf04b63a41e25ca1aa8db2e31f91873e01df41",
+      "merge_commit": "2092c59cdb247fa05855fe8b1ccb40a4480e1bd4",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U21",
+      "input_head": "be03b64ce089399d31adf7679c4ceb04d2b33e8b",
+      "merge_commit": "89f0cbe928e020a8299441549044dcc700ad2474",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U22",
+      "input_head": "bf0211c91adc09617163010109a387b2ba94ccfb",
+      "merge_commit": "b58d4d7552a03d6b4e6342383edda73b99bfff65",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U23",
+      "input_head": "b139587bcdcef8917e00fb86d1c67ad30d584529",
+      "merge_commit": "93e84bc24931f052aa3fd0e4e8694859f9a42d15",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U24",
+      "input_head": "4867db4e5ff4e773d722e249cd9f49e6ddb831e0",
+      "merge_commit": "02561c48cbd8408137a7b3264f0b7dd41aca2f84",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U25",
+      "input_head": "487c06c57e6e81a278b096aa293f5fb6d281202d",
+      "merge_commit": "4c2b772ad59484408f27760eafa0b0ca5244b9a4",
+      "ancestor": true
+    },
+    {
+      "repository": "backend",
+      "owner": "U26",
+      "input_head": "607e393841a0c95b84774e0b30cfa3dc587c899d",
+      "merge_commit": "9101859f6564d0d7d8606a8fa0567ec6b4798a02",
+      "ancestor": true
+    }
+  ],
+  "upstream369": {
+    "head": "dbb2856a91266847e2d4f10c726ed036f702a28b",
+    "actual_patch_file_count": 12,
+    "patch_sha256": "f6cb852c121ed32eb8764c00b82273a01c82286cb21ba24feac85ab1ed5da117",
+    "ancestor": true,
+    "private_patch_id": "c99612870756901558f17aed17b90799450a6090",
+    "commit_patch_id": "c99612870756901558f17aed17b90799450a6090",
+    "byte_identical": false,
+    "semantic_patch_id_equal": true
+  },
+  "upstream374": {
+    "approved_delta": "U03 tests/features/mimi_today_brief/upstream-374-checker.patch; producer prompt already in U03 input",
+    "merged_full_pr": false
+  },
+  "authoritative_state": {
+    "path": "/Users/run176504/Documents/Codex/ui26/control/work/ui26/STATE.json",
+    "sha256": "063b7a8efe2435a874f1c23dd2774557331c58b4513bdd8b86163fe499c0595f",
+    "changed_producer_heads": [],
+    "another_merge_wave_performed": false,
+    "checked_at": "2026-10-25T21:20:04.159231+00:00"
+  },
+  "lab_main": "9ae1cf96d2100e85f8e58ef78d535088d339df36",
+  "migrations": [
+    {
+      "version": 21,
+      "source": "core/assisthub_core/ui26_schema_connections.sql",
+      "path": "core/assisthub_core/schema_v21.sql"
+    },
+    {
+      "version": 22,
+      "source": "core/assisthub_core/ui26_schema_groups.sql",
+      "path": "core/assisthub_core/schema_v22.sql"
+    },
+    {
+      "version": 23,
+      "source": "core/assisthub_core/ui26_schema_mimi_tasks.sql",
+      "path": "core/assisthub_core/schema_v23.sql"
+    },
+    {
+      "version": 24,
+      "source": "core/assisthub_core/ui26_schema_preferences.sql",
+      "path": "core/assisthub_core/schema_v24.sql"
+    },
+    {
+      "version": 25,
+      "source": "core/assisthub_core/ui26_schema_attachments.sql",
+      "path": "core/assisthub_core/schema_v25.sql"
+    },
+    {
+      "version": 26,
+      "source": "core/assisthub_core/ui26_schema_asr.sql",
+      "path": "core/assisthub_core/schema_v26.sql"
+    },
+    {
+      "version": 27,
+      "source": "core/assisthub_core/ui26_schema_approval.sql",
+      "path": "core/assisthub_core/schema_v27.sql"
+    },
+    {
+      "version": 28,
+      "source": "core/assisthub_core/ui26_schema_notifications.sql",
+      "path": "core/assisthub_core/schema_v28.sql"
+    },
+    {
+      "version": 29,
+      "source": "core/assisthub_core/ui26_schema_gu_renderer.sql",
+      "path": "core/assisthub_core/schema_v29.sql"
+    },
+    {
+      "version": 30,
+      "source": "core/assisthub_core/ui26_schema_gu_actions.sql",
+      "path": "core/assisthub_core/schema_v30.sql"
+    },
+    {
+      "version": 31,
+      "source": "core/assisthub_core/ui26_schema_org_actual.sql",
+      "path": "core/assisthub_core/schema_v31.sql"
+    },
+    {
+      "version": 32,
+      "source": "core/assisthub_core/ui26_schema_routines_guard.sql",
+      "path": "core/assisthub_core/schema_v32.sql"
+    },
+    {
+      "version": 33,
+      "source": "core/assisthub_core/ui26_schema_mimi_goals.sql",
+      "path": "core/assisthub_core/schema_v33.sql"
+    },
+    {
+      "version": 34,
+      "source": "core/assisthub_core/ui26_schema_mimi_feed_state.sql",
+      "path": "core/assisthub_core/schema_v34.sql"
+    },
+    {
+      "version": 35,
+      "source": "core/assisthub_core/ui26_schema_chat_feedback.sql",
+      "path": "core/assisthub_core/schema_v35.sql"
+    }
+  ],
+  "publication": {
+    "new_shared_edits_committed": false,
+    "remote_push": false,
+    "owner": "C0"
+  },
+  "milestones_claimed": {
+    "CODE_INTEGRATED": false,
+    "RC_ACCEPTED": false,
+    "PRODUCTION_ACCEPTED": false
+  }
+}

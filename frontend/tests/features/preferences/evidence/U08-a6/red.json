@@ -1,0 +1,44 @@
+{
+  "result": "FAIL",
+  "exit": 1,
+  "runs": [
+    {
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-m",
+        "unittest",
+        "-v",
+        "test_scoring.ScoringTests.test_actions_off_native_analysis_cached_and_no_bili",
+        "test_scoring.ScoringTests.test_actions_off_after_reservation_still_analyzes",
+        "test_scoring.ScoringTests.test_actions_off_during_native_analysis_blocks_both",
+        "test_scoring.ScoringTests.test_legacy_pre_call_veto_unknown_is_never_reset_or_rekeyed",
+        "test_scoring.ScoringTests.test_preference_version_grant_and_invalid_sources"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/U08/.local/backend/tests/ui26/preferences",
+      "exit": 1
+    }
+  ],
+  "fixed_own_inputs": {
+    "UI": "b79faa72f251bc91ca5eaca4d9c81130c73d0fcb",
+    "backend": "64a3c0bc03f863d3eb6325a8673642ac74df304e"
+  },
+  "native_source": "/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt6/native-original",
+  "boundary": "actual pinned native AIAgent + loopback synthetic model HTTP; actual owned Core/consumer/BiliAPI with fake protocol opener; read-only actual current I0 U07 for denial test; private synthetic profile; no real model/provider/Bili actions",
+  "working_sha256": {
+    ".local/backend/deploy/mimi-bili/ui26_scoring.py": "6d7fe4a7bee35bd9de148b7d9d12719d18a0209a7503feec0d14dacf83f824f0",
+    ".local/backend/core/assisthub_core/preferences.py": "7ff4a32dc28ef23a88c8f8c580b66633e21b88b4a811e925b3e6187606c825f6",
+    ".local/backend/tests/ui26/preferences/test_scoring.py": "81c205d94b6db26458a581f8d63c870fd9ef50a9c939dd5ada3013dee287f7f6",
+    ".local/backend/deploy/hermes/ui26_rating.py": "9543d2d5fd26b6733fd9c73f78cf71ee5d2cec8127a543ffd5c0c27f5e99df1e",
+    ".local/backend/deploy/mimi-bili/ui26_preferences.py": "e021797d5fe12d5a68dc7c5d56179154fa3f880fd615ef045f358e33a2e25aed",
+    ".local/backend/tests/ui26/preferences/test_scoring_permissions.py": "eeaade4ec65a7a684a3789d2ceca7c66306c9d391954685573a67b45a9cc6f25",
+    ".local/backend/core/tests/test_ui26_preferences.py": "b7a8ef96a2df753fa46377e088acebec063a09d0cda5360fee4301f7ea89189d",
+    "tests/features/preferences/run_attempt6.py": "cd26b36e31b9e5543da3a25cfae64e151cc72d5392ea26e5258e313983e317d1"
+  },
+  "unchanged_baselines": "a4/a5 receipts and red states retained; these focused checks do not relabel or fully rerun them",
+  "remaining": [
+    "independent Luna review",
+    "I0 integration and matching invocation gate",
+    "C0 actual-Mimi probe",
+    "later account/threshold configuration and authorized live gates"
+  ]
+}

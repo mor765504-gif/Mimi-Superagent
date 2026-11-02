@@ -1,0 +1,27 @@
+{
+  "status": "FAIL",
+  "checks": [
+    {
+      "name": "I0 real registry mounts notifications",
+      "status": "PASS"
+    },
+    {
+      "name": "mounting and opening causes zero notification records",
+      "status": "PASS"
+    },
+    {
+      "name": "native mascot preserved",
+      "status": "PASS"
+    },
+    {
+      "name": "opening source composer never sends",
+      "status": "PASS"
+    },
+    {
+      "name": "explicit send shows queued only and native content identity",
+      "status": "PASS"
+    }
+  ],
+  "exceptions": [],
+  "error": "Error: {\"exceptionId\":1,\"text\":\"Uncaught\",\"lineNumber\":0,\"columnNumber\":25,\"scriptId\":\"26\",\"exception\":{\"type\":\"object\",\"subtype\":\"error\",\"className\":\"SyntaxError\",\"description\":\"SyntaxError: missing ) after argument list\",\"objectId\":\"-4223526573881720736.2.2\"}}\n    at evaluate (file:///Users/run176504/Documents/Codex/ui26/U12/tests/features/notifications/browser.mjs:44:153)\n    at async file:///Users/run176504/Documents/Codex/ui26/U12/tests/features/notifications/browser.mjs:69:3"
+}

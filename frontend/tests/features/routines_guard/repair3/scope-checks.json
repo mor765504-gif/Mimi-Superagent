@@ -1,0 +1,8 @@
+{
+  "native_source_sha256_verified": 148,
+  "candidate_bytes_unchanged_since_tests": true,
+  "python_ast": "PASS",
+  "linux_disposable_script": "PARSE_ONLY_NOT_EXECUTED",
+  "scope_review": "Core ingress + native patches + source capture + quota + own focused tests; no shared writes",
+  "stop_requested": false
+}

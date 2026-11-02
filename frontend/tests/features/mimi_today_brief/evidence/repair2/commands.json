@@ -1,0 +1,51 @@
+[
+  {
+    "name": "adapter",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U03",
+    "command": [
+      "python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/mimi_today_brief",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "environment": {
+      "PYTHONDONTWRITEBYTECODE": "1"
+    },
+    "exit": 0
+  },
+  {
+    "name": "frontend",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U03",
+    "command": [
+      "node",
+      "--test",
+      "tests/features/mimi_today_brief/test_frontend.mjs"
+    ],
+    "environment": {
+      "PYTHONDONTWRITEBYTECODE": "1"
+    },
+    "exit": 0
+  },
+  {
+    "name": "core",
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U03/.local/backend/core",
+    "command": [
+      "python3",
+      "-m",
+      "unittest",
+      "tests.test_tool_brief",
+      "tests.test_ui26_mimi_today_brief",
+      "-v"
+    ],
+    "environment": {
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONPATH": "."
+    },
+    "exit": 1
+  }
+]

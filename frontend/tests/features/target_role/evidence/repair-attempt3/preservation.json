@@ -1,0 +1,8 @@
+{
+  "server_path": "server/features/target_role/feature.py",
+  "attempt2_sha256": "b6e53b3ea12486dd4ea51059b3fb30533f4383bb854568f35d2625ce668c8223",
+  "current_sha256": "b6e53b3ea12486dd4ea51059b3fb30533f4383bb854568f35d2625ce668c8223",
+  "byte_identical": true,
+  "STOP_REQUESTED_exists": false,
+  "observed_at": "2026-10-25T21:47:33.937358+00:00"
+}

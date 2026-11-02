@@ -1,0 +1,8 @@
+{
+  "command": [
+    "node",
+    "--check",
+    "web/features/gu_actions/feature.js"
+  ],
+  "exit": 0
+}

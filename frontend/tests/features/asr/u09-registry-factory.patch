@@ -1,0 +1,20 @@
+--- a/adapters/multimodal/ui26_materials.py
++++ b/adapters/multimodal/ui26_materials.py
+@@ -73,7 +73,7 @@
+ 
+ 
+ class AttachmentMaterials:
+-    def __init__(self, core_host, *, registry_root, allowed_mimes, message_reader=None):
++    def __init__(self, core_host, *, registry_root, allowed_mimes, message_reader=None, registry_factory=None):
+         from .production import MaterialRegistry
+         self.host, self.store = core_host, core_host.store
+         self.registry_root = Path(registry_root).absolute()
+@@ -85,7 +85,7 @@
+             raise MaterialsError('material_policy_unconfigured', 503)
+         self.max_bytes = core_host.material_max_bytes
+         self.message_reader = message_reader
+-        self._registry_type = MaterialRegistry
++        self._registry_type = registry_factory or MaterialRegistry
+         self._lock = threading.RLock()
+ 
+     def _registry(self, principal, profile, mime=None):

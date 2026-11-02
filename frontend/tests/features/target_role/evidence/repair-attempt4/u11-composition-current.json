@@ -1,0 +1,24 @@
+{
+  "name": "u11-composition-current",
+  "command": [
+    "/Users/run176504/.local/share/uv/tools/browser-use/bin/python",
+    ".local/backend/tests/ui26/target_role/test_message_identity.py",
+    "IdentityTests.test_patches_are_idempotent_atomic_and_other_owner_sources_disjoint",
+    "-v"
+  ],
+  "cwd": "/Users/run176504/Documents/Codex/ui26/U01",
+  "exit": 0,
+  "status": "PASS",
+  "log": "u11-composition-current.log",
+  "env": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONPATH": "/Users/run176504/Documents/Codex/ui26/U01/.local/backend:/Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/lib/python3.11/site-packages",
+    "NODE_OPTIONS": "--experimental-loader=/Users/run176504/Documents/Codex/ui26/U01/tests/features/target_role/consumer-loader.mjs",
+    "U01_EVIDENCE_DIR": "/Users/run176504/Documents/Codex/ui26/U01/tests/features/target_role/evidence/repair-attempt4",
+    "UI26_U01_ROOT": "/Users/run176504/Documents/Codex/ui26/U01",
+    "NET": "1"
+  },
+  "u11_before": "9feb9438a935d2c11d41e60dd9f8986e93b673999363bb5fe219d0e827408e41",
+  "u11_after": "9feb9438a935d2c11d41e60dd9f8986e93b673999363bb5fe219d0e827408e41",
+  "scope": "supplemental observed producer drift check; does not replace C0 fixed input manifest"
+}

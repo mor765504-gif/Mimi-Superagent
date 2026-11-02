@@ -1,0 +1,123 @@
+[
+  {
+    "status": "PASS",
+    "stage": "core_isolated",
+    "expected": "durable complete/reopen, retries, conflicts, untouched plans, waiting/reminder/event recovery and scope isolation",
+    "actual": "8 actual Core tests passed; explicit pending SQL installed only in temp DB",
+    "evidence": [
+      "core-new.log"
+    ],
+    "suspected_class": null,
+    "reproducibility": "observed",
+    "downstream_impact": []
+  },
+  {
+    "status": "PASS",
+    "stage": "mount_adapter_isolated",
+    "expected": "mount-v1 routes call actual Core and reject forged identity/missing version",
+    "actual": "4 actual App/adapter/Core tests passed",
+    "evidence": [
+      "adapter.log"
+    ],
+    "suspected_class": null,
+    "reproducibility": "observed",
+    "downstream_impact": []
+  },
+  {
+    "status": "PASS",
+    "stage": "browser_client_fixture",
+    "expected": "typed actions, stable unknown retry, concurrent clicks, conflict readback and waiting ports",
+    "actual": "7 Node checks passed through actual U04 clients",
+    "evidence": [
+      "client.log"
+    ],
+    "suspected_class": null,
+    "reproducibility": "observed",
+    "downstream_impact": []
+  },
+  {
+    "status": "PASS",
+    "stage": "affected_existing",
+    "expected": "preserve original task/waiting/day-plan/reminder assertions",
+    "actual": "19 existing checks passed, including native socket task/waiting paths",
+    "evidence": [
+      "affected-existing.log"
+    ],
+    "suspected_class": null,
+    "reproducibility": "observed",
+    "downstream_impact": []
+  },
+  {
+    "status": "PASS",
+    "stage": "historical_isolated_browser",
+    "expected": "actual I0/U03/U04 UI performs persisted four-type toggles and restores",
+    "actual": "23 checks passed with mouse interaction; desktop/iPad/mobile captures. Earlier working snapshot before final draft/ordering delta; not the final manifest.",
+    "evidence": [
+      "attempt5-browser-report.json",
+      "attempt5-desktop.png",
+      "attempt5-ipad.png",
+      "attempt5-mobile.png"
+    ],
+    "suspected_class": null,
+    "reproducibility": "observed",
+    "downstream_impact": []
+  },
+  {
+    "status": "PASS",
+    "stage": "final_draft_browser_fixture",
+    "expected": "preserve drafts under actual U03 repaint and prevent cross-task draft bleed",
+    "actual": "4 browser checks passed on final U04 renderer/actions using read-only Core-derived snapshots",
+    "evidence": [
+      "file-browser-report.json",
+      "file-browser-dom.html",
+      "final-source-manifest.json"
+    ],
+    "suspected_class": null,
+    "reproducibility": "observed",
+    "downstream_impact": []
+  },
+  {
+    "status": "NOT_RUN",
+    "stage": "final_combined_http_browser",
+    "expected": "rerun combined browser suite on final working files",
+    "actual": "Host startup refused TCP bind 127.0.0.1:18340: PermissionError errno 1; standalone bind reproduced same restriction. C0 reruns browser.test.mjs in loopback-enabled environment.",
+    "evidence": [
+      "browser-host.log",
+      "browser-report.json"
+    ],
+    "suspected_class": "ENVIRONMENT",
+    "reproducibility": "same bind restriction reproduced twice",
+    "downstream_impact": [
+      "final browser composition gate"
+    ]
+  },
+  {
+    "status": "NOT_RUN",
+    "stage": "independent_acceptance",
+    "expected": "gpt-6-luna high independently reviews/accepts final scoped candidate",
+    "actual": "C0 owns dispatch/collection; worker did not recursively delegate.",
+    "evidence": [
+      "../I0-registration.md"
+    ],
+    "suspected_class": null,
+    "reproducibility": "not_run",
+    "downstream_impact": [
+      "independent acceptance"
+    ]
+  },
+  {
+    "status": "NOT_RUN",
+    "stage": "integrated_host_and_live",
+    "expected": "trusted real principal/profile store bindings, I0 registry/migration, external projection if required",
+    "actual": "Concrete Store/native CoreClient adapters and exact registration patch supplied; shared files not applied; no production or external send performed.",
+    "evidence": [
+      "../I0-registration.md",
+      "../core-registration.patch"
+    ],
+    "suspected_class": null,
+    "reproducibility": "not_run",
+    "downstream_impact": [
+      "I0 collection and real host binding"
+    ]
+  }
+]

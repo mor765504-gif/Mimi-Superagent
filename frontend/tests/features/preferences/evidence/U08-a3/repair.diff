@@ -1,0 +1,1112 @@
+--- before/deploy/mimi-bili/bili_job.py
++++ after/deploy/mimi-bili/bili_job.py
+@@ -1,20 +1,228 @@
+-"""U08 source-job entry; U22 calls this from its existing scheduler.
+-
+-Does not create a parallel scheduler or rate source content. An actual source
+-scorer submits its numeric score via rated_video; browser votes are separate.
++#!/usr/bin/env python3
++"""One scheduled browsing job: rotate keywords, watch, digest, annotate.
++
++Runs under a systemd timer. Each run takes the next slice of the interest list,
++watches three videos, and now and then leaves ONE comment -- on a different
++video each time, written against the actual subtitles, with the mention done
++through at_name so it really notifies.
++
++History: the first version picked from five fixed sentences and filled the
++second count with int(time.time()) %% 40 + 10, and prefixed the nine-odd
++characters of the title. That produced "第 18 秒..." and "第 24 秒..." from the
++same sentence, and "@蓦然见地" only existed in two of the five, so two thirds of
++the comments had no mention at all. Replaced on 10-24.
+ """
+-from ui26_preferences import BiliPreferencesConsumer
++import json
++import os
++import re
++import subprocess
++import sys
++import time
++from pathlib import Path
++
++HOME = Path("/home/hermes")
++BASE = HOME / ".local/share/video-analysis"
++STATE = BASE / "state"
++DIGEST = BASE / "data/digests"
++REPORT = BASE / "data/reports.md"
++VENV = str(BASE / "venv/bin/python")
++ROUND = None  # Host supplies the installed sibling bili_round.py explicitly.
++INTERESTS = HOME / ".hermes/interests.yaml"
++CURSOR = STATE / "keyword-cursor.json"
++COMMENT_LOG = STATE / "comments.jsonl"
++SELF_MID = 3461581950158878          # 念雨骤的
++MORAN_MID, MORAN_NAME = "82138191", "蓦然见地"
++
++# Legacy comment_gen lives beside the installed job.
++if str(BASE) not in sys.path:
++    sys.path.insert(0, str(BASE))
++
++
++
++
++def load_keywords():
++    import yaml
++    d = yaml.safe_load(INTERESTS.read_text(encoding="utf-8"))
++    return d.get("core") or []
++
++
++def next_slice(kws, n):
++    idx = 0
++    if CURSOR.exists():
++        idx = json.loads(CURSOR.read_text()).get("i", 0)
++    out = [kws[(idx + i) % len(kws)] for i in range(n)]
++    CURSOR.parent.mkdir(parents=True, exist_ok=True)
++    CURSOR.write_text(json.dumps({"i": (idx + n) % len(kws)}))
++    return out
++
++
++def sections(digest_text):
++    out = []
++    for chunk in re.split(r"^## ", digest_text, flags=re.M)[1:]:
++        title = chunk.splitlines()[0].strip()
++        author = (re.search(r"- 作者：(.+)", chunk) or [None, ""])[1].strip()
++        url = (re.search(r"- 链接：(\S+)", chunk) or [None, ""])[1]
++        if not url:
++            continue
++        out.append({"title": title, "author": author, "url": url})
++    return out
++
++
++def quote_from(digest_text, i, words=140):
++    chunk = re.split(r"^## ", digest_text, flags=re.M)[1:][i]
++    parts = re.split(r"字幕段：\d+\n\n", chunk)
++    text = parts[1] if len(parts) > 1 else chunk
++    toks = text.split()
++    if len(toks) <= words:
++        return text
++    import random
++    start = random.randrange(0, max(1, len(toks) - words))
++    return " ".join(toks[start:start + words])
++
++
++def log(rec):
++    COMMENT_LOG.parent.mkdir(parents=True, exist_ok=True)
++    with COMMENT_LOG.open("a", encoding="utf-8") as f:
++        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
++
++
++def main(*, preferences, identity_provider, authorized, round_path, runner=None) -> int:
++    """Existing timer entry. Host supplies current trusted identity and round path.
++
++    No keyword/cursor/file/external work is performed until both guards allow.
++    A denied invocation is a reported skip, never an empty successful round.
++    """
++    def gate():
++        identity = identity_provider()
++        if (not isinstance(identity, dict) or identity.get('authenticated') is not True
++                or not isinstance(identity.get('principal'), str) or not identity['principal'].strip()):
++            raise PermissionError('Current trusted scheduled identity required')
++        principal, profile = identity['principal'], identity.get('profile')
++        decision = preferences.browse_decision(principal, profile)
++        if authorized(principal, 'browse') is not True:
++            decision = {**decision, 'allowed': False, 'reason': 'source_not_authorized'}
++        return identity, {'principal': principal, **decision}
++
++    identity, decision = gate()
++    if not decision['allowed']:
++        print('ui26_browse=' + json.dumps(decision, sort_keys=True), flush=True)
++        return 0
++    path = Path(round_path)
++    if not path.is_absolute() or not path.is_file():
++        raise ValueError('Host must supply the installed absolute bili_round.py path')
++    keywords = load_keywords()
++    current, decision = gate()
++    if current['principal'] != identity['principal'] or current.get('profile') != identity.get('profile'):
++        raise PermissionError('Scheduled source identity changed before round')
++    print('ui26_browse=' + json.dumps(decision, sort_keys=True), flush=True)
++    if not decision['allowed']:
++        return 0
++    kws = next_slice(keywords, 4)
++    print("keywords:", kws, flush=True)
++    r = (runner or subprocess.run)([VENV, str(path), json.dumps(kws, ensure_ascii=False), "3", "3"],
++                       capture_output=True, text=True, timeout=900,
++                       env={**os.environ, "PLAYWRIGHT_BROWSERS_PATH": "/home/hermes/.cache/ms-playwright"})
++    print(r.stdout[-1200:], flush=True)
++    print(r.stderr[-400:], flush=True)
++
++    if r.returncode != 0:
++        raise RuntimeError('Bilibili round failed: exit ' + str(r.returncode))
++
++    found = re.search(r"digest=(\S+)", r.stdout or "")
++    digest = Path(found.group(1)) if found else None
++    if not digest or not digest.exists():
++        REPORT.open("a").write(f"\n## {time.strftime('%F %T')} 空轮\n关键词: {kws}\n")
++        return 0
++
++    body = digest.read_text(encoding="utf-8")
++    vids = sections(body)
++    if not vids:
++        REPORT.open("a").write(f"\n## {time.strftime('%F %T')}\n{digest}\n(未解析到视频)\n")
++        return 0
++
++    count_file = STATE / "job-runs.txt"
++    runs = int(count_file.read_text().strip() or "0") if count_file.exists() else 0
++    runs += 1
++    count_file.write_text(str(runs))
++
++    comment_line = "(本轮不评论)"
++    commented_bv = vids[0]["url"].rstrip("/").split("/")[-1]
++
++    if runs % 3 == 1:
++        import bili_api
++        import comment_gen
++
++        idx = (runs // 3) % len(vids)
++        v = vids[idx]
++        bv = v["url"].rstrip("/").split("/")[-1]
++        commented_bv = bv
++        mode = "top" if (runs // 3) % 2 == 0 else "reply"
++        quote = quote_from(body, idx)
++
++        try:
++            with bili_api.client(bv) as c:
++                target = None
++                if mode == "reply":
++                    cands = [x for x in bili_api.top_comments(c, bv, 20)
++                             if x["mid"] and int(x["mid"]) != SELF_MID
++                             and 8 <= len(x["text"]) <= 120 and x["like"] >= 2]
++                    if cands:
++                        target = cands[(runs // 3) % len(cands)]
++                    else:
++                        mode = "top"
++
++                text = comment_gen.generate(v["title"], v["author"], quote, target=target)
++                if target:
++                    rpid = bili_api.post(c, bv, text, [(target["mid"], target["uname"])],
++                                         parent=target["rpid"], root=target["root"])
++                else:
++                    rpid = bili_api.post(c, bv, text, [(MORAN_MID, MORAN_NAME)])
++            comment_line = f"{text}  [`{mode}` rpid {rpid}]"
++            log({"ts": int(time.time()), "bv": bv, "mode": mode, "text": text,
++                 "rpid": rpid, "ok": True, "persona": comment_gen.persona_revision(),
++                 "target": (target["uname"] if target else None)})
++        except Exception as e:  # noqa: BLE001 - the report is the only observer
++            comment_line = f"失败：{type(e).__name__}: {e}"
++            log({"ts": int(time.time()), "bv": bv, "mode": mode, "ok": False, "error": str(e)[:300]})
++
++    lines = [f"\n## {time.strftime('%F %T')} 刷完一轮", "",
++             f"- 关键词：{', '.join(kws)}",
++             f"- 看过：{len(vids)} 条，摘要：`{digest}`",
++             f"- 评论：`{commented_bv}` → {comment_line}", ""]
++    for v in vids:
++        lines.append(f"  - {v['title']}")
++    with REPORT.open("a", encoding="utf-8") as f:
++        f.write("\n".join(lines) + "\n")
++    print("report appended:", REPORT, flush=True)
++    return 0
+ 
+ 
+ def run_automatic(preferences, api, *, principal, profile, keyword,
+-                  threshold, folder_id, authorized):
+-    consumer = BiliPreferencesConsumer(preferences, api, threshold=threshold,
+-                                       folder_id=folder_id, authorized=authorized)
+-    return consumer.browse(principal, profile, keyword)
++                  authorized, threshold=None, folder_id=None, author_threshold=None):
++    from ui26_preferences import BiliPreferencesConsumer
++    return BiliPreferencesConsumer(preferences, api, threshold=threshold,
++        author_threshold=author_threshold, folder_id=folder_id, authorized=authorized).browse(principal, profile, keyword)
+ 
+ 
+ def rated_video(preferences, api, *, principal, profile, video, score, rating_id,
+-                threshold, folder_id, authorized):
+-    consumer = BiliPreferencesConsumer(preferences, api, threshold=threshold,
+-                                       folder_id=folder_id, authorized=authorized)
+-    return consumer.rated(principal, profile, video, score, rating_id)
++                authorized, threshold=None, folder_id=None, author_score=None, author_threshold=None):
++    from ui26_preferences import BiliPreferencesConsumer
++    return BiliPreferencesConsumer(preferences, api, threshold=threshold,
++        author_threshold=author_threshold, folder_id=folder_id, authorized=authorized).rated(
++            principal, profile, video, score, rating_id, author_score=author_score)
++
++
++def cli():
++    # Only trusted host Python composition may construct these capabilities.
++    # No credentials, identity or paths are accepted from a browser/model payload.
++    import argparse
++    import importlib
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--host-factory', required=True, help='installed host module:function returning main keyword arguments')
++    args = parser.parse_args()
++    module, symbol = args.host_factory.split(':', 1)
++    return main(**getattr(importlib.import_module(module), symbol)())
++
++
++if __name__ == "__main__":
++    raise SystemExit(cli())
+--- before/deploy/mimi-bili/bili_api.py
++++ after/deploy/mimi-bili/bili_api.py
+@@ -1,10 +1,104 @@
+-"""Narrow Bilibili HTTP client for the U08 consumers.
++#!/usr/bin/env python3
++"""Thin Bilibili API client for the comment side of the browsing job.
+ 
+-Credentials are host injected. Construction performs no network request. Tests
+-replace the HTTP boundary; external effects are only reported from API receipts.
+-The independent legacy bili branch is absent from the fixed main snapshot.
++Every call needs the logged-in cookie jar, and the jar only resolves correctly
++when VIDEO_ANALYSIS_STATE_DIR points at video-analysis/state -- without it the
++store comes back empty and Bilibili answers HTTP 412 "request was banned".
+ """
++from __future__ import annotations
++
+ import json
++import os
++import sys
++from pathlib import Path
++
++APP = "/home/hermes/.local/share/video-analysis/app"
++if APP not in sys.path:
++    sys.path.insert(0, APP)
++
++
++
++UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
++      "(KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36")
++
++
++def client(bv: str | None = None) -> httpx.Client:
++    import httpx
++    from mcp_server.auth import CookieStore
++    from mcp_server.storage import Paths
++    rows = CookieStore(Paths()).read("bilibili")
++    if not rows:
++        raise RuntimeError("bilibili cookie store is empty (check VIDEO_ANALYSIS_STATE_DIR)")
++    jar = httpx.Cookies()
++    for c in rows:
++        jar.set(c["name"], c["value"], domain=".bilibili.com")
++    ref = f"https://www.bilibili.com/video/{bv}/" if bv else "https://www.bilibili.com/"
++    return httpx.Client(cookies=jar, timeout=30, follow_redirects=True,
++                        headers={"User-Agent": UA, "Referer": ref,
++                                 "Accept": "application/json, text/plain, */*",
++                                 "Accept-Language": "zh-CN,zh;q=0.9"})
++
++
++def _json(r: httpx.Response) -> dict:
++    if r.status_code != 200:
++        raise RuntimeError(f"HTTP {r.status_code} (risk control?) on {r.request.url.path}")
++    return r.json()
++
++
++def aid_of(c: httpx.Client, bv: str) -> int:
++    body = _json(c.get("https://api.bilibili.com/x/web-interface/view", params={"bvid": bv}))
++    aid = (body.get("data") or {}).get("aid")
++    if not aid:
++        raise RuntimeError(f"no aid for {bv}: {body.get('code')} {body.get('message')}")
++    return int(aid)
++
++
++def top_comments(c: httpx.Client, bv: str, n: int = 20, sort: int = 1) -> list[dict]:
++    """sort=1 is 'by like', which is where the replies worth answering sit."""
++    aid = aid_of(c, bv)
++    body = _json(c.get("https://api.bilibili.com/x/v2/reply",
++                       params={"oid": aid, "type": 1, "sort": sort, "ps": min(n, 20), "pn": 1}))
++    out = []
++    for it in ((body.get("data") or {}).get("replies") or []):
++        m = it.get("member") or {}
++        out.append({"rpid": it.get("rpid"), "root": it.get("root") or it.get("rpid"),
++                    "mid": m.get("mid"), "uname": m.get("uname"),
++                    "text": ((it.get("content") or {}).get("message") or "").strip(),
++                    "like": it.get("like", 0)})
++    return out
++
++
++def post(c: httpx.Client, bv: str, text: str, ats: list[tuple[int, str]],
++         parent: int | None = None, root: int | None = None) -> int:
++    csrf = next((ck.value for ck in c.cookies.jar if ck.name == "bili_jct"), None)
++    if not csrf:
++        raise RuntimeError("no bili_jct cookie, cannot post")
++    data = {"oid": aid_of(c, bv), "type": 1, "message": text, "plat": 1,
++            "jsonp": "jsonp", "csrf": csrf}
++    if ats:
++        data["at_name"] = json.dumps([{"mid": int(m), "name": n} for m, n in ats], ensure_ascii=False)
++    if parent:
++        data["parent"] = int(parent)
++    if root:
++        data["root"] = int(root)
++    body = _json(c.post("https://api.bilibili.com/x/v2/reply/add", data=data))
++    if body.get("code") != 0:
++        raise RuntimeError(f"post rejected: {body.get('code')} {body.get('message')}")
++    d = body.get("data") or {}
++    return int(d.get("rpid_str") or d.get("rpid") or 0)
++
++
++def legacy_cli():
++    bv = sys.argv[1] if len(sys.argv) > 1 else "BV1c3na6mE2c"
++    with client(bv) as c:
++        aid = aid_of(c, bv)
++        print("aid", aid)
++        for cm in top_comments(c, bv, 8):
++            print(f"  {cm['rpid']} {cm['uname'][:10]:10} ♥{cm['like']:<4} {cm['text'][:60]}")
++
++
++import json
++import re
+ from urllib.parse import urlencode
+ from urllib.request import Request, urlopen
+ 
+@@ -45,6 +139,14 @@
+             raise ValueError('A configured search keyword is required')
+         return self._request('/x/web-interface/search/type', {'search_type': 'video', 'keyword': keyword})
+ 
++    def resolve_video(self, bvid):
++        result = self._request('/x/web-interface/view', {'bvid': bvid})
++        data = result.get('data')
++        if not isinstance(data, dict) or data.get('bvid') != bvid or not isinstance(data.get('owner'), dict):
++            raise BiliAPIError('NATIVE_IDENTITY_INVALID')
++        return {'content_id': 'bilibili:' + bvid, 'bvid': bvid,
++                'aid': _positive(data.get('aid')), 'mid': _positive(data['owner'].get('mid'))}
++
+     def collect(self, aid, folder_id):
+         return self._request('/x/v3/fav/resource/deal',
+                              {'rid': _positive(aid), 'type': 2,
+@@ -55,6 +157,12 @@
+ 
+ 
+ def _positive(value):
+-    if isinstance(value, bool) or not str(value).isdigit() or int(value) <= 0:
+-        raise ValueError('Positive native Bilibili ID required')
+-    return int(value)
++    if type(value) is int and value > 0:
++        return value
++    if isinstance(value, str) and re.fullmatch(r'[1-9][0-9]*', value):
++        return int(value)
++    raise ValueError('Canonical positive native Bilibili ID required')
++
++
++if __name__ == "__main__":
++    legacy_cli()
+--- before/deploy/mimi-bili/ui26_preferences.py
++++ after/deploy/mimi-bili/ui26_preferences.py
+@@ -1,19 +1,60 @@
+-"""Callable real source consumers. Source binding/rating inputs are trusted.
++"""Source consumers; video and author scores are separate trusted source facts.
+ 
+-The source rule supplies its actual numeric threshold; no U24 vote conversion or
+-made-up score. A source event supplies content_id, bvid, aid and uploader mid.
++Legacy browsing supplies neither numeric score. Missing source policy stays
++pending; U24 votes and author subscription scores never become video ratings.
+ """
++from __future__ import annotations
++from dataclasses import dataclass
+ import math
++import re
+ from bili_api import BiliAPIError, _positive
+ 
+ 
++def native_video(video):
++    if (not isinstance(video, dict) or not isinstance(video.get('bvid'), str)
++            or re.fullmatch(r'BV[1-9A-HJ-NP-Za-km-z]{10}', video['bvid']) is None):
++        raise ValueError('Canonical native Bilibili bvid required')
++    if video.get('content_id') != 'bilibili:' + video['bvid']:
++        raise ValueError('content_id must bind provider and native bvid')
++    return {'content_id': video['content_id'], 'bvid': video['bvid'],
++            'aid': _positive(video.get('aid')), 'mid': _positive(video.get('mid'))}
++
++
++def finite(value):
++    return type(value) in (int, float) and math.isfinite(value)
++
++
++@dataclass(frozen=True)
++class RatingPolicy:
++    video_threshold: float | None = None
++    author_threshold: float | None = None
++
++    def __post_init__(self):
++        if any(value is not None and not finite(value)
++               for value in (self.video_threshold, self.author_threshold)):
++            raise ValueError('Finite trusted thresholds required; None means pending policy')
++
++
++@dataclass(frozen=True)
++class SourceRating:
++    event_id: str
++    video_score: float | None
++    author_score: float | None = None
++
++    def __post_init__(self):
++        if not isinstance(self.event_id, str) or not self.event_id.strip() or len(self.event_id) > 512:
++            raise ValueError('Stable source rating event identity required')
++        if any(value is not None and not finite(value)
++               for value in (self.video_score, self.author_score)):
++            raise ValueError('Finite source scores required; votes are not scores')
++
++
+ class BiliPreferencesConsumer:
+-    def __init__(self, preferences, api, *, threshold, folder_id, authorized):
+-        if type(threshold) not in (int, float) or not math.isfinite(threshold):
+-            raise ValueError('Trusted numeric source threshold required')
++    def __init__(self, preferences, api, *, authorized, threshold=None,
++                 author_threshold=None, folder_id=None):
+         self.preferences, self.api = preferences, api
+-        self.threshold, self.folder_id = threshold, _positive(folder_id)
+-        # authorized(principal, operation) must consult the actual U07 source binding.
++        self.policy = RatingPolicy(threshold, author_threshold)
++        self.folder_id = _positive(folder_id) if folder_id is not None else None
+         self.authorized = authorized
+ 
+     def browse(self, principal, profile, keyword):
+@@ -24,41 +65,83 @@
+             return {**decision, 'allowed': False, 'reason': 'source_not_authorized'}
+         return {**decision, 'source_receipt': self.api.search(keyword)}
+ 
+-    def rated(self, principal, profile, video, score, rating_id):
+-        if not isinstance(rating_id, str) or not rating_id.strip():
+-            raise ValueError('Stable source rating event identity required')
+-        if not isinstance(video, dict) or not isinstance(video.get('bvid'), str) or not video['bvid'].startswith('BV'):
+-            raise ValueError('Native Bilibili video identity required')
+-        if video.get('content_id') != 'bilibili:' + video['bvid']:
+-            raise ValueError('content_id must bind provider and native bvid')
+-        aid, mid = _positive(video.get('aid')), _positive(video.get('mid'))
++    def rated(self, principal, profile, video, score, rating_id, *, author_score=None):
++        event = SourceRating(rating_id, score, author_score)
++        video = native_video(video)
+         results = {}
+-        for operation, consumer in (('collect', 'bili_collect'), ('follow', 'bili_follow')):
++        verified = False
++        for operation, consumer, value, threshold in (
++                ('collect', 'bili_collect', event.video_score, self.policy.video_threshold),
++                ('follow', 'bili_follow', event.author_score, self.policy.author_threshold)):
++            current = self.preferences.get(principal, profile)
+             if self.authorized(principal, operation) is not True:
+-                current = self.preferences.get(principal, profile)
+                 results[operation] = {'allowed': False, 'reason': 'source_not_authorized', 'version': current['version']}
+                 continue
+-            payload = {**{k: video[k] for k in ('content_id', 'bvid')}, 'aid': aid, 'mid': mid,
+-                       'score': score, 'threshold': self.threshold}
++            if threshold is None or value is None:
++                results[operation] = {'allowed': False, 'reason': 'rating_policy_pending' if threshold is None else 'rating_source_pending',
++                                      'version': current['version']}
++                continue
++            if operation == 'collect' and self.folder_id is None:
++                raise ValueError('Host-authorized favorite folder required')
++            payload = {**video, 'score': value, 'threshold': threshold}
+             if operation == 'collect':
+                 payload['folder_id'] = self.folder_id
+-            # Retry the same source event without sending either action twice.
+-            key = rating_id + ':' + video['content_id']
++            key = event.event_id + ':' + video['content_id']
+             decision = self.preferences.begin_effect(principal, profile, consumer, key, payload)
+-            results[operation] = {**decision, 'rating_id': rating_id}
++            results[operation] = {**decision, 'rating_id': event.event_id}
+             if not decision['allowed']:
+                 continue
++            # Recheck current source grant after reservation, immediately before
++            # the actual action; revocation must not consume external writes.
++            if self.authorized(principal, operation) is not True:
++                self.preferences.finish_effect(principal, consumer, key, 'failed', {'code': 'SOURCE_GRANT_REVOKED'})
++                results[operation].update(allowed=False, reason='source_not_authorized', status='failed')
++                continue
+             try:
+-                receipt = self.api.collect(aid, self.folder_id) if operation == 'collect' else self.api.follow(mid)
++                if not verified:
++                    if native_video(self.api.resolve_video(video['bvid'])) != video:
++                        raise BiliAPIError('NATIVE_IDENTITY_MISMATCH')
++                    verified = True
++                # Identity lookup may take time: consult the grant again after it.
++                if self.authorized(principal, operation) is not True:
++                    raise BiliAPIError('SOURCE_GRANT_REVOKED')
++                latest = self.preferences.get(principal, profile)
++                if not latest['values']['auto_collect_follow_enabled']:
++                    raise BiliAPIError('PREFERENCE_REVOKED')
++                receipt = self.api.collect(video['aid'], self.folder_id) if operation == 'collect' else self.api.follow(video['mid'])
+             except BiliAPIError as exc:
+                 self.preferences.finish_effect(principal, consumer, key, 'failed', {'code': exc.code})
+                 results[operation].update(status='failed', source_receipt={'code': exc.code})
+             except Exception:
+-                # A timeout may follow a committed source action. Keep it unknown,
+-                # and never auto-retry an effect with an ambiguous outcome.
+                 self.preferences.finish_effect(principal, consumer, key, 'unknown', {'code': 'SOURCE_OUTCOME_UNKNOWN'})
+                 raise
+             else:
+                 self.preferences.finish_effect(principal, consumer, key, 'succeeded', receipt)
+                 results[operation].update(status='succeeded', source_receipt=receipt)
+         return results
++
++
++class U07BiliGrant:
++    """Concrete current U07 ConnectionService.read_binding capability adapter.
++
++    U07 identity.profile is the host scope string; U08 profile.timezone is a
++    separate trusted profile fact. Host must supply each from its real registry.
++    Current U07 BilibiliSource advertises only read: collect/follow remain denied
++    until its owner supplies those explicit observed capabilities and grants.
++    ConnectionError propagates as a failed check, never successful authorization.
++    """
++    def __init__(self, connections, identity_provider, *, account_mid):
++        self.connections, self.identity_provider = connections, identity_provider
++        self.account_mid = str(_positive(account_mid))
++
++    def __call__(self, principal, operation):
++        permission = {'browse': 'read', 'collect': 'collect', 'follow': 'follow'}.get(operation)
++        identity = self.identity_provider()
++        if (permission is None or not isinstance(identity, dict) or identity.get('authenticated') is not True
++                or identity.get('principal') != principal):
++            return False
++        source, status = self.connections.read_binding(identity, 'bilibili', permission=permission)
++        return (isinstance(status, dict) and status.get('full_ready') is True
++                and str(status.get('target')) == self.account_mid
++                and permission in status.get('permissions', [])
++                and str(getattr(source, 'account_id', '')) == self.account_mid)
+--- before/deploy/hermes/ui26_proactive_hook.py
++++ after/deploy/hermes/ui26_proactive_hook.py
+@@ -0,0 +1,137 @@
++"""Preference gate around the existing native proactive job producer.
++
++U22 owns native scheduler/terminal/tick callsites. It wraps only explicitly bound
++proactive jobs, before their original generation/delivery, in place of that
++single invocation. Never attach this to an already-delivered terminal event.
++No scheduler, network sender, credential reader or default job mapping here.
++"""
++from dataclasses import dataclass
++import hashlib
++import json
++from ui26_proactive import ProactiveConsumer
++
++
++def _text(value):
++    return isinstance(value, str) and bool(value.strip())
++
++
++@dataclass(frozen=True)
++class NativeSuggestion:
++    """Actual native producer output, mapped by U22 from its real run result.
++
++    effective_session_id may differ after native compression/session rotation.
++    receipt retains the real provider result; success must not be inferred from
++    a terminal status or fabricated content. Failure/uncertain delivery raises.
++    """
++    effective_session_id: str
++    content: str
++    receipt: dict
++
++    def completion(self):
++        if not _text(self.effective_session_id) or not _text(self.content) or not isinstance(self.receipt, dict):
++            raise ValueError('Actual nonempty native suggestion result required')
++        json.dumps(self.receipt, allow_nan=False)
++        return {'object': 'hermes.native.suggestion', 'session_id': self.effective_session_id,
++                'message': {'role': 'assistant', 'content': self.content}, 'native_receipt': self.receipt}
++
++
++class ProactiveJobHook:
++    def __init__(self, preferences, bindings):
++        """bindings: native job ID -> callable returning CURRENT trusted identity.
++
++        No user/model/browser payload may define this allowlist. Scope providers
++        must reflect current permissions, not a snapshot captured at install.
++        """
++        self.preferences, self.bindings = preferences, bindings
++
++    def run(self, *, job_id, run_id, session_id, prompt, execute):
++        if not all(_text(v) for v in (job_id, run_id, session_id, prompt)) or not callable(execute):
++            raise ValueError('Actual native job/run/session/prompt and execution callback required')
++        provider = self.bindings.get(job_id)
++        if not callable(provider):
++            raise PermissionError('Native job is not bound as a proactive suggestion producer')
++        identity = provider()
++        # ProactiveConsumer performs the authenticated/session gate and Core
++        # reservation. Principal is additionally fixed across the second read.
++        initial_principal = identity.get('principal') if isinstance(identity, dict) else None
++        preferences = self.preferences
++
++        class NativeExecution:
++            def suggest(self, target, actual_prompt):
++                current = provider()
++                if (not isinstance(current, dict) or current.get('authenticated') is not True
++                        or current.get('principal') != initial_principal
++                        or current.get('profile') != identity.get('profile')
++                        or target not in current.get('allowed_sessions', [])):
++                    raise PermissionError('Native proactive scope revoked before execution')
++                if not preferences.get(initial_principal, current.get('profile'))['values']['proactive_suggestions_enabled']:
++                    raise PermissionError('Proactive preference revoked before execution')
++                result = execute()
++                if not isinstance(result, NativeSuggestion):
++                    raise ValueError('Native producer must return its actual NativeSuggestion')
++                return result.completion()
++
++        key = 'hermes-job:' + hashlib.sha256(json.dumps([job_id, run_id], ensure_ascii=False,
++                                                       separators=(',', ':')).encode()).hexdigest()
++        return ProactiveConsumer(preferences, NativeExecution()).propose(
++            identity, proposal_id=key, session_id=session_id, prompt=prompt)
++
++    def run_native_job(self, job, *, scheduler, target_session_id, **native_options):
++        """Concrete pinned cron.scheduler.run_job adapter, called by U22.
++
++        Install IN PLACE OF run_job at scheduler._run_one_job_body's invocation.
++        job.execution_id is the native durable execution ID (not wall time).
++        Return a mapping: native_result is the unchanged 4-tuple if execution
++        occurred; None means explicit policy skip, which U22 must terminalize as
++        a skip, never successful generation. No delivery is performed here:
++        the original native body keeps save-output/delivery/teardown ownership.
++        Native returns no effective session ID; no session ID is fabricated.
++        """
++        if not isinstance(job, dict) or not _text(job.get('id')) or not _text(job.get('execution_id')):
++            raise ValueError('Native job ID and durable execution_id required')
++        if native_options.get('execution_id', job['execution_id']) != job['execution_id']:
++            raise ValueError('Native execution identity must match durable job execution')
++        native_options['execution_id'] = job['execution_id']
++        prompt = job.get('prompt')
++        extra = native_options.get('extra_prompt')
++        if extra is not None:
++            if not _text(extra):
++                raise ValueError('Nonempty native extra_prompt required')
++            prompt = (prompt or '') + '\n' + extra
++        holder = {}
++
++        class NativeFailure(RuntimeError):
++            pass
++
++        # Native cron's tuple is not a Session API completion. Its exact output
++        # and content are retained under a distinct receipt object.
++        class CronSuggestion(NativeSuggestion):
++            def completion(self):
++                if not _text(self.content):
++                    raise NativeFailure('Native job produced no suggestion')
++                return {'object': 'hermes.cron.suggestion', 'job_id': job['id'],
++                        'execution_id': job['execution_id'], 'target_session_id': target_session_id,
++                        'message': {'role': 'assistant', 'content': self.content},
++                        'native_output': self.receipt['output']}
++
++        def execute():
++            result = scheduler.run_job(job, **native_options)
++            holder['native_result'] = result
++            if (not isinstance(result, tuple) or len(result) != 4 or type(result[0]) is not bool
++                    or not isinstance(result[1], str) or not isinstance(result[2], str)):
++                raise ValueError('Invalid native run_job result')
++            success, output, response, error = result
++            # Native autonomous silence is not a generated proposal. Preserve
++            # the original tuple for its existing silent-delivery branch.
++            if not success or error or not response.strip() or scheduler._is_cron_silence_response(response):
++                raise NativeFailure('Native job failed or produced no suggestion')
++            return CronSuggestion('', response, {'output': output})
++
++        try:
++            decision = self.run(job_id=job['id'], run_id=job['execution_id'],
++                session_id=target_session_id, prompt=prompt, execute=execute)
++        except NativeFailure as exc:
++            return {'decision': {'allowed': False, 'reason': 'native_no_suggestion',
++                                 'status': 'unknown', 'error': str(exc)},
++                    'native_result': holder['native_result']}
++        return {'decision': decision, 'native_result': holder.get('native_result')}
+--- before/tests/ui26/preferences/test_consumers.py
++++ after/tests/ui26/preferences/test_consumers.py
+@@ -27,9 +27,9 @@
+         self.prefs = PreferencesService(self.store, clock=lambda: self.now)
+         self.profile = {'timezone': 'Asia/Shanghai'}
+         self.calls = []
+-        self.response = {'code': 0, 'data': {'result': [{'bvid': 'BVrealNative1', 'aid': 123, 'mid': 456}]}}
++        self.response = {'code': 0, 'data': {'result': [{'bvid': 'BV1c3na6mE2c', 'aid': 123, 'mid': 456}]}}
+         self.api = BiliAPI(cookie='test-boundary-only', csrf='test-boundary-only', opener=self.open)
+-        self.config = dict(principal='alice', profile=self.profile, threshold=80, folder_id=99,
++        self.config = dict(principal='alice', profile=self.profile, threshold=80, author_threshold=0.7, folder_id=99,
+                            authorized=lambda principal, operation: principal == 'alice')
+ 
+     def tearDown(self):
+@@ -38,9 +38,12 @@
+ 
+     def open(self, request, timeout):
+         self.calls.append(request)
+-        if isinstance(self.response, Exception):
+-            raise self.response
+-        return io.BytesIO(json.dumps(self.response).encode())
++        response = self.response
++        if urlsplit(request.full_url).path == '/x/web-interface/view':
++            response = {'code': 0, 'data': {'bvid': 'BV1c3na6mE2c', 'aid': 123, 'owner': {'mid': 456}}}
++        elif isinstance(response, Exception):
++            raise response
++        return io.BytesIO(json.dumps(response).encode())
+ 
+     def save(self, changes, key):
+         return self.prefs.save('alice', self.profile, changes, request_key=key,
+@@ -56,9 +59,9 @@
+         self.assertEqual(len(self.calls), count)
+         self.save({'off_peak_browsing_enabled': True}, 'on')
+         self.assertEqual(run_automatic(self.prefs, self.api, keyword='research', **self.config)['version'], 2)
+-        video = {'content_id': 'bilibili:BVrealNative1', 'bvid': 'BVrealNative1', 'aid': 123, 'mid': 456}
++        video = {'content_id': 'bilibili:BV1c3na6mE2c', 'bvid': 'BV1c3na6mE2c', 'aid': 123, 'mid': 456}
+         def rate(score, event):
+-            return rated_video(self.prefs, self.api, video=video, score=score, rating_id=event, **self.config)
++            return rated_video(self.prefs, self.api, video=video, author_score=0.6 if score < 80 else 0.9, score=score, rating_id=event, **self.config)
+         count = len(self.calls)
+         self.assertEqual(rate(79, 'low')['collect']['reason'], 'below_threshold')
+         self.assertEqual(len(self.calls), count)
+@@ -86,26 +89,28 @@
+         config = {**self.config, 'authorized': lambda *_: False}
+         self.assertEqual(run_automatic(self.prefs, self.api, keyword='test', **config)['reason'], 'source_not_authorized')
+         self.assertEqual(self.calls, [])
+-        video = {'content_id': 'bilibili:BVrealNative1', 'bvid': 'BVrealNative1', 'aid': 123, 'mid': 456}
+-        denied = rated_video(self.prefs, self.api, video=video, score=90, rating_id='denied', **config)
++        video = {'content_id': 'bilibili:BV1c3na6mE2c', 'bvid': 'BV1c3na6mE2c', 'aid': 123, 'mid': 456}
++        denied = rated_video(self.prefs, self.api, video=video, author_score=0.9, score=90, rating_id='denied', **config)
+         self.assertEqual(denied['collect'], {'allowed': False, 'reason': 'source_not_authorized', 'version': 0})
+         self.assertEqual(self.calls, [])
+         malformed_auth = {**self.config, 'authorized': lambda *_: {'connected': False}}
+         self.assertEqual(run_automatic(self.prefs, self.api, keyword='test', **malformed_auth)['reason'], 'source_not_authorized')
+         self.assertEqual(self.calls, [])
+         self.response = {'code': -101, 'message': 'test refusal'}
+-        result = rated_video(self.prefs, self.api, video=video, score=90, rating_id='rejected', **self.config)
++        result = rated_video(self.prefs, self.api, video=video, author_score=0.9, score=90, rating_id='rejected', **self.config)
+         self.assertEqual(result['collect']['status'], 'failed')
+         self.assertEqual(result['follow']['source_receipt'], {'code': -101})
+         self.response = TimeoutError('test unknown outcome')
+         with self.assertRaises(TimeoutError):
+-            rated_video(self.prefs, self.api, video=video, score=90, rating_id='timeout', **self.config)
++            rated_video(self.prefs, self.api, video=video, author_score=0.9, score=90, rating_id='timeout', **self.config)
++        self.assertEqual(self.calls[-1].method, 'POST')
++        self.assertEqual(urlsplit(self.calls[-1].full_url).path, '/x/v3/fav/resource/deal')
+         count = len(self.calls)
+         self.response = {'code': 0}
+-        result = rated_video(self.prefs, self.api, video=video, score=90, rating_id='timeout', **self.config)
++        result = rated_video(self.prefs, self.api, video=video, author_score=0.9, score=90, rating_id='timeout', **self.config)
+         self.assertEqual(result['collect']['status'], 'unknown')
+         # Only follow, which was never attempted, may execute.
+-        self.assertEqual(len(self.calls), count + 1)
++        self.assertEqual(len(self.calls), count + 2)
+ 
+     def test_hermes_actual_session_protocol_daily_limit_and_replay(self):
+         identity = {'authenticated': True, 'principal': 'alice', 'profile': self.profile, 'allowed_sessions': ['native/session']}
+--- before/tests/ui26/preferences/test_producer_paths.py
++++ after/tests/ui26/preferences/test_producer_paths.py
+@@ -0,0 +1,212 @@
++"""Focused real producer paths, temporary Core; external effects stay captured."""
++from datetime import datetime, timezone
++import json
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++import types
++import unittest
++
++BACKEND = Path(__file__).resolve().parents[3]
++sys.path[:0] = [str(BACKEND / 'core'), str(BACKEND / 'deploy/mimi-bili'), str(BACKEND / 'deploy/hermes')]
++from assisthub_core.store import Store
++from assisthub_core.preferences import PreferencesService
++from bili_job import rated_video
++from ui26_preferences import RatingPolicy, SourceRating, U07BiliGrant
++from ui26_proactive_hook import ProactiveJobHook, NativeSuggestion
++import bili_api
++
++
++class ProducerTests(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.root = Path(self.tmp.name)
++        self.store = Store(self.root / 'core.db', self.root / 'blobs')
++        self.store.conn.executescript((BACKEND / 'core/assisthub_core/ui26_schema_preferences.sql').read_text())
++        self.profile = {'timezone': 'Asia/Shanghai'}
++        self.prefs = PreferencesService(self.store, clock=lambda: datetime(2026,10,26,4,tzinfo=timezone.utc))
++        self.identity = {'authenticated': True, 'principal': 'alice', 'profile': self.profile, 'allowed_sessions': ['session']}
++        self.video = {'content_id':'bilibili:BV1c3na6mE2c', 'bvid':'BV1c3na6mE2c', 'aid':123, 'mid':456}
++        self.effects = []
++        self.api = types.SimpleNamespace(resolve_video=lambda bvid: dict(self.video),
++            collect=lambda aid, folder: self.effects.append(('collect',aid,folder)) or {'code':0},
++            follow=lambda mid: self.effects.append(('follow',mid)) or {'code':0})
++
++    def tearDown(self):
++        self.store.close(); self.tmp.cleanup()
++
++    def save(self, **changes):
++        v = self.prefs.get('alice', self.profile)['version']
++        self.prefs.save('alice', self.profile, changes, expected_version=v, request_key='save'+str(v))
++
++    def rate(self, **changes):
++        return rated_video(**{'preferences': self.prefs, 'api':self.api, 'principal':'alice',
++            'profile':self.profile, 'video':self.video, 'score':90, 'author_score':0.8,
++            'rating_id':'source-event-1', 'threshold':80, 'author_threshold':0.7,
++            'folder_id':99, 'authorized':lambda *_:True, **changes})
++
++    def test_exact_u07_read_binding_adapter_scope_and_read_only_capability(self):
++        calls = []
++        identity = {'authenticated':True,'principal':'alice','profile':'host-profile-scope'}
++        class Connections:
++            def read_binding(self, actual, source, *, permission):
++                calls.append((actual,source,permission))
++                if permission != 'read':
++                    raise PermissionError('Observed source exposes read only')
++                return types.SimpleNamespace(account_id='456'), {'full_ready':True,'target':'456','permissions':['read']}
++        grant = U07BiliGrant(Connections(), lambda:identity, account_mid=456)
++        self.assertTrue(grant('alice','browse'))
++        self.assertEqual(calls[0],(identity,'bilibili','read'))
++        with self.assertRaises(PermissionError): grant('alice','collect')
++        with self.assertRaises(PermissionError): grant('alice','follow')
++        count = len(calls)
++        self.assertFalse(grant('bob','browse'))
++        self.assertEqual(len(calls),count)
++
++    def test_actual_legacy_main_in_isolated_process(self):
++        result = subprocess.run([sys.executable, str(Path(__file__).with_name('producer_process.py'))], capture_output=True, text=True)
++        self.assertEqual(result.returncode, 0, result.stderr)
++        evidence = json.loads(result.stdout)
++        self.assertEqual(len(evidence['rounds']),4)
++        self.assertEqual(len(evidence['comments']),2)
++        print('ISOLATED_MAIN_EVIDENCE='+result.stdout.strip())
++
++    def test_pending_policy_separate_author_scores_and_native_identity(self):
++        pending = self.rate(threshold=None, author_threshold=None)
++        self.assertEqual({r['reason'] for r in pending.values()}, {'rating_policy_pending'})
++        self.assertEqual(self.effects, [])
++        self.assertEqual(self.rate(author_score=None)['follow']['reason'], 'rating_source_pending')
++        self.assertEqual(self.effects, [('collect',123,99)])
++        self.assertEqual(self.rate(author_score=0.6, rating_id='author-low')['follow']['reason'], 'below_threshold')
++        for bad in [True, float('nan'), float('inf'), 'up']:
++            with self.subTest(bad=bad):
++                with self.assertRaises(ValueError): SourceRating('e',bad)
++                with self.assertRaises(ValueError): RatingPolicy(bad,None)
++        for bad in ['BVfake', 'BV0000000000', 'BV1c3na6mE2c/']:
++            with self.assertRaises(ValueError): self.rate(video={**self.video, 'bvid':bad})
++        for bad in [True, 0, -1, 123.0, '00123', '١٢٣', '+123']:
++            for field in ['aid','mid']:
++                with self.assertRaises(ValueError): self.rate(video={**self.video, field:bad})
++        for field in ['aid','mid']:
++            count = len(self.effects)
++            actual = {**self.video,field:999}
++            self.api.resolve_video = lambda bvid, actual=actual: actual
++            result = self.rate(rating_id='mismatch-'+field)
++            self.assertEqual(result['collect']['source_receipt']['code'],'NATIVE_IDENTITY_MISMATCH')
++            self.assertEqual(result['follow']['status'],'failed')
++            self.assertEqual(len(self.effects),count)
++
++    def test_permission_and_preference_rechecked_after_identity_read(self):
++        allowed = [True]
++        def resolve(bvid):
++            allowed[0] = False
++            return dict(self.video)
++        self.api.resolve_video = resolve
++        result = self.rate(authorized=lambda *_:allowed[0])
++        self.assertEqual(result['collect']['source_receipt']['code'],'SOURCE_GRANT_REVOKED')
++        self.assertEqual(result['follow']['reason'],'source_not_authorized')
++        self.assertEqual(self.effects,[])
++        def disable(bvid):
++            self.save(auto_collect_follow_enabled=False)
++            return dict(self.video)
++        self.api.resolve_video = disable
++        result = self.rate(rating_id='disabled-during-read')
++        self.assertEqual(result['collect']['source_receipt']['code'],'PREFERENCE_REVOKED')
++        self.assertEqual(result['follow']['reason'],'disabled')
++        self.assertEqual(self.effects,[])
++
++    def test_hook_uses_native_callback_once_with_restart_daily_quota(self):
++        hook = ProactiveJobHook(self.prefs, {'job':lambda:dict(self.identity)})
++        def execute():
++            self.effects.append('native-producer')
++            return NativeSuggestion('rotated-session','Real boundary fixture content',{'result_ref':'native-output','run_id':'r1'})
++        def run(run_id):
++            return hook.run(job_id='job',run_id=run_id,session_id='session',prompt='native job prompt',execute=execute)
++        self.assertEqual(run('r1')['reason'],'disabled')
++        self.save(proactive_suggestions_enabled=True)
++        self.assertEqual(run('r1')['hermes_receipt']['session_id'],'rotated-session')
++        self.store.close(); self.store = Store(self.root/'core.db',self.root/'blobs')
++        self.prefs = PreferencesService(self.store,clock=lambda:datetime(2026,10,26,4,tzinfo=timezone.utc))
++        hook = ProactiveJobHook(self.prefs, {'job':lambda:dict(self.identity)})
++        self.assertEqual(run('r1')['reason'],'duplicate')
++        self.assertEqual(run('r2')['status'],'succeeded')
++        self.save(proactive_suggestions_enabled=False)
++        self.assertEqual(run('r3')['reason'],'disabled')
++        self.save(proactive_suggestions_enabled=True)
++        self.assertEqual(run('r3')['reason'],'daily_limit')
++        self.assertEqual(self.effects,['native-producer','native-producer'])
++        with self.assertRaises(PermissionError):
++            hook.run(job_id='unbound',run_id='r4',session_id='session',prompt='x',execute=execute)
++        self.identity['allowed_sessions'] = []
++        with self.assertRaises(PermissionError): run('r4')
++
++    def test_hook_rechecks_scope_and_keeps_unknown_without_duplicate(self):
++        self.save(proactive_suggestions_enabled=True)
++        reads = []
++        def current():
++            reads.append(1)
++            return {**self.identity,'allowed_sessions':['session'] if len(reads)==1 else []}
++        hook = ProactiveJobHook(self.prefs, {'job':current})
++        args = dict(job_id='job',run_id='r',session_id='session',prompt='native prompt',
++                    execute=lambda:self.effects.append('must not execute'))
++        with self.assertRaises(PermissionError): hook.run(**args)
++        self.assertEqual(self.effects,[])
++        hook = ProactiveJobHook(self.prefs, {'job':lambda:self.identity})
++        self.assertEqual(hook.run(**args)['status'],'unknown')
++        args['run_id'] = 'bad-result'
++        with self.assertRaises(ValueError): hook.run(**{**args,'execute':lambda:NativeSuggestion('s',' ',{})})
++        self.assertEqual(hook.run(**{**args,'run_id':'third'})['reason'],'daily_limit')
++
++    def test_concrete_native_job_adapter_preserves_tuple_and_execution_options(self):
++        self.save(proactive_suggestions_enabled=True)
++        hook = ProactiveJobHook(self.prefs, {'job':lambda:self.identity})
++        job = {'id':'job','execution_id':'exec-1','prompt':'actual native job prompt','model':'native-config','skills':['native-skill']}
++        original = (True, '# Native output', 'A generated suggestion', None)
++        seen = []
++        def run_job(actual_job, **options):
++            seen.append((actual_job,options))
++            return original
++        scheduler = types.SimpleNamespace(run_job=run_job, _is_cron_silence_response=lambda text:text=='NO_REPLY')
++        teardown = []
++        result = hook.run_native_job(job,scheduler=scheduler,target_session_id='session',defer_agent_teardown=teardown)
++        self.assertIs(result['native_result'],original)
++        self.assertEqual(seen,[(job,{'execution_id':'exec-1','defer_agent_teardown':teardown})])
++        self.assertEqual(result['decision']['hermes_receipt']['object'],'hermes.cron.suggestion')
++        self.assertNotIn('session_id',result['decision']['hermes_receipt'])
++        duplicate = hook.run_native_job(job,scheduler=scheduler,target_session_id='session')
++        self.assertEqual(duplicate['decision']['reason'],'duplicate')
++        self.assertIsNone(duplicate['native_result'])
++        self.assertEqual(len(seen),1)
++        self.save(proactive_suggestions_enabled=False)
++        skipped = hook.run_native_job({**job,'execution_id':'exec-2'},scheduler=scheduler,target_session_id='session')
++        self.assertEqual(skipped['decision']['reason'],'disabled')
++        self.assertIsNone(skipped['native_result'])
++        self.assertEqual(len(seen),1)
++        self.save(proactive_suggestions_enabled=True)
++        scheduler.run_job = lambda *a,**k:(False,'# Native failure','','provider refused')
++        failed = hook.run_native_job({**job,'execution_id':'exec-2'},scheduler=scheduler,target_session_id='session')
++        self.assertEqual(failed['native_result'],(False,'# Native failure','','provider refused'))
++        self.assertEqual(failed['decision']['status'],'unknown')
++        self.assertEqual(hook.run_native_job({**job,'execution_id':'exec-3'},scheduler=scheduler,target_session_id='session')['decision']['reason'],'daily_limit')
++
++    def test_preserved_legacy_comment_protocol(self):
++        calls = []
++        class Client:
++            cookies = types.SimpleNamespace(jar=[types.SimpleNamespace(name='bili_jct',value='fixture-only')])
++            def get(self,url,params):
++                calls.append(('GET',url,params))
++                data = {'aid':123} if url.endswith('/view') else {'replies':[{'rpid':7,'member':{'mid':8,'uname':'u'},'content':{'message':' words '},'like':9}]}
++                return types.SimpleNamespace(status_code=200,json=lambda:{'code':0,'data':data})
++            def post(self,url,data):
++                calls.append(('POST',url,data))
++                return types.SimpleNamespace(status_code=200,json=lambda:{'code':0,'data':{'rpid_str':'17'}})
++        client = Client()
++        self.assertEqual(bili_api.aid_of(client,self.video['bvid']),123)
++        self.assertEqual(bili_api.top_comments(client,self.video['bvid'])[0]['text'],'words')
++        self.assertEqual(bili_api.post(client,self.video['bvid'],'hello',[(8,'u')],parent=7,root=7),17)
++        self.assertEqual(calls[-1][2]['parent'],7)
++        self.assertEqual(json.loads(calls[-1][2]['at_name']),[{'mid':8,'name':'u'}])
++
++
++if __name__ == '__main__': unittest.main()
+--- before/tests/ui26/preferences/producer_process.py
++++ after/tests/ui26/preferences/producer_process.py
+@@ -0,0 +1,118 @@
++"""Isolated legacy main proof; all browsing/comment effects captured, never sent."""
++from contextlib import nullcontext, redirect_stdout
++from datetime import datetime, timezone
++import io
++import json
++from pathlib import Path
++import sys
++import tempfile
++import types
++from unittest.mock import patch
++
++BACKEND = Path(__file__).resolve().parents[3]
++sys.path[:0] = [str(BACKEND / 'core'), str(BACKEND / 'deploy/mimi-bili')]
++from assisthub_core.store import Store
++from assisthub_core.preferences import PreferencesService
++import bili_job as job
++import bili_api
++
++
++def prove():
++    with tempfile.TemporaryDirectory() as tmp:
++        root = Path(tmp)
++        state, data = root / 'state', root / 'data'
++        state.mkdir(); data.mkdir()
++        store = Store(root / 'core.db', root / 'blobs')
++        store.conn.executescript((BACKEND / 'core/assisthub_core/ui26_schema_preferences.sql').read_text())
++        now = [datetime(2026, 10, 26, 4, tzinfo=timezone.utc)]
++        prefs = PreferencesService(store, clock=lambda: now[0])
++        profile = {'timezone': 'Asia/Shanghai'}
++        who = [{'authenticated': True, 'principal': 'alice', 'profile': profile}]
++        grant = [True]
++        round_path = root / 'bili_round.py'
++        round_path.write_text('raise AssertionError("Captured boundary must never execute this file")')
++        interests = root / 'interests.yaml'
++        interests.write_text('core: [a, b, c, d, e, f]\n')
++        digest = data / 'digest.md'
++        digest.write_text('## First\n- 作者：Author 1\n- 链接：https://www.bilibili.com/video/BV1c3na6mE2c/\n字幕段：1\n\nObserved first words\n## Second\n- 作者：Author 2\n- 链接：https://www.bilibili.com/video/BV1Q541167Qg/\n字幕段：1\n\nObserved second words')
++        rounds, comments, generated = [], [], []
++        def run(argv, **kwargs):
++            rounds.append({'argv': argv, 'timeout': kwargs['timeout']})
++            return types.SimpleNamespace(returncode=0, stdout='digest=' + str(digest), stderr='')
++        def post(c, bv, text, ats, **kwargs):
++            comments.append({'bvid': bv, 'text': text, 'ats': ats, **kwargs})
++            return 777
++        def generate(title, author, quote, target=None):
++            generated.append({'title': title, 'author': author, 'quote': quote, 'target': target})
++            return 'Generated only by captured fixture'
++        gen = types.SimpleNamespace(generate=generate, persona_revision=lambda: 'fixture-persona')
++        config = {'STATE': state, 'REPORT': data / 'reports.md', 'CURSOR': state / 'keyword-cursor.json',
++                  'COMMENT_LOG': state / 'comments.jsonl', 'INTERESTS': interests, 'VENV': sys.executable}
++        output = io.StringIO()
++        def call(**overrides):
++            return job.main(**{'preferences': prefs, 'identity_provider': lambda: who[0],
++                              'authorized': lambda principal, operation: grant[0] and principal == 'alice' and operation == 'browse',
++                              'round_path': str(round_path), **overrides})
++        with patch.multiple(job, **config), patch.object(job.subprocess, 'run', side_effect=run), \
++                patch.object(bili_api, 'client', side_effect=lambda bv: nullcontext(object())), \
++                patch.object(bili_api, 'post', side_effect=post), \
++                patch.object(bili_api, 'top_comments', return_value=[{'mid': '88', 'text': 'A useful comment to answer', 'like': 4, 'uname': 'Commenter', 'rpid': 99, 'root': 99}]), \
++                patch.dict(sys.modules, {'comment_gen': gen}), redirect_stdout(output):
++            prefs.save('alice', profile, {'off_peak_browsing_enabled': False}, expected_version=0, request_key='off')
++            assert call() == 0 and not rounds and not job.CURSOR.exists() and not job.REPORT.exists()
++            prefs.save('alice', profile, {'off_peak_browsing_enabled': True}, expected_version=1, request_key='on')
++            assert call() == 0
++            assert json.loads(rounds[0]['argv'][2]) == ['a','b','c','d']
++            cursor = job.CURSOR.read_text()
++            assert len(comments) == 1 and comments[0]['bvid'] == 'BV1c3na6mE2c'
++            # Disable through the actual persisted Store, reopen consumer/Store.
++            prefs.save('alice', profile, {'off_peak_browsing_enabled': False}, expected_version=2, request_key='off2')
++            store.close(); store = Store(root / 'core.db', root / 'blobs')
++            prefs = PreferencesService(store, clock=lambda: now[0])
++            assert call() == 0 and len(rounds) == 1 and job.CURSOR.read_text() == cursor
++            prefs.save('alice', profile, {'off_peak_browsing_enabled': True}, expected_version=3, request_key='on2')
++            grant[0] = False
++            assert call() == 0 and len(rounds) == 1 and job.CURSOR.read_text() == cursor
++            grant[0] = True
++            prefs.save('bob', profile, {'off_peak_browsing_enabled': False}, expected_version=0, request_key='bob-off')
++            who[0] = {'authenticated': True, 'principal': 'bob', 'profile': profile}
++            assert call() == 0 and len(rounds) == 1 and job.CURSOR.read_text() == cursor
++            who[0]['principal'] = 'alice'
++            now[0] = datetime(2026, 10, 26, 2, tzinfo=timezone.utc)
++            assert call() == 0 and len(rounds) == 1 and job.CURSOR.read_text() == cursor
++            now[0] = datetime(2026, 10, 26, 4, tzinfo=timezone.utc)
++            try:
++                call(round_path='relative/bili_round.py')
++                raise AssertionError('Missing installed path was accepted')
++            except ValueError:
++                pass
++            assert job.CURSOR.read_text() == cursor
++            for _ in range(3):
++                assert call() == 0
++            assert [json.loads(r['argv'][2]) for r in rounds] == [
++                ['a','b','c','d'], ['e','f','a','b'], ['c','d','e','f'], ['a','b','c','d']]
++            assert len(comments) == 2 and comments[1]['bvid'] == 'BV1Q541167Qg'
++            assert comments[1]['parent'] == 99 and comments[1]['root'] == 99
++            assert 'Observed first words' in generated[0]['quote'] and 'Observed second words' in generated[1]['quote']
++            assert (state / 'job-runs.txt').read_text() == '4'
++            assert len(job.COMMENT_LOG.read_text().splitlines()) == 2
++            report = job.REPORT.read_text()
++            assert report.count('刷完一轮') == 4 and 'rpid 777' in report
++            who[0]['authenticated'] = False
++            try:
++                call()
++                raise AssertionError('Unauthenticated invocation accepted')
++            except PermissionError:
++                pass
++        decisions = [json.loads(line.split('=',1)[1]) for line in output.getvalue().splitlines() if line.startswith('ui26_browse=')]
++        assert decisions[0] == {'principal': 'alice', 'allowed': False, 'reason': 'disabled', 'version': 1}
++        assert decisions[1]['version'] == 2 and decisions[2]['version'] == 3
++        assert any(d['principal'] == 'bob' and d['version'] == 1 and not d['allowed'] for d in decisions)
++        assert any(d['reason'] == 'outside_window' and d['version'] == 4 for d in decisions)
++        store.close()
++        print(json.dumps({'evidence_level': 'isolated_actual_legacy_main_with_captured_external_effects',
++                          'decisions': decisions, 'rounds': rounds, 'comments': comments}, ensure_ascii=False))
++
++
++if __name__ == '__main__':
++    prove()

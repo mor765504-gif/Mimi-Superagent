@@ -1,0 +1,421 @@
+{
+  "contract_version": "org_actual.v1",
+  "source": {
+    "id": "isolated-test-registry",
+    "kind": "registry"
+  },
+  "registry_version": "sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894",
+  "seats": [
+    {
+      "id": "run",
+      "name": "测试操作者",
+      "parent": null,
+      "layer": "apex",
+      "status": "active",
+      "seat_id": "run"
+    },
+    {
+      "id": "mimi",
+      "name": "秘秘",
+      "parent": "run",
+      "layer": "middle",
+      "status": "active",
+      "purpose": "保留原有形象与交互",
+      "seat_id": "mimi"
+    },
+    {
+      "id": "c0",
+      "name": "总控",
+      "parent": "run",
+      "layer": "middle",
+      "status": "active",
+      "seat_id": "c0"
+    },
+    {
+      "id": "sec",
+      "name": "网安",
+      "parent": "run",
+      "layer": "support",
+      "status": "active",
+      "called_via": [
+        "mimi"
+      ],
+      "seat_id": "sec"
+    }
+  ],
+  "history": {
+    "window_start": "2026-09-26T00:00:00+00:00",
+    "window_end": "2026-10-26T00:00:00+00:00",
+    "as_of": "2026-10-26T00:00:00+00:00",
+    "timezone": "UTC",
+    "source": {
+      "id": "isolated-fixture-observations",
+      "kind": "registry",
+      "file_updated_at": "2026-10-25T23:50:44.475126+00:00"
+    },
+    "coverage": {
+      "status": "partial",
+      "complete": false,
+      "ratio": 0.3333333333333333,
+      "intervals": [
+        {
+          "start": "2026-10-16T00:00:00+00:00",
+          "end": "2026-10-26T00:00:00+00:00",
+          "evidence_ref": "test-seeded-window"
+        }
+      ],
+      "synced_at": "2026-10-26T00:00:00+00:00",
+      "evidence_ref": "test-seeded-scan"
+    },
+    "calls": [
+      {
+        "run_id": "fixture-observation-run",
+        "call_id": "0",
+        "caller_seat_id": "c0",
+        "seat_id": "sec",
+        "spawned_by": null,
+        "kind": null,
+        "occurred_at": "2026-10-25T00:00:00+00:00",
+        "count": 1,
+        "temporal_basis": "call_event",
+        "interval_start": null,
+        "interval_end": null,
+        "attributed_seat_id": "sec",
+        "evidence_ref": "isolated-fixture-observations:1",
+        "event_id": "fixture-call-0"
+      },
+      {
+        "run_id": "fixture-observation-run",
+        "call_id": "1",
+        "caller_seat_id": "c0",
+        "seat_id": "sec",
+        "spawned_by": null,
+        "kind": null,
+        "occurred_at": "2026-10-25T00:00:00+00:00",
+        "count": 1,
+        "temporal_basis": "call_event",
+        "interval_start": null,
+        "interval_end": null,
+        "attributed_seat_id": "sec",
+        "evidence_ref": "isolated-fixture-observations:2",
+        "event_id": "fixture-call-1"
+      },
+      {
+        "run_id": "fixture-observation-run",
+        "call_id": "2",
+        "caller_seat_id": "c0",
+        "seat_id": "sec",
+        "spawned_by": null,
+        "kind": null,
+        "occurred_at": "2026-10-25T00:00:00+00:00",
+        "count": 1,
+        "temporal_basis": "call_event",
+        "interval_start": null,
+        "interval_end": null,
+        "attributed_seat_id": "sec",
+        "evidence_ref": "isolated-fixture-observations:3",
+        "event_id": "fixture-call-2"
+      },
+      {
+        "run_id": "fixture-observation-run",
+        "call_id": "3",
+        "caller_seat_id": "c0",
+        "seat_id": "sec",
+        "spawned_by": null,
+        "kind": null,
+        "occurred_at": "2026-10-25T00:00:00+00:00",
+        "count": 1,
+        "temporal_basis": "call_event",
+        "interval_start": null,
+        "interval_end": null,
+        "attributed_seat_id": "sec",
+        "evidence_ref": "isolated-fixture-observations:4",
+        "event_id": "fixture-call-3"
+      },
+      {
+        "run_id": "fixture-observation-run",
+        "call_id": "4",
+        "caller_seat_id": "c0",
+        "seat_id": "sec",
+        "spawned_by": null,
+        "kind": null,
+        "occurred_at": "2026-10-25T00:00:00+00:00",
+        "count": 1,
+        "temporal_basis": "call_event",
+        "interval_start": null,
+        "interval_end": null,
+        "attributed_seat_id": "sec",
+        "evidence_ref": "isolated-fixture-observations:5",
+        "event_id": "fixture-call-4"
+      },
+      {
+        "run_id": "fixture-observation-run",
+        "call_id": "5",
+        "caller_seat_id": "c0",
+        "seat_id": "sec",
+        "spawned_by": null,
+        "kind": null,
+        "occurred_at": "2026-10-25T00:00:00+00:00",
+        "count": 1,
+        "temporal_basis": "call_event",
+        "interval_start": null,
+        "interval_end": null,
+        "attributed_seat_id": "sec",
+        "evidence_ref": "isolated-fixture-observations:6",
+        "event_id": "fixture-call-5"
+      },
+      {
+        "run_id": "fixture-observation-run",
+        "call_id": "6",
+        "caller_seat_id": "c0",
+        "seat_id": "sec",
+        "spawned_by": null,
+        "kind": null,
+        "occurred_at": "2026-10-25T00:00:00+00:00",
+        "count": 1,
+        "temporal_basis": "call_event",
+        "interval_start": null,
+        "interval_end": null,
+        "attributed_seat_id": "sec",
+        "evidence_ref": "isolated-fixture-observations:7",
+        "event_id": "fixture-call-6"
+      }
+    ],
+    "counts": [
+      {
+        "caller_seat_id": "c0",
+        "seat_id": "sec",
+        "count": 7,
+        "evidence": [
+          {
+            "run_id": "fixture-observation-run",
+            "call_id": "0",
+            "caller_seat_id": "c0",
+            "seat_id": "sec",
+            "spawned_by": null,
+            "kind": null,
+            "occurred_at": "2026-10-25T00:00:00+00:00",
+            "count": 1,
+            "temporal_basis": "call_event",
+            "interval_start": null,
+            "interval_end": null,
+            "attributed_seat_id": "sec",
+            "evidence_ref": "isolated-fixture-observations:1",
+            "event_id": "fixture-call-0"
+          },
+          {
+            "run_id": "fixture-observation-run",
+            "call_id": "1",
+            "caller_seat_id": "c0",
+            "seat_id": "sec",
+            "spawned_by": null,
+            "kind": null,
+            "occurred_at": "2026-10-25T00:00:00+00:00",
+            "count": 1,
+            "temporal_basis": "call_event",
+            "interval_start": null,
+            "interval_end": null,
+            "attributed_seat_id": "sec",
+            "evidence_ref": "isolated-fixture-observations:2",
+            "event_id": "fixture-call-1"
+          },
+          {
+            "run_id": "fixture-observation-run",
+            "call_id": "2",
+            "caller_seat_id": "c0",
+            "seat_id": "sec",
+            "spawned_by": null,
+            "kind": null,
+            "occurred_at": "2026-10-25T00:00:00+00:00",
+            "count": 1,
+            "temporal_basis": "call_event",
+            "interval_start": null,
+            "interval_end": null,
+            "attributed_seat_id": "sec",
+            "evidence_ref": "isolated-fixture-observations:3",
+            "event_id": "fixture-call-2"
+          },
+          {
+            "run_id": "fixture-observation-run",
+            "call_id": "3",
+            "caller_seat_id": "c0",
+            "seat_id": "sec",
+            "spawned_by": null,
+            "kind": null,
+            "occurred_at": "2026-10-25T00:00:00+00:00",
+            "count": 1,
+            "temporal_basis": "call_event",
+            "interval_start": null,
+            "interval_end": null,
+            "attributed_seat_id": "sec",
+            "evidence_ref": "isolated-fixture-observations:4",
+            "event_id": "fixture-call-3"
+          },
+          {
+            "run_id": "fixture-observation-run",
+            "call_id": "4",
+            "caller_seat_id": "c0",
+            "seat_id": "sec",
+            "spawned_by": null,
+            "kind": null,
+            "occurred_at": "2026-10-25T00:00:00+00:00",
+            "count": 1,
+            "temporal_basis": "call_event",
+            "interval_start": null,
+            "interval_end": null,
+            "attributed_seat_id": "sec",
+            "evidence_ref": "isolated-fixture-observations:5",
+            "event_id": "fixture-call-4"
+          },
+          {
+            "run_id": "fixture-observation-run",
+            "call_id": "5",
+            "caller_seat_id": "c0",
+            "seat_id": "sec",
+            "spawned_by": null,
+            "kind": null,
+            "occurred_at": "2026-10-25T00:00:00+00:00",
+            "count": 1,
+            "temporal_basis": "call_event",
+            "interval_start": null,
+            "interval_end": null,
+            "attributed_seat_id": "sec",
+            "evidence_ref": "isolated-fixture-observations:6",
+            "event_id": "fixture-call-5"
+          },
+          {
+            "run_id": "fixture-observation-run",
+            "call_id": "6",
+            "caller_seat_id": "c0",
+            "seat_id": "sec",
+            "spawned_by": null,
+            "kind": null,
+            "occurred_at": "2026-10-25T00:00:00+00:00",
+            "count": 1,
+            "temporal_basis": "call_event",
+            "interval_start": null,
+            "interval_end": null,
+            "attributed_seat_id": "sec",
+            "evidence_ref": "isolated-fixture-observations:7",
+            "event_id": "fixture-call-6"
+          }
+        ]
+      }
+    ],
+    "seat_totals": [
+      {
+        "seat_id": "sec",
+        "count": 7
+      }
+    ],
+    "unassigned": [],
+    "excluded": [],
+    "diagnostics": [],
+    "current": {
+      "source": "isolated-fixture-observations",
+      "as_of": "2026-10-26T00:00:00+00:00",
+      "file_updated_at": "2026-10-25T23:50:44.475126+00:00",
+      "window_start": null,
+      "window_end": "2026-10-26T00:00:00+00:00",
+      "coverage": "observed_running_records_only",
+      "runs": [
+        {
+          "run_id": "fixture-running",
+          "seat_id": "sec",
+          "spawned_by": "c0",
+          "kind": null,
+          "started": "2026-10-25T23:50:00+00:00",
+          "evidence_ref": "isolated-fixture-observations:8"
+        }
+      ]
+    }
+  },
+  "proposals": [
+    {
+      "kind": "设新岗位",
+      "operations": [
+        {
+          "op": "create_seat",
+          "seat": {
+            "entry": null,
+            "id": "zhuanxie",
+            "layer": "core",
+            "name": "转写",
+            "parent": "mimi",
+            "status": "active"
+          }
+        }
+      ],
+      "proposal_id": "create-transcribe",
+      "text": "隔离应用测试：设立转写岗位，可撤销。",
+      "revision": 2,
+      "status": "open",
+      "decision_ref": "org-decision-32695c5f644444a590b47c5aeed03032"
+    },
+    {
+      "evidence_refs": [
+        "isolated-fixture-observations:1",
+        "isolated-fixture-observations:2",
+        "isolated-fixture-observations:3",
+        "isolated-fixture-observations:4",
+        "isolated-fixture-observations:5",
+        "isolated-fixture-observations:6",
+        "isolated-fixture-observations:7"
+      ],
+      "kind": "调整入口",
+      "operations": [
+        {
+          "caller_seat_id": "c0",
+          "op": "add_caller",
+          "seat_id": "sec"
+        }
+      ],
+      "proposal_id": "caller-9663d3b987f7eb49bdedd8a8",
+      "seat_id": "sec",
+      "text": "已观察 c0 调用 sec 7 次，登记表未列此入口。建议登记调用关系。",
+      "window_end": "2026-10-26T00:00:00+00:00",
+      "window_start": "2026-09-26T00:00:00+00:00",
+      "revision": 0,
+      "status": "open",
+      "decision_ref": null
+    }
+  ],
+  "decisions": [
+    {
+      "after_version": "sha256:d3962665c770e59acd9eb18771e38f7f794a0f5fdf5748fc7f90ff0f6dbe21c0",
+      "before_version": "sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894",
+      "choice": "accept",
+      "correction_of": null,
+      "created_at": "2026-10-26T00:00:00+00:00",
+      "decision_ref": "org-decision-e8bf57c7ccb744ee911f19b2d3bfd23b",
+      "mutated": true,
+      "principal": "isolated-test-owner",
+      "proposal_id": "create-transcribe",
+      "proposal_status": "accepted",
+      "receipt": {
+        "readback_version": "sha256:d3962665c770e59acd9eb18771e38f7f794a0f5fdf5748fc7f90ff0f6dbe21c0",
+        "registry_source": "isolated-test-registry"
+      },
+      "revision": 1,
+      "state": "committed"
+    },
+    {
+      "after_version": "sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894",
+      "before_version": "sha256:d3962665c770e59acd9eb18771e38f7f794a0f5fdf5748fc7f90ff0f6dbe21c0",
+      "choice": "undo",
+      "correction_of": "org-decision-e8bf57c7ccb744ee911f19b2d3bfd23b",
+      "created_at": "2026-10-26T00:00:00+00:00",
+      "decision_ref": "org-decision-32695c5f644444a590b47c5aeed03032",
+      "mutated": true,
+      "principal": "isolated-test-owner",
+      "proposal_id": "create-transcribe",
+      "proposal_status": "open",
+      "receipt": {
+        "readback_version": "sha256:2deb837b60efe6f4ad2a11d4c682a404040662020bee1fc88b692f9f4005f894",
+        "registry_source": "isolated-test-registry"
+      },
+      "revision": 2,
+      "state": "committed"
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "ui": "0c7fcbe05e6fb4e14ee777009762355f338faf02",
+  "backend": "69edf9acf227a06d71524c08fd9bda4fc797f785",
+  "source_merge_baselines": {
+    "ui": "9f2cf3c557120845dfb63f5417c866c744c520a3",
+    "backend": "6f143bb16ac6865a4e261a20edd49982d9d282e2"
+  },
+  "owner_heads": {
+    "ui": "b9990610c231ab294c2204c7a5ada87bcf363630",
+    "backend": "059ed3494f6c655e0214fa5da61623f594d7fa7c"
+  },
+  "archive_command": [
+    "git",
+    "-C",
+    "/Users/run176504/Documents/Codex/ui26/I0/.local/backend",
+    "archive",
+    "69edf9acf227a06d71524c08fd9bda4fc797f785"
+  ],
+  "archive_exit": 0,
+  "private": "/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m",
+  "baseline_file_sha256": "217437328bcecd4f2ff85ecaac7a7971b227edb4364bebfbe572d6117654e3b9",
+  "overlay_file_sha256": "5b87fbd54c4af37eae86c473e683503563705017c9d4dc4f858a0db9a57fcefb",
+  "patch_sha256": "524a036cb0a2c80442a15fc221698859d3cce1ed831b9ae3076449cccb5763af",
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "python_realpath": "/Users/run176504/.local/share/uv/python/cpython-3.11.16-macos-aarch64-none/bin/python3.11",
+  "fixed_code_sha256": {
+    "core/tests/test_integration_migrations.py": "dc66a58b7d5e9b3d79c2047406a18bed926fec7ad70c38ed9ccab550925a7a6c",
+    "deploy/hermes/plugins/wecom_outbox/consumer.py": "232704e64c24a3e43defcb28e7f046bfc0f7129a3969b8c7e5396d135e98f6e6",
+    "deploy/hermes/plugins/wecom_outbox/tests/test_consumer.py": "abdc055867a30252cb93e91c8a0e080bc28b6a57d02f760039c1c65ee6f715ae"
+  },
+  "owner_head_file_sha256": "217437328bcecd4f2ff85ecaac7a7971b227edb4364bebfbe572d6117654e3b9",
+  "overlay_state": "pre-existing uncommitted owner worktree delta"
+}

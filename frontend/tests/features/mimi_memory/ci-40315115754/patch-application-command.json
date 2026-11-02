@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "patch",
+    "-p1",
+    "--batch",
+    "-i",
+    "/Users/run176504/Documents/Codex/ui26/U05/tests/features/mimi_memory/ci-40315115754/u05-portable-native-interface.patch"
+  ],
+  "cwd": "/private/tmp/ui26-u05-patch-check-h9xalmj7/backend",
+  "exit": 0,
+  "copied_from": "/Users/run176504/Documents/Codex/ui26/.ci-fixed/backend-9f32",
+  "symlinks_preserved": true,
+  "exact_delivered_hashes": {
+    "core/tests/test_ui26_mimi_memory.py": true,
+    "tests/ui26/mimi_memory/test_native_interface.py": true,
+    "tests/ui26/mimi_memory/native_interface/memory_provider.py": true,
+    "tests/ui26/mimi_memory/native_interface/LICENSE": true,
+    "tests/ui26/mimi_memory/native_interface/PROVENANCE.json": true
+  }
+}

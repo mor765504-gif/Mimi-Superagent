@@ -1,0 +1,48 @@
+{
+  "status": "PASS",
+  "stage": "fixture_shell_isolated_real_core_browser",
+  "checks": [
+    {
+      "name": "owner feature mounted without error",
+      "status": "PASS"
+    },
+    {
+      "name": "original three switches, fonts and mascot remain",
+      "status": "PASS"
+    },
+    {
+      "name": "switch actions saved actual version and distinguish pending consumers",
+      "status": "PASS"
+    },
+    {
+      "name": "reload restores theme/font/layout and Core habits",
+      "status": "PASS"
+    },
+    {
+      "name": "HTTP repeat is idempotent and stale writes reject",
+      "status": "PASS"
+    },
+    {
+      "name": "mobile native drawer opens",
+      "status": "PASS"
+    },
+    {
+      "name": "native scrim closes drawer and mobile stays in viewport",
+      "status": "PASS"
+    },
+    {
+      "name": "mobile settings panel finishes inside viewport",
+      "status": "PASS"
+    },
+    {
+      "name": "mobile settings retain all switches",
+      "status": "PASS"
+    },
+    {
+      "name": "no uncaught browser exceptions",
+      "status": "PASS"
+    }
+  ],
+  "evidence_level": "Actual renderer, HTTP adapter and temporary Core; external consumers NOT live",
+  "exceptions": []
+}

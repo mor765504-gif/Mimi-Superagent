@@ -1,0 +1,20 @@
+[
+  {
+    "stage": "core",
+    "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend/core python3 -m unittest discover -s .local/backend/core/tests -p test_ui26_routines_guard.py -v",
+    "exit_status": 0,
+    "log": "tests/features/routines_guard/repair2/core.log"
+  },
+  {
+    "stage": "api",
+    "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend/core python3 -m unittest discover -s tests/features/routines_guard -p 'test_*.py' -v",
+    "exit_status": 0,
+    "log": "tests/features/routines_guard/repair2/api.log"
+  },
+  {
+    "stage": "frontend",
+    "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend/core node --test tests/features/routines_guard/frontend.test.mjs",
+    "exit_status": 0,
+    "log": "tests/features/routines_guard/repair2/frontend.log"
+  }
+]

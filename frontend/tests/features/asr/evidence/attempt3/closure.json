@@ -1,0 +1,15 @@
+{
+  "status": "PASS",
+  "prior_reports_preserved": true,
+  "processing_authority_unchanged": true,
+  "school_issue_branch_identical": true,
+  "stop_requested": false,
+  "native_result": "15 PASS, exit 0",
+  "native_log_sha256": "fa8108a562e4299dcbb60ad20c6e5a4a712cae204a8b7166ed20033851fb279a",
+  "manifest_sha256": "baf04bae3b7ccbc8758da5e7452e1e6e68420361992ae60fba7f09a67f15780f",
+  "no_sibling_writes": true,
+  "remaining_test_temp_dirs": [],
+  "independent_luna": "NOT_RUN; C0 must dispatch",
+  "i0_wiring": "NOT_RUN; INTEGRATION-a3.md",
+  "acceptance": "NOT_CLAIMED"
+}

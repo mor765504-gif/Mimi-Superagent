@@ -1,0 +1,26 @@
+{
+  "source_hashes_match": false,
+  "hash_mismatches": [
+    {
+      "group": "consumed",
+      "path": "../U11/.local/backend/deploy/hermes/patch_hermes_approval.py",
+      "recorded": "62d76ad6845d330fa537a202d641aaca30a908b11b009911e3640a612e7de1ce",
+      "current": "9feb9438a935d2c11d41e60dd9f8986e93b673999363bb5fe219d0e827408e41"
+    }
+  ],
+  "executed_checks_all_exit_zero": true,
+  "screenshot_inspected": [
+    "browser/browser.png",
+    "draft-browser/browser.png"
+  ],
+  "stop_requested": false,
+  "observed_at": "2026-10-25T23:49:27.870274+00:00",
+  "independent_luna": "NOT_RUN; C0 next",
+  "final_candidate": "NOT_RUN; I0 wiring and C0 real host required",
+  "state_edited": false,
+  "git_commands": false,
+  "final_focused_receipt": "rotation-verification.json",
+  "scoped_review": "complete source diff reviewed; final native done/rotation finding repaired and direct observer flow retested",
+  "own_sources_match": true,
+  "producer_drift_followup": "u11-composition-current.json; exit 0; final fixed manifest selection remains C0-owned"
+}

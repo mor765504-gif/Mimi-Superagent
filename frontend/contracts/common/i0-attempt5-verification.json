@@ -1,0 +1,298 @@
+{
+  "attempt": 5,
+  "kind": "STATIC_EXECUTION_EVIDENCE_NOT_ACCEPTANCE",
+  "recorded_at": "2026-10-25T21:15:27.227214+00:00",
+  "platform": "macOS-15.3.1-arm64-arm-64bit",
+  "runtime": "/private/tmp/ui26-i0-a5-runtime/bin/python",
+  "runtime_packages": [
+    "anyio==4.15.1",
+    "certifi==2026.10.23",
+    "h11==0.16.0",
+    "httpcore==1.0.9",
+    "httpx==0.28.1",
+    "idna==3.20",
+    "pyyaml==6.0.3",
+    "typing-extensions==4.16.0"
+  ],
+  "checks": [
+    {
+      "stage": "final-common",
+      "command": "env -i PATH=\"$PATH\" HOME=\"$PWD/.local/i0-attempt5/check-home\" HERMES_HOME=\"$PWD/.local/i0-attempt5/check-hermes\" LANG=en_US.UTF-8 TMPDIR=/tmp PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core:. /private/tmp/ui26-i0-a5-runtime/bin/python -s -m unittest discover -s tests/integration/ui26 -p 'test_*.py' -v",
+      "exit": 1,
+      "status": "FAIL",
+      "result": "9 pass; U01/U13 persistence and U17/U18 routing fail",
+      "stdout": ".local/i0-attempt5/final-common.log",
+      "environment": "isolated HOME/HERMES_HOME; explicit Python 3.11.16 and whitelisted environment",
+      "boundary": "actual local app/domain/Core/P5; synthetic external HTTP/provider accounts where used"
+    },
+    {
+      "stage": "final-shell-node",
+      "command": "env -i PATH=\"$PATH\" HOME=\"$PWD/.local/i0-attempt5/check-home\" HERMES_HOME=\"$PWD/.local/i0-attempt5/check-hermes\" LANG=en_US.UTF-8 TMPDIR=/tmp PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core:. node --test tests/integration/i0/import.test.mjs tests/integration/i0/runtime.test.mjs tests/integration/ui26/composition.test.mjs",
+      "exit": 0,
+      "status": "PASS",
+      "result": "12 pass; original markup/actions retained; composition/deferred decorators and both refresh callers",
+      "stdout": ".local/i0-attempt5/final-shell-node.log",
+      "environment": "isolated HOME/HERMES_HOME; explicit Python 3.11.16 and whitelisted environment",
+      "boundary": "actual local app/domain/Core/P5; synthetic external HTTP/provider accounts where used"
+    },
+    {
+      "stage": "final-shell-http",
+      "command": "env -i PATH=\"$PATH\" HOME=\"$PWD/.local/i0-attempt5/check-home\" HERMES_HOME=\"$PWD/.local/i0-attempt5/check-hermes\" LANG=en_US.UTF-8 TMPDIR=/tmp PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core:. /private/tmp/ui26-i0-a5-runtime/bin/python -s -m unittest discover -s tests/integration/i0 -p 'test_*.py' -v",
+      "exit": 0,
+      "status": "PASS",
+      "result": "10 pass; actual executable unbuffered SSE/raw bytes/auth/static boundaries",
+      "stdout": ".local/i0-attempt5/final-shell-http.log",
+      "environment": "isolated HOME/HERMES_HOME; explicit Python 3.11.16 and whitelisted environment",
+      "boundary": "actual local app/domain/Core/P5; synthetic external HTTP/provider accounts where used"
+    },
+    {
+      "stage": "final-native-process",
+      "command": "env -i PATH=\"$PATH\" HOME=\"$PWD/.local/i0-attempt5/check-home\" HERMES_HOME=\"$PWD/.local/i0-attempt5/check-hermes\" LANG=en_US.UTF-8 TMPDIR=/tmp PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core:. /private/tmp/ui26-i0-a5-runtime/bin/python -s -m unittest discover -s tests/features/workshop_hold_stop -p test_control.py -k test_real_running_hold_cancel_confirmation_release_resume -v",
+      "exit": 0,
+      "status": "PASS",
+      "result": "actual harmless local process; stop/confirmed exit/claims release/resume",
+      "stdout": ".local/i0-attempt5/final-native-process.log",
+      "environment": "isolated HOME/HERMES_HOME; explicit Python 3.11.16 and whitelisted environment",
+      "boundary": "actual local app/domain/Core/P5; synthetic external HTTP/provider accounts where used"
+    },
+    {
+      "stage": "final-native-git",
+      "command": "env -i PATH=\"$PATH\" HOME=\"$PWD/.local/i0-attempt5/check-home\" HERMES_HOME=\"$PWD/.local/i0-attempt5/check-hermes\" LANG=en_US.UTF-8 TMPDIR=/tmp PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend/tests/ui26/workshop_deliver:.local/backend:.local/backend/core:. /private/tmp/ui26-i0-a5-runtime/bin/python -s -m unittest isolated_git_acceptance.IsolatedGitAcceptance.test_real_atomic_cas_and_authoritative_readback -v",
+      "exit": 0,
+      "status": "PASS",
+      "result": "real synthetic Git repo CAS/P1/P3/P6; not browser U20 acceptance",
+      "stdout": ".local/i0-attempt5/final-native-git.log",
+      "environment": "isolated HOME/HERMES_HOME; explicit Python 3.11.16 and whitelisted environment",
+      "boundary": "actual local app/domain/Core/P5; synthetic external HTTP/provider accounts where used"
+    },
+    {
+      "stage": "final-brief-checker",
+      "command": "env -i PATH=\"$PATH\" HOME=\"$PWD/.local/i0-attempt5/check-home\" HERMES_HOME=\"$PWD/.local/i0-attempt5/check-hermes\" LANG=en_US.UTF-8 TMPDIR=/tmp PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core:. /private/tmp/ui26-i0-a5-runtime/bin/python -s -m unittest discover -s .local/backend/deploy/hermes/cron -p test_check_prompt.py -v",
+      "exit": 0,
+      "status": "PASS",
+      "result": "7 pass; scoped approved U03 checker/prompt compatibility",
+      "stdout": ".local/i0-attempt5/final-brief-checker.log",
+      "environment": "isolated HOME/HERMES_HOME; explicit Python 3.11.16 and whitelisted environment",
+      "boundary": "actual local app/domain/Core/P5; synthetic external HTTP/provider accounts where used"
+    },
+    {
+      "stage": "strict-ack",
+      "command": "env -i PATH=\"$PATH\" HOME=\"$PWD/.local/i0-attempt5/check-home\" HERMES_HOME=\"$PWD/.local/i0-attempt5/check-hermes\" LANG=en_US.UTF-8 TMPDIR=/tmp PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core:. /private/tmp/ui26-i0-a5-runtime/bin/python -s -m unittest discover -s .local/backend/adapters/lark_status/tests -p test_notifier.py -v",
+      "exit": 0,
+      "status": "PASS",
+      "result": "11 pass; fixture ACK/caller regression; original CI result unchanged",
+      "stdout": ".local/i0-attempt5/strict-ack.log",
+      "environment": "isolated HOME/HERMES_HOME; explicit Python 3.11.16 and whitelisted environment",
+      "boundary": "actual local app/domain/Core/P5; synthetic external HTTP/provider accounts where used"
+    },
+    {
+      "stage": "group-binding",
+      "command": "env -i PATH=\"$PATH\" HOME=\"$PWD/.local/i0-attempt5/check-home\" HERMES_HOME=\"$PWD/.local/i0-attempt5/check-hermes\" LANG=en_US.UTF-8 TMPDIR=/tmp PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core:. /private/tmp/ui26-i0-a5-runtime/bin/python -s -m unittest discover -s tests/integration/ui26 -p test_group_binding.py -v",
+      "exit": 0,
+      "status": "PASS",
+      "result": "actual U02 create -> U07/U01/U13/U26 current grants -> delete/revocation",
+      "stdout": ".local/i0-attempt5/group-binding.log",
+      "environment": "isolated HOME/HERMES_HOME; explicit Python 3.11.16 and whitelisted environment",
+      "boundary": "actual local app/domain/Core/P5; synthetic external HTTP/provider accounts where used"
+    },
+    {
+      "stage": "identity-ipc-final",
+      "command": "env -i PATH=\"$PATH\" HOME=\"$PWD/.local/i0-attempt5/check-home\" HERMES_HOME=\"$PWD/.local/i0-attempt5/check-hermes\" LANG=en_US.UTF-8 TMPDIR=/tmp PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core:. /private/tmp/ui26-i0-a5-runtime/bin/python -s -m unittest discover -s tests/integration/ui26 -p test_persistence.py -k real_owner_socket -v",
+      "exit": 0,
+      "status": "PASS",
+      "result": "affected post-group-binding owner-socket/current identity/service-group rejection",
+      "stdout": ".local/i0-attempt5/identity-ipc-final.log",
+      "environment": "isolated HOME/HERMES_HOME; explicit Python 3.11.16 and whitelisted environment",
+      "boundary": "actual local app/domain/Core/P5; synthetic external HTTP/provider accounts where used"
+    },
+    {
+      "stage": "owner-gates-final",
+      "command": "env -i PATH=\"$PATH\" HOME=\"$PWD/.local/i0-attempt5/check-home\" HERMES_HOME=\"$PWD/.local/i0-attempt5/check-hermes\" LANG=en_US.UTF-8 TMPDIR=/tmp PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core:. /private/tmp/ui26-i0-a5-runtime/bin/python -s -m unittest discover -s tests/integration/ui26 -p test_owner_gates.py -v",
+      "exit": 1,
+      "status": "FAIL",
+      "result": "two required behavior gates remain red; failed Core/control state preserved",
+      "stdout": ".local/i0-attempt5/owner-gates-final.log",
+      "environment": "isolated HOME/HERMES_HOME; explicit Python 3.11.16 and whitelisted environment",
+      "boundary": "actual local app/domain/Core/P5; synthetic external HTTP/provider accounts where used"
+    },
+    {
+      "stage": "browser-sanitized",
+      "command": "UI26_PYTHON=/private/tmp/ui26-i0-a5-runtime/bin/python UI26_EVIDENCE_DIR=.local/i0-attempt5/browser-sanitized node tests/integration/ui26/browser-check.mjs",
+      "exit": 0,
+      "status": "PASS",
+      "stdout": ".local/i0-attempt5/browser-sanitized.log",
+      "report": ".local/i0-attempt5/browser-sanitized/report.json",
+      "result": "7 DOM/layout checks passed before additional visual composition assertion; not complete visual acceptance"
+    },
+    {
+      "stage": "delivery-common",
+      "command": "env -i PATH=\"$PATH\" HOME=\"$PWD/.local/i0-attempt5/check-home\" HERMES_HOME=\"$PWD/.local/i0-attempt5/check-hermes\" LANG=en_US.UTF-8 TMPDIR=/tmp PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend:.local/backend/core:. /private/tmp/ui26-i0-a5-runtime/bin/python -s -m unittest discover -s tests/integration/ui26 -p 'test_*.py' -v",
+      "exit": 1,
+      "status": "FAIL",
+      "result": "10 PASS, 2 FAIL on delivered product source; both original-owner gates retained",
+      "stdout": ".local/i0-attempt5/delivery-common.log",
+      "boundary": "actual local app/domain/Core/P5; external protocol fixtures only",
+      "environment": "whitelisted; isolated HOME/HERMES_HOME; explicit Python3.11.16"
+    },
+    {
+      "stage": "browser-visual-gates",
+      "command": "UI26_PYTHON=/private/tmp/ui26-i0-a5-runtime/bin/python UI26_EVIDENCE_DIR=.local/i0-attempt5/browser-visual-gates node tests/integration/ui26/browser-check.mjs",
+      "exit": 1,
+      "status": "FAIL",
+      "result": "8 PASS, 1 FAIL: U12 nests notification control in U14 GenUI action; no uncaught exception",
+      "stdout": ".local/i0-attempt5/browser-visual-gates.log",
+      "report": ".local/i0-attempt5/browser-visual-gates/report.json",
+      "checks": [
+        {
+          "name": "all 25 actual browser features mount together",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "original visual shell remains",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "Today feed/tasks/goals coexist after owner render wrappers",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "connections and preferences controls are jointly accessible",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "expanded desktop settings panel is within the viewport",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "formal and actual organization controls coexist",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "iPad viewport contains native layout",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "actual U01 stream and U13 UI compose in same thread",
+          "status": "PASS",
+          "actual": true
+        },
+        {
+          "name": "notification decoration preserves GenUI action controls",
+          "status": "FAIL",
+          "actual": false
+        }
+      ],
+      "source_hashes": {
+        "lab": {
+          "head": "06a23c151b83f2de7ccecc6e1e8ac60cfb3dec67",
+          "files": {
+            "requirements.txt": "0b6083277b3aaadfde7f29cf13498a12f9d06f9145c1bb30d4b554474a2f42b7",
+            "server/auth/host.py": "1e78fd238086eb8af23356a277f6ccc3e186bb6fb8b524f6e18889a35b6b1b3d",
+            "server/shared/ui26_host.py": "cbb10e95d5c632d006669364bc05eb18a0cd9f6260ac44a2404fd2c6d8be0872",
+            "tests/integration/ui26/browser-check.mjs": "eca15512f053ca12eabf86dec974699ca78dfe4682ada7304706205b9717d4b3",
+            "tests/integration/ui26/composition.test.mjs": "009c71d255fdbdfa21ec28a6e9af378182e0ca7c046ad90da16fc75349e7fc9b",
+            "tests/integration/ui26/isolated_host.py": "2e8420692b40740924aad3bf1e5b4c55e141b1db94b8ace21e3b793f48222db5",
+            "tests/integration/ui26/test_candidate.py": "e7b51680a1e3bd713feb4a15cb044aab07f1a7b9f97f6d950b1f4a4de5601f4d",
+            "tests/integration/ui26/test_capacity.py": "2b9a82b6792d673c43979266a0430244ca8c3e237225a7cdda03e2b3e5b30a68",
+            "tests/integration/ui26/test_group_binding.py": "9df2b56fdc8463076754a55175051209c4376a023a2d472c0bb035735d7162ff",
+            "tests/integration/ui26/test_owner_gates.py": "6fa4c3836886065fd22ced414fe3db38aa308c3075a0d8241fbdee9e07cd9701",
+            "tests/integration/ui26/test_persistence.py": "6230f7d3d571072775aaa14ee94c6dafa4cd1493fce3776d333dd180f6761385",
+            "tests/integration/ui26/test_read_binding.py": "217c1aec86320f0cdd044279f24bf269707d224f7893535a4e4352482597d4a0",
+            "tools/run-ui26.py": "acdaeaecd9d68eec3e0d979a48efd0ee3decdb71e3591be41cf809397a1aacb4",
+            "package.json": "010e3cedd8e3528210e481b53fd50fce8ae19563ba2610d92684f10501ebacab",
+            "server/app.py": "35dbf9c35b405da855099d008a0c12c270b3fbe8930e1d273f97aef9e7f58689",
+            "web/shell/feature-registry.generated.js": "7ed8019242cab3b3dc21ed66cbf73d45092b76e3daef4d65425faf1733581bc8",
+            "web/shell/main.js": "2acc8eaeac8c390cd23525c53bc755c68d7ddc82f16fadc958349064bc3f95a6",
+            "web/shell/prototype.js": "23c683a6684ec97b60d4279e33bea6b5b2d0862ca65d3d5356976c1f2572cfca",
+            "web/shell/runtime.js": "02f6e3b664b5cf2d29e59e9dc3557f7cdaab537a85df026fefec8ccb7d48b8db"
+          }
+        },
+        "backend": {
+          "head": "4a7b2466e62e4002e2388534d342d5bfd07b4ecb",
+          "files": {
+            "core/assisthub_core/schema_v21.sql": "b7935779b028569ede173802e7e4a4fb96ce8b66f1af59faea8d9f98359f30e5",
+            "core/assisthub_core/schema_v22.sql": "dbdc3e979bede4e47e45e846af702842dbaaef0b733199dae2568ecc7fc400b7",
+            "core/assisthub_core/schema_v23.sql": "44fd346f0a50849c2d006672c4a1e69eb7ad8fe269e8532a184ddc924ae21efd",
+            "core/assisthub_core/schema_v24.sql": "14f6d3b9edb72e346337f2bc6d7dd2b41907664360c9d943ffcfd48f0abebfed",
+            "core/assisthub_core/schema_v25.sql": "995b98572f6ad694b140ab413d71cd5bc69d0160b147ff7ec8628ca70ea10996",
+            "core/assisthub_core/schema_v26.sql": "675adca660f0e19cb99ca513d9a13b72c50d76d941478a380811dd0242730bdc",
+            "core/assisthub_core/schema_v27.sql": "37ca6f35a4b740b1f7c8b7a8553b21ddbefaec36a82aeef3147dd366fa5b1f4e",
+            "core/assisthub_core/schema_v28.sql": "3faf34c02993bdd86f872ce029b87f17036660eed5d68d46bd70f7e2dc8b9330",
+            "core/assisthub_core/schema_v29.sql": "df92b977f47537e8298c0d120871d97ed5fd7dd2105b2720cd8dd4ce28b51884",
+            "core/assisthub_core/schema_v30.sql": "42dca31d177354c2a8a33f683112c8aaf0d1c78bbbc05926e6b5e337407c365f",
+            "core/assisthub_core/schema_v31.sql": "edcaaf1071bc285e6a1261cb8bd1ac7862938ebcb6a3d712414581087713455d",
+            "core/assisthub_core/schema_v32.sql": "92368a21cc00dae6935b5c013fa029c2de86b100ccaf2dd34690ae5598829eac",
+            "core/assisthub_core/schema_v33.sql": "91d789230d6b480f6ac847e77d127f0bb7d729c430a73ae1b1d20061de4f540b",
+            "core/assisthub_core/schema_v34.sql": "8dace608e42441b2dbe7a92cb4340579719002eb789480b9e765da19c81529ed",
+            "core/assisthub_core/schema_v35.sql": "d28495849ef2ba913c22aa6cc8f2b4e1a8f9c264ef81c1d832ed1309eb5e1ef7",
+            "deploy/mimi_cli/ui26_host.py": "aca809d65f7f5de2ea05e6d3ab724899f22cce108b3ccce2a1d87ee1a67aff99",
+            "engineering/parallel_control/ui26_host.py": "faaa7b8357e1d3ca31cc40f65820f0687af8f8b485eb2d4819b2e7cc31d20b46",
+            "core/assisthub_core/contracts.py": "f28f294a3954df60425684e55bd6156a21699fa5c562444caf3d767436a97202",
+            "core/assisthub_core/core_protocol.py": "11e1ffd3ac626b3aac3ab813c35bfe833031743c76e94fa27654de41016cd459",
+            "core/assisthub_core/service_host.py": "b61161e6ae077beec31f09e85489f32fcfb94edd3661cc3349b2258148cf249e",
+            "core/assisthub_core/store.py": "bb2e8aba57ee6602cff5293e7363303eb31869809000424bd52da70d06a1da0a",
+            "core/assisthub_core/tools/registry.py": "e9d1375e8cf357a296637acd1d394ad61ab3df2a94a0d61abd7ad2cbce81ed3e",
+            "deploy/hermes/cron/check_prompt.py": "169ddeb627996641e76fa685c22c0ec353387c5baf4c359f2cc48267365f2ae3",
+            "deploy/hermes/cron/test_check_prompt.py": "12df5c27927b22d7bc2fdc5225db7355ee9fc2be29afb09d40e7dc010d39a7d6"
+          }
+        }
+      },
+      "source_stable": true,
+      "child_environment_keys": [
+        "PATH",
+        "LANG",
+        "LC_ALL",
+        "TMPDIR",
+        "HOME",
+        "HERMES_HOME",
+        "PYTHONNOUSERSITE",
+        "PYTHONDONTWRITEBYTECODE"
+      ]
+    }
+  ],
+  "baseline_note": "delivery-common exercises the delivered product source (10 PASS/2 FAIL); latest browser-visual-gates exercises the same product source with the final added visual assertion (8 PASS/1 FAIL). Its report binds merge heads and dirty source hashes before/after. Earlier failed and narrower-pass logs retain their original scope.",
+  "boundaries": {
+    "fixture": "native Hermes HTTP/model output and external account/artifact observations only; no live delivery",
+    "actual": "app HTTP, adapters, auth, domain services, registered migrations, one Core writer, native P5 store/socket, local harmless process and isolated Git effects",
+    "independent_acceptance": "NOT_RUN; C0 assigns gpt-6-luna high",
+    "github_required_checks": "NOT_STARTED per supplied billing/github-hosted state; not changed by I0",
+    "vps": "NOT_RUN; prepared scripts only",
+    "production": "NOT_RUN; no deployment/restart/database/credential change or real external send"
+  },
+  "failed_runs_preserved": [
+    ".local/i0-attempt5/candidate-first.log",
+    ".local/i0-attempt5/browser-first.log",
+    ".local/i0-attempt5/browser/report.json",
+    ".local/i0-attempt5/owner-gates.log",
+    ".local/i0-attempt5/owner-gates-corrected-path.log",
+    ".local/i0-attempt5/owner-gates-final.log",
+    ".local/i0-attempt5/failed-states/",
+    ".local/i0-attempt5/delivery-common.log",
+    ".local/i0-attempt5/browser-visual-gates/"
+  ],
+  "scheduler_check": {
+    "command": "python3 ~/.control-plane/bin/parallel_gate.py --lane ui26",
+    "status": "NOT_RUN_TO_COMPLETION",
+    "exit": 124,
+    "stdout": ".local/i0-attempt5/parallel-gate-final.log",
+    "boundary": "45-second scheduling diagnostic timeout; not a product test failure; C0 state untouched"
+  },
+  "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+  "candidate_manifest": "contracts/common/i0-attempt5-candidate.json",
+  "stop_requested_at_final_check": false,
+  "owned_test_listener_cleanup": {
+    "18265": {
+      "connect_ex": 61
+    },
+    "18268": {
+      "connect_ex": 61
+    }
+  }
+}

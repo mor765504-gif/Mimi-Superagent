@@ -1,0 +1,12 @@
+{
+  "manifest_refresh_exit": 1,
+  "reason": "direct producer changed during final source closure",
+  "changes": [
+    {
+      "path": "../I0/.local/backend/deploy/mimi_cli/ui26_host.py",
+      "before": "2ef28e81e82b966889dcff7e712634cb9b4cbd815dc7afdd9a2bcf16c191c376",
+      "after": "18aa67da2c23566f34352ca78421fa94e3f4e9f72cf8a887fe58cad89b114c8d",
+      "mtime_ns": 1792973611619000345
+    }
+  ]
+}

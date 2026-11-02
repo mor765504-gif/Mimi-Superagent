@@ -1,0 +1,9 @@
+{
+  "command": [
+    "/Users/run176504/.local/bin/python3.11",
+    "-u",
+    "-c",
+    "import faulthandler,sys,unittest; faulthandler.dump_traceback_later(25,repeat=True); sys.path.insert(0,'tests/features/target_role'); unittest.main(module='test_repair',argv=['test_repair','InjectionTests.test_actual_u14_core_next_turn_uses_saved_controls_and_u01_injection','-v'])"
+  ],
+  "exit": 0
+}

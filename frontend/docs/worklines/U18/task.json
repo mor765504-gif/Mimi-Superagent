@@ -1,0 +1,176 @@
+{
+  "line": 18,
+  "feature_id": "workshop_redo",
+  "name": "换思路重派与新尝试",
+  "original_group": "必须补代码逻辑",
+  "owner": "U18 负责人",
+  "branch": "feat/ui26-u18-workshop_redo",
+  "worktree": "../ui26-worktrees/u18-workshop_redo",
+  "bounded_deliverable": "将换思路重派做成旧 attempt 确认/结束、证据保留、合法回 READY、新 attempt 启动的衔接；维护任务时间线与 Worker 收集读写适配。",
+  "proposed_owned_paths": [
+    "web/features/workshop_redo/",
+    "server/features/workshop_redo/",
+    "tests/features/workshop_redo/",
+    "web/shared/workshop/tasks.js",
+    "web/shared/workshop/collect.js"
+  ],
+  "minimum_acceptance": "旧attempt未退出或UNKNOWN时不同时占同一资源；成功重派得到不同attempt_id并保留旧证据；原任务状态不允许重启时，本线按既有规则创建关联的新任务/新尝试，使“换思路重派”最终完成，不只显示需新任务提示。",
+  "implementation_start_condition": "以状态路径、attempt_id、收集/释放/claim 回执 fixture 开发，无须先启真实进程。",
+  "live_acceptance_condition": "Supervisor 与 Store 控制链可用；confirm_exit、资源释放和 start_controlled 已绑定。",
+  "parallel_start": true,
+  "original_index": 30,
+  "reused_ui": {
+    "objects": [
+      "TASKS",
+      "WORKERS"
+    ],
+    "functions": [
+      "taskDetail",
+      "renderPanel",
+      "logTo",
+      "advance"
+    ],
+    "actions": [
+      "wredo",
+      "task=redo"
+    ],
+    "source": "https://github.com/mor765504-gif/research-agent-v2/blob/6f53951dc4fe13293dab06bc362a692050f548e8/docs/ui/workshop-panel.html"
+  },
+  "existing_gap": "需绑定现有宿主执行链且按当前状态选择合法路径，不能只重置 at；ACCEPTED/CANCELLED 或改 TaskSpec 时可能需要新任务。",
+  "backend_evidence": [
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "engineering/parallel_control/store.py",
+      "symbol": "ClaimTask / ReleaseResources / Transition(BLOCKED→READY)",
+      "api": "旧 attempt 释放后新 generation/attempt 准入",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/store.py#L496",
+      "branch": "main",
+      "note": ""
+    },
+    {
+      "repo": "mor765504-gif/assisthub",
+      "path": "engineering/parallel_control/supervisor.py",
+      "symbol": "Supervisor.reconcile / cancel_controlled / publish_control / start_controlled",
+      "api": "真实受控进程重启链",
+      "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/supervisor.py#L327",
+      "branch": "main",
+      "note": ""
+    }
+  ],
+  "reuse_interpretation": "按以下路径和符号复用既有能力；不表示浏览器接口已存在、宿主已绑定或已部署。",
+  "line_id": "U18",
+  "cross_feature_final_acceptance": [
+    "workshop_hold_stop"
+  ],
+  "dependency_note": "上列是共享契约/最终联调交点，不要求先等另一条前端完成或ACCEPTED；本线可直接调用既有后端原语，并以冻结契约fixture同期开工。",
+  "lab_adapter_scope": "server/features仅写浏览器到既有/同线新增后端的适配、身份绑定和状态投影；不在lab成为新的领域状态权威。",
+  "backend_reuse_rule": "backend_evidence中“不是/不等于”条目是排除误配的邻近证据，不能当成可直接复用实现；生产复用只取其实际存在的子能力。",
+  "same_line_backend_work": {
+    "repo": "mor765504-gif/assisthub",
+    "proposed_paths": [
+      "engineering/parallel_control/（重派编排接点）"
+    ],
+    "scope_note": "路径含“拟/接点”者是设计落点，需实施时按现有结构确定；仅补缺口，复用现成实现。UI源/官方Hermes不在此设计阶段改写。"
+  },
+  "required_contracts": [
+    "原attempt/资源释放",
+    "合法claim/start",
+    "新任务关联",
+    "新任务关联字段为 proposed；不假称现有 retry_of；CANCELLED 旧任务关联不能写为要求 ACCEPTED 的执行 dependencies。"
+  ],
+  "document_kind": "construction_guidance",
+  "implementation_status_at_preparation": "NOT_IMPLEMENTED_NOT_ACCEPTED",
+  "guide": "docs/worklines/U18/IMPLEMENTATION.md",
+  "start_requires": "现有状态边、attempt/资源/claim/start 及新任务关联契约冻结即可；不等待 U17 按钮验收。",
+  "integration_requires": "U17 唯一宿主适配、真实 Store/Supervisor 和本线重派编排 companion PR；U19–U21 使用同一对象身份。",
+  "acceptance_requires": "confirm_exit、资源释放、ClaimTask/start_controlled 与真实 runner 已绑定；两种重派路径及收集均有应用证据。",
+  "direct_reuse_owned": [
+    {
+      "feature_id": "workshop_tasks",
+      "name": "任务列表、依赖与阶段时间线",
+      "owner_line": 18,
+      "owner_feature_id": "workshop_redo",
+      "owned_path": "web/shared/workshop/tasks.js",
+      "scope": "权威task/attempt状态与事件时间线",
+      "backend_evidence": [
+        {
+          "repo": "mor765504-gif/assisthub",
+          "path": "engineering/parallel_control/contracts.py",
+          "symbol": "TaskSpec / TaskRecord / StateView / Event",
+          "api": "task_id/goal/dependencies/base_sha/read_set/write_set/decision_refs；occurred_at/seq",
+          "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/contracts.py",
+          "branch": "main",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/assisthub",
+          "path": "engineering/parallel_control/store.py",
+          "symbol": "Store.snapshot / Store.events / Store.event_payload",
+          "api": "持久 tasks/attempts/evidence/events；权威状态链",
+          "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/store.py",
+          "branch": "main",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/assisthub",
+          "path": "engineering/parallel_control/service.py",
+          "symbol": "ControlClient.snapshot / ControlClient.events / ControlClient.event_payload",
+          "api": "AF_UNIX 命名读查询；host binding token",
+          "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/service.py",
+          "branch": "main",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/research-agent-v2",
+          "path": "tools/agent-monitor/monitor_view.py",
+          "symbol": "build_execution / build_pipelines",
+          "api": "HTTP sources.execution.executors[].tasks / sources.pipelines.projects[].stages",
+          "ref": "4a92006e515147d994491a19c196cc3ad76f47e6",
+          "url": "https://github.com/mor765504-gif/research-agent-v2/blob/4a92006e515147d994491a19c196cc3ad76f47e6/tools/agent-monitor/monitor_view.py",
+          "branch": "main（已核验固定源）",
+          "note": ""
+        }
+      ],
+      "minimum_acceptance": "权威账本、依赖、事件时间与展示投影已有；PLANNED→READY→RUNNING→REVIEW_READY→INTEGRATION_READY→ACCEPTED。 各写动作应调用对应控制链，不能只推进 TASKS.at 或套用 pipelines 固定八阶段。",
+      "count_as_feature_line": false
+    },
+    {
+      "feature_id": "workshop_collect",
+      "name": "收集 Worker 结果",
+      "owner_line": 18,
+      "owner_feature_id": "workshop_redo",
+      "owned_path": "web/shared/workshop/collect.js",
+      "scope": "terminal核验→reconcile→publish_control收集链",
+      "backend_evidence": [
+        {
+          "repo": "mor765504-gif/assisthub",
+          "path": "engineering/parallel_control/supervisor.py",
+          "symbol": "Supervisor.inspect / reconcile / publish_control",
+          "api": "宿主核验 terminal.json、confirm_exit 并发布 attempt/result_refs",
+          "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/supervisor.py#L372",
+          "branch": "main",
+          "note": ""
+        },
+        {
+          "repo": "mor765504-gif/assisthub",
+          "path": "engineering/parallel_control/store.py",
+          "symbol": "Store._apply / Transition(task, REVIEW_READY)",
+          "api": "P1 合法状态推进；无独立 COLLECTED 状态",
+          "ref": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+          "url": "https://github.com/mor765504-gif/assisthub/blob/6c09ec925395ead87fd97c95198a6c34b3db872d/engineering/parallel_control/store.py#L541",
+          "branch": "main",
+          "note": ""
+        }
+      ],
+      "minimum_acceptance": "读取 durable terminal、真实退出证明和 result_refs，再投影是否可收集。 已有 inspect/reconcile/publish_control 链；需要时按合法边将任务转 REVIEW_READY。",
+      "count_as_feature_line": false
+    }
+  ],
+  "source_precision_note": "已同步施工指导中的源符号补正；拟新增接口不是现有端点，历史分支引用不代表已合入。"
+}

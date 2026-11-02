@@ -1,0 +1,313 @@
+{
+  "shared": [
+    {
+      "owner_role": "I0",
+      "paths": [
+        "index.html",
+        "web/shell/**",
+        "web/shared/ui/**",
+        "web/styles/base.css",
+        "server/app.py",
+        "server/auth/**",
+        "server/shared/transport.py",
+        "web/shared/http.js",
+        "contracts/common/**",
+        "tools/build-feature-registry.mjs",
+        "package.json",
+        "lockfile",
+        "CI config",
+        "server/shared/ui26_host.py",
+        "tools/run-ui26.py",
+        "tests/integration/ui26/**",
+        "tests/integration/vps/**",
+        "requirements.txt"
+      ],
+      "rule": "I0负责一次导入、最小窄拆分及根/shared接口；各线各自feature.js注册，生成器汇总，不共同编辑单文件或导入表。I0不是第27条功能。"
+    },
+    {
+      "owner_line": 13,
+      "paths": [
+        "contracts/genui/blocks.json",
+        "web/shared/genui-state.js",
+        "web/shared/genui/catalog.js"
+      ],
+      "rule": "U13唯一手写catalog.js与renderer/块契约；U26读取并生成说明，JSON目录若存在仅为生成物。"
+    },
+    {
+      "owner_line": 14,
+      "paths": [
+        "contracts/genui/actions.json"
+      ],
+      "rule": "Button/App/文本语义只由U14维护。"
+    },
+    {
+      "owner_line": 15,
+      "paths": [
+        "contracts/seats.json"
+      ],
+      "rule": "稳定seat_id与registry字段唯一契约所有者。"
+    },
+    {
+      "owner_line": 17,
+      "paths": [
+        "server/shared/workshop_control.py"
+      ],
+      "rule": "真实控制宿主绑定由U17维护；U18–21调用，不在各线复制Supervisor或P1状态机。"
+    },
+    {
+      "owner_line": 1,
+      "paths": [
+        "web/shared/chat/session.js",
+        "web/shared/chat/stream.js",
+        "web/shared/chat/send.js"
+      ],
+      "rule": "一套原生Hermes会话/SSE/发送适配；U13消费标准消息事件，不复制传输。"
+    }
+  ],
+  "features": [
+    {
+      "owner": "U01",
+      "paths": [
+        "web/features/target_role/",
+        "server/features/target_role/",
+        "tests/features/target_role/",
+        "web/shared/chat/session.js",
+        "web/shared/chat/stream.js",
+        "web/shared/chat/send.js"
+      ]
+    },
+    {
+      "owner": "U02",
+      "paths": [
+        "web/features/groups/",
+        "server/features/groups/",
+        "tests/features/groups/",
+        "web/shared/chat/sides.js"
+      ]
+    },
+    {
+      "owner": "U03",
+      "paths": [
+        "web/features/mimi_today_brief/",
+        "server/features/mimi_today_brief/",
+        "tests/features/mimi_today_brief/",
+        "web/shared/tracking/schedule.js"
+      ]
+    },
+    {
+      "owner": "U04",
+      "paths": [
+        "web/features/mimi_tasks/",
+        "server/features/mimi_tasks/",
+        "tests/features/mimi_tasks/",
+        "web/shared/tracking/waiting.js"
+      ]
+    },
+    {
+      "owner": "U05",
+      "paths": [
+        "web/features/mimi_memory/",
+        "server/features/mimi_memory/",
+        "tests/features/mimi_memory/"
+      ]
+    },
+    {
+      "owner": "U06",
+      "paths": [
+        "web/features/mimi_feed_source/",
+        "server/features/mimi_feed_source/",
+        "tests/features/mimi_feed_source/",
+        "web/shared/feed/content.js"
+      ]
+    },
+    {
+      "owner": "U07",
+      "paths": [
+        "web/features/connections/",
+        "server/features/connections/",
+        "tests/features/connections/"
+      ]
+    },
+    {
+      "owner": "U08",
+      "paths": [
+        "web/features/preferences/",
+        "server/features/preferences/",
+        "tests/features/preferences/"
+      ]
+    },
+    {
+      "owner": "U09",
+      "paths": [
+        "web/features/attachments/",
+        "server/features/attachments/",
+        "tests/features/attachments/",
+        "web/shared/materials/",
+        "server/shared/materials.py"
+      ]
+    },
+    {
+      "owner": "U10",
+      "paths": [
+        "web/features/asr/",
+        "server/features/asr/",
+        "tests/features/asr/"
+      ]
+    },
+    {
+      "owner": "U11",
+      "paths": [
+        "web/features/approval/",
+        "server/features/approval/",
+        "tests/features/approval/"
+      ]
+    },
+    {
+      "owner": "U12",
+      "paths": [
+        "web/features/notifications/",
+        "server/features/notifications/",
+        "tests/features/notifications/"
+      ]
+    },
+    {
+      "owner": "U13",
+      "paths": [
+        "web/features/gu_renderer/",
+        "server/features/gu_renderer/",
+        "tests/features/gu_renderer/",
+        "contracts/genui/blocks.json",
+        "web/shared/genui-state.js",
+        "web/shared/genui/"
+      ]
+    },
+    {
+      "owner": "U14",
+      "paths": [
+        "web/features/gu_actions/",
+        "server/features/gu_actions/",
+        "tests/features/gu_actions/",
+        "contracts/genui/actions.json"
+      ]
+    },
+    {
+      "owner": "U15",
+      "paths": [
+        "web/features/org_formal/",
+        "server/features/org_formal/",
+        "tests/features/org_formal/",
+        "contracts/seats.json"
+      ]
+    },
+    {
+      "owner": "U16",
+      "paths": [
+        "web/features/org_actual/",
+        "server/features/org_actual/",
+        "tests/features/org_actual/"
+      ]
+    },
+    {
+      "owner": "U17",
+      "paths": [
+        "web/features/workshop_hold_stop/",
+        "server/features/workshop_hold_stop/",
+        "tests/features/workshop_hold_stop/",
+        "web/shared/workshop/monitor.js",
+        "web/shared/workshop/workers.js",
+        "server/shared/workshop_control.py"
+      ]
+    },
+    {
+      "owner": "U18",
+      "paths": [
+        "web/features/workshop_redo/",
+        "server/features/workshop_redo/",
+        "tests/features/workshop_redo/",
+        "web/shared/workshop/tasks.js",
+        "web/shared/workshop/collect.js"
+      ]
+    },
+    {
+      "owner": "U19",
+      "paths": [
+        "web/features/workshop_accept/",
+        "server/features/workshop_accept/",
+        "tests/features/workshop_accept/"
+      ]
+    },
+    {
+      "owner": "U20",
+      "paths": [
+        "web/features/workshop_deliver/",
+        "server/features/workshop_deliver/",
+        "tests/features/workshop_deliver/",
+        "web/shared/workshop/artifacts.js"
+      ]
+    },
+    {
+      "owner": "U21",
+      "paths": [
+        "web/features/workshop_flags/",
+        "server/features/workshop_flags/",
+        "tests/features/workshop_flags/"
+      ]
+    },
+    {
+      "owner": "U22",
+      "paths": [
+        "web/features/routines_guard/",
+        "server/features/routines_guard/",
+        "tests/features/routines_guard/",
+        "web/shared/workshop/quota.js"
+      ]
+    },
+    {
+      "owner": "U23",
+      "paths": [
+        "web/features/mimi_goals/",
+        "server/features/mimi_goals/",
+        "tests/features/mimi_goals/"
+      ]
+    },
+    {
+      "owner": "U24",
+      "paths": [
+        "web/features/mimi_feed_state/",
+        "server/features/mimi_feed_state/",
+        "tests/features/mimi_feed_state/"
+      ]
+    },
+    {
+      "owner": "U25",
+      "paths": [
+        "web/features/chat_feedback/",
+        "server/features/chat_feedback/",
+        "tests/features/chat_feedback/"
+      ]
+    },
+    {
+      "owner": "U26",
+      "paths": [
+        "server/features/gu_injection/",
+        "tests/features/gu_injection/",
+        "prompts/genui/",
+        "tests/fixtures/genui-injection/",
+        "tools/export-genui-catalog.mjs"
+      ]
+    },
+    {
+      "owner": "I0",
+      "paths": [
+        "server/features/enterprise_access/"
+      ],
+      "rule": "仅服务端发现与访问上下文；无浏览器 feature。"
+    }
+  ],
+  "clarifications": [
+    "U07 提供来源认证/健康事实与可信身份契约，I0 持有公共 middleware/挂载写权",
+    "拟新增路径并不证明文件已经实现",
+    "Core migration 注册由 I0 唯一写入和分配版本",
+    "STATE.json 只在 control/ui26 由 C0 维护"
+  ]
+}

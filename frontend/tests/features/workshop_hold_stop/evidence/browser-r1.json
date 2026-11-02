@@ -1,0 +1,19 @@
+{
+  "status": "FAIL",
+  "checks": [
+    {
+      "name": "normal shell mounts actual U17 feature",
+      "status": "PASS"
+    },
+    {
+      "name": "overview uses actual source and pending task controls",
+      "status": "PASS"
+    },
+    {
+      "name": "hold is persisted through actual route",
+      "status": "PASS"
+    }
+  ],
+  "exceptions": [],
+  "error": "Error: {\"exceptionId\":1,\"text\":\"Uncaught (in promise) Error: state revision changed\",\"lineNumber\":19,\"columnNumber\":25,\"scriptId\":\"4\",\"stackTrace\":{\"callFrames\":[{\"functionName\":\"http\",\"scriptId\":\"4\",\"url\":\"http://127.0.0.1:18470/web/shared/http.js\",\"lineNumber\":18,\"columnNumber\":24}]},\"exception\":{\"type\":\"object\",\"subtype\":\"error\",\"className\":\"Error\",\"description\":\"Error: state revision changed\\n    at Object.http (http://127.0.0.1:18470/web/shared/http.js:19:25)\\n    at async Object.operate (http://127.0.0.1:18470/web/features/workshop_hold_stop/feature.js:55:22)\",\"objectId\":\"8453135119491372679.2.1\"}}\n    at evaluate (file:///Users/run176504/Documents/Codex/ui26/U17/tests/features/workshop_hold_stop/browser-check.mjs:44:167)\n    at async file:///Users/run176504/Documents/Codex/ui26/U17/tests/features/workshop_hold_stop/browser-check.mjs:61:3"
+}

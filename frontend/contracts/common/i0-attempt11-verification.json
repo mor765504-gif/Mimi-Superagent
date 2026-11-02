@@ -1,0 +1,1285 @@
+{
+  "fixed_start": {
+    "ui": "b6b28fc35e035b56656332f2ba93baf89ccf1b31",
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146",
+    "native": "c07501ec411b5364e5b12b7258c25a6a4c758545"
+  },
+  "environment": {
+    "platform": "macOS-15.3.1-arm64-arm-64bit",
+    "python": "Python 3.11.16",
+    "node": "v26.10.0",
+    "native_path": ".local/i0-attempt8/native-final",
+    "model_leaf": "loopback OpenAI-compatible HTTP only",
+    "external_provider_calls": 0,
+    "external_SSH": false
+  },
+  "working_source_sha256": {
+    "server/shared/ui26_host.py": "139a93c5dca846fb1da82f38a154f200504f71ebdf6e9aa649352f1b4f3fe062",
+    "web/shell/runtime.js": "65fe0f5336498e8ca9a1adf679ffb2e4c1d81f702c7739c235abfdf3e313e8fe",
+    "tools/run-ui26-model.py": "013380fc20b4845191070ad0c04bdccd4e22edeba9db4989698e78a8fa80bd12",
+    "tests/integration/ui26/model_host.py": "cae5f7d7915271c136385478f75815a9ef2cc3fdddf8b3edb5fc5778f5da84f8",
+    "tests/integration/ui26/role_candidate.py": "18d9183770b57933adb49c7df7f91592cddc5eb25b7fa8febd34d36c2be45f63",
+    "tests/integration/ui26/role_group_journey.py": "897db585dbfcc179d97e6dd75003776fa93fb16fe7ae874cbafab48daf095fea",
+    "tests/integration/ui26/role_group_handle_check.py": "4e003c0021d0284331d21e9499995da8cf51774cb07ca08322b73d48f5607552",
+    "tests/integration/ui26/role-group-browser.mjs": "95694266829aa32924d6c33745a4fb95032dc92b491bf1c0feb4245ddcaf0667",
+    "tests/integration/ui26/session-scope.test.mjs": "24bf44a812793564ad8bb53fd38514deeddec88bb57fe7b6e2e4d90478f21c04"
+  },
+  "readonly_owner_sources": {
+    "server/features/target_role/feature.py": {
+      "sha256": "3733ac45c480de1260fbf6488d89a9360348881766c7a1d34cf971dfe096b29b",
+      "unchanged_from_fixed_start": true
+    },
+    "server/features/groups/adapter.py": {
+      "sha256": "a8eb1b6cc065efff96998e8550eaf316db0e02231a58b26175d6f2f86c1a5886",
+      "unchanged_from_fixed_start": true
+    },
+    "server/features/groups/feature.py": {
+      "sha256": "c5e92cae25e1bdb9634aed3b4c2d442fc4585e2c5e57ef26e77e52247cc8270e",
+      "unchanged_from_fixed_start": true
+    },
+    "server/features/org_formal/registry.py": {
+      "sha256": "8731029feb6def743cbfac4da8fb0e10259a6d165de589dbb22d6d39d74462da",
+      "unchanged_from_fixed_start": true
+    },
+    "server/features/org_formal/feature.py": {
+      "sha256": "0745b7eed5eab199b8c978ab07b16dd84b50325713aa8f36a2058770ef179efd",
+      "unchanged_from_fixed_start": true
+    },
+    "web/shared/chat/send.js": {
+      "sha256": "365de5ee532422da2bcfea609b3ca3edaf4f316acd2bcea23829414b0e770f8d",
+      "unchanged_from_fixed_start": true
+    },
+    "web/shared/chat/session.js": {
+      "sha256": "573f352d1b2542e2eca635a8cf40750dffa904840935774bd564b5664ff6245a",
+      "unchanged_from_fixed_start": true
+    },
+    "web/shared/chat/sides.js": {
+      "sha256": "e2478ee401e56b408c52b6b4ba898f4a0de272001201abe7a620f7d00b7186d8",
+      "unchanged_from_fixed_start": true
+    },
+    "backend/engineering/parallel_control/ui26_dispatch.py": {
+      "sha256": "c3eab96d0177b9c30f1d8dc71de0cf7b50f61c3dc843c313981974d590430351",
+      "unchanged_from_fixed_start": true
+    },
+    "backend/adapters/capability_contracts/ui26_dispatch.py": {
+      "sha256": "cdcce3e9d47dd33e689867548c5dc19f2ab746dc83ad2c6ccf6ef8bfd0215fdc",
+      "unchanged_from_fixed_start": true
+    },
+    "backend/core/assisthub_core/groups.py": {
+      "sha256": "a42b3c55976111f25419ad74b710afbc738764e5ee491b39ad2d368a06cee234",
+      "unchanged_from_fixed_start": true
+    },
+    "backend/deploy/hermes/ui26_message_identity.py": {
+      "sha256": "a6759ec403ef6b85b033d9c98d18470b62ef9ac8a396c11b422847e5c4082077",
+      "unchanged_from_fixed_start": true
+    }
+  },
+  "commands": [
+    {
+      "name": "native-first",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tools/run-ui26-model.py",
+        "--python",
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "--backend",
+        ".local/backend",
+        "--native",
+        ".local/i0-attempt8/native-final",
+        "--state-root",
+        "/tmp/ui26-i0-a11-first",
+        "--fake-model",
+        "--isolated-test-roles",
+        "--self-check",
+        "--role-group-check"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 1,
+      "started_at": 1792982183.070687,
+      "ended_at": 1792982189.7820191,
+      "stdout": ".local/i0-attempt11/logs/native-first.log",
+      "stdout_sha256": "c3f87969fe4b6564e0ca6968d7f6793f36d99ca48cd30b99e4251ec1b1668898"
+    },
+    {
+      "name": "native-second",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tools/run-ui26-model.py",
+        "--python",
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "--backend",
+        ".local/backend",
+        "--native",
+        ".local/i0-attempt8/native-final",
+        "--state-root",
+        "/tmp/ui26-i0-a11-second",
+        "--fake-model",
+        "--isolated-test-roles",
+        "--self-check",
+        "--role-group-check"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792982229.6944718,
+      "ended_at": 1792982235.6174479,
+      "stdout": ".local/i0-attempt11/logs/native-second.log",
+      "stdout_sha256": "16bf92a4b3cc5e1e9d2c6152cc7fbfe8552909c3b0a16a3674cd1932c60eb381"
+    },
+    {
+      "name": "native-scope",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tools/run-ui26-model.py",
+        "--python",
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "--backend",
+        ".local/backend",
+        "--native",
+        ".local/i0-attempt8/native-final",
+        "--state-root",
+        "/tmp/ui26-i0-a11-scope",
+        "--fake-model",
+        "--isolated-test-roles",
+        "--self-check",
+        "--role-group-check"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 1,
+      "started_at": 1792982298.207237,
+      "ended_at": 1792982303.761098,
+      "stdout": ".local/i0-attempt11/logs/native-scope.log",
+      "stdout_sha256": "198f7175b34b8a8e570e05e220869f1db272c30890221411046b5c495e3a6fcd"
+    },
+    {
+      "name": "native-final",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tools/run-ui26-model.py",
+        "--python",
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "--backend",
+        ".local/backend",
+        "--native",
+        ".local/i0-attempt8/native-final",
+        "--state-root",
+        "/tmp/ui26-i0-a11-final",
+        "--fake-model",
+        "--isolated-test-roles",
+        "--self-check",
+        "--role-group-check"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792982327.7922869,
+      "ended_at": 1792982333.734551,
+      "stdout": ".local/i0-attempt11/logs/native-final.log",
+      "stdout_sha256": "cc0869a1bc2248390da09484d46c8f6ba545f2510a81ec655757382bb11e4ea1"
+    },
+    {
+      "name": "role-browser-first",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tests/integration/ui26/role_group_handle_check.py"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 1,
+      "started_at": 1792982416.480323,
+      "ended_at": 1792982423.11166,
+      "stdout": ".local/i0-attempt11/logs/role-browser-first.log",
+      "stdout_sha256": "8a0c644281c5da63a70dd5ce3e0d6bfaebb920ad2e701eeb509f73ac16fd6e95"
+    },
+    {
+      "name": "session-scope",
+      "command": [
+        "node",
+        "--test",
+        "tests/integration/ui26/session-scope.test.mjs",
+        "tests/integration/ui26/composition.test.mjs"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792982491.1307762,
+      "ended_at": 1792982491.225353,
+      "stdout": ".local/i0-attempt11/logs/session-scope.log",
+      "stdout_sha256": "295d91317679eab0759ef110da79a90a2f304affb914f6d0757a67cc58439e5c"
+    },
+    {
+      "name": "role-browser-second",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tests/integration/ui26/role_group_handle_check.py"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792982491.251909,
+      "ended_at": 1792982500.600499,
+      "stdout": ".local/i0-attempt11/logs/role-browser-second.log",
+      "stdout_sha256": "bf7467aace170c4806645b168a1874985be51a7f8fc50b3358329fabf548b8ca"
+    },
+    {
+      "name": "native-final-guard",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tools/run-ui26-model.py",
+        "--python",
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "--backend",
+        ".local/backend",
+        "--native",
+        ".local/i0-attempt8/native-final",
+        "--state-root",
+        "/tmp/ui26-i0-a11-guard",
+        "--fake-model",
+        "--isolated-test-roles",
+        "--self-check",
+        "--role-group-check"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792982552.893951,
+      "ended_at": 1792982558.8768132,
+      "stdout": ".local/i0-attempt11/logs/native-final-guard.log",
+      "stdout_sha256": "31a3b5631351fe7a8916cd07eea5b4d7bc5208c52e720ede163ff7a64e477a05"
+    },
+    {
+      "name": "role-browser-final",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tests/integration/ui26/role_group_handle_check.py"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792982558.9061298,
+      "ended_at": 1792982568.6723971,
+      "stdout": ".local/i0-attempt11/logs/role-browser-final.log",
+      "stdout_sha256": "60fd93d1f04b8db8811990fa0cab5f5a163ca03332d266c2082b4298f0865f47"
+    },
+    {
+      "name": "compatibility",
+      "command": [
+        "/usr/bin/env",
+        "UI26_NATIVE_ROOT=/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt8/native-final",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "PYTHONPATH=/Users/run176504/Documents/Codex/ui26/I0/tests/integration/ui26:/Users/run176504/Documents/Codex/ui26/I0/.local/backend:/Users/run176504/Documents/Codex/ui26/I0/.local/backend/core:/Users/run176504/Documents/Codex/ui26/I0/.local/i0-attempt8/native-final",
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "-m",
+        "unittest",
+        "test_candidate.CandidateJourneys.test_registration_auth_and_one_store",
+        "test_group_binding.GroupBinding",
+        "native_asr_checks.SharedNativeScopeTests.test_current_native_foreign_profile_and_unregistered_signer_deny",
+        "-v"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792982581.204148,
+      "ended_at": 1792982584.602485,
+      "stdout": ".local/i0-attempt11/logs/compatibility.log",
+      "stdout_sha256": "ea71d940b68eaaa575e9986e29dcc150afae2808e5adc75f31d4e5f3e8b1d664"
+    },
+    {
+      "name": "runtime-tests",
+      "command": [
+        "node",
+        "--test",
+        "tests/integration/ui26/session-scope.test.mjs",
+        "tests/integration/ui26/composition.test.mjs",
+        "tests/integration/i0/runtime.test.mjs"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792982584.632769,
+      "ended_at": 1792982584.733887,
+      "stdout": ".local/i0-attempt11/logs/runtime-tests.log",
+      "stdout_sha256": "b80d643cfde8f327d684ed6e8aa97351818d22765d449bb108ef38e047a7815c"
+    },
+    {
+      "name": "diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792982584.761576,
+      "ended_at": 1792982584.772579,
+      "stdout": ".local/i0-attempt11/logs/diff-check.log",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "role-api-browser-fd-final",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tests/integration/ui26/role_group_handle_check.py"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792982621.832127,
+      "ended_at": 1792982637.421518,
+      "stdout": ".local/i0-attempt11/logs/role-api-browser-fd-final.log",
+      "stdout_sha256": "3b791419042bcee780ecceaf83bafffacb0f1dfa35f21fc021864d86879bb420"
+    },
+    {
+      "name": "native-reopen-final",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-s",
+        "tools/run-ui26-model.py",
+        "--python",
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "--backend",
+        ".local/backend",
+        "--native",
+        ".local/i0-attempt8/native-final",
+        "--state-root",
+        "/tmp/ui26-i0-a11-reopen-final",
+        "--fake-model",
+        "--isolated-test-roles",
+        "--self-check",
+        "--role-group-check"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792982668.0242162,
+      "ended_at": 1792982674.070697,
+      "stdout": ".local/i0-attempt11/logs/native-reopen-final.log",
+      "stdout_sha256": "e745ffbed563fb0727fd05fb1dd0d02009fe36e6cfd6328c931f10604a8467db"
+    },
+    {
+      "name": "final-syntax",
+      "command": [
+        "/private/tmp/ui26-i0-a5-runtime/bin/python",
+        "-c",
+        "import ast; from pathlib import Path; [ast.parse(Path(p).read_text(),filename=p) for p in [\"tools/run-ui26-model.py\",\"server/shared/ui26_host.py\",\"tests/integration/ui26/model_host.py\",\"tests/integration/ui26/role_candidate.py\",\"tests/integration/ui26/role_group_journey.py\",\"tests/integration/ui26/role_group_handle_check.py\"]]; print(\"six Python files parse\")"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792982674.100584,
+      "ended_at": 1792982674.124449,
+      "stdout": ".local/i0-attempt11/logs/final-syntax.log",
+      "stdout_sha256": "5a5c28bb0fce642ed3caa057f3ea29d1ec08a8edacd318818c6f8a4311dabeee"
+    },
+    {
+      "name": "final-diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 0,
+      "started_at": 1792982775.56402,
+      "ended_at": 1792982775.575335,
+      "stdout": ".local/i0-attempt11/logs/final-diff-check.log",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "final-lane-gate",
+      "command": [
+        "python3",
+        "/Users/run176504/.control-plane/bin/parallel_gate.py",
+        "--lane",
+        "ui26"
+      ],
+      "cwd": "/Users/run176504/Documents/Codex/ui26/I0",
+      "exit": 1,
+      "started_at": 1792982813.907396,
+      "ended_at": 1792982839.943861,
+      "stdout": ".local/i0-attempt11/logs/final-lane-gate.log",
+      "stdout_sha256": "2814fb6fdcb86ee6390b2e20f343a5d483929b3dd28fac792ce1455825e4be0b"
+    }
+  ],
+  "api": {
+    "status": "PASS",
+    "boundary": "FULL_NATIVE_CORE_P1_LOCAL_MODEL_LEAF",
+    "synthetic": [
+      "registry",
+      "identity",
+      "role availability declarations",
+      "test text"
+    ],
+    "registry_source": "I0_TRUSTED_ISOLATED_SYNTHETIC_REGISTRY",
+    "checks": [
+      {
+        "name": "U15-reader-and-U01-targets",
+        "status": "PASS",
+        "evidence": [
+          {
+            "contract_version": "seats.v1",
+            "source": {
+              "kind": "registry",
+              "id": "I0_TRUSTED_ISOLATED_SYNTHETIC_REGISTRY",
+              "readable": true
+            },
+            "version": "sha256:a0fc826180fa9aec259f2d6c100f3f65105471236fa5d08c6610b923c9a3759b",
+            "as_of": "2026-10-26T02:44:29.800665+00:00",
+            "seats": [
+              {
+                "id": "i0-test-seat-a",
+                "name": "ISOLATED TEST i0-test-seat-a",
+                "layer": "support",
+                "status": "active",
+                "parent": null,
+                "model": "gpt-4o-mini",
+                "permissions": {
+                  "synthetic_test_only": true
+                },
+                "entry": "U01 native Session API",
+                "memory": "isolated",
+                "spawn": false,
+                "budget": "4096 tokens / 4 iterations",
+                "seat_id": "i0-test-seat-a",
+                "runtime_availability": "unknown"
+              },
+              {
+                "id": "i0-test-seat-b",
+                "name": "ISOLATED TEST i0-test-seat-b",
+                "layer": "support",
+                "status": "active",
+                "parent": null,
+                "model": "gpt-4o-mini",
+                "permissions": {
+                  "synthetic_test_only": true
+                },
+                "entry": "U01 native Session API",
+                "memory": "isolated",
+                "spawn": false,
+                "budget": "4096 tokens / 4 iterations",
+                "seat_id": "i0-test-seat-b",
+                "runtime_availability": "unknown"
+              },
+              {
+                "id": "i0-test-seat-unsupported",
+                "name": "ISOLATED TEST i0-test-seat-unsupported",
+                "layer": "support",
+                "status": "active",
+                "parent": null,
+                "model": "UNSUPPORTED_TEST_MODEL",
+                "permissions": {
+                  "synthetic_test_only": true
+                },
+                "entry": "U01 native Session API",
+                "memory": "isolated",
+                "spawn": false,
+                "budget": "4096 tokens / 4 iterations",
+                "seat_id": "i0-test-seat-unsupported",
+                "runtime_availability": "unknown"
+              }
+            ],
+            "instances": null,
+            "diagnostics": []
+          },
+          {
+            "version": "sha256:a0fc826180fa9aec259f2d6c100f3f65105471236fa5d08c6610b923c9a3759b",
+            "seats": [
+              {
+                "seat_id": "i0-test-seat-a",
+                "name": "ISOLATED TEST i0-test-seat-a",
+                "role_id": "i0-test-role-a",
+                "available": true,
+                "registry_version": "sha256:a0fc826180fa9aec259f2d6c100f3f65105471236fa5d08c6610b923c9a3759b",
+                "model_id": "gpt-4o-mini",
+                "effort": null,
+                "verified_at": "2026-10-26T02:44:29.800721+00:00"
+              },
+              {
+                "seat_id": "i0-test-seat-b",
+                "name": "ISOLATED TEST i0-test-seat-b",
+                "role_id": "i0-test-role-b",
+                "available": true,
+                "registry_version": "sha256:a0fc826180fa9aec259f2d6c100f3f65105471236fa5d08c6610b923c9a3759b",
+                "model_id": "gpt-4o-mini",
+                "effort": null,
+                "verified_at": "2026-10-26T02:44:29.800721+00:00"
+              },
+              {
+                "seat_id": "i0-test-seat-unsupported",
+                "name": "ISOLATED TEST i0-test-seat-unsupported",
+                "role_id": "i0-test-role-unsupported",
+                "available": false,
+                "reason": "requested role is unavailable or unverified: i0-test-role-unsupported",
+                "code": "ROLE_UNAVAILABLE"
+              }
+            ],
+            "source": {
+              "kind": "registry",
+              "id": "I0_TRUSTED_ISOLATED_SYNTHETIC_REGISTRY",
+              "readable": true
+            }
+          }
+        ]
+      },
+      {
+        "name": "unsupported-native-model-factory-denied",
+        "status": "PASS",
+        "evidence": {
+          "native_agent_created": false,
+          "model_http_calls": 0
+        }
+      },
+      {
+        "name": "ordinary-native-owned-session",
+        "status": "PASS",
+        "evidence": "api_1792982669_f0f041ff"
+      },
+      {
+        "name": "ordinary-native-send",
+        "status": "PASS",
+        "evidence": {
+          "session_id": "api_1792982669_f0f041ff",
+          "message_id": 2,
+          "run_id": "run_beb825d69a5547a8a1b17e35025c6b06",
+          "dispatch": null
+        }
+      },
+      {
+        "name": "actual-target-admission-native-receipt",
+        "status": "PASS",
+        "evidence": {
+          "session_id": "api_1792982669_f0f041ff",
+          "message_id": 4,
+          "run_id": "run_81af97208d40475cbfdca464b6527349",
+          "dispatch": {
+            "session_id": "api_1792982669_f0f041ff",
+            "op_id": "ui26-a625b57fec4644aeb971ce9e6d6ffe0d",
+            "target": {
+              "seat_id": "i0-test-seat-a",
+              "role_id": "i0-test-role-a",
+              "registry_version": "sha256:a0fc826180fa9aec259f2d6c100f3f65105471236fa5d08c6610b923c9a3759b",
+              "model_id": "gpt-4o-mini",
+              "effort": null,
+              "verified_at": "2026-10-26T02:44:29.800721+00:00"
+            },
+            "enforcement_mode": "ADVISORY"
+          }
+        }
+      },
+      {
+        "name": "unsupported-role-model-denied",
+        "status": "PASS",
+        "evidence": {
+          "status": 503,
+          "code": "ROLE_UNAVAILABLE",
+          "native_admissions": 0,
+          "p1_admissions": 0
+        }
+      },
+      {
+        "name": "unknown-seat-denied",
+        "status": "PASS",
+        "evidence": {
+          "status": 403,
+          "code": "SEAT_FORBIDDEN",
+          "native_admissions": 0,
+          "p1_admissions": 0
+        }
+      },
+      {
+        "name": "current-permission-revocation",
+        "status": "PASS",
+        "evidence": {
+          "status": 403,
+          "code": "SEAT_FORBIDDEN",
+          "native_admissions": 0,
+          "p1_admissions": 0
+        }
+      },
+      {
+        "name": "actual-group-create-a",
+        "status": "PASS",
+        "evidence": {
+          "resource_id": "group_e8a5a68e8c8544d280e580663e1cb167",
+          "kind": "group",
+          "session_id": "ui26_900dcedddddd47bf98f56003d7a38b3c",
+          "name": "ISOLATED I0 group a",
+          "parent_session_id": null,
+          "fork_basis": null,
+          "state": "active",
+          "version": 1,
+          "created_at": "2026-10-26T02:44:32.344715+00:00",
+          "updated_at": "2026-10-26T02:44:32.346644+00:00",
+          "members": [
+            "i0-test-seat-a",
+            "i0-test-seat-b"
+          ],
+          "group_id": "group_e8a5a68e8c8544d280e580663e1cb167"
+        }
+      },
+      {
+        "name": "actual-group-create-b",
+        "status": "PASS",
+        "evidence": {
+          "resource_id": "group_0aeb415482cf429a8b38f8fd4d24dcf7",
+          "kind": "group",
+          "session_id": "ui26_668c8a30a9c64f729f300b7577ffbb36",
+          "name": "ISOLATED I0 group b",
+          "parent_session_id": null,
+          "fork_basis": null,
+          "state": "active",
+          "version": 1,
+          "created_at": "2026-10-26T02:44:32.347574+00:00",
+          "updated_at": "2026-10-26T02:44:32.349155+00:00",
+          "members": [
+            "i0-test-seat-a",
+            "i0-test-seat-b"
+          ],
+          "group_id": "group_0aeb415482cf429a8b38f8fd4d24dcf7"
+        }
+      },
+      {
+        "name": "mismatched-group-id",
+        "status": "PASS",
+        "evidence": {
+          "status": 403,
+          "code": "GROUP_BINDING_REQUIRED",
+          "native_admissions": 0,
+          "p1_admissions": 0
+        }
+      },
+      {
+        "name": "mismatched-group-session",
+        "status": "PASS",
+        "evidence": {
+          "status": 403,
+          "code": "GROUP_BINDING_REQUIRED",
+          "native_admissions": 0,
+          "p1_admissions": 0
+        }
+      },
+      {
+        "name": "stale-group-version",
+        "status": "PASS",
+        "evidence": {
+          "status": 409,
+          "code": "VERSION_CONFLICT",
+          "native_admissions": 0,
+          "p1_admissions": 0
+        }
+      },
+      {
+        "name": "unknown-group-member",
+        "status": "PASS",
+        "evidence": {
+          "status": 403,
+          "code": "MEMBER_REMOVED",
+          "native_admissions": 0,
+          "p1_admissions": 0
+        }
+      },
+      {
+        "name": "omitted-group-binding",
+        "status": "PASS",
+        "evidence": {
+          "status": 403,
+          "code": "GROUP_BINDING_REQUIRED",
+          "native_admissions": 0,
+          "p1_admissions": 0
+        }
+      },
+      {
+        "name": "valid-group-native-send",
+        "status": "PASS",
+        "evidence": {
+          "session_id": "ui26_900dcedddddd47bf98f56003d7a38b3c",
+          "message_id": 6,
+          "run_id": "run_82cadd29759c4b0ab14a98e0a8a4bf87",
+          "dispatch": {
+            "session_id": "ui26_900dcedddddd47bf98f56003d7a38b3c",
+            "op_id": "ui26-01fd8956913849ae9e73eccc2f7d674f",
+            "target": {
+              "seat_id": "i0-test-seat-a",
+              "role_id": "i0-test-role-a",
+              "registry_version": "sha256:a0fc826180fa9aec259f2d6c100f3f65105471236fa5d08c6610b923c9a3759b",
+              "model_id": "gpt-4o-mini",
+              "effort": null,
+              "verified_at": "2026-10-26T02:44:29.800721+00:00"
+            },
+            "enforcement_mode": "ADVISORY"
+          }
+        }
+      },
+      {
+        "name": "remove-member-and-native-rename",
+        "status": "PASS",
+        "evidence": {
+          "resource_id": "group_e8a5a68e8c8544d280e580663e1cb167",
+          "kind": "group",
+          "session_id": "ui26_900dcedddddd47bf98f56003d7a38b3c",
+          "name": "ISOLATED I0 renamed",
+          "parent_session_id": null,
+          "fork_basis": null,
+          "state": "active",
+          "version": 2,
+          "created_at": "2026-10-26T02:44:32.344715+00:00",
+          "updated_at": "2026-10-26T02:44:32.709819+00:00",
+          "members": [
+            "i0-test-seat-b"
+          ],
+          "group_id": "group_e8a5a68e8c8544d280e580663e1cb167"
+        }
+      },
+      {
+        "name": "removed-member-before-admission",
+        "status": "PASS",
+        "evidence": {
+          "status": 403,
+          "code": "MEMBER_REMOVED",
+          "native_admissions": 0,
+          "p1_admissions": 0
+        }
+      },
+      {
+        "name": "native-name-and-current-Core-scope",
+        "status": "PASS",
+        "evidence": {
+          "session_id": "ui26_900dcedddddd47bf98f56003d7a38b3c",
+          "title": "ISOLATED I0 renamed",
+          "members": [
+            "i0-test-seat-b"
+          ]
+        }
+      },
+      {
+        "name": "delete-and-revoke-group-access",
+        "status": "PASS",
+        "evidence": {
+          "session_id": "ui26_900dcedddddd47bf98f56003d7a38b3c",
+          "message_id": 6,
+          "deleted": true,
+          "app_access_revoked": true
+        }
+      },
+      {
+        "name": "actual-native-full-history-fork",
+        "status": "PASS",
+        "evidence": {
+          "resource_id": "side_2f40dea16d17445190d93668f9604ff1",
+          "kind": "side",
+          "session_id": "ui26_ebb5443429e94a0fbbd366f739a26025",
+          "name": "ISOLATED I0 fork",
+          "parent_session_id": "api_1792982669_f0f041ff",
+          "fork_basis": "all_messages_at_fork",
+          "state": "active",
+          "version": 1,
+          "created_at": "2026-10-26T02:44:32.725062+00:00",
+          "updated_at": "2026-10-26T02:44:32.728176+00:00",
+          "members": [],
+          "side_id": "side_2f40dea16d17445190d93668f9604ff1"
+        }
+      },
+      {
+        "name": "side-native-send",
+        "status": "PASS",
+        "evidence": {
+          "session_id": "ui26_ebb5443429e94a0fbbd366f739a26025",
+          "message_id": 12,
+          "run_id": "run_33afd2c9350b48f69d3952851e1700d1",
+          "dispatch": null
+        }
+      },
+      {
+        "name": "side-rename-delete-revoke",
+        "status": "PASS",
+        "evidence": {
+          "session_id": "ui26_ebb5443429e94a0fbbd366f739a26025",
+          "message_id": 12,
+          "deleted": true,
+          "app_access_revoked": true
+        }
+      },
+      {
+        "name": "quiescent-native-Core-reopen-and-scope",
+        "status": "PASS",
+        "evidence": {
+          "session_id": "api_1792982669_f0f041ff",
+          "message_id": 4,
+          "groups": [
+            "group_e8a5a68e8c8544d280e580663e1cb167",
+            "group_0aeb415482cf429a8b38f8fd4d24dcf7"
+          ],
+          "same_objects_reopened": true
+        }
+      }
+    ],
+    "failures": [],
+    "max_output_tokens": 4096,
+    "max_iterations": 4,
+    "ids": {
+      "ordinary": "api_1792982669_f0f041ff",
+      "targeted": {
+        "session_id": "api_1792982669_f0f041ff",
+        "message_id": 4,
+        "run_id": "run_81af97208d40475cbfdca464b6527349",
+        "dispatch": {
+          "session_id": "api_1792982669_f0f041ff",
+          "op_id": "ui26-a625b57fec4644aeb971ce9e6d6ffe0d",
+          "target": {
+            "seat_id": "i0-test-seat-a",
+            "role_id": "i0-test-role-a",
+            "registry_version": "sha256:a0fc826180fa9aec259f2d6c100f3f65105471236fa5d08c6610b923c9a3759b",
+            "model_id": "gpt-4o-mini",
+            "effort": null,
+            "verified_at": "2026-10-26T02:44:29.800721+00:00"
+          },
+          "enforcement_mode": "ADVISORY"
+        }
+      },
+      "groups": [
+        {
+          "resource_id": "group_e8a5a68e8c8544d280e580663e1cb167",
+          "kind": "group",
+          "session_id": "ui26_900dcedddddd47bf98f56003d7a38b3c",
+          "name": "ISOLATED I0 group a",
+          "parent_session_id": null,
+          "fork_basis": null,
+          "state": "active",
+          "version": 1,
+          "created_at": "2026-10-26T02:44:32.344715+00:00",
+          "updated_at": "2026-10-26T02:44:32.346644+00:00",
+          "members": [
+            "i0-test-seat-a",
+            "i0-test-seat-b"
+          ],
+          "group_id": "group_e8a5a68e8c8544d280e580663e1cb167"
+        },
+        {
+          "resource_id": "group_0aeb415482cf429a8b38f8fd4d24dcf7",
+          "kind": "group",
+          "session_id": "ui26_668c8a30a9c64f729f300b7577ffbb36",
+          "name": "ISOLATED I0 group b",
+          "parent_session_id": null,
+          "fork_basis": null,
+          "state": "active",
+          "version": 1,
+          "created_at": "2026-10-26T02:44:32.347574+00:00",
+          "updated_at": "2026-10-26T02:44:32.349155+00:00",
+          "members": [
+            "i0-test-seat-a",
+            "i0-test-seat-b"
+          ],
+          "group_id": "group_0aeb415482cf429a8b38f8fd4d24dcf7"
+        }
+      ],
+      "group_turn": {
+        "session_id": "ui26_900dcedddddd47bf98f56003d7a38b3c",
+        "message_id": 6,
+        "run_id": "run_82cadd29759c4b0ab14a98e0a8a4bf87",
+        "dispatch": {
+          "session_id": "ui26_900dcedddddd47bf98f56003d7a38b3c",
+          "op_id": "ui26-01fd8956913849ae9e73eccc2f7d674f",
+          "target": {
+            "seat_id": "i0-test-seat-a",
+            "role_id": "i0-test-role-a",
+            "registry_version": "sha256:a0fc826180fa9aec259f2d6c100f3f65105471236fa5d08c6610b923c9a3759b",
+            "model_id": "gpt-4o-mini",
+            "effort": null,
+            "verified_at": "2026-10-26T02:44:29.800721+00:00"
+          },
+          "enforcement_mode": "ADVISORY"
+        }
+      },
+      "side": {
+        "resource_id": "side_2f40dea16d17445190d93668f9604ff1",
+        "kind": "side",
+        "session_id": "ui26_ebb5443429e94a0fbbd366f739a26025",
+        "name": "ISOLATED I0 fork",
+        "parent_session_id": "api_1792982669_f0f041ff",
+        "fork_basis": "all_messages_at_fork",
+        "state": "active",
+        "version": 1,
+        "created_at": "2026-10-26T02:44:32.725062+00:00",
+        "updated_at": "2026-10-26T02:44:32.728176+00:00",
+        "members": [],
+        "side_id": "side_2f40dea16d17445190d93668f9604ff1"
+      },
+      "side_turn": {
+        "session_id": "ui26_ebb5443429e94a0fbbd366f739a26025",
+        "message_id": 12,
+        "run_id": "run_33afd2c9350b48f69d3952851e1700d1",
+        "dispatch": null
+      }
+    },
+    "native_agents": [
+      {
+        "type": "model_host.ModelOnlyAgent",
+        "native_AIAgent": true,
+        "toolsets": [],
+        "tools": 0,
+        "memory": "mimi_memory",
+        "model": "gpt-4o-mini",
+        "provider": "custom",
+        "requested_model": null
+      },
+      {
+        "type": "model_host.ModelOnlyAgent",
+        "native_AIAgent": true,
+        "toolsets": [],
+        "tools": 0,
+        "memory": "mimi_memory",
+        "model": "gpt-4o-mini",
+        "provider": "custom",
+        "requested_model": "gpt-4o-mini"
+      },
+      {
+        "type": "model_host.ModelOnlyAgent",
+        "native_AIAgent": true,
+        "toolsets": [],
+        "tools": 0,
+        "memory": "mimi_memory",
+        "model": "gpt-4o-mini",
+        "provider": "custom",
+        "requested_model": "gpt-4o-mini"
+      },
+      {
+        "type": "model_host.ModelOnlyAgent",
+        "native_AIAgent": true,
+        "toolsets": [],
+        "tools": 0,
+        "memory": "mimi_memory",
+        "model": "gpt-4o-mini",
+        "provider": "custom",
+        "requested_model": "gpt-4o-mini"
+      }
+    ],
+    "model_calls": 4,
+    "model_credential_persisted": false
+  },
+  "fd_summary": {
+    "status": "PASS",
+    "boundary": "FD_BRANCH_WITH_LOCAL_HTTP_MODEL_LEAF_ONLY",
+    "state": "/private/tmp/u26-role-fd-e1c80s2u",
+    "api_state": "/private/tmp/u26-role-api-fd-6ur5o3ix",
+    "api_model_calls": 4,
+    "browser_model_calls": 2,
+    "model_calls": 6,
+    "tools": 0,
+    "max_output_tokens": 4096,
+    "max_iterations": 4,
+    "credential_persisted": false,
+    "ui_token_persisted": false,
+    "token_pipe_kept_open": true,
+    "browser_checks": 14
+  },
+  "browser": {
+    "status": "PASS",
+    "boundary": "EXTERNAL_NATIVE_ROLE_GROUP_BROWSER_PROVIDER_UNVERIFIED",
+    "remoteInputsSuppliedByC0": {
+      "ui": "LOCAL_ADAPTER_TEST:b6b28fc35e035b56656332f2ba93baf89ccf1b31+working",
+      "backend": "LOCAL_ADAPTER_TEST:9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146"
+    },
+    "remoteInputsVerifiedByDriver": false,
+    "backendStarted": false,
+    "modelStarted": false,
+    "max_output_tokens": 4096,
+    "max_iterations": 4,
+    "synthetic": [
+      "registry",
+      "identity",
+      "test text"
+    ],
+    "harness": {
+      "file": "tests/integration/ui26/role-group-browser.mjs",
+      "sha256": "95694266829aa32924d6c33745a4fb95032dc92b491bf1c0feb4245ddcaf0667"
+    },
+    "journey": {
+      "checks": [
+        {
+          "name": "trusted labelled test registry and same-model targets",
+          "status": "PASS",
+          "evidence": {
+            "source": {
+              "kind": "registry",
+              "id": "I0_TRUSTED_ISOLATED_SYNTHETIC_REGISTRY",
+              "readable": true
+            },
+            "version": "sha256:a0fc826180fa9aec259f2d6c100f3f65105471236fa5d08c6610b923c9a3759b",
+            "targets": [
+              {
+                "seat_id": "i0-test-seat-a",
+                "name": "ISOLATED TEST i0-test-seat-a",
+                "role_id": "i0-test-role-a",
+                "available": true,
+                "registry_version": "sha256:a0fc826180fa9aec259f2d6c100f3f65105471236fa5d08c6610b923c9a3759b",
+                "model_id": "gpt-4o-mini",
+                "effort": null,
+                "verified_at": "2026-10-26T02:43:49.416738+00:00"
+              },
+              {
+                "seat_id": "i0-test-seat-b",
+                "name": "ISOLATED TEST i0-test-seat-b",
+                "role_id": "i0-test-role-b",
+                "available": true,
+                "registry_version": "sha256:a0fc826180fa9aec259f2d6c100f3f65105471236fa5d08c6610b923c9a3759b",
+                "model_id": "gpt-4o-mini",
+                "effort": null,
+                "verified_at": "2026-10-26T02:43:49.416738+00:00"
+              },
+              {
+                "seat_id": "i0-test-seat-unsupported",
+                "name": "ISOLATED TEST i0-test-seat-unsupported",
+                "role_id": "i0-test-role-unsupported",
+                "available": false,
+                "reason": "requested role is unavailable or unverified: i0-test-role-unsupported",
+                "code": "ROLE_UNAVAILABLE"
+              }
+            ]
+          }
+        },
+        {
+          "name": "HTTP-only session token",
+          "status": "PASS"
+        },
+        {
+          "name": "actual mention menu uses stable seat IDs",
+          "status": "PASS"
+        },
+        {
+          "name": "actual U01 send and exact native target history mimi",
+          "status": "PASS",
+          "evidence": {
+            "session_id": "api_1792982630_eb1d3de6",
+            "run_id": "run_012c7084af7e4ebaabf94ddf5671a82b",
+            "message_id": "2",
+            "target": {
+              "effort": null,
+              "model_id": "gpt-4o-mini",
+              "registry_version": "sha256:a0fc826180fa9aec259f2d6c100f3f65105471236fa5d08c6610b923c9a3759b",
+              "role_id": "i0-test-role-a",
+              "seat_id": "i0-test-seat-a",
+              "verified_at": "2026-10-26T02:43:49.416738+00:00"
+            }
+          }
+        },
+        {
+          "name": "two actual groups have distinct exact native IDs",
+          "status": "PASS",
+          "evidence": {
+            "groups": [
+              {
+                "resource_id": "group_60753683b51a4e21b282500b5c5c7df5",
+                "kind": "group",
+                "session_id": "ui26_8469b98133054a538dcb0197e48403d6",
+                "name": "ISOLATED browser group A",
+                "parent_session_id": null,
+                "fork_basis": null,
+                "state": "active",
+                "version": 1,
+                "created_at": "2026-10-26T02:43:52.620237+00:00",
+                "updated_at": "2026-10-26T02:43:52.628614+00:00",
+                "members": [
+                  "i0-test-seat-a",
+                  "i0-test-seat-b"
+                ],
+                "group_id": "group_60753683b51a4e21b282500b5c5c7df5"
+              },
+              {
+                "resource_id": "group_17ba7c2001c041a9916d2575393e6b61",
+                "kind": "group",
+                "session_id": "ui26_1070f49e44bc48f2be990ce46d28e140",
+                "name": "ISOLATED browser group B",
+                "parent_session_id": null,
+                "fork_basis": null,
+                "state": "active",
+                "version": 1,
+                "created_at": "2026-10-26T02:43:52.651454+00:00",
+                "updated_at": "2026-10-26T02:43:52.653607+00:00",
+                "members": [
+                  "i0-test-seat-a",
+                  "i0-test-seat-b"
+                ],
+                "group_id": "group_17ba7c2001c041a9916d2575393e6b61"
+              }
+            ]
+          }
+        },
+        {
+          "name": "actual U01 send and exact native target history group_60753683b51a4e21b282500b5c5c7df5",
+          "status": "PASS",
+          "evidence": {
+            "session_id": "ui26_8469b98133054a538dcb0197e48403d6",
+            "run_id": "run_6217a8c1a9664d77854f27ba08c1b6b9",
+            "message_id": "4",
+            "target": {
+              "effort": null,
+              "model_id": "gpt-4o-mini",
+              "registry_version": "sha256:a0fc826180fa9aec259f2d6c100f3f65105471236fa5d08c6610b923c9a3759b",
+              "role_id": "i0-test-role-a",
+              "seat_id": "i0-test-seat-a",
+              "verified_at": "2026-10-26T02:43:49.416738+00:00"
+            }
+          }
+        },
+        {
+          "name": "group history belongs to selected actual session",
+          "status": "PASS"
+        },
+        {
+          "name": "actual membership update removes stable member",
+          "status": "PASS",
+          "evidence": {
+            "resource_id": "group_60753683b51a4e21b282500b5c5c7df5",
+            "kind": "group",
+            "session_id": "ui26_8469b98133054a538dcb0197e48403d6",
+            "name": "ISOLATED browser group A",
+            "parent_session_id": null,
+            "fork_basis": null,
+            "state": "active",
+            "version": 2,
+            "created_at": "2026-10-26T02:43:52.620237+00:00",
+            "updated_at": "2026-10-26T02:43:53.168259+00:00",
+            "members": [
+              "i0-test-seat-b"
+            ],
+            "group_id": "group_60753683b51a4e21b282500b5c5c7df5"
+          }
+        },
+        {
+          "name": "removed member denied at server",
+          "status": "PASS",
+          "evidence": {
+            "status": 403,
+            "code": "MEMBER_REMOVED"
+          }
+        },
+        {
+          "name": "rename retains exact mapping",
+          "status": "PASS"
+        },
+        {
+          "name": "native fork history has exact child scope",
+          "status": "PASS",
+          "evidence": {
+            "side": {
+              "resource_id": "side_f0402018c20d48829867e42892ea9250",
+              "kind": "side",
+              "session_id": "ui26_cc5be8ab0bd546d897869d14cd8b75be",
+              "name": "ISOLATED browser fork",
+              "parent_session_id": "ui26_8469b98133054a538dcb0197e48403d6",
+              "fork_basis": "all_messages_at_fork",
+              "state": "active",
+              "version": 1,
+              "created_at": "2026-10-26T02:43:53.208492+00:00",
+              "updated_at": "2026-10-26T02:43:53.212942+00:00",
+              "members": [],
+              "side_id": "side_f0402018c20d48829867e42892ea9250"
+            },
+            "history_ids": [
+              5,
+              6
+            ]
+          }
+        },
+        {
+          "name": "delete revokes current group and side session access",
+          "status": "PASS"
+        },
+        {
+          "name": "deleted exact native message cannot reopen App record",
+          "status": "PASS",
+          "evidence": {
+            "session_id": "ui26_8469b98133054a538dcb0197e48403d6",
+            "message_id": "4",
+            "status": 403
+          }
+        },
+        {
+          "name": "browser reload restores native target history and current group scope",
+          "status": "PASS"
+        }
+      ],
+      "ids": {
+        "ordinary": "api_1792982630_eb1d3de6",
+        "target": {
+          "session_id": "api_1792982630_eb1d3de6",
+          "run_id": "run_012c7084af7e4ebaabf94ddf5671a82b",
+          "message_id": "2"
+        },
+        "groups": [
+          {
+            "resource_id": "group_60753683b51a4e21b282500b5c5c7df5",
+            "kind": "group",
+            "session_id": "ui26_8469b98133054a538dcb0197e48403d6",
+            "name": "ISOLATED browser group A",
+            "parent_session_id": null,
+            "fork_basis": null,
+            "state": "active",
+            "version": 1,
+            "created_at": "2026-10-26T02:43:52.620237+00:00",
+            "updated_at": "2026-10-26T02:43:52.628614+00:00",
+            "members": [
+              "i0-test-seat-a",
+              "i0-test-seat-b"
+            ],
+            "group_id": "group_60753683b51a4e21b282500b5c5c7df5"
+          },
+          {
+            "resource_id": "group_17ba7c2001c041a9916d2575393e6b61",
+            "kind": "group",
+            "session_id": "ui26_1070f49e44bc48f2be990ce46d28e140",
+            "name": "ISOLATED browser group B",
+            "parent_session_id": null,
+            "fork_basis": null,
+            "state": "active",
+            "version": 1,
+            "created_at": "2026-10-26T02:43:52.651454+00:00",
+            "updated_at": "2026-10-26T02:43:52.653607+00:00",
+            "members": [
+              "i0-test-seat-a",
+              "i0-test-seat-b"
+            ],
+            "group_id": "group_17ba7c2001c041a9916d2575393e6b61"
+          }
+        ],
+        "groupTurn": {
+          "session_id": "ui26_8469b98133054a538dcb0197e48403d6",
+          "run_id": "run_6217a8c1a9664d77854f27ba08c1b6b9",
+          "message_id": "4"
+        },
+        "side": {
+          "resource_id": "side_f0402018c20d48829867e42892ea9250",
+          "kind": "side",
+          "session_id": "ui26_cc5be8ab0bd546d897869d14cd8b75be",
+          "name": "ISOLATED browser fork",
+          "parent_session_id": "ui26_8469b98133054a538dcb0197e48403d6",
+          "fork_basis": "all_messages_at_fork",
+          "state": "active",
+          "version": 1,
+          "created_at": "2026-10-26T02:43:53.208492+00:00",
+          "updated_at": "2026-10-26T02:43:53.212942+00:00",
+          "members": [],
+          "side_id": "side_f0402018c20d48829867e42892ea9250"
+        }
+      }
+    },
+    "exceptions": [],
+    "blockedRequests": 0,
+    "profile": "/var/folders/0q/mbzb046d4y91vmcf3dpmvbm00000gn/T/u26-role-chrome-yeMfrR",
+    "childEnvironmentKeys": [
+      "PATH",
+      "LANG",
+      "LC_ALL",
+      "TMPDIR"
+    ]
+  },
+  "original_owner_requests": [],
+  "actual_selected_provider_role_group": "NOT_RUN",
+  "independent_Luna_acceptance": "NOT_RUN",
+  "RC_ACCEPTED": false,
+  "publication": "C0-owned; no worker Git mutation",
+  "STOP_REQUESTED": "absent",
+  "final_self_check": {
+    "STOP_REQUESTED_absent": true,
+    "ui26_READY_IDLE": false,
+    "coordination_note": "I0 remains C0-registered executor ui26-i0-a11; U09/U14 results need C0 collection. No new controller or STATE writer."
+  }
+}

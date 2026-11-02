@@ -1,0 +1,15 @@
+{
+  "format_version": 1,
+  "sources": {
+    "backend": {
+      "ref": "90d1adc2e885c0a6f62f27a57f31347ccaca0320",
+      "repo": "git@github.com:mor765504-gif/assisthub.git",
+      "tree": "03b613e1ce396a529597562a5a9df3b84a68175c"
+    },
+    "frontend": {
+      "ref": "bb351475eec57a0c4b0c72c74ff41acf2cf87722",
+      "repo": "git@github.com:mor765504-gif/mimi-ui-integration-lab.git",
+      "tree": "b7f7c80aeb2a34ba05b326610fa49882b07a4e81"
+    }
+  }
+}

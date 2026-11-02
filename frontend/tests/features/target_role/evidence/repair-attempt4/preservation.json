@@ -1,0 +1,20 @@
+{
+  "observed_at": "2026-10-25T23:46:02.242445+00:00",
+  "stop_requested": false,
+  "fixed_inputs": {
+    "lab": "d75e1cd6b35f9ca875b74b830d9936aaa1e2faf3",
+    "backend": "c9b5f78d1068e9b5f5e18853f9b74a55d0392035",
+    "ref_verification": "user/STATE supplied; no Git invoked"
+  },
+  "unchanged_sources": {
+    "web/shared/chat/session.js": true,
+    "web/shared/chat/send.js": true
+  },
+  "prior_report_sha256": {
+    "tests/features/target_role/U01-repair-attempt2.md": "dbcd1bf4a30aa81c48dfb3ff835d75340f3c92cfe72210786ed0fd6073ab3add",
+    "tests/features/target_role/U01-repair-attempt3.md": "7304c1e4a3d0829f0297201b3736ab225936ed86c24fbbaf9d94d63cd306e407"
+  },
+  "raw_database_delivered": false,
+  "native_agents_or_recursion": false,
+  "state_edited": false
+}

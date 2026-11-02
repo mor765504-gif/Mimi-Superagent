@@ -1,0 +1,37 @@
+{
+  "package": "U09",
+  "attempt": 5,
+  "status": "PASS",
+  "stage": "bounded_local_normal_bootstrap_replay_not_final_acceptance",
+  "candidate_combined_shell_mount": "PASS",
+  "mounted_source_features": 25,
+  "original_startup_assertions": "2 PASS",
+  "original_link_checks": "7 PASS",
+  "browser_exit": 0,
+  "cause": "a4 fixture=True retained a demo THREADS message referring to f1 after U06 cleared sample FEED; exact stack dereferences f.id at prototype.js:643:151. Candidate fixture=False matches I0 normal bootstrap and resolves startup without product edits.",
+  "independent_luna_high": "NOT_RUN",
+  "final_real_candidate_acceptance": "NOT_RUN",
+  "real_linkhost_provider_delivery": "NOT_RUN",
+  "native_u01_history": "NOT_RUN",
+  "production": "NOT_RUN",
+  "publication": "NOT_RUN",
+  "operator_baselines": {
+    "lab": "ab3660746b9d4d3b31382a09038d2444dd022b17",
+    "backend": "d77f3da6a0187a3f7c14cc515b23e3587f74f4ca"
+  },
+  "candidate_manifest_identity": {
+    "lab": "b6b28fc35e035b56656332f2ba93baf89ccf1b31",
+    "backend": "9f32cf9578b9d2d501ee7d8bf88d9ce21d5aa146"
+  },
+  "report": "tests/features/attachments/U09-a5.md",
+  "browser_report": "tests/features/attachments/evidence/attempt5/browser-links-rc-a10-a5-normal-report.json",
+  "commands": "tests/features/attachments/evidence/attempt5/commands.json",
+  "audit": "tests/features/attachments/evidence/attempt5/final-audit.json",
+  "integration_contract": "tests/features/attachments/U09-a5.md#preservation-evidence-level-and-i0-contract",
+  "remaining": [
+    "C0 focused independent gpt-6-luna high review",
+    "I0 actual trusted service/identity/session/source/channel wiring",
+    "C0 final real-candidate acceptance and publication"
+  ],
+  "rollback": "C0 scoped test-only revert; preserve a4/a5 evidence and data"
+}

@@ -1,0 +1,101 @@
+[
+  {
+    "status": "PASS",
+    "stage": "isolated_real_core",
+    "command": [
+      "python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/core/tests",
+      "-p",
+      "test_ui26_preferences.py",
+      "-v"
+    ],
+    "exit_status": 0,
+    "expected": "All scoped assertions pass",
+    "actual": "test_defaults_owner_isolation_and_reopen (test_ui26_preferences.PreferencesTests) ... ok\ntest_four_boundaries_and_timezone (test_ui26_preferences.PreferencesTests) ... ok\ntest_host_only_ipc_adapter_binds_identity_and_timezone (test_ui26_preferences.PreferencesTests) ... ok\ntest_idempotency_conflict_and_current_readback (test_ui26_preferences.PreferencesTests) ... ok\ntest_input_and_timezone_are_trusted (test_ui26_preferences.PreferencesTests) ... ok\ntest_numeric_source_rating_and_two_distinct_actions (test_ui26_preferences.PreferencesTests) ... ok\ntest_proactive_quota_concurrent_restarts_toggles_and_next_day (test_ui26_preferences.PreferencesTests) ... ok\n\n----------------------------------------------------------------------\nRan 7 tests in 3.053s\n\nOK",
+    "evidence": [
+      "tests/features/preferences/evidence/core.log"
+    ],
+    "suspected_class": null,
+    "reproducibility": "command recorded",
+    "downstream_impact": [
+      "U08 local verification"
+    ]
+  },
+  {
+    "status": "PASS",
+    "stage": "real_adapters_external_http_fixture",
+    "command": [
+      "python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/tests/ui26/preferences",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "exit_status": 0,
+    "expected": "All scoped assertions pass",
+    "actual": "test_browse_next_behavior_and_numeric_rated_real_actions (test_consumers.ConsumersTests) ... ok\ntest_hermes_actual_session_protocol_daily_limit_and_replay (test_consumers.ConsumersTests) ... ok\ntest_unauthorized_and_source_failures_are_not_success (test_consumers.ConsumersTests) ... ok\ntest_uncertain_hermes_response_keeps_reservation (test_consumers.ConsumersTests) ... ok\n\n----------------------------------------------------------------------\nRan 4 tests in 1.826s\n\nOK",
+    "evidence": [
+      "tests/features/preferences/evidence/consumers-final.log"
+    ],
+    "suspected_class": null,
+    "reproducibility": "command recorded",
+    "downstream_impact": [
+      "U08 local verification"
+    ]
+  },
+  {
+    "status": "PASS",
+    "stage": "isolated_real_host_core_http",
+    "command": [
+      "python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/features/preferences",
+      "-p",
+      "test_*.py",
+      "-v"
+    ],
+    "exit_status": 0,
+    "expected": "All scoped assertions pass",
+    "actual": "test_concrete_core_proxy_with_real_domain_dispatch_and_upstream_refusal (test_adapter.AdapterTests) ... 127.0.0.1 - - [26/Oct/2026 01:16:23] \"GET /api/features/preferences HTTP/1.1\" 200 -\n127.0.0.1 - - [26/Oct/2026 01:16:23] \"GET /api/features/preferences HTTP/1.1\" 503 -\nok\ntest_missing_identity_service_and_profile_do_not_fallback (test_adapter.AdapterTests) ... 127.0.0.1 - - [26/Oct/2026 01:16:23] \"GET /api/features/preferences HTTP/1.1\" 401 -\n127.0.0.1 - - [26/Oct/2026 01:16:23] \"GET /api/features/preferences HTTP/1.1\" 503 -\n127.0.0.1 - - [26/Oct/2026 01:16:23] \"GET /api/features/preferences HTTP/1.1\" 503 -\nok\ntest_real_http_save_repeat_conflict_and_host_owner_binding (test_adapter.AdapterTests) ... 127.0.0.1 - - [26/Oct/2026 01:16:24] \"GET /api/features/preferences HTTP/1.1\" 200 -\n127.0.0.1 - - [26/Oct/2026 01:16:24] \"PATCH /api/features/preferences HTTP/1.1\" 200 -\n127.0.0.1 - - [26/Oct/2026 01:16:24] \"PATCH /api/features/preferences HTTP/1.1\" 200 -\n127.0.0.1 - - [26/Oct/2026 01:16:24] \"PATCH /api/features/preferences HTTP/1.1\" 409 -\n127.0.0.1 - - [26/Oct/2026 01:16:24] \"PATCH /api/features/preferences HTTP/1.1\" 400 -\nok\n\n----------------------------------------------------------------------\nRan 3 tests in 1.844s\n\nOK",
+    "evidence": [
+      "tests/features/preferences/evidence/http-final.log"
+    ],
+    "suspected_class": null,
+    "reproducibility": "command recorded",
+    "downstream_impact": [
+      "U08 local verification"
+    ],
+    "scope_note": "Real I0 HTTP host, U08 adapter and temporary Core. Third test also uses real Core domain host/proxy with a fixture IPC dispatch boundary; production Core op registration remains NOT_RUN."
+  },
+  {
+    "status": "PASS",
+    "stage": "feature_actions_with_dom_http_fixtures",
+    "command": [
+      "node",
+      "--test",
+      "tests/features/preferences/test_frontend.mjs"
+    ],
+    "exit_status": 0,
+    "expected": "All scoped assertions pass",
+    "actual": "✔ native display hooks restore theme/font and current shell layout keys (14.986917ms)\n✔ own pref action saves exact boolean/version, reuses ambiguous request, and never fakes success (67.771542ms)\n✔ stale version refreshes authority, reports conflict and requires new user intent (9.754083ms)\n✔ missing backend remains unavailable and malformed readback never becomes saved (1.189541ms)\nℹ tests 4\nℹ suites 0\nℹ pass 4\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 1114.634542",
+    "evidence": [
+      "tests/features/preferences/evidence/frontend.log"
+    ],
+    "suspected_class": null,
+    "reproducibility": "command recorded",
+    "downstream_impact": [
+      "U08 local verification"
+    ]
+  }
+]

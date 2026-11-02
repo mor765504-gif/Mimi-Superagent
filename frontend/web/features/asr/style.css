@@ -1,0 +1,5 @@
+.asr-status{display:flex;flex-direction:column;gap:8px;margin-top:8px;max-height:35vh;overflow:auto}
+.asr-status .chip{height:auto;min-height:36px;padding:6px 12px;border-radius:18px;flex-wrap:wrap;max-width:100%;align-self:flex-start}
+.asr-status .chip>span{min-width:0;overflow-wrap:anywhere}
+.asr-status .chip>button{width:auto;height:32px;padding:0 10px;border-radius:999px;flex:none;white-space:nowrap}
+.asr-status audio{height:32px;max-width:100%}

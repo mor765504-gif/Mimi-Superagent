@@ -1,0 +1,32 @@
+[
+  {
+    "attempt_id": "attempt-f3e899bdb4394ed5980ff48b54460a8b",
+    "source_ref": "/private/tmp/u18-z7xkkeci/processes/attempt-f3e899bdb4394ed5980ff48b54460a8b/stdout.log",
+    "copy": "a2-retained-attempt-f3e899bdb4394ed5980ff48b54460a8b-stdout.log"
+  },
+  {
+    "attempt_id": "attempt-f3e899bdb4394ed5980ff48b54460a8b",
+    "source_ref": "/private/tmp/u18-z7xkkeci/processes/attempt-f3e899bdb4394ed5980ff48b54460a8b/stderr.log",
+    "copy": "a2-retained-attempt-f3e899bdb4394ed5980ff48b54460a8b-stderr.log"
+  },
+  {
+    "attempt_id": "attempt-f3e899bdb4394ed5980ff48b54460a8b",
+    "source_ref": "/private/tmp/u18-z7xkkeci/processes/attempt-f3e899bdb4394ed5980ff48b54460a8b/terminal.json",
+    "copy": "a2-retained-attempt-f3e899bdb4394ed5980ff48b54460a8b-terminal.json"
+  },
+  {
+    "attempt_id": "attempt-4e3b2ce0847646768e700c6864c7ead6",
+    "source_ref": "/private/tmp/u18-z7xkkeci/processes/attempt-4e3b2ce0847646768e700c6864c7ead6/stdout.log",
+    "copy": "a2-retained-attempt-4e3b2ce0847646768e700c6864c7ead6-stdout.log"
+  },
+  {
+    "attempt_id": "attempt-4e3b2ce0847646768e700c6864c7ead6",
+    "source_ref": "/private/tmp/u18-z7xkkeci/processes/attempt-4e3b2ce0847646768e700c6864c7ead6/stderr.log",
+    "copy": "a2-retained-attempt-4e3b2ce0847646768e700c6864c7ead6-stderr.log"
+  },
+  {
+    "attempt_id": "attempt-4e3b2ce0847646768e700c6864c7ead6",
+    "source_ref": "/private/tmp/u18-z7xkkeci/processes/attempt-4e3b2ce0847646768e700c6864c7ead6/terminal.json",
+    "copy": "a2-retained-attempt-4e3b2ce0847646768e700c6864c7ead6-terminal.json"
+  }
+]

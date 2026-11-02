@@ -1,0 +1,116 @@
+[
+  {
+    "command": [
+      "node",
+      "--test",
+      "--test-name-pattern=create in A",
+      "tests/features/attachments/link-session.test.mjs"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 1,
+    "output": "tests/features/attachments/evidence/attempt3/link-before.txt"
+  },
+  {
+    "command": [
+      "node",
+      "--test",
+      "tests/features/attachments/link-session.test.mjs"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 0,
+    "output": "tests/features/attachments/evidence/attempt3/link-after.txt"
+  },
+  {
+    "command": [
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/core/tests",
+      "-p",
+      "test_ui26_attachments.py"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 1,
+    "output": "tests/features/attachments/evidence/attempt3/backend-links.txt"
+  },
+  {
+    "command": [
+      "node",
+      "--test",
+      "--test-name-pattern=mount integrates|consumer feature contexts|legacy context",
+      "tests/features/attachments/controller.test.mjs"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 0,
+    "output": "tests/features/attachments/evidence/attempt3/runtime-preserved.txt"
+  },
+  {
+    "command": [
+      "env",
+      "PYTHONPATH=.local/backend:.local/backend/core",
+      "/private/tmp/ui26-u09-runtime/bin/python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      ".local/backend/core/tests",
+      "-p",
+      "test_ui26_attachments.py"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 0,
+    "output": "tests/features/attachments/evidence/attempt3/backend-links-env.txt"
+  },
+  {
+    "command": [
+      "node",
+      "tests/features/attachments/browser-links-check.mjs"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 1,
+    "output": "tests/features/attachments/evidence/attempt3/browser-links.txt"
+  },
+  {
+    "command": [
+      "node",
+      "tests/features/attachments/browser-links-check.mjs"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 1,
+    "output": "tests/features/attachments/evidence/attempt3/browser-links-configured.txt"
+  },
+  {
+    "command": [
+      "node",
+      "tests/features/attachments/browser-links-check.mjs",
+      "bounds-before"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 1,
+    "output": "tests/features/attachments/evidence/attempt3/browser-controls-before.txt"
+  },
+  {
+    "command": [
+      "node",
+      "tests/features/attachments/browser-links-check.mjs",
+      "final"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 0,
+    "output": "tests/features/attachments/evidence/attempt3/browser-controls-after.txt"
+  },
+  {
+    "command": [
+      "node",
+      "--test",
+      "--test-name-pattern=create in A|in-flight create|missing session|unknown.*response|mount integrates|consumer feature contexts|legacy context",
+      "tests/features/attachments/link-session.test.mjs",
+      "tests/features/attachments/controller.test.mjs"
+    ],
+    "cwd": "/Users/run176504/Documents/Codex/ui26/U09",
+    "exit": 0,
+    "output": "tests/features/attachments/evidence/attempt3/final-targeted.txt"
+  }
+]

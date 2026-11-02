@@ -1,0 +1,44 @@
+{
+  "format_version": 1,
+  "purpose": "固定参考源码，不代表已安装、已联调或部署版本",
+  "verified_on": "2026-10-25",
+  "sources": [
+    {
+      "name": "mimi-ui",
+      "repository": "mor765504-gif/research-agent-v2",
+      "commit": "6f53951dc4fe13293dab06bc362a692050f548e8",
+      "entry": "docs/ui/workshop-panel.html",
+      "role": "现有原型与交互"
+    },
+    {
+      "name": "assisthub",
+      "repository": "mor765504-gif/assisthub",
+      "commit": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+      "entry": "AGENTS.md",
+      "role": "Core 与 vNext 工作规范"
+    },
+    {
+      "name": "hermes",
+      "repository": "NousResearch/hermes-agent",
+      "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+      "entry": "gateway/platforms/api_server.py",
+      "role": "原生 session/run 接口；实施时复核实际部署版本"
+    }
+  ],
+  "engineering_rules": [
+    "AGENTS.md",
+    "docs/architecture/REPOSITORY.md",
+    "docs/architecture/PRO_FIRST_ENGINEERING.md",
+    "docs/plans/2026-10-18-vnext18/CONTROL.md"
+  ],
+  "upstream_reference_only": [
+    {
+      "repository": "thesysdev/openui",
+      "commit": "9d73d17d2bbac565672a85e78f6eb7740cb0d9ca"
+    },
+    {
+      "repository": "thesysdev/open-intelligent-ui",
+      "commit": "03213439358bf3408ad61a46ec9e3230c5572e48"
+    }
+  ]
+}

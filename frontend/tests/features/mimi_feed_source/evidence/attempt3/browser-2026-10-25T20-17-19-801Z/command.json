@@ -1,0 +1,102 @@
+{
+  "profile": "/private/tmp/ui26-u06-chrome-a3-piHtT5",
+  "ports": {
+    "server": 18369,
+    "cdp": 18360
+  },
+  "evidence": "/Users/run176504/Documents/Codex/ui26/U06/tests/features/mimi_feed_source/evidence/attempt3/browser-2026-10-25T20-17-19-801Z",
+  "page": {
+    "status": "FAIL",
+    "error": "initial pending: explicit visible unknown, no read/unread marker",
+    "stack": "Error: initial pending: explicit visible unknown, no read/unread marker\n    at check (http://127.0.0.1:18369/web/read-state-check.mjs:14:106)\n    at unknown (http://127.0.0.1:18369/web/read-state-check.mjs:42:3)\n    at http://127.0.0.1:18369/web/read-state-check.mjs:62:3",
+    "checks": [
+      {
+        "name": "U24 initial decoration is unset while actual Core response is withheld",
+        "pass": true
+      },
+      {
+        "name": "initial pending: explicit visible unknown, no read/unread marker",
+        "pass": false
+      }
+    ],
+    "responses": [
+      {
+        "path": "/api/features/mimi_feed_state/get",
+        "status": 200,
+        "request": {
+          "content_ids": [
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx"
+          ]
+        },
+        "result": {
+          "content_ids": [
+            "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx"
+          ],
+          "states": [
+            {
+              "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+              "read_at": null,
+              "rating": null,
+              "version": 0,
+              "updated_at": null
+            }
+          ],
+          "unread_count": 1,
+          "scope": "explicit_content_ids"
+        }
+      }
+    ],
+    "snapshots": [
+      {
+        "phase": "initial-before-hydration",
+        "html": "<section data-feed-source=\"\"><div class=\"label\"><span>来源内容</span><span><button data-act=\"feed-refresh\">刷新</button><button data-act=\"mark-read\">全部已读</button></span></div><p class=\"d-meta\" data-source=\"ai_daily\">AI 日报 · 新鲜度未知 · 2026-10-25T16:55:35.409189+00:00</p><p class=\"d-meta\" data-source=\"bilibili\">B站 · 来源不可用 · 采集时间未知</p><button class=\"item\" data-act=\"feed\" data-id=\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fx\"><i class=\"unread read\"></i><span class=\"t\"><b>示例公司发布 Model-X [预览版]</b><span>AI 日报 · 作者未知</span><span>新鲜度未知 · 2026-10-25T16:55:35.409189+00:00</span></span><span class=\"time\">未知</span></button></section>",
+        "values": [
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+            "unread": null
+          }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "content_ids": [
+          "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx"
+        ],
+        "states": [],
+        "unread_count": null,
+        "known": false,
+        "scope": "explicit_content_ids"
+      },
+      {
+        "content_ids": [
+          "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx"
+        ],
+        "states": [
+          {
+            "content_id": "feed:ai_daily:https%3A%2F%2Fexample.com%2Fx",
+            "read_at": null,
+            "rating": null,
+            "version": 0,
+            "updated_at": null
+          }
+        ],
+        "unread_count": 1,
+        "known": true,
+        "scope": "explicit_content_ids"
+      }
+    ],
+    "toasts": []
+  },
+  "blocked_non_loopback": [],
+  "chrome_exit": {
+    "code": 0,
+    "signal": null
+  },
+  "server_exit": {
+    "code": 0,
+    "signal": null
+  },
+  "status": "FAIL",
+  "error": "AssertionError [ERR_ASSERTION]: {\"status\":\"FAIL\",\"error\":\"initial pending: explicit visible unknown, no read/unread marker\",\"stack\":\"Error: initial pending: explicit visible unknown, no read/unread marker\\n    at check (http://127.0.0.1:18369/web/read-state-check.mjs:14:106)\\n    at unknown (http://127.0.0.1:18369/web/read-state-check.mjs:42:3)\\n    at http://127.0.0.1:18369/web/read-state-check.mjs:62:3\",\"checks\":[{\"name\":\"U24 initial decoration is unset while actual Core response is withheld\",\"pass\":true},{\"name\":\"initial pending: explicit visible unknown, no read/unread marker\",\"pass\":false}],\"responses\":[{\"path\":\"/api/features/mimi_feed_state/get\",\"status\":200,\"request\":{\"content_ids\":[\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fx\"]},\"result\":{\"content_ids\":[\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fx\"],\"states\":[{\"content_id\":\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fx\",\"read_at\":null,\"rating\":null,\"version\":0,\"updated_at\":null}],\"unread_count\":1,\"scope\":\"explicit_content_ids\"}}],\"snapshots\":[{\"phase\":\"initial-before-hydration\",\"html\":\"<section data-feed-source=\\\"\\\"><div class=\\\"label\\\"><span>来源内容</span><span><button data-act=\\\"feed-refresh\\\">刷新</button><button data-act=\\\"mark-read\\\">全部已读</button></span></div><p class=\\\"d-meta\\\" data-source=\\\"ai_daily\\\">AI 日报 · 新鲜度未知 · 2026-10-25T16:55:35.409189+00:00</p><p class=\\\"d-meta\\\" data-source=\\\"bilibili\\\">B站 · 来源不可用 · 采集时间未知</p><button class=\\\"item\\\" data-act=\\\"feed\\\" data-id=\\\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fx\\\"><i class=\\\"unread read\\\"></i><span class=\\\"t\\\"><b>示例公司发布 Model-X [预览版]</b><span>AI 日报 · 作者未知</span><span>新鲜度未知 · 2026-10-25T16:55:35.409189+00:00</span></span><span class=\\\"time\\\">未知</span></button></section>\",\"values\":[{\"content_id\":\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fx\",\"unread\":null}]}],\"events\":[{\"content_ids\":[\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fx\"],\"states\":[],\"unread_count\":null,\"known\":false,\"scope\":\"explicit_content_ids\"},{\"content_ids\":[\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fx\"],\"states\":[{\"content_id\":\"feed:ai_daily:https%3A%2F%2Fexample.com%2Fx\",\"read_at\":null,\"rating\":null,\"version\":0,\"updated_at\":null}],\"unread_count\":1,\"known\":true,\"scope\":\"explicit_content_ids\"}],\"toasts\":[]}\n\n'FAIL' !== 'PASS'\n\n    at file:///Users/run176504/Documents/Codex/ui26/U06/tests/features/mimi_feed_source/read-state-cdp.mjs:98:10"
+}

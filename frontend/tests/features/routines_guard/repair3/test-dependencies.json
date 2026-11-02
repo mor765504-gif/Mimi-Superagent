@@ -1,0 +1,34 @@
+[
+  {
+    "Name": "certifi",
+    "Version": "2026.10.23"
+  },
+  {
+    "Name": "httpcore",
+    "Version": "1.0.9"
+  },
+  {
+    "Name": "python-dotenv",
+    "Version": "1.0.1"
+  },
+  {
+    "Name": "h11",
+    "Version": "0.16.0"
+  },
+  {
+    "Name": "httpx",
+    "Version": "0.28.1"
+  },
+  {
+    "Name": "typing_extensions",
+    "Version": "4.16.0"
+  },
+  {
+    "Name": "anyio",
+    "Version": "4.15.1"
+  },
+  {
+    "Name": "idna",
+    "Version": "3.20"
+  }
+]

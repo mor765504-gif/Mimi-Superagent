@@ -1,0 +1,46 @@
+{
+  "test": "__main__.CompanionRoutes.test_actual_acceptance_routes_preserve_unready_candidate_rejection",
+  "evidence_level": "isolated_real_P5_IPC_processes_actual_owner_routes",
+  "candidate_evidence": "U19/U20 positive final candidate NOT_RUN; no Git executed",
+  "incident_input": "explicit synthetic FAIL source",
+  "observations": [
+    {
+      "feature": "workshop_accept",
+      "route": "current",
+      "http_status": 409,
+      "code": "ATTEMPT_REQUIRED"
+    },
+    {
+      "feature": "workshop_accept",
+      "route": "current",
+      "http_status": 503,
+      "code": "CANDIDATE_UNBOUND"
+    },
+    {
+      "feature": "workshop_accept",
+      "route": "dispatch",
+      "http_status": 409,
+      "code": "TASK_NOT_READY"
+    }
+  ],
+  "final_revision": 5,
+  "tasks": [
+    {
+      "task_id": "task",
+      "state": "RUNNING",
+      "attempt_id": "attempt-52c07527591c4fa8af6bfddabdacd9f3"
+    }
+  ],
+  "attempts": [
+    {
+      "attempt_id": "attempt-52c07527591c4fa8af6bfddabdacd9f3",
+      "task_id": "task",
+      "state": "RUNNING",
+      "generation": 1,
+      "exit_registered": false
+    }
+  ],
+  "claims": [
+    "attempt-52c07527591c4fa8af6bfddabdacd9f3"
+  ]
+}

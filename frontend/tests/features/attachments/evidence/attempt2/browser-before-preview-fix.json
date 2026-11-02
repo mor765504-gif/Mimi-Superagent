@@ -1,0 +1,279 @@
+{
+  "status": "PASS",
+  "stage": "isolated_actual_browser_upload",
+  "checks": [
+    {
+      "name": "actual I0 shell mounts U09 and base-context exported API resolves",
+      "status": "PASS"
+    },
+    {
+      "name": "DOM image input -> app HTTP -> real Core/registry -> native registered chip and exact byte/hash readback",
+      "status": "PASS"
+    },
+    {
+      "name": "native preview action fetches verified authorized original and browser decodes image",
+      "status": "PASS"
+    },
+    {
+      "name": "DOM document input uses same actual HTTP/Core path and retains independent native chips",
+      "status": "PASS"
+    },
+    {
+      "name": "corrupt actual Core registration and MIME policy failures remain visible independently with real retry controls",
+      "status": "PASS"
+    },
+    {
+      "name": "native remove action -> app HTTP cancel -> Core cancelled receipt; chip/local preview cleared and other drafts retained",
+      "status": "PASS"
+    },
+    {
+      "name": "no uncaught browser exceptions",
+      "status": "PASS"
+    }
+  ],
+  "served": {
+    "/web/shell/runtime.js": "ebafc1548138be5c7f2a86b623e59b5dce80edc80fdaaad606abe4bd94d20760",
+    "/web/features/attachments/feature.js": "777491848c5578712c0e383785e6d4207ce6a9502a91692fe8acda6523487a93"
+  },
+  "errorDOM": [
+    {
+      "text": "controlled.png · 待发送预览",
+      "title": "待发送",
+      "state": "registered",
+      "actions": [
+        "unattach",
+        "attachment-preview"
+      ]
+    },
+    {
+      "text": "original.txt · 待发送预览",
+      "title": "待发送",
+      "state": "registered",
+      "actions": [
+        "unattach",
+        "attachment-preview"
+      ]
+    },
+    {
+      "text": "corrupt.png · 失败：material_signature_unsupported重试",
+      "title": "material_signature_unsupported",
+      "state": "failed",
+      "actions": [
+        "unattach",
+        "attachment-retry"
+      ]
+    },
+    {
+      "text": "rejected.exe · 失败：material_type_rejected重试",
+      "title": "material_type_rejected",
+      "state": "failed",
+      "actions": [
+        "unattach",
+        "attachment-retry"
+      ]
+    }
+  ],
+  "readback": [
+    {
+      "name": "controlled.png",
+      "bytes": 1027,
+      "sha256": "633b5c890e0bbe9ead469e28ce487486d29c0a14d51ffde2af07f10473cf68eb"
+    },
+    {
+      "name": "original.txt",
+      "bytes": 61,
+      "sha256": "ee4942fcfffe6f2f1e62e669f24b41900eae295bce9f93ea6bfebaf1db0a2723"
+    }
+  ],
+  "preview": {
+    "alt": "controlled.png",
+    "width": 320,
+    "height": 180,
+    "src": "blob:http://127.0.0.1:18390/dc2c516c-36a5-4c59-9be4-c188ecf2506b"
+  },
+  "beforeCancel": [
+    {
+      "request_key": "1ade0504-1ba0-43b7-b299-6fc574280690",
+      "status": "registered",
+      "error": null,
+      "name": "controlled.png",
+      "material_ref": {
+        "blob_ref": "blob:ui26-attachments/acfe51680fcb4ec59adaa8a725ad6840c81e32ed986f825cbcd749588ba1ded6",
+        "fetched_at": "2026-10-25T17:55:21.592677+00:00",
+        "kind": "original",
+        "locators": [],
+        "mime": "image/png",
+        "original_name": "controlled.png",
+        "revision": "1ade0504-1ba0-43b7-b299-6fc574280690",
+        "sha256": "633b5c890e0bbe9ead469e28ce487486d29c0a14d51ffde2af07f10473cf68eb",
+        "source_ref": {
+          "request_key": "1ade0504-1ba0-43b7-b299-6fc574280690",
+          "session_id": "session-a",
+          "surface": "ui26-attachments"
+        }
+      }
+    },
+    {
+      "request_key": "e101b8a8-e417-4b32-ba2a-1f6c752baba1",
+      "status": "registered",
+      "error": null,
+      "name": "original.txt",
+      "material_ref": {
+        "blob_ref": "blob:ui26-attachments/f29f846445764f2e123f39d91ed54ea4eb02a2d691bd973f8315a79460313657",
+        "fetched_at": "2026-10-25T17:55:23.266024+00:00",
+        "kind": "original",
+        "locators": [],
+        "mime": "text/plain",
+        "original_name": "original.txt",
+        "revision": "e101b8a8-e417-4b32-ba2a-1f6c752baba1",
+        "sha256": "ee4942fcfffe6f2f1e62e669f24b41900eae295bce9f93ea6bfebaf1db0a2723",
+        "source_ref": {
+          "request_key": "e101b8a8-e417-4b32-ba2a-1f6c752baba1",
+          "session_id": "session-a",
+          "surface": "ui26-attachments"
+        }
+      }
+    },
+    {
+      "request_key": "77404c8b-c1bb-44ee-af63-880c2c641c3d",
+      "status": "failed",
+      "error": "material_signature_unsupported",
+      "name": "corrupt.png"
+    },
+    {
+      "request_key": "bd14c157-ea56-4758-ad1a-8d9f5034bfb6",
+      "status": "failed",
+      "error": "material_type_rejected",
+      "name": "rejected.exe"
+    }
+  ],
+  "afterCancel": [
+    {
+      "request_key": "1ade0504-1ba0-43b7-b299-6fc574280690",
+      "status": "cancelled",
+      "error": null,
+      "name": "controlled.png",
+      "material_ref": {
+        "blob_ref": "blob:ui26-attachments/acfe51680fcb4ec59adaa8a725ad6840c81e32ed986f825cbcd749588ba1ded6",
+        "fetched_at": "2026-10-25T17:55:21.592677+00:00",
+        "kind": "original",
+        "locators": [],
+        "mime": "image/png",
+        "original_name": "controlled.png",
+        "revision": "1ade0504-1ba0-43b7-b299-6fc574280690",
+        "sha256": "633b5c890e0bbe9ead469e28ce487486d29c0a14d51ffde2af07f10473cf68eb",
+        "source_ref": {
+          "request_key": "1ade0504-1ba0-43b7-b299-6fc574280690",
+          "session_id": "session-a",
+          "surface": "ui26-attachments"
+        }
+      }
+    },
+    {
+      "request_key": "e101b8a8-e417-4b32-ba2a-1f6c752baba1",
+      "status": "registered",
+      "error": null,
+      "name": "original.txt",
+      "material_ref": {
+        "blob_ref": "blob:ui26-attachments/f29f846445764f2e123f39d91ed54ea4eb02a2d691bd973f8315a79460313657",
+        "fetched_at": "2026-10-25T17:55:23.266024+00:00",
+        "kind": "original",
+        "locators": [],
+        "mime": "text/plain",
+        "original_name": "original.txt",
+        "revision": "e101b8a8-e417-4b32-ba2a-1f6c752baba1",
+        "sha256": "ee4942fcfffe6f2f1e62e669f24b41900eae295bce9f93ea6bfebaf1db0a2723",
+        "source_ref": {
+          "request_key": "e101b8a8-e417-4b32-ba2a-1f6c752baba1",
+          "session_id": "session-a",
+          "surface": "ui26-attachments"
+        }
+      }
+    },
+    {
+      "request_key": "77404c8b-c1bb-44ee-af63-880c2c641c3d",
+      "status": "failed",
+      "error": "material_signature_unsupported",
+      "name": "corrupt.png"
+    },
+    {
+      "request_key": "bd14c157-ea56-4758-ad1a-8d9f5034bfb6",
+      "status": "failed",
+      "error": "material_type_rejected",
+      "name": "rejected.exe"
+    }
+  ],
+  "cancelled": {
+    "session_id": "session-a",
+    "request_key": "1ade0504-1ba0-43b7-b299-6fc574280690",
+    "status": "cancelled",
+    "bytes": 1027,
+    "error": null,
+    "message_id": null,
+    "material_ref": {
+      "blob_ref": "blob:ui26-attachments/acfe51680fcb4ec59adaa8a725ad6840c81e32ed986f825cbcd749588ba1ded6",
+      "fetched_at": "2026-10-25T17:55:21.592677+00:00",
+      "kind": "original",
+      "locators": [],
+      "mime": "image/png",
+      "original_name": "controlled.png",
+      "revision": "1ade0504-1ba0-43b7-b299-6fc574280690",
+      "sha256": "633b5c890e0bbe9ead469e28ce487486d29c0a14d51ffde2af07f10473cf68eb",
+      "source_ref": {
+        "request_key": "1ade0504-1ba0-43b7-b299-6fc574280690",
+        "session_id": "session-a",
+        "surface": "ui26-attachments"
+      }
+    }
+  },
+  "network": [
+    {
+      "url": "http://127.0.0.1:18390/api/features/attachments/policy?session_id=session-a",
+      "status": 200,
+      "requestId": "43056.27"
+    },
+    {
+      "url": "http://127.0.0.1:18390/api/features/attachments/upload",
+      "status": 200,
+      "requestId": "43056.28"
+    },
+    {
+      "url": "http://127.0.0.1:18390/api/features/attachments/original?session_id=session-a&request_key=1ade0504-1ba0-43b7-b299-6fc574280690",
+      "status": 200,
+      "requestId": "43056.29"
+    },
+    {
+      "url": "http://127.0.0.1:18390/api/features/attachments/policy?session_id=session-a",
+      "status": 200,
+      "requestId": "43056.31"
+    },
+    {
+      "url": "http://127.0.0.1:18390/api/features/attachments/upload",
+      "status": 200,
+      "requestId": "43056.32"
+    },
+    {
+      "url": "http://127.0.0.1:18390/api/features/attachments/policy?session_id=session-a",
+      "status": 200,
+      "requestId": "43056.33"
+    },
+    {
+      "url": "http://127.0.0.1:18390/api/features/attachments/upload",
+      "status": 200,
+      "requestId": "43056.34"
+    },
+    {
+      "url": "http://127.0.0.1:18390/api/features/attachments/policy?session_id=session-a",
+      "status": 200,
+      "requestId": "43056.35"
+    },
+    {
+      "url": "http://127.0.0.1:18390/api/features/attachments/cancel",
+      "status": 200,
+      "requestId": "43056.36"
+    }
+  ],
+  "exceptions": [],
+  "browser": "Chrome/155.0.8059.85",
+  "scope": "Synthetic trusted identity/session and controlled source files; actual unmodified I0 shell, U09 HTTP, Core adoption/registry and native UI. No U01/Hermes message send, real credentials, live LinkHost or production."
+}

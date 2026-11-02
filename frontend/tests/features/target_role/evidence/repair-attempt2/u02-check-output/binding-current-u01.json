@@ -1,0 +1,9 @@
+{
+  "status": "PASS",
+  "stage": "actual_u01_session_group_binding_regression",
+  "exit_status": 0,
+  "source_mode": "current-u01",
+  "expected": "group_id omission is rejected before any native admission",
+  "actual": "test_group_id_cannot_be_omitted (test_u01_consumer.ConsumerTests.test_group_id_cannot_be_omitted) ... ok\n\n----------------------------------------------------------------------\nRan 1 test in 5.662s\n\nOK\nsource_mode=current-u01\n",
+  "evidence_level": "actual unmodified U01 consumer + U02/Core; native HTTP fixture"
+}

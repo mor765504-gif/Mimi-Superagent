@@ -1,0 +1,127 @@
+--- a5/verify_cross_uid_linux_a4.py
++++ a6/verify_cross_uid_linux_a6.py
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-"""C0-only isolated Linux protocol proof using EXISTING service identities.
++"""C0-only attempt6 isolated Linux proof; a5 runtime identity checks unchanged.
+ 
+ No SSH, service/account/group change, provider IO or production install. Stage
+ paths with I0-native-bridge-a4.md first. Requires root only to drop child processes
+@@ -156,17 +156,34 @@
+     assert gid is None or info.st_gid == gid, str(path)
+ 
+ 
++def effect_evidence(records):
++    require(len(records) == 2, 'expected initial and final immutable effect snapshots')
++    initial, final = records
++    require(initial['adapter_effects'] == [], 'adapter called before clients')
++    require(final == dict(adapter_effects=['connect', 'disconnect'],
++        connect_calls=1, disconnect_calls=1),
++        'denied/forged peer reached adapter or legitimate lifecycle did not execute exactly once')
++    return final
++
++
+ async def serve(args, bridge):
++    # Monotonic effects recorded only at the fixture adapter method boundary.
++    # Tuple snapshots cannot be mutated by client payloads or reset per request.
++    effects = ()
+     class FixtureAdapter:
+         _bot_id = 'isolated-bot'
+         is_connected = False
+         _ws = _listen_task = None
+         async def connect(self):
++            nonlocal effects
++            effects += ('connect',)
+             self.is_connected = True
+             self._ws = SimpleNamespace(closed=False)
+             self._listen_task = SimpleNamespace(done=lambda: False)
+             return True
+         async def disconnect(self):
++            nonlocal effects
++            effects += ('disconnect',)
+             self.is_connected = False
+             self._ws = self._listen_task = None
+     adapter = FixtureAdapter()
+@@ -178,12 +195,15 @@
+     os.environ['UI26_CONNECTIONS_BRIDGE_CONFIG'] = str(args.stage / 'config/bridge.json')
+     await bridge.start_from_config(runner)
+     print(json.dumps(dict(ready=True, uid=os.getuid(), gid=os.getgid(), groups=os.getgroups(),
+-        allowed_peer_uids=sorted(runner._ui26_connections_bridge.allowed_peer_uids))), flush=True)
++        allowed_peer_uids=sorted(runner._ui26_connections_bridge.allowed_peer_uids),
++        adapter_effects=list(effects))), flush=True)
+     try:
+         # Root coordinator's stdin pipe controls shutdown; no public stop endpoint.
+         await asyncio.to_thread(sys.stdin.buffer.read, 1)
+     finally:
+         await bridge.stop_bridge(runner)
++        print(json.dumps(dict(adapter_effects=list(effects),
++            connect_calls=effects.count('connect'), disconnect_calls=effects.count('disconnect'))), flush=True)
+ 
+ 
+ def child(args):
+@@ -216,6 +236,13 @@
+             assert exc.code == 'wecom_bridge_peer_denied', exc.code
+         else:
+             raise AssertionError('same-group unauthorized UID was accepted')
++        for _ in range(15):
++            try:
++                client.call('connect')
++            except bridge.BridgeError as exc:
++                assert (exc.code, exc.status) == ('wecom_bridge_peer_denied', 403), (exc.code, exc.status)
++            else:
++                raise AssertionError('repeated unauthorized UID was accepted')
+         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+             sock.connect(str(endpoint))
+             sock.sendall(json.dumps(dict(uid=args.core_uid, principal='core', operation='connect',
+@@ -223,7 +250,7 @@
+             response = json.loads(sock.recv(4096))
+             assert response['error']['code'] == 'wecom_bridge_peer_denied'
+         print(json.dumps(dict(status='PASS', uid=os.getuid(), gid=os.getgid(), groups=os.getgroups(),
+-                             rejected='wecom_bridge_peer_denied', forged_uid=args.core_uid)))
++                             rejected='wecom_bridge_peer_denied', denied_calls=16, forged_uid=args.core_uid)))
+ 
+ 
+ def main():
+@@ -330,7 +357,9 @@
+             server.wait(timeout=10)
+             runs.append(dict(command=server_cmd, uid=hermes.pw_uid, exit=server.returncode))
+             assert server.returncode == 0
+-            observed = json.loads((evidence / 'server.log').read_text().splitlines()[0])
++            server_records = [json.loads(line) for line in (evidence / 'server.log').read_text().splitlines()]
++            effect_snapshot = effect_evidence(server_records)
++            observed = server_records[0]
+             require(observed['uid'] == identities['hermes']['uid']
+                     and observed['gid'] == identities['hermes']['gid']
+                     and sorted(observed['groups']) == identities['hermes']['groups'],
+@@ -355,6 +384,7 @@
+             shared_gid=args.group_gid, input_sha256=inputs, runs=runs,
+             identity_source=identities['source'], verified_identities=identities,
+             identity_checks=identity_checks,
++            adapter_effects=locals().get('effect_snapshot'),
+             not_run=['full native lifecycle on selected host', 'I0 full candidate', 'production', 'real external sends']), indent=2)+'\n')
+     print(str(evidence / 'receipt.json'))
+     return 0
+--- a5/stage_cross_uid_linux_a4.sh
++++ a6/stage_cross_uid_linux_a6.sh
+@@ -24,17 +24,17 @@
+   identity_args+=(--hermes-unit "$HERMES_UNIT" --core-unit "$CORE_UNIT")
+ fi
+ # Read-only preflight before even allocating a fresh isolated staging directory.
+-PYTHONDONTWRITEBYTECODE=1 "$PYTHON" "$script_dir/verify_cross_uid_linux_a4.py" \
+-  --stage /tmp/u07-a5-preflight-not-created --bridge "$bridge_path" \
++PYTHONDONTWRITEBYTECODE=1 "$PYTHON" "$script_dir/verify_cross_uid_linux_a6.py" \
++  --stage /tmp/u07-a6-preflight-not-created --bridge "$bridge_path" \
+   "${identity_args[@]}" --stop-file "$STOP_FILE" --check-identities
+-stage=$(mktemp -d /tmp/u07-a4.XXXXXX)
++stage=$(mktemp -d /tmp/u07-a6.XXXXXX)
+ # Only fresh, explicitly named isolated paths are chmod/chown'd by these installs.
+ chmod 0711 "$stage"
+ install -d -o "$HERMES_USER" -g "$HERMES_GROUP" -m 0700 "$stage/config"
+ install -d -o "$HERMES_USER" -g "$SHARED_GROUP" -m 2710 "$stage/ipc"
+ install -d -o root -g root -m 0555 "$stage/tools"
+ install -o root -g root -m 0444 "$bridge_path" "$stage/tools/bridge.py"
+-install -o root -g root -m 0444 "$script_dir/verify_cross_uid_linux_a4.py" "$stage/tools/proof.py"
++install -o root -g root -m 0444 "$script_dir/verify_cross_uid_linux_a6.py" "$stage/tools/proof.py"
+ "$PYTHON" - "$stage" "$CORE_USER" "$SHARED_GROUP" <<'PY'
+ import grp, json, os, pathlib, pwd, sys
+ stage = pathlib.Path(sys.argv[1])

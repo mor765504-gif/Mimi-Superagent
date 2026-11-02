@@ -1,0 +1,8 @@
+{
+  "command": [
+    "python3.11",
+    "tests/features/routines_guard/repair4/validate_scope.py"
+  ],
+  "exit": 0,
+  "log": "local-validation.log"
+}

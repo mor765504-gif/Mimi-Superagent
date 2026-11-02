@@ -1,0 +1,84 @@
+{
+  "observed_at": "2026-10-25T20:17:50.671973+00:00",
+  "baseline": {
+    "provided_baseline": {
+      "lab": "f816f5c8d0450cf15c867e681c03ace521c125d6",
+      "backend": "bf0211c91adc09617163010109a387b2ba94ccfb"
+    },
+    "local_ref_files": {
+      "lab": "f816f5c8d0450cf15c867e681c03ace521c125d6",
+      "backend": "bf0211c91adc09617163010109a387b2ba94ccfb"
+    },
+    "before_sha256": {
+      ".local/backend/core/assisthub_core/ui26_routines.py": "1965e8f127bb94c9727cb4b1c4c71bc55d96a83946ca121b81ab6243c3cde8f2",
+      ".local/backend/core/tests/test_ui26_routines_guard.py": "a6e7ac2706c88d299ac1bd9580ffba6695f033cd04d3b3faa32eee2fa57cc9b9"
+    }
+  },
+  "candidate": "uncommitted repair2 scoped working files; no Git command executed",
+  "runtime_provenance": "Requested gpt-6.1-sol high; independent dispatch/runtime provenance is C0-owned, not inferred from self-report",
+  "environment": {
+    "platform": "macOS-15.3.1-arm64-arm-64bit",
+    "python": "3.9.6 (default, Apr 30 2025, 02:07:17) \n[Clang 17.0.0 (clang-1700.0.13.5)]",
+    "node": "v26.10.0"
+  },
+  "tested_source_and_dependency_sha256": {
+    ".local/backend/core/assisthub_core/ui26_routines.py": "2e2333cc714c424131e1e279c6fad5b329d238becf34fa223ee17bcfc093854b",
+    ".local/backend/core/tests/test_ui26_routines_guard.py": "77764ef4840125d692b23859315588aa657dc897dea2e8041f63aec607dfd1ca",
+    ".local/backend/core/assisthub_core/store.py": "a17cb752cc054e13e98a56a386d6724aea93cc9f0d48c04ea0e1f1833f6fcdf2",
+    ".local/backend/core/assisthub_core/core_protocol.py": "ebb26ce7d829f50d096a505ac2aad6574a8bd17d9823e840445c36b5f7a3bbb2",
+    ".local/backend/core/assisthub_core/ui26_schema_routines_guard.sql": "92368a21cc00dae6935b5c013fa029c2de86b100ccaf2dd34690ae5598829eac",
+    ".local/backend/deploy/hermes/ui26_routines.py": "a54a547cebcea73ed8249233fef196ee703d0f0b56746432278734ec79e6e9a9",
+    "server/features/routines_guard/feature.py": "0740b31f79cb31c8a9408d5302943b8a87187bae3def3da15a957170c8d8de6c",
+    "server/features/routines_guard/core_client.py": "f915802ded26d963ee71e8eb782538eb92f911902d33d585b3cd6593f5dee2ae",
+    "web/features/routines_guard/feature.js": "2dc80af7e105ca40d6534f0271d889b4a6ffa83eeae4d8e6ed3a17015338f89c",
+    "web/shared/workshop/quota.js": "709af147be1e053a3407e81b125f3f4178d69f96a395861bae7bd42819c25d47",
+    "tests/features/routines_guard/test_contract.py": "654119b7e227c9e4830f89482c32bc3e4e4bd28f1ee823bb1d2dceef147e7ec7",
+    "tests/features/routines_guard/frontend.test.mjs": "4aeb0869381d61af9f1b4bd1b155c8dcc3135aa6976e6d67301b15698d8adef7",
+    "../I0/server/app.py": "38d774c8fbdc80fff2ea25e6ca05faf19c87caeb740c4cfdfa4f0bf50aeb7573",
+    "../I0/server/shared/transport.py": "74e9e33f519ee45eba9c977222d5787b87a9227c2ac247e50979f4effde21da4",
+    "../sources/workshop-panel.html": "9e48b7af8cb51e8bbcd60936c38aa583cf215656e9c4c6c7dca4899790e6a072",
+    "docs/worklines/U22/task.json": "847fd0f3ec963cf4cec95585fd9e90b6a3b0645621a854185d821629c5e9abca",
+    "source-lock.json": "01123ca4bb123b150fe793245eaed9f3a511c7d1086e1691897c9109163e4b5e"
+  },
+  "checks": [
+    {
+      "stage": "core",
+      "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend/core python3 -m unittest discover -s .local/backend/core/tests -p test_ui26_routines_guard.py -v",
+      "exit_status": 0,
+      "log": "tests/features/routines_guard/repair2/core.log"
+    },
+    {
+      "stage": "api",
+      "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend/core python3 -m unittest discover -s tests/features/routines_guard -p 'test_*.py' -v",
+      "exit_status": 0,
+      "log": "tests/features/routines_guard/repair2/api.log"
+    },
+    {
+      "stage": "frontend",
+      "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.local/backend/core node --test tests/features/routines_guard/frontend.test.mjs",
+      "exit_status": 0,
+      "log": "tests/features/routines_guard/repair2/frontend.log"
+    }
+  ],
+  "syntax_and_added_line_whitespace": {
+    "exit_status": 0,
+    "method": "ast.parse on two changed Python files; unified diff added-line trailing-whitespace check"
+  },
+  "limits": [
+    "isolated Core temporary SQLite and real local consumer; remote jobs/result/monitor fixtures",
+    "actual I0 App/CoreClient and isolated localhost HTTP / Unix socket tests",
+    "frontend module with fixture context and source renderer; no fresh browser or live acceptance",
+    "C0 owns I0 real wiring, independent Luna recheck, publication and integration"
+  ],
+  "reproduction": {
+    "status": "FAIL",
+    "exit_status": 1,
+    "expected_baseline_failure": true,
+    "log": "tests/features/routines_guard/repair2/red.log",
+    "actual": "3 tests: initial rule PASS; keep +20 and snooze expiry FAIL"
+  },
+  "final_manifest_consistency": {
+    "exit_status": 0,
+    "actual": "tested source/dependency hashes still match; report evidence targets exist"
+  }
+}

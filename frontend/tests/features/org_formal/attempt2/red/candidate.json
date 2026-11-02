@@ -1,0 +1,32 @@
+{
+  "assigned_lab_baseline": "ef8e026d548bd1b90e7ec460a0b3d4e9e3605b01",
+  "assigned_backend_baseline": "e42b527934ecdf7548ba4a0cde56e50a47466d04",
+  "identity_note": "Assignment refs only; no Git commands run. Tested working bytes identified below.",
+  "source_sha256": {
+    "U15/web/features/org_formal/feature.js": "bbb040c5fea0b4530fac5dc89bf3d68e465cd0f2751a58827f0169e79b224552",
+    "U15/server/features/org_formal/feature.py": "0745b7eed5eab199b8c978ab07b16dd84b50325713aa8f36a2058770ef179efd",
+    "U15/server/features/org_formal/registry.py": "8731029feb6def743cbfac4da8fb0e10259a6d165de589dbb22d6d39d74462da",
+    "U15/contracts/seats.json": "37cb9f171b8e78a14a649e8a3b600e646a63bfd9af68a040fc109b3f039228a0",
+    "U15/tests/features/org_formal/u16_host.py": "00acb9ecb221808ee121e4f0b0d51f72c4c1fd63db222852017458ab76e58500",
+    "U15/tests/features/org_formal/u16-browser.mjs": "eede1fc416dd9240e4a6db2891737afdd8e527a774c5342ce5d7ed1971429a60",
+    "U16/web/features/org_actual/feature.js": "1db45de931d01dc72fca10d37a16249465b77856f737f26c0a53ce353f992588",
+    "U16/server/features/org_actual/feature.py": "8e0d71086f86034c993737d3cc97770586ff312b13c12a872c3c078832d2688b",
+    "U16/tests/features/org_actual/isolated_app.py": "003bef56e08a9702d7f7d9ff6dd4db1279b545cf7e23781f315b0c4495a36d3c",
+    "U16/.local/backend/engineering/parallel_control/ui26_org_actual.py": "0490891bca24b8697a3e836c8ef24c677c7b13b38d57b8cc7155687c267f3d06",
+    "U16/.local/backend/core/assisthub_core/ui26_schema_org_actual.sql": "edcaaf1071bc285e6a1261cb8bd1ac7862938ebcb6a3d712414581087713455d",
+    "U16/.local/backend/core/assisthub_core/store.py": "a17cb752cc054e13e98a56a386d6724aea93cc9f0d48c04ea0e1f1833f6fcdf2",
+    "I0/index.html": "8a4c4d8310c7eea75835213524fc9cc09f5b89969b66a0351efd06b82814b828",
+    "I0/server/app.py": "35dbf9c35b405da855099d008a0c12c270b3fbe8930e1d273f97aef9e7f58689",
+    "I0/web/shell/runtime.js": "02f6e3b664b5cf2d29e59e9dc3557f7cdaab537a85df026fefec8ccb7d48b8db",
+    "I0/web/shell/prototype.js": "23c683a6684ec97b60d4279e33bea6b5b2d0862ca65d3d5356976c1f2572cfca"
+  },
+  "u15_copy_sha256": "bbb040c5fea0b4530fac5dc89bf3d68e465cd0f2751a58827f0169e79b224552",
+  "u15_request_applied": false,
+  "in_memory_product_patch": false,
+  "fixture_mode": false,
+  "evidence_level": "real_isolated_Core_registry_application_with_fixture_observations",
+  "fixed_clock": "2026-10-26T00:00:00+00:00",
+  "python": "3.11.16 (main, Sep  1 2026, 14:08:22) [Clang 22.1.3 ]",
+  "test_proposal": "create-transcribe; create_seat(zhuanxie), version-checked undo",
+  "caller_permission_mutation": false
+}

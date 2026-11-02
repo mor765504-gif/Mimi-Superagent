@@ -1,0 +1,15 @@
+--- a/server/shared/workshop_control.py
++++ b/server/shared/workshop_control.py
+@@
+ class HostBinding:
+     client: object
++    acceptance: object = None
+@@
+         client = binding.client
+         try:
++            if operation in ('workshop_accept.current', 'workshop_accept.dispatch'):
++                if binding.acceptance is None:
++                    raise WorkshopError(503, 'ACCEPTANCE_COMPANION_UNAVAILABLE', 'U19 acceptance companion is not bound')
++                if operation == 'workshop_accept.current':
++                    return binding.acceptance.context(payload['task_id'], identity, payload.get('attempt_id'))
++                return binding.acceptance.dispatch_acceptance(payload, identity)

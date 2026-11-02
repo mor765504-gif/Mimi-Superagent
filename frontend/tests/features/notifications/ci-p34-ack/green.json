@@ -1,0 +1,40 @@
+{
+  "command": [
+    "/private/tmp/ui26-i0-a5-runtime/bin/python",
+    "-B",
+    "-c",
+    "import json,socket,sys,unittest\nfrom pathlib import Path\nfrom unittest.mock import patch\nwith patch.object(socket.socket,'connect',side_effect=AssertionError('network forbidden')), patch.object(socket,'getaddrinfo',side_effect=AssertionError('DNS forbidden')):\n    suite=unittest.defaultTestLoader.loadTestsFromNames(sys.argv[2:])\n    result=unittest.TextTestRunner(verbosity=2).run(suite)\nPath(sys.argv[1]).write_text(json.dumps(dict(run=result.testsRun,failed=len(result.failures),errors=len(result.errors),skipped=len(result.skipped))))\nsys.exit(0 if result.wasSuccessful() and result.testsRun and not result.skipped else 1)\n",
+    "/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m/green-counts.json",
+    "adapters.p34_host.tests.test_g2_identity_boundary"
+  ],
+  "cwd": "/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m/backend",
+  "environment": {
+    "PATH": "/private/tmp/ui26-i0-a5-runtime/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    "HOME": "/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m/home",
+    "TMPDIR": "/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m",
+    "LANG": "en_US.UTF-8",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONPATH": "/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m/backend:/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m/backend/core",
+    "UI26_LAB_ROOT": "/Users/run176504/Documents/Codex/ui26/I0",
+    "UI26_U13_ROOT": "/Users/run176504/Documents/Codex/ui26/I0",
+    "UI26_I0_ROOT": "/Users/run176504/Documents/Codex/ui26/I0",
+    "NO_PROXY": "127.0.0.1,localhost",
+    "HERMES_TELEMETRY_ENABLED": "false",
+    "PIP_NO_INDEX": "1",
+    "GIT_TERMINAL_PROMPT": "0",
+    "npm_config_update_notifier": "false",
+    "npm_config_offline": "true"
+  },
+  "exit": 0,
+  "counts": {
+    "run": 20,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "log": "/private/tmp/ui26-u12-ci-p34-ack-jsit4c4m/green.log",
+  "log_sha256": "85cc3b9a2f653271b73ecb08763e3d19cd788c130821e386b5bf9c62032e0d72",
+  "changed_snapshot_paths": [
+    "adapters/p34_host/tests/test_g2_identity_boundary.py"
+  ]
+}

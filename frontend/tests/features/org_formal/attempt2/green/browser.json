@@ -1,0 +1,122 @@
+{
+  "status": "PASS",
+  "stage": "real_isolated_Core_registry_UI_with_fixture_observations",
+  "checks": [
+    {
+      "name": "real current owners mount without fixture mode or failures",
+      "status": "PASS"
+    },
+    {
+      "name": "formal mode controls survive initial owner render",
+      "status": "PASS"
+    },
+    {
+      "name": "formal registry diagnostics and unknowns retained",
+      "status": "PASS"
+    },
+    {
+      "name": "normal mode click renders U16 controls and fixture observation provenance",
+      "status": "PASS"
+    },
+    {
+      "name": "actual native graph mounted with all four seats",
+      "status": "PASS"
+    },
+    {
+      "name": "native actual graph zoom responds to normal UI click",
+      "status": "PASS"
+    },
+    {
+      "name": "U16 create-seat decision persists to real file; caller permissions unchanged",
+      "status": "PASS"
+    },
+    {
+      "name": "accepted U16 mutation automatically refreshes visible U15 formal list",
+      "status": "PASS"
+    },
+    {
+      "name": "new stable seat details preserve unknown availability and readonly controls",
+      "status": "PASS"
+    },
+    {
+      "name": "formal graph reflects accepted registry without manual refresh",
+      "status": "PASS"
+    },
+    {
+      "name": "U16 correction removes seat and stale selection in visible U15 readback",
+      "status": "PASS"
+    },
+    {
+      "name": "fresh application mount reads corrected persisted registry",
+      "status": "PASS"
+    },
+    {
+      "name": "Core correction receipt survives fresh browser mount",
+      "status": "PASS"
+    },
+    {
+      "name": "iPad native graph and controls fit viewport",
+      "status": "PASS"
+    },
+    {
+      "name": "two real successful decision HTTP requests; no browser exceptions",
+      "status": "PASS"
+    }
+  ],
+  "responses": [
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_formal/registry",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_actual/snapshot",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_formal/registry",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_actual/snapshot",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_actual/decisions",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_formal/registry",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_actual/decisions",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_formal/registry",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_formal/registry",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_actual/snapshot",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_formal/registry",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:18450/api/features/org_actual/snapshot",
+      "status": 200
+    }
+  ],
+  "exceptions": [],
+  "caller_permission_mutation": false,
+  "u15_request_applied": false,
+  "in_memory_product_patch": false,
+  "live": "NOT_RUN",
+  "independent_luna": "NOT_RUN"
+}

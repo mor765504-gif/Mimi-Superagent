@@ -1,0 +1,31 @@
+diff --git a/deploy/mimi_cli/tests/test_public_extract.py b/deploy/mimi_cli/tests/test_public_extract.py
+index ac18dfe9d..5ebd929f4 100644
+--- a/deploy/mimi_cli/tests/test_public_extract.py
++++ b/deploy/mimi_cli/tests/test_public_extract.py
+@@ -22,7 +22,7 @@ PATHS = tuple(DISTRIBUTION_FILES) + tuple('deploy/mimi_cli/'+n for n in CLI_FILE
+     'deploy/hermes/plugins/mimi_memory/'+n for n in PLUGIN_FILES)
+ 
+ 
+-class PublicExtractTests(unittest.TestCase):
++class _PublicExtractFixture:
+     def setUp(self):
+         temp = tempfile.TemporaryDirectory(prefix='public-extract-')
+         self.addCleanup(temp.cleanup)
+@@ -39,6 +39,8 @@ class PublicExtractTests(unittest.TestCase):
+             shutil.copyfile(REPO/name, target)
+         return source
+ 
++
++class CoreFoundationClosureTests(_PublicExtractFixture, unittest.TestCase):
+     def test_current_core_foundation_closure_is_finite_without_ui_activation(self):
+         from assisthub_core.store import MIGRATIONS
+         from deploy.mimi_cli.payload import (
+@@ -67,6 +69,8 @@ class PublicExtractTests(unittest.TestCase):
+             with self.assertRaisesRegex(ValueError, '^payload_core_source_unrecognized$'):
+                 payload(self.base/'refused', 'synthetic')
+ 
++
++class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
+     def test_exact_payload_source_layout_and_generated_plugin_mapping(self):
+         expected_lark = (
+             'adapters/lark_status/__init__.py',

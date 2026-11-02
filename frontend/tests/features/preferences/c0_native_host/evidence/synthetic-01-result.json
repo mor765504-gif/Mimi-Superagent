@@ -1,0 +1,33 @@
+{
+  "case": "synthetic-01",
+  "probe_exit": 1,
+  "probe": {
+    "status": "FAIL",
+    "error_type": "ProbeError",
+    "automatic_retry": false,
+    "code": "C0_host_must_bound_auxiliary_title_calls"
+  },
+  "requests": [],
+  "synthetic_http_errors": [],
+  "source_unchanged": true,
+  "server_closed": true,
+  "boundary": "LOCAL SYNTHETIC LOOPBACK ONLY; no real provider proof",
+  "automatic_retry": false,
+  "lifecycle": {
+    "status": "STARTED",
+    "native_listener_started": false,
+    "selected_runtime": {
+      "model": "synthetic-c0-selected",
+      "provider": "custom",
+      "base_url": "http://127.0.0.1:49629/v1",
+      "context_length": 131072
+    },
+    "output_tokens": 2048,
+    "turn_seconds": 25,
+    "api_max_retries": 1,
+    "admissions": 0,
+    "released": 0,
+    "closed": true
+  },
+  "status": "FAIL"
+}

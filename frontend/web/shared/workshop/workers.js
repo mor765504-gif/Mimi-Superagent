@@ -1,0 +1,34 @@
+// Read projection only. IDs are native attempt/task IDs, never array indexes.
+export const TERMINAL = new Set(['EXITED', 'FAILED', 'CANCELLED', 'SUPERSEDED']);
+export const LABELS = Object.freeze({RESERVED: '已预留', STARTING: '启动中', RUNNING: '在跑',
+  CANCEL_REQUESTED: 'CANCEL_REQUESTED · 等待退出确认', CANCELLED: '已停 · 退出已确认',
+  EXITED: '已退出', FAILED: '失败 · 退出已确认', UNKNOWN: 'UNKNOWN · 仍占资源', SUPERSEDED: '已替代'});
+export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, x =>
+  ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[x]));
+
+export function projectWorkers(snapshot) {
+  return (snapshot.workers || []).map(w => ({...w, id: w.attempt_id, pkg: w.task_id,
+    model: w.model ?? '模型未知', t: new Date(w.observed_at * 1000).toLocaleString(),
+    st: w.state === 'UNKNOWN' ? 'unknown' : w.state === 'CANCEL_REQUESTED' ? 'cancel' :
+      TERMINAL.has(w.state) ? 'done' : 'run', what: LABELS[w.state] ?? w.state}));
+}
+export function workerDetail(worker, snapshot, pending, events = []) {
+  const e = escapeHTML, id = e(worker.attempt_id), task = e(worker.task_id);
+  const busy = ['sending', 'refreshing'].includes(pending?.phase);
+  const label = pending?.phase === 'sending' ? '请求中…' :
+    worker.state === 'UNKNOWN' || pending?.state === 'UNKNOWN' ? LABELS.UNKNOWN :
+    pending?.state === 'CANCEL_REQUESTED' && !TERMINAL.has(worker.state) ? LABELS.CANCEL_REQUESTED :
+    LABELS[worker.state] ?? worker.state;
+  const button = (act, text) => `<button data-act="${act}" data-id="${id}" data-task-id="${task}"${busy ? ' disabled' : ''}>${text}</button>`;
+  return `<div class="d-meta">${e(worker.model)} · ${e(worker.t)}</div>
+    <div class="d-title" role="status">${e(label)}</div>${pending?.error ? `<p class="ro" role="alert">${e(pending.error)}</p>` : ''}<p class="d-p">${e(worker.goal)}</p>
+    <p class="ro">${task} / ${id} · generation ${e(worker.generation)}${worker.current ? '' : ' · 历史 attempt'}</p>
+    <div class="three two">${button('workshop:inspect', '继续查询')}${button('wstop', '停止 Worker')}</div>
+    <p class="ro">${worker.claims.length ? `仍占用 ${worker.claims.length} 项资源` : '当前资源声明为空'}；仅可信退出回执可确认停止。</p>
+    ${TERMINAL.has(worker.state) && worker.claims.length ? button('workshop:release', '释放已退出资源') : ''}
+    <div class="d-h">输入</div><div class="code">${e(JSON.stringify(worker.input, null, 2))}</div>
+    <div class="d-h">交回的东西</div><div class="code">${e(worker.output_refs.join('\n') || '尚无输出引用')}</div>
+    <div class="d-h">运行历史</div><ul class="log">${events.filter(x => x.attempt_id === worker.attempt_id || x.task_id === worker.task_id)
+      .map(x => `<li><time>${e(new Date(x.observed_at * 1000).toLocaleString())}</time><span>${e(x.event_type)} · #${e(x.seq)}</span></li>`).join('') || '<li>当前查询范围没有关联事件</li>'}</ul>
+    <p class="ro">来源 ${e(snapshot.source)} · 观察于 ${e(new Date(snapshot.observed_at * 1000).toLocaleString())}</p>`;
+}

@@ -1,0 +1,153 @@
+{
+  "test": "__main__.CompanionRoutes.test_actual_redo_collect_routes_hold_and_exit_semantics",
+  "evidence_level": "isolated_real_P5_IPC_processes_actual_owner_routes",
+  "candidate_evidence": "U19/U20 positive final candidate NOT_RUN; no Git executed",
+  "incident_input": "explicit synthetic FAIL source",
+  "observations": [
+    {
+      "feature": "workshop_redo",
+      "route": "tasks",
+      "http_status": 200,
+      "result": {
+        "revision": 5,
+        "tasks_count": 1,
+        "attempts_count": 1,
+        "events_count": 5
+      }
+    },
+    {
+      "feature": "workshop_redo",
+      "route": "redo",
+      "http_status": 200,
+      "result": {
+        "status": "pending",
+        "reason": "old_attempt_exit_unconfirmed",
+        "task_id": "task",
+        "old_attempt_id": "attempt-77da688a792f4ea2add01fc3d076edc6",
+        "revision": 6
+      }
+    },
+    {
+      "feature": "workshop_redo",
+      "route": "redo",
+      "http_status": 200,
+      "result": {
+        "status": "pending",
+        "reason": "old_attempt_exit_unconfirmed",
+        "task_id": "task",
+        "old_attempt_id": "attempt-77da688a792f4ea2add01fc3d076edc6",
+        "revision": 7
+      }
+    },
+    {
+      "feature": "workshop_redo",
+      "route": "redo",
+      "http_status": 200,
+      "result": {
+        "status": "pending",
+        "reason": "old_attempt_exit_unconfirmed",
+        "task_id": "task",
+        "old_attempt_id": "attempt-77da688a792f4ea2add01fc3d076edc6",
+        "revision": 7
+      }
+    },
+    {
+      "feature": "workshop_redo",
+      "route": "redo",
+      "http_status": 200,
+      "result": {
+        "status": "started",
+        "task_id": "task",
+        "attempt_id": "attempt-cffa92313bbd456b875743cbca32d4a6",
+        "old_attempt_id": "attempt-77da688a792f4ea2add01fc3d076edc6",
+        "revision": 14
+      }
+    },
+    {
+      "feature": "workshop_redo",
+      "route": "redo",
+      "http_status": 200,
+      "result": {
+        "status": "started",
+        "task_id": "task",
+        "attempt_id": "attempt-cffa92313bbd456b875743cbca32d4a6",
+        "old_attempt_id": "attempt-77da688a792f4ea2add01fc3d076edc6",
+        "revision": 14
+      }
+    },
+    {
+      "feature": "workshop_redo",
+      "route": "collect",
+      "http_status": 200,
+      "result": {
+        "status": "pending",
+        "reason": "durable_terminal_unconfirmed",
+        "task_id": "task",
+        "old_attempt_id": "attempt-cffa92313bbd456b875743cbca32d4a6",
+        "revision": 15
+      }
+    },
+    {
+      "feature": "workshop_redo",
+      "route": "collect",
+      "http_status": 200,
+      "result": {
+        "status": "pending",
+        "reason": "durable_terminal_unconfirmed",
+        "task_id": "task",
+        "old_attempt_id": "attempt-cffa92313bbd456b875743cbca32d4a6",
+        "revision": 16
+      }
+    },
+    {
+      "feature": "workshop_redo",
+      "route": "collect",
+      "http_status": 200,
+      "result": {
+        "status": "pending",
+        "reason": "durable_terminal_unconfirmed",
+        "task_id": "task",
+        "old_attempt_id": "attempt-cffa92313bbd456b875743cbca32d4a6",
+        "revision": 16
+      }
+    },
+    {
+      "feature": "workshop_redo",
+      "route": "collect",
+      "http_status": 200,
+      "result": {
+        "status": "collected",
+        "task_id": "task",
+        "attempt_id": "attempt-cffa92313bbd456b875743cbca32d4a6",
+        "old_attempt_id": "attempt-cffa92313bbd456b875743cbca32d4a6",
+        "revision": 18,
+        "task_state": "BLOCKED"
+      }
+    }
+  ],
+  "final_revision": 19,
+  "tasks": [
+    {
+      "task_id": "task",
+      "state": "READY",
+      "attempt_id": "attempt-cffa92313bbd456b875743cbca32d4a6"
+    }
+  ],
+  "attempts": [
+    {
+      "attempt_id": "attempt-77da688a792f4ea2add01fc3d076edc6",
+      "task_id": "task",
+      "state": "CANCELLED",
+      "generation": 1,
+      "exit_registered": true
+    },
+    {
+      "attempt_id": "attempt-cffa92313bbd456b875743cbca32d4a6",
+      "task_id": "task",
+      "state": "CANCELLED",
+      "generation": 2,
+      "exit_registered": true
+    }
+  ],
+  "claims": []
+}

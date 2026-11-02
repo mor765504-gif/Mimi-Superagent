@@ -1,0 +1,718 @@
+{
+  "fixed_bases": {
+    "lab": "a9a8dbe807e34608bf2ecb0b0e0b674445f91aca",
+    "backend": "f1cc82eecc333c0754b599b8982175ee9570d1f0"
+  },
+  "manifest_sha256": "352ef0ddd8b4d6a0f404b046f73407dffb72b310159bf157b274a50dcc2e5bbf",
+  "inputs": {
+    "status": "PROVISIONAL_REPAIR_WAVE_NOT_ACCEPTED",
+    "created_at": "2026-10-25T23:42:40.233253+00:00",
+    "lab_base": "9ae1cf96d2100e85f8e58ef78d535088d339df36",
+    "backend_base": "6c09ec925395ead87fd97c95198a6c34b3db872d",
+    "shell_head": "a9a8dbe807e34608bf2ecb0b0e0b674445f91aca",
+    "items": [
+      {
+        "id": "U01",
+        "feature_id": "target_role",
+        "lab_head": "d75e1cd6b35f9ca875b74b830d9936aaa1e2faf3",
+        "backend_head": "c9b5f78d1068e9b5f5e18853f9b74a55d0392035",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/1",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U01",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U01/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U01/server/features/target_role/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "\u56fa\u5b9a session/seat/dispatch \u5951\u7ea6\u3001\u62d2\u7edd\u7ed3\u679c\u4e0e\u72ec\u5360\u5199\u96c6\u5373\u53ef\uff1bU15/U02 \u9875\u9762\u5b8c\u6210\u4e0d\u662f\u542f\u52a8\u6761\u4ef6\u3002",
+          "integration_requires": "U07/I0 \u53ef\u4fe1\u8eab\u4efd\u548c\u6d41\u5f0f\u540c\u6e90\u6302\u8f7d\u3001U15 \u6b63\u5f0f seat \u63d0\u4f9b\u8005\u3001\u540c\u7ebf\u5b9a\u5411\u6d3e\u53d1\u63a5\u70b9\u53ef\u7528\u3002",
+          "acceptance_requires": "\u9694\u79bb\u771f\u5b9e Hermes + ControlClient \u5bbf\u4e3b\u3001\u53ef\u6d3e\u53d1\u5c97\u4f4d\u4e0e\u5fc5\u8981\u6a21\u578b\u53ef\u7528\uff1b\u7fa4\u8054\u5408\u884c\u4e3a\u518d\u7ec4\u5408 U02\uff0cU13 \u53ea\u6d88\u8d39\u4e8b\u4ef6\u3002"
+        }
+      },
+      {
+        "id": "U02",
+        "feature_id": "groups",
+        "lab_head": "07e7f68d39ba5429d8c972b1c503debf51a666ba",
+        "backend_head": "71a508929e94eaf649b7feb64e579cd94d2a1c2b",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/5",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U02",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U02/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U02/tests/features/groups/I0-wiring.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "group/session/member \u5951\u7ea6\u3001CRUD/fork fixture \u548c\u72ec\u5360\u5199\u96c6\u56fa\u5b9a\u5373\u53ef\uff0c\u5148\u4e0d\u4f9d\u8d56 U01/U15 \u9875\u9762\u5b8c\u6210\u3002",
+          "integration_requires": "\u540c\u7ebf Core \u7fa4\u6301\u4e45\u5c42\u3001U01 \u539f\u751f\u4f1a\u8bdd/\u53d1\u9001\u3001U15 \u6b63\u5f0f seat \u63d0\u4f9b\u8005\u3001U07 \u53ef\u4fe1 dm/group \u7ed1\u5b9a\u53ef\u7528\u3002",
+          "acceptance_requires": "\u9694\u79bb Core/Hermes \u6d4b\u8bd5\u8d44\u6e90\u548c\u53ef\u6d3e\u53d1\u6210\u5458\uff1b\u7fa4\u5185\u6743\u9650\u3001\u5237\u65b0\u53ca\u5220\u9664\u9694\u79bb\u83b7\u5f97\u771f\u5b9e\u5e94\u7528\u8bc1\u636e\u3002"
+        }
+      },
+      {
+        "id": "U03",
+        "feature_id": "mimi_today_brief",
+        "lab_head": "846001ef0921a7844104a87cd993130b8d8fc92b",
+        "backend_head": "29228778ec9a56d65ab446b30df97166ac15d4da",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/2",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U03",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U03/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U03/tests/features/mimi_today_brief/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "get_brief/\u65e5\u7a0b\u8bfb\u5199\u53ca Feed/Goal/job \u8ba1\u6570\u5951\u7ea6\u56fa\u5b9a\u5373\u53ef\uff0c\u5141\u8bb8\u540c\u5951\u7ea6 fixture \u5e76\u884c\u3002",
+          "integration_requires": "\u73b0\u6709 Core \u8bfb\u5199\u53ef\u8fbe\uff0cU23/U24 \u7684\u771f\u5b9e\u805a\u5408\u8bfb\u53e3\u4e0e U22 job \u914d\u7f6e\u63d0\u4f9b\u8005\u5c31\u7eea\uff0cI0 \u6302\u8f7d schedule.js\u3002",
+          "acceptance_requires": "\u53ef\u4fe1\u6d4b\u8bd5 owner\u3001\u9694\u79bb\u65e5\u5386/job \u6570\u636e\u548c\u5fc5\u8981\u8ba1\u6570\u6765\u6e90\uff1b\u9000\u4f11\u6e90\u9a8c\u6536\u4f7f\u7528\u5305\u542b PR374 \u7684\u5b9e\u9645\u90e8\u7f72\u5019\u9009\uff0c\u5916\u90e8\u53d1\u9001\u53e6\u8bb0 live\u3002"
+        }
+      },
+      {
+        "id": "U04",
+        "feature_id": "mimi_tasks",
+        "lab_head": "6da6e2c6cfe40cc12cc1864680a16730342a637a",
+        "backend_head": "2711a7572ab56ee08a8f92b436d7b38478ca2ada",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/3",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U04",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U04/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U04/tests/features/mimi_tasks/I0-registration.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "task/waiting/subscription \u5b57\u6bb5\u3001\u7248\u672c/\u8bf7\u6c42\u952e\u548c\u5404\u7c7b\u578b\u5904\u7406/\u6062\u590d\u5951\u7ea6\u51bb\u7ed3\u5373\u53ef\uff0c\u53ef\u7528 fixture \u5e76\u884c\u3002",
+          "integration_requires": "U07/I0 \u7684\u53ef\u4fe1 Core \u8c03\u7528\u3001\u540c\u7ebf reopen/\u6062\u590d\u5dee\u91cf\u3001U03 event \u5951\u7ea6\u548c\u5b9e\u9645\u540e\u7aef\u547d\u4ee4\u53ef\u7528\u3002",
+          "acceptance_requires": "\u9694\u79bb Core \u6301\u4e45\u6570\u636e\u4e0e\u771f\u5b9e owner/scope\uff1b\u6240\u6709\u627f\u8bfa\u53ef\u6062\u590d\u7c7b\u578b\u83b7\u5f97\u56de\u8bfb\uff0c\u5916\u90e8\u6295\u5f71\u4ec5\u7ea6\u675f\u5bf9\u5e94\u8282\u70b9\u3002"
+        }
+      },
+      {
+        "id": "U05",
+        "feature_id": "mimi_memory",
+        "lab_head": "bd5e547168b0306da100ec8cf96dc34651469e98",
+        "backend_head": "c64f9c74a24073a6d9695dbaf3458706710c27a8",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/7",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U05",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U05/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U05/server/features/mimi_memory/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "context/snapshot/remember/forget \u4e0e revision \u5951\u7ea6\u56fa\u5b9a\u5373\u53ef\uff1bprovider \u4fee\u590d\u672a\u90e8\u7f72\u4e0d\u963b\u585e UI/fixture \u5f00\u5de5\u3002",
+          "integration_requires": "U07 \u53ef\u4fe1 owner/scope\uff0c\u73b0\u6709 Core/provider \u8c03\u7528\u5165\u53e3\uff0c\u5b9e\u9645\u5019\u9009\u6309\u539f owner \u7ec4\u5408 PR361/368\u3002",
+          "acceptance_requires": "\u9694\u79bb\u771f\u5b9e Core/provider/Hermes \u8bf7\u6c42\u7ec4\u88c5\u73af\u5883\uff1b\u8de8\u4f1a\u8bdd\u4e0b\u4e00\u8f6e\u4f7f\u7528\u5305\u542b\u4fee\u590d\u7684\u5bbf\u4e3b\uff0c\u5916\u90e8\u6a21\u578b live \u4ec5\u5728\u76f8\u5e94\u573a\u666f\u786e\u9700\u65f6\u6267\u884c\u3002"
+        }
+      },
+      {
+        "id": "U06",
+        "feature_id": "mimi_feed_source",
+        "lab_head": "102ab413849c49cc2ad69c3ef96ccf7362646e09",
+        "backend_head": "ed471ba0a4e2466754091b203d9528b3db2d4767",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/4",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U06",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U06/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U06/web/features/mimi_feed_source/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "content_id\u3001FeedItem\u3001provenance \u5951\u7ea6\u56fa\u5b9a\u540e\u5373\u53ef\u7528\u7f13\u5b58 fixture \u5f00\u5de5\uff0c\u4e0d\u7b49\u5916\u90e8\u6765\u6e90\u767b\u5f55\u3002",
+          "integration_requires": "\u542f\u7528\u7684 ai_daily/B\u7ad9\u5b9e\u9645\u8bfb\u53d6\u63d0\u4f9b\u8005\u3001\u540c\u7ebf\u7a33\u5b9a\u6295\u5f71\u3001U01 \u53d1\u9001\u4e0e U07 \u6765\u6e90\u7ed1\u5b9a\u53ef\u7528\uff1bU24 \u53ea\u9700\u5171\u540c ID \u5951\u7ea6\u3002",
+          "acceptance_requires": "\u53d7\u63a7\u771f\u5b9e\u6765\u6e90\u4ea7\u7269\u4e0e Hermes \u6d4b\u8bd5\u4f1a\u8bdd\uff1b\u5916\u90e8\u6700\u65b0\u6293\u53d6\u9700\u5b9e\u9645\u6765\u6e90\u914d\u7f6e/\u6388\u6743\uff0cB\u7ad9\u5fc5\u987b\u663e\u5f0f\u9009\u5b9a\u8fd0\u884c\u7248\u672c\u3002"
+        }
+      },
+      {
+        "id": "U07",
+        "feature_id": "connections",
+        "lab_head": "f61f64e56d17b0ec7d0b153d02f8a6e036a33297",
+        "backend_head": "f08dbcf135cb2499e67c1ae6529ffa50f51e1457",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/6",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U07",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U07/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U07/tests/features/connections/I0-registration.md",
+          "/Users/run176504/Documents/Codex/ui26/U07/server/features/connections/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "\u8eab\u4efd\u3001SourceStatus\u3001\u9010\u6e90\u52a8\u4f5c/\u56de\u6267\u5951\u7ea6\u53ef\u51bb\u7ed3\u5373\u53ef\uff1b\u6765\u6e90\u672a\u767b\u5f55\u4e0d\u963b\u585e UI/adapter fixture\u3002",
+          "integration_requires": "\u4e94\u7c7b\u6765\u6e90\u5b9e\u9645\u64cd\u4f5c\u63d0\u4f9b\u8005\u6216\u540c\u7ebf\u6700\u5c0f\u8865\u9f50\u53ef\u7528\uff1bI0 \u6302\u8f7d\u516c\u5171\u8ba4\u8bc1\uff0cU01 \u8d1f\u8d23\u6d41\u5f0f\u8bed\u4e49\u3002",
+          "acceptance_requires": "\u9010\u6765\u6e90\u771f\u5b9e\u6d4b\u8bd5\u8d26\u53f7/\u914d\u7f6e\u3001\u6709\u6548\u89c2\u5bdf\u548c\u6388\u6743\uff1b\u4e94\u7c7b\u627f\u8bfa\u9010\u9879\u56de\u8bfb\uff0c\u7f3a\u51ed\u636e\u4ec5\u7ea6\u675f\u8be5\u6765\u6e90 live \u8282\u70b9\u3002"
+        }
+      },
+      {
+        "id": "U08",
+        "feature_id": "preferences",
+        "lab_head": "605794fcc43c968a1a27cc6feec191692ddd419c",
+        "backend_head": "8ed6ef9108a34d116aea0fd6b1f9c3f6fb954be6",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/8",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U08",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U08/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U08/tests/features/preferences/I0-registration.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "\u4e09\u4e2a\u5b57\u6bb5\u3001\u65f6\u533a\u3001\u9ed8\u8ba4\u503c\u3001\u8bc4\u5206\u8f93\u5165\u548c\u5b9e\u9645\u6d88\u8d39\u8005\u5951\u7ea6\u660e\u786e\u5373\u53ef\uff1b\u7528\u56fa\u5b9a\u65f6\u949f/\u6765\u6e90 fixture \u5e76\u884c\u3002",
+          "integration_requires": "\u540c\u7ebf Core \u914d\u7f6e\u3001\u5b9e\u9645 B\u7ad9/\u4e3b\u52a8\u63d0\u8bae\u6d88\u8d39\u8005\u53ca\u7f3a\u5931\u52a8\u4f5c\u53ef\u7528\uff1bU07 \u6765\u6e90\u7ed1\u5b9a\uff0cU22 \u8c03\u5ea6\u94a9\u5b50\u548c U06 \u5185\u5bb9\u8eab\u4efd\u53ef\u63a5\u3002",
+          "acceptance_requires": "\u9694\u79bb\u6301\u4e45\u914d\u7f6e\u4e0e\u53ef\u8c03\u7528\u7684\u4e09\u7c7b\u771f\u5b9e\u6d88\u8d39\u8005\uff1bB\u7ad9\u72ec\u7acb\u5019\u9009/\u5b9e\u9645\u8d26\u53f7\u51b3\u5b9a\u76f8\u5173\u5916\u90e8 live\uff0c\u672a\u7ed1\u5b9a\u6d88\u8d39\u8005\u4e0d\u5f97\u62a5\u672c\u7ebf\u5b8c\u6210\u3002"
+        }
+      },
+      {
+        "id": "U09",
+        "feature_id": "attachments",
+        "lab_head": "0d91bb21ebabae685401b2e40e740e480a41b54e",
+        "backend_head": "d77f3da6a0187a3f7c14cc515b23e3587f74f4ca",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/10",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U09",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U09/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U09/tests/features/attachments/I0-registration.md",
+          "/Users/run176504/Documents/Codex/ui26/U09/server/features/attachments/README.md",
+          "/Users/run176504/Documents/Codex/ui26/U09/web/features/attachments/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "upload/staging\u3001\u5b8c\u6574 MaterialRef\u3001\u9636\u6bb5\u56de\u6267\u53ca\u6d88\u606f\u5f15\u7528\u5951\u7ea6\u56fa\u5b9a\u5373\u53ef\uff0c\u53ef\u7528\u53d7\u63a7\u4e34\u65f6\u6587\u4ef6\u5e76\u884c\u3002",
+          "integration_requires": "U07/I0 \u53ef\u4fe1\u4e0a\u4f20\u6302\u8f7d\u3001Core adopt_original/MaterialRegistry/\u539f\u4ef6\u6388\u6743\u8bfb\u53d6\u53ef\u7528\uff0cU01 \u53d1\u9001\u6865\u548c\u65e2\u6709 LinkHost \u63a5\u7ebf\u3002",
+          "acceptance_requires": "\u9694\u79bb\u79c1\u6709 staging/\u6750\u6599\u5b58\u50a8\u3001\u771f\u5b9e\u6d4b\u8bd5\u4f1a\u8bdd\u4e0e\u539f\u4ef6\u8bfb\u56de\uff1b\u5916\u90e8\u94fe\u63a5\u6765\u6e90/\u7b7e\u540d\u5bbf\u4e3b\u53ea\u7ea6\u675f\u76f8\u5e94 live \u8282\u70b9\uff0cU10 \u53ef\u5148\u7528\u672c\u7ebf fixture\u3002"
+        }
+      },
+      {
+        "id": "U10",
+        "feature_id": "asr",
+        "lab_head": "71df96dac56b176833204749d85b8cbb0443398c",
+        "backend_head": "7ced75dbc25584c3d41663b783f2e7f5fd28d03c",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/9",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U10",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U10/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U10/tests/features/asr/INTEGRATION.md",
+          "/Users/run176504/Documents/Codex/ui26/U10/web/features/asr/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "\u51bb\u7ed3 Blob/\u683c\u5f0f\u3001MaterialRef\u3001job/attempt \u548c\u8349\u7a3f\u5f52\u5c5e\u5951\u7ea6\u5373\u53ef\u7528 fixture \u5f00\u5de5\u3002",
+          "integration_requires": "U09 \u7684\u771f\u5b9e\u767b\u8bb0\u5165\u53e3\u3001U01 \u8349\u7a3f\u5f52\u5c5e\u3001I0 \u670d\u52a1\u6ce8\u518c\u53ca\u540c\u7ebf\u683c\u5f0f/\u5bbf\u4e3b companion PR \u53ef\u63a5\u7ebf\u3002",
+          "acceptance_requires": "\u9ea6\u514b\u98ce\u6743\u9650\u3001\u771f\u5b9e\u5904\u7406\u6388\u6743\u3001\u53ef\u7528 ASR provider \u4e0e\u6301\u4e45 store\uff1b\u4e0d\u8981\u6c42\u5176\u4ed6\u524d\u7aef\u5148 ACCEPTED\u3002"
+        }
+      },
+      {
+        "id": "U11",
+        "feature_id": "approval",
+        "lab_head": "bdbe31aa51aa6e85c21fa7a623e6ee061118d5a3",
+        "backend_head": "4e9f90bcbc68c2ef3c8fcbf00a5318547e63ce91",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/11",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U11",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U11/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U11/tests/features/approval/I0-INTEGRATION.md",
+          "/Users/run176504/Documents/Codex/ui26/U11/server/features/approval/README.md",
+          "/Users/run176504/Documents/Codex/ui26/U11/web/features/approval/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "\u539f run/approval \u4e8b\u4ef6\u3001request_id \u6620\u5c04\u548c action receipt \u5951\u7ea6\u51bb\u7ed3\u5373\u53ef\u72ec\u7acb\u5f00\u5de5\u3002",
+          "integration_requires": "U01 \u4f1a\u8bdd\u4e8b\u4ef6\u3001U07 \u8eab\u4efd\u4e0e\u5bbf\u4e3b approval patch\uff1b\u672c\u7ebf\u64a4\u9500\u63a5\u70b9\u9700\u8981\u76f8\u540c\u5019\u9009\u7684 companion PR\u3002",
+          "acceptance_requires": "\u771f\u5b9e Hermes approval/stop \u53ef\u8bbf\u95ee\uff0c\u6d4b\u8bd5\u52a8\u4f5c\u80fd\u4ea7\u751f\u53ef\u8ffd\u6eaf\u6267\u884c\u7ed3\u679c\uff0c\u539f\u627f\u8bfa\u64a4\u9500\u8def\u5f84\u5df2\u5b9e\u73b0\u3002"
+        }
+      },
+      {
+        "id": "U12",
+        "feature_id": "notifications",
+        "lab_head": "70262a593b90115a921727a0be932c955af40966",
+        "backend_head": "30feeb7a471fc83171d628ca0198facc8cd2ff38",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/13",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U12",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U12/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U12/tests/features/notifications/I0-registration.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "notification/outbox/receipt/read_at \u5951\u7ea6\u56fa\u5b9a\u5373\u53ef fixture \u5f00\u5de5\uff0c\u4e0d\u7b49\u5f85\u901a\u77e5\u901a\u9053\u4e0a\u7ebf\u3002",
+          "integration_requires": "\u539f outbox/consumer \u53ef\u8bfb\u3001U07 \u53ef\u4fe1\u901a\u9053\u7ed1\u5b9a\u548c\u672c\u7ebf\u8bfb\u6a21\u578b/\u5df2\u8bfb companion PR \u5b8c\u6210\u63a5\u7ebf\u3002",
+          "acceptance_requires": "\u4e25\u683c\u9001\u8fbe\u9700\u8981\u5305\u542b PR369 \u4fee\u590d\u7684\u6d4b\u8bd5\u5bbf\u4e3b\u53ca\u6709\u6548 remote ACK\uff1b\u5df2\u8bfb\u6301\u4e45\u5316\u5fc5\u987b\u901a\u8fc7\u771f\u5b9e\u5e94\u7528\u5165\u53e3\u3002"
+        }
+      },
+      {
+        "id": "U13",
+        "feature_id": "gu_renderer",
+        "lab_head": "6d0f1b65a7c6e46cc59cfec7ddbbeb932be1cc1f",
+        "backend_head": "c04408dedaee7cace8de8c5bc3eea24a32c2f6e9",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/12",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U13",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U13/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U13/web/features/gu_renderer/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "\u56fa\u5b9a U01 \u4e8b\u4ef6\u3001blocks\u3001catalog \u548c state \u8eab\u4efd\u5373\u53ef\u5e76\u884c\uff1b\u4e0d\u7b49\u5f85\u771f\u5b9e\u6a21\u578b\u7a33\u5b9a\u751f\u6210\u3002",
+          "integration_requires": "U01 \u771f\u5b9e\u6d41/history\u3001\u5df2\u51bb\u7ed3 U14 \u52a8\u4f5c\u5951\u7ea6\u4e0e\u5fc5\u8981\u670d\u52a1\u7aef\u5386\u53f2\u63a5\u70b9\uff1bU14 \u5951\u7ea6 fixture \u5373\u53ef\u6d88\u8d39\uff0c\u4e0d\u7b49 U14/U26 \u5168\u529f\u80fd\u5b8c\u6210\u3002",
+          "acceptance_requires": "\u540c\u4e00\u5019\u9009/\u76ee\u5f55\u7248\u672c\u4e0b\u4e0e U26 \u63d0\u793a\u5bfc\u51fa\u3001U14 \u52a8\u4f5c\u7ec4\u5408\u5b8c\u6210\u771f\u5b9e\u751f\u6210\u2014\u5c55\u793a\u2014\u56de\u4f20\u2014\u5237\u65b0\u6062\u590d\uff1b\u4e0d\u4ee5 GU_EX \u5192\u5145\u6a21\u578b\u63a5\u5165\u3002"
+        }
+      },
+      {
+        "id": "U14",
+        "feature_id": "gu_actions",
+        "lab_head": "00ab13cc10e0356843aeddd85084eb711bc874a5",
+        "backend_head": "102588b0128bf66920cc7c40c865e1ebb7b3ac71",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/18",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U14",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U14/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U14/tests/features/gu_actions/INTEGRATION.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "catalog\u3001blocks\u3001action envelope \u548c stub send \u51bb\u7ed3\u540e\u53ef\u72ec\u7acb\u5f00\u53d1\uff1b\u4e0d\u7b49\u5f85\u6a21\u578b live\u3002",
+          "integration_requires": "U13 renderer/state/gate\u3001U01 \u666e\u901a\u53d1\u9001\u548c\u5386\u53f2\u3001\u6e20\u9053\u9002\u914d\u53ca\u672c\u7ebf companion \u63a5\u70b9\u53ef\u7528\u3002",
+          "acceptance_requires": "\u540c\u4e00\u5019\u9009\u771f\u5b9e\u751f\u6210\u540e\u6539\u72b6\u6001\u5e76\u56de\u53d1\u4e0b\u4e00\u8f6e\uff1b\u5fc5\u8981\u6e20\u9053\u9879\u6709\u771f\u5b9e\u63a5\u6536\u8bc1\u636e\uff0cApp \u9694\u79bb\u548c\u7a33\u5b9a\u6027\u5728\u6d4f\u89c8\u5668\u8bc1\u660e\u3002"
+        }
+      },
+      {
+        "id": "U15",
+        "feature_id": "org_formal",
+        "lab_head": "ef8e026d548bd1b90e7ec460a0b3d4e9e3605b01",
+        "backend_head": "e42b527934ecdf7548ba4a0cde56e50a47466d04",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/14",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U15",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U15/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U15/server/features/org_formal/README.md",
+          "/Users/run176504/Documents/Codex/ui26/U15/web/features/org_formal/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "\u73b0\u6709 schema\u3001\u5171\u4eab seats fixture\u3001\u72ec\u7acb\u5199\u96c6\u6ee1\u8db3\u5373\u53ef\u5f00\u5de5\uff0c\u4e0d\u7b49\u5f85\u771f\u5b9e\u5bbf\u4e3b\u6587\u4ef6\u90e8\u7f72\u3002",
+          "integration_requires": "\u53ef\u4fe1\u8bfb\u8def\u5f84\u3001I0/U07 \u8eab\u4efd\u914d\u7f6e\u548c U01/U02/U16 \u7684\u540c\u7248 seats \u5951\u7ea6\u6d88\u8d39\u5c31\u7eea\u3002",
+          "acceptance_requires": "\u6b63\u5f0f\u6587\u4ef6\u5b58\u5728\u4e14\u53ef\u8bfb\u3001\u6765\u6e90\u7248\u672c\u53ef\u6838\u9a8c\uff1b\u771f\u5b9e\u65b0\u589e/\u505c\u7528\u56de\u8bfb\u4f7f\u7528\u9694\u79bb\u6d4b\u8bd5\u914d\u7f6e\uff0c\u4e0d\u64c5\u6539\u751f\u4ea7\u7ec4\u7ec7\u3002"
+        }
+      },
+      {
+        "id": "U16",
+        "feature_id": "org_actual",
+        "lab_head": "15b1e2a4386013203c02832cc5ccb1cbfd08c16e",
+        "backend_head": "88ae2090e2f487218a361c7158b05a0dce371360",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/16",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U16",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U16/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U16/tests/features/org_actual/INTEGRATION.md",
+          "/Users/run176504/Documents/Codex/ui26/U16/web/features/org_actual/README.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "run/seat/call\u3001\u65f6\u95f4\u7a97/\u8986\u76d6\u4e0e proposal \u51b3\u5b9a\u5951\u7ea6\u56fa\u5b9a\u5373\u53ef\u5f00\u53d1\uff0c\u4e0d\u7b49\u5f85 30 \u5929\u771f\u5b9e\u89c2\u5bdf\u3002",
+          "integration_requires": "U15 seats\u3001\u5386\u53f2\u4e8b\u4ef6\u6e90\u3001\u53ef\u4fe1\u63a7\u5236\u5bbf\u4e3b\u53ca\u672c\u7ebf\u51b3\u5b9a/\u914d\u7f6e\u5199\u56de companion PR\uff1b\u7fa4\u53d8\u66f4\u4f7f\u7528 U02 \u5951\u7ea6\u3002",
+          "acceptance_requires": "\u58f0\u660e\u7a97\u53e3\u6709\u5bf9\u5e94\u8986\u76d6\u8bc1\u636e\uff0ccloud \u6765\u6e90\u65f6\u95f4\u53ef\u9a8c\u8bc1\uff1b\u91c7\u7eb3/\u64a4\u9500\u771f\u5b9e\u5199\u56de\u548c\u5237\u65b0\u56de\u8bfb\u5df2\u5b8c\u6210\u3002"
+        }
+      },
+      {
+        "id": "U17",
+        "feature_id": "workshop_hold_stop",
+        "lab_head": "b965876ec1f94f3e1bcf5385ad27542c7b94495b",
+        "backend_head": "a792bf0c858619a47d514c377f22da65977dc0b2",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/19",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U17",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U17/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U17/server/features/workshop_hold_stop/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "task/attempt\u3001hold/resume \u4e0e\u53d6\u6d88/\u9000\u51fa\u56de\u6267\u5951\u7ea6\u56fa\u5b9a\u5373\u53ef\uff1bU18 \u4e0d\u9700\u7b49\u672c\u7ebf\u9875\u9762\u5b8c\u6210\u624d\u80fd\u7528\u65e2\u6709\u540e\u7aef\u539f\u8bed\u3002",
+          "integration_requires": "\u771f\u5b9e ControlClient/Supervisor \u7ed1\u5b9a\u3001\u5171\u4eab workshop_control \u9002\u914d\u53ca\u672c\u7ebf hold/resume companion PR \u53ef\u63a5\u7ebf\u3002",
+          "acceptance_requires": "\u9694\u79bb\u5bbf\u4e3b\u53ef\u542f\u52a8\u5e76\u6838\u9a8c\u771f\u5b9e\u8fdb\u7a0b\uff0cconfirm_exit \u53ef\u767b\u8bb0\uff0cclaims \u91ca\u653e\u53ef\u8bfb\uff1b\u672a\u77e5\u72b6\u6001\u4e0d\u5f97\u88ab\u8ba1\u4f5c\u505c\u6b62\u901a\u8fc7\u3002"
+        }
+      },
+      {
+        "id": "U18",
+        "feature_id": "workshop_redo",
+        "lab_head": "284264f161a03368b9b1179aebfb351945801640",
+        "backend_head": "75492eeecb7d2a85dfe061968f5cbb42f66c138c",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/15",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U18",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U18/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U18/server/features/workshop_redo/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "\u73b0\u6709\u72b6\u6001\u8fb9\u3001attempt/\u8d44\u6e90/claim/start \u53ca\u65b0\u4efb\u52a1\u5173\u8054\u5951\u7ea6\u51bb\u7ed3\u5373\u53ef\uff1b\u4e0d\u7b49\u5f85 U17 \u6309\u94ae\u9a8c\u6536\u3002",
+          "integration_requires": "U17 \u552f\u4e00\u5bbf\u4e3b\u9002\u914d\u3001\u771f\u5b9e Store/Supervisor \u548c\u672c\u7ebf\u91cd\u6d3e\u7f16\u6392 companion PR\uff1bU19\u2013U21 \u4f7f\u7528\u540c\u4e00\u5bf9\u8c61\u8eab\u4efd\u3002",
+          "acceptance_requires": "confirm_exit\u3001\u8d44\u6e90\u91ca\u653e\u3001ClaimTask/start_controlled \u4e0e\u771f\u5b9e runner \u5df2\u7ed1\u5b9a\uff1b\u4e24\u79cd\u91cd\u6d3e\u8def\u5f84\u53ca\u6536\u96c6\u5747\u6709\u5e94\u7528\u8bc1\u636e\u3002"
+        }
+      },
+      {
+        "id": "U19",
+        "feature_id": "workshop_accept",
+        "lab_head": "7efcdf8d4391947e48792de5329b4a9f6d439b12",
+        "backend_head": "64e5ed536a0656a45d8a50dc57b71cf5cc468857",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/17",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U19",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U19/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U19/server/features/workshop_accept/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "\u56fa\u5b9a\u6e90\u7801\u3001candidate/evidence \u5b57\u6bb5\u53ca\u53ea\u8bfb runner fixture\uff1b\u4e0d\u7b49\u5f85 U18 \u9875\u9762\u9a8c\u6536\u3002",
+          "integration_requires": "U17 \u63a7\u5236\u5bbf\u4e3b\u9002\u914d\u3001I0 \u6ce8\u518c\u3001\u5b9e\u9645 Integration \u4e0e Store gate \u7ed1\u5b9a\uff1b\u9700\u540e\u7aef\u5dee\u91cf\u65f6\u5173\u8054\u540c\u7ebf companion PR\u3002",
+          "acceptance_requires": "\u9694\u79bb\u5019\u9009\u4ed3\u5e93\u3001\u53ef\u6267\u884c\u7684\u65e2\u6709\u68c0\u67e5\u3001\u72ec\u7acb\u53ef\u4fe1 producer \u548c\u5f53\u524d candidate\uff1b\u4e0e U18\u2192U19 \u7ec4\u5408\u6838\u5bf9\u8eab\u4efd\u3002"
+        }
+      },
+      {
+        "id": "U20",
+        "feature_id": "workshop_deliver",
+        "lab_head": "0820c4f7e7ecc49733a84074c72d4cb596771bb8",
+        "backend_head": "fe52d57f622c58a830537baadfdde4bddce0ea97",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/25",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U20",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U20/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U20/server/features/workshop_deliver/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "\u660e\u786e\u9694\u79bb Git \u76ee\u6807\u3001target/action/version \u4e0e receipt fixture\uff1b\u4e0d\u7b49\u5f85 U19 \u524d\u7aef\u9875\u9762\u901a\u8fc7\u3002",
+          "integration_requires": "U17 \u63a7\u5236\u9002\u914d\u3001I0 \u547d\u540d finalizer/\u6388\u6743\u6ce8\u518c\u3001U19 candidate/evidence \u8f93\u51fa\uff1b\u4ea7\u7269\u8bfb\u53d6\u5bf9\u63a5 U09\u3002",
+          "acceptance_requires": "\u9694\u79bb\u76ee\u6807\u771f\u5b9e CAS \u6267\u884c\u548c readback\u3001\u6388\u6743\u4ea7\u7269\u5b58\u50a8\uff1b\u7ec4\u5408 U19\u2192U20\uff0c\u5916\u90e8 live \u4ec5\u9a8c\u8bc1\u5df2\u6388\u6743\u76ee\u6807\u3002"
+        }
+      },
+      {
+        "id": "U21",
+        "feature_id": "workshop_flags",
+        "lab_head": "3c42329064ba421230d51b3f48515b07bf323b80",
+        "backend_head": "89090e7cff99044ad1e1a17d5a4c2121194253e8",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/22",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U21",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U21/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U21/tests/features/workshop_flags/I0-registration.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "incident/decision/supersedes\u3001\u7248\u672c\u4e0e\u52a8\u4f5c\u5b57\u6bb5 fixture\uff1b\u4e0d\u7b49\u5f85 U18 \u9875\u9762\u6216 live monitor\u3002",
+          "integration_requires": "U17 \u63a7\u5236\u9002\u914d\u3001\u540c\u7ebf\u51b3\u5b9a\u6301\u4e45\u5316 companion PR\u3001I0 \u516c\u5171\u6ce8\u518c\uff1b\u91cd\u505a\u51fa\u53e3\u5bf9\u63a5 U18\u3002",
+          "acceptance_requires": "\u771f\u5b9e\u7591\u70b9/\u4e8b\u4ef6\u8bfb\u6e90\u3001\u6301\u4e45\u4e8b\u52a1\u53ca\u91cd\u8f7d\u56de\u8bfb\uff1b\u91cd\u505a\u7ec4\u5408\u8def\u5f84\u9700\u8981 U18 \u7684\u771f\u5b9e attempt \u8f6c\u6362\u3002"
+        }
+      },
+      {
+        "id": "U22",
+        "feature_id": "routines_guard",
+        "lab_head": "be2c5d1c7e0c628d138639efdc45340331979e9a",
+        "backend_head": "88936bd7168cabc2f154bfa63f002d2b483c3c94",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/20",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U22",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U22/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U22/tests/features/routines_guard/I0-registration.md",
+          "/Users/run176504/Documents/Codex/ui26/U22/server/features/routines_guard/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "provider/job_id\u3001\u8ba1\u6570\u4e0e\u65f6\u95f4\u53e3\u5f84 fixture\u3001\u53ef\u63a7\u65f6\u949f\uff1b\u53ef\u4e0e U07/U11 \u5e76\u884c\u3002",
+          "integration_requires": "\u771f\u5b9e jobs/timer \u9002\u914d\u3001Core guard \u5b58\u50a8\u3001\u5b9e\u9645\u63d0\u793a\u6d88\u8d39\u8005\u3001I0 \u6ce8\u518c\uff1bquota.js \u63a5\u73b0\u6709 monitor/ledger\u3002",
+          "acceptance_requires": "\u9694\u79bb job/timer \u53ef\u8bfb\u5199\uff0c\u91cd\u542f\u540e\u7b56\u7565\u4ecd\u751f\u6548\uff1b\u6765\u6e90\u8eab\u4efd\u4e0e U07\u3001\u5fc5\u8981\u5ba1\u6279\u8bed\u4e49\u4e0e U11 \u7ec4\u5408\u3002"
+        }
+      },
+      {
+        "id": "U23",
+        "feature_id": "mimi_goals",
+        "lab_head": "c9a598358e2632a345897ebf8f34806fde41d7e8",
+        "backend_head": "b139587bcdcef8917e00fb86d1c67ad30d584529",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/21",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U23",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U23/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U23/tests/features/mimi_goals/INTEGRATION.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "\u672c\u7ebf Goal/Step \u6700\u5c0f\u5951\u7ea6\u53ca\u539f\u751f\u6d88\u606f fixture\uff1b\u65e0\u9700\u7b49\u5f85\u53e6\u4e00\u5957\u76ee\u6807\u7cfb\u7edf\u6216\u804a\u5929\u9875\u9762\u5b8c\u6210\u3002",
+          "integration_requires": "\u540c\u7ebf Core companion PR\u3001I0 \u8fc1\u79fb/\u670d\u52a1\u6ce8\u518c\u3001U07 owner \u7ed1\u5b9a\uff1b\u63a8\u8fdb\u51fa\u53e3\u63a5 U01\u3002",
+          "acceptance_requires": "\u771f\u5b9e Core \u6301\u4e45\u5316\u4e0e\u91cd\u542f\u56de\u8bfb\u3001\u771f\u5b9e\u4f1a\u8bdd\u53d1\u9001\uff1bU03 \u6458\u8981\u548c U01 \u63a8\u8fdb\u53ea\u505a\u53d7\u5f71\u54cd\u7ec4\u5408\u3002"
+        }
+      },
+      {
+        "id": "U24",
+        "feature_id": "mimi_feed_state",
+        "lab_head": "55e246d6cc38dad993855b33813b4fbe444e7a43",
+        "backend_head": "4867db4e5ff4e773d722e249cd9f49e6ddb831e0",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/23",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U24",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U24/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U24/tests/features/mimi_feed_state/integration-request.md",
+          "/Users/run176504/Documents/Codex/ui26/U24/web/features/mimi_feed_state/CONTRACT.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "U06 content_id \u5951\u7ea6\u4e0e\u56fa\u5b9a\u5185\u5bb9 fixture\uff1b\u4e0d\u7b49\u771f\u5b9e\u6293\u53d6\u6216\u6765\u6e90\u9875\u9762\u9a8c\u6536\u3002",
+          "integration_requires": "\u540c\u7ebf Core companion PR\u3001I0 \u8fc1\u79fb/\u6ce8\u518c\u3001U06 \u771f\u5b9e\u8eab\u4efd\u3001U07 owner\uff1b\u53ef\u9009\u4e60\u60ef\u4ea4\u70b9\u5bf9\u63a5 U08\u3002",
+          "acceptance_requires": "\u771f\u5b9e\u5185\u5bb9 ID \u8054\u8c03\u3001Core \u5199\u56de\u4e0e\u91cd\u8f7d/\u5e76\u53d1\u56de\u8bfb\uff1bU03 \u672a\u8bfb\u6458\u8981\u4f7f\u7528\u540c\u4e00\u96c6\u5408\u53e3\u5f84\u3002"
+        }
+      },
+      {
+        "id": "U25",
+        "feature_id": "chat_feedback",
+        "lab_head": "4e409d5cc90cd8138c95ec1e8f0d053bccf07b29",
+        "backend_head": "487c06c57e6e81a278b096aa293f5fb6d281202d",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/24",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U25",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U25/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U25/tests/features/chat_feedback/I0-registration.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "\u539f\u751f\u52a9\u624b\u6d88\u606f ID fixture \u4e0e\u6700\u5c0f\u8bc4\u4ef7\u5951\u7ea6\uff1b\u4e0d\u9700\u8981\u53cd\u9988\u5206\u6790\u7cfb\u7edf\u3002",
+          "integration_requires": "\u540c\u7ebf Core companion PR\u3001I0 \u8fc1\u79fb/\u6ce8\u518c\u3001U01 \u8eab\u4efd/history\u3001U07 owner \u4e0e\u771f\u5b9e\u6d88\u606f\u5f52\u5c5e\u9a8c\u8bc1\u3002",
+          "acceptance_requires": "\u771f\u5b9e\u52a9\u624b\u6d88\u606f\u548c\u53ef\u6821\u9a8c\u4f1a\u8bdd\u5f52\u5c5e\u3001\u6301\u4e45\u670d\u52a1\u91cd\u8f7d\uff1b\u4e3b\u804a/\u4fa7\u804a\u5207\u6362\u7ec4\u5408\u53ea\u9a8c\u53d7\u5f71\u54cd\u8def\u5f84\u3002"
+        }
+      },
+      {
+        "id": "U26",
+        "feature_id": "gu_injection",
+        "lab_head": "ede34ac717abc332020a27edbec2194d16c2dbfe",
+        "backend_head": "607e393841a0c95b84774e0b30cfa3dc587c899d",
+        "lab_pr": "https://github.com/mor765504-gif/mimi-ui-integration-lab/pull/26",
+        "lab_tree": "/Users/run176504/Documents/Codex/ui26/U26",
+        "backend_tree": "/Users/run176504/Documents/Codex/ui26/U26/.local/backend",
+        "wiring_documents": [
+          "/Users/run176504/Documents/Codex/ui26/U26/tests/features/gu_injection/producer-wiring-request.md",
+          "/Users/run176504/Documents/Codex/ui26/U26/server/features/gu_injection/INTEGRATION.md"
+        ],
+        "three_dependencies": {
+          "start_requires": "U13 catalog/\u5757\u534f\u8bae\u548c U14 action \u8bed\u4e49\u51bb\u7ed3\uff0c\u4f7f\u7528\u73b0\u670916\u6807\u7b7e\u53ca prompt \u6355\u83b7 fixture\uff1b\u4e09\u7ebf\u53ef\u5e76\u884c\u3002",
+          "integration_requires": "U13 catalog.js/renderer\u3001U14 action/fallback\u3001U01 \u6d88\u606f\u53d1\u9001\u3001I0/U07 \u53ef\u4fe1 channel/profile \u4e0e Hermes \u63a5\u70b9\u3002",
+          "acceptance_requires": "\u771f\u5b9e\u6a21\u578b\u901a\u9053\u3001\u53ef\u89c2\u6d4b\u7684\u80fd\u529b\u7248\u672c\u6ce8\u5165\u548c\u540c\u5019\u9009 U13/U14\uff1b\u5b8c\u6210\u4e00\u6b21\u751f\u6210\u2192\u63a7\u4ef6\u2192\u4e0b\u4e00\u8f6e\u7ec4\u5408\u3002"
+        }
+      }
+    ],
+    "upstream_dependencies": [
+      {
+        "pr": 369,
+        "head": "dbb2856a91266847e2d4f10c726ed036f702a28b",
+        "scope": "strict remote ACK and direct receipt caller closure; actual patch in private results/upstream-369.patch"
+      },
+      {
+        "pr": 374,
+        "head": "b3cf0b6f4968a3965933b536a1b36d4b7fe37c36",
+        "scope": "only relevant brief prompt/checker producer compatibility; U03 carries a scoped checker patch; do not merge unrelated deployment/history docs"
+      }
+    ],
+    "pending_owner_updates": [
+      "U03",
+      "U05 independent recheck",
+      "U06",
+      "U09",
+      "U10",
+      "U11",
+      "U12 tests",
+      "U13",
+      "U18",
+      "U20",
+      "U21",
+      "U22"
+    ],
+    "rules": "Only a fixed input combination; not an additional mutable ledger. C0 sole STATE remains authoritative. No production changes/external sends.",
+    "backend_candidate_base": "f1cc82eecc333c0754b599b8982175ee9570d1f0"
+  },
+  "repos": {
+    "lab": {
+      "branch": "codex/ui26-i0",
+      "head": "f5a0a7630f929402c7c2c06a9a492f33cd982e5f",
+      "fingerprints": {
+        "tests/integration/ui26/native_checks.py": "94ea646c085c4856e8d75b15cf171f9b42c80d2af7fb266d66f12efc2eaf97a8",
+        "tests/integration/ui26/native_host_checks.py": "6cbd34be8fbd5b41d29b25a6aeb190d0356517eafb284bdc4847f8be56e78d04",
+        "tests/integration/vps/native-requirements.txt": "4513cc994b52fc705cbb64fee3ac5714f933874022c2c38460b39d3b73658b7f",
+        "tests/integration/vps/stage-native.sh": "cf05bbaa6eaa3e8375c63c3e7035333258d9119d1c166c432bcf564e3a253b35",
+        "server/shared/ui26_host.py": "9d99e494f9675a3006c7ce442d9277cd1f581ca9bacdfb8651789ede167a54a5",
+        "tests/integration/ui26/isolated_host.py": "8ce801a16d6bac05bc85a9a618c6b528851304a9e76ee87e47673f0d527199e6",
+        "tests/integration/ui26/test_candidate.py": "256e808f6868813afb9b65d87b49f02bd9d4ac706a1d99cdacb15d6bf489ed48",
+        "tests/integration/vps/README.md": "fe6241f03a0f46493dd26a21669be338f9294535a75a5b7fd46e269102cc0745",
+        "tests/integration/ui26/test_owner_gates.py": "6fa4c3836886065fd22ced414fe3db38aa308c3075a0d8241fbdee9e07cd9701"
+      },
+      "all_exact_heads_ancestors": true
+    },
+    "backend": {
+      "branch": "codex/ui26-i0-backend",
+      "head": "0533e3566fccb559f7d3dd513e9bb2b4a122b25f",
+      "fingerprints": {
+        "core/assisthub_core/tools/registry.py": "0d395c3742489ba7fedfed682dae3569200ccffe9f0b014cc91dd0dc04ee9999",
+        "deploy/mimi_cli/ui26_host.py": "2739369e9a7483692a9972d267b61588be56bff4374ffc836b47097e1ac207a5",
+        "core/tests/test_ui26_mimi_today_brief.py": "029ef2af82542babd8eed49589b45e9a696ee9e8386e8496785f2622a4d9b75a"
+      },
+      "all_exact_heads_ancestors": true
+    }
+  },
+  "state_sha256": "ca6b479998fea3bf1a4b929f32a8d9b7c0930012b71d9e147718a4c5082a8325",
+  "owner_snapshot": [
+    {
+      "id": "U01",
+      "state": "RUNNING",
+      "head": "d75e1cd6b35f9ca875b74b830d9936aaa1e2faf3",
+      "backend_head": "c9b5f78d1068e9b5f5e18853f9b74a55d0392035"
+    },
+    {
+      "id": "U02",
+      "state": "REVIEW_READY",
+      "head": "07e7f68d39ba5429d8c972b1c503debf51a666ba",
+      "backend_head": "71a508929e94eaf649b7feb64e579cd94d2a1c2b"
+    },
+    {
+      "id": "U03",
+      "state": "REVIEW_READY",
+      "head": "846001ef0921a7844104a87cd993130b8d8fc92b",
+      "backend_head": "29228778ec9a56d65ab446b30df97166ac15d4da"
+    },
+    {
+      "id": "U04",
+      "state": "REVIEW_READY",
+      "head": "6da6e2c6cfe40cc12cc1864680a16730342a637a",
+      "backend_head": "2711a7572ab56ee08a8f92b436d7b38478ca2ada"
+    },
+    {
+      "id": "U05",
+      "state": "REVIEW_READY",
+      "head": "bd5e547168b0306da100ec8cf96dc34651469e98",
+      "backend_head": "c64f9c74a24073a6d9695dbaf3458706710c27a8"
+    },
+    {
+      "id": "U06",
+      "state": "REVIEW_READY",
+      "head": "102ab413849c49cc2ad69c3ef96ccf7362646e09",
+      "backend_head": "ed471ba0a4e2466754091b203d9528b3db2d4767"
+    },
+    {
+      "id": "U07",
+      "state": "RUNNING",
+      "head": "f61f64e56d17b0ec7d0b153d02f8a6e036a33297",
+      "backend_head": "f08dbcf135cb2499e67c1ae6529ffa50f51e1457"
+    },
+    {
+      "id": "U08",
+      "state": "REVIEW_READY",
+      "head": "605794fcc43c968a1a27cc6feec191692ddd419c",
+      "backend_head": "8ed6ef9108a34d116aea0fd6b1f9c3f6fb954be6"
+    },
+    {
+      "id": "U09",
+      "state": "REVIEW_READY",
+      "head": "0d91bb21ebabae685401b2e40e740e480a41b54e",
+      "backend_head": "d77f3da6a0187a3f7c14cc515b23e3587f74f4ca"
+    },
+    {
+      "id": "U10",
+      "state": "REVIEW_READY",
+      "head": "71df96dac56b176833204749d85b8cbb0443398c",
+      "backend_head": "7ced75dbc25584c3d41663b783f2e7f5fd28d03c"
+    },
+    {
+      "id": "U11",
+      "state": "RUNNING",
+      "head": "bdbe31aa51aa6e85c21fa7a623e6ee061118d5a3",
+      "backend_head": "4e9f90bcbc68c2ef3c8fcbf00a5318547e63ce91"
+    },
+    {
+      "id": "U12",
+      "state": "REVIEW_READY",
+      "head": "438fedc0f84931cd812143aadb43311b500d2479",
+      "backend_head": "30feeb7a471fc83171d628ca0198facc8cd2ff38"
+    },
+    {
+      "id": "U13",
+      "state": "REVIEW_READY",
+      "head": "6d0f1b65a7c6e46cc59cfec7ddbbeb932be1cc1f",
+      "backend_head": "c04408dedaee7cace8de8c5bc3eea24a32c2f6e9"
+    },
+    {
+      "id": "U14",
+      "state": "REVIEW_READY",
+      "head": "00ab13cc10e0356843aeddd85084eb711bc874a5",
+      "backend_head": "102588b0128bf66920cc7c40c865e1ebb7b3ac71"
+    },
+    {
+      "id": "U15",
+      "state": "RUNNING",
+      "head": "ef8e026d548bd1b90e7ec460a0b3d4e9e3605b01",
+      "backend_head": "e42b527934ecdf7548ba4a0cde56e50a47466d04"
+    },
+    {
+      "id": "U16",
+      "state": "REVIEW_READY",
+      "head": "15b1e2a4386013203c02832cc5ccb1cbfd08c16e",
+      "backend_head": "88ae2090e2f487218a361c7158b05a0dce371360"
+    },
+    {
+      "id": "U17",
+      "state": "REVIEW_READY",
+      "head": "b965876ec1f94f3e1bcf5385ad27542c7b94495b",
+      "backend_head": "a792bf0c858619a47d514c377f22da65977dc0b2"
+    },
+    {
+      "id": "U18",
+      "state": "REVIEW_READY",
+      "head": "284264f161a03368b9b1179aebfb351945801640",
+      "backend_head": "75492eeecb7d2a85dfe061968f5cbb42f66c138c"
+    },
+    {
+      "id": "U19",
+      "state": "REVIEW_READY",
+      "head": "7efcdf8d4391947e48792de5329b4a9f6d439b12",
+      "backend_head": "64e5ed536a0656a45d8a50dc57b71cf5cc468857"
+    },
+    {
+      "id": "U20",
+      "state": "REVIEW_READY",
+      "head": "0820c4f7e7ecc49733a84074c72d4cb596771bb8",
+      "backend_head": "fe52d57f622c58a830537baadfdde4bddce0ea97"
+    },
+    {
+      "id": "U21",
+      "state": "REVIEW_READY",
+      "head": "3c42329064ba421230d51b3f48515b07bf323b80",
+      "backend_head": "89090e7cff99044ad1e1a17d5a4c2121194253e8"
+    },
+    {
+      "id": "U22",
+      "state": "RUNNING",
+      "head": "be2c5d1c7e0c628d138639efdc45340331979e9a",
+      "backend_head": "88936bd7168cabc2f154bfa63f002d2b483c3c94"
+    },
+    {
+      "id": "U23",
+      "state": "REVIEW_READY",
+      "head": "c9a598358e2632a345897ebf8f34806fde41d7e8",
+      "backend_head": "b139587bcdcef8917e00fb86d1c67ad30d584529"
+    },
+    {
+      "id": "U24",
+      "state": "REVIEW_READY",
+      "head": "55e246d6cc38dad993855b33813b4fbe444e7a43",
+      "backend_head": "4867db4e5ff4e773d722e249cd9f49e6ddb831e0"
+    },
+    {
+      "id": "U25",
+      "state": "REVIEW_READY",
+      "head": "4e409d5cc90cd8138c95ec1e8f0d053bccf07b29",
+      "backend_head": "487c06c57e6e81a278b096aa293f5fb6d281202d"
+    },
+    {
+      "id": "U26",
+      "state": "REVIEW_READY",
+      "head": "ede34ac717abc332020a27edbec2194d16c2dbfe",
+      "backend_head": "607e393841a0c95b84774e0b30cfa3dc587c899d"
+    }
+  ],
+  "native": {
+    "commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "source_url": "https://codeload.github.com/NousResearch/hermes-agent/tar.gz/c07501ec411b5364e5b12b7258c25a6a4c758545",
+    "archive_sha256": "400f709e740521c52f78c5af8e1360016319b0d74d633ff7c70fddc473831ba2",
+    "patched": {
+      "gateway/platforms/api_server.py": "22cbe68e28623db5d952e2106c12a8601c14bb04f183785c7a6d006eed933236",
+      "agent/turn_finalizer.py": "5e3735c2651bedcd757d559eb2215233efa1f4c7e03caf08081407b5d64d8300",
+      "agent/turn_context.py": "d7246df8b2b821040602b90f26c5ca36970004e3c379d44a31aa0c61c215d60d",
+      "gateway/platforms/api_server_runs.py": "970e6a4b6ea2ea599ebc2800c9b503f0d614c9ce29b97e0557e671661989268f",
+      "agent/tool_executor.py": "515676a9173e0ff4c7475d87ff2783a81f60bec00165650f34635a259ff2c981",
+      "tools/approval_gateway_wait.py": "1c08bc976f30c4a8f0d0f6ed5b5cccaea5858dea71c8b08e07c3c0ff0cc2d716",
+      "tools/terminal_tool.py": "abaaa92f9a31a20c5665da435fcc5cc5b0704c541def895f576c4abffeaea555",
+      "ui26_message_identity.py": "62fa7eb185892e13e9bc2d33ee5bddd50f56bfdc01a11c4561d30f004a60fdd9"
+    }
+  },
+  "created_at": "2026-10-25T23:53:35.811195+00:00",
+  "owner_head_changes": {
+    "state_sha256": "8da0b51fff3ab85fbc0d83de76b100bfd4dcf7f802746aea11a39a5826aef556",
+    "changes": [
+      {
+        "id": "U07",
+        "state": "RUNNING",
+        "lab_head": "e57db9d1c7ae414970c26ade009e134c391dd739",
+        "backend_head": "97b14a138cdee6c55a8a351946f6124a32b3eb9f"
+      },
+      {
+        "id": "U12",
+        "state": "REVIEW_READY",
+        "lab_head": "438fedc0f84931cd812143aadb43311b500d2479",
+        "backend_head": "30feeb7a471fc83171d628ca0198facc8cd2ff38"
+      }
+    ]
+  },
+  "scope": "LOCAL_FIXED_OBJECT_MERGES_PLUS_UNCOMMITTED_I0_SHARED_DELTA; C0 owns commits/publication and independent Luna High review"
+}

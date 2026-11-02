@@ -1,0 +1,63 @@
+{
+  "baseline": "4a38aa458891032ccad0ceaa3c8ecd980df467d7 + uncommitted U26 scoped files",
+  "environment": {
+    "node": "v26.10.0",
+    "python": "Python 3.9.6"
+  },
+  "receipts": [
+    {
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/features/gu_injection",
+        "-p",
+        "test_*.py",
+        "-v"
+      ],
+      "exit_status": 0,
+      "output": "tests/features/gu_injection/python.log",
+      "status": "PASS"
+    },
+    {
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".local/backend/tests/ui26/gu_injection",
+        "-p",
+        "test_*.py",
+        "-v"
+      ],
+      "exit_status": 0,
+      "output": "tests/features/gu_injection/backend.log",
+      "status": "PASS"
+    },
+    {
+      "command": [
+        "node",
+        "--test",
+        "tests/features/gu_injection/test_export.mjs",
+        "tests/features/gu_injection/test_composition.mjs"
+      ],
+      "exit_status": 0,
+      "output": "tests/features/gu_injection/node.log",
+      "status": "PASS"
+    }
+  ],
+  "direct_source_sha256": {
+    "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui/catalog.js": "ace8061728fb0021eb66dc0a000decb80204f98ea1a0c8c17c7b7a8ff45ebdd4",
+    "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui/blocks.js": "2e70d3b997748ad9bb410f6987d3cd3d837a28989317f465d0fb233b99497a53",
+    "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui/renderer.js": "a6da873e4a35ca208321e9c5c02aacc159c098242c82601ee92d2c8498ff2f6c",
+    "/Users/run176504/Documents/Codex/ui26/U13/web/shared/genui-state.js": "2dde77b03d3b84993c6eb6a8a817cf2bcd7e9f8d802d783af3288dcc5f67bed0",
+    "/Users/run176504/Documents/Codex/ui26/U14/web/features/gu_actions/actions.js": "def5386db9e56cc00ec41f1e7a7763dd65291726fe5f58d6fc7bac61eea8d423",
+    "/Users/run176504/Documents/Codex/ui26/sources/hermes-api_server.py": "34c7ceacd2d3029ca70b6c9bd42246457ff7ab408d996831dc5f05ca03851948",
+    "/Users/run176504/Documents/Codex/ui26/I0/server/app.py": "38d774c8fbdc80fff2ea25e6ca05faf19c87caeb740c4cfdfa4f0bf50aeb7573"
+  },
+  "evidence_level": "fixture + isolated_actual_Hermes_method_and_I0_App; no model/no network",
+  "independent_acceptance": "NOT_RUN; C0 dispatches Luna"
+}

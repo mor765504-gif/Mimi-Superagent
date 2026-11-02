@@ -1,0 +1,24 @@
+{
+  "command": [
+    "/private/tmp/ui26-i0-a5-runtime/bin/python",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "core/tests",
+    "-p",
+    "test_ui26_routines_guard.py",
+    "-v"
+  ],
+  "cwd": "/private/tmp/ui26-u22-ci-40315115754-a5/backend",
+  "env_overrides": {
+    "PYTHONPATH": "/private/tmp/ui26-u22-ci-40315115754-a5/backend/core",
+    "UI26_LAB_ROOT": "/private/tmp/ui26-u22-ci-40315115754-a5/ui",
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "exit": 1,
+  "stop_requested_before": false,
+  "stop_requested_after": false,
+  "test_sha256": "77764ef4840125d692b23859315588aa657dc897dea2e8041f63aec607dfd1ca",
+  "log_sha256": "ae9199b499dba4ca690d99ebd181e56d63bdf2821f3075c3e493c8149b1de50b"
+}

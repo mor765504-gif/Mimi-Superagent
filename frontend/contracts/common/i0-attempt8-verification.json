@@ -1,0 +1,433 @@
+{
+  "candidate": "i0-attempt8-candidate.json",
+  "candidate_sha256": "ff37ee83b037829617da67d7ba844b528a8b6f14fada9419d303b07ed828dd39",
+  "environment": {
+    "os": "Darwin",
+    "arch": "arm64",
+    "python": "3.11.16",
+    "node": "26.10.0",
+    "Linux_current_combination": "NOT_RUN C0 execution"
+  },
+  "command_journal": {
+    "path": ".local/i0-attempt8/commands.jsonl",
+    "sha256": "f8b88ace0b5272638bdbaf121fdf90b0244e840102342df57b8ea2240ba1b36c"
+  },
+  "commands": [
+    {
+      "name": "patch",
+      "command": [
+        "$PYTHON",
+        "-c",
+        "from pathlib import Path; from deploy.mimi_cli.ui26_host import prepare_native_sources; print(prepare_native_sources(Path(\".local/i0-attempt8/native-patched\")))"
+      ],
+      "cwd": "$LAB",
+      "exit": 1,
+      "started_at": 1792975119.191772,
+      "ended_at": 1792975119.347617,
+      "stdout": ".local/i0-attempt8/logs/patch.log",
+      "stdout_sha256": "140cf24f387bb8cbd04fa79c363e8987648e4af9e64e687e284446165d06d7bc"
+    },
+    {
+      "name": "patch-after-runtime",
+      "command": [
+        "$PYTHON",
+        "-c",
+        "from pathlib import Path; from deploy.mimi_cli.ui26_host import prepare_native_sources; print(prepare_native_sources(Path(\".local/i0-attempt8/native-patched\")))"
+      ],
+      "cwd": "$LAB",
+      "exit": 1,
+      "started_at": 1792975133.65929,
+      "ended_at": 1792975133.746472,
+      "stdout": ".local/i0-attempt8/logs/patch-after-runtime.log",
+      "stdout_sha256": "ce16e291dbb7711ac000dc1d012d3f2aff9a6b886b3d69269c3167a1faf67d04"
+    },
+    {
+      "name": "patch-flat-archive",
+      "command": [
+        "$PYTHON",
+        "-c",
+        "from pathlib import Path; from deploy.mimi_cli.ui26_host import prepare_native_sources; print(prepare_native_sources(Path(\".local/i0-attempt8/native-final\")))"
+      ],
+      "cwd": "$LAB",
+      "exit": 0,
+      "started_at": 1792975162.8932018,
+      "ended_at": 1792975163.2861052,
+      "stdout": ".local/i0-attempt8/logs/patch-flat-archive.log",
+      "stdout_sha256": "39a7644e8126dacb94b7c1b11c0452511e2cbeb8b040d7e068873abae3416528"
+    },
+    {
+      "name": "shared-asr",
+      "command": [
+        "$PYTHON",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/integration/ui26",
+        "-p",
+        "test_asr_shared.py",
+        "-v"
+      ],
+      "cwd": "$LAB",
+      "exit": 1,
+      "started_at": 1792975194.915752,
+      "ended_at": 1792975196.322488,
+      "stdout": ".local/i0-attempt8/logs/shared-asr.log",
+      "stdout_sha256": "2dd7c1819ccd54bd6fa11338cd32a8416e1e865bd8ec80ab61e84cc9d5634ecf"
+    },
+    {
+      "name": "shared-asr-native",
+      "command": [
+        "$PYTHON",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/integration/ui26",
+        "-p",
+        "test_asr_shared.py",
+        "-v"
+      ],
+      "cwd": "$LAB",
+      "exit": 0,
+      "started_at": 1792975240.906154,
+      "ended_at": 1792975245.242218,
+      "stdout": ".local/i0-attempt8/logs/shared-asr-native.log",
+      "stdout_sha256": "0bbcc1f44db2dc4b9493ca689601118c74676e9fa0a452bb427c62a057006248"
+    },
+    {
+      "name": "model-asr-leaves",
+      "command": [
+        "$PYTHON",
+        "tools/run-ui26-model.py",
+        "--python",
+        "$PYTHON",
+        "--backend",
+        ".local/backend",
+        "--native",
+        ".local/i0-attempt8/native-final",
+        "--state-root",
+        "/tmp/ui26-model-asr-a8",
+        "--fake-model",
+        "--fake-asr",
+        "--self-check"
+      ],
+      "cwd": "$LAB",
+      "exit": 0,
+      "started_at": 1792975251.9942,
+      "ended_at": 1792975257.8161101,
+      "stdout": ".local/i0-attempt8/logs/model-asr-leaves.log",
+      "stdout_sha256": "27fea02afe36feba44b0a08efd70128c4d28e22bb2b759a857ad8d6767e2a192"
+    },
+    {
+      "name": "asr-browser",
+      "command": [
+        "node",
+        "tests/integration/ui26/asr-browser-check.mjs"
+      ],
+      "cwd": "$LAB",
+      "exit": 1,
+      "started_at": 1792975297.564542,
+      "ended_at": 1792975304.835528,
+      "stdout": ".local/i0-attempt8/logs/asr-browser.log",
+      "stdout_sha256": "d2a67f55df318cffca27a38b9916342a8521fbb30cbb22bd5c4f786163947815"
+    },
+    {
+      "name": "asr-browser-corrected-expression",
+      "command": [
+        "node",
+        "tests/integration/ui26/asr-browser-check.mjs"
+      ],
+      "cwd": "$LAB",
+      "exit": 0,
+      "started_at": 1792975322.301845,
+      "ended_at": 1792975329.530306,
+      "stdout": ".local/i0-attempt8/logs/asr-browser-corrected-expression.log",
+      "stdout_sha256": "fe1eba7a81b729dbb52ea0d1542e700b3e5ffe0779f2646d4f143ff5396848e6"
+    },
+    {
+      "name": "common-native-asr",
+      "command": [
+        "env",
+        "-i",
+        "PATH=$PATH",
+        "HOME=$LAB/.local/i0-attempt8/home",
+        "HERMES_HOME=$LAB/.local/i0-attempt8/hermes",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "PYTHONNOUSERSITE=1",
+        "PYTHONPATH=$LAB/.local/backend:$LAB/.local/backend/core:$LAB",
+        "UI26_NATIVE_ROOT=$LAB/.local/i0-attempt8/native-final",
+        "UI26_EVIDENCE_DIR=.local/i0-attempt8",
+        "$PYTHON",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/integration/ui26",
+        "-p",
+        "test_*.py",
+        "-v"
+      ],
+      "cwd": "$LAB",
+      "exit": 0,
+      "started_at": 1792975312.688313,
+      "ended_at": 1792975330.729873,
+      "stdout": ".local/i0-attempt8/logs/common-native-asr.log",
+      "stdout_sha256": "79bec0b58263bb92068b7069cd7613ca2aa082f5a64eb8955942f50daeb71e2c"
+    },
+    {
+      "name": "native-patch-combination",
+      "command": [
+        "env",
+        "-i",
+        "PATH=$PATH",
+        "HOME=$LAB/.local/i0-attempt8/home",
+        "HERMES_HOME=$LAB/.local/i0-attempt8/hermes",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "PYTHONPATH=$LAB/.local/backend:$LAB/.local/backend/core:$LAB",
+        "UI26_NATIVE_ROOT=$LAB/.local/i0-attempt8/native-final",
+        "UI26_NATIVE_ORIGINAL=$LAB/.local/i0-attempt8/native-clean",
+        "$PYTHON",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/integration/ui26",
+        "-p",
+        "native_producers.py",
+        "-k",
+        "patch_orders",
+        "-v"
+      ],
+      "cwd": "$LAB",
+      "exit": 0,
+      "started_at": 1792975367.852554,
+      "ended_at": 1792975368.6204228,
+      "stdout": ".local/i0-attempt8/logs/native-patch-combination.log",
+      "stdout_sha256": "067b9944c57bd2b5bea15ff7ffa3cbd84b0205a10fd473af619758ece6479228"
+    },
+    {
+      "name": "inherited-fd-combined",
+      "command": [
+        "env",
+        "-i",
+        "PATH=$PATH",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "UI26_NATIVE_ROOT=$LAB/.local/i0-attempt8/native-final",
+        "$PYTHON",
+        "tests/integration/ui26/credential_handle_check.py"
+      ],
+      "cwd": "$LAB",
+      "exit": 0,
+      "started_at": 1792975366.695352,
+      "ended_at": 1792975372.24058,
+      "stdout": ".local/i0-attempt8/logs/inherited-fd-combined.log",
+      "stdout_sha256": "2d802d516ae8cd99c497a33e4b1aef74ed45247dbc4a21e6865af082fac56b71"
+    },
+    {
+      "name": "legacy-native-host",
+      "command": [
+        "env",
+        "-i",
+        "PATH=$PATH",
+        "HOME=$LAB/.local/i0-attempt8/home",
+        "HERMES_HOME=$LAB/.local/i0-attempt8/hermes",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "PYTHONPATH=$LAB/.local/backend:$LAB/.local/backend/core:$LAB",
+        "UI26_NATIVE_ROOT=$LAB/.local/i0-attempt8/native-final",
+        "UI26_EVIDENCE_DIR=.local/i0-attempt8",
+        "$PYTHON",
+        "tests/integration/ui26/native_host_checks.py",
+        "-v"
+      ],
+      "cwd": "$LAB",
+      "exit": 0,
+      "started_at": 1792975409.0057092,
+      "ended_at": 1792975410.911812,
+      "stdout": ".local/i0-attempt8/logs/legacy-native-host.log",
+      "stdout_sha256": "88f0ef787d670061d004312722f5552543b97d7b74d16b0867510287fe5a7b62"
+    },
+    {
+      "name": "native-asr-final-entry",
+      "command": [
+        "env",
+        "-i",
+        "PATH=$PATH",
+        "HOME=$LAB/.local/i0-attempt8/home",
+        "HERMES_HOME=$LAB/.local/i0-attempt8/hermes",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "PYTHONPATH=$LAB/.local/backend:$LAB/.local/backend/core:$LAB",
+        "UI26_NATIVE_ROOT=$LAB/.local/i0-attempt8/native-final",
+        "$PYTHON",
+        "tests/integration/ui26/native_asr_checks.py",
+        "-v"
+      ],
+      "cwd": "$LAB",
+      "exit": 0,
+      "started_at": 1792975439.674879,
+      "ended_at": 1792975444.0211918,
+      "stdout": ".local/i0-attempt8/logs/native-asr-final-entry.log",
+      "stdout_sha256": "ba8b71d662bc3c7aac25bda17236f80d317a33dd4f2aa7213fa372f44924c7eb"
+    },
+    {
+      "name": "common-default-without-native-env",
+      "command": [
+        "env",
+        "-i",
+        "PATH=$PATH",
+        "HOME=$LAB/.local/i0-attempt8/home",
+        "HERMES_HOME=$LAB/.local/i0-attempt8/hermes",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "PYTHONPATH=$LAB/.local/backend:$LAB/.local/backend/core:$LAB",
+        "UI26_EVIDENCE_DIR=.local/i0-attempt8",
+        "$PYTHON",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/integration/ui26",
+        "-p",
+        "test_*.py",
+        "-v"
+      ],
+      "cwd": "$LAB",
+      "exit": 0,
+      "started_at": 1792975440.797846,
+      "ended_at": 1792975455.34131,
+      "stdout": ".local/i0-attempt8/logs/common-default-without-native-env.log",
+      "stdout_sha256": "0361e1adb4281331b60b09950f4c332a66fd72de6396ddbeff7da8eb2c1205d4"
+    },
+    {
+      "name": "asr-browser-final",
+      "command": [
+        "node",
+        "tests/integration/ui26/asr-browser-check.mjs"
+      ],
+      "cwd": "$LAB",
+      "exit": 0,
+      "started_at": 1792975460.12128,
+      "ended_at": 1792975467.64573,
+      "stdout": ".local/i0-attempt8/logs/asr-browser-final.log",
+      "stdout_sha256": "e3b53a5a63d63bc629e78c645f08b835e858b1a3782f412363c91cb3ffe3eda2"
+    }
+  ],
+  "browser": {
+    "path": ".local/i0-attempt8/asr-browser-final/report.json",
+    "sha256": "0cb59ebbb90f53ef76ab9c6132c7f9d971fedb440483877d3975036eedef5fe4",
+    "boundary": "FULL_NATIVE_ASR_WITH_FAKE_PROVIDER_LEAF",
+    "checks": [
+      {
+        "name": "all 25 features mount on collected native ASR host",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "upload and prepare do not submit or insert transcript",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "explicit submit completes original attempt once",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "asynchronous transcript cannot enter another current draft",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "matching original U01 draft receives transcript",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "repeated resume inserts original attempt only once",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "actual refresh restores same U01 draft without duplicate insert",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "ASR never sends native chat on either session",
+        "status": "PASS",
+        "actual": true
+      },
+      {
+        "name": "one provider dispatch and zero native messages on shutdown",
+        "status": "PASS",
+        "actual": {
+          "boundary": "NATIVE_CORE_MM_WITH_FAKE_ASR_PROVIDER_ONLY",
+          "provider_calls": 1,
+          "native_messages": 0
+        }
+      }
+    ],
+    "exceptions": 0,
+    "source_before": {
+      "lab": {
+        "head": "102059736e7f1220fe7b0e7f63d058e8c1a3585e",
+        "files": {
+          "tests/integration/ui26/asr-browser-check.mjs": "1d949b14eb9a3e0e0fa07b54a64b5588c8241ac2f7be8e3217936f0553d456ce",
+          "tests/integration/ui26/asr_candidate.py": "d35e892df8e0b4ea38eb07bd3bc96564be3f9afddd769f646c5cf1b3418263df",
+          "tests/integration/ui26/native_asr_checks.py": "261390730a19b63e6cea2bc2032c35b8c3b522ac45cbac46bc9c9166945f7ec7",
+          "tests/integration/ui26/credential_handle_check.py": "4a0ebe75819edd9129167355fd150a051e3077327f0fb2caa1b08cfddc19f894",
+          "tests/integration/ui26/model_host.py": "88e6d5ce85948d2043e75c24ebe2ec7406b77ced4dec353fef7139ee6aa484b2",
+          "tools/run-ui26-model.py": "97312891c1c65f0ab921791c83fc6f6f82539f92de9efdd9f66417e46dc22fe6"
+        }
+      },
+      "backend": {
+        "head": "7f91141b005846f1522e2c6875c5aa5e9b2e0d29",
+        "files": {
+          "deploy/mimi_cli/ui26_host.py": "38c6af4fe36461280b40a06a5355ed76ce81730c9b95816ca7b8f4447861ee98"
+        }
+      }
+    },
+    "source_after": {
+      "lab": {
+        "head": "102059736e7f1220fe7b0e7f63d058e8c1a3585e",
+        "files": {
+          "tests/integration/ui26/asr-browser-check.mjs": "1d949b14eb9a3e0e0fa07b54a64b5588c8241ac2f7be8e3217936f0553d456ce",
+          "tests/integration/ui26/asr_candidate.py": "d35e892df8e0b4ea38eb07bd3bc96564be3f9afddd769f646c5cf1b3418263df",
+          "tests/integration/ui26/native_asr_checks.py": "261390730a19b63e6cea2bc2032c35b8c3b522ac45cbac46bc9c9166945f7ec7",
+          "tests/integration/ui26/credential_handle_check.py": "4a0ebe75819edd9129167355fd150a051e3077327f0fb2caa1b08cfddc19f894",
+          "tests/integration/ui26/model_host.py": "88e6d5ce85948d2043e75c24ebe2ec7406b77ced4dec353fef7139ee6aa484b2",
+          "tools/run-ui26-model.py": "97312891c1c65f0ab921791c83fc6f6f82539f92de9efdd9f66417e46dc22fe6"
+        }
+      },
+      "backend": {
+        "head": "7f91141b005846f1522e2c6875c5aa5e9b2e0d29",
+        "files": {
+          "deploy/mimi_cli/ui26_host.py": "38c6af4fe36461280b40a06a5355ed76ce81730c9b95816ca7b8f4447861ee98"
+        }
+      }
+    }
+  },
+  "gates": {
+    "shared_asr": "PASS 4",
+    "asr_browser": "PASS 9, exactly one provider dispatch, zero native messages",
+    "common_default": "PASS 14 without native env requirement",
+    "combined_native_model_asr": "PASS local fake model API journey",
+    "inherited_FD": "PASS three actual AIAgent turns; 4096 output/4 iterations, no tools/MCP/fallbacks; secret absent argv/logs/files",
+    "legacy_native_host": "PASS 2; school issuer still denies browser originals",
+    "native_patch_composition": "PASS 1 idempotence",
+    "full_native_browser": "a7 FAIL retained; no a8b head to trigger rerun",
+    "source_scope_accepted_baselines": "preserved at original SHA",
+    "fixed_Linux_U07_U11_U22_brief_receipts": "C0 reports PASS at their original baselines, not rerun or relabelled",
+    "Luna_High": "NOT_RUN C0-owned",
+    "four_group_independent_RC": "NOT_RUN C0-owned",
+    "CI": "NOT_RUN C0-owned",
+    "real_external_model_ASR_recipients": "NOT_RUN",
+    "Bili_numeric_policies_rating_producer": "pending user decisions/source"
+  },
+  "publication": {
+    "new_shared_commit_push": false,
+    "reserved_owner": "C0",
+    "floating_main_fetched_or_merged": false,
+    "updated_base_supplied": false,
+    "production": false
+  }
+}

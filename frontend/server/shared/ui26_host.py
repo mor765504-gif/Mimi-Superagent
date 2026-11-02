@@ -1,0 +1,124 @@
+"""Single root for actual UI26 composition on an existing Core authority.
+
+In-process mode reuses CoreServiceHost.store; it never opens a lab business DB.
+All native providers, session verification and configuration are host inputs.
+"""
+from pathlib import Path
+
+from server.app import App
+from server.auth.host import HostSessions
+from server.shared.transport import ApiError
+
+
+class PrivilegedClient:
+    """In-process equivalent of the owner socket for a trusted root only."""
+    def __init__(self, core_host):
+        self.host = core_host
+
+    def call(self, operation, request=None):
+        return self.host.call(operation, request or {}, privileged=True)
+
+
+def _bind_finance_approval_actions(service, approval_actions):
+    """Compose an explicit host-owned admitter into an existing Core adapter."""
+    if approval_actions is None:
+        return service
+    from server.features.enterprise_finance.feature import HostFinance
+    if not isinstance(service, HostFinance) or not callable(getattr(approval_actions, 'admit', None)):
+        raise ValueError('finance_approval_host_binding_required')
+    return HostFinance(service.host_call, service.selector_for_auth, approval_actions=approval_actions)
+
+
+def create_application(core_host, *, root, identity_for, verify_session,
+                       native_for, selectors, target_role=None,
+                       native_session_stores=None,
+                       preference_profiles=None, memory_grants=(),
+                       genui_capability_provider=None, services=None, finance_approval_actions=None, **ports):
+    from deploy.mimi_cli.ui26_host import compose, MemoryPort, NativeSessionOwnership
+    from server.features.mimi_today_brief.adapter import BoundCoreTools
+    from server.features.mimi_memory.feature import MemoryBackend
+    from server.features.preferences.core_client import CorePreferences
+    app = App(root=Path(root), fixture=False)
+    ownership = NativeSessionOwnership(native_session_stores) if native_session_stores else None
+    selector_scopes = {}
+    for scope, selector in selectors.items():
+        if selector in selector_scopes and selector_scopes[selector] != scope:
+            raise ValueError('selector_must_have_one_trusted_scope')
+        selector_scopes[selector] = scope
+    def current_identity(selector):
+        facts = identity_for(selector)
+        if not facts or selector_scopes.get(selector) != (facts.get('principal'), facts.get('profile')):
+            return None
+        if ownership is not None and facts.get('authenticated') is True:
+            facts = {**facts, 'allowed_sessions': list(dict.fromkeys([
+                *(facts.get('allowed_sessions') or []), *ownership.sessions(facts),
+            ]))}
+        groups = app.services.get('groups', {}).get('core')
+        if facts.get('authenticated') is True and groups is not None:
+            # U02 owns durable group/side session mappings. Project only this
+            # principal/profile's active Core mappings into the shared U07 facts
+            # consumed by U01/U13/U26; never grant browser-supplied session IDs.
+            owned = groups.call('list', {}, facts)
+            facts = {**facts, 'allowed_sessions': list(dict.fromkeys([
+                *(facts.get('allowed_sessions') or []), *(item['session_id'] for item in owned),
+            ]))}
+        return facts
+    current = HostSessions(verify_session, current_identity)
+    # Deferred lookup invokes the SAME U01 sender after feature registration.
+    def u01_request(method, path, body=None, *, identity):
+        sender = app.services.get('u01_authenticated_request')
+        if sender is None:
+            raise ApiError(503, 'U01_UNAVAILABLE', 'Native U01 sender is not registered')
+        return sender(method, path, body, identity=identity)
+    app.services.update(compose(core_host, lab_root=root, identity_for=current_identity,
+        native_for=native_for, u01_request=u01_request,
+        preference_profiles=preference_profiles, **ports))
+    app.services['connections_auth'] = current
+    # Host-only resolver for native callbacks: use the same current native/Core
+    # scope as browser admission, including revocable group/side mappings.
+    app.services['ui26.identity_for'] = current_identity
+    app.services['ui26.core_tools'] = BoundCoreTools(app.services['ui26.tool_contexts'])
+    client = PrivilegedClient(core_host)
+    # U08's exact client is principal-keyed, with profiles verified by the host.
+    # Refuse ambiguous mappings instead of selecting one profile silently.
+    principal_selectors = {}
+    for (principal, profile), selector in selectors.items():
+        if principal in principal_selectors and principal_selectors[principal] != selector:
+            raise ValueError('preferences_requires_one_trusted_profile_per_principal')
+        principal_selectors[principal] = selector
+    app.services['preferences'] = CorePreferences(client, principal_selectors)
+    app.services['mimi_memory'] = MemoryBackend(MemoryPort(core_host), memory_grants)
+    if genui_capability_provider is not None:
+        app.services['genui_capability_provider'] = genui_capability_provider
+    config = dict(target_role or {})
+    config['hermes_for'] = native_for
+    # U01 alone parses native events; publish them to the same repository and
+    # current trusted identity whose native-history verifier authorizes controls.
+    if 'observe_session_event' in config:
+        raise ValueError('duplicate_native_session_observer')
+    config['observe_session_event'] = app.services['gu_renderer'].observe
+    if ownership is not None:
+        if 'grant_session' in config:
+            raise ValueError('duplicate_native_session_ownership')
+        config['grant_session'] = ownership.grant_session
+    from server.features.groups.feature import authorize_session
+    config['authorize_session'] = lambda auth, sid: authorize_session(app, auth, sid)
+    if 'registry' not in config and app.services.get('org_formal'):
+        from server.features.org_formal.registry import RegistryReader
+        registry = app.services['org_formal']
+        config['registry'] = lambda: RegistryReader(registry['registry_path'],
+            source_kind=registry['source_kind'], source_id=registry['source_id']).read()
+    app.services['target_role'] = config
+    for name, value in (services or {}).items():
+        if name in app.services:
+            raise ValueError('duplicate_host_service:' + name)
+        app.services[name] = value
+    if finance_approval_actions is not None:
+        app.services['enterprise_finance'] = _bind_finance_approval_actions(app.services.get('enterprise_finance'), finance_approval_actions)
+    app.register_features()
+    # HTTP JSON capacity includes base64 expansion of the actual Core policy.
+    materials = app.services.get('attachments')
+    if materials is not None:
+        app.max_body_bytes = max(app.max_body_bytes,
+            4 * ((materials.max_bytes + 2) // 3) + 1024 * 1024)
+    return app

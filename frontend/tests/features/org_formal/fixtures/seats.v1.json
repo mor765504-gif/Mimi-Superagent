@@ -1,0 +1,125 @@
+{
+  "contract_version": "seats.v1",
+  "source": {
+    "kind": "fixture",
+    "id": "u15-shared-fixture",
+    "readable": true
+  },
+  "version": "sha256:caff4ff04a5ef16cd04b09afd82f0b57c80323d2aab616114480f237b6751922",
+  "as_of": "2026-10-25T17:36:28.078457+00:00",
+  "seats": [
+    {
+      "id": "fixture-root",
+      "name": "同名岗位",
+      "layer": "middle",
+      "parent": null,
+      "status": "active",
+      "purpose": "固定契约测试入口",
+      "called_via": [],
+      "entry": {
+        "kind": "hermes"
+      },
+      "model": "fixture-model",
+      "memory": {
+        "scope": "fixture"
+      },
+      "permissions": {
+        "read": true,
+        "external_send": "ask"
+      },
+      "spawn": {
+        "temps_only": true
+      },
+      "budget": {
+        "currency": "USD",
+        "daily": 1
+      },
+      "seat_id": "fixture-root",
+      "runtime_availability": "unknown"
+    },
+    {
+      "id": "fixture-paused",
+      "name": "同名岗位",
+      "layer": "core",
+      "parent": "fixture-root",
+      "called_via": [
+        "fixture-root"
+      ],
+      "status": "paused",
+      "seat_id": "fixture-paused",
+      "runtime_availability": "unknown"
+    },
+    {
+      "id": "fixture-archived",
+      "name": "历史岗位",
+      "layer": "support",
+      "parent": "fixture-root",
+      "status": "archived",
+      "seat_id": "fixture-archived",
+      "runtime_availability": "unknown"
+    }
+  ],
+  "instances": null,
+  "diagnostics": [
+    {
+      "path": "seats[1].entry",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[1].model",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[1].memory",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[1].permissions",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[1].spawn",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[1].budget",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[2].entry",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[2].model",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[2].memory",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[2].permissions",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[2].spawn",
+      "message": "Not configured",
+      "severity": "warning"
+    },
+    {
+      "path": "seats[2].budget",
+      "message": "Not configured",
+      "severity": "warning"
+    }
+  ]
+}
