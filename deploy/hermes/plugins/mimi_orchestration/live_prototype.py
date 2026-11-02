@@ -50,7 +50,7 @@ def main():
         get_plugin_manager().discover_and_load()
         runner=GatewayRunner(load_gateway_config())
         report={'mode':args.mode,'source_head':args.source_head,'driver_scheduling_calls':0,'provider_mocked':False,
-                'capacity':2,'configured_main':cfg.get('model',{}).get('default'),
+                'capacity':cfg['mimi_orchestration']['resource_capacities']['live-slots'],'configured_main':cfg.get('model',{}).get('default'),
                 'configured_provider':cfg.get('model',{}).get('provider'),
                 'configured_child':cfg.get('delegation',{}).get('model'),
                 'configured_child_provider':cfg.get('delegation',{}).get('provider'),
