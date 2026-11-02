@@ -379,11 +379,13 @@ class HostPolicy:
         turn, parent, cfg, capacity, _, context = resolved
         recovery = binding.get('recovery_context')
         refs = binding.get('context_refs', [])
+        child_context = context.copy()
+        child_context.run(_TURN.set, None)  # native children are not the C0 ingress owner
         return dict(parent_agent=parent, goal=binding['goal'],
                     context=json.dumps({'context_refs': refs, 'recovery_context': recovery}, ensure_ascii=False),
                     credentials_cfg=cfg, max_async_children=capacity,
                     session_key=turn.session_key, origin_ui_session_id=turn.session_id,
-                    origin_session_id=turn.session_id, scope_context=context.copy())
+                    origin_session_id=turn.session_id, scope_context=child_context)
 
 
 class GatewayService:

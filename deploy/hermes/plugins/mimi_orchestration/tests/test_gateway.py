@@ -408,3 +408,24 @@ if __name__=='__main__' and '--native-scenario' in sys.argv:
     asyncio.run(native_scenarios())
 if __name__=='__main__' and '--cold-scenario' in sys.argv:
     asyncio.run(cold_scenario())
+
+
+def test_child_scope_clears_c0_capability_without_mutating_parent(tmp_path):
+    from mimi_orchestration.gateway import _TURN
+    from contextvars import ContextVar
+    scope=ContextVar('profile_fixture')
+    token=scope.set('authorized-profile')
+    turn,parent=turn_and_parent(tmp_path)
+    owner=(object(),turn,parent)
+    c0=_TURN.set(owner)
+    try:
+        policy=HostPolicy(object(),settings(tmp_path))
+        ctx=policy.authorize_context(turn,parent)
+        binding=dict(ctx,execution_profile_ref='inherit',environment_ref='test',goal='test')
+        child=policy.resolve_native(binding)['scope_context']
+        assert child.run(_TURN.get) is None
+        assert child.run(scope.get)=='authorized-profile'
+        assert _TURN.get() is owner
+        assert policy.parents[(ctx['principal_ref'],ctx['scope_ref'])][3].run(_TURN.get) is owner
+    finally:
+        _TURN.reset(c0);scope.reset(token)
