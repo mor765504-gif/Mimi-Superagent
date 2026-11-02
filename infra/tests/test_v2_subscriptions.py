@@ -47,8 +47,9 @@ class RenderTests(unittest.TestCase):
         baseline = types.ModuleType('legacy_subscription_baseline')
         exec(compile(source, 'frozen-legacy-subs.py', 'exec'), baseline.__dict__)
         # The intended legacy deltas since the freeze are the forced-HK
-        # routing layer and the Taiwan -> Korea relay rename; feed both to the
-        # frozen renderer and keep every other byte pinned.
+        # routing layer, the Taiwan -> Korea relay rename and claude.com;
+        # apply only those approved deltas and keep every other byte pinned.
+        baseline.AI_DOMAINS.insert(baseline.AI_DOMAINS.index('claude.ai') + 1, 'claude.com')
         policy = baseline.routing_policy
         baseline.routing_policy = types.SimpleNamespace(
             load_gfw_snapshot=policy.load_gfw_snapshot,
