@@ -1,0 +1,136 @@
+{
+  "workflow_run": "https://github.com/mor765504-gif/assisthub/actions/runs/41459142607",
+  "scope": "read-only B receipt metadata; no model call or result mutation",
+  "events": [
+    {
+      "attempt_count": 1,
+      "disposition": "OPEN",
+      "expected_present": true,
+      "generation": 1,
+      "goal_contains_expected": true,
+      "repair_kind": "result_verification_failed",
+      "resume_requested": false,
+      "revision": 1,
+      "stage": "B_task",
+      "stop_requested": false,
+      "waiting_reason": "WAIT_INPUT"
+    },
+    {
+      "dependency_count": 0,
+      "required_input_ids": [],
+      "stage": "B_current_basis",
+      "task_revision": 1
+    },
+    {
+      "basis": {
+        "dependency_count": 0,
+        "required_input_ids": [],
+        "task_revision": 1
+      },
+      "current": true,
+      "launch_epoch": 1,
+      "phase": "TERMINAL",
+      "quiet": true,
+      "reconciled_epoch": 2,
+      "stage": "B_attempt"
+    },
+    {
+      "basis": {
+        "dependency_count": 0,
+        "required_input_ids": [],
+        "task_revision": 1
+      },
+      "current_attempt": true,
+      "stage": "B_result",
+      "valid": true,
+      "verification_error": null,
+      "verified": false
+    },
+    {
+      "native_ref": {
+        "delegation_id": "mimi-93cd0e70ed1a4dd6b5a7dd9687127400",
+        "instance_id": "58b9baa0167d4401b3b18d895bc1489d"
+      },
+      "phase": "TERMINAL",
+      "stage": "B_native_binding"
+    },
+    {
+      "matched_steps": 2,
+      "requests": 2,
+      "stage": "B_request_evidence",
+      "steps": 2
+    },
+    {
+      "basis": {
+        "dependency_count": 0,
+        "required_input_ids": [],
+        "task_revision": 1
+      },
+      "error_class": null,
+      "kind": "execution_started",
+      "matching_step": null,
+      "native_seq": 1,
+      "stage": "B_native_event"
+    },
+    {
+      "basis": {
+        "dependency_count": 0,
+        "required_input_ids": [],
+        "task_revision": 1
+      },
+      "error_class": null,
+      "kind": "request_included",
+      "matching_step": true,
+      "native_seq": 2,
+      "stage": "B_native_event"
+    },
+    {
+      "basis": {
+        "dependency_count": 0,
+        "required_input_ids": [],
+        "task_revision": 1
+      },
+      "error_class": null,
+      "kind": "request_included",
+      "matching_step": true,
+      "native_seq": 4,
+      "stage": "B_native_event"
+    },
+    {
+      "basis": {
+        "dependency_count": 0,
+        "required_input_ids": [],
+        "task_revision": 1
+      },
+      "error_class": null,
+      "kind": "execution_finished",
+      "matching_step": null,
+      "native_seq": 6,
+      "stage": "B_native_event"
+    },
+    {
+      "contains_expected": true,
+      "exit_reason": "completed",
+      "expected_equal": false,
+      "failure_reason": null,
+      "stage": "B_native_result",
+      "status": "completed",
+      "summary_length": 551,
+      "trimmed_expected_equal": false
+    },
+    {
+      "basis": null,
+      "error_class": null,
+      "kind": "execution_quiet",
+      "matching_step": null,
+      "native_seq": 7,
+      "stage": "B_native_event"
+    },
+    {
+      "B_finished_present": true,
+      "C_started_before_B_finished": true,
+      "C_started_present": true,
+      "stage": "C_B_durable_event_order"
+    }
+  ]
+}
