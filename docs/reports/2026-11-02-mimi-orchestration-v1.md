@@ -61,7 +61,13 @@ python -m pytest -q deploy/hermes/plugins/mimi_orchestration/tests \
 
 当前真实原型使用服务器现有 DS 主模型及 DS 原生委派配置，建立独立 home、锁目录、状态库和临时工作目录；只在隔离实例设置容量 2 以验证并行和满载排队，不改生产服务或模型。初始计划、运行中修改和新增任务须由真实用户测试消息进入原生网关，让 DS 秘秘自行调用控制方法；测试驱动可以读取状态和控制临时任务等待标记，不能直接提交任务或预制模型回复。
 
-**截至本次纠正提交，真实 DS 闭环仍在执行准备中，未记录通过。** 原 69 项结果继续仅代表明确使用 provider fixture 的隔离检查；不能升级为真实模型验收。真实事件、产物、请求消费、自动续派和恢复结果将在同一报告追加，并保留实际失败。
+**真实 DS 最小闭环已实际通过。** [服务器运行 41448215659](https://github.com/mor765504-gif/assisthub/actions/runs/41448215659)运行源码为 [ops 提交 7afe96d5](https://github.com/mor765504-gif/assisthub/commit/7afe96d5c983e07c70983954e9e18480cef296a2)。一条具名测试 MessageEvent 经真实 GatewayRunner/TurnRunner 进入 DS 秘秘；DS C0 自行调用控制工具创建 A→C，A 结果验证后网关自动启动 C，两项均 generation=1、SATISFIED。驱动未直接调用调度命令、未 mock provider、未预制模型回复；实际子模型记录为 `deepseek/deepseek-v4.1-flash`，主模型配置为既有 `deepseek-official/deepseek-flash`。
+
+测试驱动计时 31.971 秒到成功、32.012 秒到正常退出；该时间不包含此前工程排查、准备、上传、源代码复制等时间，不能用它改写用户经历的总耗时。此前错误转向 Astra/Codex 支线导致的延误属于执行安排问题。
+
+[脱敏真实事件轨迹](2026-11-02-mimi-ds-minimal-trace.json)保留：18.408 秒主会话返回时 A 已 RUNNING、C 为 WAIT_DEPENDENCY；随后 A/C 均 SATISFIED，`C_automatic_after_A=true`。实际服务器源码 Git HEAD 未能读出，记录为 UNKNOWN；四个版本化补丁锚点实际检查通过，不能冒称部署源码正好是研究 pin。
+
+此结果仅接受**真实 DS 接单→原生 A 执行→有效结果入账→C 自动续派→结果收取**这一最小范围；没有把它扩大为运行中修改、并行满载、故障恢复和六场景全部通过，亦未部署生产。原 69 项结果继续只代表 provider-fixture 隔离检查，其测试基线不变。
 
 ## 工程编排与交付
 

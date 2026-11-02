@@ -1,0 +1,125 @@
+{
+  "workflow_run": "https://github.com/mor765504-gif/assisthub/actions/runs/41448215659",
+  "execution_commit": "7afe96d5c983e07c70983954e9e18480cef296a2",
+  "scope": "real DS minimal A-to-C only",
+  "events": [
+    {
+      "stage": "isolated_directory",
+      "product_baseline": "89fd38a",
+      "production_modified": false
+    },
+    {
+      "stage": "native_patch_anchor_pass",
+      "patch": "schema",
+      "observed_source_head": "UNKNOWN"
+    },
+    {
+      "stage": "native_patch_anchor_pass",
+      "patch": "native",
+      "observed_source_head": "UNKNOWN"
+    },
+    {
+      "stage": "native_patch_anchor_pass",
+      "patch": "input",
+      "observed_source_head": "UNKNOWN"
+    },
+    {
+      "stage": "native_patch_anchor_pass",
+      "patch": "gateway",
+      "observed_source_head": "UNKNOWN"
+    },
+    {
+      "stage": "isolated_config_ready",
+      "source_head": "UNKNOWN",
+      "parent_provider": "deepseek-official",
+      "parent_model": "deepseek-flash",
+      "child_provider": "openrouter",
+      "child_model": "deepseek/deepseek-v4.1-flash",
+      "isolated_capacity": 2,
+      "production_capacity": 1,
+      "secrets_copied_to_disk": false
+    },
+    {
+      "stage": "gateway_ready",
+      "elapsed": 10.433,
+      "mode": "minimal",
+      "source_head": "UNKNOWN",
+      "driver_scheduling_calls": 0,
+      "provider_mocked": false,
+      "capacity": 2,
+      "configured_main": "deepseek-flash",
+      "configured_provider": "deepseek-official",
+      "configured_child": "deepseek/deepseek-v4.1-flash",
+      "configured_child_provider": "openrouter",
+      "same_host_recovery": false
+    },
+    {
+      "stage": "user_turn_completed",
+      "elapsed": 18.408,
+      "label": "minimal-A-to-C",
+      "reply_present": true,
+      "tasks": [
+        {
+          "node": "A",
+          "revision": 1,
+          "generation": 1,
+          "disposition": "OPEN",
+          "waiting_reason": null,
+          "phase": "RUNNING"
+        },
+        {
+          "node": "C",
+          "revision": 1,
+          "generation": 0,
+          "disposition": "OPEN",
+          "waiting_reason": "WAIT_DEPENDENCY",
+          "phase": null
+        }
+      ]
+    },
+    {
+      "stage": "minimal_real_trace_pass",
+      "elapsed": 31.971,
+      "tasks": [
+        {
+          "node": "A",
+          "revision": 1,
+          "generation": 1,
+          "disposition": "SATISFIED",
+          "waiting_reason": null,
+          "phase": "TERMINAL"
+        },
+        {
+          "node": "C",
+          "revision": 1,
+          "generation": 1,
+          "disposition": "SATISFIED",
+          "waiting_reason": null,
+          "phase": "TERMINAL"
+        }
+      ],
+      "mode": "minimal",
+      "source_head": "UNKNOWN",
+      "driver_scheduling_calls": 0,
+      "provider_mocked": false,
+      "capacity": 2,
+      "configured_main": "deepseek-flash",
+      "configured_provider": "deepseek-official",
+      "configured_child": "deepseek/deepseek-v4.1-flash",
+      "configured_child_provider": "openrouter",
+      "same_host_recovery": false,
+      "A_verified": true,
+      "C_verified": true,
+      "C_automatic_after_A": true,
+      "user_messages": 1,
+      "observed_child_models": [
+        "deepseek/deepseek-v4.1-flash"
+      ]
+    },
+    {
+      "stage": "driver_exit",
+      "elapsed": 32.012,
+      "success": true
+    }
+  ]
+}
