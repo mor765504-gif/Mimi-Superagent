@@ -48,7 +48,7 @@ GFW_SNAPSHOT = (routing_policy.GFW_PATH if POLICY_DIR.name == 'scripts'
 
 AI_DOMAINS = [
     "openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com", "sora.com",
-    "anthropic.com", "claude.ai", "claudeusercontent.com",
+    "anthropic.com", "claude.ai", "claude.com", "claudeusercontent.com",
     "gemini.google.com", "ai.google.dev", "aistudio.google.com",
     "generativelanguage.googleapis.com", "makersuite.google.com",
     "copilot.microsoft.com", "copilot-proxy.githubusercontent.com",

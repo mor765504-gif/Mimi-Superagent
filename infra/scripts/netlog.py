@@ -7,6 +7,7 @@
 Each sample records the Korea AI upstream (ping and an HTTPS request through it), the same
 request direct from Hong Kong, and a 5-minute summary of sing-box connections and error
 classes. Upstream credentials are read from the sing-box config and never written out.
+error_details is a second classification of the same journal events, not extra failures.
 """
 import collections
 import datetime
@@ -24,7 +25,8 @@ UPSTREAM_TAG = 'KR_TEST'
 PROBE_URL = 'https://www.cloudflare.com/cdn-cgi/trace'
 KEEP_DAYS = 7
 WINDOW = '-5min'
-CURL_FORMAT = '%{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total} %{http_code}'
+CURL_FORMAT = ('%{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total} '
+               '%{http_code} %{http_connect}')
 
 ANSI = re.compile(r'\x1b\[[0-9;]*m')
 LINE = re.compile(r'^\S+ \S+ \S+ (\w+) \[\d+ [^\]]*\] (.*)$')
@@ -40,16 +42,63 @@ ERROR_CLASSES = (
     ('direct_timeout', 'outbound/direct[direct]: dial tcp'),
     ('dns_fail', 'lookup '),
 )
+HTTP_STATUS = re.compile(
+    r'\b(?:HTTP/[\d.]+\s+|HTTP\s+|(?:status(?:[ _-]code)?|response(?:[ _-]code)?)'
+    r'\s*[:=]?\s*)(401|403|429)\b', re.IGNORECASE)
+PROXY_RESPONSE = re.compile(
+    r'\b(?:proxy[ _-]?(?:response|status)|proxyconnect|CONNECT\s+(?:response|status|tunnel))\b',
+    re.IGNORECASE)
 
 
-def parse_curl(out):
+def parse_curl(out, returncode=None, via_proxy=False):
+    """Keep legacy timing fields; new probes also expose CONNECT/transport failures.
+
+    http_code is attributed to the HTTPS target only after a successful CONNECT
+    (or for a direct request). No response bodies or stderr enter the record.
+    """
     parts = out.split()
-    if len(parts) != 5:
-        return {'ok': False}
-    connect, tls, ttfb, total = (round(float(v) * 1000) for v in parts[:4])
-    code = int(parts[4])
-    return {'connect_ms': connect, 'tls_ms': tls, 'ttfb_ms': ttfb, 'total_ms': total,
-            'http': code, 'ok': 200 <= code < 400}
+    result = {'ok': False}
+    proxy_code = None
+    try:
+        if len(parts) not in (5, 6):
+            raise ValueError('incomplete curl metrics')
+        timings = [float(v) for v in parts[:4]]
+        if not all(math.isfinite(v) and v >= 0 for v in timings):
+            raise ValueError('invalid curl timings')
+        connect, tls, ttfb, total = (round(v * 1000) for v in timings)
+        code = int(parts[4])
+        proxy_code = int(parts[5]) if len(parts) == 6 else None
+        if not 0 <= code <= 999 or (proxy_code is not None and not 0 <= proxy_code <= 999):
+            raise ValueError('invalid HTTP code')
+        result = {'connect_ms': connect, 'tls_ms': tls, 'ttfb_ms': ttfb, 'total_ms': total,
+                  'http': code, 'ok': 200 <= code < 400 and returncode in (None, 0)}
+        if proxy_code is not None:
+            result['http_connect'] = proxy_code
+            if via_proxy and not 200 <= proxy_code < 300:
+                result['ok'] = False
+    except (ValueError, OverflowError):
+        pass
+    if returncode is not None:
+        result['curl_exit'] = returncode
+        if not result['ok']:
+            if proxy_code is not None and proxy_code >= 400:
+                failure = f'proxy.http_{proxy_code}'
+            elif result.get('http', 0) >= 400:
+                layer = ('target' if not via_proxy or
+                         (proxy_code is not None and 200 <= proxy_code < 300) else 'http_unknown')
+                failure = f'{layer}.http_{result["http"]}'
+            elif returncode in (35, 51, 58, 59, 60, 64, 66, 77, 80, 82, 83, 90, 91):
+                failure = 'transport.tls'
+            elif returncode == 28:
+                failure = 'transport.timeout'
+            elif returncode == 7:
+                failure = 'transport.connect'
+            elif returncode in (5, 6):
+                failure = 'transport.dns'
+            else:
+                failure = 'probe.unknown'
+            result['failure'] = failure
+    return result
 
 
 def parse_ping(out):
@@ -67,8 +116,39 @@ def classify(message):
     return 'other'
 
 
+def classify_detail(message):
+    """Classify explicit signals without inferring encrypted target responses.
+
+    A generic outbound/http label or bare status code does not identify the
+    response's origin. Retain that uncertainty; probe metrics can distinguish
+    CONNECT from the target response. Return only fixed classes, never raw text.
+    """
+    if re.search(r'\bPROXY_MAX_CONNS\b', message):
+        return 'proxy.connection_limit'
+    for name, needle in ERROR_CLASSES[:6]:
+        if needle in message:
+            return 'protocol.' + name
+    status = HTTP_STATUS.search(message)
+    if status:
+        layer = 'proxy' if PROXY_RESPONSE.search(message) else 'http_unknown'
+        return f'{layer}.http_{status.group(1)}'
+    lower = message.lower()
+    if any(s in lower for s in ('tls handshake', 'tls:', 'ssl_error', 'ssl_connect',
+                                'x509:', 'certificate verify failed')):
+        return 'transport.tls'
+    if any(s in lower for s in ('i/o timeout', 'connection timed out', 'context deadline exceeded')):
+        return 'transport.timeout'
+    if 'connection refused' in lower:
+        return 'transport.connect'
+    if any(s in lower for s in ('connection reset', 'broken pipe', ': eof')):
+        return 'transport.closed'
+    if 'lookup ' in lower:
+        return 'transport.dns'
+    return 'unknown'
+
+
 def summarize_journal(lines):
-    conns, errors = collections.Counter(), collections.Counter()
+    conns, errors, details = collections.Counter(), collections.Counter(), collections.Counter()
     for raw in lines:
         m = LINE.match(ANSI.sub('', raw))
         if not m:
@@ -76,11 +156,12 @@ def summarize_journal(lines):
         level, message = m.groups()
         if level in ('ERROR', 'WARN'):
             errors[classify(message)] += 1
+            details[classify_detail(message)] += 1
             continue
         c = CONN.match(message)
         if c:
             conns[f'{c.group(1)}/{c.group(2)}'] += 1
-    return {'conns': dict(conns), 'errors': dict(errors)}
+    return {'conns': dict(conns), 'errors': dict(errors), 'error_details': dict(details)}
 
 
 PEER = re.compile(r'^\s*\d+\s+\d+\s+\S+:(\d+)\s+\[?(?:::ffff:)?([\d.]+)\]?:\d+')
@@ -137,11 +218,19 @@ def upstream():
 
 
 def curl(proxy=None):
-    cmd = ['curl', '-s', '-o', '/dev/null', '--max-time', '15', '-w', CURL_FORMAT]
-    if proxy:
-        # Pass the proxy through a stdin config so the credentials never appear in argv.
-        return parse_curl(run(cmd + ['-K', '-', PROBE_URL], stdin=f'proxy = "{proxy}"\n'))
-    return parse_curl(run(cmd + [PROBE_URL]))
+    # Ignore curlrc and NO_PROXY/environment routing so each leg is the named path.
+    cmd = ['curl', '-q', '-s', '--noproxy', '' if proxy else '*',
+           '-o', '/dev/null', '--max-time', '15', '-w', CURL_FORMAT]
+    # Pass the proxy through a stdin config so credentials never appear in argv.
+    stdin = f'proxy = "{proxy}"\n' if proxy else None
+    cmd += ['-K', '-', PROBE_URL] if proxy else [PROBE_URL]
+    try:
+        completed = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=30)
+        return parse_curl(completed.stdout, completed.returncode, via_proxy=bool(proxy))
+    except subprocess.TimeoutExpired:
+        return parse_curl('', 28, via_proxy=bool(proxy))
+    except OSError:
+        return {'ok': False, 'failure': 'probe.unavailable'}
 
 
 def sample(now):
@@ -191,10 +280,13 @@ def report(log_dir, since):
     hours = collections.defaultdict(list)
     for rec in records(log_dir, since):
         hours[rec['ts'][:13].replace('T', ' ')].append(rec)
-    out = ['hour          n  kr_fail kr_p50 kr_p95 ping_ms loss% hk_p50 ai_conns cl_retr% cl_rtt errors',
+    out = ['hour          n  kr_fail kr_p50 kr_p95 ping_ms loss% hk_p50 ai_conns cl_retr% cl_rtt errors details probes',
            '(ms; kr = HTTPS through the Korea upstream dialled directly,',
            ' hk = same request direct from HK; ping is the direct path to the upstream;',
-           ' cl_* = client -> HK REALITY connections (TCP 8445): retransmitted bytes %, median RTT)']
+           ' cl_* = client -> HK REALITY connections (TCP 8445): retransmitted bytes %, median RTT)',
+           '(details = second classification of the same journal events; do not sum with errors;',
+           ' http_unknown does not identify the responder;',
+           ' probes = trace request failures, not authenticated AI business health)']
     for hour in sorted(hours):
         recs = hours[hour]
         kr = [r['kr_http']['total_ms'] for r in recs if r.get('kr_http', {}).get('ok')]
@@ -209,9 +301,14 @@ def report(log_dir, since):
         cl_retr = (sum(c['retrans_pct'] * c['sent_kb'] for c in reality) / sent if sent
                    else (statistics.mean(c['retrans_pct'] for c in reality) if reality else None))
         cl_rtt = statistics.median(c['rtt_ms'] for c in reality) if reality else None
-        errors = collections.Counter()
+        errors, details, probes = collections.Counter(), collections.Counter(), collections.Counter()
         for r in recs:
             errors.update(r.get('singbox', {}).get('errors', {}))
+            details.update(r.get('singbox', {}).get('error_details', {}))
+            for leg in ('kr_http', 'hk_http'):
+                failure = r.get(leg, {}).get('failure')
+                if failure:
+                    probes[f'{leg}:{failure}'] += 1
 
         def fmt(v):
             return '-' if v is None else str(round(v))
@@ -221,7 +318,9 @@ def report(log_dir, since):
             fmt(statistics.mean(ping) if ping else None), fmt(statistics.mean(loss) if loss else None),
             fmt(statistics.median(hk) if hk else None), str(ai),
             '-' if cl_retr is None else f'{cl_retr:.1f}', fmt(cl_rtt),
-            ','.join(f'{k}={v}' for k, v in errors.most_common()) or '-']))
+            ','.join(f'{k}={v}' for k, v in errors.most_common()) or '-',
+            ','.join(f'{k}={v}' for k, v in details.most_common()) or '-',
+            ','.join(f'{k}={v}' for k, v in probes.most_common()) or '-']))
     return '\n'.join(out)
 
 
