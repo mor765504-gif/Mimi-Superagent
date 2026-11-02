@@ -53,11 +53,15 @@ python -m pytest -q deploy/hermes/plugins/mimi_orchestration/tests \
 
 兼容性检查：既有 delegation、Core readonly ACL、session profile、memory prompt 四个脚本和四个新脚本，对真实固定源码按序连续应用两遍通过。Core ACL/session profile 回归为 12 PASS、1 Linux 实内核检查在 macOS 跳过。旧 delegation 套件为 17 PASS、1 FAIL：历史断言固定原生 suite 有 3 项，当前固定源码实际有 4 项；原始 main 在相同源码上同样失败。此基线差异未改写为通过，也未修改无关已验收业务。
 
-## 真实 provider 阻碍与尚未验收项
+## 运行模型纠正与真实 DS 原型
 
-使用现有只读 Codex OAuth 导入路径，在隔离环境通过 Hermes 原生 provider resolver、Responses transport 和实际 SDK 请求精确 `gpt-6-astra`。直连得到 APIConnectionError；仅本进程借用本机已有代理后得到 **HTTP 403 / PermissionDeniedError**。没有刷新/复制 token、换模型或修改系统网络配置。测试仅发送无工具的固定短输入，未发送业务消息。
+用户明确：**Astra 用于工程施工、协调与复核；调度原型沿用秘秘现有 DS 模型跑通。** 原先将 Astra/Codex 调用当作产品验收前置，是本轮总控对“全用 Astra”范围的错误扩展，现已取消该前置。六个控制方法、五个 Harness 方法与默认行为不变。
 
-因此真实模型六场景、实际秘秘规划、目标 VPS 当前版本、生产部署均未验收。需要已有可正常调用 Astra 的宿主或连接配置后继续同一候选验证；不得通过降低模型消费证据要求将这部分计为完成。
+此前 Mac 隔离探测的连接错误/403 只描述该环境；旧探测还绕过部分原生 client headers/stream 组装，不能证明真实秘秘通道不可用。随后服务器核实了 Codex 凭据池登录存在、access token 过期；原生续期的底层结果是 ConnectError、未收到 HTTP 响应、relogin_required=false，不是已证明授权失效。这条诊断支线已停止，不要求用户新建 API Key、重登或更换网络才能推进 DS 原型。
+
+当前真实原型使用服务器现有 DS 主模型及 DS 原生委派配置，建立独立 home、锁目录、状态库和临时工作目录；只在隔离实例设置容量 2 以验证并行和满载排队，不改生产服务或模型。初始计划、运行中修改和新增任务须由真实用户测试消息进入原生网关，让 DS 秘秘自行调用控制方法；测试驱动可以读取状态和控制临时任务等待标记，不能直接提交任务或预制模型回复。
+
+**截至本次纠正提交，真实 DS 闭环仍在执行准备中，未记录通过。** 原 69 项结果继续仅代表明确使用 provider fixture 的隔离检查；不能升级为真实模型验收。真实事件、产物、请求消费、自动续派和恢复结果将在同一报告追加，并保留实际失败。
 
 ## 工程编排与交付
 
