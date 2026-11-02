@@ -27,9 +27,29 @@ Unmerged branches, PR discussion metadata and unrelated projects are not merged 
 
 ## Verification / 验证
 
-Final fixed-candidate results are recorded below after the publication candidate is committed. Product baseline remains the imported source versions above; a subsequent documentation receipt does not move that tested baseline.
+Tested candidate / 实测候选：`df47bd37a4424448aa10ad55ea98e9d4e6df5321`.
 
-最终固定候选结果在发布候选提交后记入下方；产品基线仍为上面的固定源码，后续文档回执不会改变实际测试基线。
+Local environment / 本地环境：macOS arm64, Python 3.13.18, SQLite 3.53.1, Node.js 26.13.0, npm 11.20.0. Commands below used `.venv/bin/python`; no production account or model provider was used.
+
+以下命令使用 `.venv/bin/python`，未使用生产账号或模型 provider。产品基线仍为上述固定源码，后续文档回执不改变实测候选。
+
+| Executed command / 实际命令 | Result / 结果 | Coverage / 范围 |
+|---|---|---|
+| `python tools/verify_sources.py --exact` | PASS | Both import/current subtrees exact, original parents and histories reachable / 双子树完全匹配，双 parent 与历史可达 |
+| `git fsck --full --no-dangling` | PASS | Git object consistency / Git 对象一致性 |
+| `python -m unittest discover -s tests -p 'test_*.py' -v` | 17 PASS | 8 importer + 9 root-wrapper checks / 8 项导入器及 9 项根包装工具测试 |
+| `python tools/superagent.py check` | PASS | Registry build + 10 Node tests + 10 Python HTTP tests + 3 real SQLite/Core finance contract tests / registry 构建、10 项 Node、10 项 Python HTTP、3 项真实 SQLite/Core 财务跨端测试 |
+| `python tools/smoke_fixture.py` | PASS | Actual launcher: 30 mounted features; homepage/health 200, anonymous preferences 401, authenticated preferences 200, invalid Host/Origin 403 / 实际启动器挂载 30 项功能；首页/健康 200，匿名偏好 401，认证偏好 200，错误 Host/Origin 403 |
+| `git diff --exit-code -- backend frontend` | PASS | Tests leave product trees unchanged / 测试后产品树未变 |
+| New Markdown link and whitespace checks / 新文档链接与空白检查 | PASS | Both language versions and linked local files / 双语文档及本地链接 |
+
+The 30 mounted features are an observation of registration, not 30 completed user workflows. The 40 passing test cases and local HTTP smoke cover the listed assertions only. GitHub CI runs separately on Ubuntu, Python 3.12 and Node 24; its actual per-run status is available in [Actions](https://github.com/mor765504-gif/Mimi-Superagent/actions/workflows/paired-source.yml).
+
+30 项挂载仅证明注册，不等于 30 条用户流程完成。40 项通过的测试及本地 HTTP 冒烟只覆盖表列断言。GitHub CI 单独使用 Ubuntu、Python 3.12 和 Node 24，实际逐次状态见 [Actions](https://github.com/mor765504-gif/Mimi-Superagent/actions/workflows/paired-source.yml)。
+
+During preparation, three scaffold assertions failed on macOS because `/var` and `/private/var` were compared without canonicalization. Root scaffold tests now resolve the temporary root; the same correction is included in the importer template. The first new smoke run used macOS's default temporary directory, which the existing workshop fixture correctly rejected; it now explicitly uses `/tmp`. Its next run exposed an incorrect test assumption of 28 mounts, while the real server mounted 30 including server-only features; the smoke now checks the required functional mounts and reports the observed count. All final candidate commands above passed. No backend/frontend product code was changed for these harness corrections.
+
+准备阶段有 3 项模板断言因 macOS `/var` 与 `/private/var` 未规范化比较而失败，现已在根测试及导入模板中规范化临时路径。新冒烟首次使用 macOS 默认临时目录，被既有工坊 fixture 正确拒绝，现显式使用 `/tmp`；下一次暴露测试误以为挂载数为 28，而服务器实际含仅服务端功能共 30 项，现改为检查必需功能挂载并报告实际数。上述固定候选最终命令均通过；这些测试驱动修正未修改后端/前端产品代码。
 
 ## Publication review / 公开前核查
 
