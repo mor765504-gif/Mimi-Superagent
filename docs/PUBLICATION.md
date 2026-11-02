@@ -1,5 +1,7 @@
 # Public source publication / 公开源码发布
 
+> **WITHDRAWN / 已撤回（2026-11-03）**：The source-integrity and test results below remain historical engineering results, but the publication privacy conclusion was inadequate and is withdrawn. The repository is private; the current tree and imported history have not passed privacy acceptance. 下列源码完整性和测试结果仍是历史工程事实，但公开前隐私判断不充分，现予撤回。仓库已转私有；当前文件及导入历史尚未通过脱敏验收。See / 见 [PRIVACY-WITHDRAWAL](PRIVACY-WITHDRAWAL.md)。
+
 Date / 日期：2026-11-03 (Asia/Shanghai)
 
 Repository / 仓库：[mor765504-gif/Mimi-Superagent](https://github.com/mor765504-gif/Mimi-Superagent)

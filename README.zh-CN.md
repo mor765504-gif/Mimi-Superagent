@@ -1,8 +1,10 @@
 # Mimi-Superagent
 
+> **公开发布已撤回（2026-11-03）。** 当前仓库已改为私有。上次发布未充分脱敏个人与运维信息，包含可达 Git 历史；不得直接重新公开本仓或所导入的历史。详见[隐私撤回报告](docs/PRIVACY-WITHDRAWAL.md)。
+
 [English](README.md) · **简体中文**
 
-秘秘 Mimi 是一个个人 Agent 项目，由 AssistHub 业务后端、Hermes 集成和原生 HTML/CSS/JavaScript 网页界面组成。本公开仓库汇集配套的前后端完整源码，并保留两边的 Git 历史。
+秘秘 Mimi 是一个个人 Agent 项目，由 AssistHub 业务后端、Hermes 集成和原生 HTML/CSS/JavaScript 网页界面组成。本仓当前以私有方式保存配套前后端完整源码及两边 Git 历史；公开版本尚未完成脱敏。
 
 后端负责权威业务状态、权限、任务和回执；前端通过可信宿主连接 Core 与 Hermes。Hermes 本体仍是外部运行时依赖，本仓包含项目自有扩展、补丁与集成代码。
 
@@ -55,7 +57,7 @@ MIMI_STATE=$(mktemp -d /tmp/mimi-fixture.XXXXXX)
 | AssistHub 后端 | `90d1adc2e885c0a6f62f27a57f31347ccaca0320` |
 | Mimi UI 前端 | `bb351475eec57a0c4b0c72c74ff41acf2cf87722` |
 
-首次发布完整保留两棵源码树的字节、可执行位和软链。导入提交以两个原提交作为 parent，保留 **1,840 个后端提交、268 个前端提交**。未合并分支及 PR 讨论继续保留在原仓，未机械合入本基线；克隆本公开仓库无需原私有仓库权限。
+首次发布完整保留两棵源码树的字节、可执行位和软链。导入提交以两个原提交作为 parent，保留 **1,840 个后端提交、268 个前端提交**。未合并分支及 PR 讨论继续保留在原仓，未机械合入本基线；当前克隆需要本私有仓库的访问权，无须另外访问原始来源仓。
 
 ```sh
 .venv/bin/python tools/verify_sources.py

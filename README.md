@@ -1,8 +1,10 @@
 # Mimi-Superagent
 
+> **Public publication withdrawn (2026-11-03).** This repository is now private. The earlier publication did not sufficiently sanitize personal and operational information, including reachable Git history. Do not republish this repository or its imported history. See the [privacy withdrawal report](docs/PRIVACY-WITHDRAWAL.md).
+
 **English** · [简体中文](README.zh-CN.md)
 
-Mimi (秘秘) is a personal agent project combining an AssistHub business backend, Hermes integrations, and a native HTML/CSS/JavaScript web interface. This public repository brings the complete paired backend and frontend source trees together with their Git histories.
+Mimi (秘秘) is a personal agent project combining an AssistHub business backend, Hermes integrations, and a native HTML/CSS/JavaScript web interface. This repository preserves the paired backend and frontend source trees with their Git histories. It is private while publication privacy remediation remains incomplete.
 
 The backend owns canonical state, permissions, jobs and receipts. The frontend connects through a trusted host to Core and Hermes. Hermes itself remains an external runtime dependency; this repository includes the project's extensions, patches and integration code.
 
@@ -55,7 +57,7 @@ Open [http://127.0.0.1:18260](http://127.0.0.1:18260). Stop with **Ctrl+C**. The
 | AssistHub backend | `90d1adc2e885c0a6f62f27a57f31347ccaca0320` |
 | Mimi UI frontend | `bb351475eec57a0c4b0c72c74ff41acf2cf87722` |
 
-Both complete source trees are preserved byte-for-byte at publication, including executable bits and symlinks. The import has both original commits as parents, retaining **1,840 backend commits and 268 frontend commits**. Unmerged branches and PR discussions remain in the original repositories; they were not silently merged into this baseline. Cloning this public repository requires no access to those private repositories.
+Both complete source trees are preserved byte-for-byte at publication, including executable bits and symlinks. The import has both original commits as parents, retaining **1,840 backend commits and 268 frontend commits**. Unmerged branches and PR discussions remain in the original repositories; they were not silently merged into this baseline. The imported copy is self-contained; cloning it currently requires access to this private repository, but does not require separate access to the original source repositories.
 
 ```sh
 .venv/bin/python tools/verify_sources.py
