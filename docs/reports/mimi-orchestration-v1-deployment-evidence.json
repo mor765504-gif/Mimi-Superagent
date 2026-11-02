@@ -1,0 +1,233 @@
+{
+  "deployment_run": "https://github.com/mor765504-gif/assisthub/actions/runs/41484950382",
+  "deployment_commit": "42ae2f526b11e828bedee63efbc6accfb6df384c",
+  "merged_product_commit": "7dd188106c7bf9a50b45dc885c036b3b8f7a0fe0",
+  "postcheck_run": "https://github.com/mor765504-gif/assisthub/actions/runs/41487433782",
+  "deployment_events": [
+    {
+      "stage": "preflight_live",
+      "unit": "hermes-gateway-7944f2ae.service",
+      "enabled_state": "enabled",
+      "managed_cwd": "/home/hermes/.hermes",
+      "pid": 1457756,
+      "api_pid": 1457756,
+      "state": "running",
+      "active_agents": 0,
+      "active_api_runs": 0,
+      "active_delegations": 0,
+      "completion_queue": 0,
+      "current_pid_durable_unfinished": 0,
+      "managed_nonquiet": 0,
+      "background_tool_live": 0,
+      "background_tool_unresolved": 0
+    },
+    {
+      "stage": "all_native_patch_preflights_pass",
+      "source_files": 11,
+      "archive_revision": "42ae2f526b11"
+    },
+    {
+      "stage": "gateway_stopped_cleanly",
+      "prior_pid": 1457756
+    },
+    {
+      "stage": "production_installed",
+      "unit": "hermes-gateway-7944f2ae.service",
+      "pid": 1787235,
+      "capacity": 1,
+      "backup": "/root/runcaihub-backups/mimi-vnext-20261103T004818-rej_ad3t",
+      "visibility": {
+        "enabled": true,
+        "platform_visible": {
+          "wecom": true,
+          "api_server": true
+        },
+        "registered": {
+          "mimi_submit_plan": true,
+          "mimi_amend_task": true,
+          "mimi_append_context": true,
+          "mimi_stop_task": true,
+          "mimi_resume_task": true,
+          "mimi_status": true
+        }
+      },
+      "source_digest": "174cc73b59343c6bc09384c57033773f37462d6ab82e055f9269aafe275f80ff",
+      "models_unchanged": true
+    },
+    {
+      "stage": "isolated_config_ready",
+      "source_head": "UNKNOWN",
+      "parent_provider": "deepseek-official",
+      "parent_model": "deepseek-flash",
+      "child_provider": "openrouter",
+      "child_model": "deepseek/deepseek-v4.1-flash",
+      "isolated_capacity": 1,
+      "installed_source": true,
+      "native_env_loader_redirected": true,
+      "production_capacity": 1,
+      "secrets_copied_to_disk": false
+    },
+    {
+      "stage": "gateway_ready",
+      "elapsed": 9.357,
+      "mode": "minimal",
+      "source_head": "UNKNOWN",
+      "driver_scheduling_calls": 0,
+      "provider_mocked": false,
+      "capacity": 1,
+      "configured_main": "deepseek-flash",
+      "configured_provider": "deepseek-official",
+      "configured_child": "deepseek/deepseek-v4.1-flash",
+      "configured_child_provider": "openrouter",
+      "same_host_recovery": false
+    },
+    {
+      "stage": "user_turn_completed",
+      "elapsed": 15.69,
+      "label": "minimal-A-to-C",
+      "reply_present": true,
+      "tasks": [
+        {
+          "node": "A",
+          "revision": 1,
+          "generation": 1,
+          "disposition": "OPEN",
+          "waiting_reason": null,
+          "phase": "RUNNING"
+        },
+        {
+          "node": "C",
+          "revision": 1,
+          "generation": 0,
+          "disposition": "OPEN",
+          "waiting_reason": "WAIT_DEPENDENCY",
+          "phase": null
+        }
+      ]
+    },
+    {
+      "stage": "minimal_real_trace_pass",
+      "elapsed": 18.462,
+      "tasks": [
+        {
+          "node": "A",
+          "revision": 1,
+          "generation": 1,
+          "disposition": "SATISFIED",
+          "waiting_reason": null,
+          "phase": "TERMINAL"
+        },
+        {
+          "node": "C",
+          "revision": 1,
+          "generation": 1,
+          "disposition": "SATISFIED",
+          "waiting_reason": null,
+          "phase": "TERMINAL"
+        }
+      ],
+      "mode": "minimal",
+      "source_head": "UNKNOWN",
+      "driver_scheduling_calls": 0,
+      "provider_mocked": false,
+      "capacity": 1,
+      "configured_main": "deepseek-flash",
+      "configured_provider": "deepseek-official",
+      "configured_child": "deepseek/deepseek-v4.1-flash",
+      "configured_child_provider": "openrouter",
+      "same_host_recovery": false,
+      "A_verified": true,
+      "C_verified": true,
+      "C_automatic_after_A": true,
+      "user_messages": 1,
+      "observed_child_models": [
+        "deepseek/deepseek-v4.1-flash"
+      ]
+    },
+    {
+      "stage": "driver_exit",
+      "elapsed": 18.51,
+      "success": true
+    },
+    {
+      "stage": "deployment_complete",
+      "active": true,
+      "pid": "1787235",
+      "schema_rollback": false,
+      "production_api_intake": "UNVERIFIED",
+      "installed_native_scope_canary": "PASS"
+    }
+  ],
+  "postcheck": [
+    {
+      "stage": "native_live_control",
+      "socket_answered": true,
+      "pid": 1787235,
+      "state": "running",
+      "active_agents": 0,
+      "served_profiles": [
+        "default",
+        "ai-daily",
+        "frugal",
+        "link-intake",
+        "maint",
+        "wecom-office"
+      ],
+      "drain_marker_present": false
+    },
+    {
+      "stage": "api_live_counts",
+      "http_status": 200,
+      "pid": 1787235,
+      "state": "running",
+      "active_agents": 0,
+      "background": {
+        "active_api_runs": 0,
+        "process_completions": 0,
+        "active_delegations": 0
+      }
+    },
+    {
+      "stage": "durable_counts",
+      "profile": "default",
+      "current_pid_native_unfinished": 0,
+      "other_owner_unfinished": 0,
+      "managed_nonquiet": 0
+    },
+    {
+      "stage": "durable_counts",
+      "profile": "ai-daily",
+      "current_pid_native_unfinished": 0,
+      "other_owner_unfinished": 0,
+      "managed_nonquiet": 0
+    },
+    {
+      "stage": "durable_counts",
+      "profile": "frugal",
+      "current_pid_native_unfinished": 0,
+      "other_owner_unfinished": 0,
+      "managed_nonquiet": 0
+    },
+    {
+      "stage": "durable_counts",
+      "profile": "link-intake",
+      "current_pid_native_unfinished": 0,
+      "other_owner_unfinished": 0,
+      "managed_nonquiet": 0
+    },
+    {
+      "stage": "durable_counts",
+      "profile": "maint",
+      "current_pid_native_unfinished": 0,
+      "other_owner_unfinished": 0,
+      "managed_nonquiet": 0
+    },
+    {
+      "stage": "durable_counts",
+      "profile": "wecom-office",
+      "current_pid_native_unfinished": 0,
+      "other_owner_unfinished": 0,
+      "managed_nonquiet": 0
+    }
+  ]
+}
