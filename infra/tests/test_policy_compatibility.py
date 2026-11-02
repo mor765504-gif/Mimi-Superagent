@@ -88,15 +88,16 @@ class PolicyTests(OfflineCase):
                 continue
             rules = (json.loads(text)['rules'] if name.endswith('.yaml')
                      else sections(text)['Rule'].splitlines())
-            self.assertEqual(len(rules), 7022)
+            self.assertEqual(len(rules), 7023)
             self.assertTrue(all('DIRECT,no-resolve' in rule for rule in rules[:8]))
             ai = ['DOMAIN-SUFFIX,' + domain + ',AI' for domain in subs.AI_DOMAINS]
-            self.assertEqual(rules[8:31], ai)
-            self.assertEqual(rules[31], 'DOMAIN,103-69-128-18.sslip.io,HK')
-            self.assertEqual(rules[32:35], [value + ',HK' for value in subs.HK_RULES])
-            self.assertEqual(rules[32], 'DOMAIN-KEYWORD,larksuite,HK')
-            self.assertEqual(len(rules[35:-1]), 6986)
+            self.assertEqual(rules[8:32], ai)
+            self.assertIn('DOMAIN-SUFFIX,claude.com,AI', rules[8:32])
+            self.assertEqual(rules[32], 'DOMAIN,103-69-128-18.sslip.io,HK')
+            self.assertEqual(rules[33:36], [value + ',HK' for value in subs.HK_RULES])
+            self.assertEqual(rules[33], 'DOMAIN-KEYWORD,larksuite,HK')
+            self.assertEqual(len(rules[36:-1]), 6986)
             self.assertEqual(rules[-1], ('MATCH' if name.endswith('.yaml') else 'FINAL') + ',DIRECT')
             self.assertTrue(all(not rule.startswith(('RULE-SET,', 'GEOIP,', 'GEOSITE,')) for rule in rules))
             from infra_validation import rule_target
-            self.assertTrue(all(rule_target(rule) == 'HK' for rule in rules[32:-1]))
+            self.assertTrue(all(rule_target(rule) == 'HK' for rule in rules[33:-1]))

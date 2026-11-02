@@ -31,3 +31,11 @@ u1 的 `cn_domain` 来自 geosite:cn，会把有 ICP 备案的境外服务（如
 ## 其他设备
 
 u2、Shadowrocket 继续使用各自已有链接，但是否更新、实际启用配置及覆写仍待设备验证。V2 文件可下载不表示已具备 u1 的 HK-default 逻辑。Shadowrocket 的 select 组与 Mihomo fallback 分开验收；HY2 外部失败未确认修复。
+
+## 订阅级 AI 持久覆写模板（2026-11-02）
+
+[AI override 脚本](clash-verge-ai-override.js)用于需要临时固定韩国 SOCKS 路径的单个订阅。私有覆写必须先提供唯一的 `KR-SOCKS` socks5 节点；公共模板本身不创建或携带凭据。私有 script wrapper 可从已验证节点提供配置，再调用此模板；部署时核对节点注入机制没有意外改变组成员。脚本应作为该订阅持久脚本链的最后一个规则处理步骤，不能仅写入下载缓存。
+
+脚本将 `claude.com`、`claude.ai`、`claudeusercontent.com`、`anthropic.com`、`openai.com`、`chatgpt.com` 的 DOMAIN-SUFFIX 规则置前，替换这六个域名原有的同类规则，使其不被前置 GeoSite、关键词或末尾规则遮蔽。其他规则的原文和相对次序、节点、组名、DNS/TUN均保持；缺失/重复/同名组歧义的目标节点或无效规则数组会先报错，不留下半修改结果。重复执行结果不变。
+
+该模板不是所有用户的新默认策略，也不表示已在本机安装或已验证真实上游。部署者须将它与既有脚本组合，读取最终配置后验证实际命中，并在刷新订阅后重新验证。回滚恢复该订阅的原持久脚本与私有覆写，不修改其他订阅。离线回归入口：`node infra/tests/test_clash_verge_ai_override.cjs`；真实认证、出口、流式完成由设备验收记录证明。
