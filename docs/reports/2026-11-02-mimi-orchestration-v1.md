@@ -1,6 +1,6 @@
 # 网关 / Harness 原生调度 v1：候选实现与验收记录
 
-2026-11-02（Asia/Shanghai）。状态：**实现候选，真实模型贯通未验收，未部署**。本报告不更新原 D0.3 的接受范围，也不把候选代码或模拟 provider 当作上线证明。
+2026-11-02（Asia/Shanghai）。状态：**真实 DS 调度原型已按下述范围实跑；B 的声明结果条件未通过；未部署生产**。本报告不更新原 D0.3 的接受范围，也不把候选代码或模拟 provider 当作上线证明。
 
 ## 基线与结果
 
@@ -68,6 +68,25 @@ python -m pytest -q deploy/hermes/plugins/mimi_orchestration/tests \
 [脱敏真实事件轨迹](2026-11-02-mimi-ds-minimal-trace.json)保留：18.408 秒主会话返回时 A 已 RUNNING、C 为 WAIT_DEPENDENCY；随后 A/C 均 SATISFIED，`C_automatic_after_A=true`。实际服务器源码 Git HEAD 未能读出，记录为 UNKNOWN；四个版本化补丁锚点实际检查通过，不能冒称部署源码正好是研究 pin。
 
 此结果仅接受**真实 DS 接单→原生 A 执行→有效结果入账→C 自动续派→结果收取**这一最小范围；没有把它扩大为运行中修改、并行满载、故障恢复和六场景全部通过，亦未部署生产。原 69 项结果继续只代表 provider-fixture 隔离检查，其测试基线不变。
+
+## 真实 DS 差量：调度机制与结果质量分开记录
+
+[差量运行 41454551116](https://github.com/mor765504-gif/assisthub/actions/runs/41454551116)执行 [dfc14485](https://github.com/mor765504-gif/assisthub/commit/dfc144852375bd9f26e8c4b304f3466b5f12fb4a)，主模型和原生子模型仍是现有 DS，没有模型替身。驱动仅发送两条测试消息和释放临时工作目录中的等待标记，没有直接调用调度命令。
+
+初始真实 DS C0 创建 A/B；第二条消息由 DS C0 新增 D、修改 A 到 revision 2、首次创建明确依赖 A2 的 C。没有偷偷重绑旧 C(A1)，不宣称已经实现无 C0 决策的固定依赖版本升级。
+
+[脱敏差量轨迹](2026-11-02-mimi-ds-delta-trace.json)证明：A/B 原生并发；D 满载时 WAIT_RESOURCE；A 的修改有 request_included 与 step_observed 关联且新结果被验证；A/D/C 均 SATISFIED；C 在 B 仍在执行时自动启动。writer 接续时原 B 的 attempt/native_ref 保持。
+
+**该次四任务全部通过的断言失败，原 run 保持 FAIL。** B 结束后为 TERMINAL / OPEN / WAIT_INPUT，因此驱动在 four_real_results 条件到期时失败。总计 197.932 秒包含等待该未通过条件的时间；不会删去该等待或把它改写为成功。
+
+随后仅执行[只读回执检查 41459142607](https://github.com/mor765504-gif/assisthub/actions/runs/41459142607)，没有再次调用模型或重新派工。[B 回读摘要](2026-11-02-mimi-ds-B-readback.json)给出：
+
+- B 总 attempt 数为 1，generation=1，launch_epoch=1、reconciled_epoch=2；原回执在新 writer 被有效接收，result.valid=true，quiet=true，资源得到原生安静证据。
+- 2 次请求均有对应 step；native result.status=completed、exit_reason=completed，verification_error=null。
+- B 回复长 551 字，包含要求的字符串，但 exact 与 trim-equal 均不相等；固定 native_summary_equals 条件未满足，所以 verified=false、repair_kind=result_verification_failed。
+- 实际持久事件顺序确认 C.execution_started 早于 B.execution_finished。
+
+**接受范围：真实 DS 规划接单、原生并行、动态排队、修改实际消费、结果驱动续派、同次在途执行的 writer 接续与原回执收取。B 的输出质量不通过，不能把“调度机制按设计工作”扩张成“四个结果全部通过”。** 保留严格验证器，不修改原结果，不重跑已通过最小链或整套检查。真实 DS 整宿主冷崩溃恢复、外部通知交付和生产部署仍未在本次记录中验收；原 fixture 冷恢复证据保持其原范围。
 
 ## 工程编排与交付
 

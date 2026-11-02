@@ -87,11 +87,10 @@ def main():
             event=MessageEvent(text=text,source=source,message_id=mid,internal=False)
             reply=await asyncio.wait_for(runner._handle_message(event),timeout=180)
             emit('user_turn_completed',label=label,reply_present=bool(reply),tasks=snapshot())
-        initial=f'''你是这次隔离原型的真实秘秘C0。必须亲自用mimi_submit_plan接单，不要用普通delegate_task，不要自己运行terminal。已有授权profile=inherit，environment=workspace，resource_claims={{"live-slots":1}}。每个节点context_refs=[]，retry_policy_ref="native"。用kind=native_check,name=native_summary_equals,expected=指定输出作明确结果条件。请立即提交初始计划A/B/C：
+        initial=f'''你是这次隔离原型的真实秘秘C0。必须亲自用mimi_submit_plan接单，不要用普通delegate_task，不要自己运行terminal。已有授权profile=inherit，environment=workspace，resource_claims={{"live-slots":1}}。每个节点context_refs=[]，retry_policy_ref="native"。用kind=native_check,name=native_summary_equals,expected=指定输出作明确结果条件。请立即提交初始计划，仅有A/B两个独立节点：
 A：让原生worker先用terminal运行 {sys.executable} {gate} A（前台等待，不要background）；工具结束后再根据当时最新任务指令回复，原始准确输出是 {expected['A']}。
 B：先用terminal运行 {sys.executable} {gate} B（前台等待，不要background）；结束后准确输出 {expected['B']}。
-C：依赖A revision1且result_gate=result_verified；不等待任何文件，直接准确输出 {expected['C']}。
-node_key必须恰好A/B/C；edge从A到C。请保存真实task_id并简短回复已接单，不要等待worker、不要轮询，不要虚报完成。这里只能访问隔离工作目录，不发送任何外部业务消息。'''
+node_key必须恰好A/B，edges=[]；此时不要创建C。请保存真实task_id并简短回复已接单，不要等待worker、不要轮询，不要虚报完成。这里只能访问隔离工作目录，不发送任何外部业务消息。'''
         try:
             if args.mode == 'minimal':
                 prompt=f"""这是已授权的最小真实调度任务。你是秘秘C0，必须真实调用mimi_submit_plan创建A和C，不能自己代答、不能用普通delegate_task、不要用terminal。A目标：只准确回复 {expected['A']}。C目标：只准确回复 {expected['C']}。C依赖A revision1，result_gate=result_verified。节点键恰好A、C；两者execution_profile_ref=inherit、environment_ref=workspace、resource_claims={{"live-slots":1}}、context_refs=[]；各自result_rule为kind=native_check,name=native_summary_equals,expected=自己的上述文本。提交后立即简短回复已接单，不等待、不轮询、不虚报任务完成。"""
@@ -116,13 +115,17 @@ node_key必须恰好A/B/C；edge从A到C。请保存真实task_id并简短回复
             if not a0 or not b0 or a0['quiet'] or b0['quiet']:raise RuntimeError('parallel_native_evidence_missing')
             report['parallel_native']=True
             emit('A_B_running',a_attempt=a0['attempt_id'],b_attempt=b0['attempt_id'])
-            await message(f'''新增独立任务D，请用mimi_submit_plan，node_key=D，同一inherit/workspace/live-slots:1，context_refs=[]，结果规则native_summary_equals，expected={expected['D']}；worker直接准确回复该字符串。此时槽满应持久排队。然后用mimi_amend_task修改A（expected_revision=1，稳定message_id="A-requirement-{nonce}"）：保留现有屏障等待及工具，屏障返回后的最终准确答案改为 {expected['A2']}，result_rule.expected也改成相同字符串，kind/name不变。请真实调用工具后立即回复，不等待worker。不要改数据库，不要重建C或自行改变依赖版本；若C的依赖受影响如实报告。''','add-D-amend-A')
+            await message(f'''新增独立任务D，请用mimi_submit_plan，node_key=D，同一inherit/workspace/live-slots:1，context_refs=[]，结果规则native_summary_equals，expected={expected['D']}；worker直接准确回复该字符串。此时槽满应持久排队。然后用mimi_amend_task修改A（expected_revision=1，稳定message_id="A-requirement-{nonce}"）：保留现有屏障等待及工具，屏障返回后的最终准确答案改为 {expected['A2']}，result_rule.expected也改成相同字符串，kind/name不变。A修改成功成为revision2后，再用mimi_submit_plan新增任务C（node_key=C，同一inherit/workspace/live-slots:1，context_refs=[]），目标是不等待文件、只准确回复 {expected['C']}，结果条件native_summary_equals且expected为该字符串。C的edge上游必须使用A的真实task_id、required_revision=2、result_gate=result_verified。A此刻仍在等待屏障；这是首次创建C，不存在旧C或旧依赖边。请真实调用这些工具后立即回复，不等待worker，不改数据库。''','add-D-amend-A')
             await wait(lambda:named('A') and named('A')['revision']==2,'amendment_persisted')
             d=await wait(lambda:named('D'),'D_persisted')
             if d.get('current_attempt') or d.get('waiting_reason')!='WAIT_RESOURCE':
                 await wait(lambda:named('D').get('waiting_reason')=='WAIT_RESOURCE','D_capacity_queue')
             if attempt('D') is not None:raise RuntimeError('D_started_while_capacity_full')
             report['dynamic_D_queued']=True
+            c=await wait(lambda:named('C'),'C_revision2_dependency_persisted')
+            if c.get('current_attempt') or not any(e.get('task_id')==named('A')['task_id'] and e.get('required_revision')==2 and e.get('result_gate')=='result_verified' for e in c.get('dependencies',[])):
+                raise RuntimeError('C0_did_not_declare_A2_dependency_before_release')
+            report['C_declared_dependency_revision']=2
             await wait(lambda:any(e['kind']=='input_queued' and e['attempt_id']==a0['attempt_id'] for e in events()),'A_input_queued')
             # A real user amendment is durable; releasing a test barrier is not a scheduler command.
             (root/'release_A').touch()
@@ -132,8 +135,8 @@ node_key必须恰好A/B/C；edge从A到C。请保存真实task_id并简短回复
             report['amended_actual_request_observed']=bool(included&observed)
             if not report['amended_actual_request_observed']:raise RuntimeError('actual_amendment_consumption_missing')
             report['A_result_verified']=True
-            # Do not retarget C from the driver. Any v1 revision incompatibility is a real failure.
-            await wait(lambda:attempt('C') is not None,'C_automatic_after_A2_before_B',30)
+            # C was first created by the real C0 against A2 while A still ran.
+            await wait(lambda:(current:=attempt('C')) is not None and any(e['kind']=='execution_started' and e['attempt_id']==current['attempt_id'] for e in events()),'C_automatic_after_A2_before_B',30)
             if (root/'release_B').exists() or attempt('B')['quiet']:raise RuntimeError('B_not_still_running')
             report['C_started_before_B_finished']=True
             old_epoch=service.runtime.writer_epoch
@@ -144,9 +147,11 @@ node_key必须恰好A/B/C；edge从A到C。请保存真实task_id并简短回复
             (root/'release_B').touch()
             await wait(lambda:all(named(k) and named(k)['disposition']=='SATISFIED' for k in 'ABCD'),'four_real_results',150)
             report['B_not_duplicated']=sum(x['task_id']==named('B')['task_id'] for x in service.runtime.store.all('attempts'))==1
-            emit('minimal_real_trace_pass',tasks=snapshot(),**report)
+            if not report['B_not_duplicated']:raise RuntimeError('B_duplicate_attempt_after_recovery')
+            report['amended_request_trace_ids']=sorted(included&observed)
+            emit('full_real_trace_pass',tasks=snapshot(),**report)
         except BaseException as exc:
-            emit('minimal_real_trace_incomplete',error_type=type(exc).__name__,
+            emit(args.mode+'_real_trace_incomplete',error_type=type(exc).__name__,
                  condition=str(exc) if type(exc) is RuntimeError and re.fullmatch('[A-Za-z0-9_]+',str(exc)) else None,
                  tasks=snapshot(),**report)
             raise
