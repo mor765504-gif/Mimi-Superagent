@@ -1,17 +1,31 @@
 # Mimi-Superagent
 
-秘秘 Mimi 的前后端配套源码入口。`backend/` 保存 AssistHub Core、适配器和宿主代码，`frontend/` 保存原生 HTML/CSS/JavaScript 界面及 Python 适配层。前端通过可信宿主组合 Core/Hermes；业务状态仍由原后端管理。
+**English** · [简体中文](README.zh-CN.md)
 
-导入时保留两个来源提交的历史，准确来源由 `sources.lock.json` 记录。根目录工具不修改前后端业务逻辑。
+Mimi (秘秘) is a personal agent project combining an AssistHub business backend, Hermes integrations, and a native HTML/CSS/JavaScript web interface. This public repository brings the complete paired backend and frontend source trees together with their Git histories.
 
-| 来源 | 初始导入提交 |
-| --- | --- |
-| `mor765504-gif/assisthub` | `90d1adc2e885c0a6f62f27a57f31347ccaca0320` |
-| `mor765504-gif/mimi-ui-integration-lab` | `bb351475eec57a0c4b0c72c74ff41acf2cf87722` |
+The backend owns canonical state, permissions, jobs and receipts. The frontend connects through a trusted host to Core and Hermes. Hermes itself remains an external runtime dependency; this repository includes the project's extensions, patches and integration code.
 
-准备 Python 3.11+、Node.js 和 npm。只需运行已有测试时，使用独立 Python 环境：
+## Repository map
+
+| Path | Contents |
+|---|---|
+| [`backend/`](backend/) | Core, adapters, Hermes extensions, attendance, finance, infrastructure, deployment sources, tests and historical documentation |
+| [`frontend/`](frontend/) | Native web UI, Python host adapters, contracts, tests and prior evidence |
+| [`tools/superagent.py`](tools/superagent.py) | Common source, preparation, check and explicit launch commands |
+| [`tools/superagent/`](tools/superagent/) | Two-source importer and original scaffold |
+| [`sources.lock.json`](sources.lock.json) | Pinned source commits, tree identities and import provenance |
+| [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | Installation, configuration, startup, logs, backup, updates and rollback |
+| [`docs/PUBLICATION.md`](docs/PUBLICATION.md) | Bilingual publication scope, validation and known limits |
+
+## Quick start
+
+Use macOS or Linux with Git, Python **3.11 or newer**, Node.js **24+** and npm. The basic frontend build uses Node's built-in tools and needs no npm packages. Install the Python dependencies into an isolated environment:
 
 ```sh
+git clone https://github.com/mor765504-gif/Mimi-Superagent.git
+cd Mimi-Superagent
+python3 --version  # Must be 3.11+; select a newer interpreter if needed.
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-convergence.txt
 .venv/bin/python tools/superagent.py sources
@@ -19,35 +33,47 @@ python3 -m venv .venv
 .venv/bin/python tools/superagent.py check
 ```
 
-`prepare` 建立 `frontend/.local/backend -> ../../backend`，保留已有用户路径并在冲突时停止。`check` 依次运行前端 registry 构建、`npm test`、真实 SQLite/Core 的 D03 金融跨边界检查，任一步失败就返回非零退出码。它不包含全部产品测试；更多入口见两个子项目文档。
+`prepare` creates `frontend/.local/backend -> ../../backend` and refuses conflicting existing paths. `check` runs the frontend registry build, frontend baseline tests and real SQLite/Core finance contract tests. It stops on failure; it is not the entire product test suite.
 
-显式启动本地样例组合：
-
-```sh
-.venv/bin/python tools/superagent.py fixture --state-root /tmp/mimi-fixture-new
-```
-
-此模式通过原 `frontend/tools/run-ui26.py` 创建隔离状态，使用合成身份与 Hermes/外部协议替身。浏览器入口为 `http://127.0.0.1:18260`；受保护接口仍需要 fixture 的测试会话，普通访问不自动获得授权。它不是可用生产服务的证明。
-
-接真实服务必须提供用户选定的可信 factory；不会默认使用 fixture：
+Start a disposable local fixture in a separate terminal:
 
 ```sh
-.venv/bin/python tools/superagent.py live \
-  --factory /absolute/path/to/trusted_host.py \
-  --state-root /tmp/mimi-host-new
+MIMI_STATE=$(mktemp -d /tmp/mimi-fixture.XXXXXX)
+.venv/bin/python tools/superagent.py fixture --state-root "$MIMI_STATE"
 ```
 
-factory 导出 `build(core_host, root, state_root)`，并提供身份、会话、Core/Hermes 能力绑定。此命令仍复用原隔离启动器，不启动生产 gateway、消费者或调度器。正式宿主接入已有 CoreServiceHost 应使用 `frontend/server/shared/ui26_host.py:create_application`，保持既有单一业务权威。
-
-当前仍有未闭合项：
-
-- **生产 API 调度：UNVERIFIED。** 本次源码收敛不证明生产调度入口或实际投递已接通。
-- **公开域名适配：未完成。** 当前 HTTP 宿主保持 loopback 和严格 Host/Origin 检查，公开访问需要单独设计部署适配。
-- **Hermes 外部依赖：需显式配置与验证。** 本仓不能替代选定版本的 Hermes runtime、对应补丁、宿主身份和实际服务凭据。
-- 新配套候选的测试回执、真实账号行为与生产验收分别记录；历史报告中的旧候选通过不能代替当前候选实测。
-
-根工具自身可独立验证，使用临时源码壳和参数记录，不会启动产品服务：
+Open [http://127.0.0.1:18260](http://127.0.0.1:18260). Stop with **Ctrl+C**. The fixture uses synthetic identities and external-service substitutes; protected APIs need its local test session. See the [operations guide](docs/OPERATIONS.md#local-fixture-and-test-session) for authentication and state handling. To automatically launch, probe and stop a temporary fixture:
 
 ```sh
-python3 -m unittest discover -s tests -p 'test_superagent.py' -v
+.venv/bin/python tools/smoke_fixture.py
 ```
+
+## Source provenance
+
+| Component | Imported source commit |
+|---|---|
+| AssistHub backend | `90d1adc2e885c0a6f62f27a57f31347ccaca0320` |
+| Mimi UI frontend | `bb351475eec57a0c4b0c72c74ff41acf2cf87722` |
+
+Both complete source trees are preserved byte-for-byte at publication, including executable bits and symlinks. The import has both original commits as parents, retaining **1,840 backend commits and 268 frontend commits**. Unmerged branches and PR discussions remain in the original repositories; they were not silently merged into this baseline. Cloning this public repository requires no access to those private repositories.
+
+```sh
+.venv/bin/python tools/verify_sources.py
+# Initial-publication equality check; later intentional product changes may differ:
+.venv/bin/python tools/verify_sources.py --exact
+```
+
+## Runtime and validation scope
+
+- The current host binds to loopback and validates Host/Origin. Public GitHub visibility does not create an internet-facing application.
+- Real services need a trusted host factory, session verification, explicitly configured Hermes and provider bindings. `live` is an explicit binding entry, not an automatic production installer.
+- The [root CI](.github/workflows/paired-source.yml) checks provenance, migration tools, the paired baseline and local fixture HTTP behavior. Imported workflows inside the two source directories are preserved as source; they are not automatically active root workflows.
+- Complete product integration, real providers, customer workflows, public-domain hosting and production acceptance remain separate. Historical accepted evidence retains its original scope and date.
+
+Start with the [English operations guide](docs/OPERATIONS.md) or [中文运维指南](docs/OPERATIONS.zh-CN.md). Existing backend status and dated deployments are indexed in [`backend/docs/program/NEXT.md`](backend/docs/program/NEXT.md); older plans and component READMEs can describe earlier stages.
+
+## Licenses and contributions
+
+Existing third-party LICENSE/NOTICE files are retained in their original directories. No new blanket license is applied to the combined repository; public visibility alone does not grant a new reuse license. Keep applicable component notices when redistributing.
+
+For changes, use a feature branch/worktree and a pull request. Read [`AGENTS.md`](AGENTS.md) and the affected component rules. Keep credentials, browser sessions, private runtime databases and backups outside Git.

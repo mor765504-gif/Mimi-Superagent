@@ -16,7 +16,7 @@ class ScaffoldCLI(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="mimi-scaffold-")
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         (self.root / "tools").mkdir()
         self.script = self.root / "tools/superagent.py"
         if SCRIPT.is_file():
