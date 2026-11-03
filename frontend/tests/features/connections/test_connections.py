@@ -2,6 +2,7 @@
 import asyncio
 import importlib.util
 import json
+import os
 import sqlite3
 import sys
 import tempfile
@@ -13,7 +14,8 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[3]
-BACKEND = ROOT / '.local/backend'
+# Explicit legacy overrides remain supported; paired source is the default.
+BACKEND = Path(os.environ.get('UI26_BACKEND', ROOT.parent/'backend' if (ROOT.parent/'backend/core').is_dir() else ROOT/'.local/backend')).resolve()
 sys.path[:0] = [str(BACKEND), str(BACKEND / 'core')]
 from assisthub_core.store import Store
 from adapters.gcal_projection.google import CalendarClient, GoogleApi
@@ -65,12 +67,13 @@ class ExternalGoogleFixture:
 
 class ConnectionTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = tempfile.TemporaryDirectory(prefix='u07-core-', dir='/tmp')
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name)
         self.store = Store(self.path / 'core.db', self.path / 'blobs')
         self.addCleanup(self.store.close)
-        self.store.conn.executescript((BACKEND / 'core/assisthub_core/ui26_schema_connections.sql').read_text())
+        # Store owns its migrations, including connection tables. Never reapply
+        # the historical standalone SQL on a current migrated Store.
         self.zotero = self.path / 'zotero.sqlite'
         with sqlite3.connect(self.zotero) as db:
             db.executescript('CREATE TABLE libraries(libraryID INTEGER PRIMARY KEY); '
@@ -289,7 +292,7 @@ class ConnectionTests(unittest.TestCase):
         row = next(s for s in self.service.list(IDENTITY)['sources'] if s['source'] == 'bilibili')
         self.assertEqual(row['last_action_error'], 'host_stop_denied')
     def test_real_I0_application_boundary_and_ipc_adapter(self):
-        i0 = ROOT.parent / 'I0'
+        i0 = Path(os.environ.get('UI26_I0_ROOT', ROOT if (ROOT/'server/app.py').is_file() else ROOT.parent/'I0')).resolve()
         sys.path.insert(0, str(i0))
         from server.app import App, Request
         from server.shared.transport import ApiError

@@ -20,6 +20,13 @@ AUTH = dict(authenticated=True, principal=SCOPE[0], profile=SCOPE[1],
             allowed_sessions=['session-a','session-b'], allowed_seats=['mimi','c0'])
 MEMORY_GRANT = dict(principal=SCOPE[0], profile=SCOPE[1], owner_ref='synthetic-owner',
     scope='shared:preferences', selector='integration-memory', read=True, write=True)
+# Synthetic registry input only; RegistryReader supplies validation/projection.
+SYNTHETIC_SEATS = [
+    dict(id='mimi',name='秘秘',layer='middle',parent=None,status='active'),
+    dict(id='c0',name='总控',layer='core',parent='mimi',status='active'),
+    dict(id='law',name='法务',layer='support',parent='mimi',status='active'),
+    dict(id='sec',name='安全',layer='support',parent='mimi',status='active'),
+]
 MARKUP = '```mimi-ui\n<Card title="Isolated protocol output"><Slider name="hours" min="1" max="8" value="2"/><Actions><Button turn="Use selected hours">Continue</Button></Actions></Card>\n```'
 
 
@@ -73,12 +80,14 @@ class NativeProtocol:
                     user=dict(id='user-'+rid,session_id=sid,role='user',content=body['message'])
                     assistant=dict(id='assistant-'+rid,session_id=sid,role='assistant',content=MARKUP)
                     link=dict(origin_session_id=sid,session_id=sid,run_id=rid,stream_message_id=assistant['id'],message_id=assistant['id'],role='assistant',native_identity='verified',run_status='completed')
+                    user_link={**link,'role':'user','stream_message_id':user['id'],'message_id':user['id']}
+                    user['native_message_identity']=user_link
                     assistant['native_message_identity']=link
                     rows.extend([user,assistant])
                     if path.endswith('/stream'):
                         self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
                         for seq,(name,payload) in enumerate([
-                            ('run.started',dict(user_message=user)),
+                            ('run.started',dict(user_message=user,native_user_message_identity=user_link)),
                             ('message.started',dict(message_id=assistant['id'])),
                             ('assistant.completed',dict(message_id=assistant['id'],content=MARKUP,native_message_identity=link)),
                             ('run.completed',dict(message_id=assistant['id'],native_message_identity=link))]):
@@ -103,6 +112,7 @@ def build(core_host, root, state_root, *, host_ports=None, workshop_prepare=Fals
     from assisthub_core.memory_service import bind_host_memory, MemoryService
     from adapters.ui26_connections import Source
     from adapters.ai_daily.ui26_feed import AiDailyProvider
+    from adapters.ai_daily import ui26_feed
     from server.features.target_role.hermes import HermesClient
     from server.shared.ui26_host import create_application
     from deploy.mimi_cli.ui26_host import NativeTransport
@@ -139,9 +149,7 @@ def build(core_host, root, state_root, *, host_ports=None, workshop_prepare=Fals
     source_grants={SCOPE:{name:('read','receive','browse','collect','follow','connect','disconnect') for name in source_objects[SCOPE]}}
     registry=state/'seats.json'
     if not registry.exists():
-        registry.write_text(json.dumps(dict(seats=[
-            dict(id='mimi',name='秘秘',layer='middle',parent=None,status='active'),
-            dict(id='c0',name='总控',layer='core',parent='mimi',status='active')]),ensure_ascii=False))
+        registry.write_text(json.dumps(dict(seats=SYNTHETIC_SEATS),ensure_ascii=False))
     observations=state/'observations.jsonl';observations.touch(exist_ok=True)
     from workshop_candidate import WorkshopCandidate
     workshop=WorkshopCandidate(state,principal=SCOPE[0],prepare=workshop_prepare)
@@ -152,7 +160,7 @@ def build(core_host, root, state_root, *, host_ports=None, workshop_prepare=Fals
             native_for=lambda identity:client,selectors={SCOPE:SELECTOR},legacy_scopes=[SCOPE],
             source_objects=source_objects,source_grants=source_grants,
             feed_providers={SCOPE:{'ai_daily':AiDailyProvider.from_file(
-                Path(root)/'.local/backend/adapters/ai_daily/fixtures/feed_sample.xml')}},
+                Path(ui26_feed.__file__).parent/'fixtures/feed_sample.xml')}},
             preference_profiles={SELECTOR:dict(principal=SCOPE[0],profile=dict(timezone='Asia/Shanghai'))},
             memory_grants=[MEMORY_GRANT],
             genui_capability_provider=lambda auth,sid:dict(channel='ui26',supports_ui=True,supports_app=True),

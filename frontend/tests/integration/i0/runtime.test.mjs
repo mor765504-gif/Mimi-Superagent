@@ -134,3 +134,16 @@ test('registry discovers existing feature.js only in declared workline order', a
     assert.ok(!generated.includes('rogue'));
   } finally { await rm(temp, { recursive: true }); }
 });
+
+
+test('throwing prototype cleanup still releases features and handlers exactly once', async () => {
+  const app=runtime(); let prototypeCalls=0, featureCalls=0, events=0;
+  app.attachPrototype({dispose(){prototypeCalls++;throw Error('prototype cleanup failed');}});
+  await app.mount({id:'mimi_tasks',mount(ctx){ctx.on('fact',()=>events++);return ()=>featureCalls++;},actions:{track(){}}},'mimi_tasks');
+  app.ctx.emit('fact'); assert.equal(events,1);
+  assert.throws(()=>app.dispose(),error=>error instanceof AggregateError && error.errors.some(e=>e.message==='prototype cleanup failed'));
+  assert.equal(featureCalls,1); assert.equal(app.mounted.size,0);
+  app.ctx.emit('fact'); assert.equal(events,1);
+  await assert.rejects(app.ctx.dispatch('track'),{code:'FEATURE_UNAVAILABLE'});
+  app.dispose(); assert.equal(prototypeCalls,1);assert.equal(featureCalls,1);
+});

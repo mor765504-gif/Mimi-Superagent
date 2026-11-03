@@ -77,9 +77,16 @@ try {
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await cdp('Page.navigate', { url: 'http://127.0.0.1:18380/' });
   await until('window.ui26?.ready === true');
+  if(await evaluate("document.querySelector('#mimi-overview')?.open===true")){
+    const r=await evaluate("(()=>{const r=document.querySelector('#overview-enter').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+    await cdp('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...r});
+    await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...r});
+    if(!await evaluate("!document.querySelector('#mimi-overview').open && !document.querySelector('#app').inert"))throw Error('Overview did not release workspace');
+  }
+
   await check('owner feature mounted without error', `window.ui26.mounted.includes('preferences') && window.ui26.failed.length===0`);
   await click('[data-act="settings"]');
-  await check('original three switches, fonts and mascot remain', `document.querySelectorAll('[data-act="pref"]').length===3 && document.querySelectorAll('[data-act="font"]').length===3 && !!document.querySelector('#atlas-img')`);
+  await check('original three switches, fonts and mascot remain', `document.querySelectorAll('[data-act="pref"]').length===3 && document.querySelectorAll('[data-act="font"]').length===3 && !!document.querySelector('#mimi-body')`);
   await screenshot('desktop-light.png');
   await click('[data-act="theme"]'); await click('[data-act="font"][data-id="round"]');
   for (const id of ['p1', 'p2', 'p3']) {
@@ -90,6 +97,13 @@ try {
   await screenshot('desktop-dark-saved.png');
   await click('[data-act="roster-toggle"]');
   await cdp('Page.reload'); await until('window.ui26?.ready === true');
+  if(await evaluate("document.querySelector('#mimi-overview')?.open===true")){
+    const r=await evaluate("(()=>{const r=document.querySelector('#overview-enter').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+    await cdp('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...r});
+    await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...r});
+    if(!await evaluate("!document.querySelector('#mimi-overview').open && !document.querySelector('#app').inert"))throw Error('Overview did not release workspace');
+  }
+
   await click('[data-act="settings"]');
   await check('reload restores theme/font/layout and Core habits', `document.documentElement.dataset.theme==='dark' && document.documentElement.dataset.font==='round' && document.querySelector('#app').classList.contains('no-roster') && ['p1','p2','p3'].every((id,i)=>document.querySelector('[data-act="pref"][data-id="'+id+'"]').getAttribute('aria-checked')===String(i===2)) && document.querySelector('[data-preferences-status]').textContent.includes('已保存 v3')`);
   await check('HTTP repeat is idempotent and stale writes reject', `(async()=>{const body={changes:{proactive_suggestions_enabled:false},expected_version:3,request_key:'browser-repeat'};const patch=body=>fetch('/api/features/preferences',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const a=await patch(body),b=await patch(body),c=await patch({...body,request_key:'browser-stale'});return a.status===200 && b.status===200 && (await b.json()).reason==='replayed' && c.status===409})()`);

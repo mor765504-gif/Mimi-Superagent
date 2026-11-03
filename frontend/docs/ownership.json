@@ -5,6 +5,7 @@
       "paths": [
         "index.html",
         "web/shell/**",
+        "web/assets/**",
         "web/shared/ui/**",
         "web/styles/base.css",
         "server/app.py",

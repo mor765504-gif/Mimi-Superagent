@@ -1,6 +1,7 @@
 """Real I0 host + native HTTP adapter + isolated real P1; Hermes HTTP is fixture."""
 from pathlib import Path
 import sys
+import os
 import tempfile
 import threading
 import json
@@ -10,7 +11,13 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 ROOT=Path(__file__).resolve().parents[3]
-I0=ROOT.parent/'I0'
+# Explicit separate-worktree selection wins; the paired checkout is the default.
+_i0_override = os.environ.get('UI26_I0_ROOT')
+I0 = (Path(_i0_override).expanduser() if _i0_override else
+      ROOT if (ROOT / 'index.html').is_file() and (ROOT / 'server/app.py').is_file()
+      else ROOT.parent / 'I0').resolve()
+if not (I0 / 'index.html').is_file() or not (I0 / 'server/app.py').is_file():
+    raise FileNotFoundError(f'Fixture frontend root is incomplete: {I0}; set UI26_I0_ROOT explicitly')
 sys.path[:0]=[str(ROOT),str(I0),str(ROOT/'.local/backend')]
 from server.app import App, create_server
 from server.features.target_role.feature import register

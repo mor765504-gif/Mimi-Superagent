@@ -7,10 +7,12 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import path from 'node:path';
 
-const root=process.cwd(), u02=path.resolve(root,'../U02'), u15=path.resolve(root,'../U15');
+const root=process.cwd(), u02=path.resolve(process.env.UI26_U02_ROOT||root), u15=path.resolve(process.env.UI26_U15_ROOT||root);
 const phase=process.argv[2];
 assert.ok(['before','after'].includes(phase),'pass before or after');
-const stop=path.join(process.env.HOME,'.control-plane/failover/STOP_REQUESTED');
+const stop=path.resolve(root,'../../control/STOP_REQUESTED');
+const python=process.env.UI26_PYTHON||'python3';
+const backend=path.resolve(process.env.UI26_BACKEND||'../backend');
 async function checkStop(){try{await readFile(stop);throw Error('STOP_REQUESTED');}catch(e){if(e.code!=='ENOENT')throw e;}}
 await checkStop();
 // Never connect to a previously running U02 host or shared browser.
@@ -31,8 +33,8 @@ const inputs=[
     'tests/features/groups/test_adapter.py','tests/features/groups/i0-bot-lookup.patch',
     'tests/features/groups/U02-a1.md','web/features/groups/feature.js',
     'web/shared/chat/sides.js','server/features/groups/feature.py','server/features/groups/adapter.py',
-    '.local/backend/core/assisthub_core/groups.py','.local/backend/core/assisthub_core/store.py',
-    '.local/backend/core/assisthub_core/ui26_schema_groups.sql'].map(p=>path.join(u02,p)),
+    path.join(backend,'core/assisthub_core/groups.py'),path.join(backend,'core/assisthub_core/store.py'),
+    path.join(backend,'core/assisthub_core/ui26_schema_groups.sql')].map(p=>path.isAbsolute(p)?p:path.join(u02,p)),
   ...['web/features/org_formal/feature.js','server/features/org_formal/feature.py',
     'server/features/org_formal/registry.py','contracts/seats.json'].map(p=>path.join(u15,p)),
 ];
@@ -41,10 +43,12 @@ const before=await hashes();
 await writeFile(path.join(out,'source-before.json'),JSON.stringify(before,null,2));
 await writeFile(path.join(out,'prototype-before.js'),await readFile(path.join(root,'web/shell/prototype.js')));
 let host=await readFile(hostPath,'utf8');
+// Relocate only the legacy fixture migration; real Store/GroupsService remain.
+host=host.replace("ROOT/'.local/backend/core/assisthub_core/ui26_schema_groups.sql'", `Path(${JSON.stringify(backend)})/'core/assisthub_core/ui26_schema_groups.sql'`);
 for(const [a,b] of [['18320','18260'],['18328','18261'],['18329','18262']])host=host.replaceAll(a,b);
 const anchor='        if args.apply_i0_bot_patch:';
 assert.equal(host.split(anchor).length,2);
-host=host.replace(anchor,`        shutil.copytree(ROOT.parent/'U15/web/features/org_formal',work/'web/features/org_formal')
+host=host.replace(anchor,`        shutil.copytree(Path(${JSON.stringify(u15)})/'web/features/org_formal',work/'web/features/org_formal')
         (work/'web/shell/feature-registry.generated.js').write_text("export const featureEntries=[{id:'groups',owner:'U02',load:()=>import('../features/groups/feature.js')},{id:'org_formal',owner:'U15',load:()=>import('../features/org_formal/feature.js')}];\\n")
 ${anchor}`);
 const generatedHost=path.join(out,'host.py');
@@ -53,8 +57,10 @@ let browser=await readFile(browserPath,'utf8');
 assert.ok(browser.includes("const patch=process.argv.includes('--apply-i0-bot-patch');"));
 browser=browser.replace("const patch=process.argv.includes('--apply-i0-bot-patch');",'const patch=false;');
 browser=browser.replace("path.resolve('tests/features/groups/evidence',patch?'browser-with-i0-patch':'browser-unpatched')",JSON.stringify(out));
-browser=browser.replace("'python3',['tests/features/groups/isolated_host.py'",`'python3.11',[${JSON.stringify(generatedHost)}`);
+browser=browser.replace("'python3',['tests/features/groups/isolated_host.py'",`${JSON.stringify(python)},[${JSON.stringify(generatedHost)}`);
 for(const [a,b] of [['18320','18260'],['18328','18261'],['18329','18262']])browser=browser.replaceAll(a,b);
+// Dismiss the product overview using its actual user control before existing interactions.
+browser=browser.replaceAll("await until('window.ui26?.ready===true');","await until('window.ui26?.ready===true');await evaluate(\"document.querySelector('#mimi-overview')?.open && document.querySelector('#overview-enter').click()\");");
 // All browser traffic is local. Chrome also receives a loopback-only DNS rule.
 browser=browser.replace("'--headless=new',","'--headless=new','--disable-gpu','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',");
 browser=browser.replaceAll('fetch(', 'boundedFetch(');
@@ -107,7 +113,8 @@ browser=browser.replace(memberCheck,memberCheck+`
 const generatedBrowser=path.join(out,'browser-check.mjs');
 await writeFile(generatedBrowser,browser);
 await checkStop();
-const child=spawn(process.execPath,[generatedBrowser],{cwd:root,stdio:['ignore','pipe','pipe'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+if(process.argv.includes('--prepare-only')) { console.log(JSON.stringify({scope:'legacy_group_host_preparation_only',generatedHost,generatedBrowser,python,backend})); process.exit(0); }
+const child=spawn(process.execPath,[generatedBrowser],{cwd:root,stdio:['ignore','pipe','pipe'],env:{...process.env,UI26_I0_ROOT:root,UI26_U15_ROOT:u15,PYTHONPATH:[root,backend,path.join(backend,'core')].join(path.delimiter),PYTHONDONTWRITEBYTECODE:'1'}});
 let stdout='',stderr='';child.stdout.on('data',b=>{stdout+=b;process.stdout.write(b)});child.stderr.on('data',b=>{stderr+=b;process.stderr.write(b)});
 const code=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',(code,signal)=>resolve(code??128));});
 await writeFile(path.join(out,'command.log'),stdout+stderr+`\nEXIT=${code}\n`);

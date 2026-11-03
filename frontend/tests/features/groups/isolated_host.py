@@ -5,6 +5,7 @@ fixtures. This is NOT real Hermes/seat dispatch or independent acceptance.
 import argparse
 import importlib.util
 import json
+import os
 import shutil
 import signal
 import sys
@@ -19,7 +20,8 @@ from test_adapter import App, ApiError, Store, GroupsService, HermesFixture, AUT
 from server.app import create_server
 from server.shared.transport import Transport
 import server.features
-server.features.__path__.append(str(ROOT.parent/'U15/server/features'))
+seat_root = Path(os.environ.get('UI26_U15_ROOT', str(ROOT if (ROOT / 'server/features/org_formal/feature.py').is_file() else ROOT.parent / 'U15'))).expanduser().resolve()
+server.features.__path__.append(str(seat_root / 'server/features'))
 from server.features.org_formal.feature import register as register_seats
 
 
@@ -29,11 +31,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix='u02-isolated-') as directory:
         work=Path(directory)
         shutil.copy(I0/'index.html',work/'index.html')
-        for source in ('web/shell','web/shared/ui','web/styles'):
+        for source in ('web/shell','web/shared','web/styles','web/assets'):
             shutil.copytree(I0/source,work/source)
-        shutil.copy(I0/'web/shared/http.js',work/'web/shared/http.js')
         shutil.copytree(ROOT/'web/features/groups',work/'web/features/groups')
-        shutil.copytree(ROOT/'web/shared/chat',work/'web/shared/chat')
+        shutil.copytree(ROOT/'web/shared/chat',work/'web/shared/chat',dirs_exist_ok=True)
         (work/'web/shell/feature-registry.generated.js').write_text("export const featureEntries=[{id:'groups',owner:'U02',load:()=>import('../features/groups/feature.js')}];\n")
         if args.apply_i0_bot_patch:
             proto=work/'web/shell/prototype.js'
