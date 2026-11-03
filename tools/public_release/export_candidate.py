@@ -621,12 +621,19 @@ def build(source, destination, revision, *, inventory=None, report=None,
             stage = Path(tempfile.mkdtemp(prefix=".public-candidate-", dir=destination.parent))
             stage.chmod(0o700)
             backend_names = [name[8:] for name in selected if name.startswith("backend/")]
+            # The inherited producer may leave sibling staging artifacts with
+            # private provenance. Contain all of its work outside the candidate
+            # and admit only its completed, specifically named output tree.
+            backend_output = isolation / "backend-output"
             try:
-                exporter.export(source=source / "backend", destination=stage / "backend", sha=revision,
+                exporter.export(source=source / "backend", destination=backend_output, sha=revision,
                                 progress={"source_sha": revision, "source_main_commit_date": source_date, "pull_requests": []},
                                 policy=policy, names=backend_names)
             except exporter.Refusal:
                 raise Blocked("backend_export_refused") from None
+            if backend_output.is_symlink() or not backend_output.is_dir():
+                raise Blocked("invalid_backend_output")
+            backend_output.rename(stage / "backend")
             shutil.rmtree(stage / "backend/docs", ignore_errors=True)
             (stage / "backend" / exporter.MANIFEST).unlink(missing_ok=True)
             # Apply the independently preflighted bytes after backend export, so

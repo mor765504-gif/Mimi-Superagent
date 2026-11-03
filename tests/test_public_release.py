@@ -282,6 +282,27 @@ class CandidateBoundaryTests(unittest.TestCase):
         self.assertEqual(result["status"], "BLOCKED")
         self.assertFalse(self.destination.exists())
 
+    def test_backend_producer_sibling_residue_stays_outside_candidate(self):
+        original_load = self.mod.load_module
+        def load(path, name):
+            module = original_load(path, name)
+            if name == "_private_backend_exporter":
+                original_export = module.export
+                def export(*args, **kwargs):
+                    result = original_export(*args, **kwargs)
+                    residue = Path(kwargs["destination"]).parent / ".org-sync-leftover"
+                    residue.mkdir()
+                    (residue / ".org-sync-manifest.json").write_text(json.dumps({"source_sha": self.revision}))
+                    return result
+                module.export = export
+            return module
+        with patch.object(self.mod, "load_module", side_effect=load):
+            result = self.build()
+        self.assertEqual(result["status"], "SEALED_UNAPPROVED")
+        self.assertTrue((self.destination / "backend/core/app.py").is_file())
+        self.assertFalse(list(self.destination.rglob(".org-sync-leftover")))
+        self.assertFalse(list(self.base.glob(".public-isolation-*")))
+
     def test_normal_checkout_requires_clean_tracked_files(self):
         def git(*args):
             return subprocess.check_output(["git", "-C", str(self.source), *args], text=True).strip()
