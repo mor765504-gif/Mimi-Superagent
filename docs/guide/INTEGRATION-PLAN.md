@@ -1,6 +1,6 @@
 # 秘秘全功能集成路线 / Mimi integration roadmap
 
-2026-11-04 · Design and coordination delivery / 设计与编排交付。本文未启动产品施工、模型调用或生产部署。当前私有集成仓主线读回为 `7ed2a2ecfa87fd874e339b324308dfe3127ca04a`；此次文档提交不会改变旧测试基线。
+2026-11-04 · Design and coordination baseline / 设计与编排基线。初稿之后已推进本地前端施工，当前实测范围见 [原生前端进展](NATIVE-FRONTEND-PROGRESS.md) / Local frontend implementation has since progressed; see the linked receipt. 生产尚未部署 / No production deployment.当前私有集成仓主线读回为 `7ed2a2ecfa87fd874e339b324308dfe3127ca04a`；此次文档提交不会改变旧测试基线。
 
 This delivery plans integration and provides an illustrated overview and interface proposal. It does not claim implementation, live model tests or deployment. Existing test baselines remain fixed.
 

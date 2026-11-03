@@ -6,9 +6,11 @@
 
 ## 认识秘秘
 
+[原生前端进展与实测](docs/guide/NATIVE-FRONTEND-PROGRESS.md) · [功能清单](docs/guide/FRONTEND-INVENTORY.md) · [动效与布局清单](docs/guide/FRONTEND-MOTION-INVENTORY.md)
+
 [图文功能与技术总览](docs/guide/OVERVIEW.zh-CN.md) · [English overview](docs/guide/OVERVIEW.en.md) · [完整集成路线](docs/guide/INTEGRATION-PLAN.md)
 
-![秘秘总览设计预览](docs/guide/mimi-overview-desktop.png)
+![秘秘总览设计预览](docs/guide/native-overview-zh.png)
 
 当前为私有集成阶段。这是总览和界面方案，不代表全量生产验收完成。[中英交互预览](docs/guide/MIMI-PREVIEW.html)可从本地克隆打开；GitHub 默认显示 HTML 源码。
 

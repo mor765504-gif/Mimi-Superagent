@@ -6,9 +6,11 @@
 
 ## Meet Mimi
 
+[Native implementation and local verification](docs/guide/NATIVE-FRONTEND-PROGRESS.md) · [Feature inventory](docs/guide/FRONTEND-INVENTORY.md) · [Motion and layout inventory](docs/guide/FRONTEND-MOTION-INVENTORY.md)
+
 [Illustrated product and technical overview](docs/guide/OVERVIEW.en.md) · [中文总览](docs/guide/OVERVIEW.zh-CN.md) · [Integration roadmap](docs/guide/INTEGRATION-PLAN.md)
 
-![Mimi overview design preview](docs/guide/mimi-overview-desktop.png)
+![Mimi overview design preview](docs/guide/native-overview-zh.png)
 
 Private integration: this is an illustrated guide and interface proposal, not a claim of full production acceptance. Open [the bilingual interactive preview](docs/guide/MIMI-PREVIEW.html) locally from a clone; GitHub shows HTML source.
 
