@@ -4,6 +4,15 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
+## Meet Mimi
+
+[Illustrated product and technical overview](docs/guide/OVERVIEW.en.md) · [中文总览](docs/guide/OVERVIEW.zh-CN.md) · [Integration roadmap](docs/guide/INTEGRATION-PLAN.md)
+
+![Mimi overview design preview](docs/guide/mimi-overview-desktop.png)
+
+Private integration: this is an illustrated guide and interface proposal, not a claim of full production acceptance. Open [the bilingual interactive preview](docs/guide/MIMI-PREVIEW.html) locally from a clone; GitHub shows HTML source.
+
+
 Mimi (秘秘) is a personal agent project combining an AssistHub business backend, Hermes integrations, and a native HTML/CSS/JavaScript web interface. This repository preserves the paired backend and frontend source trees with their Git histories. It is private while publication privacy remediation remains incomplete.
 
 The backend owns canonical state, permissions, jobs and receipts. The frontend connects through a trusted host to Core and Hermes. Hermes itself remains an external runtime dependency; this repository includes the project's extensions, patches and integration code.

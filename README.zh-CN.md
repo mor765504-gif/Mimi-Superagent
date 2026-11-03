@@ -4,6 +4,15 @@
 
 [English](README.md) · **简体中文**
 
+## 认识秘秘
+
+[图文功能与技术总览](docs/guide/OVERVIEW.zh-CN.md) · [English overview](docs/guide/OVERVIEW.en.md) · [完整集成路线](docs/guide/INTEGRATION-PLAN.md)
+
+![秘秘总览设计预览](docs/guide/mimi-overview-desktop.png)
+
+当前为私有集成阶段。这是总览和界面方案，不代表全量生产验收完成。[中英交互预览](docs/guide/MIMI-PREVIEW.html)可从本地克隆打开；GitHub 默认显示 HTML 源码。
+
+
 秘秘 Mimi 是一个个人 Agent 项目，由 AssistHub 业务后端、Hermes 集成和原生 HTML/CSS/JavaScript 网页界面组成。本仓当前以私有方式保存配套前后端完整源码及两边 Git 历史；公开版本尚未完成脱敏。
 
 后端负责权威业务状态、权限、任务和回执；前端通过可信宿主连接 Core 与 Hermes。Hermes 本体仍是外部运行时依赖，本仓包含项目自有扩展、补丁与集成代码。
