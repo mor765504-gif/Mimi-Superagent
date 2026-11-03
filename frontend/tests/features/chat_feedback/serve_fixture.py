@@ -8,10 +8,18 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import signal
+import os
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
-I0 = ROOT.parent / 'I0'
+# Explicit separate-worktree selection wins; the paired checkout is the default.
+_i0_override = os.environ.get('UI26_I0_ROOT')
+I0 = (Path(_i0_override).expanduser() if _i0_override else
+      ROOT if (ROOT / 'index.html').is_file() and (ROOT / 'server/app.py').is_file()
+      else ROOT.parent / 'I0').resolve()
+if not (I0 / 'index.html').is_file() or not (I0 / 'server/app.py').is_file():
+    raise FileNotFoundError(f'Fixture frontend root is incomplete: {I0}; set UI26_I0_ROOT explicitly')
 OUT = ROOT / 'tests/features/chat_feedback/evidence'
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / '.local/backend/core'))
@@ -33,11 +41,12 @@ class NativeHistoryFixture:
 
 
 def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with tempfile.TemporaryDirectory(prefix='u25-assembly-') as directory:
         assembled = Path(directory)
         (assembled / 'web').mkdir()
         shutil.copy2(I0 / 'index.html', assembled / 'index.html')
-        for name in ['shell','shared','styles']:
+        for name in ['shell','shared','styles','assets']:
             shutil.copytree(I0 / 'web' / name, assembled / 'web' / name)
         shutil.copytree(ROOT / 'web/features/chat_feedback', assembled / 'web/features/chat_feedback')
         shutil.copytree(ROOT / 'server/features/chat_feedback', assembled / 'server/features/chat_feedback')

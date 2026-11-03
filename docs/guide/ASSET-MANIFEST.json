@@ -1,0 +1,74 @@
+[
+  {
+    "id": "mimi",
+    "source_relative": "02_表情/01_默认.png",
+    "file": "assets/mimi.png",
+    "sha256": "c16328b1990e4db8143bb826b1b06a4c740b32db0c4248b49a2f99d2a2629b0a",
+    "bytes": 1208642,
+    "transform": "unchanged copy for private design review"
+  },
+  {
+    "id": "thinking",
+    "source_relative": "02_表情/05_思考.png",
+    "file": "assets/thinking.png",
+    "sha256": "5d3bc40ae3097d89d40269adf1829695a0dbbccddc05fca003f34896cc4aca97",
+    "bytes": 1022615,
+    "transform": "unchanged copy for private design review"
+  },
+  {
+    "id": "research",
+    "source_relative": "03_角色造型/01_放大镜.png",
+    "file": "assets/research.png",
+    "sha256": "735148eedd600eaadf8832482e104668432b4f2145849ebe9dff2024a82d9560",
+    "bytes": 1481365,
+    "transform": "unchanged copy for private design review"
+  },
+  {
+    "id": "library",
+    "source_relative": "03_角色造型/04_文献.png",
+    "file": "assets/library.png",
+    "sha256": "353c3cd5ae0a066b89b5c703b6f8febbf7c52ac0c02c35d081749c8dcba8ab33",
+    "bytes": 1467832,
+    "transform": "unchanged copy for private design review"
+  },
+  {
+    "id": "workshop",
+    "source_relative": "03_角色造型/05_工坊.png",
+    "file": "assets/workshop.png",
+    "sha256": "3d68f29d879cd6ce9e3a2d299458de869b0dabd337b599631bdd926195cd89d3",
+    "bytes": 1521615,
+    "transform": "unchanged copy for private design review"
+  },
+  {
+    "id": "finance",
+    "source_relative": "03_角色造型/08_财务.png",
+    "file": "assets/finance.png",
+    "sha256": "971ff85eb12e9aab7ddd8a2ef3981de6f258cc72fe09eb37a5064c92e92a32e0",
+    "bytes": 807247,
+    "transform": "unchanged copy for private design review"
+  },
+  {
+    "id": "repair",
+    "source_relative": "03_角色造型/03_维修.png",
+    "file": "assets/repair.png",
+    "sha256": "7dd575d0266e4ef9fc4d220ca5c89e71ac109cb3ab3301c487831ef9d96e4099",
+    "bytes": 1345670,
+    "transform": "unchanged copy for private design review"
+  },
+  {
+    "id": "law",
+    "source_relative": "05_新造型/法务顾问.png",
+    "file": "assets/law.png",
+    "sha256": "0d2a54a62192a12b97d541026b45a3c380f0b1a10d4c531485b780fb0b9290df",
+    "bytes": 1494912,
+    "transform": "unchanged copy for private design review"
+  },
+  {
+    "id": "security",
+    "source_relative": "05_新造型/网络安全员.png",
+    "file": "assets/security.png",
+    "sha256": "5667bfb0b7274ca24dddb3a68de98a3a5b1370a6e3b3ab5749ac6bf974416c48",
+    "bytes": 1513369,
+    "transform": "unchanged copy for private design review"
+  }
+]

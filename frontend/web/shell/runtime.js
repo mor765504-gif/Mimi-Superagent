@@ -153,9 +153,11 @@ export function createRuntime({ http, auth, fixture = false, root, ui }) {
       }
     },
     dispose() {
+      if (disposed) return;
       disposed = true;
       pendingPanel = undefined;
       const errors = [];
+      try { prototype?.dispose?.(); } catch (error) { errors.push(error); }
       for (const release of [...scopes].reverse()) {
         try { release(); } catch (error) { errors.push(error); }
       }

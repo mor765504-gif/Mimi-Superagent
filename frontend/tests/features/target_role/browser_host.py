@@ -1,18 +1,31 @@
 """Isolated test composition: unchanged I0 shell + actual U01 feature + HTTP fixture."""
 import json
+import signal
+import sys
 from pathlib import Path
 import shutil
 import time
 import tempfile
 from test_adapter import AdapterTests,ROOT,I0
 
+signal.signal(signal.SIGTERM,lambda *_:sys.exit(0))
+site=None
+server=None
 case=AdapterTests('test_actual_socket_targets_and_receipt');case.setUp()
 try:
+ # Current native protocol links stream keys to saved message IDs explicitly.
+ # These IDs are the rows the existing synthetic upstream writes on its first turn.
+ assistant_link={'native_identity':'verified','role':'assistant','origin_session_id':'s1',
+  'session_id':'s1','run_id':'run-1','stream_message_id':'msg-1','message_id':34,'run_status':'completed'}
+ user_link={**assistant_link,'role':'user','stream_message_id':'user-run-1','message_id':33}
+ case.frames=[('run.started',{'user_message':{'content':'browser target test','role':'user'},'native_user_message_identity':user_link}),
+  ('assistant.delta',{'message_id':'msg-1','delta':'增量','native_message_identity':assistant_link}),
+  ('assistant.completed',{'message_id':'msg-1','content':'全文','native_message_identity':assistant_link}),
+  ('run.completed',{'message_id':'msg-1','native_message_identity':assistant_link}),('done',{})]
  site=Path(tempfile.mkdtemp(prefix='u01-site-',dir='/tmp'))
- files=['index.html','web/styles/base.css','web/shared/http.js','web/shared/ui/events.js']
- files += ['web/shell/'+name for name in ('main.js','runtime.js','prototype.js','action-map.js')]
- for relative in files:
-  dst=site/relative;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(I0/relative,dst)
+ shutil.copyfile(I0/'index.html',site/'index.html')
+ for relative in ('web/shell','web/shared','web/styles','web/assets'):
+  shutil.copytree(I0/relative,site/relative)
  for relative in ['web/features/target_role','web/shared/chat']:
   shutil.copytree(ROOT/relative,site/relative,dirs_exist_ok=True)
  (site/'web/shell/feature-registry.generated.js').write_text("export const featureEntries=[{id:'target_role',owner:'U01',load:()=>import('../features/target_role/feature.js')}];")
@@ -31,5 +44,7 @@ try:
  print('READY 18310',flush=True)
  while True:time.sleep(1)
 finally:
+ if server is not None:
+  server.shutdown();server.server_close()
  case.doCleanups()
- shutil.rmtree(site)
+ if site is not None:shutil.rmtree(site)

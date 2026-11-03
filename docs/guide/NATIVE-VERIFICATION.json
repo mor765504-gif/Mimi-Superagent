@@ -1,0 +1,525 @@
+{
+  "date": "2026-11-04",
+  "timezone": "Asia/Shanghai",
+  "tested_code_commit": "e21e10d46a19653b56452a78a5cb61a58c952edc",
+  "scope": "Actual local application/Core/browser with synthetic external protocol boundaries",
+  "product_source_readback": {
+    "verified_snapshot_files": 2031,
+    "mismatches": []
+  },
+  "scopes": [
+    {
+      "scope": "integrated_ui",
+      "status": "PASS",
+      "checks": [
+        {
+          "name": "intro renders before context resolves",
+          "status": "PASS"
+        },
+        {
+          "name": "overview survives context failure before runtime",
+          "status": "PASS"
+        },
+        {
+          "name": "overview controls switch to English",
+          "status": "PASS"
+        },
+        {
+          "name": "failed workspace can reopen overview",
+          "status": "PASS"
+        },
+        {
+          "name": "host mode is truthfully labelled",
+          "status": "PASS"
+        },
+        {
+          "name": "explicit fixture locale starts Chinese",
+          "status": "PASS"
+        },
+        {
+          "name": "locale changes to English through overview control",
+          "status": "PASS"
+        },
+        {
+          "name": "intro preserves draft",
+          "status": "PASS"
+        },
+        {
+          "name": "intro preserves selected view",
+          "status": "PASS"
+        },
+        {
+          "name": "intro preserves input node",
+          "status": "PASS"
+        },
+        {
+          "name": "intro preserves runtime identity",
+          "status": "PASS"
+        },
+        {
+          "name": "dismissal and language persist across reload",
+          "status": "PASS"
+        },
+        {
+          "name": "overview meaningful text uses secondary ink desktop light",
+          "status": "PASS"
+        },
+        {
+          "name": "overview meaningful text uses secondary ink desktop dark",
+          "status": "PASS"
+        },
+        {
+          "name": "overview meaningful text uses secondary ink mobile light",
+          "status": "PASS"
+        },
+        {
+          "name": "overview meaningful text uses secondary ink mobile dark",
+          "status": "PASS"
+        },
+        {
+          "name": "existing legal and security roles use optimized art",
+          "status": "PASS"
+        },
+        {
+          "name": "visible mascot jump is interactive",
+          "status": "PASS"
+        },
+        {
+          "name": "runtime reduced motion cancels jump and pointer motion",
+          "status": "PASS"
+        },
+        {
+          "name": "runtime motion preference resumes visible mascot only",
+          "status": "PASS"
+        },
+        {
+          "name": "internally clipped hero remains within viewport but stops animation",
+          "status": "PASS"
+        },
+        {
+          "name": "theme toggle",
+          "status": "PASS"
+        },
+        {
+          "name": "detail panel opens",
+          "status": "PASS"
+        },
+        {
+          "name": "actual task checkbox completes and reads back Core task",
+          "status": "PASS"
+        },
+        {
+          "name": "goal form saves through original action",
+          "status": "PASS"
+        },
+        {
+          "name": "goal is durably read from actual Core service",
+          "status": "PASS"
+        },
+        {
+          "name": "fixture group form navigates original shell",
+          "status": "PASS"
+        },
+        {
+          "name": "group is durably read from actual Core and native binding",
+          "status": "PASS"
+        },
+        {
+          "name": "Core mutations survive full browser reload",
+          "status": "PASS"
+        },
+        {
+          "name": "original organization graph mounts",
+          "status": "PASS"
+        },
+        {
+          "name": "mobile mode label does not overlap identity",
+          "status": "PASS"
+        },
+        {
+          "name": "mobile shell remains within viewport",
+          "status": "PASS"
+        },
+        {
+          "name": "normal mode has no sample domain state or success claims",
+          "status": "PASS"
+        },
+        {
+          "name": "unavailable chat preserves draft and creates no fake reply",
+          "status": "PASS"
+        },
+        {
+          "name": "unconfigured actual U01 reports SESSION_REQUIRED without accepting send",
+          "status": "PASS"
+        },
+        {
+          "name": "normal API reports missing feature, not success",
+          "status": "PASS"
+        },
+        {
+          "name": "no uncaught browser exceptions",
+          "status": "PASS"
+        }
+      ],
+      "uncaught_exceptions": 0
+    },
+    {
+      "scope": "shell_prototype",
+      "status": "PASS",
+      "checks": [
+        {
+          "name": "intro renders before context resolves",
+          "status": "PASS"
+        },
+        {
+          "name": "overview survives context failure before runtime",
+          "status": "PASS"
+        },
+        {
+          "name": "overview controls switch to English",
+          "status": "PASS"
+        },
+        {
+          "name": "failed workspace can reopen overview",
+          "status": "PASS"
+        },
+        {
+          "name": "host mode is truthfully labelled",
+          "status": "PASS"
+        },
+        {
+          "name": "explicit fixture locale starts Chinese",
+          "status": "PASS"
+        },
+        {
+          "name": "locale changes to English through overview control",
+          "status": "PASS"
+        },
+        {
+          "name": "intro preserves draft",
+          "status": "PASS"
+        },
+        {
+          "name": "intro preserves selected view",
+          "status": "PASS"
+        },
+        {
+          "name": "intro preserves input node",
+          "status": "PASS"
+        },
+        {
+          "name": "intro preserves runtime identity",
+          "status": "PASS"
+        },
+        {
+          "name": "dismissal and language persist across reload",
+          "status": "PASS"
+        },
+        {
+          "name": "overview meaningful text uses secondary ink desktop light",
+          "status": "PASS"
+        },
+        {
+          "name": "overview meaningful text uses secondary ink desktop dark",
+          "status": "PASS"
+        },
+        {
+          "name": "overview meaningful text uses secondary ink mobile light",
+          "status": "PASS"
+        },
+        {
+          "name": "overview meaningful text uses secondary ink mobile dark",
+          "status": "PASS"
+        },
+        {
+          "name": "pending count reduction never manufactures completion",
+          "status": "PASS"
+        },
+        {
+          "name": "existing legal and security roles use optimized art",
+          "status": "PASS"
+        },
+        {
+          "name": "visible mascot jump is interactive",
+          "status": "PASS"
+        },
+        {
+          "name": "runtime reduced motion cancels jump and pointer motion",
+          "status": "PASS"
+        },
+        {
+          "name": "runtime motion preference resumes visible mascot only",
+          "status": "PASS"
+        },
+        {
+          "name": "internally clipped hero remains within viewport but stops animation",
+          "status": "PASS"
+        },
+        {
+          "name": "fixture label, mascot and original message render",
+          "status": "PASS"
+        },
+        {
+          "name": "theme toggle",
+          "status": "PASS"
+        },
+        {
+          "name": "detail panel opens",
+          "status": "PASS"
+        },
+        {
+          "name": "fixture task checkbox retains original interaction",
+          "status": "PASS"
+        },
+        {
+          "name": "goal form saves through original action",
+          "status": "PASS"
+        },
+        {
+          "name": "fixture group form navigates original shell",
+          "status": "PASS"
+        },
+        {
+          "name": "original organization graph mounts",
+          "status": "PASS"
+        },
+        {
+          "name": "mobile mode label does not overlap identity",
+          "status": "PASS"
+        },
+        {
+          "name": "mobile shell remains within viewport",
+          "status": "PASS"
+        },
+        {
+          "name": "normal mode has no sample domain state or success claims",
+          "status": "PASS"
+        },
+        {
+          "name": "unavailable chat preserves draft and creates no fake reply",
+          "status": "PASS"
+        },
+        {
+          "name": "normal API reports missing feature, not success",
+          "status": "PASS"
+        },
+        {
+          "name": "no uncaught browser exceptions",
+          "status": "PASS"
+        }
+      ],
+      "uncaught_exceptions": 0
+    },
+    {
+      "scope": "ui26_composed",
+      "status": "PASS",
+      "checks": [
+        {
+          "name": "exact intended browser module set mounts together",
+          "status": "PASS"
+        },
+        {
+          "name": "original visual shell remains",
+          "status": "PASS"
+        },
+        {
+          "name": "Today feed/tasks/goals coexist after owner render wrappers",
+          "status": "PASS"
+        },
+        {
+          "name": "connections and preferences controls are jointly accessible",
+          "status": "PASS"
+        },
+        {
+          "name": "expanded desktop settings panel is within the viewport",
+          "status": "PASS"
+        },
+        {
+          "name": "formal and actual organization controls coexist",
+          "status": "PASS"
+        },
+        {
+          "name": "iPad viewport contains native layout",
+          "status": "PASS"
+        },
+        {
+          "name": "actual U01 stream and U13 UI compose in same thread",
+          "status": "PASS"
+        },
+        {
+          "name": "actual native user identity has one accepted projection",
+          "status": "PASS"
+        },
+        {
+          "name": "notification decoration preserves GenUI action controls",
+          "status": "PASS"
+        }
+      ],
+      "uncaught_exceptions": 0
+    },
+    {
+      "scope": "target_role",
+      "status": "PASS",
+      "checks": [
+        {
+          "name": "actual default feature mounts in native shell",
+          "status": "PASS"
+        },
+        {
+          "name": "native history uses authoritative message IDs",
+          "status": "PASS"
+        },
+        {
+          "name": "same-name menu retains two distinct stable IDs",
+          "status": "PASS"
+        },
+        {
+          "name": "accepted native turn clears the unchanged draft",
+          "status": "PASS"
+        },
+        {
+          "name": "real action carries selected seat and run receipt",
+          "status": "PASS"
+        },
+        {
+          "name": "stream identity binds saved native output without duplicate pending rows",
+          "status": "PASS"
+        },
+        {
+          "name": "speaker avatar is selected stable seat",
+          "status": "PASS"
+        },
+        {
+          "name": "reload restores native history and P1-confirmed target avatar",
+          "status": "PASS"
+        },
+        {
+          "name": "unavailable seat rejection keeps draft and exposes reason",
+          "status": "PASS"
+        },
+        {
+          "name": "seat navigation binds stable identity",
+          "status": "PASS"
+        },
+        {
+          "name": "iPad native layout remains within viewport",
+          "status": "PASS"
+        },
+        {
+          "name": "empty native session list keeps creation visible",
+          "status": "PASS"
+        },
+        {
+          "name": "new-session action binds actual returned native ID",
+          "status": "PASS"
+        },
+        {
+          "name": "no uncaught browser exceptions",
+          "status": "PASS"
+        }
+      ],
+      "uncaught_exceptions": 0
+    },
+    {
+      "scope": "notifications",
+      "status": "PASS",
+      "checks": [
+        {
+          "name": "I0 real registry mounts notifications",
+          "status": "PASS"
+        },
+        {
+          "name": "mounting and opening causes zero notification records",
+          "status": "PASS"
+        },
+        {
+          "name": "native mascot preserved",
+          "status": "PASS"
+        },
+        {
+          "name": "opening source composer never sends",
+          "status": "PASS"
+        },
+        {
+          "name": "explicit send shows queued only and native content identity",
+          "status": "PASS"
+        },
+        {
+          "name": "reload reaches a new document with fresh ready state",
+          "status": "PASS"
+        },
+        {
+          "name": "read persists across actual page reload",
+          "status": "PASS"
+        },
+        {
+          "name": "U01 native history produces authoritative outer message identity",
+          "status": "PASS"
+        },
+        {
+          "name": "opening native message composer does not enqueue",
+          "status": "PASS"
+        },
+        {
+          "name": "message notification preserves session and message ids",
+          "status": "PASS"
+        },
+        {
+          "name": "duplicate explicit message action merges instead of enqueueing another notification",
+          "status": "PASS"
+        },
+        {
+          "name": "same native source IDs bind real Core reservations and queued outbox receipts",
+          "status": "PASS"
+        },
+        {
+          "name": "mobile page fits viewport",
+          "status": "PASS"
+        }
+      ],
+      "uncaught_exceptions": 0
+    },
+    {
+      "scope": "connections",
+      "status": "PASS",
+      "checks": [
+        {
+          "name": "overview dismissal releases workspace",
+          "status": "PASS"
+        },
+        {
+          "name": "real generated entry mounted by actual main.js",
+          "status": "PASS"
+        },
+        {
+          "name": "targeted generated registry contains exactly actual U07",
+          "status": "PASS"
+        },
+        {
+          "name": "fixture and trusted identity visible through I0 context",
+          "status": "PASS"
+        },
+        {
+          "name": "actual U07 renderer decorates all five original settings rows",
+          "status": "PASS"
+        },
+        {
+          "name": "original button routed to real U07 action and Core receipt/readback",
+          "status": "PASS"
+        },
+        {
+          "name": "sibling source remains disabled",
+          "status": "PASS"
+        },
+        {
+          "name": "mounted feature subscription remains active on shared bus",
+          "status": "PASS"
+        }
+      ],
+      "uncaught_exceptions": 0
+    }
+  ],
+  "production_verified": false,
+  "whole_product_release_verified": false,
+  "all_historical_failures_retained_outside_git": true
+}

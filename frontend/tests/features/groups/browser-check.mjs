@@ -32,7 +32,14 @@ try{
   await cdp('Network.setBlockedURLs',{urls:['https://*']});
   await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
   await cdp('Page.navigate',{url:'http://127.0.0.1:18320/'});await until('window.ui26?.ready===true');
-  await check('native mascot and U02 mounted',`!!document.querySelector('#atlas-img')&&window.ui26.mounted.includes('groups')&&window.ui26.failed.length===0`);
+  if(await evaluate("document.querySelector('#mimi-overview')?.open===true")){
+    const r=await evaluate("(()=>{const r=document.querySelector('#overview-enter').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+    await cdp('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...r});
+    await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...r});
+    if(!await evaluate("!document.querySelector('#mimi-overview').open && !document.querySelector('#app').inert"))throw Error('Overview did not release workspace');
+  }
+
+  await check('native mascot and U02 mounted',`!!document.querySelector('#mimi-body')&&window.ui26.mounted.includes('groups')&&window.ui26.failed.length===0`);
   await click('[data-act="new-group"]');await click('[data-act="nk"][data-id="group"]');
   await evaluate(`document.querySelector('#mf-name').value='U02 group';true`);await click('[data-act="create-group"]');
   await until(`window.ui26.ctx.prototype.get('GROUPS').some(x=>x.name==='U02 group')&&!!document.querySelector('[data-act="member"][data-id="seat.a"]')`);
@@ -47,6 +54,13 @@ try{
   await check('native message identity and visible history',`document.querySelector('#thread').textContent.includes('persistent group history')&&window.ui26.ctx.prototype.get('THREADS')[${JSON.stringify(group.id)}][0].id==='native-group-msg'`);
   await screenshot('group-desktop.png');
   await cdp('Page.reload');await until('window.ui26?.ready===true');
+  if(await evaluate("document.querySelector('#mimi-overview')?.open===true")){
+    const r=await evaluate("(()=>{const r=document.querySelector('#overview-enter').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+    await cdp('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...r});
+    await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...r});
+    if(!await evaluate("!document.querySelector('#mimi-overview').open && !document.querySelector('#app').inert"))throw Error('Overview did not release workspace');
+  }
+
   await evaluate(`window.ui26.ctx.dispatch('view',{id:${JSON.stringify(group.id)}}).then(()=>true)`);
   await until(`document.querySelector('#thread').textContent.includes('persistent group history')`);
   await check('refresh restores name members and native history',`window.ui26.ctx.prototype.get('GROUPS')[0].name==='Renamed group'&&window.ui26.ctx.prototype.get('GROUPS')[0].members[0]==='seat.a'`);
@@ -67,7 +81,7 @@ try{
   await cdp('Emulation.setDeviceMetricsOverride',{width:820,height:1180,deviceScaleFactor:1,mobile:false});
   await evaluate(`window.ui26.ctx.dispatch('view',{id:${JSON.stringify(side.id)}}).then(()=>true)`);await pause(100);
   await screenshot('side-ipad.png');
-  await check('native layout within iPad viewport',`document.documentElement.scrollWidth<=innerWidth+1&&!!document.querySelector('#atlas-img')`);
+  await check('native layout within iPad viewport',`document.documentElement.scrollWidth<=innerWidth+1&&!!document.querySelector('#mimi-body')`);
   assert.deepEqual(errors,[],'no uncaught browser exceptions');
   await writeFile(path.join(out,'report.json'),JSON.stringify({status:'PASS',stage:'native_browser_isolated_core_with_fixture_dependencies',bot_patch_in_test_overlay:patch,checks,errors,evidence_level:'real I0/U02 application + real Core temp DB; Hermes, seats and dispatch admission fixture; not live or independent acceptance'},null,2));
   console.log(JSON.stringify({status:'PASS',checks,bot_patch_in_test_overlay:patch,out},null,2));

@@ -4,12 +4,19 @@ No private stores or external services. Run from U02 with PYTHONPATH=.local/back
 import copy
 import importlib
 import sys
+import os
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-I0 = ROOT.parent / 'I0'
+# Explicit separate-worktree selection wins; the paired checkout is the default.
+_i0_override = os.environ.get('UI26_I0_ROOT')
+I0 = (Path(_i0_override).expanduser() if _i0_override else
+      ROOT if (ROOT / 'index.html').is_file() and (ROOT / 'server/app.py').is_file()
+      else ROOT.parent / 'I0').resolve()
+if not (I0 / 'index.html').is_file() or not (I0 / 'server/app.py').is_file():
+    raise FileNotFoundError(f'Fixture frontend root is incomplete: {I0}; set UI26_I0_ROOT explicitly')
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(I0))
 sys.path.insert(0, str(ROOT / '.local/backend/core'))

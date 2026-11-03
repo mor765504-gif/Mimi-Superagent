@@ -1,13 +1,14 @@
 // Actual candidate UI + actual app/Core/P5, with explicitly synthetic native HTTP.
-import { spawn, spawnSync } from 'node:child_process';
+import { expectedFeatures, mountedExpression } from './expected_features.mjs';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-const root=process.cwd(),out=path.resolve(process.env.UI26_EVIDENCE_DIR||'.local/i0-attempt5/browser');
+const root=process.cwd(),backend=path.resolve(process.env.UI26_BACKEND||'../backend'),out=path.resolve(process.env.UI26_EVIDENCE_DIR||'.local/i0-attempt5/browser');
 await mkdir(out,{recursive:true});
 const state=await mkdtemp(path.join('/tmp','u26-browser-'));
-const profile=await mkdtemp(path.join(tmpdir(),'u26-chrome-'));
+const profile=await mkdtemp(path.join('/tmp','u26-chrome-'));
 const python=process.env.UI26_PYTHON||'/private/tmp/ui26-i0-a5-runtime/bin/python';
 const chrome=process.env.CHROME_BIN||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const processes=[],logs={},checks=[],exceptions=[],consoleErrors=[];
@@ -17,20 +18,29 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function start(name,cmd,args){const p=spawn(cmd,args,{cwd:root,env:childEnv,stdio:['ignore','pipe','pipe']});processes.push(p);logs[name]='';for(const stream of [p.stdout,p.stderr])stream.on('data',b=>logs[name]+=b);p.on('error',e=>logs[name]+=e.message);return p;}
 async function waitFor(url){for(let i=0;i<150;i++){try{const r=await fetch(url);if(r.ok)return r;}catch{}await delay(100);}throw Error('startup timeout '+url);}
 let socket,cdp,evaluate,failure;
+// Hash actual paired inputs without relying on sibling worktrees or Git commands.
 async function sources() {
  const result={};
- for(const [name,cwd] of [['lab',root],['backend',path.join(root,'.local/backend')]]) {
-  const git=(...args)=>{const r=spawnSync('git',['-C',cwd,...args],{encoding:'utf8'});if(r.status)throw Error(r.stderr);return r.stdout.trim();};
-  const files=git('ls-files','--modified','--others','--exclude-standard').split('\n').filter(Boolean)
-   .filter(p=>!name.startsWith('lab')||/^(web\/|server\/|tools\/|tests\/integration\/ui26\/|package.json$|requirements.txt$)/.test(p));
-  result[name]={head:git('rev-parse','HEAD'),files:{}};
-  for(const file of files)result[name].files[file]=createHash('sha256').update(await readFile(path.join(cwd,file))).digest('hex');
+ async function walk(base, relative, files) {
+  for(const entry of await readdir(path.join(base,relative),{withFileTypes:true})) {
+   if(entry.name.startsWith('.')||entry.name==='__pycache__'||entry.name==='node_modules')continue;
+   const file=path.join(relative,entry.name);
+   if(entry.isDirectory())await walk(base,file,files);
+   else if(entry.isFile())files[file]=createHash('sha256').update(await readFile(path.join(base,file))).digest('hex');
+  }
+ }
+ for(const [name,base,dirs] of [['frontend',root,['web','server','tools','tests/integration/ui26']],['backend',backend,['core','adapters','deploy','engineering']]]) {
+  const files={};for(const dir of dirs)await walk(base,dir,files);
+  result[name]={root:base,files};
  }
  return result;
 }
+async function checkStop(){try{await readFile(path.resolve(root,'../../control/STOP_REQUESTED'));throw Error('STOP_REQUESTED');}catch(e){if(e.code!=='ENOENT')throw e;}}
+await checkStop();
+const expected=await expectedFeatures(root);
 const sourceBefore=await sources();
 try{
- start('host',python,['tools/run-ui26.py','--python',python,'--backend','.local/backend','--state-root',state,'--factory','tests/integration/ui26/isolated_host.py','--test-config','--port','18265']);
+ start('host',python,['tools/run-ui26.py','--python',python,'--backend',backend,'--state-root',state,'--factory','tests/integration/ui26/isolated_host.py','--test-config','--port','18265']);
  await waitFor('http://127.0.0.1:18265/api/health');
  start('chrome',chrome,['--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync','--disable-extensions','--disable-features=MediaRouter,OptimizationHints','--metrics-recording-only','--password-store=basic','--use-mock-keychain','--remote-debugging-port=18268',`--user-data-dir=${profile}`,'about:blank']);
  await waitFor('http://127.0.0.1:18268/json/version');
@@ -47,10 +57,17 @@ try{
  await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
  await cdp('Page.navigate',{url:'http://127.0.0.1:18265/'});
  for(let i=0;i<200;i++){if(await evaluate('window.ui26?.ready===true'))break;await delay(100);}
- const check=async(name,expression)=>{try{const actual=await evaluate(expression);checks.push({name,status:actual===true?'PASS':'FAIL',actual});}catch(e){checks.push({name,status:'FAIL',error:e.message});}};
+ const check=async(name,expression)=>{await checkStop();try{const actual=await evaluate(expression);checks.push({name,status:actual===true?'PASS':'FAIL',actual});}catch(e){checks.push({name,status:'FAIL',error:e.message});}};
  const shot=async name=>{const r=await cdp('Page.captureScreenshot',{format:'png'});await writeFile(path.join(out,name),Buffer.from(r.data,'base64'));};
- await check('all 25 actual browser features mount together',`window.ui26?.mounted.length===25 && window.ui26.failed.length===0`);
- await check('original visual shell remains',`!!document.querySelector('#atlas-img') && !!document.querySelector('#composer')`);
+  if(await evaluate("document.querySelector('#mimi-overview')?.open===true")){
+    const r=await evaluate("(()=>{const r=document.querySelector('#overview-enter').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+    await cdp('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...r});
+    await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...r});
+    if(!await evaluate("!document.querySelector('#mimi-overview').open && !document.querySelector('#app').inert"))throw Error('Overview did not release workspace');
+  }
+
+ await check('exact intended browser module set mounts together',mountedExpression(expected.browser));
+ await check('original visual shell remains',`!!document.querySelector('#mimi-body') && !!document.querySelector('#composer')`);
  await check('Today feed/tasks/goals coexist after owner render wrappers',`!!document.querySelector('[data-feed-source]') && !!document.querySelector('[data-mimi-goals]') && !!document.querySelector('[data-act="tracking-refresh"]')`);
  await writeFile(path.join(out,'initial-dom.html'),await evaluate('document.documentElement.outerHTML'));
  await shot('desktop-today.png');
@@ -70,18 +87,19 @@ try{
  await evaluate(`document.querySelector('#input').value='Browser isolated protocol turn';document.querySelector('#composer').requestSubmit();true`);
  for(let i=0;i<150;i++){if(await evaluate(`document.querySelector('[data-chat-toolbar]')?.textContent.includes('已完成')`))break;await delay(100);}
  await check('actual U01 stream and U13 UI compose in same thread',`!!document.querySelector('[data-chat-toolbar]') && !!document.querySelector('[data-gu-block]')`);
+ await check('actual native user identity has one accepted projection',`(()=>{const rows=window.ui26.ctx.prototype.get('THREADS').mimi;return rows.filter(m=>m.role==='user'&&m.content==='Browser isolated protocol turn'&&m.native_identity==='verified').length===1 && document.querySelectorAll('#thread [data-native-identity="verified"]').length===2})()`);
  await check('notification decoration preserves GenUI action controls',`document.querySelectorAll('[data-gu-block] button button').length===0 && !document.querySelector('[data-gu-block] button [data-act="notification-compose"]')`);
  await shot('ipad-chat.png');
  await writeFile(path.join(out,'final-dom.html'),await evaluate('document.documentElement.outerHTML'));
 }catch(error){failure=error.stack;}
 finally{
  if(socket){try{socket.close();}catch{}}
- for(const p of processes.reverse()){if(p.exitCode===null){p.kill('SIGINT');await Promise.race([new Promise(r=>p.once('exit',r)),delay(3000)]);if(p.exitCode===null)p.kill('SIGTERM');}}
+ for(const p of processes.reverse()){if(p.exitCode===null&&p.signalCode===null){p.kill('SIGINT');await Promise.race([new Promise(r=>p.once('exit',r)),delay(3000)]);if(p.exitCode===null&&p.signalCode===null){p.kill('SIGKILL');await new Promise(r=>p.once('exit',r));}}p.stdout.destroy();p.stderr.destroy();}
  for(const [name,log]of Object.entries(logs))await writeFile(path.join(out,name+'.log'),log);
  const sourceAfter=await sources();
  if(JSON.stringify(sourceBefore)!==JSON.stringify(sourceAfter))failure=(failure||'')+' source changed during browser verification';
  const report={boundary:'REAL_APP_CORE_P5_WITH_EXTERNAL_PROTOCOL_FIXTURES',childEnvironmentKeys:Object.keys(childEnv),sourceBefore,sourceAfter,checks,exceptions,consoleErrors,failure,state,profile};
  await writeFile(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
  console.log(JSON.stringify({checks,exceptions:exceptions.length,failure,out},null,2));
- if(failure||checks.some(x=>x.status==='FAIL')||exceptions.length)process.exitCode=1;
+ if(failure||checks.some(x=>x.status==='FAIL')||exceptions.length||consoleErrors.length)process.exitCode=1;
 }

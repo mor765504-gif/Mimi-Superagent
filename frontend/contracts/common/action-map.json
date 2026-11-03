@@ -6,6 +6,12 @@
     "fixture_fallback": true
   },
   {
+    "action": "nav-today",
+    "owner": "I0",
+    "source": "document click switch",
+    "fixture_fallback": true
+  },
+  {
     "action": "orgmode",
     "owner": "I0",
     "source": "document click switch",

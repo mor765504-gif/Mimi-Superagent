@@ -48,6 +48,13 @@ try{
   await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
   const seed=async()=>{
     await until('window.ui26?.ready===true');
+  if(await evaluate("document.querySelector('#mimi-overview')?.open===true")){
+    const r=await evaluate("(()=>{const r=document.querySelector('#overview-enter').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+    await cdp('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...r});
+    await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...r});
+    if(!await evaluate("!document.querySelector('#mimi-overview').open && !document.querySelector('#app').inert"))throw Error('Overview did not release workspace');
+  }
+
     await evaluate(`(()=>{const c=ui26.ctx;c.prototype.set('THREADS',{mimi:[{id:'shared-render-id',t:'09:00',who:'mimi',role:'assistant',status:'completed',session_id:'s-a',message_id:'71',text:'U25 隔离消息：评价只记录事实。'}],s1:[{id:'shared-render-id',t:'09:00',who:'mimi',role:'assistant',status:'completed',session_id:'s-b',message_id:'81',text:'U25 另一会话。'}]});c.prototype.call('renderThread');window.receipts=[];c.on('chat_feedback:receipt',r=>window.receipts.push(r));return true})()`);
     await until(`document.querySelector('[data-act="m-rate"]').getAttribute('aria-busy')==='false' && !document.querySelector('[data-chat-feedback-status]')?.textContent.includes('读取')`);
   };
@@ -63,7 +70,7 @@ try{
     await check('page reload restores '+String(rating),`['up','down'].every(v=>document.querySelector('[data-act="m-rate"][data-v="'+v+'"]').getAttribute('aria-pressed')===String(v===${JSON.stringify(rating)}))`);
   };
   await cdp('Page.navigate',{url:'http://127.0.0.1:18550/'});await seed();
-  await check('real generated owner mounts with native mascot retained',`ui26.mounted.includes('chat_feedback') && ui26.failed.length===0 && !!document.querySelector('#atlas-img') && ui26.ctx.fixture===true`);
+  await check('real generated owner mounts with native mascot retained',`ui26.mounted.includes('chat_feedback') && ui26.failed.length===0 && !!document.querySelector('#mimi-body') && ui26.ctx.fixture===true`);
   await click('up','up');await reload('up');
   await click('down','down');await reload('down');
   await click('down',null);await reload(null);

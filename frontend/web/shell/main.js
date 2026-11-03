@@ -1,3 +1,4 @@
+import { mountOverview, shellText } from './overview.js';
 import { http } from '../shared/http.js';
 import { createRuntime } from './runtime.js';
 import { mountPrototype } from './prototype.js';
@@ -5,6 +6,8 @@ import { startEnterpriseProducer, createEnterpriseSurface } from './enterprise.j
 import { featureEntries } from './feature-registry.generated.js';
 
 const root = document.querySelector('#app');
+const overview = mountOverview(root);
+addEventListener('pagehide', () => overview.dispose(), {once:true});
 function toast(text) {
   let el = document.querySelector('#shell-status');
   if (!el) { el = document.createElement('div'); el.id = 'shell-status'; el.className = 'toast'; el.setAttribute('role', 'status'); document.body.append(el); }
@@ -17,6 +20,7 @@ function freeze(value) {
 }
 try {
   const context = await http('/api/context');
+  overview.status(context.fixture ? 'fixture' : 'candidate');
   const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true,
     ui: { toast, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
   let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {};
@@ -48,7 +52,9 @@ try {
   runtime.ctx.emit('shell:ready', { mounted: [...runtime.mounted] });
 } catch (error) {
   if (error.code !== 'RUNTIME_DISPOSED') {
+  overview.status('unavailable');
+  const failure = document.createElement('p'); failure.className='ro'; failure.setAttribute('role','alert'); failure.textContent=shellText('unavailable'); root.querySelector('#thread').replaceChildren(failure);
   root.setAttribute('data-shell-error', error.code || 'BOOT_FAILED');
-  toast(`应用启动失败：${error.message}`); console.error(error);
+  toast(`${shellText('unavailable')} (${error.code || 'BOOT_FAILED'})`); console.error(error);
   }
 }
