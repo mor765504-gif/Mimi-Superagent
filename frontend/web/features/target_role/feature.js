@@ -110,7 +110,10 @@ async function bind(ctx,view,session_id,seat_id=null){
  project(ctx,x,true);return x;
 }
 async function openSeat(payload,ctx){
- const s=state(ctx);await refreshTargets(ctx);const t=s.targets.find(x=>x.seat_id===(payload.seat_id || payload.id));
+ const s=state(ctx);
+ const nativeView=payload.seat_id || payload.id;
+ if(s.profileMode && ['mimi','a3'].includes(nativeView)){await ctx.dispatch('view',{id:nativeView});return;}
+ await refreshTargets(ctx);const t=s.targets.find(x=>x.seat_id===(payload.seat_id || payload.id));
  if(!t)throw chatError('SEAT_NOT_FOUND','岗位已不存在或未获授权');
  if(!t.available)throw chatError('SEAT_UNAVAILABLE',t.reason || '岗位尚不可派发');
  const active=s.bindings.get(getView(ctx)) || s.bindings.get('mimi');
@@ -151,9 +154,11 @@ export default {
    ctx.on('org:registry-unavailable',()=>{s.targets=[];}),
    ctx.on('shell:ready',()=>{const view=getView(ctx),b=s.bindings.get(view);if(b)ctx.emit('chat:session',{view,session_id:s.sender.get(b.session_id).session_id});})];
   try{
+   const context=await ctx.http('/api/context');s.profileMode=context.features?.includes('mimi_profiles');
+   if(s.profileMode){ctx.prototype.get('THREADS').mimi=[];ctx.prototype.get('THREADS').a3=[];}
    const list=await s.sender.api.list();s.sessionList=list.data || [];
    // Only authoritative native IDs can enter the main conversation.
-   if(s.sessionList.length){const active=s.draftStore.active();await bind(ctx,'mimi',s.sessionList.find(row=>row.id===active)?.id || s.sessionList[0].id);}else emptyComposer(ctx);
+   if(!s.profileMode && s.sessionList.length){const active=s.draftStore.active();await bind(ctx,'mimi',s.sessionList.find(row=>row.id===active)?.id || s.sessionList[0].id);}else emptyComposer(ctx);
   }catch(error){ctx.ui.toast(error.message);emptyComposer(ctx);}
   try{await refreshTargets(ctx);const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id),true);}catch(error){ctx.ui.toast(error.message);}
   return()=>{edited();input(ctx).removeEventListener('input',edited);s.disposed=true;ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);};
@@ -216,8 +221,8 @@ export default {
    }finally{s.outgoing.delete(x);project(ctx,x);}
   },
   'chat:recover':async(_,ctx)=>{const s=state(ctx),b=s.bindings.get(getView(ctx));if(!b)throw chatError('SESSION_REQUIRED','尚未绑定会话');const x=await s.sender.recover(b.session_id);project(ctx,x);return x;},
-  'chat:open':async(p,ctx)=>{const x=await bind(ctx,p.view || 'mimi',p.session_id || p.id);await ctx.dispatch('view',{id:p.view || 'mimi'});project(ctx,x,true);return x;},
-  'chat:new':async(_,ctx)=>{const s=state(ctx);const r=await s.sender.api.create({});const x=await bind(ctx,'mimi',r.session.id);await ctx.dispatch('view',{id:'mimi'});project(ctx,x,true);return r;},
+  'chat:open':async(p,ctx)=>{const s=state(ctx),view=p.view || s.sessionList?.find(r=>r.id===(p.session_id||p.id))?.bot_id || 'mimi';const x=await bind(ctx,view,p.session_id || p.id);if(!p.background)await ctx.dispatch('view',{id:view});project(ctx,x,true);return x;},
+  'chat:new':async(p,ctx)=>{const s=state(ctx);if(s.profileMode)return ctx.dispatch('profiles:new',p);const r=await s.sender.api.create({});const x=await bind(ctx,'mimi',r.session.id);await ctx.dispatch('view',{id:'mimi'});project(ctx,x,true);return r;},
   'chat:sessions':async(p,ctx)=>{
    const s=state(ctx),list=await s.sender.api.list();s.sessionList=list.data || [];
    const el=p.element || ctx.root.querySelector('[data-act="mention-menu"]');

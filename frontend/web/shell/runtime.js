@@ -26,7 +26,8 @@ export function createRuntime({ http, auth, fixture = false, root, ui }) {
     // These actual owners change native/Core session scope. Refresh BEFORE
     // returning to their consumers (chat:session is a synchronous event).
     // Only /api/context supplies grants; returned IDs never authorize access.
-    const changesScope = (method === 'POST' && path === '/api/features/target_role/sessions') ||
+    const changesScope = (method === 'POST' && /^\/api\/features\/mimi_profiles\/(bootstrap|(?:mimi|a3)\/sessions)$/.test(path)) ||
+      (method === 'POST' && path === '/api/features/target_role/sessions') ||
       (method === 'POST' && ['/api/features/groups/items', '/api/features/groups/sides'].includes(path)) ||
       (['PATCH', 'DELETE'].includes(method) && /^\/api\/features\/groups\/items\/[^/?]+$/.test(path));
     if (changesScope) {

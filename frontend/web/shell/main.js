@@ -37,6 +37,10 @@ try {
     try { const module = await entry.load(); if (stopped) break; await runtime.mount(module.default, entry.id); }
     catch (error) { if (stopped) break; failed.push(entry.id); toast(`${entry.owner} 挂载失败：${error.message}`); console.error(error); }
   }
+  if (context.features.includes('mimi_profiles')) {
+    try { await runtime.mount((await import('../features/mimi_profiles/feature.js')).default, 'mimi_profiles'); }
+    catch(error) { failed.push('mimi_profiles'); toast(error.message); }
+  }
   if (stopped) throw Object.assign(new Error('runtime disposed'), {code:'RUNTIME_DISPOSED'});
   // Deliberate public integration port for producers and isolated browser tests.
   window.ui26 = Object.freeze({ ctx: runtime.ctx, mounted: [...runtime.mounted], failed, ready: true });
