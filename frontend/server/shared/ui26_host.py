@@ -31,7 +31,7 @@ def _bind_finance_approval_actions(service, approval_actions):
 
 def create_application(core_host, *, root, identity_for, verify_session,
                        native_for, selectors, target_role=None,
-                       native_session_stores=None,
+                       native_session_stores=None, profile_config=None,
                        preference_profiles=None, memory_grants=(),
                        genui_capability_provider=None, services=None, finance_approval_actions=None, **ports):
     from deploy.mimi_cli.ui26_host import compose, MemoryPort, NativeSessionOwnership
@@ -39,6 +39,16 @@ def create_application(core_host, *, root, identity_for, verify_session,
     from server.features.mimi_memory.feature import MemoryBackend
     from server.features.preferences.core_client import CorePreferences
     app = App(root=Path(root), fixture=False)
+    profiles = None
+    if profile_config is not None:
+        if native_session_stores is not None:
+            raise ValueError('profile_mode_forbids_native_session_stores')
+        from server.shared.profiles_host import ProfilesHost
+        profiles = ProfilesHost(core_host, selectors=selectors, identity_for=identity_for, **profile_config)
+        if any(not callable(getattr(service, 'capture_route_fence', None)) for service in profiles.services.values()):
+            raise ValueError('profile_gu_authority_fence_required')
+        native_for = profiles.native_for
+        app.services['mimi_profiles'] = profiles
     ownership = NativeSessionOwnership(native_session_stores) if native_session_stores else None
     selector_scopes = {}
     for scope, selector in selectors.items():
@@ -49,6 +59,8 @@ def create_application(core_host, *, root, identity_for, verify_session,
         facts = identity_for(selector)
         if not facts or selector_scopes.get(selector) != (facts.get('principal'), facts.get('profile')):
             return None
+        if profiles is not None and facts.get('authenticated') is True:
+            facts = {**facts, 'allowed_sessions': profiles.bindings(facts)['allowed_sessions']}
         if ownership is not None and facts.get('authenticated') is True:
             facts = {**facts, 'allowed_sessions': list(dict.fromkeys([
                 *(facts.get('allowed_sessions') or []), *ownership.sessions(facts),
@@ -73,6 +85,11 @@ def create_application(core_host, *, root, identity_for, verify_session,
     app.services.update(compose(core_host, lab_root=root, identity_for=current_identity,
         native_for=native_for, u01_request=u01_request,
         preference_profiles=preference_profiles, **ports))
+    if profiles is not None:
+        repository = app.services.get('gu_renderer')
+        if repository is None or not hasattr(repository, 'authority_fence'):
+            raise ValueError('profile_gu_authority_fence_required')
+        repository.authority_fence = profiles.capture_authority
     app.services['connections_auth'] = current
     # Host-only resolver for native callbacks: use the same current native/Core
     # scope as browser admission, including revocable group/side mappings.
@@ -118,13 +135,29 @@ def create_application(core_host, *, root, identity_for, verify_session,
     # current trusted identity whose native-history verifier authorizes controls.
     if 'observe_session_event' in config:
         raise ValueError('duplicate_native_session_observer')
-    config['observe_session_event'] = app.services['gu_renderer'].observe
+    def observe(event, *, identity):
+        if profiles is None:
+            return app.services['gu_renderer'].observe(event, identity=identity)
+        facts = current_identity(selectors.get((identity.get('principal'), identity.get('profile'))))
+        if not facts or not facts.get('authenticated'):
+            raise ApiError(401, 'AUTH_REQUIRED', 'Current identity required')
+        profiles.observe(event, identity=facts)
+        facts = current_identity(selectors.get((identity.get('principal'), identity.get('profile'))))
+        app.services['gu_renderer'].observe(event, identity=facts)
+    config['observe_session_event'] = observe
+    if profiles is not None:
+        config['create_session'] = profiles.create_session
     if ownership is not None:
         if 'grant_session' in config:
             raise ValueError('duplicate_native_session_ownership')
         config['grant_session'] = ownership.grant_session
     from server.features.groups.feature import authorize_session
-    config['authorize_session'] = lambda auth, sid: authorize_session(app, auth, sid)
+    def authorize(auth, sid):
+        if profiles is None:
+            return authorize_session(app, auth, sid)
+        fresh = current_identity(selectors.get((auth.get('principal'), auth.get('profile'))))
+        return bool(fresh and fresh.get('authenticated') and authorize_session(app, fresh, sid))
+    config['authorize_session'] = authorize
     if 'registry' not in config and app.services.get('org_formal'):
         from server.features.org_formal.registry import RegistryReader
         registry = app.services['org_formal']

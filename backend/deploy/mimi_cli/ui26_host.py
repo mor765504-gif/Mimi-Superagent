@@ -196,6 +196,7 @@ def prepare_native_sources(root):
     The caller supplies a disposable copy and the marker, never a production root.
     """
     from deploy.hermes import ui26_message_identity as identity
+    from deploy.hermes import patch_hermes_ui26_native_turn as native_turn
     from deploy.hermes import patch_hermes_memory_prompt as memory
     from deploy.hermes import patch_hermes_approval as approval
     from deploy.hermes import ui26_connections_bridge as connections
@@ -203,7 +204,7 @@ def prepare_native_sources(root):
     if not (root/'.ui26-isolated-native').is_file():
         raise ValueError('explicit_isolated_native_source_marker_required')
     paths = ('gateway/platforms/api_server.py', 'agent/turn_finalizer.py', 'agent/turn_context.py')
-    planned = identity.patched_sources({path: (root/path).read_text() for path in paths})
+    planned = identity.patched_sources({path: native_turn.unpatch((root/path).read_text()) if path.endswith('api_server.py') else (root/path).read_text() for path in paths})
     planned['gateway/platforms/api_server.py'] = approval.patch_native_session_source(planned['gateway/platforms/api_server.py'])
     planned['agent/turn_context.py'] = memory.patched_source(planned['agent/turn_context.py'])
     for path, patch in (
@@ -235,6 +236,21 @@ def prepare_native_sources(root):
         planned['cron/scheduler.py']=_with_proactive(planned['cron/scheduler.py'])
     for path, source in planned.items():
         compile(source,path,'exec')
+    from deploy.hermes.patch_hermes_orchestration_native import patch as orchestration_patch, CHANGES
+    with tempfile.TemporaryDirectory(prefix='ui26-orchestration-plan-', dir='/tmp') as directory:
+        staged = Path(directory)
+        for path in CHANGES:
+            target = staged/path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text((root/path).read_text())
+        orchestration_patch(staged)
+        for path in CHANGES:
+            planned[path] = (staged/path).read_text()
+    planned['gateway/platforms/api_server.py'] = native_turn.patched_source(planned['gateway/platforms/api_server.py'])
+    planned['gateway/platforms/api_server_runs.py'] = native_turn.patched_runs_source(planned['gateway/platforms/api_server_runs.py'])
+    planned['ui26_native_turn.py'] = Path(native_turn.__file__).with_name('ui26_native_turn.py').read_text()
+    for path, source in planned.items():
+        compile(source, path, 'exec')
     for path, source in planned.items():
         (root/path).write_text(source)
     return tuple(planned)
@@ -661,3 +677,45 @@ def _with_proactive(source):
     source=source.replace(_PROACTIVE_OLD,_PROACTIVE_NEW,1)
     compile(source,'cron/scheduler.py','exec')
     return source
+
+
+async def start_native_turn_bridge(core_host, *, services, ports, path, gateway_uid,
+                                   group_gid=None, lineage_verifier=None):
+    """I0 Core lifecycle: await start; retain returned bridge; await close on shutdown.
+
+    A NATIVE_DRAIN_PENDING close error retains in-flight writes: keep Store open
+    and retry close after those handlers finish.
+    services/ports are the SAME scope maps retained by C2 ProfilesHost. Issuer
+    configuration belongs to those Core service constructors, never this bridge.
+    A separate native process calls configure_native_turn_adapter with explicit
+    path/core UID/owner after its adapter/runner exist. No config is discovered.
+    """
+    from assisthub_core.ui26_native_turn_transport import NativeTurnServer
+    if set(services) != set(ports):
+        raise ValueError('exact_existing_scope_ports_required')
+    bridge = NativeTurnServer(core_host.store,
+        {scope: (service, ports[scope]) for scope, service in services.items()},
+        path=path, gateway_uid=gateway_uid, group_gid=group_gid,
+        lineage_verifier=lineage_verifier)
+    return await bridge.start()
+
+
+def configure_native_turn_adapter(adapter, *, path, core_uid, owner, group_gid=None):
+    """I0 native lifecycle, after prepare_native_sources(copy); no key distribution."""
+    from assisthub_core.ui26_native_turn_transport import NativeTurnClient
+    from ui26_native_turn import configure
+    client = NativeTurnClient(path=path, core_uid=core_uid, group_gid=group_gid)
+    configure(adapter, client=client, owner=owner)
+    return client
+
+
+async def start_native_lineage_verifier(*, session_dbs, path, core_uid, group_gid=None):
+    """I0 native-side lifecycle; pass actual per-profile SessionDB instances.
+
+    Core supplies LineageVerifierPort(path=..., native_uid=...) to its existing
+    bridge's lineage_verifier argument. Both paths and UIDs are explicit config.
+    Retain this server and await close during native shutdown.
+    """
+    from ui26_native_turn import NativeLineageServer
+    return await NativeLineageServer(session_dbs=session_dbs, path=path,
+                                    core_uid=core_uid, group_gid=group_gid).start()

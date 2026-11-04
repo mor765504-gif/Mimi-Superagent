@@ -91,9 +91,27 @@ class App:
             module.register(self)
             self.features.append(name)
 
+        if 'mimi_profiles' in self.services:
+            from server.features.mimi_profiles.feature import register
+            register(self)
+            self.features.append('mimi_profiles')
+
     def handle(self, request):
         request.fixture = self.fixture
         request.auth = normalize(self.auth_provider(request) if self.auth_provider else None)
+        if request.path == '/api/local-login' and request.method == 'POST' and 'local_login' in self.services:
+            origin = request.headers.get('Origin')
+            host = request.headers.get('Host')
+            if origin != 'http://' + (host or ''):
+                raise ApiError(403, 'INVALID_ORIGIN', 'Same-origin login required')
+            if not isinstance(request.json, dict) or set(request.json) != {'password'} or not self.services['local_login'](request.json['password']):
+                raise ApiError(401, 'LOGIN_FAILED', 'Incorrect local password')
+            from urllib.parse import quote
+            password = request.json['password']
+            if quote(password, safe='') != password:
+                raise ApiError(400, 'LOGIN_PASSWORD_INVALID', 'Password must use URL-safe characters')
+            return 200, Response(b'{"ok":true}', 'application/json', 200,
+                {'Set-Cookie': 'ui26_session=' + password + '; Path=/; HttpOnly; SameSite=Strict'})
         if request.path == '/api/context' and request.method == 'GET':
             return 200, {'auth': request.auth, 'fixture': self.fixture, 'features': self.features}
         if request.path == '/api/health' and request.method == 'GET':
@@ -207,6 +225,9 @@ def create_server(app, port=18260):
                     return
                 if self.command not in ('GET', 'HEAD'):
                     raise ApiError(405, 'METHOD_NOT_ALLOWED', 'Static files are read only')
+                if parsed.path == '/login' and 'local_login' in app.services:
+                    self.send_bytes(200, '''<!doctype html><html><head><meta charset="utf-8"><title>Mimi login</title></head><body><main><h1>Mimi</h1><form id="login"><label>本地密码 / Local password <input type="password" id="password" autocomplete="current-password" required></label><button>登录 / Sign in</button><p id="status" role="alert"></p></form></main><script>document.querySelector('#login').addEventListener('submit',async e=>{e.preventDefault();const r=await fetch('/api/local-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.querySelector('#password').value})});if(r.ok)location.href='/';else document.querySelector('#status').textContent='登录失败 / Sign in failed';});</script></body></html>'''.encode('utf-8'), 'text/html; charset=utf-8')
+                    return
                 decoded = unquote(parsed.path)
                 relative = 'index.html' if decoded == '/' else decoded.lstrip('/')
                 if relative != 'index.html' and not relative.startswith('web/'):

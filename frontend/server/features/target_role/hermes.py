@@ -26,10 +26,18 @@ class HermesClient:
         client.opener=self.opener
         return client
 
+    def for_session(self, sid):
+        return self
+
     def open(self, method, path, body=None, stream=False):
         if not path.startswith('/') or path.startswith('//') or urlsplit(path).netloc:
             raise ValueError('Native relative Hermes path required')
         data = None if body is None else json.dumps(body,ensure_ascii=False).encode()
+        return self.open_wire(method, path, data, stream)
+
+    def open_wire(self, method, path, data=None, stream=False):
+        if not path.startswith('/') or path.startswith('//') or urlsplit(path).netloc:
+            raise ValueError('Native relative Hermes path required')
         request = urllib.request.Request(self.base_url+path, data=data, method=method, headers={
             'Accept':'text/event-stream' if stream else 'application/json',
             **({'Content-Type':'application/json'} if data is not None else {}), **self.headers})

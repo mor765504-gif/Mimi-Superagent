@@ -786,8 +786,18 @@ def _native_wait_result(result):
 
 
 def _native_guarded_effect(execute):
+    # Runs at the final closure, AFTER the native approval wait/claim.
+    def current_effect():
+        try:
+            from ui26_native_turn import guard_current
+        except ModuleNotFoundError as exc:
+            if exc.name != 'ui26_native_turn':
+                raise
+        else:
+            guard_current()
+        return execute()
     call=_native_call.get()
-    return execute() if call is None or not call.get('native') else call['bridge'].effect(call,execute)
+    return current_effect() if call is None or not call.get('native') else call['bridge'].effect(call,current_effect)
 
 
 def install_native_approval_bridge(adapter, authority, *, identity_for_run=None, compensation_for_call=None):
@@ -1017,19 +1027,35 @@ def _scope_terminal_effect(text):
         '\n        return _ui26_guarded_effect(_ui26_terminal_effect)\n')+text[end:]
 
 
+def _default_current_effect(source, name):
+    old = name + ' = lambda execute: execute()\n'
+    new = ("def " + name + "(execute):  # ui26-current-default-effect-v1\n"
+           "    try:\n"
+           "        from ui26_native_turn import guard_current\n"
+           "    except ModuleNotFoundError as exc:\n"
+           "        if exc.name != 'ui26_native_turn':\n"
+           "            raise\n"
+           "    else:\n"
+           "        guard_current()\n"
+           "    return execute()\n")
+    if new in source:
+        if source.count(new) != 1:
+            raise ValueError('changed_current_effect_default')
+        return source
+    if old in source:
+        return source.replace(old, new, 1)
+    return source + '\n' + new
+
+
 def patch_native_executor_source(source):
     source = _patch_native_function(source, '_dispatch_authorized_once', '09b054ebdffabe411d77f2f65ead21b1f46ddaad98d5a4f1c3eabec4bbe7ac7e', '9c45d81dd6b7b785c400baccd1a735531a637067026e543bf8bbec5d3dc7b5b2', _scope_native_dispatch)
-    default = '_ui26_outer_effect = lambda execute: execute()' + "\n"
-    if default not in source:
-        source += "\n" + default
+    source = _default_current_effect(source, '_ui26_outer_effect')
     return source
 
 
 def patch_native_terminal_source(source):
     source = _patch_native_function(source, 'terminal_tool', 'e1e179d760703e4c531df89b1069ad1876581e3bd5ffc27bbf307364ec9cfe1d', '95ea854934fff7e137b019cac04f5cbb1e74d0d18c28007448f971d23afc399e', _scope_terminal_effect)
-    default = '_ui26_guarded_effect = lambda execute: execute()' + "\n"
-    if default not in source:
-        source += "\n" + default
+    source = _default_current_effect(source, '_ui26_guarded_effect')
     return source
 
 

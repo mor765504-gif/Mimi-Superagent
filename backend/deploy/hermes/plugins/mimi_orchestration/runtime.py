@@ -87,7 +87,7 @@ class Runtime:
                     raise ContractError('RESULT_RULE_INVALID')
                 task_id = mapping[node['node_key']]
                 tasks[task_id] = dict(copy.deepcopy(node), task_id=task_id,
-                    principal_ref=ctx['principal_ref'], scope_ref=ctx['scope_ref'], revision=1,
+                    principal_ref=ctx['principal_ref'], scope_ref=ctx['scope_ref'], ui26_turn_ref=copy.deepcopy(ctx.get('ui26_turn_ref')), revision=1,
                     generation=0, current_attempt=None, disposition='OPEN', stop_requested=False,
                     dependencies=[], resource_claims=claims(node['resource_claims']), waiting_reason=None,
                     created=time.time(), resume_requested=False, result_id=None)
@@ -483,6 +483,13 @@ class Runtime:
                 admitted += 1
             self.store.put('tasks', task['task_id'], task)
 
+    async def _validate_ui26(self, task):
+        ref = task.get('ui26_turn_ref')
+        if ref is not None:
+            from ui26_native_turn import validate_ref
+            policy = getattr(self.resolve_binding, '__self__', None)
+            await asyncio.to_thread(validate_ref, getattr(policy, 'runner', None), ref)
+
     async def _execute(self, action):
         # wait_for schedules this coroutine after the INFLIGHT transaction.
         # Fence again in this actual dispatch turn, before any adapter invocation.
@@ -494,10 +501,18 @@ class Runtime:
         if kind == 'notify':
             if self.notify is None:
                 return {'status': 'WAIT_NOTIFICATION'}
+            task = self.store.get('tasks', payload['task_id'])
+            await self._validate_ui26(task)
+            with self.store.lock:
+                self.store.check_writer(self.writer_epoch)
             await self.notify(dict(payload, action_id=action['action_id']))
             return {'status': 'DONE'}
         attempt = self.store.get('attempts', payload['attempt_id'])
         task = self.store.get('tasks', attempt['task_id'])
+        if kind in ('start', 'deliver'):
+            await self._validate_ui26(task)
+            with self.store.lock:
+                self.store.check_writer(self.writer_epoch)
         if kind == 'start':
             if task['stop_requested'] or self._basis(task) != attempt['basis']:
                 return {'status': 'RECONCILING'}

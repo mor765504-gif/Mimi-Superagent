@@ -81,14 +81,20 @@ class HermesNativeBridge:
     async def reconcile(self, attempt_id, row):
         ticket = self.tickets.get(attempt_id)
         if ticket is not None:
+            receipt_error = None
             if ticket.result is not None:
-                ticket.persist_result(on_loop=False)
+                try:
+                    ticket.persist_result(on_loop=False)
+                except Exception as exc:
+                    receipt_error = exc
             if ticket.finished and not ticket.quiet:
                 # Native registries only; no model/network operation.
                 evidence = ticket.quiet_evidence()
                 if evidence is not None:
                     self.executor.event(attempt_id, "execution_quiet", evidence)
                     ticket.quiet = True
+            if receipt_error is not None:
+                raise receipt_error
             return
         # Read native durable record from SAME host connection. Missing/stale
         # records prove neither death nor quiet (registry finalization can timeout).
@@ -133,7 +139,14 @@ class _Ticket:
             from tools.delegate_tool_child_run import _signal_child_stop
             _signal_child_stop(child, "Managed task stopped before child attached")
 
+    def validate_ui26(self):
+        ref = self.resolved.get('ui26_turn_ref')
+        if ref is not None:
+            from ui26_native_turn import validate_ref
+            validate_ref(self.resolved['ui26_runner'], ref)
+
     def launch(self):
+        self.validate_ui26()
         from tools.delegate_tool import delegate_task
         result = json.loads(delegate_task(
             goal=self.resolved["goal"], context=self.resolved.get("context"),
@@ -145,6 +158,7 @@ class _Ticket:
         return result
 
     def dispatch(self, batch):
+        self.validate_ui26()
         from tools.delegate_tool_dispatch import _dispatch_unit
         from tools.delegate_tool_child_run import _detach_child, _close_child
         if len(batch.children) != 1:
@@ -170,7 +184,20 @@ class _Ticket:
     def run(self, unit, run_native):
         self.bridge.on_loop("event", self.attempt_id, "execution_started", {"basis": self.basis})
         try:
-            result = run_native(unit, honor_parent_interrupt=False)
+            self.validate_ui26()
+            from contextlib import nullcontext
+            ref = self.resolved.get('ui26_turn_ref')
+            scope = nullcontext()
+            if ref is not None:
+                from ui26_native_turn import ReferenceBinding, operation_scope
+                scope = operation_scope(ReferenceBinding(self.resolved['ui26_runner'], ref))
+            turn_scope = nullcontext()
+            if ref is not None:
+                from mimi_orchestration.gateway import gateway_turn
+                turn_scope = gateway_turn(None, None, None)
+            with scope, turn_scope:
+                result = run_native(unit, honor_parent_interrupt=False)
+            self.result = result  # internal evidence persists independently of release authority
         except Exception as exc:
             self.bridge.on_loop("event", self.attempt_id, "execution_error", {
                 "error_class": type(exc).__name__, "error": str(exc), "retry_state": "native_exhausted"})
@@ -202,6 +229,7 @@ class _Ticket:
                     pass  # Reconcile retries; never alter the native result.
 
     def persist_result(self, *, on_loop):
+        # Internal receipt projection is not external release; keep quiet collection independent.
         ref = self.native_ref["delegation_id"] + ":result"
         evidence = {"receipt_id": ref, "result_ref": ref, "receipt": self.result, "basis": self.result_basis}
         if on_loop:

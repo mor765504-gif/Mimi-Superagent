@@ -36,11 +36,11 @@ class ChatService:
         if not self.allowed(auth,sid):raise ApiError(403,'SESSION_FORBIDDEN','Host has not authorized this session')
         return auth
 
-    def client(self,auth):
+    def client(self,auth,sid=None):
         factory=self.config.get('hermes_for')
         client=factory(auth) if factory else self.config.get('hermes')
         if not isinstance(client,HermesClient):raise ApiError(503,'HERMES_UNBOUND','Trusted native HermesClient is not configured')
-        return client
+        return client.for_session(sid) if sid is not None else client
 
     def registry(self):
         provider=self.config.get('registry')
@@ -82,10 +82,11 @@ class ChatService:
         return dispatcher.project_history(auth,result) if dispatcher else result
 
     def run(self,request,sid,rid):
-        auth=self.session(request,sid);client=self.client(auth)
+        auth=self.session(request,sid);client=self.client(auth,sid)
         run=client.open('GET','/v1/runs/'+escaped(rid))
-        effective=client.open('GET','/api/sessions/'+escaped(sid)+'/messages')['session_id']
-        if run.get('session_id') not in (sid,effective):raise ApiError(403,'RUN_FORBIDDEN','Run does not belong to the authorized session lineage')
+        if not getattr(client,'session_bound_runs',False):
+            effective=client.open('GET','/api/sessions/'+escaped(sid)+'/messages')['session_id']
+            if run.get('session_id') not in (sid,effective):raise ApiError(403,'RUN_FORBIDDEN','Run does not belong to the authorized session lineage')
         dispatcher=self.config.get('dispatcher')
         if dispatcher and hasattr(dispatcher,'recover'):dispatcher.recover(auth,run)
         return run
@@ -124,7 +125,7 @@ class ChatService:
 
     def chat(self,request,sid,group_admission=None):
         from adapters.capability_contracts.ui26_dispatch import DispatchRejected
-        auth=self.session(request,sid);client=self.client(auth)
+        auth=self.session(request,sid);client=self.client(auth,sid)
         observer=TrustedObservation(self.config.get('observe_session_event'),auth,sid)
         body=request.json
         if not isinstance(body,dict) or set(body)-{'message','seat_id','expected_version','attachments','quote','group_id','group_expected_version'}:
@@ -353,7 +354,10 @@ def register(app):
         return {**result,'data':rows}
     @app.route('POST',BASE+'/sessions')
     def create(request):
-        auth=service.identity(request);grant=service.config.get('grant_session')
+        auth=service.identity(request)
+        creator=service.config.get('create_session')
+        if callable(creator):return creator(auth,request.json)
+        grant=service.config.get('grant_session')
         if not callable(grant):raise ApiError(503,'SESSION_CREATE_UNBOUND','Trusted session ownership binder required')
         body=request.json or {}
         if not isinstance(body,dict) or set(body)-{'title'}:raise ApiError(400,'INVALID_SESSION','Only title is browser supplied')
