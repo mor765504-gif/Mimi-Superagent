@@ -44,6 +44,7 @@ class ASRCompletion:
         try:
             lookup=self.broker.call_sync('native_extraction_completion_lookup',{'handle':request['handle']},{})
             prep,binding,proc,material,ref,attempt,selector,origin_hash=self._admission(request,lookup['data'])
+            self._preflight(selector,request,binding,material,prep,proc)
             with self.jobs.operation(attempt_id=attempt,kind='resume') as op:
                 if op.store_id!=self.store_id: raise PermissionError('store_identity_changed')
                 saved=self.jobs.load(attempt)
@@ -59,12 +60,14 @@ class ASRCompletion:
                         if entry is None or entry[0]!=binding: raise PermissionError('native_binding_changed')
                         authority=self.bindings.material_authority
                         policy=CurrentPolicyProjection(source,identity,Policy,lambda:datetime.now(timezone.utc))
+                        self._check_authority(authority,policy,request,binding,material,prep,proc)
                         registry=MaterialRegistry(self.jobs.guard.root,binding['owner'],canonical_reads=True,recovery_guard=self.jobs.guard)
                         def check():
                             self.jobs.guard.assert_epoch(op.store_epoch,ready=True)
                             self._check_authority(authority,policy,request,binding,material,prep,proc)
                             current,current_cov=self._archive(registry,ref,op,attempt,archived_task,proc,prep.get('action','dispatch')=='resume',origin_hash)
                             if current.to_dict()!=raw.to_dict() or current_cov!=coverage:raise PermissionError('archive_changed')
+                            self._check_authority(authority,policy,request,binding,material,prep,proc)
                         raw,coverage=self._archive(registry,ref,op,attempt,archived_task,proc,prep.get('action','dispatch')=='resume',origin_hash)
                         input_info=coverage['input'];frames=input_info.get('total_frames',input_info.get('frame_count'));rate=input_info['sample_rate']
                         @contextmanager
@@ -95,6 +98,7 @@ class ASRCompletion:
             if not callable(check) or not callable(completion_lookup):raise PermissionError('host_capability_required')
             lookup=completion_lookup(request['handle'])
             prep,binding,proc,material,ref,attempt,selector,origin_hash=self._admission(request,lookup)
+            self._preflight(selector,request,binding,material,prep,proc)
             keys={'store_id','store_epoch','attempt_id','task_ref','target','original','archived_result','frame_count','sample_rate','provider_job_id','job','metadata','input_coverage'}
             if not isinstance(view,dict) or set(view)!=keys or check()!=view:raise PermissionError('invalid_guard_view')
             initial=deepcopy(view);job=ProviderJob.from_dict(initial['job']);job.validate();meta=initial['metadata'];coverage=initial['input_coverage']
@@ -131,6 +135,7 @@ class ASRCompletion:
                 authority=self.bindings.material_authority
                 policy=CurrentPolicyProjection(source,identity,Policy,lambda:datetime.now(timezone.utc))
                 def current():
+                    self._check_authority(authority,policy,request,binding,material,prep,proc)
                     if check()!=initial:raise PermissionError('archive_changed')
                     self._check_authority(authority,policy,request,binding,material,prep,proc)
                 @contextmanager
@@ -146,6 +151,17 @@ class ASRCompletion:
         except ASRRevisionConflict:return {'outcome':'revision_conflict'}
         except (PermissionError,ValueError,KeyError,TypeError) as exc:raise ServiceRejected('current_asr_authority_required') from exc
         except Exception as exc:raise ServiceUnavailable('asr_completion_unavailable') from exc
+
+    def _preflight(self,selector,request,binding,material,prep,proc):
+        # Opaque handle lookup is needed to resolve the trusted selector. Gate
+        # before archive/job/view reads, without extending a lease across RPC.
+        with self.bindings.session_context(selector) as held:
+            if held is None:raise PermissionError('native_source_unavailable')
+            source,identity=held
+            entry=self.bindings._entries.get(selector)
+            if entry is None or entry[0]!=binding:raise PermissionError('native_binding_changed')
+            policy=CurrentPolicyProjection(source,identity,Policy,lambda:datetime.now(timezone.utc))
+            self._check_authority(self.bindings.material_authority,policy,request,binding,material,prep,proc)
 
     @staticmethod
     def _admission(request, lookup):
@@ -173,6 +189,9 @@ class ASRCompletion:
 
     @staticmethod
     def _check_authority(authority,policy,request,binding,material,prep,proc):
+        from deploy.mimi_cli.invocation_authority import meeting_operation_allowed
+        if not meeting_operation_allowed(policy,'asr_archive_commit'):
+            raise PermissionError('meeting_archive_operation_required')
         if not policy('transcript',request['transcript_id'],'write'):raise PermissionError('transcript_write_required')
         read_ok=False
         for token,row in tuple(authority.tickets.items()):

@@ -241,6 +241,7 @@ class EnterpriseService:
             if not check('enterprise', 'context', 'read'):
                 raise ServiceRejected('enterprise_authorization_denied')
             operations = self._operations(request['selector'])
+            meeting_permissions = {op: check('enterprise_meetings', op, 'execute') for op in MEETINGS}
             permissions = {op: check('enterprise_finance', op, 'execute') for op in FINANCE}
             capabilities = dict(finance=self._capability(operations, ('list_materials', 'get_revision', 'revise')),
                                 meetings=self._capability(operations, ('load_transcript', 'save_transcript')),
@@ -250,7 +251,7 @@ class EnterpriseService:
             return dict(version='enterprise-context/1', session_id=binding.session,
                         customer_id=binding.customer, principal_id=binding.principal,
                         generation=binding.generation, capabilities=capabilities, operations=operations,
-                        permissions=dict(finance=permissions))
+                        permissions=dict(finance=permissions, meetings=meeting_permissions))
 
     def open_watch(self, selector):
         from deploy.mimi_cli.enterprise_native_context import NativeEnterpriseIdentityBindings
@@ -285,6 +286,8 @@ class EnterpriseService:
     def _call(self, domain, request):
         _fields(request, ('selector', 'operation', 'args'))
         selector, op, args = request['selector'], request['operation'], request['args']
+        if domain not in ('finance','meetings'):
+            raise ContractError('invalid_enterprise_domain')
         if not _text(selector) or not isinstance(args, dict) or not isinstance(op, str) or op not in (FINANCE if domain == 'finance' else MEETINGS):
             raise ContractError('invalid_enterprise_request')
         if domain == 'finance' and op.startswith('import_'):
@@ -330,11 +333,13 @@ class EnterpriseService:
             except ImportError as exc:
                 raise ServiceUnavailable('enterprise_policy_projection_unconfigured') from exc
             document_check = CurrentPolicyProjection(source, binding, Policy, self.clock)
-            if domain == 'finance' and not document_check('enterprise_finance', op, 'execute'):
-                raise ServiceRejected('current_finance_operation_denied')
-            check = lambda kind, key, action: (
-                (domain != 'finance' or document_check('enterprise_finance', op, 'execute')) and
-                document_check(kind, key, action))
+            from deploy.mimi_cli.invocation_authority import meeting_operation_allowed
+            def operation_allowed():
+                return (document_check('enterprise_finance', op, 'execute') if domain == 'finance'
+                        else meeting_operation_allowed(document_check, op))
+            if not operation_allowed():
+                raise ServiceRejected('current_' + domain + '_operation_denied')
+            check = lambda kind, key, action: operation_allowed() and document_check(kind, key, action)
             self._enforce_lifecycle(domain, op)
             if domain == 'finance' and op in ('original_open','original_read','original_release'):
                 return self._original_call(selector, source, binding, check, op, args)

@@ -154,9 +154,16 @@ class EnterpriseWatchClient:
                     raise CoreUnavailable('enterprise_watch_context_invalid')
                 if 'permissions' in context:
                     permissions = context['permissions']
-                    if (type(permissions) is not dict or set(permissions) != {'finance'} or
-                            type(permissions['finance']) is not dict or
-                            any(type(k) is not str or not k or type(v) is not bool for k,v in permissions['finance'].items())):
+                    allowed_operations = {
+                        'finance': {'download','list_materials','get_revision','revise','answer','export',
+                            'original_open','original_read','original_release','revision_status','revision_resume',
+                            'import_prepare','import_action_scope','import_approve_read','import_approve_processing','import_status','import_commit'},
+                        'meetings': {'load_transcript','save_transcript','get_minutes','confirm_action','receipt','receipt_by_key','asr_archive_commit'},
+                    }
+                    if (type(permissions) is not dict or set(permissions)-set(allowed_operations) or
+                            any(type(values) is not dict or set(values)-allowed_operations[domain] or
+                                any(type(k) is not str or not k or type(v) is not bool for k,v in values.items())
+                                for domain,values in permissions.items())):
                         raise CoreUnavailable('enterprise_watch_permissions_invalid')
                 self._epoch = frame['stream_epoch']
                 self._sequence = 1

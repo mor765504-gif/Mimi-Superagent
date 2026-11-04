@@ -1,4 +1,5 @@
 import {sourcedMinutes} from './minutes.js';
+const message=(zh,en)=>globalThis.localStorage && globalThis.localStorage.getItem('mimi.language')!=='en'?zh:en;
 
 // Host contract: scope identifies the same overlapping proposal across transcript
 // revisions and controllers. recoveryStore.getItem(key) returns string or null;
@@ -8,12 +9,15 @@ import {sourcedMinutes} from './minutes.js';
 // It must be durable and shared by every controller for this scope until resolved.
 // The host must generate a unique idempotency key for every new intent.
 // Port: createTask(request), readReceipt(id), optionally findReceiptByKey(key).
-export function createMeetingActions({transcript, minutes, port, scope, newId = () => crypto.randomUUID(), recoveryStore: storage}) {
-  const sourced = sourcedMinutes(transcript, minutes);
+export function createMeetingActions({transcript, minutes, port, scope, newId = () => crypto.randomUUID(), recoveryStore: storage, recoveryOnly=false, preferKeyReceipt=false, canConfirm=true}) {
+  const sourced = recoveryOnly ? [] : sourcedMinutes(transcript, minutes);
   if (!port || typeof port.createTask !== 'function' || typeof port.readReceipt !== 'function') throw new Error('Fixture port required');
   if (!scope || !['session', 'domain', 'proposal'].every(k => typeof scope[k] === 'string' && scope[k].trim())) throw new Error('Stable session, domain and proposal scope required');
   if (!storage || typeof storage.getItem !== 'function' || typeof storage.compareAndSet !== 'function') throw new Error('Atomic recovery storage required');
-  const storageKey = `meeting-action:v2:${JSON.stringify([scope.session, scope.domain, scope.proposal])}`;
+  const legacyKey = `meeting-action:v2:${JSON.stringify([scope.session, scope.domain, scope.proposal])}`;
+  if(Object.hasOwn(scope,'profile') && (typeof scope.profile!=='string'||!scope.profile.trim()||scope.profile!==scope.profile.trim()))throw Error(message('需要当前身份配置','Current profile required'));
+  const storageKey = scope.profile ? `meeting-action:v3:${JSON.stringify([scope.session,scope.domain,scope.profile,scope.proposal])}` : legacyKey;
+  let disposed=false;
   let draft = null, draftBase = null, pending = false, receipt = null;
   const validDate = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(Date.parse(d + 'T00:00:00Z')) && new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) === d;
   const map = (value, fn) => value && typeof value.then === 'function' ? Promise.resolve(value).then(fn) : fn(value);
@@ -36,8 +40,11 @@ export function createMeetingActions({transcript, minutes, port, scope, newId = 
   const stillCurrent = (raw) => map(read(), current => { if (current.raw !== raw) throw new Error('Recovery record changed; reconcile before proceeding'); });
   return {
     get minutes() { return structuredClone(sourced); },
+    dispose(){disposed=true;storage.close?.();},
+    legacyRecovery(){return scope.profile ? map(storage.getItem(legacyKey),raw=>raw!==null) : false;},
     recovery() { return map(read(), snapshot => structuredClone(snapshot.state)); },
     startAnother() {
+      if(disposed || recoveryOnly || !canConfirm)throw Error(message('当前不可确认会议任务','Meeting confirmation unavailable'));
       if (pending || !receipt) throw new Error('Verify the receipt before starting another task');
       const finish = snapshot => {
         const {raw, state} = snapshot;
@@ -49,6 +56,7 @@ export function createMeetingActions({transcript, minutes, port, scope, newId = 
       return map(read(), finish);
     },
     prepare({minuteIndex, assignee, deadline}) {
+      if(disposed || recoveryOnly || !canConfirm)throw Error(message('当前不可确认会议任务','Meeting confirmation unavailable'));
       if (!Number.isInteger(minuteIndex) || !sourced[minuteIndex] || typeof assignee !== 'string' || !assignee.trim() || !validDate(deadline)) throw new Error('Select a minute, assignee and valid deadline');
       return map(read(), snapshot => {
         if (pending || receipt || snapshot.state) throw new Error('Resolve the existing confirmation first');
@@ -60,13 +68,16 @@ export function createMeetingActions({transcript, minutes, port, scope, newId = 
       });
     },
     async confirm() {
+      if(disposed)throw Error(message('会议视图已关闭','Meeting view closed'));
       if (pending) throw new Error('Confirmation already in progress');
+      const release=storage.retain?.() || (()=>{});
       pending = true;
       try {
         if (receipt) { const current = (await read()).state; if (!current || current.draft.idempotency_key !== receipt.idempotency_key || current.receipt_id !== receipt.receipt_id) throw new Error('Recovery record changed; reconcile before proceeding'); return structuredClone(receipt); }
         const readResult = read();
         let {raw, state} = readResult && typeof readResult.then === 'function' ? await readResult : readResult;
         if (state && draft && JSON.stringify(state.draft) !== JSON.stringify(draft)) throw new Error('Recovery record changed; reconcile before proceeding');
+        if(recoveryOnly && !state)throw Error(message('没有已保存的确认记录；此入口仅查询回执','No saved confirmation; receipt recovery only'));
         if (!state && !draft) throw new Error('Prepare a task before confirmation');
         if (!state) {
           state = {draft: structuredClone(draft), receipt_id: null};
@@ -88,45 +99,55 @@ export function createMeetingActions({transcript, minutes, port, scope, newId = 
             const next = {...state, receipt_id: found.receipt_id};
             raw = await update(raw, next); state = next;
           }
-          const readback = await port.readReceipt(state.receipt_id);
+          const readback = await (preferKeyReceipt ? port.findReceiptByKey(state.draft.idempotency_key) : port.readReceipt(state.receipt_id));
           if (!readback || readback.receipt_id !== state.receipt_id || readback.idempotency_key !== state.draft.idempotency_key || readback.status !== 'created') throw new Error('Receipt readback mismatch');
           await stillCurrent(raw);
           receipt = structuredClone(readback);
           return structuredClone(receipt);
         } catch (cause) { throw new Error('Result unknown; check the receipt and retry reconciliation', {cause}); }
-      } finally { pending = false; }
+      } finally { pending = false;release(); }
     }
   };
 }
 
 export function mountMeetingActions(root, options) {
   const actions = createMeetingActions(options);
+  let disposed=false;
+  const listenerCleanups=[];
+  const on=(el,name,fn)=>{el.addEventListener(name,fn);listenerCleanups.push(()=>el.removeEventListener?.(name,fn));};
+  const storage=root.ownerDocument.defaultView?.localStorage;
+  const en=storage ? storage.getItem('mimi.language')==='en' : true;
+  const t=(zh,enText)=>en?enText:zh;
   const doc = root.ownerDocument;
-  const title = doc.createElement('h2'); title.textContent = 'Meeting minutes'; root.append(title);
+  const title = doc.createElement('h2'); title.textContent = t('会议纪要与回执','Meeting minutes and receipts'); root.append(title);
   const select = doc.createElement('select');
   actions.minutes.forEach((minute, index) => { const option = doc.createElement('option'); option.value = String(index); option.textContent = minute.text; select.append(option); const p = doc.createElement('p'); p.textContent = `${minute.text} — ${minute.sources.map(s => `${s.transcript_id} r${s.revision} ${s.start_ms}–${s.end_ms}ms: ${s.text}`).join('; ')}`; root.append(p); });
-  const assignee = doc.createElement('input'); assignee.placeholder = 'Assignee'; assignee.setAttribute('aria-label', 'Assignee');
+  const assignee = doc.createElement('input'); assignee.placeholder = t('负责人','Assignee'); assignee.setAttribute('aria-label', 'Assignee');
   const deadline = doc.createElement('input'); deadline.type = 'date'; deadline.setAttribute('aria-label', 'Deadline');
-  const prepare = doc.createElement('button'); prepare.textContent = 'Review task';
-  const confirm = doc.createElement('button'); confirm.textContent = 'Confirm task'; confirm.disabled = true;
-  const another = doc.createElement('button'); another.textContent = 'Create another task'; another.disabled = true;
+  const prepare = doc.createElement('button'); prepare.textContent = t('复核任务','Review task');
+  const confirm = doc.createElement('button'); confirm.textContent = t('确认创建任务','Confirm task'); confirm.disabled = true;
+  const another = doc.createElement('button'); another.textContent = t('创建另一任务','Create another task'); another.disabled = true;
   const status = doc.createElement('p'); status.setAttribute('role', 'status');
   const lock = () => { prepare.disabled = true; select.disabled = true; assignee.disabled = true; deadline.disabled = true; };
-  const invalidate = () => { confirm.disabled = true; status.textContent = 'Review changes before confirming.'; };
-  for (const element of [select, assignee, deadline]) element.addEventListener('change', invalidate);
-  assignee.addEventListener('input', invalidate); deadline.addEventListener('input', invalidate);
-  prepare.addEventListener('click', async () => { lock(); try { const d = await actions.prepare({minuteIndex: Number(select.value), assignee: assignee.value, deadline: deadline.value}); status.textContent = `Review: ${d.minute.text}, ${d.assignee}, ${d.deadline}`; confirm.disabled = false; } catch (e) { status.textContent = e.message; confirm.disabled = true; } finally { prepare.disabled = false; select.disabled = false; assignee.disabled = false; deadline.disabled = false; } });
-  confirm.addEventListener('click', async () => { confirm.disabled = true; lock(); try { const r = await actions.confirm(); status.textContent = `Task created. Receipt: ${r.receipt_id}`; another.disabled = false; } catch (e) { status.textContent = e.message; confirm.textContent = 'Check receipt'; confirm.disabled = false; } });
-  another.addEventListener('click', async () => { another.disabled = true; try { await actions.startAnother(); another.disabled = true; prepare.disabled = false; select.disabled = false; assignee.disabled = false; deadline.disabled = false; confirm.textContent = 'Confirm task'; status.textContent = 'Review a new task before confirming.'; } catch (e) { status.textContent = e.message; another.disabled = false; } });
+  const invalidate = () => { confirm.disabled = true; status.textContent = t('确认前请重新复核。','Review changes before confirming.'); };
+  for (const element of [select, assignee, deadline]) on(element,'change', invalidate);
+  on(assignee,'input', invalidate); on(deadline,'input', invalidate);
+  on(prepare,'click', async () => { lock(); try { const d = await actions.prepare({minuteIndex: Number(select.value), assignee: assignee.value, deadline: deadline.value}); if(disposed)return;status.textContent = `Review: ${d.minute.text}, ${d.assignee}, ${d.deadline}`; confirm.disabled = false; } catch (e) { if(disposed)return;status.textContent = e.message; confirm.disabled = true; } finally { if(!disposed){prepare.disabled = false; select.disabled = false; assignee.disabled = false; deadline.disabled = false;} } });
+  on(confirm,'click', async () => { confirm.disabled = true; lock(); try { const r = await actions.confirm(); if(disposed)return;status.textContent = `${t('任务已创建，回执：','Task created. Receipt: ')}${r.receipt_id}`; another.disabled = false; } catch (e) { if(disposed)return;status.textContent = e.message; confirm.textContent = t('查询回执','Check receipt'); confirm.disabled = false; } });
+  on(another,'click', async () => { another.disabled = true; try { await actions.startAnother(); if(disposed)return;another.disabled = true; prepare.disabled = false; select.disabled = false; assignee.disabled = false; deadline.disabled = false; confirm.textContent = t('确认创建任务','Confirm task'); status.textContent = t('请先复核新任务。','Review a new task before confirming.'); } catch (e) { if(disposed)return;status.textContent = e.message; another.disabled = false; } });
   root.append(select, assignee, deadline, prepare, confirm, another, status);
   lock();
   try {
     const ready = actions.recovery();
     const show = saved => {
-      if (saved) { confirm.textContent = 'Check receipt'; confirm.disabled = false; status.textContent = `Result unknown; check the receipt for ${saved.draft.minute.text}, ${saved.draft.assignee}, ${saved.draft.deadline}.`; }
+      if(disposed)return;
+      if (saved) { confirm.textContent = t('查询回执','Check receipt'); confirm.disabled = options.canRecover===false; status.textContent = `${t('结果未知，请查询回执：','Result unknown; check receipt: ')}${saved.draft.minute.text}, ${saved.draft.assignee}, ${saved.draft.deadline}.`; }
+      else if(options.canConfirm===false&&!options.recoveryOnly){status.textContent=t('可核对纪要，当前未获任务确认授权','Minutes available; task confirmation is not authorized');}
+      else if(options.recoveryOnly){status.textContent=options.canRecover===false?t('当前身份没有回执读取权限','Current identity cannot read receipts'):t('没有此身份的待恢复确认记录','No saved confirmation for this profile');}
       else { prepare.disabled = false; select.disabled = false; assignee.disabled = false; deadline.disabled = false; }
     };
-    if (ready && typeof ready.then === 'function') ready.then(show, e => { status.textContent = e.message; }); else show(ready);
-  } catch (e) { status.textContent = e.message; }
-  return {dispose() { root.replaceChildren(); }};
+    if (ready && typeof ready.then === 'function') ready.then(show, e => { if(disposed)return;status.textContent = e.message; }); else show(ready);
+  } catch (e) { if(disposed)return;status.textContent = e.message; }
+  void Promise.resolve(actions.legacyRecovery()).then(found=>{if(found&&!disposed)status.textContent=t('存在旧版未归属记录；请在原身份下核对，不会自动迁移或重发。','Legacy records need original-profile reconciliation; no migration or resubmission.');},()=>{});
+  return {actions,dispose() { disposed=true;listenerCleanups.forEach(off=>off());actions.dispose();root.replaceChildren(); }};
 }

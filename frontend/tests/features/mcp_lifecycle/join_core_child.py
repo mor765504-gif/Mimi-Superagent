@@ -19,6 +19,8 @@ bindings=server.install_native_enterprise_bindings();deadline=datetime.now(timez
 grants=tuple(Grant(c,'owner','owner',kind,obj,action,deadline,False) for c in ('customer-a','customer-b') for kind,obj,actions in [('enterprise','context',('read',)),('financial_document','d',('read','write','export')),('transcript','t',('read','write'))] for action in actions)
 grants+=tuple(Grant(c,'owner','owner','enterprise_finance',op,'execute',deadline,False) for c in ('customer-a','customer-b') for op in FINANCE)
 grants+=(Grant('customer-a','owner','owner','notification_channel','private','send',deadline,False),)
+# Explicit grant for this existing fixture's transcript seed only, not view-generated authority.
+grants+=tuple(Grant(c,'owner','owner','enterprise_meetings','save_transcript','execute',deadline,False) for c in ('customer-a','customer-b'))
 proposal=hashlib.sha256(encode(['t',1,{'text':'synthetic proposed action','segmentIndexes':[0]}]).encode()).hexdigest()
 grants+=tuple(Grant(c,'owner','owner','meeting_action',proposal,action,deadline,False) for c in ('customer-a','customer-b') for action in ('read','write'))
 authority=FencedAuthorityPort(AuthoritySnapshot('owner',True,grants),server.notification_fence);repo=SQLiteRepository(server.store)

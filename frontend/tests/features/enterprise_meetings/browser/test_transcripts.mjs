@@ -100,7 +100,7 @@ test('mounted UI supports real input, click, recovery and identity failure', {ti
     window.calls=[]; window.loadCount=0; window.saveOutcome='unknown';
     const envelope=(outcome,payload=null)=>({version,outcome,payload,reason:outcome==='success'?null:'test failure'});
     const port={load:async r=>{calls.push(['load',r]); if(r.transcript_id==='b') return envelope('denial'); if(++loadCount===1) return envelope('failure'); return envelope('success',data);},save:async r=>{calls.push(['save',r]); return envelope(saveOutcome);}};
-    window.mount=mountTranscripts({root:document.querySelector('#root'),audio:{currentTime:0},port,version,mode:'fixture',transcriptId:'a'});
+    window.mount=mountTranscripts({root:document.querySelector('#root'),audio:{currentTime:0},port,version,mode:'fixture',transcriptId:'a',permissions:{load_transcript:true,save_transcript:true}});
   </script>`);
   const child=spawn(chrome,['--headless=new','--no-first-run','--disable-background-networking','--disable-component-update','--disable-sync','--disable-extensions','--host-resolver-rules=MAP * ~NOTFOUND','--allow-file-access-from-files',`--user-data-dir=${join(dir,'profile')}`,'--remote-debugging-pipe','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
   let buffer='', seq=0; const pending=new Map(); let stderr=''; child.stderr.on('data',x=>stderr+=x);

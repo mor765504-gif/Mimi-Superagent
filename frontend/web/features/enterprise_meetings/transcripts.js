@@ -52,7 +52,7 @@ export function createTranscriptController({port, audio, version, mode, onChange
 }
 
 // I-U supplies the mount point, audio and port. No implicit fixture or network client.
-export function mountTranscripts({root, audio, port, version, mode, transcriptId, onRevision = () => {}}) {
+export function mountTranscripts({root, audio, port, version, mode, transcriptId, onRevision = () => {}, permissions}) {
   if (!root) throw Error('mount_root_required');
   if (!port || typeof port.load !== 'function' || typeof port.save !== 'function' || !version || !['fixture','live'].includes(mode) || !audio || typeof audio.currentTime !== 'number') throw Error('explicit_port_mode_required');
   const doc=root.ownerDocument, panel=doc.createElement('section'); panel.className='meeting-transcripts'; let editingInput=false;
@@ -68,9 +68,9 @@ export function mountTranscripts({root, audio, port, version, mode, transcriptId
     const editable=['ready','conflict','failure'].includes(state.status);
     state.draft?.forEach((segment,index)=>{const row=doc.createElement('div'); row.className='meeting-segment';
       const jump=doc.createElement('button'); jump.type='button'; jump.textContent=`${segment.start_ms} ms`; jump.addEventListener('click',()=>api.seek(index));
-      const input=doc.createElement('textarea'); input.value=segment.text; input.readOnly=!editable; input.setAttribute('aria-label',`片段 ${index+1}`); input.addEventListener('input',()=>{editingInput=true; try { api.edit(index,input.value); } finally { editingInput=false; }}); row.append(jump,input); panel.append(row);});
+      const input=doc.createElement('textarea'); input.value=segment.text; input.readOnly=!editable || permissions?.save_transcript!==true; input.setAttribute('aria-label',`片段 ${index+1}`); input.addEventListener('input',()=>{editingInput=true; try { api.edit(index,input.value); } finally { editingInput=false; }}); row.append(jump,input); panel.append(row);});
     if(['conflict','failure','denial','unknown'].includes(state.status)){const reload=doc.createElement('button'); reload.type='button'; reload.textContent=state.draft?'重新加载（放弃未保存的修改）':'重新加载'; reload.addEventListener('click',()=>{void api.load(state.transcriptId);}); panel.append(reload);}
-    if(state.draft){const save=doc.createElement('button'); save.type='button'; save.textContent='保存修订'; save.disabled=!editable; save.addEventListener('click',()=>{void api.save().catch(e=>{status.textContent=e.message;});}); panel.append(save);}
+    if(state.draft){const save=doc.createElement('button'); save.type='button'; save.textContent='保存修订'; save.disabled=!editable || permissions?.save_transcript!==true; save.addEventListener('click',()=>{void api.save().catch(e=>{status.textContent=e.message;});}); panel.append(save);}
   }
-  void api.load(transcriptId); return {api,dispose(){api.dispose();onRevision(null);panel.remove();style.remove();}};
+  void api.load(transcriptId); return {api,dispose(){api.dispose();audio.pause?.();audio.removeAttribute?.('src');audio.load?.();onRevision(null);panel.remove();style.remove();}};
 }

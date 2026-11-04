@@ -14,10 +14,21 @@ for case in ('join','conversation'):
  for name in ('cold-home.png','desktop-home.png','desktop-finance.png','failure.png'):
   p=folder/name
   if p.is_file() and not p.is_symlink() and p.stat().st_size<=2*1024*1024:shutil.copyfile(p,dest/(case+'-'+name))
+# Meeting fixture emits only a bounded public summary; never forward arbitrary fields.
+meeting=read(source/'meetings/summary.json')
+meeting_summary={'fixture_exit_code':read(source/'meetings-exit.json').get('exit_code'),
+                 'completed_result':bool(meeting),
+                 'browser_assertion_status':meeting.get('status') if meeting.get('status') in ('PASS','FAIL') else None}
+for key in ('tasks','intents','durable_minutes','idb_live','watch_count'):
+ value=meeting.get(key);meeting_summary[key]=value if type(value) is int and value>=0 else None
+for key in ('receipt_created','source_unchanged_during_run'):
+ value=meeting.get(key);meeting_summary[key]=value if type(value) is bool else None
+summary['meetings']=meeting_summary
 (dest/'synthetic-summary.json').write_text(json.dumps(summary,indent=2)+'\n')
 # Relative names + digests describe the uncommitted tested checkout without private configuration.
 repo=Path(__file__).resolve().parents[4]
 paths=[repo/'frontend/web/shell/runtime.js',repo/'frontend/web/shell/main.js',repo/'frontend/web/features/target_role/feature.js',repo/'frontend/web/features/groups/feature.js',repo/'backend/core/assisthub_core/server.py',repo/'backend/core/assisthub_core/tools/authority.py',repo/'backend/deploy/mimi_cli/enterprise_service.py']
 paths += [repo/'backend/core/tests'/name for name in ('test_invocation_authority.py','test_finance_operation_authority.py','test_authority_closure.py')]
+paths+=list((repo/'frontend/tests/features/meeting_authority').glob('*.py'))+list((repo/'frontend/tests/features/meeting_authority').glob('*.mjs'))
 paths+=list((repo/'frontend/tests/features/mcp_lifecycle').glob('*.py'))+list((repo/'frontend/tests/features/mcp_lifecycle').glob('*.mjs'))
 (dest/'source-digests.json').write_text(json.dumps({str(p.relative_to(repo)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths if p.is_file()},indent=2)+'\n')
