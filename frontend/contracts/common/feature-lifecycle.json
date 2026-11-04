@@ -115,6 +115,7 @@
         "task-snooze",
         "task-reschedule",
         "waiting-status",
+        "task-new",
         "waiting-new",
         "waiting-record"
       ],

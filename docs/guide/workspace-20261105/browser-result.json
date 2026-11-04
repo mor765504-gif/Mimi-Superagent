@@ -1,0 +1,17 @@
+{
+  "boundary": "real app/Core, synthetic Hermes/provider protocol",
+  "tests": [
+    "language switch keeps chat draft",
+    "session switch restores original draft",
+    "reload restores draft",
+    "same-session synthetic result shown",
+    "same-session synthetic approval decision and status",
+    "authority failure keeps session and pauses writes",
+    "authority retry restores same identity",
+    "home finance home releases view and preserves chat",
+    "task language and composition keep focus selection and draft",
+    "goal language keeps focused draft selection",
+    "narrow dark no horizontal overflow"
+  ],
+  "errors": []
+}

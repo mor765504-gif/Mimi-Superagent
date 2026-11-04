@@ -5,13 +5,17 @@ import {createDrafts} from './drafts.js';
 import {createMaterialPresentation} from './material-presentation.js';
 const mounted = new WeakMap();
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const english = () => globalThis.document?.documentElement?.lang?.startsWith('en');
+const words = (zh, en) => english() ? en : zh;
+const labelsEn = {idle:'Ready',submitting:'Submitting',running:'Running',completed:'Completed',failed:'Failed',cancelled:'Cancelled',unknown:'Outcome unknown; read back',rejected:'Not dispatched'};
+const statusLabel = status => (english() ? labelsEn : labels)[status] || status;
 const labels = {idle:'就绪',submitting:'正在提交',running:'运行中',completed:'已完成',failed:'失败',cancelled:'已取消',unknown:'结果未知，请回读',rejected:'未派出'};
 const state = ctx => mounted.get(ctx);
 const getView = ctx => ctx.prototype.get('view');
 const input = ctx => ctx.slots.input || ctx.prototype.get('input');
 function activeSession(ctx){
  const s=state(ctx),binding=s.bindings.get(getView(ctx));
- if(!binding)throw chatError('SESSION_REQUIRED','请先选择真实会话');
+ if(!binding)throw chatError('SESSION_REQUIRED',words('请先选择真实会话','Select a session first'));
  return s.sender.get(binding.session_id).session_id;
 }
 function activateDraft(ctx,view){
@@ -23,14 +27,14 @@ function activateDraft(ctx,view){
 function composerTarget(ctx,view){
  const s=state(ctx),b=s.bindings.get(view),selection=s.selected.get(view);
  const sid=selection?.seat_id || b?.seat_id,seat=s.targets.find(x=>x.seat_id===sid),el=input(ctx);
- if(sid){el.dataset.seatId=sid;el.placeholder=`发送给 ${seat?.name || sid} (${sid})`;}
- else{delete el.dataset.seatId;el.placeholder='发消息';}
+ if(sid){el.dataset.seatId=sid;el.placeholder=words(`发送给 ${seat?.name || sid} (${sid})`, `Message ${seat?.name || sid} (${sid})`);}
+ else{delete el.dataset.seatId;el.placeholder=words('发消息','Message');}
 }
 function emptyComposer(ctx){
  const s=state(ctx),view=getView(ctx);if(!s || s.bindings.has(view) || view!=='mimi')return;
  const thread=ctx.slots.thread;if(!thread || thread.parentElement?.querySelector(':scope > [data-chat-toolbar]'))return;
  const toolbar=thread.ownerDocument.createElement('div');toolbar.className='stamp';toolbar.dataset.chatToolbar='';
- toolbar.innerHTML='<span role="status">请创建或选择会话</span> <button data-act="chat:sessions">会话</button> <button data-act="chat:new">新会话</button>';thread.parentElement.insertBefore(toolbar,thread);
+ toolbar.innerHTML=`<span role="status">${words('请创建或选择会话','Create or select a session')}</span> <button data-act="chat:sessions">${words('会话','Sessions')}</button> <button data-act="chat:new">${words('新会话','New session')}</button>`;thread.parentElement.insertBefore(toolbar,thread);
 }
 function project(ctx, session, redraw = false) {
   const s = state(ctx); if (!s || s.disposed) return;
@@ -55,6 +59,12 @@ function project(ctx, session, redraw = false) {
       // The original main-chat greeting contains a fixed sample date.
       const hero = thread?.querySelector('.hero');
       if (hero) { const title=hero.querySelector('b'),sub=hero.querySelector('span'); if(title)title.textContent='秘秘';if(sub)sub.textContent=''; }
+    }
+    // Empty workspace uses real navigation actions; no prompt is sent automatically.
+    const hero=thread?.querySelector('.hero');
+    if(hero && !projected.length){
+      const en=english();hero.classList.add('workspace-welcome');
+      hero.innerHTML=`<img src="/web/assets/mimi/default.png" width="124" height="108" alt=""><b>${en?'What would you like to work on?':'今天想推进什么？'}</b><span>${en?'Start with a message. Follow progress, decisions and results in this session.':'从一条消息开始，在同一会话里查看进度、待确认事项和结果。'}</span><div class="welcome-actions"><button type="button" data-workspace-focus>${en?'Write a message':'写消息'}</button><button type="button" data-act="nav-today">${en?'Today & tasks':'今天与任务'}</button><button type="button" data-act="chat:sessions">${en?'Sessions':'切换会话'}</button></div>`;
     }
     const nodes = [...(thread?.querySelectorAll('.mine,.grp .bub') || [])];
     const materialPresentations=[];
@@ -82,8 +92,9 @@ function project(ctx, session, redraw = false) {
     });
     let toolbar = thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]');
     if (!toolbar && thread) { toolbar=thread.ownerDocument.createElement('div');toolbar.className='stamp';toolbar.dataset.chatToolbar='';thread.parentElement.insertBefore(toolbar,thread); }
-    if(toolbar) toolbar.innerHTML=`<span role="status">${esc(labels[session.status] || session.status)}${session.error?' · '+esc(session.error):''}${session.target?' · '+esc(session.target.seat_id):''}${session.run_id?' · '+esc(session.run_id):''}</span> <button data-act="chat:recover">回读</button> <button data-act="chat:sessions">会话</button> <button data-act="chat:new">新会话</button>`;
-    const subtitle=ctx.slots.ident?.querySelector('small');if(subtitle)subtitle.textContent=`${labels[session.status] || session.status} · ${session.session_id}`;
+    if(toolbar?.dataset) toolbar.dataset.status=session.status || 'idle';
+    if(toolbar) toolbar.innerHTML=`<span role="status">${esc(statusLabel(session.status))}${session.error?' · '+esc(session.error):''}${session.target?' · '+esc(session.target.seat_id):''}${session.run_id?' · '+esc(session.run_id):''}</span> <button data-act="chat:recover">${words('回读','Refresh')}</button> <button data-act="chat:sessions">${words('会话','Sessions')}</button> <button data-act="chat:new">${words('新会话','New session')}</button>`;
+    const subtitle=ctx.slots.ident?.querySelector('small');if(subtitle)subtitle.textContent=`${statusLabel(session.status)} · ${session.session_id}`;
     ctx.emit('chat:projection',{view,session_id:session.session_id,messages:projected,status:session.status});
     for(const presentation of materialPresentations)s.presentMaterials(presentation);
   }
@@ -140,11 +151,13 @@ async function restoreSelection(ctx){
  try{return await flight;}finally{if(s.restoreFlight===flight)s.restoreFlight=null;}
 }
 async function openSeat(payload,ctx){
- const s=state(ctx),generation=explicitSelection(ctx);await refreshTargets(ctx);if(!selectionCurrent(s,generation))return;const t=s.targets.find(x=>x.seat_id===(payload.seat_id || payload.id));
- if(!t)throw chatError('SEAT_NOT_FOUND','岗位已不存在或未获授权');
- if(!t.available)throw chatError('SEAT_UNAVAILABLE',t.reason || '岗位尚不可派发');
+ const s=state(ctx),generation=explicitSelection(ctx);
+ if(s.profileMode && ['mimi','a3'].includes(payload.seat_id || payload.id)){publishView(ctx,payload.seat_id || payload.id,generation);return;}
+ await refreshTargets(ctx);if(!selectionCurrent(s,generation))return;const t=s.targets.find(x=>x.seat_id===(payload.seat_id || payload.id));
+ if(!t)throw chatError('SEAT_NOT_FOUND',words('岗位已不存在或未获授权','This seat is unavailable or not authorized'));
+ if(!t.available)throw chatError('SEAT_UNAVAILABLE',t.reason || words('岗位尚不可派发','This seat is not available'));
  const active=s.bindings.get(getView(ctx)) || s.bindings.get('mimi');
- const sid=t.session_id || active?.session_id;if(!sid)throw chatError('SESSION_REQUIRED','请先创建或选择会话');
+ const sid=t.session_id || active?.session_id;if(!sid)throw chatError('SESSION_REQUIRED',words('请先创建或选择会话','Create or select a session first'));
  const x=await bind(ctx,t.seat_id,sid,t.seat_id,generation);if(!x || !selectionCurrent(s,generation))return;
  s.selected.set(t.seat_id,{seat_id:t.seat_id,expected_version:s.version});
  if(publishView(ctx,t.seat_id,generation))project(ctx,x,true);
@@ -183,17 +196,23 @@ export default {
    ctx.on('org:registry-unavailable',()=>{s.targets=[];}),
    ctx.on('shell:ready',()=>{s.booted=true;const view=getView(ctx),b=s.bindings.get(view);if(b)ctx.emit('chat:session',{view,session_id:s.sender.get(b.session_id).session_id});})];
   try{
+   s.profileMode=ctx.hostFeatures?.includes('mimi_profiles')===true;
    const list=await s.sender.api.list();s.sessionList=list.data || [];s.initialSid=s.sessionList.find(row=>row.id===s.draftStore.active())?.id || s.sessionList[0]?.id;
    // U01 installs consumers first; ordered U02 bootstrap supplies mapping before replay.
+   if(s.profileMode)s.initialPending=false;
    emptyComposer(ctx);
   }catch(error){ctx.ui.toast(error.message);emptyComposer(ctx);}
   try{await refreshTargets(ctx);const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id),true);}catch(error){ctx.ui.toast(error.message);}
-  return()=>{edited();input(ctx).removeEventListener('input',edited);s.disposed=true;ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);};
+  const focusComposer=e=>{if(e.target.closest?.('[data-workspace-focus]')) input(ctx).focus();};
+  ctx.root.addEventListener?.('click',focusComposer);
+  const onLanguage=()=>{const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));else {ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();emptyComposer(ctx);} composerTarget(ctx,getView(ctx));};
+  ctx.root.ownerDocument?.addEventListener?.('mimi:language',onLanguage);
+  return()=>{ctx.root.removeEventListener?.('click',focusComposer);ctx.root.ownerDocument?.removeEventListener?.('mimi:language',onLanguage);edited();input(ctx).removeEventListener('input',edited);s.disposed=true;ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);};
  },
  actions:{
   'chat:draft-capture':(_,ctx)=>{
    const s=state(ctx),sid=activeSession(ctx);
-   if(s.composerSession!==sid)throw chatError('DRAFT_BINDING_CHANGED','会话已变化，请重新选择');
+   if(s.composerSession!==sid)throw chatError('DRAFT_BINDING_CHANGED',words('会话已变化，请重新选择','The session changed. Select it again'));
    return s.draftStore.capture(sid,input(ctx).value);
   },
   'chat:draft-insert':(p,ctx)=>{
@@ -206,11 +225,11 @@ export default {
   'mention-menu':async(p,ctx)=>{
    const s=state(ctx);if(s.menuOwner===p.element && ctx.root.ownerDocument.querySelector('#menu')?.classList.contains('open')){ctx.prototype.call('closeMenu');return;}await refreshTargets(ctx);s.menuOwner=p.element;
    const group=s.groups.get(getView(ctx));
-   const content='<h6>@ 谁</h6>'+s.targets.filter(t=>group?.kind!=='group'||group.members.includes(t.seat_id)).map(t=>`<button role="menuitem" data-act="mention" data-id="${esc(t.seat_id)}"><span class="mk">${ctx.prototype.call('seatMark',{id:t.seat_id,name:t.name,ico:'research'},18)}</span>${esc(t.name)}<small>${esc(t.seat_id)} · ${esc(t.available?t.model_id:t.reason)}</small></button>`).join('')+'<button role="menuitem" data-act="chat:clear-target">由秘秘回复</button><button role="menuitem" data-act="mic">语音输入</button><button role="menuitem" data-act="pick-img">发图片</button><button role="menuitem" data-act="pick-file">上传文件</button><button role="menuitem" data-act="quote">引用</button>';
+   const content=`<h6>${words('@ 谁','Mention a seat')}</h6>`+s.targets.filter(t=>group?.kind!=='group'||group.members.includes(t.seat_id)).map(t=>`<button role="menuitem" data-act="mention" data-id="${esc(t.seat_id)}"><span class="mk">${ctx.prototype.call('seatMark',{id:t.seat_id,name:t.name,ico:'research'},18)}</span>${esc(t.name)}<small>${esc(t.seat_id)} · ${esc(t.available?t.model_id:t.reason)}</small></button>`).join('')+`<button role="menuitem" data-act="chat:clear-target">${words('由秘秘回复','Reply with Mimi')}</button><button role="menuitem" data-act="mic">${words('语音输入','Voice input')}</button><button role="menuitem" data-act="pick-img">${words('发图片','Add image')}</button><button role="menuitem" data-act="pick-file">${words('上传文件','Add file')}</button><button role="menuitem" data-act="quote">${words('引用','Quote')}</button>`;
    ctx.prototype.call('openMenu',p.element,content);
   },
   'mention':async(p,ctx)=>{
-   const s=state(ctx);const t=s.targets.find(x=>x.seat_id===p.id);if(!t)throw chatError('SEAT_NOT_FOUND','岗位已变更，请重新选择');
+   const s=state(ctx);const t=s.targets.find(x=>x.seat_id===p.id);if(!t)throw chatError('SEAT_NOT_FOUND',words('岗位已变更，请重新选择','The seat changed. Select it again'));
    s.selected.set(getView(ctx),{seat_id:t.seat_id,expected_version:s.version});ctx.prototype.call('closeMenu');
    composerTarget(ctx,getView(ctx));input(ctx).focus();
    if(!t.available)ctx.ui.toast(t.reason || '岗位不可用，发送前将再次核验');
@@ -219,13 +238,13 @@ export default {
   'chat:open-seat':openSeat,
   'chat:send':async(p,ctx)=>{
    const s=state(ctx),view=p.view || getView(ctx),b=s.bindings.get(view);
-   if(!b)throw chatError('SESSION_REQUIRED','请先选择或创建真实会话');
+   if(!b)throw chatError('SESSION_REQUIRED',words('请先选择或创建真实会话','Create or select a session first'));
    const selected=s.selected.get(view) || (b.seat_id?{seat_id:b.seat_id,expected_version:s.version}:{});
    const x=s.sender.get(b.session_id);
    const draft=s.draftStore.capture(x.session_id,p.value);
-   if(x.pending)throw chatError('SESSION_BUSY','该会话仍在运行或提交结果未知，请回读');
+   if(x.pending)throw chatError('SESSION_BUSY',words('该会话仍在运行或提交结果未知，请回读','This session is running or its result is unknown. Refresh before retrying'));
    const group=s.groups.get(view);
-   if(group?.kind==='group' && !group.members.includes(selected.seat_id))throw chatError('GROUP_TARGET_REQUIRED','请选择当前群成员');
+   if(group?.kind==='group' && !group.members.includes(selected.seat_id))throw chatError('GROUP_TARGET_REQUIRED',words('请选择当前群成员','Select a current group member'));
    // Local echo is added only on the native run.started acceptance event; no fake receipt.
    let material=null;
    try{material=await ctx.dispatch('attachments:prepare-send',{session_id:b.session_id});}
@@ -238,7 +257,7 @@ export default {
     const result=await done;
     if(material){
       const user=result.messages.find(m=>m.role==='user' && m.run_id===result.run_id && m.native_identity==='verified');
-      if(!user)throw chatError('MATERIAL_BINDING_UNKNOWN','消息已提交，附件绑定结果待回读，请勿重发');
+      if(!user)throw chatError('MATERIAL_BINDING_UNKNOWN',words('消息已提交，附件绑定结果待回读，请勿重发','Message submitted. Refresh the attachment result; do not resend'));
       await ctx.dispatch('attachments:commit-send',{token:material.token,message_id:user.message_id});
     }
     return result;
@@ -247,14 +266,22 @@ export default {
     throw error;
    }finally{s.outgoing.delete(x);project(ctx,x);}
   },
-  'chat:recover':async(_,ctx)=>{const s=state(ctx),b=s.bindings.get(getView(ctx));if(!b)throw chatError('SESSION_REQUIRED','尚未绑定会话');const x=await s.sender.recover(b.session_id);project(ctx,x);return x;},
+  'chat:recover':async(_,ctx)=>{const s=state(ctx),b=s.bindings.get(getView(ctx));if(!b)throw chatError('SESSION_REQUIRED',words('尚未绑定会话','No session selected'));const x=await s.sender.recover(b.session_id);project(ctx,x);return x;},
   'chat:restore-selection':(_,ctx)=>restoreSelection(ctx),
-  'chat:open':(p,ctx)=>selectConversation(ctx,p.session_id || p.id),
-  'chat:new':async(_,ctx)=>{const s=state(ctx),generation=explicitSelection(ctx);const r=await s.sender.api.create({});s.sessionList.push({...r.session,conversation_kind:'ordinary'});if(!selectionCurrent(s,generation))return r;const x=await bind(ctx,'mimi',r.session.id,null,generation);if(x && publishView(ctx,'mimi',generation))project(ctx,x,true);return r;},
+  'chat:open':async(p,ctx)=>{
+   const s=state(ctx),sid=p.session_id || p.id;
+   const view=p.view || (s.profileMode && s.sessionList.find(row=>row.id===sid)?.bot_id);
+   if(!view)return selectConversation(ctx,sid);
+   const generation=p.background?s.selectionGeneration:explicitSelection(ctx);
+   const x=await bind(ctx,view,sid,null,generation);if(!x)return null;
+   if(!p.background && !publishView(ctx,view,generation))return null;
+   project(ctx,x,true);return x;
+  },
+  'chat:new':async(p,ctx)=>{const s=state(ctx);if(s.profileMode)return ctx.dispatch('profiles:new',p);const generation=explicitSelection(ctx);const r=await s.sender.api.create({});s.sessionList.push({...r.session,conversation_kind:'ordinary'});if(!selectionCurrent(s,generation))return r;const x=await bind(ctx,'mimi',r.session.id,null,generation);if(x && publishView(ctx,'mimi',generation))project(ctx,x,true);return r;},
   'chat:sessions':async(p,ctx)=>{
    const s=state(ctx);if(s.mappingStatus!=='ready'){try{await ctx.dispatch('groups:refresh');}catch(error){ctx.ui.toast(error.message);}}const list=await s.sender.api.list();s.sessionList=list.data || [];
    const el=p.element || ctx.root.querySelector('[data-act="mention-menu"]');
-   ctx.prototype.call('openMenu',el,'<h6>会话</h6>'+s.sessionList.map(x=>`<button role="menuitem" data-act="chat:open" data-id="${esc(x.id)}">${esc([...s.groups.values()].find(item=>item.session_id===x.id)?.name || x.title || x.id)}</button>`).join('')+(s.mappingStatus!=='ready'?'<button data-act="groups:refresh">重试群与侧聊读取</button>':'')+'<button data-act="chat:new">新会话</button>');
+   ctx.prototype.call('openMenu',el,`<h6>${words('会话','Sessions')}</h6>`+s.sessionList.map(x=>`<button role="menuitem" data-act="chat:open" data-id="${esc(x.id)}">${esc([...s.groups.values()].find(item=>item.session_id===x.id)?.name || x.title || x.id)}</button>`).join('')+(s.mappingStatus!=='ready'?`<button data-act="groups:refresh">${words('重试群与侧聊读取','Retry group and side chat history')}</button>`:'')+`<button data-act="chat:new">${words('新会话','New session')}</button>`);
   }
  }
 };

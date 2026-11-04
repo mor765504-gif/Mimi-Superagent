@@ -36,3 +36,16 @@ test('deactivation during pending mount releases a view and allows a fresh activ
 test('failed legacy raw-wrapper mount restores the original function',async()=>{
  let fn=()=>42;const original=fn;const a=app([]);a.attachPrototype({get:()=>fn,set:(_,v)=>fn=v});await assert.rejects(a.mount({id:'broken',mount(c){c.prototype.set('render',()=>0);throw Error('failed');}},'broken'),/failed/);assert.equal(fn,original);assert.equal(a.mounted.size,0);
 });
+
+test('task-new loads and dispatches through U04 without activating professional domains',async()=>{
+ const descriptor=featureEntries.find(e=>e.id==='mimi_tasks');
+ assert.ok(descriptor.actions.includes('task-new'));
+ let loads=0,reads=0;
+ const entries=featureEntries.filter(e=>e.load).map(e=>e.id==='mimi_tasks'?{...e,load:async()=>{loads++;return import('../../../web/features/mimi_tasks/feature.js');}}:{...e,load:async()=>{throw Error('Unexpected eager domain: '+e.id);}});
+ const root={id:'app',querySelectorAll:()=>[],querySelector:()=>null,addEventListener(){},removeEventListener(){},ownerDocument:{addEventListener(){},removeEventListener(){}}};
+ const runtime=createRuntime({entries,root,auth:{authenticated:true},ui:{toast(){}},http:async path=>{assert.equal(path,'/api/features/mimi_tasks/items');reads++;return {items:[]};}});
+ runtime.attachPrototype({get:()=>null,set(){},call:name=>name==='isMimiView'?false:undefined});
+ await runtime.ctx.dispatch('task-new');
+ assert.deepEqual(runtime.inspect().mounted,['mimi_tasks']);assert.equal(loads,1);assert.equal(reads,1);assert.deepEqual(runtime.inspect().active,[]);
+ runtime.dispose();
+});

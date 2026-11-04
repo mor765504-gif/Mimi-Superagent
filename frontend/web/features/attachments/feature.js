@@ -1,3 +1,4 @@
+const displayText=(zh,en)=>globalThis.document?.documentElement?.lang?.startsWith('en')?en:zh;
 import {createMaterialsClient, assertMaterialRef, bytesBase64, materialEnvelope, originalBlob} from '../../shared/materials/client.js';
 import {createLinks,signedPreview} from '../../shared/materials/links.js';
 
@@ -280,7 +281,7 @@ export default {
       if(!source?.message_id)throw new Error('引用缺少原生消息身份');
       return control(c).quote({name:source.text.slice(0,18),text:source.text,message_id:source.message_id});},
     'attachment-link':async(p,c)=>{
-      const text=p.value??globalThis.prompt('粘贴需要收取的链接');if(!text)return;
+      const text=p.value??globalThis.prompt(displayText('粘贴需要收取的链接','Paste a link to collect'));if(!text)return;
       const receipt=await control(c).links.create(text,p.requested_outputs||[]);
       renderLinkReceipt(c,receipt);return receipt;
     },
@@ -297,7 +298,7 @@ export function renderLinkReceipt(ctx,receipt) {
   const hash=receipt.analysis?.proposal_set_hash||receipt.proposal_set_hash;
   const links=files.map(file=>{try{return `<a href="${escape(signedPreview(file))}" target="_blank" rel="noopener noreferrer">${escape(file.filename||'原件')}</a>`;}
     catch(error){return `<span>${escape(file.filename)}：${escape(error.message)}</span>`;}}).join(' · ');
-  const controls=snapshot&&hash?`<button data-act="attachment-link-apply" data-session="${escape(receipt.session_id)}" data-snapshot="${escape(snapshot)}" data-hash="${escape(hash)}">采纳</button><button data-act="attachment-link-dismiss" data-session="${escape(receipt.session_id)}" data-snapshot="${escape(snapshot)}" data-hash="${escape(hash)}">忽略</button>`:'';
-  const body=`<div style="width:min(560px,calc(100vw - 44px));overflow-wrap:anywhere"><h6>链接收取</h6><p>${escape(receipt.status||'')}</p>${links}<p>${receipt.cards_delivered?'下载卡片已投递':''}</p><div style="max-height:40vh;overflow:auto"><pre style="white-space:pre-wrap">${escape(JSON.stringify(receipt,null,2))}</pre></div>${controls}</div>`;
+  const controls=snapshot&&hash?`<button data-act="attachment-link-apply" data-session="${escape(receipt.session_id)}" data-snapshot="${escape(snapshot)}" data-hash="${escape(hash)}">${displayText('采纳','Apply')}</button><button data-act="attachment-link-dismiss" data-session="${escape(receipt.session_id)}" data-snapshot="${escape(snapshot)}" data-hash="${escape(hash)}">${displayText('忽略','Dismiss')}</button>`:'';
+  const body=`<div style="width:min(560px,calc(100vw - 44px));overflow-wrap:anywhere"><h6>${displayText('链接收取','Collect link')}</h6><p>${escape(receipt.status||'')}</p>${links}<p>${receipt.cards_delivered?displayText('下载卡片已投递','Download cards delivered'):''}</p><details><summary>${displayText('查看回执','View receipt')}</summary><div style="max-height:40vh;overflow:auto"><pre style="white-space:pre-wrap">${escape(JSON.stringify(receipt,null,2))}</pre></div></details>${controls}</div>`;
   ctx.prototype.call('openMenu',ctx.root.querySelector('.comp .add'),body);
 }
