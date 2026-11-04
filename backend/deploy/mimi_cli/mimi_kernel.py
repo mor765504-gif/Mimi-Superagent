@@ -5,6 +5,7 @@ native modules. This object owns only the runtime it starts, never a gateway
 installation or a Core Store.
 """
 import os
+import asyncio
 
 
 class MimiKernel:
@@ -60,9 +61,18 @@ class MimiKernel:
         if self.adapter is not None:
             try:
                 await self.adapter.disconnect()
+                # The pinned adapter leaves its periodic orphan sweeper alive.
+                # Cancel only that owned maintenance task after listener close.
+                sweepers = [task for task in tuple(self.adapter._background_tasks)
+                            if getattr(task.get_coro(), '__name__', '') == '_sweep_orphaned_runs']
+                for task in sweepers:
+                    task.cancel()
+                if sweepers:
+                    await asyncio.gather(*sweepers, return_exceptions=True)
             except Exception as error:
                 errors.append(error)
-            self.adapter = None
+            else:
+                self.adapter = None
         if self.lineage is not None:
             try:
                 await self.lineage.close()

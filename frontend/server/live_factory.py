@@ -16,7 +16,12 @@ def _config(state):
     path = state / 'live-config.json'
     if not path.is_file():
         raise ValueError('live_config_missing: create STATE_ROOT/live-config.json with principal, core_profile, browser_token_file, issuer_id, issuer_key_file, config_revision, bindings, profiles, core_turn_socket, native_lineage_socket and native_uid')
-    value = json.loads(path.read_text())
+    return _validate_config(json.loads(path.read_text()))
+
+
+def _validate_config(value):
+    if not isinstance(value, dict):
+        raise ValueError('live_config_object_required')
     required = ('principal', 'core_profile', 'browser_token_file', 'issuer_id',
                 'issuer_key_file', 'config_revision', 'bindings', 'profiles',
                 'core_turn_socket', 'native_lineage_socket', 'native_uid')
@@ -52,14 +57,21 @@ def _secret(path, minimum):
     return data
 
 
-def build(core_host, root, state_root):
+def build(core_host, root, state_root, *, config=None, application_options=None):
     from server.features.target_role.hermes import HermesClient
     from server.shared.ui26_host import create_application
     from deploy.mimi_cli.ui26_profile_transport import ProfileTransport
     from deploy.mimi_cli.ui26_host import start_native_turn_bridge
     from deploy.hermes.ui26_native_turn import LineageVerifierPort
 
-    cfg = _config(Path(state_root))
+    # A product owner can supply its already validated private configuration and
+    # concrete ports directly; the legacy launcher retains its file interface.
+    cfg = _config(Path(state_root)) if config is None else _validate_config(config)
+    options = dict(application_options or {})
+    reserved = {'root', 'identity_for', 'verify_session', 'native_for', 'selectors',
+                'feed_providers', 'profile_config'}
+    if reserved.intersection(options):
+        raise ValueError('live_factory_owned_application_option')
     token = _secret(cfg['browser_token_file'], 32)
     issuer_key = _secret(cfg['issuer_key_file'], 32)
     clients = {}
@@ -91,6 +103,12 @@ def build(core_host, root, state_root):
         raise ValueError('live_native_lineage_socket_unavailable: ' + cfg['native_lineage_socket']) from error
     verifier = LineageVerifierPort(path=cfg['native_lineage_socket'], native_uid=cfg['native_uid'], group_gid=cfg.get('socket_group_gid'))
     transport = ProfileTransport({scope: clients})
+    audience = options.get('target_role', {}).get('native_invocation_audience')
+    if audience is not None:
+        authority, reference = options['tool_bindings'][scope]
+        if (authority.identity(reference).principal, authority.identity(reference).profile) != scope:
+            raise ValueError('live_invocation_scope_mismatch')
+        transport = transport.with_invocation(reference, audience)
     from adapters.ai_daily.ui26_feed import AiDailyProvider
     feed_mode = cfg.get('ai_daily_feed', 'disabled')
     if feed_mode not in ('disabled', 'network'):
@@ -100,7 +118,7 @@ def build(core_host, root, state_root):
         native_for=lambda _: None, selectors={scope: selector}, feed_providers=feed_providers,
         profile_config={'scopes': {scope: {'bindings': cfg['bindings'], 'config_revision': cfg['config_revision'],
              'native_port': port, 'clients': clients, 'issuer_id': cfg['issuer_id'], 'issuer_key': issuer_key}},
-             'admission_transport': transport, 'lineage_verifier': verifier})
+             'admission_transport': transport, 'lineage_verifier': verifier}, **options)
     def local_login(password):
         return isinstance(password, str) and secrets.compare_digest(password.encode('utf-8'), token)
     app.services['local_login'] = local_login
@@ -118,13 +136,6 @@ def build(core_host, root, state_root):
         raise
     def cleanup():
         # Do not release Store ownership while the bridge still has in-flight writes.
-        from assisthub_core.ui26_profiles import ProfileError
-        while True:
-            try:
-                asyncio.run_coroutine_threadsafe(bridge.close(), loop).result()
-                break
-            except ProfileError as error:
-                if error.code != 'NATIVE_DRAIN_PENDING':
-                    raise
+        asyncio.run_coroutine_threadsafe(bridge.close(), loop).result()
         loop.call_soon_threadsafe(loop.stop); thread.join(); loop.close()
     return app, cleanup
