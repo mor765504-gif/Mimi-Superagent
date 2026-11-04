@@ -14,6 +14,18 @@ function toast(text) {
   el.textContent = text; el.classList.add('on'); clearTimeout(el._timer);
   el._timer = setTimeout(() => el.classList.remove('on'), 4500);
 }
+
+function showRecovery(kind) {
+  let box=document.querySelector('#workspace-recovery');
+  if(!box){box=document.createElement('section');box.id='workspace-recovery';box.className='workspace-recovery';box.setAttribute('role','alert');document.body.append(box);}
+  const en=document.documentElement.lang.startsWith('en');
+  box.replaceChildren();
+  const title=document.createElement('strong');title.textContent=en?'Workspace connection needs attention':'工作区连接需要处理';
+  const detail=document.createElement('p');detail.textContent=kind==='auth'?(en?'Your host session is not authenticated. Sign in through the configured host, then retry.':'当前宿主会话未认证。请通过已配置的宿主登录，然后重试。'):(en?'The host or its configuration is unavailable. Check the local host setup, then retry.':'宿主或其配置不可用。请检查本地宿主设置，然后重试。');
+  const retry=document.createElement('button');retry.type='button';retry.textContent=en?'Retry connection':'重试连接';retry.onclick=()=>location.reload();
+  box.append(title,detail,retry);
+}
+
 function freeze(value) {
   if (value && typeof value === 'object') { Object.values(value).forEach(freeze); Object.freeze(value); }
   return value;
@@ -23,11 +35,19 @@ try {
   if(!context.auth?.authenticated && !context.fixture)throw Object.assign(Error('需要可信身份'),{code:'AUTH_REQUIRED'});
   overview.status(context.fixture ? 'fixture' : 'candidate');
   const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true, entries:featureEntries,
-    onAuthRetired(){document.querySelector('#menu')?.replaceChildren();document.querySelector('#shell-status')?.remove();location.reload();},
+    onAuthRetired(){document.querySelector('#menu')?.replaceChildren();showRecovery('auth');},
     ui: { toast, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
   let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {};
   addEventListener('pagehide', () => { stopped = true; offScope(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
   runtime.ctx.on('auth:retired',()=>{stopped=true;offScope();stopEnterprise();stopSurface();});
+  runtime.ctx.on('auth:stale',()=>{
+    let bar=document.querySelector('#authority-stale');if(bar)return;
+    bar=document.createElement('div');bar.id='authority-stale';bar.className='authority-stale';bar.setAttribute('role','alert');
+    const message=document.createElement('span');message.textContent=document.documentElement.lang.startsWith('en')?'Identity could not be refreshed. Existing work may continue. Retry the connection and check the result before repeating an action.':'身份刷新失败。已接收的工作可能继续；请重试连接并回读结果，再决定是否重复操作。';
+    const retry=document.createElement('button');retry.textContent=document.documentElement.lang.startsWith('en')?'Retry':'重试';retry.onclick=async()=>{retry.disabled=true;try{await runtime.refreshAuth();}catch(error){toast(error.message);}finally{retry.disabled=false;}};
+    bar.append(message,retry);document.body.append(bar);
+  });
+  runtime.ctx.on('auth:restored',()=>{document.querySelector('#authority-stale')?.remove();document.querySelector('#shell-status')?.classList.remove('on');});
   runtime.attachPrototype(mountPrototype(runtime.ctx));
   if(!context.fixture){runtime.ctx.prototype.set('GROUPS',[]);runtime.ctx.prototype.set('SIDES',[]);runtime.ctx.prototype.call('renderList');}
   let demand = null, epoch = 0;
@@ -47,7 +67,9 @@ try {
   stopSurface = createEnterpriseSurface(runtime.ctx,{open,close(){retire();demand=null;}});
   if (!context.fixture) document.querySelector('.mebtn .who b').textContent = context.auth.profile?.display_name || '访客';
   const banner = document.createElement('div'); banner.className = 'shell-mode'; banner.setAttribute('role', 'status');
-  banner.textContent = context.fixture ? 'FIXTURE · 样例交互，未连接真实服务' : '本地组合候选 · 服务状态见各功能回执';
+  const updateBanner = () => { banner.textContent = shellText(context.fixture ? 'fixture' : 'candidate'); };
+  updateBanner(); document.addEventListener('mimi:language', updateBanner);
+  addEventListener('pagehide', () => document.removeEventListener('mimi:language', updateBanner), {once:true});
   document.body.append(banner);
   const failed = [];
   for (const id of bootstrap) {
@@ -70,6 +92,7 @@ try {
   overview.status('unavailable');
   const failure = document.createElement('p'); failure.className='ro'; failure.setAttribute('role','alert'); failure.textContent=shellText('unavailable'); root.querySelector('#thread').replaceChildren(failure);
   root.setAttribute('data-shell-error', error.code || 'BOOT_FAILED');
+  showRecovery(error.status===401 || error.code==='AUTH_REQUIRED' ? 'auth' : 'config');
   toast(`${shellText('unavailable')} (${error.code || 'BOOT_FAILED'})`); console.error(error);
   }
 }

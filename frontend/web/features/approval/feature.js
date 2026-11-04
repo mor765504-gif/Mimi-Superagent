@@ -1,31 +1,35 @@
 /* U11 owns approval presentation only. Domain facts come from the host adapter. */
 const controllers = new WeakMap();
+const english=()=>globalThis.document?.documentElement?.lang?.startsWith('en');
+const say=(zh,en)=>english()?en:zh;
+const choicesEn={once:'Allow once',session:'Allow for this session',always:'Always allow',deny:'Deny'};
 const choices = {once:'同意这一次',session:'这次对话都同意',always:'以后都同意',deny:'不同意'};
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const states = new Set(['pending','authorizing','authorized','executing','succeeded','failed','denied','expired','cancelled','unknown']);
 export function statusText(a) {
  const labels = {pending:'等待点头',authorizing:'正在确认授权，请稍候',authorized:'已授权，等待动作结果',executing:'已授权，执行中',succeeded:a.receipt?.status==='succeeded'?'已完成':'等待动作结果确认',failed:'执行失败，请查看动作回执',denied:'已拒绝，未执行',expired:'已过期，未执行',cancelled:'已撤回，未执行',unknown:'动作结果待核实，请勿重复执行'};
- let text=labels[a.status] || '状态待核实';
- if(a.undo?.status==='compensated') text+='；补偿已完成，原执行记录保留';
- if(a.undo?.status==='corrected') text+='；更正已记录，原执行事实保留';
- if(a.undo?.status==='irreversible') text+='；动作已发生，不可撤回';
- if(a.undo?.status==='pending') text+='；正在补偿';
- if(a.undo?.status==='failed') text+='；补偿失败，原动作仍有效';
- if(a.undo?.status==='unknown') text+='；补偿结果待核实';
- if(a.undo?.status==='in_progress') text+='；动作执行中，暂不能撤回';
- if(a.run_status==='stop_requested')text+='；已请求停止原运行';
- if(a.run_status==='stop_unknown')text+='；停止结果待核实';
- if(a.run_status==='stopping') text+='；正在停止原运行';
- if(['cancelled','completed','failed','interrupted'].includes(a.run_status))text+='；原运行：'+a.run_status;
+ const labelsEn={pending:'Approval needed',authorizing:'Confirming authorization',authorized:'Authorized; awaiting result',executing:'Authorized; running',succeeded:a.receipt?.status==='succeeded'?'Completed':'Awaiting result confirmation',failed:'Execution failed; inspect receipt',denied:'Denied; not executed',expired:'Expired; not executed',cancelled:'Withdrawn; not executed',unknown:'Outcome unknown; do not repeat'};
+ let text=(english()?labelsEn:labels)[a.status] || say('状态待核实','Status unknown');
+ if(a.undo?.status==='compensated') text+=say('；补偿已完成，原执行记录保留','; Compensation completed; original record retained');
+ if(a.undo?.status==='corrected') text+=say('；更正已记录，原执行事实保留','; Correction recorded; execution retained');
+ if(a.undo?.status==='irreversible') text+=say('；动作已发生，不可撤回','; Action occurred and cannot be undone');
+ if(a.undo?.status==='pending') text+=say('；正在补偿','; Compensation in progress');
+ if(a.undo?.status==='failed') text+=say('；补偿失败，原动作仍有效','; Compensation failed; original action remains');
+ if(a.undo?.status==='unknown') text+=say('；补偿结果待核实','; Compensation outcome unknown');
+ if(a.undo?.status==='in_progress') text+=say('；动作执行中，暂不能撤回','; Action running; cannot undo yet');
+ if(a.run_status==='stop_requested')text+=say('；已请求停止原运行','; Stop requested');
+ if(a.run_status==='stop_unknown')text+=say('；停止结果待核实','; Stop outcome unknown');
+ if(a.run_status==='stopping') text+=say('；正在停止原运行','; Stopping');
+ if(['cancelled','completed','failed','interrupted'].includes(a.run_status))text+=say('；原运行：','; Run: ')+a.run_status;
  return text;
 }
 export function approvalMarkup(a, busy=false) {
- const deadline=a.deadline?new Date(a.deadline*1000).toLocaleString():'未提供';
+ const deadline=a.deadline?new Date(a.deadline*1000).toLocaleString():say('未提供','Not provided');
  const button=(act,value,label,cls='')=>`<button class="${cls}" data-act="${act}" data-id="${esc(a.approval_id)}" data-v="${esc(value)}"${busy?' disabled':''}>${esc(label)}</button>`;
- return `<span class="k">${esc(a.summary)}</span><p>期限：${esc(deadline)}</p><span role="status">${esc(statusText(a))}</span>`+
- (a.status==='pending'?`<div class="decide">${a.allowed_choices.map(c=>button('decide',c,choices[c],c==='deny'?'no':'yes')).join('')}</div>`:'')+
- `<div class="after">${button('undo','', '撤销')}${button('approval-stop','','停止')}${button('approval-refresh','','刷新状态')}</div>`+
- (a.receipt?`<p>动作回执：${esc(a.receipt.receipt_id)} · ${esc(a.receipt.detail || a.receipt.status)}</p>`:'')+
+ return `<span class="k">${esc(a.summary)}</span><p>${say('期限：','Deadline: ')}${esc(deadline)}</p><span role="status">${esc(statusText(a))}</span>`+
+ (a.status==='pending'?`<div class="decide">${a.allowed_choices.map(c=>button('decide',c,(english()?choicesEn:choices)[c],c==='deny'?'no':'yes')).join('')}</div>`:'')+
+ `<div class="after">${button('undo','', say('撤销','Undo'))}${button('approval-stop','',say('停止','Stop'))}${button('approval-refresh','',say('刷新状态','Refresh status'))}</div>`+
+ (a.receipt?`<p>${say('动作回执：','Action receipt: ')}${esc(a.receipt.receipt_id)} · ${esc(a.receipt.detail || a.receipt.status)}</p>`:'')+
  (a.undo?.detail?`<p>${esc(a.undo.detail)}</p>`:'');
 }
 export function createApprovalController(ctx) {
@@ -107,7 +111,7 @@ export function createApprovalController(ctx) {
    if(!card){card=thread.ownerDocument.createElement('section');card.className='guard approval-card';card.dataset.approvalHostCard='';thread.append(card);}
    card.dataset.approvalId=a.approval_id;card.dataset.sessionId=a.session_id;card.dataset.runId=a.run_id;card.dataset.requestId=a.request_id;
    card.setAttribute('aria-label','审批 '+a.summary);
-   const html=approvalMarkup(a,inflight.has(a.approval_id))+`<p>运行：${esc(a.run_id)} · 请求：${esc(a.request_id)}</p>`;
+   const html=approvalMarkup(a,inflight.has(a.approval_id))+`<p>${say('运行：','Run: ')}${esc(a.run_id)} · ${say('请求：','Request: ')}${esc(a.request_id)}</p>`;
    if(renderedMarkup.get(card)!==html){renderedMarkup.set(card,html);card.innerHTML=html;}
   }
  }
@@ -136,6 +140,7 @@ export default {
   cleanups.push(ctx.on('session:event',nativeEvent));
   cleanups.push(ctx.on('chat:event',nativeEvent));
   if(ctx.root && globalThis.MutationObserver){const observer=new MutationObserver(()=>c.render());observer.observe(ctx.root,{childList:true,subtree:true});cleanups.push(()=>observer.disconnect());}
+  const doc=ctx.root.ownerDocument;const onLanguage=()=>c.render();doc?.addEventListener('mimi:language',onLanguage);cleanups.push(()=>doc?.removeEventListener('mimi:language',onLanguage));
   c.render();
   for(const session of ctx.auth?.allowed_sessions||[])void c.load(session).catch(e=>ctx.ui.toast(e.message));
   return ()=>{cleanups.forEach(f=>f());c.dispose();controllers.delete(ctx)};

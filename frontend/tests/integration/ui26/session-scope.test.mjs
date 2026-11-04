@@ -33,3 +33,23 @@ test('context refresh failure fails closed; reads and ordinary chat do not refre
  assert.equal(runtime.ctx.auth.authenticated,false);assert.deepEqual(runtime.ctx.auth.allowed_sessions,[]);
  runtime.dispose();
 });
+
+test('temporary authority failure pauses new writes, preserves mounted work and recovers only same subject',async()=>{
+ let fail=true, writes=0, disposed=0, stale=0, restored=0;
+ const original={authenticated:true,principal:'p',profile:'profile',allowed_sessions:['s'],allowed_seats:[]};
+ const runtime=createRuntime({http:async(path,options={})=>{
+  if(path==='/api/context'){if(fail)throw Error('offline');return {...{auth:original}};}
+  if(options.method==='POST')writes++;return {};
+ },auth:original,root:{id:'app',querySelectorAll:()=>[]},ui:{}});
+ await runtime.mount({id:'background',mount(ctx){ctx.on('auth:stale',()=>stale++);ctx.on('auth:restored',()=>restored++);return ()=>disposed++;}},'background');
+ await assert.rejects(runtime.ctx.http('/api/features/target_role/sessions',{method:'POST'}),/offline/);
+ assert.equal(writes,1);assert.equal(stale,1);assert.equal(disposed,0);
+ await assert.rejects(runtime.ctx.http('/api/features/groups/items',{method:'POST'}),{code:'AUTH_STALE'});assert.equal(writes,1);
+ fail=false;await runtime.refreshAuth();assert.equal(restored,1);assert.equal(disposed,0);assert.deepEqual(runtime.ctx.auth.allowed_sessions,['s']);
+ await runtime.ctx.http('/api/features/target_role/sessions/s/chat',{method:'POST'});assert.equal(writes,2);runtime.dispose();assert.equal(disposed,1);
+});
+
+test('direct context read failure also makes authority stale',async()=>{
+ const runtime=createRuntime({http:async()=>{throw Error('offline')},auth:{authenticated:true,allowed_sessions:['s']},root:{id:'app',querySelectorAll:()=>[]},ui:{}});
+ await assert.rejects(runtime.ctx.http('/api/context'),/offline/);assert.equal(runtime.ctx.auth.authenticated,false);assert.deepEqual(runtime.ctx.auth.allowed_sessions,[]);runtime.dispose();
+});

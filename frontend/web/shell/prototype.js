@@ -389,6 +389,7 @@ function renderList(){
   h+=`<div class="rs-subs">${grp('g1')?`<button class="rs-sub" data-act="view" data-id="c0" aria-current="${view==='c0'&&panelSub!=='workers'}"><b>总控</b></button>`:''}<button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${ctx.fixture?WORKERS.length+' 个 worker':'Worker 尚未连接'}</b><span class="s">${ctx.fixture?run+' 在跑':'状态不可用'}</span></span></button></div>`;
  }
  h+=`<button class="rs-nav" data-act="view" data-id="org" aria-current="${view==='org'}"><svg class="ico"><use href="#i-org"/></svg>${shellText('organization')}</button>`;
+ h+=`<button class="rs-nav" data-act="attachment-link"><svg class="ico"><use href="#i-file"/></svg>${document.documentElement.lang.startsWith('en')?'Collect link':'收取链接'}</button>`;
  const talks=[...SIDES.map(x=>chat(x.id,x.name,x.t)),...GROUPS.filter(g=>g.id!=='g1').map(g=>chat(g.id,g.name,g.t))];
  if(talks.length) h+=`<div class="rs-when">最近对话</div>`+talks.join('');
  $('#list').innerHTML=h;

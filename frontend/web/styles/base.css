@@ -1209,3 +1209,22 @@ b,strong{font-weight:600}
 
 /* Current motion policy extends the frozen imported styles above. */
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* Workspace status and controls: keep the current session and recovery visible. */
+[data-chat-toolbar]{align-self:stretch;display:flex;align-items:center;flex-wrap:wrap;gap:6px;max-width:760px;width:calc(100% - 32px);margin:12px auto 4px;padding:9px 12px;border:1px solid var(--line);border-radius:14px;background:var(--sheet);color:var(--ink-2);font-weight:500;box-sizing:border-box}
+[data-chat-toolbar] [role=status]{flex:1 1 180px;min-width:0;overflow-wrap:anywhere;line-height:1.45}
+[data-chat-toolbar] button{padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:var(--page);color:var(--ink);font:inherit;cursor:pointer}
+[data-chat-toolbar] button:hover{background:var(--mist)}
+.comp:focus-within{box-shadow:0 0 0 2px var(--ink-2),0 6px 20px #0001}
+.rs-tile:focus-visible,.rs-nav:focus-visible,.rs-chat:focus-visible,[data-chat-toolbar] button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+[data-mimi-tasks] form{display:grid;gap:8px;min-width:0}
+[data-mimi-tasks] input,[data-mimi-tasks] select{max-width:100%;min-width:0}
+@media(max-width:760px){[data-chat-toolbar]{width:calc(100% - 20px);margin:8px auto 4px}[data-chat-toolbar] [role=status]{flex-basis:100%}}
+.workspace-welcome{max-width:640px;margin:60px auto 24px;text-align:center;display:flex;align-items:center;gap:10px;padding:0 20px}
+.workspace-welcome img{object-fit:contain}.workspace-welcome b{font-size:clamp(22px,2.5vw,30px);letter-spacing:-.02em}.workspace-welcome>span{max-width:460px;font-size:15px;line-height:1.7;color:var(--ink-2)}
+.welcome-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}.welcome-actions button,.workspace-recovery button,.authority-stale button{padding:10px 14px;border:1px solid var(--line);border-radius:11px;background:var(--sheet);color:var(--ink);font:inherit;cursor:pointer}.welcome-actions button:first-child{background:var(--ink);color:var(--sheet)}
+.workspace-recovery,.authority-stale{position:fixed;z-index:120;background:var(--sheet);color:var(--ink);border:1px solid var(--line);box-shadow:var(--shadow-3);border-radius:16px;padding:16px;line-height:1.5}
+.workspace-recovery{left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 48px))}.workspace-recovery p{color:var(--ink-2);margin:8px 0 14px}.authority-stale{left:50%;top:16px;transform:translateX(-50%);width:min(620px,calc(100vw - 32px));display:flex;align-items:center;gap:12px}.authority-stale span{flex:1}
+@media(max-width:760px){.workspace-welcome{margin:32px auto 18px}.authority-stale{top:8px;flex-wrap:wrap}}
+.approval-card{max-width:min(720px,100%);border:1px solid var(--line);border-left:4px solid var(--gold-ink);border-radius:16px;background:var(--sheet);padding:16px;line-height:1.55;overflow-wrap:anywhere}.approval-card [role=status]{display:block;font-weight:600;margin:8px 0}.approval-card button{min-height:38px}.approval-card p{color:var(--ink-2)}
+[data-chat-toolbar][data-status=failed],[data-chat-toolbar][data-status=unknown],[data-chat-toolbar][data-status=rejected]{border-color:var(--gold-ink)}
