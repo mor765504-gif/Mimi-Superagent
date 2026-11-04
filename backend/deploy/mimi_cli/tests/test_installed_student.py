@@ -263,7 +263,8 @@ names=('adapters.secretary_school.core_runtime','adapters.secretary_school.runti
        'adapters.secretary_school.broker','adapters.secretary_school.service',
        'adapters.secretary_school.provider','adapters.moodle_gateway.runtime',
        'adapters.moodle_gateway.node_client','adapters.moodle_gateway.service',
-       'assisthub_core.server','assisthub_core.store','assisthub_core.interpretation')
+       'assisthub_core.server','assisthub_core.store','assisthub_core.interpretation',
+       'assisthub_core.tools.authority','deploy.mimi_cli.invocation_bootstrap')
 origins={n:importlib.import_module(n).__file__ for n in names}
 assert all(Path(p).resolve().is_relative_to(app) for p in origins.values())
 print('INSTALLED_RUNTIME_ORIGINS '+json.dumps(origins),flush=True)
@@ -290,6 +291,34 @@ with ExitStack() as stack:
                     return completed
                 super().__init__([node,native],runner=observed,**kwargs)
         stack.enter_context(patch.object(gateway,'RuntimeNodeClient',LowerNative))
+    def trusted_invocation_setup(core):
+        from assisthub_core.tools.authority import AuthorityDenied,HostAuthority,HostIdentity
+        from adapters.secretary_school.core_port import MoodleCorePort
+        from deploy.mimi_cli.invocation_bootstrap import InvocationHost
+        assert type(core.tool_authority) is HostAuthority
+        # Explicit synthetic host startup, independent of request/model claims.
+        # Retain the unbound product default and prove it refuses before native.
+        try:
+            MoodleCorePort(core,owner='legacy').call('read_moodle',
+                dict(object_ref=dict(course_id=41,kind='course_module',object_id=71),freshness='current'))
+        except AuthorityDenied:
+            pass
+        else:
+            raise AssertionError('unbound installed Moodle port accepted')
+        identity=HostIdentity('legacy','secretary-school','synthetic-account','shared',1)
+        capabilities={('school','read_moodle'),('assistant','reschedule_task')}
+        invocation=InvocationHost(core,current=lambda:identity,
+            permits=lambda candidate,domain,operation: candidate==identity and (domain,operation) in capabilities,
+            raw_pairs={})
+        # Private fixture transport for the later real IPC task write. This is
+        # a host-issued bearer reference, never an environment identity/grant.
+        binding=Path(sys.argv[2]).parent/'trusted-invocation.json'
+        binding.touch(mode=0o600)
+        binding.write_text(json.dumps(dict(reference=invocation.reference)))
+        return invocation
+    if native:
+        raise SystemExit(core_runtime.main(['--config',sys.argv[2]],
+            trusted_invocation_setup=trusted_invocation_setup))
     raise SystemExit(core_runtime.main(['--config',sys.argv[2]]))
 '''
         env = dict(self.env, **self.runtime_env)
@@ -614,8 +643,14 @@ print(json.dumps(BrokerClient(r/'b.sock').call_sync('submit_student_deadline',a,
         # A later real IPC task write must survive original successful replay.
         updated = self.installed_script('''
 import json,sys
-from assisthub_core.core_protocol import CoreClient
-r=CoreClient(sys.argv[1]).tool('reschedule_task',dict(task_id=sys.argv[2],due='2026-10-20',expected_version=2))
+from pathlib import Path
+from assisthub_core.core_protocol import CoreClient,CoreError
+args=dict(task_id=sys.argv[2],due='2026-10-20',expected_version=2)
+try:CoreClient(sys.argv[1]).tool('reschedule_task',args)
+except CoreError:pass
+else:raise AssertionError('unbound installed task write accepted')
+binding=json.loads((Path(sys.argv[1]).parent/'trusted-invocation.json').read_text())
+r=CoreClient(sys.argv[1],binding_ref=binding['reference']).tool('reschedule_task',args)
 assert r['status']=='ok',r
 print(json.dumps(r))
 ''', self.runtime_config['core']['host_socket'], self.task['task_id'])

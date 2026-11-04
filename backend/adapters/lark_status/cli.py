@@ -453,7 +453,8 @@ def _dry_run(snapshot, now, notified=None):
             "transitions": transitions, "snapshot": snapshot}
 
 
-def main(argv=None, env=None, core=None, lark=None):
+def main(argv=None, env=None, core=None, lark=None, *, binding_ref=None):
+    # Only trusted host assembly supplies binding_ref; Core rechecks it per call.
     env = os.environ if env is None else env
     parser = argparse.ArgumentParser(prog="python -m adapters.lark_status")
     parser.add_argument("--send", action="store_true", help="deliver to Lark and update the state file")
@@ -490,7 +491,7 @@ def main(argv=None, env=None, core=None, lark=None):
     if core is None and not socket_path:
         print("ASSISTHUB_CORE_SOCKET is not set", file=sys.stderr)
         return 2
-    core = core or CoreClient(socket_path)
+    core = core or CoreClient(socket_path, binding_ref=binding_ref)
     if args.brief and not args.send:
         print(json.dumps(brief.render_brief(fetch_brief(core), now), ensure_ascii=False, indent=1))
         return 0

@@ -349,13 +349,15 @@ class ReconcileTest(unittest.TestCase):
     def test_core_day_plan_move_and_completion_reconcile_across_boundary(self):
         from assisthub_core import store
         from assisthub_core.tools import registry
+        from core.tests.authority_fixture import trusted_tools
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:
             core = store.Store(Path(tmp)/'core.db',Path(tmp)/'blobs')
             try:
                 task_id = core.command('record_task',{'title':'Synthetic day work'},NOW)['task']['task_id']
                 core.command('plan_schedule',{},NOW)
-                ctx = registry.ToolContext(lambda:store.open_reader(core.db_path),{},now=lambda:NOW,command=core.command)
+                ctx = registry.ToolContext(lambda:store.open_reader(core.db_path),{},now=lambda:NOW,command=core.command,
+                                           **trusted_tools(('get_schedule', 'move_day_plan')))
                 def read_schedule():
                     response = registry.call_tool('get_schedule',{'days':14},ctx)
                     c.validate_tool_response(response)
@@ -428,6 +430,33 @@ class CliTest(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
+
+    def test_cli_private_binding_reads_real_socket_and_denies_missing_or_revoked(self):
+        from assisthub_core.server import CoreServer
+        from core.tests.authority_fixture import client_for
+        with tempfile.TemporaryDirectory(dir='/tmp') as scratch:
+            root = Path(scratch)
+            server = CoreServer(root/'core.db', root/'blobs', root/'core.sock')
+            server.start()
+            try:
+                trusted = client_for(server)
+                trusted.tool('record_task', {'title': 'Synthetic current task'})
+                trusted.tool('plan_schedule', {})
+                env = dict(self.env, ASSISTHUB_CORE_SOCKET=str(root/'core.sock'))
+                google = FakeGoogle()
+                with redirect_stdout(io.StringIO()) as out:
+                    code = run_bound_cli([], env=env, client=google, binding_ref=trusted.binding_ref)
+                self.assertEqual(code, 0)
+                self.assertEqual(len(json.loads(out.getvalue())['ops']), 1)
+                server.tool_authority.revoke(trusted.binding_ref)
+                for reference in (None, trusted.binding_ref):
+                    with self.subTest(reference='missing' if reference is None else 'revoked'):
+                        self.assertEqual(run_bound_cli([], env=env, client=google,
+                                                       binding_ref=reference), 2)
+                self.assertEqual(google.calls, [])
+                self.assertFalse((self.tmp/'state.json').exists())
+            finally:
+                server.stop()
 
     def test_dry_run_touches_nothing(self):
         google = FakeGoogle()

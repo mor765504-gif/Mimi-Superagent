@@ -66,3 +66,11 @@ MCP_PHASE=candidate MCP_OUT=/tmp/NEW-mcp-conversations python frontend/tests/fea
 原候选 304f0d8a/534e120 因 OAuth 缺少 workflow scope 而推送失败，保留在本地，没有宣称上传成功。交付分支从 dd9 重新建立，保留原 workflow，使用已有检查脚本接入同样门禁；未改凭据、权限或 force-push。
 
 交付与本地功能验收基线 304 的 backend tree 均为 `00b27805f3f2af56996473d4f80bb96458ea76e4`，frontend tree 均为 `96e46835c4adbdb93744ad66f1f8b7def1a1a887`，完整逐树一致。新的检查入口又实际完成：57 项 lifecycle、1 项投影、4 项 fixture、3 项会话准入、13 项 authority、两条浏览器旅程，以及完整 superagent check 和 HTTP smoke；全部退出 0。检查脚本的 14 项相关工具测试也通过。原有 1692/158/44/15 等结果保持各自记录范围，不重复累加。
+
+## 已有调用方与安装门禁修复
+
+后续 canonical CI 暴露旧调用方/夹具没有携带当前绑定，以及 SRE 仍按旧发现协议采集。对应修复在 assisthub `065d6562492ccc41d06d8ef068cb7c8f9c545a8e` 上传，现同步相同 12 个文件到本分支。三个 CLI 增加私有 keyword-only binding_ref 端口；未新增命令行授权或放宽默认拒绝。安装夹具使用实际安装包的授权类和有限权限，保留原始业务断言。SRE 空/无权观察结果为 unknown，不伪造全局工具差异。
+
+本配套源码实际复跑：四个适配器模块及安装简报共226项通过；订阅18、SRE131通过；已验证 Node22.23.3 arm64 的精确五条安装场景通过（Python3.13.18）。第一次安装复跑误用系统旧 Python 导致类型语法失败，日志保留；改为声明的隔离解释器后通过，没有修改产品掩盖错误。未重复不受影响的1692项Core。
+
+Canonical新提交的Linux安装验证已通过：41896832366；其完整convergence和本分支的新CI结果仍分别以对应head的检查为准。原3e299cb9/304基线和此前结果不改写；该补充为后续调用方/探针变更。

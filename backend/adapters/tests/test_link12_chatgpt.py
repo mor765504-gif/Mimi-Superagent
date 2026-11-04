@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from assisthub_core.core_protocol import CoreClient, CoreUnavailable
 from assisthub_core.server import CoreServer
+from core.tests.authority_fixture import client_for
 from adapters.link_intake.fetch import SecureFetcher,system_resolver
 from adapters.link_intake.tests.test_provider_chatgpt import Response, Transport, FIXTURES
 from adapters.share_intake import download_server, mcp_server
@@ -68,12 +69,12 @@ class _IntakeHarness(unittest.TestCase):
         state = ShareAuthorityState(root/'authority', principal='local-test-owner')
         authority = ShareReleaseAuthority(state, store=snapshots, channels={'link': 'local-test'})
         journal = ShareReceiptJournal(root/'receipts')
-        host = LinkHost(fetcher, CoreClient(socket_root/'h.sock'), root/'blobs', root/'refs',
+        host = LinkHost(fetcher, client_for(server, socket_root/'h.sock'), root/'blobs', root/'refs',
                         media_backend=media_backend_factory(stage) if media_backend_factory else None,
                         douyin_backend_factory=douyin_backend_factory,social_context=social_context,article_node=article_node,
                         release_authority=authority,receipt_journal=journal)
         share = ShareIntake(snapshots, SECRET, 'http://127.0.0.1',
-            CoreClient(socket_root/'p.sock'), channels={'link': (LocalSink(), 'local-test')}, link_host=host, chat=chat, revocation_query=state.revocation, authority=authority)
+            client_for(server), channels={'link': (LocalSink(), 'local-test')}, link_host=host, chat=chat, revocation_query=state.revocation, authority=authority)
         self.share=share
         # A configured canonical path must not call the legacy fetcher.
         share._fetch = lambda *args: (_ for _ in ()).throw(AssertionError('legacy path bypass'))
