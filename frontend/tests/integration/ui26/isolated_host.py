@@ -4,6 +4,7 @@ All app routes, Core services/migrations, auth, materials and P5 IPC are real.
 Only native Hermes HTTP and provider account observations are synthetic here.
 No outbox consumer, scheduler, real model, or LLM child process runs.
 """
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
@@ -130,53 +131,58 @@ def build(core_host, root, state_root, *, host_ports=None, workshop_prepare=Fals
         MEMORY_GRANT['selector']:{k:MEMORY_GRANT[k] for k in ('owner_ref','scope','read','write')}},
         lambda:datetime.now(timezone.utc),recovery_guard=guard)
     session_db=(host_ports or {}).get('native_session_stores',{}).get(SCOPE)
-    native=NativeProtocol(session_db);client=HermesClient(native.url)
-    identities={SELECTOR:dict(AUTH)}
-    def resolve(selector):
-        return identities.get(selector)
-    token=secrets.token_urlsafe(24)
-    (state/'browser-session-token').write_text(token);(state/'browser-session-token').chmod(0o600)
-    def verify(request):
-        cookie=SimpleCookie();cookie.load(request.headers.get('Cookie',''))
-        actual=cookie.get('ui26_test_session')
-        return SELECTOR if actual and secrets.compare_digest(actual.value,token) else None
-    class ProviderObservation(Source):
-        # Synthetic external account observation, not copied ConnectionService.
-        permissions=('read','receive','browse','collect','follow')
-        def probe(self):
-            return dict(configured=True,authorized=True,healthy=True,target='synthetic-account',consumer_ready=True)
-    source_objects={SCOPE:{name:ProviderObservation() for name in ('wecom','bilibili','gmail','calendar','zotero')}}
-    source_grants={SCOPE:{name:('read','receive','browse','collect','follow','connect','disconnect') for name in source_objects[SCOPE]}}
-    registry=state/'seats.json'
-    if not registry.exists():
-        registry.write_text(json.dumps(dict(seats=SYNTHETIC_SEATS),ensure_ascii=False))
-    observations=state/'observations.jsonl';observations.touch(exist_ok=True)
-    from workshop_candidate import WorkshopCandidate
-    workshop=WorkshopCandidate(state,principal=SCOPE[0],prepare=workshop_prepare)
-    control_store,control_service,control_client=workshop.store,workshop.service,workshop.client
-    control=workshop.control
+    native = workshop = None
+    def cleanup():
+        with ExitStack() as resources:
+            resources.callback(guard.retire)
+            if native: resources.callback(native.close)
+            if workshop: resources.callback(workshop.close)
     try:
+        native=NativeProtocol(session_db);client=HermesClient(native.url)
+        identities={SELECTOR:dict(AUTH)}
+        def resolve(selector):
+            return identities.get(selector)
+        token=secrets.token_urlsafe(24)
+        (state/'browser-session-token').write_text(token);(state/'browser-session-token').chmod(0o600)
+        def verify(request):
+            cookie=SimpleCookie();cookie.load(request.headers.get('Cookie',''))
+            actual=cookie.get('ui26_test_session')
+            return SELECTOR if actual and secrets.compare_digest(actual.value,token) else None
+        class ProviderObservation(Source):
+            # Synthetic external account observation, not copied ConnectionService.
+            permissions=('read','receive','browse','collect','follow')
+            def probe(self):
+                return dict(configured=True,authorized=True,healthy=True,target='synthetic-account',consumer_ready=True)
+        source_objects={SCOPE:{name:ProviderObservation() for name in ('wecom','bilibili','gmail','calendar','zotero')}}
+        source_grants={SCOPE:{name:('read','receive','browse','collect','follow','connect','disconnect') for name in source_objects[SCOPE]}}
+        registry=state/'seats.json'
+        if not registry.exists():
+            registry.write_text(json.dumps(dict(seats=SYNTHETIC_SEATS),ensure_ascii=False))
+        observations=state/'observations.jsonl';observations.touch(exist_ok=True)
+        from workshop_candidate import WorkshopCandidate
+        workshop=WorkshopCandidate(state,principal=SCOPE[0],prepare=workshop_prepare)
+        control_store,control_service,control_client=workshop.store,workshop.service,workshop.client
+        control=workshop.control
         app=create_application(core_host,root=root,identity_for=resolve,verify_session=verify,**(host_ports or {}),
-            native_for=lambda identity:client,selectors={SCOPE:SELECTOR},legacy_scopes=[SCOPE],
-            source_objects=source_objects,source_grants=source_grants,
-            feed_providers={SCOPE:{'ai_daily':AiDailyProvider.from_file(
-                Path(ui26_feed.__file__).parent/'fixtures/feed_sample.xml')}},
-            preference_profiles={SELECTOR:dict(principal=SCOPE[0],profile=dict(timezone='Asia/Shanghai'))},
-            memory_grants=[MEMORY_GRANT],
-            genui_capability_provider=lambda auth,sid:dict(channel='ui26',supports_ui=True,supports_app=True),
-            target_role=dict(roles=lambda:[]),
-            registry=dict(registry_path=registry,source_kind='registry',source_id='isolated-synthetic-registry',registry_readers=[SCOPE[0]]),
-            observations=dict(path=observations,source_id='isolated-synthetic-observations',readers=[SCOPE[0]],writers=[SCOPE[0]]),
-            routine_providers={'hermes':HermesJobs(lambda path,method='GET',body=None:client.open(method,path,body))},
-            routine_bindings=[dict(provider='hermes',job_id='morning',principals=[SCOPE[0]],profile=SCOPE[1],timezone='Asia/Shanghai',session_id='session-a')],
-            materials=dict(registry_root=state/'materials',allowed_mimes=['application/pdf','image/png','audio/wav','text/plain'],message_reader=HermesMessageReader(lambda method,path:client.open(method,path))),
-            approval=dict(transport=NativeTransport(client),action_bindings={}),
-            notification=dict(spool_dir=state/'outbox',hermes_get=lambda path:client.open('GET',path),channels={}),
-            services=dict(workshop_control=control,workshop_redo_repo_id='isolated',workshop_accept_repo_id='isolated',
-                workshop_deliver_repo_id='isolated',workshop_flags_repo_id='isolated'))
+                native_for=lambda identity:client,selectors={SCOPE:SELECTOR},legacy_scopes=[SCOPE],
+                source_objects=source_objects,source_grants=source_grants,
+                feed_providers={SCOPE:{'ai_daily':AiDailyProvider.from_file(
+                    Path(ui26_feed.__file__).parent/'fixtures/feed_sample.xml')}},
+                preference_profiles={SELECTOR:dict(principal=SCOPE[0],profile=dict(timezone='Asia/Shanghai'))},
+                memory_grants=[MEMORY_GRANT],
+                genui_capability_provider=lambda auth,sid:dict(channel='ui26',supports_ui=True,supports_app=True),
+                target_role=dict(roles=lambda:[]),
+                registry=dict(registry_path=registry,source_kind='registry',source_id='isolated-synthetic-registry',registry_readers=[SCOPE[0]]),
+                observations=dict(path=observations,source_id='isolated-synthetic-observations',readers=[SCOPE[0]],writers=[SCOPE[0]]),
+                routine_providers={'hermes':HermesJobs(lambda path,method='GET',body=None:client.open(method,path,body))},
+                routine_bindings=[dict(provider='hermes',job_id='morning',principals=[SCOPE[0]],profile=SCOPE[1],timezone='Asia/Shanghai',session_id='session-a')],
+                materials=dict(registry_root=state/'materials',allowed_mimes=['application/pdf','image/png','audio/wav','text/plain'],message_reader=HermesMessageReader(lambda method,path:client.open(method,path))),
+                approval=dict(transport=NativeTransport(client),action_bindings={}),
+                notification=dict(spool_dir=state/'outbox',hermes_get=lambda path:client.open('GET',path),channels={}),
+                services=dict(workshop_control=control,workshop_redo_repo_id='isolated',workshop_accept_repo_id='isolated',
+                    workshop_deliver_repo_id='isolated',workshop_flags_repo_id='isolated'))
         app.test_boundary=dict(native=native,identities=identities,token=token,control_store=control_store,control_client=control_client,workshop=workshop)
     except BaseException:
-        workshop.close();native.close();raise
-    def cleanup():
-        guard.retire();workshop.close();native.close()
+        cleanup()
+        raise
     return app,cleanup
