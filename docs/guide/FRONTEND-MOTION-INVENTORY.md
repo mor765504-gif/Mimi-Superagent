@@ -1,6 +1,8 @@
 # 全前端动效与布局源级清点 / Frontend motion and layout source census
 
-2026-11-04. Supplemental to [FRONTEND-INVENTORY.md](FRONTEND-INVENTORY.md); this is not a new feature ledger. **All rows: SOURCE_INSPECTED / RUNTIME_NOT_RUN by this reviewer.** Parent/browser receipts may validate a subset separately; this document does not prove all user interactions accepted.
+2026-11-04. 原始清点快照对应 PR4；后续修复与实测见 [MOTION-ACCEPTANCE.md](MOTION-ACCEPTANCE.md)。Original census retained; subsequent fixes and evidence are linked.
+
+Supplemental to [FRONTEND-INVENTORY.md](FRONTEND-INVENTORY.md); this is not a new feature ledger. **All rows: SOURCE_INSPECTED / RUNTIME_NOT_RUN by this reviewer.** Parent/browser receipts may validate a subset separately; this document does not prove all user interactions accepted.
 
 范围 / Boundary: first-party `frontend/web/**/*.css` and source motion sites in `frontend/web/**/*.js`, including current overview/mascot additions. Tests, third-party stylesheet contents and arbitrary future GenUI App payloads are outside a finite source census. Dynamic App payloads can contain their own CSS/JS and need a runtime content policy/verification, not a claim that their animations have been exhaustively enumerated here. Source hashes below identify the inspected snapshot; ongoing edits require a delta check.
 
