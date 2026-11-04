@@ -24,6 +24,7 @@ class MaterialListFinalExpiryTests(unittest.TestCase):
         for domain,principal in (('customer-a','alice'),('customer-b','bob')):
             binding=HostBinding(domain,principal,'session-'+domain,1)
             grants=tuple(Grant(domain,principal,'reader','financial_document',obj,'read',self.now+timedelta(seconds=seconds),False) for obj,seconds in (('soon',1),('long',100)))
+            grants += (Grant(domain,principal,'reader','enterprise_finance','list_materials','execute',self.now+timedelta(seconds=100),False),)
             value=TrustedProjection(binding,'reader',AuthoritySnapshot(principal,True,grants))
             self.bindings[domain]=(SimpleNamespace(current=lambda value=value:value),binding)
         @contextmanager

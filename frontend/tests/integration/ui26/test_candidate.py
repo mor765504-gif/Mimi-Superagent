@@ -68,9 +68,9 @@ class CandidateCase(unittest.TestCase):
 class CandidateJourneys(CandidateCase):
     def test_registration_auth_and_one_store(self):
         health=self.ok('/api/health')
-        self.assertEqual(len(health['features']),26)
+        self.assertEqual(sorted(health['features']), ['approval', 'asr', 'attachments', 'browser_runtime', 'chat_feedback', 'connections', 'enterprise_access', 'enterprise_finance', 'enterprise_meetings', 'groups', 'gu_actions', 'gu_injection', 'gu_renderer', 'mimi_feed_source', 'mimi_feed_state', 'mimi_goals', 'mimi_memory', 'mimi_tasks', 'mimi_today_brief', 'notifications', 'org_actual', 'org_formal', 'preferences', 'routines_guard', 'target_role', 'workshop_accept', 'workshop_deliver', 'workshop_flags', 'workshop_hold_stop', 'workshop_redo'])
         self.assertFalse(health['fixture'])
-        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'35')
+        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'41')
         for name in ('mimi_goals','mimi_feed_state','chat_feedback','gu_renderer','gu_actions','connections','routines_guard','attachments'):
             self.assertIs(self.app.services[name].store if hasattr(self.app.services[name],'store') else self.app.services[name].service.store,self.store)
         before=self.store.conn.execute('SELECT count(*) FROM mimi_goals').fetchone()[0]

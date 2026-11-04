@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import client_for
 """B04 host/boundary checks without pretending a socket double proves AF_UNIX.
 
 The real transport suite remains test_memory_transport; sandbox bind refusal is
@@ -203,14 +204,14 @@ class MemoryHostTests(unittest.TestCase):
                     with self.assertRaisesRegex(ServiceUnavailable,'memory_recovery_quarantined'):
                         host.services.call('memory',dict(selector='rw',operation=operation,args=args),privileged=True)
                     if operation != 'get_memory_snapshot':
-                        result = handler._call_tool(host.store,dict(name=operation,args=args))
+                        result = handler._call_tool(host.store,dict(name=operation,args=args,binding_ref=client_for(host).binding_ref))
                         self.assertEqual(result['status'],'unavailable')
                         self.assertEqual(result['error'],'memory_recovery_quarantined')
                 self.assertEqual(handler._call_op('ping',{})['memory']['blockers'],
                                  ['memory_recovery_quarantined'])
-                self.assertNotEqual(handler._call_tool(host.store,dict(name='get_tasks'))['status'],'unavailable')
+                self.assertNotEqual(handler._call_tool(host.store,dict(name='get_tasks',binding_ref=client_for(host).binding_ref))['status'],'unavailable')
                 for name in ('get_system_overview','get_source_health'):
-                    result = handler._call_tool(host.store,dict(name=name))
+                    result = handler._call_tool(host.store,dict(name=name,binding_ref=client_for(host).binding_ref))
                     self.assertIn('memory_recovery_quarantined',result['coverage_gaps'])
                 with self.assertRaisesRegex(ServiceUnavailable,'memory_recovery_quarantined'):
                     backup.snapshot(host.store.db_path,host.store.blob_dir,root/'denied-backup')
@@ -261,7 +262,7 @@ class MemoryHostTests(unittest.TestCase):
         handler = object.__new__(_RequestHandler)
         handler.server = SimpleNamespace(owner_server=host)
         def tool(name, args=None):
-            return handler._call_tool(host.store, dict(name=name,args=args or {}))
+            return handler._call_tool(host.store, dict(name=name,args=args or {},binding_ref=client_for(host).binding_ref))
         first = tool('upsert_context', dict(subject_key='s',summary='secret'))['data']
         self.assertTrue(first['applied'])
         self.assertEqual(tool('get_context')['data']['items'][0]['owner_ref'], 'alice')
@@ -277,7 +278,8 @@ class MemoryHostTests(unittest.TestCase):
         self.assertEqual(tool('get_context', dict(include_historical=True))['data']['items'], [])
         self.assertNotIn('secret', str(withdrawn))
         def forbidden(*a, **k): self.fail('unguarded fallback')
-        ctx = ToolContext(forbidden, {}, command=forbidden)
+        from core.tests.authority_fixture import trusted_tools
+        ctx = ToolContext(forbidden, {}, command=forbidden, **trusted_tools())
         for name in ('get_context','upsert_context','close_context','withdraw_context'):
             self.assertEqual(call_tool(name, {}, ctx)['error'], 'memory_current_authority_unavailable')
         control = host_memory_paths(host.store.db_path)[1]

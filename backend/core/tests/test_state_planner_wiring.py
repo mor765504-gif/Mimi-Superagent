@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools, bind_server
 """D15 shared integration: real Store, canonical read snapshot and local socket."""
 import json
 import tempfile
@@ -29,7 +30,7 @@ class StoreFixture(unittest.TestCase):
 
     def ctx(self, owner='legacy', scope='shared'):
         return registry.ToolContext(lambda: st.open_reader(self.store.db_path), {}, now=lambda: NOW,
-                                    command=self.store.command, owner_ref=owner, scope=scope)
+                                    command=self.store.command, owner_ref=owner, scope=scope, **trusted_tools(principal=owner, scope=scope))
 
     def dump(self):
         return list(self.store.conn.iterdump())
@@ -103,11 +104,12 @@ class CaseWiringTest(StoreFixture):
 
     def test_registry_always_passes_default_host_binding(self):
         calls = []
+        original = self.store.command
         def command(name, args, now, **binding):
             calls.append(binding)
-            return self.store.command(name, args, now, **binding)
+            return original(name, args, now, **binding)
         ctx = self.ctx()
-        ctx.command = command
+        self.store.command = command
         first = registry.call_tool('record_case', intent(), ctx)['data']['case']
         registry.call_tool('update_case', dict(case_id=first['case_id'], expected_version=1,
                            request_key='update', subject='Changed'), ctx)
@@ -118,10 +120,10 @@ class CaseSocketTest(unittest.TestCase):
     def test_coreclient_case_roundtrip_refusal_replay_and_host_isolation(self):
         with tempfile.TemporaryDirectory(prefix='d15-', dir='/tmp') as tmp:
             root = Path(tmp)
-            with CoreServer(root / 'db', root / 'blobs', root / 'sock', tool_owner_ref='alice', tool_scope='private'):
-                client = CoreClient(root / 'sock')
+            with CoreServer(root / 'db', root / 'blobs', root / 'sock', tool_owner_ref='alice', tool_scope='private') as server:
+                client = bind_server(server, principal='alice', scope='private')
                 def call(name, args):
-                    result = client.call('tool', {'name': name, 'args': args})
+                    result = client.tool(name, args)
                     c.validate_tool_response(result)
                     return result
                 first = call('record_case', intent())['data']
@@ -139,8 +141,8 @@ class CaseSocketTest(unittest.TestCase):
                 self.assertEqual(invalid['status'], 'unavailable')
                 self.assertEqual(invalid['error'], 'tool_error: ContractError')
             for owner, scope in [('bob', 'private'), ('alice', 'shared')]:
-                with CoreServer(root / 'db', root / 'blobs', root / 'sock', tool_owner_ref=owner, tool_scope=scope):
-                    result = CoreClient(root / 'sock').call('tool', {'name': 'get_cases', 'args': {'include_closed': True}})
+                with CoreServer(root / 'db', root / 'blobs', root / 'sock', tool_owner_ref=owner, tool_scope=scope) as server:
+                    result = bind_server(server, principal=owner, scope=scope).tool('get_cases', {'include_closed': True})
                     self.assertEqual(result['data']['items'], [])
 
     def test_internal_case_tools_do_not_expand_mcp_surface(self):

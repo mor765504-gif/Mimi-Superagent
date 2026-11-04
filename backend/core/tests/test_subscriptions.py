@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 from assisthub_core import contracts
 """Local subscription persistence, evidence, tools and reminder acceptance."""
 import json
@@ -119,7 +120,7 @@ class SubscriptionState(SubscriptionFixture, unittest.TestCase):
                          observed_at=(NOW-timedelta(days=10)).isoformat())
         self.observation(aid, kind='balance', original_value=None, original_currency=None,
                          external_id='balance1', request_key='balance', verification='unavailable', source_type='manual')
-        ctx = ToolContext(lambda: _connect(self.root/'db', readonly=True), {}, now=lambda: NOW)
+        ctx = ToolContext(lambda: _connect(self.root/'db', readonly=True), {}, now=lambda: NOW, **trusted_tools())
         result = call_tool('get_subscriptions', {}, ctx)
         item = result['data']['assets'][0]
         self.assertEqual(result['status'], 'unknown')

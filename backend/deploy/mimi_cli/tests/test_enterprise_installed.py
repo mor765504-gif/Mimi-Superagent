@@ -71,7 +71,9 @@ try:
     native=source.material_authority('issue',{'payload':payload,'credential':signer.issue(event(),'material_issue',payload)})
     def grants(until):
         return tuple(Grant('customer','owner','owner',kind,obj,action,until,False) for kind,obj,action in (
-           ('enterprise','context','read'),('financial_document','doc','read'),('financial_document','doc','write')))
+           ('enterprise','context','read'),('financial_document','doc','read'),('financial_document','doc','write'))) + tuple(
+            Grant('customer','owner','owner','enterprise_finance',op,'execute',until,False)
+            for op in __import__('deploy.mimi_cli.enterprise_service',fromlist=['FINANCE']).FINANCE)
     authority=FencedAuthorityPort(AuthoritySnapshot('owner',True,grants(datetime.now(timezone.utc)+timedelta(minutes=20))),server.notification_fence)
     bindings.register(native,customer='customer',principal='owner',session='session',generation=1,role='owner',authority=authority)
     payload={'binding':native,'material':ref,'action':'read','tool':'parse_document','arguments':{'material_ref':ref}}

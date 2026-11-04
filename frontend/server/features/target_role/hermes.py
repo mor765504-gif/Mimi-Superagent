@@ -19,6 +19,13 @@ class HermesClient:
         self.base_url, self.headers, self.timeout = base_url.rstrip('/'), dict(headers or {}), timeout
         self.opener = urllib.request.build_opener(_NoRedirect())
 
+    def with_invocation(self, reference, audience):
+        if not all(type(value) is str and value and '\r' not in value and '\n' not in value for value in (reference,audience)):
+            raise ValueError('private_invocation_header_required')
+        client=HermesClient(self.base_url,{**self.headers,'X-AssistHub-Invocation':reference,'X-AssistHub-Audience':audience},self.timeout)
+        client.opener=self.opener
+        return client
+
     def open(self, method, path, body=None, stream=False):
         if not path.startswith('/') or path.startswith('//') or urlsplit(path).netloc:
             raise ValueError('Native relative Hermes path required')

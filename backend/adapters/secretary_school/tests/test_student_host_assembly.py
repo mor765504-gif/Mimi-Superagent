@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import school_binding
 """D18 adapter assembly; synthetic positives and actual unwired socket negatives."""
 import asyncio
 import copy
@@ -644,7 +645,7 @@ process.stdout.write(JSON.stringify(value)+'\\n');
                 if fixture.before_submit:fixture.before_submit(args)
                 return super().service(domain,operation,args,scope=scope)
         self.client=RecordingClient(self.root/'host.sock')
-        self.moodle=MoodleCorePort(self.core,owner='legacy')
+        self.moodle=MoodleCorePort(self.core,owner='legacy',binding_ref=school_binding(self.core,'legacy'))
         self.assembly=StudentHostAssembly(self.core.store,self.config,host_socket=str(self.root/'host.sock'),
             verifier=self.verifier,moodle_port=self.moodle,client=self.client)
         self.broker=SchoolBroker(self.core.store,self.verifier,provider_env={},spool_dir=self.root/'usage',student=self.assembly)

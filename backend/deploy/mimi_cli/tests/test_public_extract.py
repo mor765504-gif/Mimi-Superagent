@@ -44,13 +44,15 @@ class CoreFoundationClosureTests(_PublicExtractFixture, unittest.TestCase):
     def test_current_core_foundation_closure_is_finite_without_ui_activation(self):
         from assisthub_core.store import MIGRATIONS
         from deploy.mimi_cli.payload import (
-            STUDENT_FILES, FOUNDATION_CORE_FILES, REGISTERED_CORE_FILES,
+            STUDENT_FILES, FOUNDATION_CORE_FILES, REGISTERED_CORE_FILES, INVOCATION_FILES,
             KNOWN_UI26_SOURCE_FILES,
         )
         expected = ('core/assisthub_core/ui26_task_restore.py',) + tuple(
             'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 42))
         self.assertEqual(REGISTERED_CORE_FILES, expected)
         self.assertEqual(len(STUDENT_FILES), 173)
+        self.assertEqual(len(INVOCATION_FILES), 8)
+        self.assertFalse(set(STUDENT_FILES) & set(INVOCATION_FILES))
         self.assertEqual(len(FOUNDATION_CORE_FILES), 10)
         self.assertFalse(set(REGISTERED_CORE_FILES) & set(STUDENT_FILES + FOUNDATION_CORE_FILES))
         self.assertFalse(set(KNOWN_UI26_SOURCE_FILES) & set(DISTRIBUTION_FILES))
@@ -214,10 +216,10 @@ print(json.dumps(origins, sort_keys=True))
                 (self.destination/'deploy/hermes/plugins'/plugin/name).read_bytes()
             for plugin,name in profile_members})
         # B15 + School leaves and current Core lifecycle dependencies.
-        # Student's accepted 173-path baseline remains fixed above.
-        self.assertEqual(len(PATHS), 333)
+        # Frozen 173 Student leaves; current invocation dependencies are separate.
+        self.assertEqual(len(PATHS), 341)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 339)
+        self.assertEqual(len(compiled), 347)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],

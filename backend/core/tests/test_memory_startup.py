@@ -58,6 +58,7 @@ class StartupCase(unittest.TestCase):
             'PYTHONDONTWRITEBYTECODE': '1', 'ASSISTHUB_DB_PATH': str(self.db),
             'ASSISTHUB_BLOB_DIR': str(self.blobs), 'ASSISTHUB_CORE_SOCKET': str(self.public_path),
         }
+        env['TEST_INVOCATION_RECEIPT']=str(self.root/'invocation-ref')
         if adopt:
             env["ASSISTHUB_MEMORY_ADOPT_CURRENT"] = "1"
         if config is not None:
@@ -66,7 +67,7 @@ class StartupCase(unittest.TestCase):
             env['ASSISTHUB_CORE_HOST_SOCKET'] = str(self.host_path)
         elif isinstance(host, str):
             env['ASSISTHUB_CORE_HOST_SOCKET'] = host
-        process = subprocess.Popen([sys.executable, '-m', 'assisthub_core.server'], cwd=ROOT,
+        process = subprocess.Popen([sys.executable, '-c', 'from core.tests.authority_fixture import startup;startup()'], cwd=ROOT,
                                    env=env, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(self.close_process, process)
@@ -93,6 +94,7 @@ class StartupCase(unittest.TestCase):
                 if host:
                     self.assertEqual(CoreClient(self.host_path, timeout=0.5).ping()['schema_version'],
                                      contracts.SCHEMA_VERSION)
+                client.binding_ref=(self.root/'invocation-ref').read_text()
                 return client
             except CoreUnavailable:
                 time.sleep(0.02)
@@ -376,7 +378,7 @@ class StartupCLITests(StartupCase):
         process = self.spawn(config=self.config, adopt=True)
         self.ready(process)
         self.assertEqual({p:p.read_bytes() for p in paths}, before)
-        public, host = CoreClient(self.public_path), CoreClient(self.host_path)
+        public, host = CoreClient(self.public_path, binding_ref=(self.root/'invocation-ref').read_text()), CoreClient(self.host_path)
         self.assertIn('memory_recovery_quarantined', public.ping()['memory']['blockers'])
         for operation, args in (
                 ('get_context', {}), ('get_memory_snapshot', {}),

@@ -91,7 +91,29 @@ def create_application(core_host, *, root, identity_for, verify_session,
     if genui_capability_provider is not None:
         app.services['genui_capability_provider'] = genui_capability_provider
     config = dict(target_role or {})
-    config['hermes_for'] = native_for
+    native_binding_for = config.pop('native_invocation_binding_for', None)
+    native_audience = config.pop('native_invocation_audience', None)
+    if native_binding_for is None and native_audience is not None:
+        current_tool_bindings = ports.get('tool_bindings', {})
+        native_binding_for = lambda facts: current_tool_bindings[(facts['principal'],facts['profile'])]
+    def bound_native(auth):
+        client = native_for(auth)
+        if native_binding_for is None:return client
+        # Re-resolve current authenticated host identity, never browser fields.
+        if auth.get('authenticated') is not True:raise ApiError(403,'INVOCATION_DENIED','Authenticated host binding required')
+        selector=selectors.get((auth['principal'],auth['profile']))
+        facts=current_identity(selector)
+        if not facts or facts.get('authenticated') is not True or (facts.get('principal'),facts.get('profile'))!=(auth['principal'],auth['profile']):
+            raise ApiError(403,'INVOCATION_DENIED','Current host identity changed')
+        try:
+            authority,reference=native_binding_for(facts)
+            identity=authority.identity(reference)
+        except Exception as exc:
+            raise ApiError(403,'INVOCATION_DENIED','Current invocation binding unavailable') from exc
+        if (identity.principal,identity.profile)!=(facts['principal'],facts['profile']):
+            raise ApiError(403,'INVOCATION_DENIED','Current invocation binding mismatch')
+        return client.with_invocation(reference,native_audience)
+    config['hermes_for'] = bound_native
     # U01 alone parses native events; publish them to the same repository and
     # current trusted identity whose native-history verifier authorizes controls.
     if 'observe_session_event' in config:

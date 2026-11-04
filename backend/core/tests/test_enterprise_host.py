@@ -28,6 +28,9 @@ class EnterpriseSocketTests(unittest.TestCase):
                        for action in ('read', 'write', 'export'))
         grants += (Grant('customer-a', 'alice', 'owner', 'enterprise', 'context', 'read',
                          self.now + timedelta(days=1), False),)
+        from deploy.mimi_cli.enterprise_service import FINANCE
+        grants += tuple(Grant('customer-a','alice','owner','enterprise_finance',op,'execute',
+            self.now+timedelta(days=1),False) for op in FINANCE)
         self.value = self.projection.TrustedProjection(binding, 'owner', AuthoritySnapshot('alice', True, grants))
         self.source = type('Source', (), {'current': lambda _: self.value})()
         self._start()
@@ -72,6 +75,8 @@ class EnterpriseSocketTests(unittest.TestCase):
                                         revise='available', revise_cell='available', answer='unconfigured', export='unconfigured',
                                         load_transcript='available', save_transcript='available',
                                         get_minutes='unconfigured', confirm_action='available', receipt='available', receipt_by_key='available'))
+        from deploy.mimi_cli.enterprise_service import FINANCE
+        expected['permissions'] = dict(finance={op:True for op in FINANCE})
         self.assertEqual(self.client.enterprise_access('trusted'), expected)
         self.error('SERVICE_REJECTED', lambda: self.client.enterprise_access('missing'))
         self.error('BAD_REQUEST', lambda: self.client.call('enterprise_access',
@@ -251,6 +256,9 @@ class EnterpriseSocketTests(unittest.TestCase):
         grants = self.value.authority.grants + tuple(
             Grant('customer-a', 'alice', 'owner', 'meeting_action', proposal, action,
                   self.now + timedelta(days=1), False) for action in ('read', 'write'))
+        from deploy.mimi_cli.enterprise_service import FINANCE
+        grants += tuple(Grant(self.binding.customer,'alice','owner','enterprise_finance',op,'execute',
+            self.now+timedelta(days=1),False) for op in FINANCE)
         self.value = self.projection.TrustedProjection(self.binding, 'owner', AuthoritySnapshot('alice', True, grants))
         minute = dict(text='Follow up', sources=[dict(transcript_id='meeting', revision=1, **segment)])
         args = dict(idempotency_key='intent', minute=minute, assignee='alice', deadline='2026-11-30')
@@ -311,7 +319,8 @@ class EnterpriseSocketTests(unittest.TestCase):
         self.bind(finance_key=key)
         self.value = self.projection.TrustedProjection(self.binding, 'owner', AuthoritySnapshot('alice', True, tuple(
             Grant('customer-a', 'alice', 'owner', kind, obj, 'read', self.now + timedelta(days=1), False)
-            for kind, obj in [('financial_document', 'doc'), ('transcript', 'meeting')])))
+            for kind, obj in [('financial_document', 'doc'), ('transcript', 'meeting')])+ (Grant(
+                'customer-a','alice','owner','enterprise_finance','get_revision','execute',self.now+timedelta(days=1),False),)))
         self.assertEqual(self.call('finance', 'get_revision', {'document_id':'doc','revision':'r1'})['payload']['cells'], [cell])
         self.assertEqual(self.call('meetings', 'load_transcript', {'transcript_id':'meeting'})['payload']['revision'], 1)
         other = self.projection.HostBinding('customer-b', 'alice', 'session', 2)
@@ -345,6 +354,9 @@ class EnterpriseSocketTests(unittest.TestCase):
         grants = tuple(Grant('customer-b', 'alice', 'owner', kind, obj, action, self.now + timedelta(days=1), False)
                        for kind, obj in [('financial_document', 'doc'), ('transcript', 'meeting')]
                        for action in ('read', 'write'))
+        from deploy.mimi_cli.enterprise_service import FINANCE
+        grants += tuple(Grant(self.binding.customer,'alice','owner','enterprise_finance',op,'execute',
+            self.now+timedelta(days=1),False) for op in FINANCE)
         self.value = self.projection.TrustedProjection(self.binding, 'owner', AuthoritySnapshot('alice', True, grants))
         self.error('BAD_REQUEST', lambda: self.call('finance', 'get_revision', dict(document_id='doc', revision='r1')))
         self.error('SERVICE_UNAVAILABLE', lambda: self.call('meetings', 'load_transcript', dict(transcript_id='meeting')))

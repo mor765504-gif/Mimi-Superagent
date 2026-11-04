@@ -33,6 +33,13 @@ from pathlib import Path
 assert Path(os.environ['D03_BACKEND_ROOT']).resolve() == Path.cwd().parent / 'backend'
 with open('steps.txt', 'a') as out: out.write('finance\\n')
 """)
+        self.write("tools/check_mcp_lifecycle.py", """
+import os, sys
+from pathlib import Path
+assert Path(os.environ['D03_BACKEND_ROOT']).resolve() == Path.cwd() / 'backend'
+assert Path(sys.executable).absolute() == Path(os.environ['UI26_PYTHON']).absolute()
+with open('frontend/steps.txt', 'a') as out: out.write('mcp\\n')
+""")
         self.write("frontend/tools/run-ui26.py", """
 import json, sys
 from pathlib import Path
@@ -95,7 +102,7 @@ Path('launch.json').write_text(json.dumps(sys.argv[1:]))
             self.skipTest("Node/npm unavailable; CLI dependency failure is covered separately")
         result = self.call("check", "--python", sys.executable)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual((self.root / "frontend/steps.txt").read_text(), "build\ntest\nfinance\n")
+        self.assertEqual((self.root / "frontend/steps.txt").read_text(), "build\ntest\nfinance\nmcp\n")
 
     def test_check_preserves_failed_step_and_does_not_run_finance(self):
         if not shutil.which("npm") or not shutil.which("node"):
@@ -107,6 +114,14 @@ Path('launch.json').write_text(json.dumps(sys.argv[1:]))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("npm test", result.stderr)
         self.assertEqual((self.root / "frontend/steps.txt").read_text(), "build\n")
+
+    def test_check_propagates_mandatory_mcp_failure(self):
+        self.write("tools/check_mcp_lifecycle.py", "raise SystemExit(23)\n")
+        result = self.call("check", "--python", sys.executable)
+        self.assertEqual(result.returncode, 23, result.stdout + result.stderr)
+        self.assertIn("check_mcp_lifecycle.py", result.stderr)
+        self.assertNotIn("PASS 构建", result.stdout)
+        self.assertEqual((self.root / "frontend/steps.txt").read_text(), "build\ntest\nfinance\n")
 
     def test_missing_dependency_is_reported_before_checks(self):
         self.write("probe_modules/httpx.py", "raise ImportError('dependency deliberately absent')\n")
@@ -146,6 +161,58 @@ Path('launch.json').write_text(json.dumps(sys.argv[1:]))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("a" * 40, result.stdout)
         self.assertIn("c" * 40, result.stdout)
+
+
+class MCPGateRunner(unittest.TestCase):
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("tested_mcp_runner", SCRIPT.with_name("check_mcp_lifecycle.py"))
+        self.runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.runner)
+        self.temp = tempfile.TemporaryDirectory(prefix="mcp-gate-unit-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def test_stage_inventory_is_mandatory_and_uses_selected_runtime(self):
+        fixtures = self.root / "frontend/tests/features/mcp_lifecycle"
+        fixtures.mkdir(parents=True)
+        (fixtures / "race.test.mjs").write_text("// fixture inventory only")
+        stages = self.runner.stages(self.root, sys.executable, "selected-node")
+        self.assertEqual([s[0] for s in stages], ["node", "projection", "support", "groups", "authority", "join", "conversation"])
+        self.assertIn("--test-timeout=10000", stages[0][1])
+        self.assertEqual(stages[0][1][-1], str(fixtures / "race.test.mjs"))
+        self.assertTrue(all(s[1][0] == sys.executable for s in stages[1:]))
+        self.assertEqual(tuple(stages[4][1][5:]), self.runner.AUTHORITY_TESTS)
+        self.assertEqual(len(self.runner.AUTHORITY_TESTS), 7)
+        self.assertLessEqual(sum(s[2] for s in stages) + 20, 660)
+
+    def test_failing_child_status_and_bounded_tail_are_not_a_pass(self):
+        import contextlib, io
+        console = io.StringIO()
+        with contextlib.redirect_stdout(console):
+            code = self.runner.run_stage("fail", [sys.executable, "-c", "print('line\\n'*100); raise SystemExit(9)"], 5,
+                root=self.root, env=dict(os.environ), output=self.root)
+        self.assertEqual(code, 9)
+        self.assertIn("FAIL MCP fail", console.getvalue())
+        self.assertNotIn("PASS MCP fail", console.getvalue())
+        self.assertLessEqual(len(self.runner.tail(self.root / "fail.log")), 20)
+        self.assertIn(str(self.root / "fail.log"), console.getvalue())
+
+    def test_timeout_is_nonzero_and_terminates_owned_process(self):
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = self.runner.run_stage("timeout", [sys.executable, "-c", "import time; time.sleep(10)"], .05,
+                root=self.root, env=dict(os.environ), output=self.root)
+        self.assertEqual(code, 124)
+
+    def test_missing_chrome_is_an_explicit_nonzero_setup_failure(self):
+        env = dict(os.environ, CHROME_BIN="/missing-mcp-test-chrome")
+        result = subprocess.run([sys.executable, str(SCRIPT.with_name("check_mcp_lifecycle.py")), "--output", str(self.root / "missing")],
+            env=env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Chrome is required", result.stderr)
+        self.assertEqual(json.loads((self.root / "missing/checks.json").read_text())["status"], "FAIL")
+        self.assertNotIn("PASS MCP mandatory", result.stdout)
 
 
 if __name__ == "__main__":

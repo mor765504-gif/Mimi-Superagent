@@ -28,7 +28,7 @@ function project(ctx) {
     act:x.kind==='group'?`${x.members.length} 位成员`:'独立会话',t:''}));
   ctx.prototype.set('GROUPS',rows('group'));
   ctx.prototype.set('SIDES',rows('side'));
-  ctx.emit('groups:changed',{items:groupItems(ctx)});
+  ctx.emit('groups:changed',{items:groupItems(ctx),status:s.status});
 }
 function repaint(ctx) {
   project(ctx);
@@ -37,13 +37,19 @@ function repaint(ctx) {
 }
 export async function reloadGroups(ctx) {
   const s=state(ctx), serial=++s.load;
-  const {items}=await ctx.http('/api/features/groups/items');
+  s.status='loading';project(ctx);paintMapping(ctx);
+  let items;try{({items}=await ctx.http('/api/features/groups/items'));}catch(error){if(!s.disposed && serial===s.load){s.status='unavailable';project(ctx);paintMapping(ctx);}throw error;}
   if(s.disposed || serial!==s.load) return;
-  if(!Array.isArray(items)) throw new Error('群服务返回了无效映射');
+  if(!Array.isArray(items)){s.status='unavailable';project(ctx);paintMapping(ctx);throw new Error('群服务返回了无效映射');}
   const selected=ctx.prototype.get('view'), wasOwned=s.items.some(x=>x.resource_id===selected);
-  s.items=items;
+  s.items=items;s.status='ready';paintMapping(ctx);
   if(wasOwned && !items.some(x=>x.resource_id===selected)) ctx.prototype.call('go','mimi');
   repaint(ctx);
+}
+function paintMapping(ctx){
+ const s=state(ctx);if(!s.mappingElement)return;
+ s.mappingElement.hidden=s.status==='ready' && s.items.length>0;
+ s.mappingElement.innerHTML=s.status==='ready'?'暂无群聊或侧聊':s.status==='loading'?'正在读取群聊与侧聊…':'群聊与侧聊读取不可用 <button data-act="groups:refresh">重试</button>';
 }
 async function loadSeats(ctx) {
   const s=state(ctx);
@@ -167,13 +173,14 @@ async function rename(ctx,payload) {
 export default {
   id:'groups',
   async mount(ctx) {
-    const s={items:[],seats:[],seatError:null,requests:new Map(),retries:new Map(),nameDrafts:new Map(),histories:new Map(),chatViews:new Set(),
+    const s={status:'loading',items:[],seats:[],seatError:null,requests:new Map(),retries:new Map(),nameDrafts:new Map(),histories:new Map(),chatViews:new Set(),
       load:0,historyLoad:0,pending:false,disposed:false,sides:new SideChats(ctx.http)};
     s.retryElement=ctx.root.ownerDocument.createElement('div');
     s.retryElement.className='ro';s.retryElement.setAttribute('role','status');s.retryElement.hidden=true;
     (ctx.slots.list?.parentElement || ctx.root).append(s.retryElement);
     states.set(ctx,s);
-    project(ctx);ctx.ui.refresh();
+    s.mappingElement=ctx.root.ownerDocument.createElement('div');s.mappingElement.className='ro';s.mappingElement.setAttribute('role','status');(ctx.slots.list?.parentElement || ctx.root).append(s.mappingElement);
+    project(ctx);paintMapping(ctx);ctx.ui.refresh();
     // Keep owner actions installed even if a backend is unavailable on first mount.
     const off=[ctx.on('chat:projection',({view})=>s.chatViews.add(view)),ctx.on('shell:render-panel',()=>paintPanel(ctx)),ctx.on('shell:view',({id})=>{paintPanel(ctx);if(!s.opening)void selectHistory(ctx,id);}),
       ctx.on('shell:render-thread',({view})=>{const history=s.histories.get(view);if(history&&!s.chatViews.has(view))ctx.prototype.get('original:renderThread')();})];
@@ -181,7 +188,7 @@ export default {
     ctx.root.addEventListener('input',onInput);
     try { await loadSeats(ctx); await reloadGroups(ctx); }
     catch(error) { ctx.ui.toast(error.message); ctx.emit('groups:error',{operation:'mount',error}); }
-    return ()=>{s.disposed=true;++s.load;++s.historyLoad;off.forEach(fn=>fn());ctx.root.removeEventListener('input',onInput);s.retryElement.remove();states.delete(ctx);};
+    return ()=>{s.disposed=true;++s.load;++s.historyLoad;off.forEach(fn=>fn());ctx.root.removeEventListener('input',onInput);s.retryElement.remove();s.mappingElement.remove();states.delete(ctx);};
   },
   actions:{
     'create-group':(p,ctx)=>create(ctx,p,'group'),

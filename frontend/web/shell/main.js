@@ -2,8 +2,8 @@ import { mountOverview, shellText } from './overview.js';
 import { http } from '../shared/http.js';
 import { createRuntime } from './runtime.js';
 import { mountPrototype } from './prototype.js';
-import { startEnterpriseProducer, createEnterpriseSurface } from './enterprise.js';
-import { featureEntries } from './feature-registry.generated.js';
+import { createEnterpriseSurface } from './enterprise-surface.js';
+import { featureEntries, bootstrap } from './feature-registry.generated.js';
 
 const root = document.querySelector('#app');
 const overview = mountOverview(root);
@@ -20,34 +20,49 @@ function freeze(value) {
 }
 try {
   const context = await http('/api/context');
+  if(!context.auth?.authenticated && !context.fixture)throw Object.assign(Error('需要可信身份'),{code:'AUTH_REQUIRED'});
   overview.status(context.fixture ? 'fixture' : 'candidate');
-  const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true,
+  const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true, entries:featureEntries,
+    onAuthRetired(){document.querySelector('#menu')?.replaceChildren();document.querySelector('#shell-status')?.remove();location.reload();},
     ui: { toast, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
   let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {};
   addEventListener('pagehide', () => { stopped = true; offScope(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
+  runtime.ctx.on('auth:retired',()=>{stopped=true;offScope();stopEnterprise();stopSurface();});
   runtime.attachPrototype(mountPrototype(runtime.ctx));
-  stopSurface = createEnterpriseSurface(runtime.ctx);
+  if(!context.fixture){runtime.ctx.prototype.set('GROUPS',[]);runtime.ctx.prototype.set('SIDES',[]);runtime.ctx.prototype.call('renderList');}
+  let demand = null, epoch = 0;
+  const retire = () => { epoch++; stopEnterprise(); stopEnterprise=()=>{}; if(demand)runtime.deactivate(demand); };
+  const open = async id => {
+    retire(); demand=id; const token=epoch;
+    try {
+      await runtime.refreshAuth();
+      if(stopped || token!==epoch)return;
+      await runtime.activate(id);
+      if(stopped || token!==epoch){if(demand!==id)runtime.deactivate(id);return;}
+      const {startEnterpriseProducer}=await import('./enterprise.js');
+      if(stopped || token!==epoch)return;
+      stopEnterprise=startEnterpriseProducer(runtime.ctx,{domains:[id]});
+    } catch(error) {if(token===epoch){runtime.deactivate(id);toast(error.message);}}
+  };
+  stopSurface = createEnterpriseSurface(runtime.ctx,{open,close(){retire();demand=null;}});
   if (!context.fixture) document.querySelector('.mebtn .who b').textContent = context.auth.profile?.display_name || '访客';
   const banner = document.createElement('div'); banner.className = 'shell-mode'; banner.setAttribute('role', 'status');
   banner.textContent = context.fixture ? 'FIXTURE · 样例交互，未连接真实服务' : '本地组合候选 · 服务状态见各功能回执';
   document.body.append(banner);
   const failed = [];
-  for (const entry of featureEntries) {
-    if (stopped) break;
-    try { const module = await entry.load(); if (stopped) break; await runtime.mount(module.default, entry.id); }
-    catch (error) { if (stopped) break; failed.push(entry.id); toast(`${entry.owner} 挂载失败：${error.message}`); console.error(error); }
+  for (const id of bootstrap) {
+    try {await runtime.ensure(id);} catch(error){failed.push(id);toast(`${id}: ${error.message}`);console.error(error);}
   }
+  if(!stopped)await runtime.ctx.dispatch('chat:restore-selection');
   if (stopped) throw Object.assign(new Error('runtime disposed'), {code:'RUNTIME_DISPOSED'});
   // Deliberate public integration port for producers and isolated browser tests.
-  window.ui26 = Object.freeze({ ctx: runtime.ctx, mounted: [...runtime.mounted], failed, ready: true });
-  stopEnterprise = startEnterpriseProducer(runtime.ctx);
+  window.ui26 = Object.freeze({ ctx: runtime.ctx, get mounted(){return [...runtime.mounted];}, inspect:runtime.inspect, ensure:runtime.ensure, activate:open, deactivate:()=>{retire();demand=null;}, entries:featureEntries.map(({load,...entry})=>entry), failed, ready: true });
+
   // A trusted host that changes enterprise identity in-place must signal this
   // after changing its binding. Retire all old consumers synchronously.
   offScope = runtime.ctx.on('enterprise:scope-changed', () => {
     if (stopped) return;
-    stopEnterprise({abort:false});
-    for (const id of ['enterprise_finance','enterprise_meetings','browser_runtime']) runtime.ctx.emit('enterprise:configure', {id,config:{}});
-    stopEnterprise = startEnterpriseProducer(runtime.ctx);
+    const id=demand;retire();if(id)void open(id);
   });
   runtime.ctx.emit('shell:ready', { mounted: [...runtime.mounted] });
 } catch (error) {
@@ -58,3 +73,7 @@ try {
   toast(`${shellText('unavailable')} (${error.code || 'BOOT_FAILED'})`); console.error(error);
   }
 }
+
+// A restored page must rebuild auth and native streams. Existing U01 session storage
+// restores drafts/pending records; the old SSE connection is not claimed to survive.
+addEventListener('pageshow', event => {if(event.persisted)location.reload();});

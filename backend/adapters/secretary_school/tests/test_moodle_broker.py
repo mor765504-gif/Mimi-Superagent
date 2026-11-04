@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import school_binding
 """Synthetic signed school -> real broker socket -> Core registry boundary."""
 import asyncio
 import copy
@@ -171,13 +172,13 @@ class MoodleBrokerTests(unittest.TestCase):
     def test_internal_port_uses_registry_with_bound_owner_no_socket_or_command(self):
         core = SimpleNamespace(store=self.store, moodle_gateway_owner_ref='owner',
             tool_owner_ref='legacy', tool_scope='shared', moodle_gateway=Mock())
-        core.moodle_gateway.host = {'owner_ref':'owner','scope':'shared'}
+        core.moodle_gateway.host = {'owner_ref':'owner','scope':'shared','account_ref':'test-account'}
         response = self.response(P0[0]); core.moodle_gateway.search_moodle.return_value = response
-        port = core_port.MoodleCorePort(core, owner='owner')
+        port = core_port.MoodleCorePort(core,owner='owner',binding_ref=school_binding(core,'owner'))
         with patch('assisthub_core.core_protocol.CoreClient', side_effect=AssertionError('no socket')):
             self.assertIs(port.call(P0[0], ARGS[0]), response)
         with self.assertRaises(ValueError): port.call('export_moodle_materials', {'bundle_ref':'x'})
-        with self.assertRaises(ValueError): core_port.MoodleCorePort(core, owner='other')
+        with self.assertRaises(ValueError): core_port.MoodleCorePort(core,owner='other',binding_ref=school_binding(core,'other'))
 
     def test_preflight_exact_include_and_explicit_optional_core_route(self):
         config = json.loads((ROOT/'deploy/hermes/secretary-school/config.sample.yaml').read_text())

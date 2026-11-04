@@ -339,7 +339,18 @@ def register(app):
     @app.route('GET',BASE+'/sessions')
     def sessions(request):
         auth=service.identity(request);result=service.client(auth).open('GET','/api/sessions')
-        return {**result,'data':[row for row in result.get('data',[]) if service.allowed(auth,row['id'])]}
+        rows=[]
+        for row in result.get('data',[]):
+            if not service.allowed(auth,row['id']):continue
+            core=(app.services.get('groups') or {}).get('core')
+            kind='ordinary' if 'groups' not in app.services and 'groups' not in app.features else 'unknown'
+            if core is not None:
+                try:
+                    item=core.call('session_binding',{'session_id':row['id']},auth)
+                    kind=item['kind'] if item else 'ordinary'
+                except Exception:kind='unknown'
+            rows.append({**row,'conversation_kind':kind})
+        return {**result,'data':rows}
     @app.route('POST',BASE+'/sessions')
     def create(request):
         auth=service.identity(request);grant=service.config.get('grant_session')

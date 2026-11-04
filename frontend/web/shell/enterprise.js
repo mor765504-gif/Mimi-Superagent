@@ -133,6 +133,14 @@ export function mountEnterprise(ctx, id, config = {}) {
     container.remove();
     if (errors.length) throw new AggregateError(errors, 'Enterprise cleanup failed');
   };
+  if(id==='enterprise_finance' && config.permissions){
+    const apply=()=>{for(const el of container.querySelectorAll('button')){
+      const text=el.textContent.trim();const operation=text==='提交修订'?'revise':el.matches('[data-finance-export]')?'export':el.closest('[data-finance-question]')?'answer':text==='打开原文位置'?'original_open':null;
+      if(operation && config.permissions[operation]!==true && !el.disabled){el.disabled=true;el.title='当前身份未获授权';}
+    }};
+    const Observer=doc.defaultView?.MutationObserver;if(Observer){const observer=new Observer(apply);observer.observe(container,{childList:true,subtree:true});cleanups.push(()=>observer.disconnect());}
+    void ready.then(()=>{if(!disposed)apply();});
+  }
   dispose.ready = ready;
   return dispose;
 }
@@ -220,26 +228,7 @@ export function enterpriseFeature(id, config) {
   }};
 }
 
-// The existing detail panel owns the scrollable surface and its normal controls.
-export function createEnterpriseSurface(ctx) {
-  const body = ctx.slots['p-body'], panel = ctx.slots.panel;
-  if (!body || !panel) throw Error('enterprise panel slots unavailable');
-  const doc = ctx.root.ownerDocument, header = panel.querySelector('.t-head');
-  if (!header || !body.parentElement) throw Error('enterprise panel layout unavailable');
-  const button = doc.createElement('button');
-  button.type = 'button'; button.className = 'ghost enterprise-nav'; button.textContent = '企业';
-  button.setAttribute('aria-pressed', 'false');
-  const surface = doc.createElement('div'); surface.className = 'enterprise-surface';
-  surface.hidden = true; surface.setAttribute('aria-label', '企业服务');
-  header.append(button); body.parentElement.append(surface); ctx.slots.enterprise = surface;
-  const toggle = () => {
-    const show = surface.hidden;
-    surface.hidden = !show; body.hidden = show;
-    button.setAttribute('aria-pressed', String(show));
-  };
-  button.addEventListener('click', toggle);
-  return () => { button.removeEventListener('click', toggle); body.hidden = false; delete ctx.slots.enterprise; surface.remove(); button.remove(); };
-}
+export {createEnterpriseSurface} from './enterprise-surface.js';
 
 // Comparison is useful only when the host publishes a fenced generation.
 export function sameEnterpriseScope(a, b) {
@@ -274,7 +263,8 @@ export function createMeetingAudioBinding({audio,api,verify,isCurrent,onStatus=(
 
 // Default host producer. All authority comes from the authenticated context and
 // feature routes; a caller's explicit enterprise configuration takes precedence.
-export function startEnterpriseProducer(ctx) {
+export function startEnterpriseProducer(ctx, {domains = ['enterprise_finance']} = {}) {
+  const demanded = new Set(domains);
   const doc = ctx.root.ownerDocument, panel = doc.createElement('section');
   panel.dataset.enterpriseProducer = '';
   const status = doc.createElement('p'); status.setAttribute('role','status');
@@ -287,7 +277,7 @@ export function startEnterpriseProducer(ctx) {
     ownEvent = true;
     try { ctx.emit('enterprise:configure', {id, config}); } finally { ownEvent = false; }
   };
-  const post = (base, action, body) => ctx.http(`/api/features/${base}/${action}`, {method:'POST', body, signal:controller.signal});
+  const post = (base, action, body) => ctx.http(`/api/features/${base}/${action}`, {method:'POST', body, ...(['revision','revision/status','import/status','load','minutes','audio/status'].includes(action) ? {signal:controller.signal} : {})});
   const releaseWatch = () => { meetingAudio?.dispose(); const closing = watch; watch = null; if (closing) void ctx.http('/api/features/enterprise_access/watch/close', {method:'POST', body:closing, keepalive:true}).catch(() => {}); };
   const work = async () => {
     let starting = true;
@@ -302,10 +292,10 @@ export function startEnterpriseProducer(ctx) {
       if (access.generation !== undefined && (!Number.isSafeInteger(access.generation) || access.generation < 1)) throw Error('企业代际格式无效');
       if (access.watch_available !== undefined && typeof access.watch_available !== 'boolean') throw Error('企业观察状态格式无效');
       if (access.watch_available === true) {
-        const first = await ctx.http('/api/features/enterprise_access/watch/open', {method:'POST', body:{}, signal:controller.signal});
+        const first = await ctx.http('/api/features/enterprise_access/watch/open', {method:'POST', body:{}, signal:AbortSignal.timeout(10000), settleAfterRetirement:true});
         if (first && typeof first.watch_id === 'string' && /^[0-9a-f]{32}$/.test(first.watch_id) && typeof first.stream_epoch === 'string' && first.stream_epoch.trim()) watch = {watch_id:first.watch_id, stream_epoch:first.stream_epoch, sequence:0};
         if (disposed) { releaseWatch(); return; }
-        if (!first || Object.keys(first).sort().join() !== 'context,sequence,stream_epoch,type,version,watch_id' || first.version !== 'enterprise-watch/1' || first.type !== 'snapshot' || first.sequence !== 0 || typeof first.watch_id !== 'string' || !/^[0-9a-f]{32}$/.test(first.watch_id) || typeof first.stream_epoch !== 'string' || !first.stream_epoch.trim() || first.stream_epoch.length > 128 || !sameEnterpriseScope(access, first.context)) throw Error('企业观察快照无效');
+        if (!first || Object.keys(first).sort().join() !== 'context,sequence,stream_epoch,type,version,watch_id' || first.version !== 'enterprise-watch/1' || first.type !== 'snapshot' || first.sequence !== 0 || typeof first.watch_id !== 'string' || !/^[0-9a-f]{32}$/.test(first.watch_id) || typeof first.stream_epoch !== 'string' || !first.stream_epoch.trim() || first.stream_epoch.length > 128 || (!sameEnterpriseScope(access, first.context) || JSON.stringify(access.permissions)!==JSON.stringify(first.context.permissions))) throw Error('企业观察快照无效');
         const currentWatch = watch;
         const loop = async () => {
           try {
@@ -324,7 +314,10 @@ export function startEnterpriseProducer(ctx) {
         void loop();
       }
       starting = false;
-      const opState = name => operations === undefined ? 'available' : (operations[name] ?? 'unknown');
+      const finance=access.permissions?.finance;
+      if(finance!==undefined && (!finance || Array.isArray(finance) || typeof finance!=='object' || Object.entries(finance).some(([k,v])=>!k || typeof v!=='boolean')))throw Error('财务权限格式无效');
+      const financeNames=new Set(['list_materials','get_revision','revise','revise_cell','answer','export','original_open','original_read','original_release','revision_status','revision_resume','import_prepare','import_approve_read','import_approve_processing','import_commit','import_status']);
+      const opState = name => financeNames.has(name) && finance?.[name==='revise_cell'?'revise':name]!==true ? 'denied' : (operations === undefined ? 'available' : (operations[name] ?? 'unknown'));
       let invalidated = false;
       const verifyScope = async () => {
         if (access.generation === undefined) return; // legacy host cannot prove generation fencing
@@ -334,6 +327,9 @@ export function startEnterpriseProducer(ctx) {
         if (disposed || !sameEnterpriseScope(access, fresh)) {
           if (!disposed && !invalidated) { invalidated = true; ctx.emit('enterprise:scope-changed', {}); }
           throw Error('企业身份已改变');
+        }
+        if (JSON.stringify(access.permissions)!==JSON.stringify(fresh.permissions)) {
+          if(!invalidated){invalidated=true;ctx.emit('enterprise:scope-changed',{});}throw Error('财务权限已改变');
         }
         return fresh;
       };
@@ -355,7 +351,7 @@ export function startEnterpriseProducer(ctx) {
         panel.append(note);
       };
       status.textContent = `企业服务：财务 ${access.capabilities.finance} · 会议 ${access.capabilities.meetings} · 浏览器 ${access.capabilities.browser}`;
-      if (!configured.has('browser_runtime')) void (async () => {
+      if (demanded.has('browser_runtime') && !configured.has('browser_runtime')) void (async () => {
         try {
           const [{createBrowserPort},{mountBrowser}]=await Promise.all([import('../shared/browser_runtime/port.js'),import('../shared/browser_runtime/preview.js')]);
           const port=createBrowserPort(ctx.http,access.session_id), context=await port.context();
@@ -367,10 +363,10 @@ export function startEnterpriseProducer(ctx) {
       if (access.generation === undefined || access.watch_available !== true) { const note = doc.createElement('p'); note.setAttribute('role','status'); note.textContent = '当前宿主未提供可信代际观察；身份切换隔离未验证'; panel.append(note); }
       operationNote('财务操作', [['list_materials','列表'],['get_revision','读取'],['revise','修订'],['answer','问答'],['export','导出']]);
       operationNote('会议操作', [['load_transcript','加载'],['save_transcript','保存'],['get_minutes','纪要'],['confirm_action','任务确认']]);
-      if (access.capabilities.finance === 'available' && !configured.has('enterprise_finance')) try {
+      if (demanded.has('enterprise_finance') && access.capabilities.finance === 'available' && !configured.has('enterprise_finance')) try {
         // Per-session namespace; tab storage is not a cross-tab lock.
         const storage = doc.defaultView.sessionStorage;
-        const prefix = 'enterprise-finance:' + JSON.stringify([access.customer_id,access.principal_id,access.session_id]) + ':';
+        const prefix = 'enterprise-finance:' + JSON.stringify([access.customer_id,access.principal_id,access.session_id,...(typeof ctx.auth?.profile==='string'?[ctx.auth.profile]:[])]) + ':';
         const operationStore = {getItem:k=>storage.getItem(prefix+k),setItem:(k,v)=>storage.setItem(prefix+k,v),removeItem:k=>storage.removeItem(prefix+k)};
         let selectionGeneration = 0;
         const intentScope = access.watch_available === true && watch !== null && Number.isSafeInteger(access.generation) && access.generation > 0 ? {customer:access.customer_id,principal:access.principal_id,session:access.session_id,generation:access.generation} : null;
@@ -394,7 +390,7 @@ export function startEnterpriseProducer(ctx) {
         if(intentScope && typeof ctx.auth?.profile==='string' && ctx.auth?.principal===access.principal_id) try {await verifyScope();importProfile=await readImportProfile();await verifyScope();} catch { importProfile=null; }
         if (disposed || invalidated || (intentScope && (!watch || watch!==originalWatch))) return;
         const originalNames = ['original_open','original_read','original_release'];
-        let originalAvailable = !!originalWatch && access.watch_available === true && !!operations && originalNames.every(name=>operations[name]==='available');
+        let originalAvailable = !!originalWatch && access.watch_available === true && !!operations && originalNames.every(name=>operations[name]==='available' && opState(name)==='available');
         const originalListeners = new Set(); let originalRefreshGeneration=0;
         const setOriginal = value => { if (originalAvailable !== value) { originalAvailable=value; for (const listener of originalListeners) listener(value); } };
         const refreshOriginal = async (selectionToken = selectionGeneration, forAnswer = false) => {
@@ -433,6 +429,7 @@ export function startEnterpriseProducer(ctx) {
           uploads:()=>[],
           api:Object.fromEntries(['prepare','approve_read','approve_processing','commit','status'].map(name=>[name,async args=>{
             if(disposed || invalidated || !watch || watch!==originalWatch)throw Error('企业观察已失效');
+            if(opState('import_'+name)!=='available')throw Error('财务导入权限不可用');
             await verifyScope();if(await readImportProfile(true)!==importProfile || disposed || invalidated || watch!==originalWatch)throw Error('企业观察已失效');
             const result=await post('enterprise_finance','import/'+name,args);
             await verifyScope();if(await readImportProfile(true)!==importProfile || disposed || invalidated || watch!==originalWatch)throw Error('企业观察已失效');return result;
@@ -443,7 +440,7 @@ export function startEnterpriseProducer(ctx) {
           uploadImport.uploads=()=>getAttachments(ctx).items();
           if(disposed || invalidated || !watch || watch!==originalWatch) return;
         }
-        emit('enterprise_finance', {mode:ctx.fixture?'fixture':'live', operationStore, operationScope, recoveryScope, intentScope, followSelection:true, uploadImport,
+        emit('enterprise_finance', {permissions:finance || {},mode:ctx.fixture?'fixture':'live', operationStore, operationScope, recoveryScope, intentScope, followSelection:true, uploadImport,
           onSelection: () => { selectionGeneration++; }, original,
           materials:{list:invoke('list_materials',()=>ctx.http('/api/features/enterprise_finance/materials',{signal:controller.signal})),read:invoke('get_revision',r=>post('enterprise_finance','revision',r)),revise:invoke('revise',r=>post('enterprise_finance','revise',r)),...(recoveryAvailable ? {revisionStatus:invoke('revision_status',r=>post('enterprise_finance','revision/status',r)),revisionResume:invoke('revision_resume',r=>post('enterprise_finance','revision/resume',r))}:{})},
           answers:{ask:async r=>{
@@ -461,7 +458,7 @@ export function startEnterpriseProducer(ctx) {
             return result;
           }},newKey:()=>crypto.randomUUID()});
       } catch (error) { const p=doc.createElement('p'); p.setAttribute('role','status'); p.textContent='财务存储不可用：'+error.message; panel.append(p); }
-      if (access.capabilities.meetings === 'available' && !configured.has('enterprise_meetings')) {
+      if (demanded.has('enterprise_meetings') && access.capabilities.meetings === 'available' && !configured.has('enterprise_meetings')) {
         const form=doc.createElement('form'), label=doc.createElement('label'), input=doc.createElement('input'), button=doc.createElement('button');
         label.textContent='转录 ID'; input.required=true; input.setAttribute('aria-label','转录 ID'); label.append(input); button.type='submit'; button.textContent='打开转录'; form.append(label,button); panel.append(form);
         let audio;
@@ -494,5 +491,5 @@ export function startEnterpriseProducer(ctx) {
     }
   };
   void work();
-  return (options = {}) => { if (disposed) return; disposed=true; meetingAudio?.dispose(); if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } releaseWatch(); if (options.abort === false) { const timer = setTimeout(() => controller.abort(), 30000); timer?.unref?.(); } else controller.abort(); off(); panel.remove(); };
+  return (options = {}) => { if (disposed) return; disposed=true; meetingAudio?.dispose(); if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } releaseWatch(); controller.abort(); off(); panel.remove(); };
 }

@@ -149,7 +149,14 @@ def browser_fixture():
  from pathlib import Path
  from server.app import create_server
  from server.features.enterprise_access.feature import register as access_register
- root=Path(os.environ['D03_UI_ROOT']).resolve();baseout=root/'work/d03/I-U/epoch7/viewer107';baseout.mkdir(parents=True,exist_ok=True);out=Path(tempfile.mkdtemp(prefix='browser-',dir=baseout));print('VIEWER_EVIDENCE_DIR',out,flush=True)
+ root=Path(os.environ['D03_UI_ROOT']).resolve()
+ sys.path.insert(0,str(root/'tests/features/mcp_lifecycle'))
+ from fixture_support import chrome_binary, output_directory
+ chrome_executable=chrome_binary()
+ if os.environ.get('MCP_OUT'):out=output_directory()
+ else:
+  baseout=root/'work/d03/I-U/epoch7/viewer107';baseout.mkdir(parents=True,exist_ok=True);out=Path(tempfile.mkdtemp(prefix='browser-',dir=baseout))
+ print('VIEWER_EVIDENCE_DIR',out,flush=True)
  # Synthetic, generated, two-page PDF; padding forces multiple bounded reads.
  objects=[b'<< /Type /Catalog /Pages 2 0 R >>',b'<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R >>',b'<< /Length 61 >>\nstream\nBT /F1 18 Tf 50 700 Td (SYNTHETIC PAGE ONE) Tj ET           \nendstream',b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>',b'<< /Length 61 >>\nstream\nBT /F1 18 Tf 50 700 Td (SYNTHETIC PAGE TWO) Tj ET           \nendstream',b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
  data=bytearray(b'%PDF-1.4\n'); offsets=[0]
@@ -204,7 +211,7 @@ def browser_fixture():
  with tempfile.TemporaryDirectory(prefix='viewer107-',dir='/tmp') as tmp:
   work=Path(tmp);chrome=None;log=None
   try:
-   log=(work/'chrome.log').open('w');chrome=subprocess.Popen(['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync','--disable-extensions','--disable-features=MediaRouter,OptimizationHints','--metrics-recording-only','--password-store=basic','--use-mock-keychain','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+str(work/'profile'),f'http://127.0.0.1:{http.server_port}/'],stdout=log,stderr=log)
+   log=(work/'chrome.log').open('w');chrome=subprocess.Popen([chrome_executable,'--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync','--disable-extensions','--disable-features=MediaRouter,OptimizationHints','--metrics-recording-only','--password-store=basic','--use-mock-keychain','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+str(work/'profile'),f'http://127.0.0.1:{http.server_port}/'],stdout=log,stderr=log)
    portfile=work/'profile/DevToolsActivePort'
    for _ in range(200):
     if portfile.is_file():break

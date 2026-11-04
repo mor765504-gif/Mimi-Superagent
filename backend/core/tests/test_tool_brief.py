@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 import json
 import sqlite3
 import unittest
@@ -101,7 +102,7 @@ class BriefThroughRegistryTest(unittest.TestCase):
         conn.commit()
 
         r = registry.call_tool("get_brief", {}, registry.ToolContext(
-            reader=lambda: st.open_reader(writer.db_path), env={}, now=lambda: NOW))
+            reader=lambda: st.open_reader(writer.db_path), env={}, now=lambda: NOW, **trusted_tools()))
         c.validate_tool_response(r)
         # Latest observations are interpretation gaps, never raw-Moodle guesses.
         self.assertEqual(r["data"]["deadlines"]["due_soon"], [])
@@ -192,7 +193,7 @@ class CanonicalBriefTest(unittest.TestCase):
         from assisthub_core import store as st
         self.seed_source()
         before=list(self.store.conn.iterdump())
-        ctx=registry.ToolContext(lambda:st.open_reader(self.store.db_path),{},now=lambda:NOW,command=self.store.command)
+        ctx=registry.ToolContext(lambda:st.open_reader(self.store.db_path),{},now=lambda:NOW,command=self.store.command, **trusted_tools())
         first=registry.call_tool('get_brief',{},ctx)
         second=registry.call_tool('get_brief',{},ctx)
         self.assertEqual(first['data']['revision'],second['data']['revision'])

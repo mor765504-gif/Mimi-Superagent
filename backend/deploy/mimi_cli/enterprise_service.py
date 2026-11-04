@@ -241,6 +241,7 @@ class EnterpriseService:
             if not check('enterprise', 'context', 'read'):
                 raise ServiceRejected('enterprise_authorization_denied')
             operations = self._operations(request['selector'])
+            permissions = {op: check('enterprise_finance', op, 'execute') for op in FINANCE}
             capabilities = dict(finance=self._capability(operations, ('list_materials', 'get_revision', 'revise')),
                                 meetings=self._capability(operations, ('load_transcript', 'save_transcript')),
                                 browser='unconfigured')
@@ -248,7 +249,8 @@ class EnterpriseService:
                 raise ServiceRejected('enterprise_authorization_denied')
             return dict(version='enterprise-context/1', session_id=binding.session,
                         customer_id=binding.customer, principal_id=binding.principal,
-                        generation=binding.generation, capabilities=capabilities, operations=operations)
+                        generation=binding.generation, capabilities=capabilities, operations=operations,
+                        permissions=dict(finance=permissions))
 
     def open_watch(self, selector):
         from deploy.mimi_cli.enterprise_native_context import NativeEnterpriseIdentityBindings
@@ -264,6 +266,23 @@ class EnterpriseService:
             raise ServiceUnavailable(str(exc)) from exc
 
     def call(self, domain, request):
+        if domain != 'finance':
+            return self._call(domain, request)
+        _fields(request, ('selector', 'operation', 'args'))
+        if request['operation'] not in FINANCE or not isinstance(request['args'], dict) or not _text(request['selector']):
+            raise ContractError('invalid_enterprise_request')
+        from deploy.mimi_cli.invocation_authority import finance_operation
+        try:
+            with finance_operation(self.session_context, request['selector'], request['operation'], self.clock):
+                pass
+            result = self._call(domain, request)
+            with finance_operation(self.session_context, request['selector'], request['operation'], self.clock):
+                pass
+            return result
+        except PermissionError as exc:
+            raise ServiceRejected('current_finance_operation_denied') from exc
+
+    def _call(self, domain, request):
         _fields(request, ('selector', 'operation', 'args'))
         selector, op, args = request['selector'], request['operation'], request['args']
         if not _text(selector) or not isinstance(args, dict) or not isinstance(op, str) or op not in (FINANCE if domain == 'finance' else MEETINGS):
@@ -310,7 +329,12 @@ class EnterpriseService:
                 from deploy.mimi_cli.enterprise_binding import CurrentPolicyProjection
             except ImportError as exc:
                 raise ServiceUnavailable('enterprise_policy_projection_unconfigured') from exc
-            check = CurrentPolicyProjection(source, binding, Policy, self.clock)
+            document_check = CurrentPolicyProjection(source, binding, Policy, self.clock)
+            if domain == 'finance' and not document_check('enterprise_finance', op, 'execute'):
+                raise ServiceRejected('current_finance_operation_denied')
+            check = lambda kind, key, action: (
+                (domain != 'finance' or document_check('enterprise_finance', op, 'execute')) and
+                document_check(kind, key, action))
             self._enforce_lifecycle(domain, op)
             if domain == 'finance' and op in ('original_open','original_read','original_release'):
                 return self._original_call(selector, source, binding, check, op, args)
@@ -619,7 +643,11 @@ class EnterpriseService:
         with self.session_context(selector) as context:
             if context is None: raise PermissionError('current_enterprise_source_required')
             source,binding=context
-            check=CurrentPolicyProjection(source,binding,Policy,self.clock)
+            operation = 'revision_resume' if resume else 'revision_status'
+            document_check=CurrentPolicyProjection(source,binding,Policy,self.clock)
+            check=lambda kind,key,action: (document_check('enterprise_finance',operation,'execute') and document_check(kind,key,action))
+            if not check('enterprise','context','read'):
+                raise PermissionError('current_finance_operation_denied')
             return self._reconcile_revision_held(selector,source,binding,check,document_id,request_key,material,read_query,processing_query,registry,resume,ref)
 
     def _reconcile_revision_held(self,selector,source,binding,check,document_id,request_key,material,read_query,processing_query,registry,resume,ref,*,lifecycle_op=None):
@@ -855,7 +883,10 @@ class EnterpriseService:
             key=(selector,document_id,revision,point)
             if key in self._original_mappings or len(self._original_mappings)>=128:
                 raise ValueError('original_registration_conflict')
-            check=CurrentPolicyProjection(source,binding,Policy,self.clock)
+            document_check=CurrentPolicyProjection(source,binding,Policy,self.clock)
+            check=lambda kind,key,action: (document_check('enterprise_finance','original_open','execute') and document_check(kind,key,action))
+            if not check('enterprise','context','read'):
+                raise PermissionError('current_finance_operation_denied')
             record={'binding':binding,'native':dict(native),'read':json.loads(json.dumps(read_query)),
                     'processing':json.loads(json.dumps(processing_query)), 'document':document_id,
                     'revision':revision,'citation':point,'material':ref,'registry':registry}

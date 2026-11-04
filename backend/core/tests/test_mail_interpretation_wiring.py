@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import client_for
 """D17 real mail-only shared wiring; synthetic local HTTP and actual AF_UNIX IPC."""
 import base64
 import copy
@@ -145,7 +146,7 @@ class MailWiringTest(unittest.TestCase):
         self.server = CoreServer(self.db, self.blobs, self.public_path, service_scopes={},
                                  host_socket_path=self.host_path, mail_bindings=BINDINGS)
         self.server.start()
-        self.public, self.host = CoreClient(self.public_path), CoreClient(self.host_path)
+        self.public, self.host = client_for(self.server), CoreClient(self.host_path)
     def close_server(self):
         if self.server is not None:
             self.server.stop()

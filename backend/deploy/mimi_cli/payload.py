@@ -10,7 +10,7 @@ CORE_ASSETS = ('travel/airport_timezones.json', 'travel/AIRPORT_DATA_LICENSE.txt
 CAPABILITY_FILES = ('__init__.py', 'models.py', 'mapping.py')
 
 
-# Exact C1-bound c7701ce8 Student entry closure: 146 sources + 24 declarations/assets.
+# Frozen accepted 173-source Student inventory; current invocation dependencies are separate.
 # Static distribution paths, not runtime-discovered authority or a private manifest dependency.
 STUDENT_FILES = (
     'adapters/__init__.py',
@@ -299,7 +299,18 @@ WECOM_CARD_FILES = ('deploy/hermes/wecom_cards.py',)
 # below are the existing canonical MM read guard's import closure, not providers.
 # Inline literal membership keeps the trusted static extractor finite without
 # teaching it to accept arbitrary package discovery or a source-owned manifest.
-DISTRIBUTION_FILES = (STUDENT_FILES + FOUNDATION_CORE_FILES + REGISTERED_CORE_FILES + LARK_STATUS_FILES
+INVOCATION_FILES = (
+    'core/assisthub_core/tools/authority.py',
+    'deploy/mimi_cli/invocation_authority.py',
+    'deploy/mimi_cli/native_mcp_authority.py',
+    'deploy/mimi_cli/invocation_bootstrap.py',
+    'deploy/mimi_cli/bound_mcp.py',
+    'deploy/mimi_cli/native_attach.py',
+    'deploy/mimi_cli/native_turn_entry.py',
+    'deploy/mimi_cli/native_prepare.py',
+)
+
+DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES + REGISTERED_CORE_FILES + LARK_STATUS_FILES
                       + NOTIFY_FILES + WECOM_CARD_FILES + (
     'deploy/mimi_cli/enterprise_service.py',
     'deploy/mimi_cli/case_host.py',

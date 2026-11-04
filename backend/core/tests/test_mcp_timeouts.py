@@ -64,7 +64,7 @@ class CoreDispatcherTimeoutTest(unittest.TestCase):
         self.socket_path = "/synthetic/core.sock"
         self.socket_factory = self.enterContext(patch.object(
             core_protocol.socket, "socket", side_effect=self.new_socket))
-        self.dispatcher = mcp_server.CoreDispatcher(self.socket_path)
+        self.dispatcher = mcp_server.CoreDispatcher(self.socket_path, binding_ref="synthetic-private-reference")
 
     def new_socket(self, family, kind):
         self.assertEqual((family, kind), (socket.AF_UNIX, socket.SOCK_STREAM))
@@ -81,7 +81,7 @@ class CoreDispatcherTimeoutTest(unittest.TestCase):
                 sock = self.sockets[-1]
                 self.assertEqual(sock.timeout, 240.0)
                 self.assertEqual(sock.path, self.socket_path)
-                self.assertEqual(sock.request["args"], {"name": name, "args": arguments})
+                self.assertEqual(sock.request["args"], {"name": name, "args": arguments, "binding_ref":"synthetic-private-reference"})
                 self.assertTrue(sock.closed)
 
     def test_every_other_exposed_tool_keeps_ten_seconds(self):
@@ -137,16 +137,7 @@ class CoreDispatcherTimeoutTest(unittest.TestCase):
 
     def test_timeout_is_an_mcp_tool_error_with_structured_envelope(self):
         self.socket_options = {"timeout_at": "recv"}
-        # Discovery is healthy; the subsequent tool request times out.
-        original_factory = self.new_socket
-
-        def factory(family, kind):
-            sock = original_factory(family, kind)
-            if len(self.sockets) % 2 == 1:
-                sock.timeout_at = None
-            return sock
-
-        self.socket_factory.side_effect = factory
+        # Calls go directly to Core's current registry gate; all receive timeouts remain unavailable.
         for name in MOODLE_TOOLS:
             with self.subTest(tool=name):
                 response = mcp_server.handle_message(

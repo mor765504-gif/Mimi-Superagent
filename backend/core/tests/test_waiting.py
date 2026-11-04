@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import client_for
 """Waiting items: status semantics (received is not done), refusal receipts, grouping,
 the v3 -> v4 migration with existing data, and the loop over a real Core socket."""
 import shutil
@@ -127,7 +128,7 @@ class CoreSocketWaitingTest(unittest.TestCase):
         self.server = srv.CoreServer(self.tmp / "core.db", self.tmp / "blobs", self.tmp / "core.sock")
         self.server.start()
         self.addCleanup(self.server.stop)
-        self.client = CoreClient(self.tmp / "core.sock")
+        self.client = client_for(self.server)
 
     def at(self, when):
         self.clock[0] = when

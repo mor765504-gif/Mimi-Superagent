@@ -110,7 +110,8 @@ def check(root, python):
     run(["npm", "run", "build"], cwd=frontend, env=env)
     run(["npm", "test"], cwd=frontend, env=env)
     run([executable, "-B", str(smoke), "-v"], cwd=frontend, env=env)
-    print("PASS 构建、前端基础测试与 D03 金融配套检查；不代表生产验收。")
+    run([executable, "-B", str(root / "tools/check_mcp_lifecycle.py")], cwd=root, env=env)
+    print("PASS 构建、前端基础测试、D03 金融配套与 MCP 必跑门禁；不代表生产验收。")
 
 
 def launch(root, args):

@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import school_binding, trusted_tools
 import copy
 import hashlib
 import json
@@ -68,7 +69,7 @@ class WireRuntime(unittest.TestCase):
 
     def test_live_read_persists_cache_and_cache_does_not_recurse(self):
         node=FakeNode();service=self.service(node)
-        ctx=ToolContext(lambda:open_reader(self.store.db_path),{},owner_ref='synthetic-owner',moodle_gateway=service)
+        ctx=ToolContext(lambda:open_reader(self.store.db_path),{},owner_ref='synthetic-owner',moodle_gateway=service,**trusted_tools(principal='synthetic-owner'))
         live=call_tool('search_moodle',{'query':'Synthetic','freshness':'current'},ctx)
         self.assertEqual(live['status'],'ok',live)
         cached=call_tool('search_moodle',{'query':'Synthetic'},ctx)
@@ -125,12 +126,15 @@ class WireRuntime(unittest.TestCase):
         self.addCleanup(server.store.close)
         handler=_RequestHandler.__new__(_RequestHandler);handler.server=SimpleNamespace(owner_server=server)
         self.assertEqual(server.tool_owner_ref,'legacy')
-        self.assertEqual(handler._call_tool(server.store,{'name':'search_moodle','args':{'query':'Synthetic','freshness':'current'}})['status'],'ok')
+        school_ref=school_binding(server,'synthetic-owner')
+        self.assertEqual(handler._call_tool(server.store,{'binding_ref':school_ref,'name':'search_moodle','args':{'query':'Synthetic','freshness':'current'}})['status'],'ok')
         seen=[]
         def legacy_tool(name,args,ctx):
             seen.append((ctx.owner_ref,ctx.scope));return contracts.make_tool_response(name,'empty',ctx.now().isoformat())
         with patch('assisthub_core.tools.registry.call_tool',side_effect=legacy_tool):
-            handler._call_tool(server.store,{'name':'get_tasks','args':{}})
+            auth=trusted_tools()
+            server.tool_authority=auth['authority']
+            handler._call_tool(server.store,{'binding_ref':auth['binding_ref'],'name':'get_tasks','args':{}})
         self.assertEqual(seen,[('legacy','shared')])
 
     def test_actual_node_jsonl_to_core_bundle_cache_export_original_bytes(self):
@@ -223,7 +227,7 @@ class N1NativeRuntime(unittest.TestCase):
             publisher=None,packager=None,clock=lambda:datetime.now(timezone.utc))
         core = SimpleNamespace(store=self.store,moodle_gateway=self.gateway,
             moodle_gateway_owner_ref=self.host['owner_ref'],tool_scope='shared')
-        self.core = MoodleCorePort(core,owner=self.host['owner_ref'])
+        self.core = MoodleCorePort(core,owner=self.host['owner_ref'],binding_ref=school_binding(core,self.host['owner_ref']))
         self.ref = dict(site_ref=self.host['site_ref'],account_ref=self.host['account_ref'],
                         course_id=41,kind='course_module',object_id=71)
 

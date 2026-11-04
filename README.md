@@ -46,7 +46,15 @@ python3 -m venv .venv
 .venv/bin/python tools/superagent.py check
 ```
 
-`prepare` creates `frontend/.local/backend -> ../../backend` and refuses conflicting existing paths. `check` runs the frontend registry build, frontend baseline tests and real SQLite/Core finance contract tests. It stops on failure; it is not the entire product test suite.
+`prepare` creates `frontend/.local/backend -> ../../backend` and refuses conflicting existing paths. `check` runs the frontend registry build, frontend baseline tests, real SQLite/Core finance contract tests and the mandatory portable MCP gate (lifecycle, projection, groups, current authority and two synthetic-native browser journeys). Chrome is required: set `CHROME_BIN` or install Google Chrome/Chromium on PATH. It stops on failure; it is not the entire product test suite.
+
+To reproduce only the MCP gate with a fresh local evidence directory:
+
+```sh
+.venv/bin/python tools/check_mcp_lifecycle.py --output "$PWD/.local/mcp-check-repro"
+```
+
+The selected Python runs every mandatory gate; nonzero status propagates to the existing root CI entry. Local logs stay in the evidence directory; `artifacts/` contains only the bounded synthetic summary/screenshots/source digests. External-source/native compatibility suites remain a separate configured scope.
 
 Start a disposable local fixture in a separate terminal:
 

@@ -220,6 +220,12 @@ def _project(result, auth):
                 or not all(type(state) is str and state in _STATES for state in operations.values())):
             raise ApiError(502, 'INVALID_ACCESS_RESPONSE', 'Invalid enterprise context')
         projected['operations'] = dict(operations)
+    if 'permissions' in result:
+        permissions = result['permissions']
+        finance = permissions.get('finance') if type(permissions) is dict else None
+        if type(finance) is not dict or any(type(k) is not str or not k or type(v) is not bool for k,v in finance.items()):
+            raise ApiError(502, 'INVALID_ACCESS_RESPONSE', 'Invalid finance permissions')
+        projected['permissions'] = {'finance': dict(finance)}
     # Other metadata has no frozen safe schema; do not forward nested secrets.
     return projected
 

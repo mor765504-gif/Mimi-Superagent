@@ -1,3 +1,4 @@
+import {conversationTarget} from './conversations.js';
 import {ChatSender} from '../../shared/chat/send.js';
 import {CHAT_BASE, chatError} from '../../shared/chat/session.js';
 import {createDrafts} from './drafts.js';
@@ -101,27 +102,58 @@ function persistence(ctx,s){
   };
 }
 async function refreshTargets(ctx){const s=state(ctx);const result=await ctx.http(`${CHAT_BASE}/targets`);s.targets=result.seats;s.version=result.version;s.targets.forEach(t=>ensureBot(ctx,t));return result;}
-async function bind(ctx,view,session_id,seat_id=null){
+function selectionCurrent(s,generation){return !s.disposed && s.selectionGeneration===generation;}
+function explicitSelection(ctx){const s=state(ctx);s.initialPending=false;return ++s.selectionGeneration;}
+function publishView(ctx,view,generation){
+ const s=state(ctx);if(!selectionCurrent(s,generation))return false;
+ s.publishingSelection=generation;
+ try{ctx.prototype.call('go',view);}finally{s.publishingSelection=null;}
+ return selectionCurrent(s,generation);
+}
+async function bind(ctx,view,session_id,seat_id=null,generation=state(ctx).selectionGeneration){
  const s=state(ctx);
- const x=await s.sender.history(session_id);if(x.pending)await s.sender.recover(session_id);
+ const x=await s.sender.history(session_id);if(!selectionCurrent(s,generation))return null;if(x.pending){await s.sender.recover(session_id);if(!selectionCurrent(s,generation))return null;}
  if(view===getView(ctx)&&s.composerSession)s.draftStore.sync(s.composerSession,input(ctx).value);
  s.bindings.set(view,{session_id:x.session_id,seat_id});
  if(view===getView(ctx))activateDraft(ctx,view);
  project(ctx,x,true);return x;
 }
+async function selectConversation(ctx,sid,generation=explicitSelection(ctx)){
+ const s=state(ctx);
+ let target;
+ try{target=conversationTarget(sid,[...s.groups.values()],s.mappingStatus,s.sessionList);}
+ catch(error){if(error.code!=='CONVERSATION_MAPPING_REQUIRED')throw error;await ctx.dispatch('groups:refresh');if(!selectionCurrent(s,generation))return null;target=conversationTarget(sid,[...s.groups.values()],s.mappingStatus,s.sessionList);}
+ if(!selectionCurrent(s,generation))return null;
+ const x=await bind(ctx,target.view,sid,null,generation);if(!x || !publishView(ctx,target.view,generation))return null;project(ctx,x,true);return x;
+}
+async function restoreSelection(ctx){
+ const s=state(ctx);if(!s.initialPending)return;
+ if(s.restoreFlight)return s.restoreFlight;
+ const sid=s.initialSid;
+ if(!sid){s.initialPending=false;emptyComposer(ctx);return;}
+ const generation=++s.selectionGeneration;
+ const flight=(async()=>{
+  try{await selectConversation(ctx,sid,generation);if(selectionCurrent(s,generation))s.initialPending=false;}
+  catch(error){if(selectionCurrent(s,generation)){ctx.ui.toast(error.message);emptyComposer(ctx);}}
+ })();
+ s.restoreFlight=flight;
+ try{return await flight;}finally{if(s.restoreFlight===flight)s.restoreFlight=null;}
+}
 async function openSeat(payload,ctx){
- const s=state(ctx);await refreshTargets(ctx);const t=s.targets.find(x=>x.seat_id===(payload.seat_id || payload.id));
+ const s=state(ctx),generation=explicitSelection(ctx);await refreshTargets(ctx);if(!selectionCurrent(s,generation))return;const t=s.targets.find(x=>x.seat_id===(payload.seat_id || payload.id));
  if(!t)throw chatError('SEAT_NOT_FOUND','岗位已不存在或未获授权');
  if(!t.available)throw chatError('SEAT_UNAVAILABLE',t.reason || '岗位尚不可派发');
  const active=s.bindings.get(getView(ctx)) || s.bindings.get('mimi');
  const sid=t.session_id || active?.session_id;if(!sid)throw chatError('SESSION_REQUIRED','请先创建或选择会话');
+ const x=await bind(ctx,t.seat_id,sid,t.seat_id,generation);if(!x || !selectionCurrent(s,generation))return;
  s.selected.set(t.seat_id,{seat_id:t.seat_id,expected_version:s.version});
- await bind(ctx,t.seat_id,sid,t.seat_id);await ctx.dispatch('view',{id:t.seat_id});project(ctx,s.sender.get(sid),true);
+ if(publishView(ctx,t.seat_id,generation))project(ctx,x,true);
 }
 export default {
  id:'target_role',
  async mount(ctx){
-  const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),outgoing:new Map(),disposed:false};mounted.set(ctx,s);
+  if(!ctx.fixture){ctx.prototype.set('GROUPS',[]);ctx.prototype.set('SIDES',[]);ctx.prototype.call('renderList');}
+  const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),mappingStatus:'loading',sessionList:[],initialPending:true,selectionGeneration:0,publishingSelection:null,restoreFlight:null,outgoing:new Map(),disposed:false};mounted.set(ctx,s);
   s.presentMaterials=createMaterialPresentation(ctx);
   s.draftStore=createDrafts(ctx.root.ownerDocument?.defaultView?.sessionStorage,ctx.auth);
   s.sender=new ChatSender({http:ctx.http,emit:(name,event)=>{
@@ -141,19 +173,19 @@ export default {
   input(ctx).addEventListener('input',edited);
   const off=[ctx.on('shell:before-render-thread',detail=>{s.shellHook=true;const b=s.bindings.get(detail.view);if(!b){ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();return;}detail.handled=true;const previous=s.drawing;s.drawing=true;try{project(ctx,s.sender.get(b.session_id),true);}finally{s.drawing=previous;}}),
    ctx.on('shell:render-thread',({view,handled})=>{const b=s.bindings.get(view);if(b && !handled)project(ctx,s.sender.get(b.session_id),true);else if(!b)emptyComposer(ctx);}),
-   ctx.on('shell:view',({id})=>{edited();s.composerSession=null;input(ctx).value='';composerTarget(ctx,id);const b=s.bindings.get(id);if(b){activateDraft(ctx,id);project(ctx,s.sender.get(b.session_id),true);}}),
+   ctx.on('shell:view',({id})=>{if(s.publishingSelection===null)explicitSelection(ctx);edited();s.composerSession=null;input(ctx).value='';composerTarget(ctx,id);const b=s.bindings.get(id);if(b){activateDraft(ctx,id);project(ctx,s.sender.get(b.session_id),true);}}),
    ctx.on('org:seat-open',p=>void safely(()=>openSeat(p,ctx))),
-   ctx.on('chat:bind',p=>void safely(()=>bind(ctx,p.view,p.session_id,p.seat_id))),
-   ctx.on('groups:changed',({items})=>{s.groups=new Map(items.map(x=>[x.resource_id,x]));for(const item of items)s.bindings.set(item.resource_id,{session_id:item.session_id});}),
+   ctx.on('chat:bind',p=>{const generation=explicitSelection(ctx);void safely(()=>bind(ctx,p.view,p.session_id,p.seat_id,generation));}),
+   ctx.on('groups:changed',({items,status='ready'})=>{s.mappingStatus=status;if(status!=='ready')return;s.groups=new Map(items.map(x=>[x.resource_id,x]));for(const item of items)s.bindings.set(item.resource_id,{session_id:item.session_id});if(s.booted && s.initialPending)void safely(()=>restoreSelection(ctx));}),
    ctx.on('groups:session-selected',p=>{if(p.view===getView(ctx))edited();s.bindings.set(p.view,{session_id:p.session_id});if(p.view===getView(ctx))activateDraft(ctx,p.view);}),
    ctx.on('groups:history',p=>{const x=s.sender.get(s.bindings.get(p.view)?.session_id || p.session_id);x.restore(p);ctx.emit('chat:history',{...p,messages:x.messages});project(ctx,x,true);}),
    ctx.on('chat:refresh',p=>void safely(async()=>{const x=await s.sender.recover(p.session_id);project(ctx,x);})),
    ctx.on('org:registry-unavailable',()=>{s.targets=[];}),
-   ctx.on('shell:ready',()=>{const view=getView(ctx),b=s.bindings.get(view);if(b)ctx.emit('chat:session',{view,session_id:s.sender.get(b.session_id).session_id});})];
+   ctx.on('shell:ready',()=>{s.booted=true;const view=getView(ctx),b=s.bindings.get(view);if(b)ctx.emit('chat:session',{view,session_id:s.sender.get(b.session_id).session_id});})];
   try{
-   const list=await s.sender.api.list();s.sessionList=list.data || [];
-   // Only authoritative native IDs can enter the main conversation.
-   if(s.sessionList.length){const active=s.draftStore.active();await bind(ctx,'mimi',s.sessionList.find(row=>row.id===active)?.id || s.sessionList[0].id);}else emptyComposer(ctx);
+   const list=await s.sender.api.list();s.sessionList=list.data || [];s.initialSid=s.sessionList.find(row=>row.id===s.draftStore.active())?.id || s.sessionList[0]?.id;
+   // U01 installs consumers first; ordered U02 bootstrap supplies mapping before replay.
+   emptyComposer(ctx);
   }catch(error){ctx.ui.toast(error.message);emptyComposer(ctx);}
   try{await refreshTargets(ctx);const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id),true);}catch(error){ctx.ui.toast(error.message);}
   return()=>{edited();input(ctx).removeEventListener('input',edited);s.disposed=true;ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);};
@@ -216,12 +248,13 @@ export default {
    }finally{s.outgoing.delete(x);project(ctx,x);}
   },
   'chat:recover':async(_,ctx)=>{const s=state(ctx),b=s.bindings.get(getView(ctx));if(!b)throw chatError('SESSION_REQUIRED','尚未绑定会话');const x=await s.sender.recover(b.session_id);project(ctx,x);return x;},
-  'chat:open':async(p,ctx)=>{const x=await bind(ctx,p.view || 'mimi',p.session_id || p.id);await ctx.dispatch('view',{id:p.view || 'mimi'});project(ctx,x,true);return x;},
-  'chat:new':async(_,ctx)=>{const s=state(ctx);const r=await s.sender.api.create({});const x=await bind(ctx,'mimi',r.session.id);await ctx.dispatch('view',{id:'mimi'});project(ctx,x,true);return r;},
+  'chat:restore-selection':(_,ctx)=>restoreSelection(ctx),
+  'chat:open':(p,ctx)=>selectConversation(ctx,p.session_id || p.id),
+  'chat:new':async(_,ctx)=>{const s=state(ctx),generation=explicitSelection(ctx);const r=await s.sender.api.create({});s.sessionList.push({...r.session,conversation_kind:'ordinary'});if(!selectionCurrent(s,generation))return r;const x=await bind(ctx,'mimi',r.session.id,null,generation);if(x && publishView(ctx,'mimi',generation))project(ctx,x,true);return r;},
   'chat:sessions':async(p,ctx)=>{
-   const s=state(ctx),list=await s.sender.api.list();s.sessionList=list.data || [];
+   const s=state(ctx);if(s.mappingStatus!=='ready'){try{await ctx.dispatch('groups:refresh');}catch(error){ctx.ui.toast(error.message);}}const list=await s.sender.api.list();s.sessionList=list.data || [];
    const el=p.element || ctx.root.querySelector('[data-act="mention-menu"]');
-   ctx.prototype.call('openMenu',el,'<h6>会话</h6>'+s.sessionList.map(x=>`<button role="menuitem" data-act="chat:open" data-id="${esc(x.id)}">${esc(x.title || x.id)}</button>`).join('')+'<button data-act="chat:new">新会话</button>');
+   ctx.prototype.call('openMenu',el,'<h6>会话</h6>'+s.sessionList.map(x=>`<button role="menuitem" data-act="chat:open" data-id="${esc(x.id)}">${esc([...s.groups.values()].find(item=>item.session_id===x.id)?.name || x.title || x.id)}</button>`).join('')+(s.mappingStatus!=='ready'?'<button data-act="groups:refresh">重试群与侧聊读取</button>':'')+'<button data-act="chat:new">新会话</button>');
   }
  }
 };

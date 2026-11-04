@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools, bind_server
 import json
 import tempfile
 import unittest
@@ -23,8 +24,8 @@ class Interfaces(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='p8-', dir='/tmp') as td:
             p = Path(td)
             with CoreServer(p/'db', p/'blobs', p/'sock') as server:
-                client = CoreClient(p/'sock')
-                dispatcher = mcp_server.CoreDispatcher(p/'sock')
+                client = bind_server(server)
+                dispatcher = mcp_server.CoreDispatcher(p/'sock', binding_ref=client.binding_ref)
                 listed = subscription_mcp.handle_message({'id': 1, 'method': 'tools/list'}, dispatcher)['result']['tools']
                 names = {item['name'] for item in listed}
                 self.assertEqual(names, {'get_subscriptions'})  # write tools suspended from MCP (2026-10-01)
@@ -57,7 +58,7 @@ class Interfaces(unittest.TestCase):
                 with self.assertRaises(CoreError):
                     client.subscriptions('purchase', {})
                 # The helper is unavailable in a reader-only context.
-                readonly = ToolContext(lambda: None, {}, now=lambda: NOW)
+                readonly = ToolContext(lambda: None, {}, now=lambda: NOW, **trusted_tools())
                 result = call_tool('record_subscription', {}, readonly)
                 self.assertEqual(result['status'], 'unavailable')
 
@@ -70,12 +71,15 @@ class Interfaces(unittest.TestCase):
         from adapters.subscriptions.reminder import run_once
         with tempfile.TemporaryDirectory() as td:
             with Store(Path(td)/'db', Path(td)/'blobs') as st:
+                from assisthub_core.memory_service import _writer_fence
+                _writer_fence(st)
                 handler = object.__new__(_RequestHandler)
                 service = ReminderService(st, clock=lambda: NOW)
-                handler.server = SimpleNamespace(store=st, owner_server=SimpleNamespace(subscription_service=service))
+                auth = trusted_tools()
+                handler.server = SimpleNamespace(store=st, owner_server=SimpleNamespace(subscription_service=service, tool_authority=auth['authority']))
                 class Dispatcher:
                     def call(self, name, args):
-                        return handler._call_op('tool', {'name': name, 'args': args})
+                        return handler._call_op('tool', {'name': name, 'args': args, 'binding_ref':auth['binding_ref']})
                 def tool(name, args):
                     if name in WRITES:  # suspended from MCP; call the Core tool op directly
                         return Dispatcher().call(name, args)

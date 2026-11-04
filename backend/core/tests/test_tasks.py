@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import client_for
 """Task state: command semantics, v2 -> v3 migration keeping existing data, rollback on
 bad input, and the record -> list -> complete loop through a real Core socket."""
 import shutil
@@ -135,7 +136,7 @@ class CoreSocketTaskLoopTest(unittest.TestCase):
         server = srv.CoreServer(tmp / "core.db", tmp / "blobs", tmp / "core.sock")
         server.start()
         try:
-            client = CoreClient(tmp / "core.sock")
+            client = client_for(server)
             r = client.tool("record_task", {"title": "周五交报告", "due": "2026-09-25T17:00:00+08:00"})
             self.assertEqual(r["status"], "ok")
             self.assertTrue(r["data"]["applied"])

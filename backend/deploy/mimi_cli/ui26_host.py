@@ -241,7 +241,7 @@ def prepare_native_sources(root):
 
 
 def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
-            legacy_scopes=(), tool_env=None, source_objects=None, source_grants=None,
+            legacy_scopes=(), tool_env=None, tool_bindings=None, source_objects=None, source_grants=None,
             feed_providers=None, preference_profiles=None, routine_providers=None,
             routine_bindings=(), memory_grants=(), registry=None, observations=None,
             materials=None, material_registry_factory=None, asr_executor=None, mm_bindings=None, native_asr=None, notification=None, approval=None,
@@ -290,9 +290,19 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
     service['chat_feedback'] = ChatFeedbackService(store, message_authorizer, clock)
     service['core_host'] = core_host
     # Core's native tools and recovery guard, never a copy of domain algorithms.
-    service['ui26.tool_contexts'] = {scope: ToolContext(
-        lambda: open_reader(store.db_path), dict(tool_env or {}), now=clock,
-        command=store.command) for scope in legacy_scopes}
+    tool_bindings = tool_bindings or {}
+    if set(legacy_scopes) - set(tool_bindings):
+        raise ValueError('current_tool_bindings_required_for_legacy_scopes')
+    from assisthub_core.tools.authority import GuardedWriter
+    service['ui26.tool_contexts'] = {}
+    for scope in legacy_scopes:
+        authority, reference = tool_bindings[scope]
+        current = authority.identity(reference)
+        service['ui26.tool_contexts'][scope] = ToolContext(
+            lambda: open_reader(store.db_path), dict(tool_env or {}), now=clock,
+            command=GuardedWriter(store, authority, reference), authority=authority, binding_ref=reference,
+            owner_ref=current.principal, scope=current.task_scope,
+            memory=core_host.memory.bound_port(owner_ref=current.principal, scope=current.task_scope))
     from assisthub_core.ui26_task_restore import TrackingCore
     service['ui26.task_core'] = TrackingCore({scope: store for scope in legacy_scopes}, clock)
     if registry:
