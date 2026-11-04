@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import feature from '../../../web/features/attachments/feature.js';
-import {createRuntime} from '../../../../I0/web/shell/runtime.js';
+import {createRuntime} from '../../../web/shell/runtime.js';
 
 function app(respond) {
  const requests=[],menus=[],toasts=[],state={view:'session-a'};

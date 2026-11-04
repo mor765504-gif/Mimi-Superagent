@@ -21,7 +21,7 @@ function showRecovery(kind) {
   const en=document.documentElement.lang.startsWith('en');
   box.replaceChildren();
   const title=document.createElement('strong');title.textContent=en?'Workspace connection needs attention':'工作区连接需要处理';
-  const detail=document.createElement('p');detail.textContent=kind==='auth'?(en?'Your host session is not authenticated. Sign in through the configured host, then retry.':'当前宿主会话未认证。请通过已配置的宿主登录，然后重试。'):(en?'The host or its configuration is unavailable. Check the local host setup, then retry.':'宿主或其配置不可用。请检查本地宿主设置，然后重试。');
+  const detail=document.createElement('p');detail.textContent=kind==='auth'?(en?'Sign in to Mimi, then retry.':'请先登录秘秘，然后重试。'):(en?'Mimi is not ready yet. Complete setup, then retry.':'秘秘尚未准备好。请完成设置，然后重试。');
   const retry=document.createElement('button');retry.type='button';retry.textContent=en?'Retry connection':'重试连接';retry.onclick=()=>location.reload();
   box.append(title,detail,retry);
 }
@@ -34,7 +34,7 @@ try {
   const context = await http('/api/context');
   if(!context.auth?.authenticated && !context.fixture)throw Object.assign(Error('需要可信身份'),{code:'AUTH_REQUIRED'});
   overview.status(context.fixture ? 'fixture' : 'candidate');
-  const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true, entries:featureEntries,
+  const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true, entries:featureEntries, hostFeatures:context.features || [],
     onAuthRetired(){document.querySelector('#menu')?.replaceChildren();showRecovery('auth');},
     ui: { toast, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
   let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {};
@@ -74,6 +74,10 @@ try {
   const failed = [];
   for (const id of bootstrap) {
     try {await runtime.ensure(id);} catch(error){failed.push(id);toast(`${id}: ${error.message}`);console.error(error);}
+  }
+  if(context.features?.includes('mimi_profiles')) {
+    try {await runtime.mount((await import('../features/mimi_profiles/feature.js')).default,'mimi_profiles');}
+    catch(error) {failed.push('mimi_profiles');toast(error.message);}
   }
   if(!stopped)await runtime.ctx.dispatch('chat:restore-selection');
   if (stopped) throw Object.assign(new Error('runtime disposed'), {code:'RUNTIME_DISPOSED'});

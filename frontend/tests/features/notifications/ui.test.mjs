@@ -25,3 +25,13 @@ test('U06/U24 actions have one owner; U12 uses own explicit notification actions
   assert.ok(!Object.hasOwn(feature.actions,'share'));assert.ok(!Object.hasOwn(feature.actions,'mark-read'));
   for(const name of ['notification-compose','notification-send','notification-read','notifications-open'])assert.equal(typeof feature.actions[name],'function');
 });
+
+test('English notification states preserve delivery evidence requirements',()=>{
+ const before=globalThis.document;
+ globalThis.document={documentElement:{lang:'en'}};
+ try {
+  assert.match(statusText({status:'sent',delivered:false}),/not confirmed/i);
+  assert.match(statusText({status:'sent',delivered:true,remote_receipt_id:'receipt'}),/Delivered/);
+  assert.match(statusText({status:'delivery_unknown'}),/unknown/i);
+ } finally {if(before===undefined)delete globalThis.document;else globalThis.document=before;}
+});

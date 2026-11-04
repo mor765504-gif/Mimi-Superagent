@@ -53,3 +53,15 @@ test('direct context read failure also makes authority stale',async()=>{
  const runtime=createRuntime({http:async()=>{throw Error('offline')},auth:{authenticated:true,allowed_sessions:['s']},root:{id:'app',querySelectorAll:()=>[]},ui:{}});
  await assert.rejects(runtime.ctx.http('/api/context'),/offline/);assert.equal(runtime.ctx.auth.authenticated,false);assert.deepEqual(runtime.ctx.auth.allowed_sessions,[]);runtime.dispose();
 });
+
+test('profile bootstrap and new session refresh grants before returning',async()=>{
+ let count=0;const calls=[];
+ const auth={authenticated:true,principal:'p',profile:'f',allowed_sessions:[]};
+ const runtime=createRuntime({auth,root:{id:'app',querySelectorAll:()=>[]},ui:{},http:async(path)=>{
+  calls.push(path);if(path==='/api/context')return {auth:{...auth,allowed_sessions:['s'+count]}};
+  count++;return {route:{state:'active'}};
+ }});
+ await runtime.ctx.http('/api/features/mimi_profiles/bootstrap',{method:'POST'});assert.deepEqual(runtime.ctx.auth.allowed_sessions,['s1']);
+ await runtime.ctx.http('/api/features/mimi_profiles/a3/sessions',{method:'POST'});assert.deepEqual(runtime.ctx.auth.allowed_sessions,['s2']);
+ assert.deepEqual(calls,['/api/features/mimi_profiles/bootstrap','/api/context','/api/features/mimi_profiles/a3/sessions','/api/context']);runtime.dispose();
+});
