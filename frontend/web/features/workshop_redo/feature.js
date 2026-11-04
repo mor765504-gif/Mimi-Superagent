@@ -50,6 +50,7 @@ export default {
       }
     }
     let disposed = false;
+    const beamLifetime = new AbortController();
     state.refresh = async () => {
       try {
         const data = await ctx.http('/api/features/workshop_redo/tasks');
@@ -76,7 +77,7 @@ export default {
     // Once the host has accepted a message, light travels from it to the 总控 node.
     const sent = () => {
       const mine = doc?.querySelectorAll('#thread .mine');
-      beam(mine?.[mine.length - 1], doc?.querySelector('.lanes .lhead i'));
+      beam(mine?.[mine.length - 1], doc?.querySelector('.lanes .lhead i'), 0, beamLifetime.signal);
     };
     const unsubscribers = [ctx.on('shell:render-panel',renderPanel),
       ctx.on('shell:view',() => { void state.refresh(); }),
@@ -100,7 +101,7 @@ export default {
       } catch { /* the next explicit refresh reports the error */ } finally { polling = false; }
     }, POLL_MS);
     return () => {
-      disposed = true; clearInterval(timer); unsubscribers.forEach(fn => fn());
+      disposed = true; beamLifetime.abort(); clearInterval(timer); unsubscribers.forEach(fn => fn());
       previous.forEach((value,key) => ctx.prototype.set(key,value));
       mounted.delete(ctx);
     };
