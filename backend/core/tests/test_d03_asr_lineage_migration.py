@@ -56,14 +56,14 @@ class Candidate(unittest.TestCase):
     def counts(self,s):
         return (s.conn.execute("SELECT count(*) FROM enterprise_transcript_revisions WHERE transcript_id='t'").fetchone()[0],s.conn.execute('SELECT count(*) FROM enterprise_asr_transcript_receipts').fetchone()[0])
     def test_fresh_upgrade_reopen_and_no_backfill(self):
-        self.assertEqual(contracts.SCHEMA_VERSION,41); self.assertEqual(MIGRATIONS[-1][0],41)
+        self.assertEqual(contracts.SCHEMA_VERSION,42); self.assertEqual(MIGRATIONS[-1][0],42)
         self.assertEqual(MIGRATIONS[38][0],39)
         for v in (None,35,36,37,38,39,40):
             with self.subTest(version=v), tempfile.TemporaryDirectory() as d:
                 self.db=Path(d)/'db'; self.blobs=Path(d)/'blobs'
                 if v: baseline(self.db,v)
                 s=self.open()
-                self.assertEqual(s.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'41')
+                self.assertEqual(s.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'42')
                 self.assertEqual(self.counts(s),(0,0))
                 if v and v >= 36: self.assertEqual(s.conn.execute("SELECT count(*) FROM enterprise_transcript_revisions WHERE transcript_id='manual'").fetchone()[0],1)
                 self.assertEqual(write(s),1); self.assertEqual(write(s),1)
