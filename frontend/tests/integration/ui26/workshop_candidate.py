@@ -6,6 +6,10 @@ plans and grants below are fixed Python configuration, never browser inputs.
 """
 from contextlib import contextmanager
 from pathlib import Path
+import errno
+import os
+import socket
+import stat
 import hashlib
 import shutil
 import subprocess
@@ -15,8 +19,70 @@ import time
 import uuid
 
 
+def _identity(node):
+    return (node.st_dev, node.st_ino, stat.S_IFMT(node.st_mode), node.st_uid)
+
+
+def _validate_private(path, *, directory=False, uid=None):
+    node = path.lstat()
+    if node.st_uid != (os.getuid() if uid is None else uid):
+        raise ValueError('foreign private state node')
+    if directory:
+        if not stat.S_ISDIR(node.st_mode) or node.st_mode & 0o077:
+            raise ValueError('private owned directory required')
+    elif not stat.S_ISSOCK(node.st_mode):
+        raise ValueError('owned socket required; refuse replacement')
+    return _identity(node)
+
+
+def _reap_candidate_socket(store):
+    """Only this isolated composition may recover its exact P5 socket.
+
+    Store's exclusive writer flock is acquired before entry and held until after
+    service close. Private 0700 parents exclude other users; inode rechecks also
+    fail closed on cooperative-owner replacement during the bounded probe.
+    """
+    root = store.root
+    parents = (root.parent, root)
+    identities = tuple(_validate_private(p, directory=True) for p in parents)
+    fd = store._lock_fd
+    lock = root/'writer.lock'
+    if (store._closed or fd is None or
+            _identity(os.fstat(fd)) != _identity(lock.lstat())):
+        raise ValueError('owning writer lock required')
+    path = root/'c.sock'
+    try:
+        original = _validate_private(path)
+    except FileNotFoundError:
+        return
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.25)
+        try:
+            probe.connect(str(path))
+        except OSError as error:
+            if error.errno != errno.ECONNREFUSED:
+                raise ValueError('uncertain socket; refuse replacement') from error
+        else:
+            raise ValueError('live socket; refuse replacement')
+    if (tuple(_validate_private(p, directory=True) for p in parents) != identities
+            or _validate_private(path) != original
+            or _identity(os.fstat(fd)) != _identity(lock.lstat())):
+        raise ValueError('private socket changed; refuse replacement')
+    path.unlink()
+
+
 class WorkshopCandidate:
     def __init__(self, state, *, principal, repo_id='isolated', prepare=False):
+        self.store = self.service = self.integration = self.port = None
+        self.supervisor = None
+        self.preserve = False
+        try:
+            self._initialize(state, principal=principal, repo_id=repo_id, prepare=prepare)
+        except BaseException:
+            self.close()
+            raise
+
+    def _initialize(self, state, *, principal, repo_id, prepare):
         from engineering.parallel_control.authority import Authority, PrincipalBinding, RepoBinding, Grant, AcceptanceGate
         from engineering.parallel_control.contracts import ResourceClaim, ImpactSpec, CheckSpec
         from engineering.parallel_control.integration import Integration
@@ -29,7 +95,14 @@ class WorkshopCandidate:
         from engineering.parallel_control.ui26_workshop_deliver import DeliveryService
         from engineering.parallel_control.ui26_workshop_flags import WorkshopFlagsClient, U18RedoPort
         from server.shared.workshop_control import HostBinding, WorkshopControl
-        self.root=Path(state).resolve();self.principal=principal;self.repo_id=repo_id
+        supplied = Path(state).absolute()
+        if supplied.is_symlink():
+            raise ValueError('private state cannot be a symlink')
+        self.root=supplied.resolve();self.principal=principal;self.repo_id=repo_id
+        _validate_private(self.root, directory=True)
+        control = self.root/'control'
+        if control.exists() or control.is_symlink():
+            _validate_private(control, directory=True)
         if not self.root.is_relative_to(Path('/tmp').resolve()):
             raise ValueError('disposable /tmp root required')
         self.repo=self.root/'candidate-repo';self.repo.mkdir(exist_ok=True)
@@ -70,7 +143,9 @@ class WorkshopCandidate:
             Grant(grant_ref='executor',principal_ref='sink',repo_id=repo_id,actions=('settle_operation','release_resources','append_observation'),operation_ids=operations,resource_ids=(resource.resource_id,))),gates)
         self.ctx=self.authority.bootstrap(principal,controller_epoch=1)
         self.store=WorkshopStore(self.root/'control',self.authority)
-        self.service=UI26ControlService(self.store,self.store.root/'c.sock',self.authority).start()
+        _reap_candidate_socket(self.store)
+        self.service=UI26ControlService(self.store,self.store.root/'c.sock',self.authority)
+        self.service.start()
         self.client=WorkshopControlClient(self.service.socket_path,self.authority.bind_channel(principal))
         evidence=WorkshopControlClient(self.service.socket_path,self.authority.bind_channel('p6.verify'))
         self.runner=RunnerBinding(runner_ref='worker',argv=(sys.executable,'-c',"from pathlib import Path; print(Path('src/value').read_text() if Path('src/value').exists() else 'empty isolated repository')"),cwd=self.repo,model_id='isolated-local-process',effort='high',cancel_grants=('cancel-isolated',))
@@ -134,19 +209,26 @@ class WorkshopCandidate:
         return DeliveryService((binding,))
 
     def close(self):
-        for attempt in self.store.snapshot(self.repo_id).attempts:
-            if (self.supervisor.root/attempt.attempt_id).exists():
-                observed=self.supervisor.reconcile(attempt.attempt_id)
-                if observed.process_ref and not observed.confirmed_terminal:
-                    self.supervisor.cancel(observed.process_ref,'cancel-isolated')
-        if self.port:self.port.close()
-        self.service.close();self.store.close()
-        if self.preserve:
-            # Keep the actual issued run/worktree/check outputs at their original
-            # evidence refs, as well as the exact P5 journals and local Git CAS.
-            self.integration._temp._finalizer.detach()
-        else:
-            self.integration.close()
+        # ExitStack guarantees later resources close even if an earlier close fails.
+        from contextlib import ExitStack
+        with ExitStack() as cleanup:
+            if self.integration:
+                if self.preserve:
+                    self.integration._temp._finalizer.detach()
+                else:
+                    cleanup.callback(self.integration.close)
+            if self.store:
+                cleanup.callback(self.store.close)
+            if self.service:
+                cleanup.callback(self.service.close)
+            if self.port:
+                cleanup.callback(self.port.close)
+            if self.store and self.supervisor:
+                for attempt in self.store.snapshot(self.repo_id).attempts:
+                    if (self.supervisor.root/attempt.attempt_id).exists():
+                        observed=self.supervisor.reconcile(attempt.attempt_id)
+                        if observed.process_ref and not observed.confirmed_terminal:
+                            self.supervisor.cancel(observed.process_ref,'cancel-isolated')
 
 
 @contextmanager
