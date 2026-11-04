@@ -30,6 +30,10 @@ D0.3 先前有界进展见 [C0 V55](https://github.com/mor765504-gif/assisthub/b
 
 用户冻结的 v1 架构已进入产品实现候选，见[实现与验收记录](../reports/2026-11-02-mimi-orchestration-v1.md)。接单/状态推进、原生执行、输入版本控制与网关装配在独立 feature 分支交付；原生代码的隔离 provider-fixture 检查与真实模型验收分开。用户已纠正模型范围：Astra 仅用于工程角色，原型沿用现有 DS；Codex/Astra 探测不再作为前置。真实 DS 最小 A→C 链已通过；随后差量实跑观察到并行、排队、修改实际消费、自动续派及在途 writer 接续。B 回执有效收取且无重复，但回复未满足声明的精确条件，原四任务断言仍 FAIL；详见报告及只读回执。**不扩大为全部结果/六场景通过**。该记录不改变上方原 D0.3 的已接受范围。[PR451已合入并部署网关](../reports/mimi-orchestration-v1-deployment.md)，已安装模块真实DS小scope验证通过；生产网页/API真实收单仍未验证。
 
+## 网页接线 S0（2026-11-04 新观察）
+
+[只读现场记录](../reports/2026-11-04-s0-readback.md)固定检查器 `a2b443b` 与 Actions `41754215665`：生产 Core 代码/DB 均为 schema18，Core 与 gateway running，全局 health200；default 搜索/调度插件文件及启用配置存在。候选原生安装树未见 UI26 identity/approval/memory/connections/routine 标记，三个 profile 的现有 bridge key 文件不能由 Core UID 读取。源码/配置证据不等于运行加载或真实请求；网页搜索及 API 收单仍 UNVERIFIED。未执行模型、写请求、生产迁移、配置/权限修改或服务重启。首次检查的 YAML 列表解析缺陷与失效字段保留在报告中；不覆盖此前已接受的工程范围。
+
 ## 当前结论
 
 - **UI26 已按原有范围完成工程验收，前后端已合入 main。** 后续分析继承已接受的结果，不把它重新描述成“前后端未接通”“功能尚未验收”。

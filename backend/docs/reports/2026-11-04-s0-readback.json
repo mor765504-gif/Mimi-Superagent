@@ -1,0 +1,220 @@
+{
+  "report": {
+    "cleanup_ok": true,
+    "code": "PASS",
+    "inspection": {
+      "config_evidence_mode": "FILE_ONLY_NO_RUNTIME_CLAIM",
+      "core": {
+        "code_diagnostic": "OK",
+        "code_schema": 18,
+        "db_diagnostic": "OK",
+        "db_mode": "PROCESS_ENV_RO_QUERY_ONLY",
+        "db_schema": 18,
+        "socket_connect": true,
+        "socket_diagnostic": "OK"
+      },
+      "disk": {
+        "core": {
+          "diagnostic": "OK",
+          "free_bytes": 2289786880,
+          "free_inodes": 3468693
+        },
+        "hermes": {
+          "diagnostic": "OK",
+          "free_bytes": 2289786880,
+          "free_inodes": 3468693
+        }
+      },
+      "global_health": {
+        "diagnostic": "OK",
+        "status": 200
+      },
+      "health_source_version": "PINNED_REFERENCE_INSTALLED_VERSION_UNVERIFIED",
+      "markers": {
+        "api_direct_agent_entry": "PRESENT",
+        "api_request_profile_argument": "PRESENT",
+        "approvals": "NOT_FOUND_IN_CANDIDATE",
+        "connections_bridge_shutdown": "NOT_FOUND_IN_CANDIDATE",
+        "connections_bridge_startup": "NOT_FOUND_IN_CANDIDATE",
+        "gateway_canonical_session_profile": "PRESENT",
+        "memory_prompt": "NOT_FOUND_IN_CANDIDATE",
+        "message_identity": "NOT_FOUND_IN_CANDIDATE",
+        "native_orchestration": "PRESENT",
+        "native_search": "PRESENT",
+        "orchestration_shutdown": "PRESENT",
+        "orchestration_startup": "PRESENT",
+        "orchestration_turn_binding": "PRESENT",
+        "routine_hook": "NOT_FOUND_IN_CANDIDATE"
+      },
+      "native_source_locator": "KNOWN_INSTALLATION_CANDIDATE",
+      "production_api_intake": "UNVERIFIED_NO_WRITE_PROBE",
+      "production_search_hook": "UNVERIFIED_NO_MODEL_REQUEST",
+      "profiles": {
+        "ai-daily": {
+          "api_enabled": true,
+          "api_server_toolsets": {
+            "delegate_task": false,
+            "mcp-ai-daily": true,
+            "mcp-assisthub-core": false,
+            "mcp-mimi-desk": false,
+            "mcp-share-intake": false,
+            "mimi_orchestration": false,
+            "web": false
+          },
+          "config_diagnostic": "OK",
+          "core_key_file_present": true,
+          "core_key_file_readable_core_uid": false,
+          "credential_evidence": "PATH_METADATA_ONLY_NO_KEY_READ",
+          "plugin_files": {
+            "mimi_desk_ingress": false,
+            "mimi_memory": false,
+            "mimi_orchestration": false,
+            "mimi_search_strategy": false
+          },
+          "plugins": {
+            "mimi_desk_ingress": false,
+            "mimi_memory": false,
+            "mimi_orchestration": false,
+            "mimi_search_strategy": false
+          },
+          "profile_env_file_present": true,
+          "runtime_route_auth": "UNVERIFIED_SOURCE_ONLY",
+          "search_policy_source": "UNKNOWN",
+          "source_env_file_present": null
+        },
+        "default": {
+          "api_enabled": true,
+          "api_server_toolsets": {
+            "delegate_task": false,
+            "mcp-ai-daily": false,
+            "mcp-assisthub-core": false,
+            "mcp-mimi-desk": false,
+            "mcp-share-intake": false,
+            "mimi_orchestration": true,
+            "web": false
+          },
+          "config_diagnostic": "OK",
+          "core_key_file_present": false,
+          "core_key_file_readable_core_uid": null,
+          "credential_evidence": "PATH_METADATA_ONLY_NO_KEY_READ",
+          "plugin_files": {
+            "mimi_desk_ingress": true,
+            "mimi_memory": false,
+            "mimi_orchestration": true,
+            "mimi_search_strategy": true
+          },
+          "plugins": {
+            "mimi_desk_ingress": true,
+            "mimi_memory": false,
+            "mimi_orchestration": true,
+            "mimi_search_strategy": true
+          },
+          "profile_env_file_present": true,
+          "runtime_route_auth": "UNVERIFIED_SOURCE_ONLY",
+          "search_policy_source": "PRESENT",
+          "source_env_file_present": null
+        },
+        "link-intake": {
+          "api_enabled": true,
+          "api_server_toolsets": {
+            "delegate_task": false,
+            "mcp-ai-daily": false,
+            "mcp-assisthub-core": true,
+            "mcp-mimi-desk": false,
+            "mcp-share-intake": true,
+            "mimi_orchestration": false,
+            "web": false
+          },
+          "config_diagnostic": "OK",
+          "core_key_file_present": true,
+          "core_key_file_readable_core_uid": false,
+          "credential_evidence": "PATH_METADATA_ONLY_NO_KEY_READ",
+          "plugin_files": {
+            "mimi_desk_ingress": false,
+            "mimi_memory": false,
+            "mimi_orchestration": false,
+            "mimi_search_strategy": false
+          },
+          "plugins": {
+            "mimi_desk_ingress": false,
+            "mimi_memory": false,
+            "mimi_orchestration": false,
+            "mimi_search_strategy": false
+          },
+          "profile_env_file_present": true,
+          "runtime_route_auth": "UNVERIFIED_SOURCE_ONLY",
+          "search_policy_source": "UNKNOWN",
+          "source_env_file_present": null
+        },
+        "maint": {
+          "api_enabled": true,
+          "api_server_toolsets": {
+            "delegate_task": false,
+            "mcp-ai-daily": false,
+            "mcp-assisthub-core": true,
+            "mcp-mimi-desk": false,
+            "mcp-share-intake": false,
+            "mimi_orchestration": false,
+            "web": true
+          },
+          "config_diagnostic": "OK",
+          "core_key_file_present": true,
+          "core_key_file_readable_core_uid": false,
+          "credential_evidence": "PATH_METADATA_ONLY_NO_KEY_READ",
+          "plugin_files": {
+            "mimi_desk_ingress": false,
+            "mimi_memory": false,
+            "mimi_orchestration": false,
+            "mimi_search_strategy": false
+          },
+          "plugins": {
+            "mimi_desk_ingress": false,
+            "mimi_memory": false,
+            "mimi_orchestration": false,
+            "mimi_search_strategy": false
+          },
+          "profile_env_file_present": true,
+          "runtime_route_auth": "UNVERIFIED_SOURCE_ONLY",
+          "search_policy_source": "UNKNOWN",
+          "source_env_file_present": null
+        }
+      },
+      "schema": "MIMI_UI_S0_V2",
+      "source_evidence_mode": "CANDIDATE_SOURCE_MARKERS_ONLY",
+      "units": {
+        "core": {
+          "active": "active",
+          "diagnostic": "OK",
+          "pid": 457335,
+          "release_label_revision": "UNKNOWN",
+          "revision_evidence": "RELEASE_LABEL_ONLY_NOT_GIT_TREE",
+          "substate": "running",
+          "uid": 994
+        },
+        "hermes": {
+          "active": "active",
+          "diagnostic": "OK",
+          "pid": 1787235,
+          "release_label_revision": "UNKNOWN",
+          "revision_evidence": "RELEASE_LABEL_ONLY_NOT_GIT_TREE",
+          "substate": "running",
+          "uid": 1001
+        }
+      }
+    },
+    "ok": true,
+    "ssh_connected": true
+  },
+  "observed": "2026-11-04T01:28:00.9939379Z",
+  "run_id": 41754215665,
+  "job_id": 126326371469,
+  "head_sha": "a2b443b46ef05e6c8e4bd1d9d845940a253ee53c",
+  "previous_attempt": {
+    "run_id": 41750626335,
+    "invalidated_fields": [
+      "profiles.*.plugins",
+      "profiles.*.api_server_toolsets"
+    ],
+    "reason": "Inspector YAML indentless-list bug; use corrected second readback for these fields."
+  }
+}
