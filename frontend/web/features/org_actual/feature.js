@@ -1,3 +1,4 @@
+import { scrollMotion } from '../../shared/ui/motion.js';
 // U16: native organization presentation, Core-backed proposals and call evidence.
 const mounted = new WeakMap();
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -162,7 +163,7 @@ export default {
   },
   actions:{
     'org-actual-refresh':(_,ctx)=>refresh(ctx,{throwErrors:true}),
-    'org-prop':({id},ctx)=>{ctx.prototype.set('orgMode','actual');ctx.prototype.set('orgView','list');render(ctx);const el=ctx.root.ownerDocument.getElementById(`prop-${id}`);el?.scrollIntoView({behavior:'smooth',block:'center'});},
+    'org-prop':({id},ctx)=>{ctx.prototype.set('orgMode','actual');ctx.prototype.set('orgView','list');render(ctx);const el=ctx.root.ownerDocument.getElementById(`prop-${id}`);el?.scrollIntoView({behavior:scrollMotion(ctx.root.ownerDocument.defaultView),block:'center'});},
     'prop':(payload,ctx)=>decide(payload,ctx),
     'prop-undo':(payload,ctx)=>decide(payload,ctx,true)
   }

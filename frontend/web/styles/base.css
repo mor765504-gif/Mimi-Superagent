@@ -1203,3 +1203,9 @@ b,strong{font-weight:600}
 @media(max-width:760px){.app{bottom:40px}.overview-entry{bottom:6px}}
 
 .mimi-overview .overview-content > .ro{color:var(--ink-2)}
+
+/* Only known autonomous decorative hosts receive this lifecycle flag. */
+[data-motion-paused], [data-motion-paused]::before, [data-motion-paused]::after{animation-play-state:paused!important}
+
+/* Current motion policy extends the frozen imported styles above. */
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

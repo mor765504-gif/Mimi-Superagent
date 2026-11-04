@@ -1,3 +1,4 @@
+import { scrollMotion, watchMotion, mountLoopMotion } from '../shared/ui/motion.js';
 import { shellText } from './overview.js';
 import { mountMascotMotion } from './mascot-motion.js';
 // Fixed research-agent-v2 6f53951dc4fe13293dab06bc362a692050f548e8.
@@ -280,18 +281,23 @@ function graphMount(){ const el=$('#ograph'); if(!el) return; GR.el=el; GR.vert=
  el.onfocusin=e=>{ const g=e.target.closest('.gn2'); GR.hover=g?g.dataset.id:null; graphHL() };
  el.onwheel=e=>{ if(GR.vert) return; e.preventDefault(); GR.wheelAt=performance.now(); graphTip(null); const r=el.getBoundingClientRect(); zoomAt(e.clientX-r.left,e.clientY-r.top,Math.exp(-e.deltaY*.0015)) } }
 
-let flowRAF=0, flowItems=[];
-function flowStart(){ cancelAnimationFrame(flowRAF); if(matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+let flowRAF=0, flowItems=[], stopFlowMotion=()=>{};
+function flowStart(){ stopFlowMotion(); cancelAnimationFrame(flowRAF); flowRAF=0;
+ const graph=document.getElementById('ograph'); if(!graph) return;
+ let active=false;
  flowItems=$$('#ogflow .gp').map(g=>{ const S=edgeSamples(GR.links[+g.dataset.i]); return {g,S,len:S.len,per:+g.dataset.per*1000,off:+g.dataset.off*1000,shown:false} });
  const ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
  const TRAVEL=3400;
- const step=now=>{ if(!document.getElementById('ogflow')){ flowRAF=0; return }
+ const step=now=>{ flowRAF=0; if(!active||!graph.isConnected||document.hidden||matchMedia('(prefers-reduced-motion:reduce)').matches) return;
   const busy=GR.pan&&GR.pan.moved||now-(GR.wheelAt||0)<220;
   if(!document.hidden&&!busy){ for(const it of flowItems){ const u=((now+it.off)%it.per)/TRAVEL;
     if(u>1){ if(it.shown){ it.g.style.opacity=0; it.shown=false } continue }
     const p=sampleAt(it.S,ease(u)*it.len); it.g.setAttribute('transform',`translate(${p[0].toFixed(1)} ${p[1].toFixed(1)})`); it.g.style.opacity=u<.12?u/.12:u>.85?(1-u)/.15:1; it.shown=true } }
   flowRAF=requestAnimationFrame(step) };
- flowRAF=requestAnimationFrame(step) }
+ stopFlowMotion=watchMotion($('#app'), '#ograph', (el, visible)=>{
+  if(el!==graph) return; active=visible; cancelAnimationFrame(flowRAF); flowRAF=0;
+  if(active) flowRAF=requestAnimationFrame(step);
+ }); }
 
 function graphTip(id){ const tip=$('#ogtip'); if(!tip) return; const x=id&&seat(id); if(!x||isSmall()){ tip.hidden=true; return }
  const n=GR.nodes.get(id); const by=CALLS.filter(c=>c[1]===id).sort((a,b)=>b[2]-a[2]); const tot=by.reduce((a,c)=>a+c[2],0), t=tempsOf(id);
@@ -812,7 +818,7 @@ async function handleAction(e){
   case 'og-zoom': { if(id==='fit'){ graphFit() } else { zoomAt(GR.w/2,GR.h/2,id==='in'?1.25:.8) } break }
   case 'oseat': orgSel=orgSel===id&&isWide()?null:id; renderThread(); renderPanel(); if(orgSel) openPanel(); break;
   case 'org-bg': if(orgSel){ orgSel=null; renderThread(); renderPanel() } break;
-  case 'org-prop': { if(orgView!=='list'&&!document.getElementById('prop-'+id)){ orgView='list'; renderThread() } const el=document.getElementById('prop-'+id); if(el){ el.scrollIntoView({behavior:'smooth',block:'center'}); el.classList.remove('ping'); void el.offsetWidth; el.classList.add('ping') } if(!isWide()) closePanel(); break }
+  case 'org-prop': { if(orgView!=='list'&&!document.getElementById('prop-'+id)){ orgView='list'; renderThread() } const el=document.getElementById('prop-'+id); if(el){ el.scrollIntoView({behavior:scrollMotion(),block:'center'}); el.classList.remove('ping'); void el.offsetWidth; el.classList.add('ping') } if(!isWide()) closePanel(); break }
   case 'oseat-go': { const x=seat(id); if(x.go==='@workers'){ go('c0'); panelSub='workers'; renderPanel(); openPanel() } else go(x.go); break }
   case 'prop': { const pr=PROPOSALS.find(x=>x.id===id); pr.st=b.dataset.v; if(pr.st==='ok'&&id==='p1'){ seat('sec').via=['a3','c0']; GROUPS[0].members.includes('sec')||GROUPS[0].members.push('sec') } if(pr.st==='ok'&&id==='p2'&&!seat('zhuanxie')) SEATS.push({id:'zhuanxie',isNew:true,name:'转写',layer:'core',parent:'mimi',purpose:'讲座、会议录音转写',model:'gemini flash',mem:'不留长期记忆',perm:[['外送录音给模型','允许']],sum:'刚设岗，由原来的临时任务转来。'}); if(!pr.info) logTo('c0',(pr.st==='ok'?'采纳组织建议：':'不采纳组织建议：')+pr.kind); renderThread(); renderHead(); break }
   case 'prop-undo': { const pr=PROPOSALS.find(x=>x.id===id); if(pr.st==='ok'&&id==='p1'){ seat('sec').via=['a3']; const i=GROUPS[0].members.indexOf('sec'); if(i>=0) GROUPS[0].members.splice(i,1) } if(pr.st==='ok'&&id==='p2'){ const i=SEATS.findIndex(x=>x.id==='zhuanxie'); if(i>=0) SEATS.splice(i,1) } pr.st=null; renderThread(); renderHead(); break }
@@ -901,6 +907,7 @@ async function handleAction(e){
 }
 document.addEventListener('click',handleAction);
 const stopMascotMotion=mountMascotMotion($('#app'));
+const stopLoopMotion=mountLoopMotion($('#app'));
 const languageChanged=()=>renderList();
 document.addEventListener('mimi:language',languageChanged);
 document.addEventListener('keydown',e=>{ if($('#mimi-overview')?.open||e.key!=='Escape') return; if(menu.classList.contains('open')){ closeMenu(); return } if(view==='org'&&orgSel){ orgSel=null; if(orgView==='graph'){ graphHL() } else renderThread(); renderPanel(); return } $('#app').classList.remove('drawer'); if(panelSub){ panelSub=null; renderPanel() } else if(!isWide()) closePanel() });
@@ -1242,6 +1249,6 @@ busy:v=>busy=v,
 openPkg:v=>openPkg=v,
 openFlag:v=>openFlag=v,
 mid:v=>mid=v};
-return Object.freeze({dispose(){stopMascotMotion();document.removeEventListener('mimi:language',languageChanged);document.removeEventListener('click',handleAction);cancelAnimationFrame(flowRAF);},action(name,payload={}){const element=payload.element||document.createElement('button'); if(!payload.element){Object.assign(element.dataset,payload.dataset||{}, {act:name}); if(payload.id!=null)element.dataset.id=payload.id;if(payload.value!=null)element.dataset.v=payload.value}return handleAction(payload.event||{target:element})},get(name){if(name.startsWith("original:")){const fn=originalRenderers[name.slice(9)];if(!fn) throw new Error("Unknown original renderer: "+name);return fn} if(!getters[name]) throw new Error("Unknown prototype port: "+name); return getters[name]()},set(name,value){const old=this.get(name); if(setters[name]) return setters[name](value); if(Array.isArray(old)&&Array.isArray(value)){old.splice(0,old.length,...value);return old} if(old&&typeof old==="object"&&value&&typeof value==="object"){Object.keys(old).forEach(k=>delete old[k]);Object.assign(old,value);return old} throw new Error("Read-only prototype port: "+name)},call(name,...args){const fn=this.get(name); if(typeof fn!=="function") throw new Error("Not callable: "+name); return fn(...args)}});
+return Object.freeze({dispose(){stopFlowMotion();stopLoopMotion();stopMascotMotion();document.removeEventListener('mimi:language',languageChanged);document.removeEventListener('click',handleAction);cancelAnimationFrame(flowRAF);},action(name,payload={}){const element=payload.element||document.createElement('button'); if(!payload.element){Object.assign(element.dataset,payload.dataset||{}, {act:name}); if(payload.id!=null)element.dataset.id=payload.id;if(payload.value!=null)element.dataset.v=payload.value}return handleAction(payload.event||{target:element})},get(name){if(name.startsWith("original:")){const fn=originalRenderers[name.slice(9)];if(!fn) throw new Error("Unknown original renderer: "+name);return fn} if(!getters[name]) throw new Error("Unknown prototype port: "+name); return getters[name]()},set(name,value){const old=this.get(name); if(setters[name]) return setters[name](value); if(Array.isArray(old)&&Array.isArray(value)){old.splice(0,old.length,...value);return old} if(old&&typeof old==="object"&&value&&typeof value==="object"){Object.keys(old).forEach(k=>delete old[k]);Object.assign(old,value);return old} throw new Error("Read-only prototype port: "+name)},call(name,...args){const fn=this.get(name); if(typeof fn!=="function") throw new Error("Not callable: "+name); return fn(...args)}});
 
 }

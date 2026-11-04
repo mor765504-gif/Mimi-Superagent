@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import feature,{coverageHTML,graphLayout} from '../../../web/features/org_actual/feature.js';
-import {createRuntime} from '../../../../I0/web/shell/runtime.js';
+import {createRuntime} from '../../../web/shell/runtime.js';
 
 const clone = data => structuredClone(data);
 const snapshot = () => ({contract_version:'org_actual.v1',source:{id:'isolated-registry',kind:'registry'},registry_version:'sha256:initial',
@@ -22,7 +22,7 @@ function harness(http,{fixture=false}={}) {
 
 test('mount-v1 actions submit actual adapter versions and retain state until receipt',async()=>{
   const initial=snapshot(),calls=[];let respond;
-  const h=harness(async(path,options)=>{calls.push({path,options});if(!options)return clone(initial);return new Promise(resolve=>{respond=resolve;});});
+  const h=harness(async(path,options)=>{calls.push({path,options});if(!options?.method || options.method==='GET')return clone(initial);return new Promise(resolve=>{respond=resolve;});});
   await h.runtime.mount(feature,'org_actual');
   assert.equal(h.store.PROPOSALS[0].st,null);
   const promise=h.ctx.dispatch('prop',{id:'p1',dataset:{v:'ok'}});
@@ -37,7 +37,7 @@ test('mount-v1 actions submit actual adapter versions and retain state until rec
 });
 
 test('transport retry reuses key and preserves rejected local state',async()=>{
-  const initial=snapshot(),keys=[];const h=harness(async(path,options)=>{if(!options)return clone(initial);keys.push(options.body.request_key);throw new Error('transport failed');});
+  const initial=snapshot(),keys=[];const h=harness(async(path,options)=>{if(!options?.method || options.method==='GET')return clone(initial);keys.push(options.body.request_key);throw new Error('transport failed');});
   await h.runtime.mount(feature,'org_actual');
   await assert.rejects(h.ctx.dispatch('prop',{id:'p1',value:'ok'}),/transport failed/);
   await assert.rejects(h.ctx.dispatch('prop',{id:'p1',value:'ok'}),/transport failed/);
@@ -47,7 +47,7 @@ test('transport retry reuses key and preserves rejected local state',async()=>{
 test('undo uses current server revision; conflict refreshes and never invents success',async()=>{
   const initial=snapshot();initial.proposals[0].status='accepted';initial.proposals[0].revision=4;
   let reads=0,body;
-  const h=harness(async(path,options)=>{if(!options){reads++;return clone(initial);}body=options.body;throw Object.assign(new Error('Registry changed'),{status:409,code:'RESTORE_CONFLICT'});});
+  const h=harness(async(path,options)=>{if(!options?.method || options.method==='GET'){reads++;return clone(initial);}body=options.body;throw Object.assign(new Error('Registry changed'),{status:409,code:'RESTORE_CONFLICT'});});
   await h.runtime.mount(feature,'org_actual');
   await assert.rejects(h.ctx.dispatch('prop-undo',{id:'p1'}),/Registry changed/);
   assert.equal(body.choice,'undo');assert.equal(body.expected_version,4);assert.equal(reads,2);assert.equal(h.store.PROPOSALS[0].st,'ok');h.runtime.dispose();
