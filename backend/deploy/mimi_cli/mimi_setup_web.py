@@ -1,0 +1,81 @@
+"""First-run local setup hosted on the existing frontend HTTP server."""
+import hmac
+import json
+import os
+import stat
+import secrets
+from http.cookies import SimpleCookie
+from pathlib import Path
+
+from .mimi_onboarding import Onboarding
+
+PAGE = '''<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>Mimi setup</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:16px system-ui;background:#f7f4f7;color:#29222c}main{max-width:36rem;margin:4rem auto;background:white;padding:2rem;border-radius:1rem}label{display:block;margin:1rem 0}input{display:block;box-sizing:border-box;width:100%;padding:.7rem}button{padding:.7rem 1rem}#message{white-space:pre-wrap}</style></head><body><main><h1>Mimi</h1><p>首次设置 / First-time setup</p><form id="login"><label>本地密码 / Local password<input id="password" type="password" autocomplete="current-password" required></label><button>登录 / Sign in</button></form><form id="setup" hidden><label>服务商 / Provider<input name="provider" required></label><label>模型 / Model<input name="model" required></label><label>API 密钥 / API key<input name="credential" type="password" autocomplete="off" required></label><label>工作区绝对路径 / Workspace absolute path<input name="workspace" required></label><button>保存配置 / Save configuration</button></form><p id="message" role="status"></p></main><script>
+const msg=document.querySelector('#message');
+async function send(path,data){return fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});}
+document.querySelector('#login').onsubmit=async e=>{e.preventDefault();let r=await send('/api/setup/login',{password:document.querySelector('#password').value});document.querySelector('#password').value='';if(r.ok){e.target.hidden=true;document.querySelector('#setup').hidden=false;msg.textContent='';}else msg.textContent='密码错误或请求被拒绝 / Incorrect password or request rejected';};
+document.querySelector('#setup').onsubmit=async e=>{e.preventDefault();let form=e.target;let data=Object.fromEntries(new FormData(form));let r=await send('/api/setup/configure',data);form.elements.credential.value='';let result=await r.json();if(r.ok){form.hidden=true;msg.textContent='配置已保存。请停止 Mimi 并重新运行 start，启动完整运行时。\\nConfiguration saved. Stop Mimi and run start again to launch the runtime.';}else msg.textContent=result.message;};
+</script></body></html>'''.encode('utf-8')
+
+
+def create_setup_server(state_root, config_path, port):
+    from server.app import App, Response, create_server
+    from server.shared.transport import ApiError
+
+    onboarding = Onboarding(state_root, config_path)
+    password_path = Path(state_root) / 'authority' / 'local-password'
+    info = password_path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError('private_local_password_required')
+    password = password_path.read_text().strip()
+    if not password:
+        raise ValueError('local_password_missing')
+    session = secrets.token_urlsafe(32)
+
+    class SetupApp(App):
+        def handle(self, request):
+            host = request.headers.get('Host', '')
+            if request.method != 'POST' or request.headers.get('Origin') != 'http://' + host:
+                raise ApiError(403, 'INVALID_ORIGIN', 'Same-origin POST required')
+            if request.path == '/api/setup/login':
+                value = request.json
+                if not isinstance(value, dict) or set(value) != {'password'} or not isinstance(value['password'], str) or not hmac.compare_digest(value['password'].encode('utf-8'), password.encode('utf-8')):
+                    raise ApiError(401, 'LOGIN_FAILED', 'Incorrect local password')
+                return 200, Response(b'{"ok":true}', 'application/json', 200,
+                    {'Set-Cookie': 'mimi_setup=' + session + '; Path=/; HttpOnly; SameSite=Strict'})
+            if request.path != '/api/setup/configure':
+                raise ApiError(404, 'NOT_FOUND', 'Not found')
+            cookie = SimpleCookie()
+            try:
+                cookie.load(request.headers.get('Cookie', ''))
+                token = cookie['mimi_setup'].value if 'mimi_setup' in cookie else ''
+            except Exception:
+                token = ''
+            if not hmac.compare_digest(token.encode('utf-8'), session.encode('utf-8')):
+                raise ApiError(401, 'AUTH_REQUIRED', 'Sign in first')
+            try:
+                onboarding.configure(request.json)
+            except (ValueError, OSError) as error:
+                code = str(error) if isinstance(error, ValueError) else 'workspace_or_storage_error'
+                messages = {'configuration_already_started': '配置已完成，请重新启动 / Configuration already saved; relaunch Mimi.',
+                            'workspace_must_be_directory': '工作区必须是目录 / Workspace must be a directory.'}
+                return 400, {'message': messages.get(code, '请检查所有字段及工作区路径，然后重试 / Check all fields and workspace path, then retry.')}
+            return 200, {'configured': True, 'runtime_ready': False, 'next': 'relaunch'}
+
+    app = SetupApp()
+    app.max_body_bytes = 32768
+    server = create_server(app, port)
+    base = server.RequestHandlerClass
+    class SetupHandler(base):
+        def do_GET(self):
+            host = self.headers.get('Host', '')
+            origin = self.headers.get('Origin')
+            if host not in ('127.0.0.1:' + str(self.server.server_port), 'localhost:' + str(self.server.server_port)) or (origin and origin != 'http://' + host):
+                self.send_bytes(403, b'Forbidden', 'text/plain')
+            elif self.path in ('/', '/login'):
+                self.send_bytes(200, PAGE, 'text/html; charset=utf-8')
+            else:
+                self.send_bytes(404, b'Not found', 'text/plain')
+        def log_message(self, format, *args):
+            pass
+    server.RequestHandlerClass = SetupHandler
+    return server

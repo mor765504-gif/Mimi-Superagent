@@ -22,18 +22,35 @@ class Onboarding:
             raise ValueError('mimi_setup_required')
 
     def _read(self):
-        st = self.path.lstat()
+        try:
+            st = self.path.lstat()
+        except FileNotFoundError:
+            return {'version': 1}
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
             raise ValueError('private_config_required')
         data = json.loads(self.path.read_text())
-        if data.get('version') != 1:
+        if not isinstance(data, dict) or data.get('version') != 1:
             raise ValueError('unsupported_config_version')
         return data
 
+    def _configured(self, data):
+        if not all(isinstance(data.get(k), str) and data[k].strip() for k in
+                   ('model', 'provider', 'provider_key_file', 'workspace')):
+            return False
+        key = Path(data['provider_key_file']).expanduser()
+        workspace = Path(data['workspace']).expanduser()
+        try:
+            st = key.lstat()
+            return (stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+                    and not st.st_mode & 0o077 and workspace.is_dir())
+        except OSError:
+            return False
+
     def status(self):
-        data = self._read()
-        return {'configured': all(bool(data.get(k)) for k in
-                                  ('model', 'provider', 'provider_key_file', 'workspace'))}
+        try:
+            return {'configured': self._configured(self._read())}
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return {'configured': False}
 
     def configure(self, value):
         if not isinstance(value, dict) or set(value) != {'model', 'provider', 'credential', 'workspace'}:
@@ -49,9 +66,18 @@ class Onboarding:
         fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
-            data = self._read()
-            if any(data.get(k) for k in ('model', 'provider', 'provider_key_file', 'workspace')):
+            try:
+                data = self._read()
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                # Preserve the original damaged private file before replacement.
+                backup = self.path.with_name(self.path.name + '.recovery-' + secrets.token_hex(12))
+                os.link(self.path, backup, follow_symlinks=False)
+                data = {'version': 1}
+            if self._configured(data):
                 raise ValueError('configuration_already_started')
+            if any(data.get(k) for k in ('model', 'provider', 'provider_key_file', 'workspace')):
+                backup = self.path.with_name(self.path.name + '.recovery-' + secrets.token_hex(12))
+                os.link(self.path, backup, follow_symlinks=False)
             # Unique private credential prevents overwriting an existing key. A crash
             # before config replacement can leave an unreferenced file, never a false
             # configured state; retry can create a new one safely.

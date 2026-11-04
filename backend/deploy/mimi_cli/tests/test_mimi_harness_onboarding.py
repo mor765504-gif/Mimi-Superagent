@@ -57,3 +57,30 @@ def test_invalid_configuration_has_no_side_effect(setup):
         service.configure(dict(model='m', provider='p', credential='', workspace=str(workspace)))
     assert config.read_bytes() == original
     assert not list((service.root / 'authority').glob('provider-*'))
+
+
+def test_partial_configuration_recovers_without_destroying_original(setup):
+    service, config, workspace = setup
+    original = json.loads(config.read_text()); original['model'] = 'old'
+    config.write_text(json.dumps(original))
+    assert not service.status()['configured']
+    service.configure(dict(model='new', provider='p', credential='secret', workspace=str(workspace)))
+    backups = list(config.parent.glob('config.json.recovery-*'))
+    assert len(backups) == 1 and json.loads(backups[0].read_text()) == original
+    assert json.loads(config.read_text())['model'] == 'new'
+
+
+def test_invalid_json_recovery_preserves_original(setup):
+    service, config, workspace = setup
+    config.write_text('{broken')
+    assert not service.status()['configured']
+    service.configure(dict(model='new', provider='p', credential='secret', workspace=str(workspace)))
+    assert list(config.parent.glob('config.json.recovery-*'))[0].read_text() == '{broken'
+
+
+def test_missing_config_can_be_recreated(setup):
+    service, config, workspace = setup
+    config.unlink()
+    assert not service.status()['configured']
+    service.configure(dict(model='m', provider='p', credential='secret', workspace=str(workspace)))
+    assert service.status()['configured'] and config.stat().st_mode & 0o077 == 0

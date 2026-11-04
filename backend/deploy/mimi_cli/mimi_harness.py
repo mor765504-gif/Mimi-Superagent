@@ -112,26 +112,65 @@ def setup(state_root, frontend_root, config_path, kernel_source):
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return {'setup':'complete', 'config':str(config_path), 'kernel_commit':COMMIT,
-            'next':'Configure provider, model, workspace and provider_key_file; start integration pending'}
+            'next':'Run start and open the local setup page'}
 
 
 def status(state_root, frontend_root, config_path):
+    from .mimi_onboarding import Onboarding
     root = Path(state_root).expanduser().resolve()
     result = {'setup': (root/'mimi-setup.json').is_file(), 'kernel': (root/'kernel'/'run_agent.py').is_file(),
               'native_tools': (root/'native-tools'/'native-prepared.json').is_file(),
               'frontend': (Path(frontend_root)/'server/app.py').is_file(), 'missing': []}
-    path = Path(config_path).expanduser()
-    if not path.is_file():
-        result['missing'].append('config')
-    else:
-        data = json.loads(path.read_text())
-        result['missing'] += [k for k in ('model','provider','provider_key_file','workspace') if not data.get(k)]
-        if data.get('provider_key_file') and not Path(data['provider_key_file']).is_file():
-            result['missing'].append('provider_key_file_not_found')
+    try:
+        configured = Onboarding(root, config_path).status()['configured']
+    except (ValueError, OSError):
+        configured = False
+    if not configured:
+        result['missing'].append('provider_configuration')
+    result['configured'] = configured
+    # Readiness is established only when runtime.start succeeds, not by status.
     result['runtime_ready'] = False
-    result['missing'].append('mimi_owned_native_start_not_implemented')
     return result
 
+
+def start(state_root, frontend_root, config_path, port):
+    import signal
+    root = private_dir(state_root)
+    frontend = Path(frontend_root).expanduser().resolve(strict=True)
+    config = Path(config_path).expanduser().absolute()
+    if str(frontend) not in sys.path:
+        sys.path.insert(0, str(frontend))
+    from .mimi_onboarding import Onboarding
+    configured = Onboarding(root, config).status()['configured']
+    runtime = None
+    server = None
+    old_handler = signal.getsignal(signal.SIGTERM)
+    def stop(signum, frame):
+        raise KeyboardInterrupt
+    try:
+        signal.signal(signal.SIGTERM, stop)
+        if configured:
+            from .mimi_product_runtime import ProductRuntime
+            from server.app import create_server
+            runtime = ProductRuntime(state_root=root, frontend_root=frontend, config_path=config)
+            app = runtime.start()
+            server = create_server(app, port)
+            print('Mimi runtime: http://127.0.0.1:' + str(server.server_port), flush=True)
+        else:
+            from .mimi_setup_web import create_setup_server
+            server = create_setup_server(root, config, port)
+            print('Mimi setup: http://127.0.0.1:' + str(server.server_port), flush=True)
+            print('Local password file: ' + str(root/'authority'/'local-password'), flush=True)
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if server is not None:
+            server.server_close()
+        if runtime is not None:
+            runtime.close()
+        signal.signal(signal.SIGTERM, old_handler)
+    return 0
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -145,13 +184,13 @@ def main():
     try:
         if args.command=='setup':
             out=setup(args.state_root,args.frontend_root,args.config,args.kernel_source)
+        elif args.command=='start':
+            return start(args.state_root,args.frontend_root,args.config,args.port)
         else:
             out=status(args.state_root,args.frontend_root,args.config)
         print(json.dumps(out,ensure_ascii=False))
-        if args.command=='start':
-            return 1
         return 0
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, ImportError) as error:
         print('Mimi setup error: ' + str(error), file=sys.stderr)
         return 1
 
