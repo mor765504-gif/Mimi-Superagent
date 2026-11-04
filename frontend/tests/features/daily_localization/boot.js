@@ -1,0 +1,14 @@
+import {createRuntime} from '/web/shell/runtime.js';
+import {mountPrototype} from '/web/shell/prototype.js';
+import {mountOverview} from '/web/shell/overview.js';
+import {http} from '/web/shared/http.js';
+import tasks from '/web/features/mimi_tasks/feature.js';
+import goals from '/web/features/mimi_goals/feature.js';
+const root=document.querySelector('#app');
+const overview=mountOverview(root);
+const ctxAuth=(await http('/api/context')).auth;
+const runtime=createRuntime({root,http,auth:ctxAuth,fixture:false,ui:{toast(text){window.lastToast=text;},refresh(){runtime.ctx.prototype.call('renderPanel');}}});
+runtime.attachPrototype(mountPrototype(runtime.ctx));
+await runtime.mount(tasks,'mimi_tasks');await runtime.mount(goals,'mimi_goals');
+window.ui26={ctx:runtime.ctx,ready:true};
+runtime.ctx.prototype.call('showPanelWide');

@@ -17,6 +17,7 @@ export class FeatureUnavailable extends Error {
 export function createRuntime({ http, auth, fixture = false, root, ui, entries = [], onAuthRetired = () => {} }) {
   const handlers = new Map(), mounted = new Set(), scopes = new Set(), scopeStats = new Map(), events = createEvents();
   let currentAuth = auth, authEpoch = 0, retired = false;
+  const initialSubject = {principal:auth?.principal, profile:auth?.profile};
   const stale = () => Object.assign(new Error('身份已改变，请重新打开工作区'), {code:'AUTH_RETIRED'});
   function checkEpoch(epoch){if(retired || disposed || epoch!==authEpoch)throw stale();}
   function retireAuth(reason){
@@ -24,19 +25,20 @@ export function createRuntime({ http, auth, fixture = false, root, ui, entries =
     currentAuth=freeze({authenticated:false,allowed_sessions:[],allowed_seats:[]});
     try{events.emit('auth:retired',{reason});}finally{try{api.dispose();}finally{root.replaceChildren?.();onAuthRetired(reason);}}
   }
+  function markStale(){if(!currentAuth?.authenticated)return;currentAuth=freeze({authenticated:false,allowed_sessions:[],allowed_seats:[]});events.emit('auth:stale',{});}
   async function refreshAuth(){
     const epoch=authEpoch;checkEpoch(epoch);
     let context;
     try{context=await http('/api/context');}
-    catch(error){checkEpoch(epoch);if(error.status===401)retireAuth('unauthenticated');throw error;}
+    catch(error){checkEpoch(epoch);if(error.status===401)retireAuth('unauthenticated');else markStale();throw error;}
     checkEpoch(epoch);
     return applyAuth(context.auth);
   }
   function applyAuth(next){
     checkEpoch(authEpoch);
     if(!next?.authenticated){retireAuth('unauthenticated');throw stale();}
-    if(currentAuth?.authenticated && (next.principal!==currentAuth.principal || next.profile!==currentAuth.profile)){retireAuth('subject_changed');throw stale();}
-    currentAuth=freeze(next);return currentAuth;
+    if((initialSubject.principal!==undefined || initialSubject.profile!==undefined) && (next.principal!==initialSubject.principal || next.profile!==initialSubject.profile)){retireAuth('subject_changed');throw stale();}
+    const wasStale=!currentAuth?.authenticated; currentAuth=freeze(next);if(wasStale)events.emit('auth:restored',{});return currentAuth;
   }
   const pendingDispatch = new Map();
   const descriptors = new Map(), flights = new Map(), releases = new Map(), activeViews = new Set();
@@ -92,11 +94,12 @@ export function createRuntime({ http, auth, fixture = false, root, ui, entries =
     const cleanup=['/api/features/enterprise_access/watch/close','/api/features/enterprise_finance/viewer/close'].includes(path);
     const settlement=path==='/api/features/enterprise_access/watch/open' && options.settleAfterRetirement===true;
     const epoch=authEpoch;if(!cleanup)checkEpoch(epoch);
+    const method = (options.method || 'GET').toUpperCase();
+    if(!cleanup && !settlement && path!=='/api/context' && method!=='GET' && method!=='HEAD' && !currentAuth?.authenticated) throw Object.assign(new Error('身份状态需要重新确认'),{code:'AUTH_STALE'});
     let result;
-    try{result=await http(path,options);}catch(error){if(error.status===401){if(path==='/api/context')retireAuth('unauthenticated');else if(!retired)await refreshAuth();}throw error;}
+    try{result=await http(path,options);}catch(error){if(error.status===401){if(path==='/api/context')retireAuth('unauthenticated');else if(!retired)await refreshAuth();}else if(path==='/api/context')markStale();throw error;}
     if(!cleanup && !settlement)checkEpoch(epoch);
     if(path==='/api/context')applyAuth(result.auth);
-    const method = (options.method || 'GET').toUpperCase();
     // These actual owners change native/Core session scope. Refresh BEFORE
     // returning to their consumers (chat:session is a synchronous event).
     // Only /api/context supplies grants; returned IDs never authorize access.

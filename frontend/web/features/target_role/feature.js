@@ -5,6 +5,10 @@ import {createDrafts} from './drafts.js';
 import {createMaterialPresentation} from './material-presentation.js';
 const mounted = new WeakMap();
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const english = () => globalThis.document?.documentElement?.lang?.startsWith('en');
+const words = (zh, en) => english() ? en : zh;
+const labelsEn = {idle:'Ready',submitting:'Submitting',running:'Running',completed:'Completed',failed:'Failed',cancelled:'Cancelled',unknown:'Outcome unknown; read back',rejected:'Not dispatched'};
+const statusLabel = status => (english() ? labelsEn : labels)[status] || status;
 const labels = {idle:'就绪',submitting:'正在提交',running:'运行中',completed:'已完成',failed:'失败',cancelled:'已取消',unknown:'结果未知，请回读',rejected:'未派出'};
 const state = ctx => mounted.get(ctx);
 const getView = ctx => ctx.prototype.get('view');
@@ -23,14 +27,14 @@ function activateDraft(ctx,view){
 function composerTarget(ctx,view){
  const s=state(ctx),b=s.bindings.get(view),selection=s.selected.get(view);
  const sid=selection?.seat_id || b?.seat_id,seat=s.targets.find(x=>x.seat_id===sid),el=input(ctx);
- if(sid){el.dataset.seatId=sid;el.placeholder=`发送给 ${seat?.name || sid} (${sid})`;}
- else{delete el.dataset.seatId;el.placeholder='发消息';}
+ if(sid){el.dataset.seatId=sid;el.placeholder=words(`发送给 ${seat?.name || sid} (${sid})`, `Message ${seat?.name || sid} (${sid})`);}
+ else{delete el.dataset.seatId;el.placeholder=words('发消息','Message');}
 }
 function emptyComposer(ctx){
  const s=state(ctx),view=getView(ctx);if(!s || s.bindings.has(view) || view!=='mimi')return;
  const thread=ctx.slots.thread;if(!thread || thread.parentElement?.querySelector(':scope > [data-chat-toolbar]'))return;
  const toolbar=thread.ownerDocument.createElement('div');toolbar.className='stamp';toolbar.dataset.chatToolbar='';
- toolbar.innerHTML='<span role="status">请创建或选择会话</span> <button data-act="chat:sessions">会话</button> <button data-act="chat:new">新会话</button>';thread.parentElement.insertBefore(toolbar,thread);
+ toolbar.innerHTML=`<span role="status">${words('请创建或选择会话','Create or select a session')}</span> <button data-act="chat:sessions">${words('会话','Sessions')}</button> <button data-act="chat:new">${words('新会话','New session')}</button>`;thread.parentElement.insertBefore(toolbar,thread);
 }
 function project(ctx, session, redraw = false) {
   const s = state(ctx); if (!s || s.disposed) return;
@@ -55,6 +59,12 @@ function project(ctx, session, redraw = false) {
       // The original main-chat greeting contains a fixed sample date.
       const hero = thread?.querySelector('.hero');
       if (hero) { const title=hero.querySelector('b'),sub=hero.querySelector('span'); if(title)title.textContent='秘秘';if(sub)sub.textContent=''; }
+    }
+    // Empty workspace uses real navigation actions; no prompt is sent automatically.
+    const hero=thread?.querySelector('.hero');
+    if(hero && !projected.length){
+      const en=english();hero.classList.add('workspace-welcome');
+      hero.innerHTML=`<img src="/web/assets/mimi/default.png" width="124" height="108" alt=""><b>${en?'What would you like to work on?':'今天想推进什么？'}</b><span>${en?'Start with a message. Follow progress, decisions and results in this session.':'从一条消息开始，在同一会话里查看进度、待确认事项和结果。'}</span><div class="welcome-actions"><button type="button" data-workspace-focus>${en?'Write a message':'写消息'}</button><button type="button" data-act="nav-today">${en?'Today & tasks':'今天与任务'}</button><button type="button" data-act="chat:sessions">${en?'Sessions':'切换会话'}</button></div>`;
     }
     const nodes = [...(thread?.querySelectorAll('.mine,.grp .bub') || [])];
     const materialPresentations=[];
@@ -82,8 +92,9 @@ function project(ctx, session, redraw = false) {
     });
     let toolbar = thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]');
     if (!toolbar && thread) { toolbar=thread.ownerDocument.createElement('div');toolbar.className='stamp';toolbar.dataset.chatToolbar='';thread.parentElement.insertBefore(toolbar,thread); }
-    if(toolbar) toolbar.innerHTML=`<span role="status">${esc(labels[session.status] || session.status)}${session.error?' · '+esc(session.error):''}${session.target?' · '+esc(session.target.seat_id):''}${session.run_id?' · '+esc(session.run_id):''}</span> <button data-act="chat:recover">回读</button> <button data-act="chat:sessions">会话</button> <button data-act="chat:new">新会话</button>`;
-    const subtitle=ctx.slots.ident?.querySelector('small');if(subtitle)subtitle.textContent=`${labels[session.status] || session.status} · ${session.session_id}`;
+    if(toolbar) toolbar.dataset.status=session.status || 'idle';
+    if(toolbar) toolbar.innerHTML=`<span role="status">${esc(statusLabel(session.status))}${session.error?' · '+esc(session.error):''}${session.target?' · '+esc(session.target.seat_id):''}${session.run_id?' · '+esc(session.run_id):''}</span> <button data-act="chat:recover">${words('回读','Refresh')}</button> <button data-act="chat:sessions">${words('会话','Sessions')}</button> <button data-act="chat:new">${words('新会话','New session')}</button>`;
+    const subtitle=ctx.slots.ident?.querySelector('small');if(subtitle)subtitle.textContent=`${statusLabel(session.status)} · ${session.session_id}`;
     ctx.emit('chat:projection',{view,session_id:session.session_id,messages:projected,status:session.status});
     for(const presentation of materialPresentations)s.presentMaterials(presentation);
   }
@@ -188,7 +199,11 @@ export default {
    emptyComposer(ctx);
   }catch(error){ctx.ui.toast(error.message);emptyComposer(ctx);}
   try{await refreshTargets(ctx);const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id),true);}catch(error){ctx.ui.toast(error.message);}
-  return()=>{edited();input(ctx).removeEventListener('input',edited);s.disposed=true;ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);};
+  const focusComposer=e=>{if(e.target.closest?.('[data-workspace-focus]')) input(ctx).focus();};
+  ctx.root.addEventListener('click',focusComposer);
+  const onLanguage=()=>{const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));else {ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();emptyComposer(ctx);} composerTarget(ctx,getView(ctx));};
+  ctx.root.ownerDocument.addEventListener('mimi:language',onLanguage);
+  return()=>{ctx.root.removeEventListener('click',focusComposer);ctx.root.ownerDocument.removeEventListener('mimi:language',onLanguage);edited();input(ctx).removeEventListener('input',edited);s.disposed=true;ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);};
  },
  actions:{
   'chat:draft-capture':(_,ctx)=>{
