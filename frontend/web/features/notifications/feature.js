@@ -1,3 +1,5 @@
+import {updateCopy} from '../../shared/i18n.js';
+const say=(zh,en)=>globalThis.document?.documentElement?.lang?.startsWith('en')?en:zh;
 const states = new WeakMap();
 const base = '/api/features/notifications';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -7,25 +9,26 @@ export function statusText(item) {
   const labels = { queued: 'queued · 排队中', failed: 'failed · 失败', rejected: 'rejected · 被拒绝',
     delivery_unknown: 'delivery_unknown · 投递结果未知', sent: 'sent · 未确认送达', deduplicated: 'deduplicated · 重复请求已合并' };
   // The adapter alone validates the ACK/alias chain. Never infer it from status.
+  const enLabels={queued:'Queued',failed:'Failed',rejected:'Rejected',delivery_unknown:'Delivery outcome unknown',sent:'Sent; delivery not confirmed',deduplicated:'Duplicate request merged'};
   return ['sent', 'deduplicated'].includes(item.status) && item.delivered === true && typeof item.remote_receipt_id === 'string' && item.remote_receipt_id.trim()
-    ? `${item.status} · 已送达` : (labels[item.status] || '投递状态未知');
+    ? say(`${item.status} · 已送达`,`${item.status} · Delivered`) : (say(labels[item.status],enLabels[item.status]) || say('投递状态未知','Delivery status unknown'));
 }
 function timeText(value) {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? String(value ?? '') : new Intl.DateTimeFormat('zh-CN', {
+  return Number.isNaN(date.getTime()) ? String(value ?? '') : new Intl.DateTimeFormat(say('zh-CN','en'), {
     month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
   }).format(date);
 }
 export function centerHTML(s) {
-  return `<div class="d-h">通知中心</div><button data-act="notifications-refresh">刷新回执</button>` +
+  return `<div class="d-h">${say('通知中心','Notifications')}</div><button data-act="notifications-refresh">${say('刷新回执','Refresh receipts')}</button>` +
     (s.error ? `<p class="err" role="alert">${esc(s.error)}</p>` : '') +
-    (s.compose ? `<div class="d-h">发送通知</div><p class="d-meta">${esc(s.compose.reference.content_id || s.compose.reference.message_id)}</p>` +
-      `<label for="notification-channel">接收通道</label><select id="notification-channel">${s.channels.map(c => `<option value="${esc(c.channel_id)}">${esc(c.label)}</option>`).join('')}</select>` +
-      `<div class="t-foot"><button data-act="notification-cancel">取消</button><button class="primary" data-act="notification-send" ${s.pending ? 'disabled' : ''}>发送通知</button></div>` +
-      (!s.channels.length ? '<p class="ro">当前没有已授权的通知通道。</p>' : '') : '') +
+    (s.compose ? `<div class="d-h">${say('发送通知','Send notification')}</div><p class="d-meta">${esc(s.compose.reference.content_id || s.compose.reference.message_id)}</p>` +
+      `<label for="notification-channel">${say('接收通道','Channel')}</label><select id="notification-channel">${s.channels.map(c => `<option value="${esc(c.channel_id)}">${esc(c.label)}</option>`).join('')}</select>` +
+      `<div class="t-foot"><button data-act="notification-cancel">${say('取消','Cancel')}</button><button class="primary" data-act="notification-send" ${s.pending ? 'disabled' : ''}>${say('发送通知','Send notification')}</button></div>` +
+      (!s.channels.length ? `<p class="ro">${say('当前没有已授权的通知通道。','No authorized notification channels.')}</p>` : '') : '') +
     (s.items.length ? s.items.map(item => `<div class="opt" data-notification-id="${esc(item.notification_id)}"><span class="t"><b>${esc(item.title)}</b>` +
-      `<span>${esc(statusText(item))}</span><small title="${esc(item.created_at)}">${esc(timeText(item.created_at))} · ${item.read_at ? '已读 ' + esc(timeText(item.read_at)) : '未读'}</small></span>` +
-      `<button class="mini" data-act="notification-read" data-id="${esc(item.notification_id)}">${item.read_at ? '查看' : '标为已读'}</button></div>`).join('') : '<p class="ro">没有通知。</p>');
+      `<span>${esc(statusText(item))}</span><small title="${esc(item.created_at)}">${esc(timeText(item.created_at))} · ${item.read_at ? say('已读 ','Read ') + esc(timeText(item.read_at)) : say('未读','Unread')}</small></span>` +
+      `<button class="mini" data-act="notification-read" data-id="${esc(item.notification_id)}">${item.read_at ? say('查看','View') : say('标为已读','Mark read')}</button></div>`).join('') : `<p class="ro">${say('没有通知。','No notifications.')}</p>`);
 }
 function referenceFrom(payload) {
   if (payload.reference) return { ...payload.reference };
@@ -33,7 +36,7 @@ function referenceFrom(payload) {
   throw new Error('缺少真实消息或内容引用');
 }
 function button(ref) {
-  return `<button class="mini" data-act="notification-compose" data-reference="${esc(JSON.stringify(ref))}">通知</button>`;
+  return `<button class="mini" data-act="notification-compose" data-reference="${esc(JSON.stringify(ref))}">${say('通知','Notify')}</button>`;
 }
 function renderRegion(ctx, parent, key, html, prepend = false) {
   if (!parent) return;
@@ -48,7 +51,7 @@ function renderRegion(ctx, parent, key, html, prepend = false) {
   region.innerHTML = html;
   s.rendered.set(region, {desired: html, actual: region.innerHTML});
 }
-function paint(ctx) {
+function paint(ctx, copyOnly=false) {
   const s = state(ctx);
   if (s.disposed) return;
   const panel = ctx.slots['p-body'];
@@ -56,11 +59,11 @@ function paint(ctx) {
   if (panel && ownPanel) {
     const html = centerHTML(s), previous = s.rendered.get(panel);
     if (previous?.desired !== html || previous.actual !== panel.innerHTML) {
-      panel.innerHTML = html; s.rendered.set(panel, {desired: html, actual: panel.innerHTML});
+      if(!copyOnly || updateCopy(panel,html)){if(!copyOnly)panel.innerHTML=html; s.rendered.set(panel, {desired: html, actual: panel.innerHTML});}
     }
-    if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = '通知中心';
+    if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = say('通知中心','Notifications');
   } else if (panel) {
-    renderRegion(ctx, panel, 'entry', `<button data-act="notifications-open">通知中心 · ${s.items.filter(i => !i.read_at).length} 未读</button>`, true);
+    renderRegion(ctx, panel, 'entry', `<button data-act="notifications-open">${say('通知中心','Notifications')} · ${s.items.filter(i => !i.read_at).length} ${say('未读','unread')}</button>`, true);
     const sub = ctx.prototype.get('panelSub');
     const contentId = typeof sub === 'string' && sub.startsWith('feed-source:') ? sub.slice('feed-source:'.length) : null;
     if (contentId) {
@@ -161,8 +164,9 @@ export default {
     const timer = setInterval(() => {
       if (!s.disposed && ctx.prototype.get('panelSub') === 'notifications') void refresh(ctx);
     }, 15000);
+    const doc=ctx.root.ownerDocument;const languageChanged=()=>paint(ctx,true);doc.addEventListener('mimi:language',languageChanged);
     await refresh(ctx);
-    return () => { s.disposed = true; ++s.generation; clearInterval(timer); observer?.disconnect(); off.forEach(fn => fn()); states.delete(ctx); };
+    return () => { doc.removeEventListener('mimi:language',languageChanged);s.disposed = true; ++s.generation; clearInterval(timer); observer?.disconnect(); off.forEach(fn => fn()); states.delete(ctx); };
   },
   actions: {
     'notifications-open': open,
