@@ -34,6 +34,7 @@ def stages(root, python, node):
         ('authority', [python, '-B', '-m', 'unittest', '-v', *AUTHORITY_TESTS], 180),
         ('join', [python, '-B', str(fixture / 'join_fixture.py')], 180),
         ('conversation', [python, '-B', str(fixture / 'conversation_fixture.py')], 150),
+        ('meetings', [python, '-B', str(root / 'frontend/tests/features/meeting_authority/check_join.py')], 175),
     ]
 
 
@@ -100,7 +101,7 @@ def check(root, output):
             stage_env = dict(env, MCP_OUT=str(output / name))
             code = run_stage(name, command, timeout, root=root, env=stage_env, output=output)
             results.append({'stage': name, 'exit_code': code})
-            if name in ('join', 'conversation'):
+            if name in ('join', 'conversation', 'meetings'):
                 (output / (name + '-exit.json')).write_text(json.dumps({'exit_code': code}))
             if code:
                 failure = code

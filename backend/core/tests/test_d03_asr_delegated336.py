@@ -33,6 +33,7 @@ class DelegatedRealCore(ProcessingInputs,unittest.TestCase):
   self.ref=dict(material(),mime='audio/wav',original_name='fixture.wav');challenge=self.source.material_authority('challenge',{})
   self.native=self.source.material_authority('issue',self.signed(dict(challenge=challenge,materials=[self.ref],actions=['read']),'material_issue',event()))
   grants=(Grant('customer','owner','owner','transcript','meeting','write',datetime.now(timezone.utc)+timedelta(hours=1),False),)
+  grants+=(Grant('customer','owner','owner','enterprise_meetings','asr_archive_commit','execute',datetime.now(timezone.utc)+timedelta(hours=1),False),)
   self.authority=FencedAuthorityPort(AuthoritySnapshot('owner',True,grants),self.core.notification_fence)
   self.bindings.register(self.native,customer='customer',principal='owner',session='session',generation=1,role='owner',authority=self.authority)
   target=dict(mode='new',transcript_id='meeting',expected_revision=0);args=dict(material_ref=self.ref,options={'_transcript_target':target});ref=MaterialRef.from_dict(self.ref)

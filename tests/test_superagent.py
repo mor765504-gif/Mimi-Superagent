@@ -178,13 +178,15 @@ class MCPGateRunner(unittest.TestCase):
         fixtures.mkdir(parents=True)
         (fixtures / "race.test.mjs").write_text("// fixture inventory only")
         stages = self.runner.stages(self.root, sys.executable, "selected-node")
-        self.assertEqual([s[0] for s in stages], ["node", "projection", "support", "groups", "authority", "join", "conversation"])
+        self.assertEqual([s[0] for s in stages], ["node", "projection", "support", "groups", "authority", "join", "conversation", "meetings"])
         self.assertIn("--test-timeout=10000", stages[0][1])
         self.assertEqual(stages[0][1][-1], str(fixtures / "race.test.mjs"))
         self.assertTrue(all(s[1][0] == sys.executable for s in stages[1:]))
         self.assertEqual(tuple(stages[4][1][5:]), self.runner.AUTHORITY_TESTS)
         self.assertEqual(len(self.runner.AUTHORITY_TESTS), 7)
-        self.assertLessEqual(sum(s[2] for s in stages) + 20, 660)
+        self.assertEqual(stages[-1][1], [sys.executable, "-B", str(self.root / "frontend/tests/features/meeting_authority/check_join.py")])
+        self.assertEqual(stages[-1][2], 175)
+        self.assertLessEqual(sum(s[2] for s in stages) + 20, 835)
 
     def test_failing_child_status_and_bounded_tail_are_not_a_pass(self):
         import contextlib, io
@@ -204,6 +206,29 @@ class MCPGateRunner(unittest.TestCase):
             code = self.runner.run_stage("timeout", [sys.executable, "-c", "import time; time.sleep(10)"], .05,
                 root=self.root, env=dict(os.environ), output=self.root)
         self.assertEqual(code, 124)
+
+    def test_meeting_summary_is_bounded_and_carries_real_stage_exit(self):
+        source = self.root / "evidence"
+        meeting = source / "meetings"
+        meeting.mkdir(parents=True)
+        (meeting / "summary.json").write_text(json.dumps({"status":"PASS", "tasks":1, "intents":1,
+            "durable_minutes":1, "receipt_created":True, "idb_live":0, "watch_count":0,
+            "source_unchanged_during_run":True, "private_token":"must-not-export"}))
+        (source / "meetings-exit.json").write_text('{"exit_code":7}')
+        (meeting / "core.log").write_text("must-not-export")
+        destination = self.root / "artifacts"
+        script = SCRIPT.parent.parent / "frontend/tests/features/mcp_lifecycle/collect_ci_artifacts.py"
+        result = subprocess.run([sys.executable, "-B", str(script), str(source), str(destination)], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads((destination / "synthetic-summary.json").read_text())["meetings"]
+        self.assertEqual(summary["fixture_exit_code"], 7)
+        self.assertEqual(summary["browser_assertion_status"], "PASS")
+        self.assertEqual(summary["tasks"], 1)
+        self.assertNotIn("must-not-export", (destination / "synthetic-summary.json").read_text())
+        self.assertFalse((destination / "core.log").exists())
+        (source / "meetings-exit.json").write_text('{"exit_code":0}')
+        subprocess.run([sys.executable, "-B", str(script), str(source), str(destination)], check=True)
+        self.assertEqual(json.loads((destination / "synthetic-summary.json").read_text())["meetings"]["fixture_exit_code"], 0)
 
     def test_missing_chrome_is_an_explicit_nonzero_setup_failure(self):
         env = dict(os.environ, CHROME_BIN="/missing-mcp-test-chrome")

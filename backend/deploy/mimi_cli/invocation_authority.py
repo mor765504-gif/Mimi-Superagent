@@ -1,4 +1,4 @@
-"""Finance coarse gates projected from existing current, fenced enterprise policy.
+"""Native coarse gates projected from existing current, fenced enterprise policy.
 
 Host grant tuple: (customer, principal, current role, enterprise_finance,
 exact operation, execute). This intersects all existing document/approval checks.
@@ -44,3 +44,12 @@ def import_operation(operation):
                 self._operation.reset(token)
         return guarded
     return decorate
+
+# Existing native meeting operation inventory, including the background archive
+# effect. No page, provider configuration or model argument creates these grants.
+MEETING_OPERATIONS = frozenset(('load_transcript', 'save_transcript', 'get_minutes',
+    'confirm_action', 'receipt', 'receipt_by_key', 'asr_archive_commit'))
+
+
+def meeting_operation_allowed(check, operation):
+    return operation in MEETING_OPERATIONS and check('enterprise_meetings', operation, 'execute') is True

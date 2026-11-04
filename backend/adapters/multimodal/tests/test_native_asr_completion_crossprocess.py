@@ -9,7 +9,7 @@ from core.tests.test_material_authority import KEY,event,material
 from core.tests.test_processing_authority import ProcessingInputs
 
 
-def core_process(root,pipe):
+def owner_process(root,pipe):
  from assisthub_core.server import CoreServer
  from adapters.secretary_school.turn_auth import TurnVerifier
  from assisthub_core.enterprise_auth.grants import Grant,FencedAuthorityPort,AuthoritySnapshot
@@ -19,26 +19,49 @@ def core_process(root,pipe):
  bindings=core.services.native_enterprise_bindings
  from deploy.mimi_cli.enterprise_service import bind_enterprise
  bind_enterprise(core.services,bindings.session_context)
- barrier=threading.Event(); armed={'on':False,'count':0};extra_targets=[]
- original=core.services.asr_completion._archive
- def held_archive(*args):
-  result=original(*args)
-  if armed['on']:
-   armed['count']+=1
-   if armed['count']==4:
-    pipe.send(('barrier',os.getpid()))
-    if not barrier.wait(12):raise TimeoutError('fixture barrier timeout')
-  return result
- core.services.asr_completion._archive=held_archive
- original_call=core.services.asr_completion.call
- def held_reply(request):
-  result=original_call(request)
+ # Exact current public factory composition: Core+Broker share the sole Store
+ # owner; the MM producer stays a separate process and sends real held FDs.
+ from adapters.secretary_school.turn_auth import TurnSigner
+ from adapters.secretary_school.runtime import SchoolBroker
+ from adapters.secretary_school.broker import BrokerServer
+ from adapters.secretary_school.delegated_completion import DelegatedCompletion
+ from adapters.multimodal import guard_port
+ verifier=TurnVerifier(KEY,owner='owner',chat='chat',clock=lambda:now[0])
+ signer=TurnSigner(KEY,owner='owner',chat='chat',clock=lambda:now[0])
+ broker=SchoolBroker(None,verifier,provider_env={},spool_dir=str(root),material_host_socket=root/'h',native_signer=signer)
+ completion=core.services.asr_completion
+ assert completion.jobs is None and completion.broker is None # PORT336 never opens the MM store
+ def delegated_factory(preparations):
+  return DelegatedCompletion(school_uid=os.geteuid(),mm_root=root/'data',mm_control_root=root/'control',
+      preparations=preparations,core=completion,guard_api=guard_port)
+ server=BrokerServer(root/'b',broker,school_uid=os.geteuid(),core_uid=os.geteuid(),delegated_factory=delegated_factory)
+ barrier=threading.Event(); armed={'on':False,'fired':False};extra_targets=[];metrics={'delegated_calls':0,'view_checks':0,'commit_revokes':0}
+ original=completion.call_delegated
+ def held_delegated(request,*,view,check,completion_lookup):
+  metrics['delegated_calls']+=1
+  def checked_view():
+   metrics['view_checks']+=1
+   result=check()
+   if armed.get('revoke_archive') and core.store.conn.in_transaction:
+    if core.store.conn.execute('SELECT count(*) FROM enterprise_asr_transcript_receipts').fetchone()[0]:
+     armed['revoke_archive']=False;metrics['commit_revokes']+=1
+     current=authority.current()
+     authority.replace(AuthoritySnapshot('owner',True,tuple(g for g in current.grants if not(g.object_kind=='enterprise_meetings' and g.object_id=='asr_archive_commit'))))
+   # Observe the actual uncommitted receipt, not a fake call-count barrier.
+   if armed['on'] and not armed['fired'] and core.store.conn.in_transaction:
+    count=core.store.conn.execute('SELECT count(*) FROM enterprise_asr_transcript_receipts').fetchone()[0]
+    if count:
+     armed['fired']=True;pipe.send(('barrier',os.getpid()))
+     if not barrier.wait(12):raise TimeoutError('fixture precommit barrier timeout')
+   return result
+  result=original(request,view=view,check=checked_view,completion_lookup=completion_lookup)
   if armed.get('after'):
+   assert not core.store.conn.in_transaction
    pipe.send(('after_commit',os.getpid()))
    if not barrier.wait(12):raise TimeoutError('fixture after-commit barrier timeout')
   return result
- core.services.asr_completion.call=held_reply
- core.start();pipe.send(('ready',os.getpid()))
+ completion.call_delegated=held_delegated
+ core.start();server.start();pipe.send(('ready',os.getpid()))
  try:
   while True:
    command=pipe.recv()
@@ -48,8 +71,21 @@ def core_process(root,pipe):
    if command=='disarm-after':armed['after']=False;continue
    if command=='remove-write':
     current=authority.current();authority.replace(AuthoritySnapshot('owner',True,tuple(g for g in current.grants if not (g.object_kind=='transcript' and g.action=='write'))));pipe.send('removed');continue
+   if command=='metrics':pipe.send(dict(metrics));continue
+   if command=='revoke-archive-at-commit':armed['revoke_archive']=True;pipe.send('armed');continue
+   if command=='remove-archive':
+    current=authority.current();authority.replace(AuthoritySnapshot('owner',True,tuple(g for g in current.grants if not(g.object_kind=='enterprise_meetings' and g.object_id=='asr_archive_commit'))));pipe.send('removed');continue
+   if command=='restore-archive':
+    current=authority.current()
+    grant=Grant('customer','owner','owner','enterprise_meetings','asr_archive_commit','execute',datetime.now(timezone.utc)+timedelta(hours=1),False)
+    authority.replace(AuthoritySnapshot('owner',True,current.grants+(grant,)));pipe.send('restored');continue
+   if command=='change-principal':
+    current=authority.current();authority.replace(AuthoritySnapshot('different-principal',True,current.grants));pipe.send('changed');continue
    if command=='release':barrier.set();continue
-   if command[0]=='clock':now[0]=command[1];pipe.send('clocked');continue
+   if command[0]=='clock':
+    now[0]=command[1]
+    assert broker.verifier.clock()==core.services.material_authority.verifier.clock()==now[0]
+    pipe.send('clocked');continue
    if command[0]=='add-target':
     extra_targets.append(command[1]);current=authority.current()
     extra=tuple(Grant('customer','owner','owner','transcript',command[1],a,datetime.now(timezone.utc)+timedelta(hours=1),False) for a in ('read','write'))
@@ -60,25 +96,11 @@ def core_process(root,pipe):
             Grant('customer','owner','owner','transcript','meeting','read',datetime.now(timezone.utc)+timedelta(hours=1),False))
     if len(command)>2 and command[2]:grants+=(Grant('customer','owner','owner','transcript','other','write',datetime.now(timezone.utc)+timedelta(hours=1),False),)
     grants+=tuple(Grant('customer','owner','owner','transcript',target,action,datetime.now(timezone.utc)+timedelta(hours=1),False) for target in extra_targets for action in ('read','write'))
+    grants+=tuple(Grant('customer','owner','owner','enterprise_meetings',op,'execute',datetime.now(timezone.utc)+timedelta(hours=1),False) for op in ('asr_archive_commit','load_transcript','save_transcript'))
     authority=FencedAuthorityPort(AuthoritySnapshot('owner',True,grants),core.notification_fence)
     bindings.register(command[1],customer='customer',principal='owner',session='session',generation=command[3] if len(command)>3 else 1,role='owner',authority=authority)
     pipe.send('bound')
- finally:core.stop();pipe.close()
-
-def broker_process(root,pipe):
- from adapters.secretary_school.turn_auth import TurnSigner,TurnVerifier
- from adapters.secretary_school.runtime import SchoolBroker
- from adapters.secretary_school.broker import BrokerServer
- root=Path(root);now=[1800000000.0];verifier=TurnVerifier(KEY,owner='owner',chat='chat',clock=lambda:now[0])
- signer=TurnSigner(KEY,owner='owner',chat='chat',clock=lambda:now[0])
- broker=SchoolBroker(None,verifier,provider_env={},spool_dir=str(root),material_host_socket=root/'h',native_signer=signer)
- server=BrokerServer(root/'b',broker,school_uid=os.geteuid());server.start();pipe.send(('ready',os.getpid()))
- try:
-  while True:
-   command=pipe.recv()
-   if command=='stop':break
-   if command[0]=='clock':now[0]=command[1];pipe.send('clocked')
- finally:server.stop();pipe.close()
+ finally:server.stop();core.stop();pipe.close()
 
 class CrossProcess(ProcessingInputs,unittest.TestCase):
  def test_unconfigured_owner_route_fails_closed(self):
@@ -96,6 +118,10 @@ class CrossProcess(ProcessingInputs,unittest.TestCase):
     with self.assertRaises(ValueError):configure_asr_completion_host(core,dict(asr_completion={'mm_root':'/x'}),material_enabled=True)
    finally:core.stop()
  def test_factory_to_core_commit(self):self.run_case('ok')
+ def test_archive_permission_missing_before_core_view(self):self.run_case('archive-missing')
+ def test_archive_permission_revoked_retains_accepted_receipt(self):self.run_case('archive-revoked')
+ def test_archive_permission_revoke_at_real_commit(self):self.run_case('archive-commit-revoke')
+ def test_current_identity_change_denies_archive_effect(self):self.run_case('identity-changed')
  def test_unapproved_target_never_commits(self):self.run_case('unbound')
  def test_changed_target_denies_before_provider(self):self.run_case('swapped')
  def test_native_gateway_existing_target_to_installed_mcp(self):self.run_case('gateway')
@@ -330,7 +356,7 @@ def load():
    def launch(target):
     parent,child=ctx.Pipe();process=ctx.Process(target=target,args=(str(root),child));process.start();child.close();processes.append((process,parent));self.assertTrue(parent.poll(40),'child not ready; pid='+str(process.pid)+' exit='+str(process.exitcode));return parent,parent.recv()
    try:
-    core_pipe,core_id=launch(core_process);broker_pipe,broker_id=launch(broker_process)
+    core_pipe,core_id=launch(owner_process)
     if scenario.startswith('gateway'):return self.gateway_case(root,data,control,None,core_pipe,scenario)
     source=MaterialSourceClient(root/'b',self.signer,event(),[ref]);self.addCleanup(source.close)
     core_pipe.send(('bind',source.binding,scenario in ('unbound','swapped')));self.assertTrue(core_pipe.poll(10));self.assertEqual(core_pipe.recv(),'bound')
@@ -371,11 +397,45 @@ def load():
      env['TEST279_ORIGIN']=str(root/'origin')
     def invoke(packet,revision=0,input_args=None,transcript_id='meeting'):
      request=dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name='transcribe_audio',arguments=dict(input_args or args,_native_extraction=packet,_native_completion=dict(transcript_id=transcript_id,expected_revision=revision))))
+     producer=subprocess.Popen([sys.executable,'-B','-c',"import faulthandler,runpy;faulthandler.dump_traceback_later(8,repeat=True);runpy.run_module('adapters.multimodal.mcp_server',run_name='__main__')"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env,cwd=root)
+     self.assertNotEqual(producer.pid,processes[-1][0].pid,'MM producer must be independent of Core/Broker owner')
      try:
-      proc=subprocess.run([sys.executable,'-B','-c',"import faulthandler,runpy;faulthandler.dump_traceback_later(8,repeat=True);runpy.run_module('adapters.multimodal.mcp_server',run_name='__main__')"],input=json.dumps(request)+'\n',capture_output=True,text=True,env=env,cwd=root,timeout=55)
-     except subprocess.TimeoutExpired as exc:
-      print('MM_TIMEOUT_DIAGNOSTIC',exc.stdout,exc.stderr,flush=True);raise
+      stdout,stderr=producer.communicate(json.dumps(request)+'\n',timeout=55)
+     except subprocess.TimeoutExpired:
+      producer.kill();stdout,stderr=producer.communicate(timeout=5)
+      print('MM_TIMEOUT_DIAGNOSTIC',stdout,stderr,flush=True);raise
+     proc=subprocess.CompletedProcess(producer.args,producer.returncode,stdout,stderr)
      self.assertEqual(proc.returncode,0,proc.stderr);response=json.loads(proc.stdout);self.assertNotIn('error',response);return json.loads(response['result']['content'][0]['text'])
+    if scenario in ('archive-missing','archive-revoked','archive-commit-revoke','identity-changed'):
+     def control(command):
+      core_pipe.send(command);self.assertTrue(core_pipe.poll(10));return core_pipe.recv()
+     if scenario=='archive-revoked':
+      accepted_result=invoke(proof('accepted-before-revoke'));self.assertEqual(accepted_result['status'],'ok',accepted_result)
+     baseline_count=1 if scenario=='archive-revoked' else 0
+     if scenario=='identity-changed':self.assertEqual(control('change-principal'),'changed')
+     elif scenario=='archive-commit-revoke':self.assertEqual(control('revoke-archive-at-commit'),'armed')
+     else:self.assertEqual(control('remove-archive'),'removed')
+     before=control('metrics')
+     denied=invoke(proof('denied-current-meeting-permission'))
+     self.assertNotEqual(denied['status'],'ok',denied)
+     after=control('metrics')
+     self.assertEqual(after['delegated_calls'],before['delegated_calls']+1,'denial must come from actual delegated Core entry')
+     if scenario=='archive-commit-revoke':self.assertEqual(after['commit_revokes'],1)
+     else:self.assertEqual(after['view_checks'],before['view_checks'],'denied Core adapter must not consume archive view')
+     with sqlite3.connect('file:'+str(root/'db')+'?mode=ro',uri=True) as db:
+      self.assertEqual(db.execute('SELECT count(*) FROM enterprise_asr_transcript_receipts').fetchone()[0],baseline_count)
+      self.assertEqual(db.execute('SELECT count(*) FROM enterprise_transcript_revisions').fetchone()[0],baseline_count)
+     saved=jobs.load(attempt);self.assertIsNotNone(saved)
+     self.assertEqual((saved[0].state,saved[1]['phase']),('succeeded','archived'))
+     self.assertEqual(trace.read_text().splitlines(),['POST'])
+     if scenario!='identity-changed':
+      self.assertEqual(control('restore-archive'),'restored')
+      recovered=invoke(proof('explicit-permission-recovery'))
+      self.assertEqual(recovered['status'],'ok',recovered)
+      self.assertEqual(recovered['data']['capability_result']['data']['transcript_receipt']['outcome'],'replayed' if baseline_count else 'saved')
+      self.assertEqual(trace.read_text().splitlines(),['POST'])
+      with sqlite3.connect('file:'+str(root/'db')+'?mode=ro',uri=True) as db:self.assertEqual(db.execute('SELECT count(*) FROM enterprise_asr_transcript_receipts').fetchone()[0],1)
+     source.close();print('PORT336_PERMISSION_CASE_OK',scenario,flush=True);return
     if scenario in ('unbound','swapped'):
      result=invoke(proof('unbound-approval'),transcript_id='other')
      with sqlite3.connect('file:'+str(root/'db')+'?mode=ro',uri=True) as db:
@@ -386,7 +446,6 @@ def load():
     if scenario=='expired':
      packet=proof('expiry-approval')
      core_pipe.send(('clock',1800001000.0));self.assertTrue(core_pipe.poll(5));self.assertEqual(core_pipe.recv(),'clocked')
-     broker_pipe.send(('clock',1800001000.0));self.assertTrue(broker_pipe.poll(5));self.assertEqual(broker_pipe.recv(),'clocked')
      result=invoke(packet);self.assertNotEqual(result['status'],'ok',result);self.assertFalse(trace.exists())
      with sqlite3.connect('file:'+str(root/'db')+'?mode=ro',uri=True) as db:
       self.assertEqual(db.execute('SELECT count(*) FROM enterprise_asr_transcript_receipts').fetchone()[0],0)
@@ -426,7 +485,10 @@ def load():
       print('CORE_KILLED_UNKNOWN_ONE_POST',scenario,flush=True)
       source.close()
       if scenario in ('corerestart','prestart'):
-       restart_pipe,_=launch(core_process)
+       # Killed RuntimeDirectory owner is confirmed dead; remove ONLY its
+       # stale owned Broker socket before real owner restart. Keep DB/MM data.
+       (root/'b').unlink()
+       restart_pipe,_=launch(owner_process)
        fresh=MaterialSourceClient(root/'b',self.signer,event(),[ref]);self.addCleanup(fresh.close)
        restart_pipe.send(('bind',fresh.binding));self.assertTrue(restart_pipe.poll(10));self.assertEqual(restart_pipe.recv(),'bound')
        next_args=dict(material_ref=ref,options=dict(job_ref=attempt,_transcript_target=target))
@@ -523,7 +585,7 @@ def load():
       row=db.execute('SELECT store_id,attempt_id,job_ref FROM enterprise_asr_transcript_receipts').fetchone()
       self.assertEqual(row,(jobs.guard._head()['store_id'],attempt,attempt))
     source.close();self.assertNotEqual(invoke(proof('post-eof'))['status'],'ok');self.assertEqual(trace.read_text().splitlines(),['POST'])
-    print('CROSS_PROCESS_CASE_OK',scenario,core_id,broker_id,flush=True)
+    print('CROSS_PROCESS_CASE_OK',scenario,'Core+Broker owner',core_id,'independent MM producer',flush=True)
    finally:
     for process,pipe in reversed(processes):
      if process.is_alive():pipe.send('stop')
