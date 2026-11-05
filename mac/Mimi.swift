@@ -10,6 +10,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     var healthTimer: Timer?
     var configurationCheckPending = false
     var configurationResult: String?
+    var nodeWarningShown = false
     let origin = URL(string: "http://127.0.0.1:18260/")!
     func applicationDidFinishLaunching(_ notification: Notification) {
         let config = WKWebViewConfiguration()
@@ -49,6 +50,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         let logs = NSMenuItem(title: "Open Logs / 打开日志", action: #selector(openLogs), keyEquivalent: ""); logs.target = self; appMenu.addItem(logs)
         let restart = NSMenuItem(title: "Restart Mimi… / 重新启动秘秘…", action: #selector(restartHost), keyEquivalent: ""); restart.target = self; appMenu.addItem(restart)
         let stop = NSMenuItem(title: "Stop Mimi… / 停止秘秘…", action: #selector(stopHost), keyEquivalent: ""); stop.target = self; appMenu.addItem(stop)
+        let tools = NSMenuItem(title: "Tools… / 工具…", action: #selector(configureTools), keyEquivalent: ""); tools.target = self; appMenu.addItem(tools)
         NSApp.mainMenu = menu
         startHarness()
         NSApp.activate(ignoringOtherApps: true)
@@ -97,6 +99,34 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     func trustedListener() -> Bool {
         guard let pid = savedPID(), let owners = command("/usr/sbin/lsof", ["-nP", "-iTCP:18260", "-sTCP:LISTEN", "-t"]) else { return false }
         return owners.split(whereSeparator: { $0.isNewline }).map(String.init) == [String(pid)]
+    }
+    func toolsStatus() -> [String: Any]? {
+        let python = dataRoot.appendingPathComponent("runtime/bin/python3").path
+        let helper = Bundle.main.resourceURL!.appendingPathComponent("tools.py").path
+        guard let text = command(python, [helper, "--home", dataRoot.path, "status"]),
+              let raw = text.data(using: .utf8), let obj = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else { return nil }
+        return obj
+    }
+    @objc func configureTools() {
+        let state = toolsStatus(); let available = state?["tools"] as? [String: Any] ?? [:]
+        let names = available.keys.sorted().joined(separator: ", ")
+        let missing = (state?["required_missing"] as? [String] ?? ["node"]) + (state?["optional_missing"] as? [String] ?? [])
+        let alert = NSAlert(); alert.messageText = "Tools / 工具"
+        alert.informativeText = "Available / 已配置: \(names.isEmpty ? "—" : names)\nMissing / 未配置: \(missing.joined(separator: ", "))\nInteractive cards need Node.js. Choose the Node executable to configure it. Other tools can be configured with the package instructions. Restart Mimi if a feature is unavailable. / 交互卡片需要 Node.js。选择 Node 可执行文件进行配置；其他工具请按安装说明配置。如功能不可用，请重新启动秘秘。"
+        alert.addButton(withTitle: "Choose Node / 选择 Node"); alert.addButton(withTitle: "Instructions / 安装说明"); alert.addButton(withTitle: "Close / 关闭")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertSecondButtonReturn { NSWorkspace.shared.open(Bundle.main.resourceURL!.appendingPathComponent("tool-help.html")); return }
+            guard response == .alertFirstButtonReturn else { return }
+            let panel = NSOpenPanel(); panel.canChooseFiles = true; panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
+            panel.beginSheetModal(for: self.window) { selected in
+                guard selected == .OK, let path = panel.url?.path else { return }
+                let python = self.dataRoot.appendingPathComponent("runtime/bin/python3").path
+                let helper = Bundle.main.resourceURL!.appendingPathComponent("tools.py").path
+                if self.command(python, [helper, "--home", self.dataRoot.path, "configure", "--tool", "node="+path]) != nil {
+                    self.message("Node is configured. Restart Mimi to use it. / Node 已配置，重新启动秘秘后生效。")
+                } else { self.message("The selected file could not be configured. Choose a working Node executable. / 无法配置所选文件，请选择可运行的 Node。") }
+            }
+        }
     }
     @objc func stopHost() {
         guard let pid = savedPID(), trustedListener() else { message("Mimi is not running, or its local service cannot be verified. / 秘秘未运行，或无法确认本地服务身份。 "); return }
@@ -177,6 +207,13 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         guard lock >= 0 else { message("Mimi setup is incomplete. Complete installation, then try again. / 秘秘安装尚未完成，请完成安装后重试。 "); return }
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { close(lock); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.startHarness() }; return }
         defer { flock(lock, LOCK_UN); close(lock) }
+        if !nodeWarningShown, FileManager.default.isExecutableFile(atPath: dataRoot.appendingPathComponent("runtime/bin/python3").path),
+           (toolsStatus()?["required_missing"] as? [String] ?? ["node"]).contains("node") {
+            nodeWarningShown = true
+            let alert = NSAlert(); alert.messageText = "Interactive cards need Node.js / 交互卡片需要 Node.js"
+            alert.informativeText = "Mimi can open, but interactive cards will be unavailable. Use Mimi > Tools to select Node.js, then restart. / 秘秘仍可打开，但交互卡片不可用。请在秘秘 > 工具中选择 Node.js，然后重新启动。"
+            alert.addButton(withTitle: "Continue / 继续"); alert.beginSheetModal(for: window) { _ in self.startHarness() }; return
+        }
         if let pid = savedPID() {
             if trustedListener() { reconnect(); return }
             waitForHost(pid: pid, attempt: 0); return
@@ -205,7 +242,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             proc.arguments = ["-m", "deploy.mimi_cli.mimi_harness", "start", "--state-root", state, "--frontend-root", source + "/frontend", "--config", config, "--port", "18260"]
             let inherited = ProcessInfo.processInfo.environment
             var env: [String: String] = [:]
-            for key in ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR"] { if let value = inherited[key] { env[key] = value } }
+            for key in ["HOME", "LANG", "LC_ALL", "TZ", "TMPDIR"] { if let value = inherited[key] { env[key] = value } }
+            env["PATH"] = toolsStatus()?["path"] as? String ?? "/usr/bin:/bin:/usr/sbin:/sbin"
             env["PYTHONDONTWRITEBYTECODE"] = "1"; env["PYTHONPATH"] = source + "/backend:" + source + "/backend/core"; proc.environment = env
             let logs = dataRoot.appendingPathComponent("logs", isDirectory: true); try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let log = logs.appendingPathComponent("host.log"); if !FileManager.default.fileExists(atPath: log.path) { _ = FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }

@@ -22,7 +22,13 @@ fi
 "$MIMI_ROOT/runtime/bin/python3" -m pip install -r "$SOURCE/requirements-convergence.txt"
 set -- setup --state-root "$MIMI_ROOT/state" --frontend-root "$SOURCE/frontend" --config "$MIMI_ROOT/config.json"
 if [ -n "$KERNEL" ]; then set -- "$@" --kernel-source "$KERNEL"; fi
-PYTHONPATH="$SOURCE/backend:$SOURCE/backend/core" "$MIMI_ROOT/runtime/bin/python3" -m deploy.mimi_cli.mimi_harness "$@"
+if [ -n "${MIMI_KERNEL_ARCHIVE:-}" ]; then
+  case "$MIMI_KERNEL_ARCHIVE" in /*) ;; *) echo 'MIMI_KERNEL_ARCHIVE must be an absolute path.' >&2; exit 2;; esac
+  [ -f "$MIMI_KERNEL_ARCHIVE" ] || { echo 'Local kernel archive not found.' >&2; exit 1; }
+  PYTHONPATH="$SOURCE/backend:$SOURCE/backend/core" "$MIMI_ROOT/runtime/bin/python3" -c 'import os,sys; from pathlib import Path; from deploy.mimi_cli import mimi_harness as h; h.ARCHIVE_URL=Path(os.environ["MIMI_KERNEL_ARCHIVE"]).resolve(strict=True).as_uri(); sys.argv=["mimi_harness",*sys.argv[1:]]; sys.exit(h.main())' "$@"
+else
+  PYTHONPATH="$SOURCE/backend:$SOURCE/backend/core" "$MIMI_ROOT/runtime/bin/python3" -m deploy.mimi_cli.mimi_harness "$@"
+fi
 # Read the required dependency list from the digest-verified kernel itself.
 "$MIMI_ROOT/runtime/bin/python3" - "$MIMI_ROOT/state/kernel/pyproject.toml" "$MIMI_ROOT/runtime/hermes-requirements.txt" <<'PYDEPS'
 import pathlib, sys, tomllib

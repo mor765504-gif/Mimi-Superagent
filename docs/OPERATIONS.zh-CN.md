@@ -125,15 +125,47 @@ factory 是可执行的可信代码，不是随意下载的配置文件。它须
 
 ## macOS 秘秘准备版
 
-可用应用需要审查后的配套源码导出、Python 3.11–3.13 私有运行时和固定内核。使用 `mac/build.sh /输出绝对路径 /导出绝对路径` 构建，使用 `mac/setup_runtime.sh /导出绝对路径 [内核源码] [python]` 准备新数据目录，再用 `python3 mac/install.py /输出绝对路径/Mimi.app /应用目录绝对路径` 安装；旧应用会保留。不含源码的外壳不是完整包。安装可能需要联网获取依赖和内核，且不会覆盖已有状态。
+统一入口为 `mac/release.py`。包包含配套源码、应用、安装脚本和构建清单；Python 运行时及固定内核另行安装。只有外壳的应用或 ZIP 不是完整安装。最终构建必须使用 C0 提供的已审查脱敏导出，不使用私有准备副本。
 
-默认数据目录为 `~/Library/Application Support/Mimi`。通过可执行文件启动时，可用绝对路径 `MIMI_HOME` 同时指定安装与应用数据目录。Finder 隔离验收可使用第三参数 `mac/build.sh /输出绝对路径 /导出绝对路径 /测试数据目录绝对路径`；该包固定使用测试目录、独立标识和非持久网页存储，不作为正式安装包。
+```sh
+python3 mac/release.py prepare --source /审查导出绝对路径 --output /新包绝对路径
+python3 /新包绝对路径/mac/release.py verify --package /新包绝对路径
+mkdir -p "$HOME/Applications"
+python3 /新包绝对路径/mac/release.py install --package /新包绝对路径 --apps "$HOME/Applications" --setup --python /python3.13绝对路径
+python3 /新包绝对路径/mac/release.py verify --package /新包绝对路径 --runtime "$HOME/Library/Application Support/Mimi/runtime/bin/python3"
+```
 
-首次启动填写服务商、模型、密钥和已存在的工作目录，运行时负责校验与私有保存。可修改现有服务商、模型及工作目录；密钥留空时仅保留有效旧密钥。更新保留恢复副本，须由用户明确重新启动后生效，不会自动停止现有服务。菜单提供打开日志、启动、重连和明确的重新启动；关闭窗口会让自己的服务继续运行，重新启动会提示运行中任务可能中断。重连同时核对已记录的进程启动身份和端口监听者。数据及已接受任务保存在数据目录；崩溃或主动重启后的任务恢复仍须物理验收。
+安装需要 Python 3.11–3.13、pip，并需联网获取依赖及校验后的固定内核。若已有对应固定归档，可传入 `--kernel-archive /归档绝对路径.tar.gz`；现有 harness 仍会核验固定 SHA-256。安装拒绝覆盖已有状态。失败可能留下部分私有目录，应先保留排查，再用新目录重试；不要覆盖已有数据。默认目录为 `~/Library/Application Support/Mimi`。Finder 隔离验收时，构建加入 `--test-home /简短测试目录绝对路径`，安装时传入相同的 `--home`；该包使用独立标识和非持久网页存储。路径过长可能超过 Unix socket 限制。
 
-组装后的本地准备包采用 ad hoc 签名并通过严格签名校验，但没有 Developer ID、未公证，尚未通过 Gatekeeper 分发验收。应用会先登录经过身份核验的本地服务再打开工作区。文件选择、下载位置和原生通知需结合实际操作与授权进行物理测试；页面就绪不代表服务商可用或任务完成。
+`release-manifest.json` 记录实际源码树哈希、内核固定版本、可执行文件哈希、架构、二进制最低 macOS、应用标识及直接依赖；`verify` 核验源码和脚本哈希、签名，并使用应用相同的私有验证工具路径检查所选运行时和依赖。本地包为 ad hoc 签名，未使用 Developer ID、未公证；签名校验不等于 Gatekeeper 验收。首次配置使用现有校验，修改后须主动重新启动才生效。停止会提示任务可能中断；关闭窗口会让服务继续运行。日志和重连在菜单中。本地登录、文件选择、下载和通知需物理验收，不能以无界面请求代替。
 
-隔离测试数据目录应保持路径简短，以免超过 macOS Unix socket 路径限制而无法启动。
+可选工具可使用 [Homebrew](https://docs.brew.sh/Installation) 的 `brew install node@22 poppler ffmpeg` 安装（[Node 22](https://formulae.brew.sh/formula/node@22)、[Poppler](https://formulae.brew.sh/formula/poppler)、[FFmpeg](https://formulae.brew.sh/formula/ffmpeg)）。安装时会发现已知位置的可执行文件，在秘秘私有目录记录已验证的绝对路径、版本及哈希。Finder 启动只使用逐项验证的私有工具入口和系统路径，不修改全局 PATH 或 HOME。工具菜单显示已配置及缺失项，可选择 Node。缺少 Node 时会提示交互卡片不可用；文件变化或失效后需重新配置，并在需要时重新启动。Hermes 浏览器自动化还需适配后端，例如 [agent-browser](https://agent-browser.dev/installation)：`brew install agent-browser` 后执行 `agent-browser install`，会下载浏览器；仅发现 Chrome 不代表后端可用。可选航班 provider 使用独立的 `backend/adapters/flight_compare/requirements-provider.txt` 和 Python 环境；若审查导出包含该文件，可执行以下命令准备其依赖和浏览器（需要联网）：
+
+```sh
+MIMI_SOURCE="$HOME/Applications/Mimi.app/Contents/Resources/source"
+/python3.13绝对路径 -m venv "$HOME/Library/Application Support/Mimi/optional-flight"
+"$HOME/Library/Application Support/Mimi/optional-flight/bin/python3" -m pip install -r "$MIMI_SOURCE/backend/adapters/flight_compare/requirements-provider.txt"
+"$HOME/Library/Application Support/Mimi/optional-flight/bin/python3" -m playwright install chromium
+```
+
+上述浏览器安装参照 [Playwright 说明](https://playwright.dev/python/docs/browsers)；host 绑定及产品集成仍须单独验证。可选环境不包含在 Mimi 状态备份中。
+
+### 工具配置与检查
+
+应用的 **工具** 菜单显示已配置及缺失的工具，并可选择 Node。PDF、媒体和浏览器等可选工具可通过已安装助手配置；以下命令只操作指定的秘秘私有目录：
+
+```sh
+MIMI_HOME="$HOME/Library/Application Support/Mimi"
+MIMI_APP="$HOME/Applications/Mimi.app"
+MIMI_PY="$MIMI_HOME/runtime/bin/python3"
+"$MIMI_PY" "$MIMI_APP/Contents/Resources/tools.py" --home "$MIMI_HOME" discover
+"$MIMI_PY" "$MIMI_APP/Contents/Resources/tools.py" --home "$MIMI_HOME" status
+"$MIMI_PY" "$MIMI_APP/Contents/Resources/tools.py" --home "$MIMI_HOME" configure --tool node=/node绝对路径 --tool pdftotext=/pdftotext绝对路径 --tool pdfinfo=/pdfinfo绝对路径
+"$MIMI_PY" "$MIMI_APP/Contents/Resources/tools.py" --home "$MIMI_HOME" install-ffmpeg
+"$MIMI_PY" /包绝对路径/mac/verify_tools.py --home "$MIMI_HOME" --source "$MIMI_APP/Contents/Resources/source"
+```
+
+FFmpeg 为按需安装：下载并校验固定 SHA-256 的 arm64 macOS wheel，安装到私有目录；不包含 `ffprobe`。已有 ffprobe 或浏览器工具可通过 `--tool ffprobe=/绝对路径` 或 `--tool agent-browser=/绝对路径` 注册。程序必须可执行，助手会记录版本和 SHA-256；文件变化或消失后会排除该入口，直到重新配置。其他应用缓存中的依赖可能因更新而消失。工具配置和可选二进制位于 `state` 外，不包含在状态备份中；同目录升级及回滚会保留它们，必要时需另行安装或重新注册。工具检查通过不等于物理 UI 验收。
 
 ### 本地维护与升级
 
@@ -154,10 +186,14 @@ mkdir -m 700 "$HOME/Mimi Private Backups"
 
 每次使用新备份文件名并保护私有备份目录：归档包含配置、密钥及状态，但没有加密。备份检查实例身份、监听进程和打开的文件；服务运行、身份不明、状态包含链接或特殊文件时会拒绝。备份包含自有状态、内核及自定义内容，不包含 Python 运行时或外部工作目录，请单独备份工作目录文件。崩溃后可能留下 socket，需要 owner 排查，不要自动删除。
 
-停止服务并验证备份后，从配套审查导出包构建新应用（`mac/build.sh /输出绝对路径 /导出绝对路径`），用 `python3 mac/install.py /输出绝对路径/Mimi.app "$HOME/Applications"` 安装。安装器保留旧应用，不替换数据目录或 Python 运行时。启动新版并验证功能；需要回滚应用时，先停止服务，再用同一安装器安装保留的旧版，并保留当前版本。如需回滚状态，停止服务后执行：
+停止服务并验证备份后，使用 `mac/release.py prepare` 生成新包，再执行 `python3 /新包绝对路径/mac/release.py install --package /新包绝对路径 --apps "$HOME/Applications"`，不加 `--setup`。安装前会检查当前 Python 版本、直接固定依赖、已安装内核声明的依赖、pip 一致性及内核版本；不匹配时中止升级并保留数据。安装器保留旧应用，不替换数据目录或运行时。启动新版并验证；回滚时先停止服务，执行 `python3 /新包绝对路径/mac/release.py rollback --previous /保留路径/Mimi.previous-标识.app --apps "$HOME/Applications"`，保留路径由安装命令打印。回滚同样检查旧版源码的内核和依赖与现有运行时的兼容性，并保留被替换的应用。如需回滚状态，停止服务后执行：
 
 ```sh
 "$MIMI_PY" -m deploy.mimi_cli.mimi_maintenance --home "$MIMI_HOME" restore --archive "$HOME/Mimi Private Backups/before-upgrade.tar.gz" --replace
 ```
 
 恢复会先验证私有归档、路径类型及逐文件哈希，然后替换，并在旁边保留替换前的状态与配置。**当前仅支持恢复到原数据目录路径**；迁移到其他路径需要尚未实现的 Core 权限与 Native 路径迁移。原路径全新安装也须另行准备兼容运行时。上述命令尚未证明恢复中途被中断或所有数据库损坏情况的恢复。
+
+跨目录及跨用户恢复不受支持。`portable-preflight` 只检查归档，不会恢复或激活数据。
+
+安装器对可捕获的替换失败会恢复旧应用；若进程或机器恰好在目录重命名之间中断，尚无自动事务日志，应保留并检查 `Mimi.previous-…` 和数据目录后手动恢复。恢复状态的异常回滚不等于断电恢复已验证。

@@ -153,6 +153,76 @@ def backup(home, destination):
         os.close(lock)
 
 
+def portable_preflight(home, archive_path, workspace=None):
+    """Verify archive member paths and hashes and report prerequisites, without writing."""
+    archive_path = Path(archive_path).expanduser().resolve(strict=True)
+    info = archive_path.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError('private_archive_required')
+    if workspace is not None:
+        mapped = Path(workspace).expanduser()
+        if not mapped.is_absolute() or not mapped.is_dir(): raise ValueError('mapped_workspace_must_be_existing_absolute_directory')
+        mapped = mapped.resolve(strict=True)
+    else:
+        mapped = None
+    with tarfile.open(archive_path, 'r:gz') as tar:
+        members = tar.getmembers(); names = [m.name for m in members]
+        if len(names) != len(set(names)) or 'manifest.json' not in names: raise ValueError('invalid_archive_entries')
+        meta = tar.getmember('manifest.json')
+        if not meta.isfile() or meta.size > 8*1024*1024: raise ValueError('invalid_manifest')
+        manifest = json.load(tar.extractfile(meta))
+        if not isinstance(manifest, dict) or manifest.get('version') != 1: raise ValueError('invalid_manifest')
+        old_value = manifest.get('original_home')
+        if not isinstance(old_value, str) or not Path(old_value).is_absolute() or '..' in Path(old_value).parts: raise ValueError('invalid_archive_home')
+        old = Path(os.path.realpath(old_value)); expected = manifest.get('files')
+        if not isinstance(expected, dict) or 'config.json' not in expected: raise ValueError('invalid_manifest')
+        seen = {}; config_bytes = None
+        for member in members:
+            if member.name == 'manifest.json': continue
+            parts = Path(member.name).parts
+            if not parts or Path(member.name).is_absolute() or any(x in ('.','..') for x in parts) or parts[0] not in ('state','config.json') or (parts[0] == 'config.json' and len(parts) != 1): raise ValueError('invalid_archive_path')
+            if not (member.isfile() or member.isdir()): raise ValueError('archive_special_file')
+            if member.isdir(): continue
+            if member.name not in expected or member.size > 20*1024**3: raise ValueError('archive_file_not_manifested')
+            if member.name == 'config.json' and member.size > 1024*1024: raise ValueError('archive_config_too_large')
+            digest = hashlib.sha256(); size = 0; chunks = []
+            with tar.extractfile(member) as stream:
+                for chunk in iter(lambda: stream.read(1024*1024),b''):
+                    digest.update(chunk); size += len(chunk)
+                    if member.name == 'config.json': chunks.append(chunk)
+            actual = {'size':size,'sha256':digest.hexdigest()}
+            if expected[member.name] != actual: raise ValueError('archive_hash_mismatch')
+            seen[member.name] = actual
+            if member.name == 'config.json': config_bytes = b''.join(chunks)
+        if set(seen) != set(expected) or 'state' not in names: raise ValueError('archive_files_missing')
+        required = ['state/mimi-setup.json', 'state/authority/local-password', 'state/authority/issuer.key', 'state/authority/native-bearer', 'state/kernel/run_agent.py', 'state/native-tools/native-prepared.json']
+        if any(name not in seen for name in required): raise ValueError('archive_mimi_components_missing')
+        config = json.loads(config_bytes)
+        if not isinstance(config, dict) or config.get('version') != 1: raise ValueError('archive_config_invalid')
+        key = config.get('provider_key_file')
+        if key:
+            if not isinstance(key,str) or not Path(key).is_absolute(): raise ValueError('archive_key_invalid')
+            try: key_relative = Path(os.path.realpath(key)).relative_to(old)
+            except ValueError: raise ValueError('archive_key_outside_home')
+            if not key_relative.parts or key_relative.parts[0] != 'state' or str(key_relative) not in seen: raise ValueError('archive_key_missing')
+        old_workspace = config.get('workspace')
+        if not isinstance(old_workspace,str) or not Path(old_workspace).is_absolute(): raise ValueError('archive_workspace_invalid')
+        try:
+            rel = Path(os.path.realpath(old_workspace)).relative_to(old/'state')
+            internal = True
+        except ValueError:
+            internal = False; rel = None
+        if mapped is None and not internal:
+            return {'state':'needs_input','reason':'workspace_mapping_required', 'target_home':str(home), 'files_verified':len(seen)}
+        if mapped is None and str(Path('state')/rel) not in names: raise ValueError('archive_workspace_directory_missing')
+        target_workspace = mapped if mapped is not None else home/'state'/rel
+        controls = {'state/core.db.memory-control.json', 'state/core.db.memory-authority.json'}
+        if 'state/core.db' in seen and not controls.issubset(seen): raise ValueError('archive_core_continuity_missing')
+        return {'state':'blocked', 'reason':'core_authority_relocation_hook_required',
+                'target_home':str(home), 'target_has_existing_data':(home/'state').exists() or (home/'config.json').exists(), 'workspace':str(target_workspace), 'files_verified':len(seen), 'source_currentness':'not_compared',
+                'next':'A trusted Core host must reconcile and transfer current authority before activation.'}
+
+
 def restore(home, archive_path, replace=False):
     """Restore only to the archive's original home; retain replaced data."""
     archive_path = Path(archive_path).expanduser().resolve(strict=True)
@@ -247,11 +317,12 @@ def main():
     sub.add_parser('diagnose'); sub.add_parser('stop')
     b=sub.add_parser('backup'); b.add_argument('--output',required=True)
     r=sub.add_parser('restore'); r.add_argument('--archive',required=True); r.add_argument('--replace',action='store_true')
+    p=sub.add_parser('portable-preflight'); p.add_argument('--archive',required=True); p.add_argument('--workspace')
     args=parser.parse_args()
     try:
         home=home_dir(args.home)
-        result=diagnose(home) if args.command=='diagnose' else stop(home) if args.command=='stop' else backup(home,args.output) if args.command=='backup' else restore(home,args.archive,args.replace)
-        print(json.dumps(result)); return 0
+        result=diagnose(home) if args.command=='diagnose' else stop(home) if args.command=='stop' else backup(home,args.output) if args.command=='backup' else portable_preflight(home,args.archive,args.workspace) if args.command=='portable-preflight' else restore(home,args.archive,args.replace)
+        print(json.dumps(result)); return 2 if result.get('state') in ('blocked', 'needs_input') else 0
     except (ValueError, OSError, KeyError, TypeError, EOFError, UnicodeDecodeError, sqlite3.Error, tarfile.TarError) as error:
         print('Mimi maintenance: '+str(error),file=sys.stderr); return 1
 

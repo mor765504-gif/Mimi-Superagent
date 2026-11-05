@@ -7,7 +7,8 @@ import pytest
 from deploy.mimi_cli import mimi_maintenance as m
 
 @pytest.fixture
-def home(tmp_path):
+def home(tmp_path, monkeypatch):
+    monkeypatch.setattr(m, 'listeners', lambda port=18260: set())
     h=tmp_path/'home'; h.mkdir(mode=0o700); (h/'state').mkdir(mode=0o700)
     (h/'state'/'authority').mkdir(mode=0o700)
     (h/'state'/'kernel').mkdir(mode=0o700); (h/'state'/'kernel'/'run_agent.py').write_text('# fixture')
@@ -61,3 +62,42 @@ def test_failed_restore_rolls_back(home,tmp_path,monkeypatch):
     with pytest.raises(OSError,match='injected'): m.restore(home,archive,True)
     assert (home/'state'/'data').read_text()=='current'
     assert Path(json.loads((home/'config.json').read_text())['provider_key_file']).read_text()=='private'
+
+
+def test_portable_preflight_blocks_without_core_handoff_and_keeps_target_empty(home,tmp_path):
+    cfg=home/'config.json'; data=json.loads(cfg.read_text()); data['workspace']=str(home/'state'); cfg.write_text(json.dumps(data))
+    archive=tmp_path/'portable.tgz'; m.backup(home,archive)
+    target=tmp_path/'target';target.mkdir(mode=0o700)
+    result=m.portable_preflight(target,archive)
+    assert result['state']=='blocked' and result['reason']=='core_authority_relocation_hook_required'
+    assert result['workspace']==str(target/'state')
+    assert list(target.iterdir())==[]
+
+
+def test_portable_preflight_requires_external_workspace_mapping(home,tmp_path):
+    external=tmp_path/'outside';external.mkdir()
+    cfg=home/'config.json';data=json.loads(cfg.read_text());data['workspace']=str(external);cfg.write_text(json.dumps(data))
+    archive=tmp_path/'portable.tgz';m.backup(home,archive)
+    target=tmp_path/'target';target.mkdir(mode=0o700)
+    result=m.portable_preflight(target,archive)
+    assert result['state']=='needs_input' and result['reason']=='workspace_mapping_required'
+    result=m.portable_preflight(target,archive,workspace=str(external))
+    assert result['state']=='blocked' and result['workspace']==str(external.resolve())
+    assert list(target.iterdir())==[]
+
+
+def test_portable_preflight_rejects_hash_mismatch(home,tmp_path):
+    cfg=home/'config.json';data=json.loads(cfg.read_text());data['workspace']=str(home/'state');cfg.write_text(json.dumps(data))
+    archive=tmp_path/'portable.tgz';m.backup(home,archive)
+    altered=tmp_path/'altered.tgz'
+    with tarfile.open(archive,'r:gz') as original, tarfile.open(altered,'w:gz') as out:
+        for item in original.getmembers():
+            if item.isfile():
+                raw=original.extractfile(item).read()
+                if item.name=='state/data': raw=b'X'+raw[1:]
+                out.addfile(item,io.BytesIO(raw))
+            else: out.addfile(item)
+    altered.chmod(0o600)
+    target=tmp_path/'target';target.mkdir(mode=0o700)
+    with pytest.raises(ValueError,match='archive_hash_mismatch'): m.portable_preflight(target,altered)
+    assert list(target.iterdir())==[]

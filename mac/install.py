@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install an unsigned Mimi.app into an explicit directory; preserve old versions."""
+"""Install a Mimi app into an explicit directory; preserve old versions."""
 import argparse
 import os
 from pathlib import Path
@@ -10,7 +10,7 @@ import uuid
 
 def install(source, destination):
     source, destination = Path(source).resolve(strict=True), Path(destination).resolve(strict=True)
-    if source.name != 'Mimi.app' or not (source / 'Contents/MacOS/Mimi').is_file() or not (source / 'Contents/Info.plist').is_file():
+    if not (source.name == 'Mimi.app' or (source.name.startswith('Mimi.previous-') and source.name.endswith('.app'))) or not (source / 'Contents/MacOS/Mimi').is_file() or not (source / 'Contents/Info.plist').is_file():
         raise ValueError('source is not a complete Mimi.app')
     if not destination.is_dir() or destination == source or source in destination.parents:
         raise ValueError('invalid destination')
