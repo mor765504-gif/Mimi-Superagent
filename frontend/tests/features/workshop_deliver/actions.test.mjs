@@ -138,3 +138,13 @@ test('native run artifact action resolves a real output_ref without a task panel
   assert.equal(calls[1].options.body.task_id,'t1');
 });
 test('English delivery distinguishes accepted, unknown and verified delivery',()=>{const {ctx}=setup();ctx.root.ownerDocument={documentElement:{lang:'en'}};const accepted=renderDelivery({...base,state:'ACCEPTED'},{at:4},ctx),unknown=renderDelivery({...base,state:'UNKNOWN'},{at:4},ctx),success=renderDelivery({...base,state:'SUCCEEDED',observed_version:'new',result_refs:['receipt']},{at:4},ctx);assert.match(accepted,/Accepted for processing/);assert.doesNotMatch(accepted,/Delivered<\/span>/);assert.match(unknown,/Outcome unknown/);assert.match(success,/Delivery succeeded/);assert.match(success,/Delivered<\/span>/);assert.match(success,/receipt/);});
+
+test('GitHub status only reads the existing snapshot; refresh stays explicit',async()=>{
+  const calls=[];const {ctx}=setup(async(path,options)=>{calls.push({path,options});return {status:'unknown',reason:'not_refreshed'};});
+  await feature.mount(ctx);
+  const result=await feature.actions['delivery-github']({id:'t1',dataset:{v:'status'}},ctx);
+  assert.equal(result.reason,'not_refreshed');
+  assert.deepEqual(calls.map(c=>c.path.split('/workshop_deliver/')[1]),['github?task_id=t1']);
+  assert.equal(calls[0].options,undefined);
+  assert.match(renderDelivery(base,{at:4},ctx),/data-v="status"/);
+});

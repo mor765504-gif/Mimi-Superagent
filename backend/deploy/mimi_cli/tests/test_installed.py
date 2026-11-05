@@ -669,6 +669,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'deploy/mimi_cli/ui26_asr_authority.py',
             'adapters/multimodal/ui26_asr.py',
             'core/assisthub_core/ui26_material_authority.py',
+            'deploy/mimi_cli/mimi_monitor_features.py',
             'deploy/mimi_cli/mimi_workshop.py',
             'deploy/mimi_cli/mimi_workshop_acceptance.py',
             'deploy/mimi_cli/mimi_workshop_delivery.py',

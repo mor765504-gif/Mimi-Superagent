@@ -163,4 +163,4 @@ PYMODEL
 
 在秘秘私有目录的 `state/monitor-config.json` 写入且仅写入 `{"version":1,"scope":["PRINCIPAL","PROFILE"],"repo":"OWNER/REPOSITORY","pull":12}`，将身份、配置和目标替换为实际当前值。已有私有 `state/workshop-config.json` 的 `repo_id` 须与该 `OWNER/REPOSITORY` 相同，其余设置保留。两份文件必须由运行用户拥有，权限为 `0600`。缺少监控配置时保持未配置；身份或项目不符会拒绝启动。修改前保留旧文件，修改后显式重启；移除监控配置并重启可关闭此可选绑定。
 
-GitHub 刷新需要可信宿主已有认证的 `gh`，仅读取指定拉取请求。原有当前任务、会话和 Git candidate 接受校验仍生效；读取状态及刷新不要求配置交付目标，不执行合并、推送或外部交付。观测带时间戳，需显式刷新，不代表 CI 成功。凭据留在宿主现有认证存储中。
+GitHub 刷新需要可信宿主已有认证的 `gh`，仅读取指定拉取请求。 Finder 启动前，通过已安装的 `tools.py --home "$MIMI_HOME" configure --tool gh=/gh/绝对路径` 注册后重启；应用使用经过验证的私有工具槽，不依赖终端 PATH。原有当前任务、会话和 Git candidate 接受校验仍生效；读取状态及刷新不要求配置交付目标，不执行合并、推送或外部交付。观测带时间戳，需显式刷新，不代表 CI 成功。凭据留在宿主现有认证存储中。

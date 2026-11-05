@@ -124,8 +124,9 @@ function renderFeature(ctx, state) {
   const inScope = sub === 'workers' || sub?.startsWith('wk:') || sub?.startsWith('tk:') || (!sub && view === 'c0');
   if (!inScope) return;
   const section = body.ownerDocument.createElement('section'); section.dataset.u17 = '';
+  const monitorNav = `<div class="three two"><button data-act="pools">${ui('配额与用量','Quota and usage')}</button></div>`;
   if (!state.snapshot) {
-    section.innerHTML = `<p class="ro" role="status">${state.error?e(bindingReason(state.error)):ui('读取工坊状态中…','Loading workshop state…')}</p>
+    section.innerHTML = monitorNav + `<p class="ro" role="status">${state.error?e(bindingReason(state.error)):ui('读取工坊状态中…','Loading workshop state…')}</p>
       <button data-act="workshop:refresh">${ui('读取工坊','Load workshop')}</button>`;
     body.prepend(section); return;
   }
@@ -153,7 +154,7 @@ function renderFeature(ctx, state) {
     if (state.error) body.insertAdjacentHTML('afterbegin', `<p class="ro" role="alert">${e(state.error)}${ui('；以下为旧观察','; observations below are stale')}</p>`);
     return;
   }
-  section.innerHTML = (state.error ? `<p class="ro" role="alert">${e(state.error)}${ui('；以下为旧观察','; observations below are stale')}</p>` : '') + `<p class="ro">${ui('工坊','Workshop')}: ${e(snapshot.repo_id)}</p>` + overviewHTML(snapshot) +
+  section.innerHTML = monitorNav + (state.error ? `<p class="ro" role="alert">${e(state.error)}${ui('；以下为旧观察','; observations below are stale')}</p>` : '') + `<p class="ro">${ui('工坊','Workshop')}: ${e(snapshot.repo_id)}</p>` + overviewHTML(snapshot) +
     `<div class="three two"><button data-act="workshop:refresh">${ui('刷新观察','Refresh observations')}</button></div>`;
   if (sub?.startsWith('tk:') || (!sub && view === 'c0')) {
     const tasks = sub?.startsWith('tk:') ? snapshot.tasks.filter(t => t.spec.task_id === sub.slice(3)) : snapshot.tasks;

@@ -22,6 +22,7 @@ class ProductRuntime:
         self.core = self.invocation = self.attached = self.kernel = self.enterprise = None
         self.loop = self.thread = self.ui_cleanup = self.routines = self.meeting_cleanup = self.connection_cleanup = self.workshop_cleanup = self.native_browser_bridge = self.inbox_cleanup = self.asr_ordinary = self.asr_meeting = self.ingress_drain = self.link_mount = self.org_cleanup = None
         self.materials_mount = None
+        self.monitor_cleanup = None
         self.routine_close_result = None
         self.alive = False
         self.mcp_started = False
@@ -405,9 +406,23 @@ class ProductRuntime:
                 raise ValueError('workshop_configuration_invalid')
             repo_id = workshop_config.get('repo_id', 'mimi-workspace')
             native_gateway = self.kernel.runner._mimi_orchestration
+            monitor_path = root/'monitor-config.json'
+            monitor_github = None
+            if monitor_path.exists():
+                from .mimi_monitor_features import MonitorConfig, bind as bind_monitor
+                monitor_config = MonitorConfig.from_mapping(json.loads(self._private(monitor_path)))
+                if monitor_config.scope != tuple(scope):
+                    raise ValueError('monitor_scope_must_match_current_c1')
+                # Both project identifiers are trusted host configuration, never UI input.
+                if workshop_config.get('repo_id') != monitor_config.repo:
+                    raise ValueError('monitor_repo_must_match_workshop_repo_id')
+                monitor_github, self.monitor_cleanup = bind_monitor(app,
+                    profiles=app.services['mimi_profiles'], native_gateway=native_gateway,
+                    config=monitor_config)
             workshop_args = dict(core_host=self.core.services, profile_host=app.services['mimi_profiles'],
                 native=native_gateway.runtime, scope=scope, workspace=workspace, repo_id=repo_id,
-                state_dir=root, execution_profiles=native_gateway.policy.config.get('execution_profiles', {}))
+                state_dir=root, execution_profiles=native_gateway.policy.config.get('execution_profiles', {}),
+                delivery_github=monitor_github)
             try:
                 # Install a baseline without authorizing any acceptance or target.
                 workshop_options, workshop_cleanup = build_workshop(**workshop_args)
@@ -744,6 +759,8 @@ class ProductRuntime:
             self.org_cleanup(); self.org_cleanup = None
         if self.workshop_cleanup is not None:
             self.workshop_cleanup(); self.workshop_cleanup = None
+        if self.monitor_cleanup is not None:
+            self.monitor_cleanup(); self.monitor_cleanup = None
         if self.meeting_cleanup is not None:
             self.meeting_cleanup(); self.meeting_cleanup = None
         # Do not close the Store if a bridge or native shutdown reports failure.
