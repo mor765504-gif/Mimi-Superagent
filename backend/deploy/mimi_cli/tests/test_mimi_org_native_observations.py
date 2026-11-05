@@ -1,0 +1,110 @@
+"""Controlled native events through real Runtime, Executor, C1, Core and App; no provider."""
+import asyncio
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+
+from assisthub_core.store import Store as CoreStore
+from assisthub_core.ui26_profiles import NativeReadback
+from mimi_orchestration.schema import migrate
+from mimi_orchestration.store import Store
+from mimi_orchestration.runtime import Runtime
+from mimi_orchestration.native_executor import NativeExecutor, migration_sql
+from mimi_orchestration.native_bridge import HermesNativeBridge
+from server.app import App, Request
+from server.shared.profiles_host import ProfilesHost
+from server.shared.transport import ApiError
+from server.features.org_actual.feature import register
+from deploy.mimi_cli.mimi_org_native_observations import install
+
+
+class NativeObservationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_event_to_u16_and_revocation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); core=CoreStore(root/'core.db',root/'blobs'); self.addCleanup(core.close)
+            host=SimpleNamespace(store=core); scope=('owner','default'); auth={'authenticated':True,'principal':'owner','profile':'default'}
+            peer=object(); profiles=ProfilesHost(host,selectors={scope:'sel'},identity_for=lambda _:auth,
+                scopes={scope:dict(bindings={'mimi':'default'},config_revision='1',native_port=peer,
+                    clients={'default':object()},issuer_id='test',issuer_key=b'x'*32)})
+            c1=profiles.services[scope]; reserve=c1.reserve('mimi','create'); created=c1.mark_native_attempt(peer,reserve['route_id'],reserve['revision'])
+            route=c1.complete_native(peer,NativeReadback(created['route_id'],created['attempt_id'],created['native_sid'],'default','created'),created['revision'])
+            sid=route['native_sid']; path='/api/sessions/'+sid+'/chat'
+            turn=c1.issue_turn(peer,'turn',sid,'POST',path,b'{}'); admission=c1.admit_turn(peer,turn,sid,'default','POST',path,b'{}')
+            conn=sqlite3.connect(root/'native.db',check_same_thread=False); self.addCleanup(conn.close)
+            migrate(conn)
+            for sql in migration_sql(): conn.execute(sql)
+            conn.commit(); store=Store(conn); epoch=store.acquire_writer('test')
+            class Client:
+                def call(self, requested, operation, **args):
+                    assert requested == list(scope) and operation == 'validate'
+                    return c1.validate_operation(peer,args['operation_id'])
+            class Policy:
+                runner=SimpleNamespace(_ui26_native_client=Client())
+                def resolve(self, task): return {'resource_capacities':{'cpu':10}}
+            policy=Policy(); bridge=HermesNativeBridge(asyncio.get_running_loop(),lambda _: {})
+            bridge.preflight=lambda _:None
+            bridge.start=lambda *args:None  # Controlled launch; event/Runtime/Executor are real.
+            runtime=Runtime(store,None,writer_epoch=epoch,resolve_binding=policy.resolve)
+            executor=NativeExecutor(conn,bridge,runtime.record_native_event); runtime.adapter=executor
+            seats={'seats':[{'id':'mimi','name':'Mimi','parent':None,'layer':'apex','status':'active'},
+                            {'id':'worker','name':'Worker','parent':None,'layer':'core','status':'active'}]}
+            registry=root/'registry.json'; registry.write_text(json.dumps(seats)); obs=root/'placeholder'; obs.write_text('')
+            config=dict(registry_path=registry,registry_source_id='test-registry',observations_path=obs,
+                observation_source_id='controlled-native',write_enabled=True,source_kind='fixture',profile_seats={'worker-profile':'worker'})
+            app=App(services={'org_formal':{'sentinel':True}},fixture=True); app.set_auth_provider(lambda _:auth); register(app)
+            cleanup=install(app=app,native=runtime,profile_host=profiles,core_host=host,scope=scope,config=config)
+            self.addCleanup(cleanup)
+            def request(method,body=None):
+                suffix='snapshot' if method=='GET' else 'decisions'
+                return app.handle(Request(method,'/api/features/org_actual/'+suffix,{}, {},json=body))[1]
+            ctx=dict(principal_ref='owner',scope_ref='s',origin_event_id='controlled',writer_epoch=epoch,
+                     ui26_turn_ref={'scope':list(scope),'operation_id':admission['operation_id']})
+            nodes=[dict(node_key='n'+str(i),goal='controlled',context_refs=[],result_rule={'kind':'native_check','name':'check'},
+                        execution_profile_ref='worker-profile',environment_ref='work',resource_claims={'cpu':1}) for i in range(6)]
+            refs=runtime.submit_plan(ctx,'plan',1,nodes,[])['refs']
+            for _ in range(3): await runtime.pump()
+            attempts=[store.get('attempts',store.get('tasks',tid)['current_attempt']) for tid in refs.values()]
+            self.assertTrue(all(a and a['native_ref'] for a in attempts))
+            # Existing uninstrumented fact stays uninstrumented on replay.
+            original=executor.event; cleanup(); legacy=executor.event(attempts[0]['attempt_id'],'execution_started',{})
+            cleanup=install(app=app,native=runtime,profile_host=profiles,core_host=host,scope=scope,config=config); self.addCleanup(cleanup)
+            self.assertEqual(executor.event(attempts[0]['attempt_id'],'execution_started',{}),legacy)
+            for attempt in attempts[1:]:
+                event=executor.event(attempt['attempt_id'],'execution_started',{})
+                self.assertEqual(event['org_capture'],'native-event-hook-v1')
+                self.assertEqual(executor.event(attempt['attempt_id'],'execution_started',{}),event)
+            snap=request('GET'); self.assertEqual(snap['history']['counts'][0]['count'],5)
+            self.assertEqual(snap['history']['coverage']['status'],'unknown')
+            self.assertTrue(any(d['reason']=='missing_identity_or_time' for d in snap['history']['diagnostics']))
+            proof=snap['history']['counts'][0]['evidence'][0]['evidence_ref']
+            self.assertIn(':execution_started',proof)
+            self.assertEqual(snap['history']['counts'][0]['evidence'][0]['native_proof']['operation_id'], admission['operation_id'])
+            self.assertEqual(len(snap['proposals']),1)
+            proposal=snap['proposals'][0]
+            body=dict(proposal_id=proposal['proposal_id'],choice='accept',expected_version=proposal['revision'],
+                      expected_registry_version=snap['registry_version'],request_key='accept')
+            accepted=request('POST',body)
+            self.assertEqual(json.loads(registry.read_text())['seats'][1]['called_via'],['mimi'])
+            self.assertEqual(request('GET')['decisions'][0]['state'],'committed')
+            with self.assertRaises(ApiError) as cm: request('POST',dict(body,request_key='stale'))
+            self.assertEqual(cm.exception.code,'VERSION_CONFLICT')
+            cleanup()
+            executor=NativeExecutor(conn,bridge,runtime.record_native_event); runtime.adapter=executor
+            cleanup=install(app=app,native=runtime,profile_host=profiles,core_host=host,scope=scope,config=config); self.addCleanup(cleanup)
+            await executor.replay_events()
+            self.assertEqual(request('GET')['history']['counts'][0]['count'],5)
+            self.assertEqual(app.services['org_formal'],{'sentinel':True})
+            saved_adapter=runtime.adapter; runtime.adapter=None
+            with self.assertRaises(ApiError) as cm: request('GET')
+            self.assertEqual(cm.exception.code,'ORG_NATIVE_SOURCE_CHANGED')
+            runtime.adapter=saved_adapter
+            c1.revoke(peer,route['route_id'],route['revision'])
+            with self.assertRaises(ApiError) as cm: request('GET')
+            self.assertEqual(cm.exception.code,'ORG_SOURCE_AUTH_CHANGED')
+            cleanup(); self.assertNotIn('org_actual',app.services)
+
+if __name__=='__main__': unittest.main()
