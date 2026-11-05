@@ -175,12 +175,21 @@ class NativeEnterpriseIdentityBindings:
                 raise PermissionError('enterprise_renewal_scope_changed')
             old_row = a.grants.get(previous_selector)
             if (old_row is None or old_row.get('binding') != old[0] or not old_row.get('active') or
-                    not a._alive(old_row['connection']) or 'ui26_native' not in old_row or
-                    'ui26_native' not in new_row or
+                    not a._alive(old_row['connection']) or
                     (new_row['event']['sender'], new_row['event']['profile']) != old[1] or
-                    native_binding['owner'] != principal or native_binding['chat'] != session or
-                    native_binding['generation'] != generation or
-                    old[0]['owner'] != principal or old[0]['chat'] != session):
+                    native_binding['chat'] != session or old[0]['chat'] != session):
+                raise PermissionError('enterprise_renewal_source_changed')
+            if 'ui26_native' in old_row and 'ui26_native' in new_row:
+                if (native_binding['owner'] != principal or old[0]['owner'] != principal or
+                        native_binding['generation'] != generation):
+                    raise PermissionError('enterprise_renewal_source_changed')
+            elif 'ui26_asr' in old_row and 'ui26_asr' in new_row:
+                old_selection = old_row['ui26_asr']['selection']
+                new_selection = new_row['ui26_asr']['selection']
+                if (old[0]['owner'] != native_binding['owner'] or
+                        old_selection['session_id'] != session or new_selection['session_id'] != session):
+                    raise PermissionError('enterprise_renewal_source_changed')
+            else:
                 raise PermissionError('enterprise_renewal_source_changed')
             self._invalidate(previous_selector, 'binding_changed')
             self._entries.pop(previous_selector)

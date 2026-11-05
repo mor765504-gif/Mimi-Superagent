@@ -41,10 +41,20 @@ class MimiEnterprise:
         self.app = self.ownership = self.source = self.access = None
         self._session = self._native = self._authority = None
         self._retired_imports = {}
+        self._meeting_asr_bindings = {}
+        self._meeting_asr_current = {}
+        self._meeting_asr_actions = {}
         self._lock = threading.RLock()
 
-    def bind_core(self, core):
-        if self.core is not None or core.services.material_authority.verifier is not self.material_turn_verifier:
+    def bind_core(self, core, *, media_verifier=None):
+        verifier = core.services.material_authority.verifier
+        if media_verifier is None:
+            valid = verifier is self.material_turn_verifier
+        else:
+            from .mimi_media_features import MimiMediaVerifier
+            valid = (type(media_verifier) is MimiMediaVerifier and verifier is media_verifier
+                     and media_verifier.enterprise_verifier is self.material_turn_verifier)
+        if self.core is not None or not valid:
             raise ValueError('enterprise_core_verifier_mismatch')
         self.bindings = core.install_native_enterprise_bindings()
         self.core = core
@@ -223,6 +233,63 @@ class MimiEnterprise:
             event_id = str(rows[0]['id']) if rows else str(db.append_message(sid,'user',text,platform_message_id=marker))
         self.activate(auth,sid,event_id)
 
+    def grant_meeting_asr(self, identity, row, action, source_binding, journal):
+        """Grant the exact meeting effect from a durable current C1 action."""
+        from assisthub_core.enterprise_auth.grants import Grant, AuthoritySnapshot, FencedAuthorityPort
+        facts = self._identity()
+        if ((identity.get('principal'), identity.get('profile')) != (facts['principal'], facts['profile']) or
+                journal.ownership is not self.ownership):
+            raise PermissionError('current_meeting_identity_required')
+        journal.verify(identity, action)
+        target = journal.verify_meeting(identity, row)
+        generation = self.ownership.generation(identity, row['session_id'])
+        if generation != action['generation'] or source_binding['chat'] != row['session_id']:
+            raise PermissionError('current_meeting_session_required')
+        expires = datetime.now(timezone.utc) + timedelta(minutes=5)
+        grants = tuple(Grant(self.account, self.principal, 'owner', kind, obj, verb, expires, False)
+            for kind, obj, verb in (('enterprise','context','read'),
+                ('enterprise_meetings','asr_archive_commit','execute'),
+                ('enterprise_meetings','load_transcript','execute'),
+                ('transcript',target['transcript_id'],'read'), ('transcript',target['transcript_id'],'write')))
+        current = self._meeting_asr_current.get(row['session_id'])
+        if current is None:
+            provider = FencedAuthorityPort(AuthoritySnapshot(self.principal, True, grants), self.core.notification_fence)
+            self.bindings.register(source_binding, customer=self.account, principal=self.principal,
+                session=row['session_id'], generation=generation, role='owner', authority=provider)
+        else:
+            previous, old_generation, provider = current
+            if old_generation != generation:
+                raise PermissionError('current_meeting_generation_changed')
+            is_resume = self._meeting_asr_actions.get(row['session_id']) == action['action_id']
+            if is_resume:
+                # Resume is not a new user approval. Never regenerate revoked
+                # or expired grants and never extend their original lifetime.
+                snapshot = provider.current()
+                now = datetime.now(timezone.utc)
+                required = {(g.object_kind, g.object_id, g.action) for g in grants}
+                present = {(g.object_kind, g.object_id, g.action) for g in snapshot.grants
+                           if (g.domain,g.principal,g.role)==(self.account,self.principal,'owner')
+                           and not g.revoked and g.expires_at > now} if snapshot is not None and snapshot.active else set()
+                if not required <= present:
+                    raise PermissionError('current_meeting_authority_required')
+            self.bindings.renew(source_binding, previous_selector=previous, customer=self.account,
+                principal=self.principal, session=row['session_id'], generation=generation, authority=provider)
+            if not is_resume:
+                provider.replace(AuthoritySnapshot(self.principal, True, grants))
+            self._meeting_asr_bindings.pop(previous, None)
+        self._meeting_asr_bindings[source_binding['selector']] = provider
+        self._meeting_asr_current[row['session_id']] = (source_binding['selector'], generation, provider)
+        self._meeting_asr_actions[row['session_id']] = action['action_id']
+        return source_binding['selector']
+
+    def revoke_meeting_asr(self, selector):
+        if self._meeting_asr_bindings.pop(selector, None) is not None:
+            self.bindings.revoke(selector)
+        for sid, current in tuple(self._meeting_asr_current.items()):
+            if current[0] == selector:
+                self._meeting_asr_current.pop(sid, None)
+                self._meeting_asr_actions.pop(sid, None)
+
     def grant_import(self, auth, args, *, require_existing=False):
         from .mimi_enterprise_finance import admit_import
         return admit_import(self,auth,args,require_existing=require_existing)
@@ -292,6 +359,11 @@ class MimiEnterprise:
                 raise
 
     def close(self):
+        meeting = self.app.services.get('meeting_asr') if self.app is not None else None
+        if meeting is not None and getattr(meeting, 'enterprise', None) is self:
+            meeting.close()
+        for selector in tuple(self._meeting_asr_bindings):
+            self.revoke_meeting_asr(selector)
         if self.access is not None:
             self.access.close()
         with self._lock:

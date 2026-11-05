@@ -17,6 +17,35 @@ from .enterprise_meetings.asr_bridge import ASRAudioBoundsError, ASRIntentConfli
 from .material_authority import canonical
 from .service_host import ServiceRejected, ServiceUnavailable
 
+def _observe_webm_original(raw, ref):
+    """Independently re-decode the registered original; no provider assertions."""
+    import io
+    import av
+    if ref.kind != 'original' or ref.mime != 'audio/webm' or hashlib.sha256(raw).hexdigest() != ref.sha256:
+        raise PermissionError('webm_original_mismatch')
+    pcm_hash = hashlib.sha256()
+    frames = 0
+    with av.open(io.BytesIO(raw), mode='r') as container:
+        streams = list(container.streams)
+        if (len(streams) != 1 or streams[0].type != 'audio' or streams[0].codec_context.name != 'opus'
+                or not {'matroska', 'webm'}.intersection(container.format.name.split(','))):
+            raise PermissionError('webm_opus_required')
+        convert = av.AudioResampler(format='s16', layout='mono', rate=16000)
+        for frame in container.decode(streams[0]):
+            for output in convert.resample(frame):
+                frames += output.samples
+                pcm_hash.update(output.to_ndarray().tobytes())
+        for output in convert.resample(None):
+            frames += output.samples
+            pcm_hash.update(output.to_ndarray().tobytes())
+    if frames < 1:
+        raise PermissionError('empty_webm')
+    return dict(version='local-decoded-audio/1', original_sha256=ref.sha256,
+        original_mime='audio/webm', decoder='pyav', decoder_version=av.__version__,
+        sample_rate=16000, channels=1, format='s16', samples=frames,
+        decoded_sha256=pcm_hash.hexdigest(), total_frames=frames, source_sha256=ref.sha256)
+
+
 class ASRCompletion:
     def __init__(self, store, bindings, *, broker_socket=None, mm_root=None, mm_control_root=None, delegated_only=False):
         if bindings.fence is not store.notification_fence or bindings.material_authority.effect_fence is not store.notification_fence:
@@ -233,6 +262,12 @@ class ASRCompletion:
         version=coverage.get('version')
         if version=='host-wav-coverage/1':
             observed=wav_input(data,ref)
+            expected=dict(version=version,store_id=op.store_id,attempt=attempt,task_ref=task,original=original,
+                provider_binding_sha256=meta.get('binding_fingerprint'),input=observed,
+                parts=[dict(start_frame=0,end_frame=observed['total_frames'],input_sha256=observed['source_sha256'])],completion_sha256=digest(content))
+        elif version=='local-webm-opus-coverage/1':
+            if job.provider != 'local-whisper':raise PermissionError('local_provider_required')
+            observed=_observe_webm_original(data,ref)
             expected=dict(version=version,store_id=op.store_id,attempt=attempt,task_ref=task,original=original,
                 provider_binding_sha256=meta.get('binding_fingerprint'),input=observed,
                 parts=[dict(start_frame=0,end_frame=observed['total_frames'],input_sha256=observed['source_sha256'])],completion_sha256=digest(content))

@@ -248,7 +248,7 @@ class ASRService:
             material = MaterialRef.from_dict(payload['material_ref'])
         except (ValueError, TypeError):
             raise ASRError('invalid_material_ref') from None
-        if material.kind != 'original' or material.mime not in ('audio/wav', 'audio/x-wav', 'audio/mpeg', 'audio/flac', 'audio/ogg'):
+        if material.kind != 'original' or material.mime not in ('audio/wav', 'audio/x-wav', 'audio/mpeg', 'audio/flac', 'audio/ogg', 'audio/webm'):
             raise ASRError('original_supported_audio_required', 415)
         registered = self.materials.call('lookup', dict(session_id=binding[2], request_key=payload['upload_request_key']), identity)
         if registered.get('status') != 'registered' or registered.get('material_ref') != material.to_dict():

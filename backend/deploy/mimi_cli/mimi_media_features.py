@@ -28,6 +28,13 @@ class MimiMediaVerifier(NativeASRScopeVerifier):
     def verify(self, credential, tool, args, *, consume=True):
         if tool == 'ui26_asr_source_issue':
             asr = True
+        elif tool == 'native_extraction_prepare':
+            binding = args.get('source_binding') if isinstance(args, dict) else None
+            if not isinstance(binding, dict):
+                raise ValueError('current_material_binding_required')
+            asr = self.is_asr_material(binding)
+            if type(asr) is not bool:
+                raise ValueError('current_material_binding_required')
         elif tool == 'material_read':
             asr = isinstance(args, dict) and args.get('tool') == 'transcribe_audio'
         elif tool in ('processing_issue', 'processing_revoke'):

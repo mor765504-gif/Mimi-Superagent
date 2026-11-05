@@ -150,6 +150,46 @@ def _original_media_type(path, head, declared_mime):
             return 'audio/mp4'
         if brand in (b'isom', b'iso2', b'iso5', b'iso6', b'mp41', b'mp42', b'avc1', b'M4V ', b'dash'):
             return 'video/mp4'
+    if declared_mime == 'audio/webm' and head.startswith(b'\x1aE\xdf\xa3'):
+        # EBML is shared by many containers. Inspect the complete local file
+        # rather than granting an audio type from its magic bytes alone.
+        try:
+            # Parse the bounded EBML header and require its DocType to be webm.
+            with open(path, 'rb') as source:
+                ebml = source.read(4096)
+            def vint(data, offset, *, ident=False):
+                first = data[offset]
+                mask = 0x80
+                width = 1
+                while width <= 8 and not first & mask:
+                    width += 1; mask >>= 1
+                if width > 8 or offset + width > len(data):
+                    raise ValueError('invalid_ebml_header')
+                value = first if ident else first & (mask - 1)
+                for byte in data[offset+1:offset+width]: value = (value << 8) | byte
+                return value, offset + width
+            header_size, start = vint(ebml, 4)
+            end = start + header_size
+            if end > len(ebml): raise ValueError('invalid_ebml_header')
+            found = []
+            while start < end:
+                field, start = vint(ebml, start, ident=True)
+                size, start = vint(ebml, start)
+                if start + size > end: raise ValueError('invalid_ebml_header')
+                if field == 0x4282: found.append(ebml[start:start+size])
+                start += size
+            if found != [b'webm']: raise ValueError('webm_doctype_required')
+            import av
+            with av.open(str(path), mode='r') as container:
+                streams = list(container.streams)
+                if (not {'webm', 'matroska'}.intersection(container.format.name.split(','))
+                        or len(streams) != 1 or streams[0].type != 'audio'
+                        or streams[0].codec_context.name != 'opus'
+                        or next(container.decode(streams[0]), None) is None):
+                    raise ValueError('webm_opus_required')
+            return 'audio/webm'
+        except Exception as exc:
+            raise MaterialAdoptError('material_signature_unsupported') from exc
     if head.startswith(b'PK\x03\x04'):
         try:
             with open(path, 'rb') as stream:
