@@ -1,5 +1,8 @@
 import importlib.util
 import os
+import json
+import subprocess
+import sys
 from pathlib import Path
 import struct
 import tempfile
@@ -33,6 +36,35 @@ class ReleaseMacTests(unittest.TestCase):
                 with self.assertRaises(OSError): installer.install(source, dest)
             self.assertEqual((old/'marker').read_text(), 'old')
             self.assertEqual((state/'data').read_text(), 'keep')
+
+    def test_first_run_validation_and_recovery_preserve_old_values(self):
+        onboarding = module('mimi_onboarding_test', ROOT/'backend/deploy/mimi_cli/mimi_onboarding.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); root.chmod(0o700)
+            (root/'mimi-setup.json').write_text('{}')
+            (root/'authority').mkdir(mode=0o700)
+            config = root/'config.json'; config.write_text(json.dumps({'version': 1, 'provider': 'partial'})); config.chmod(0o600)
+            workspace = root/'workspace'; workspace.mkdir()
+            service = onboarding.Onboarding(root, config)
+            invalid = dict(provider='test', model='model', credential='secret', workspace=str(root/'missing'))
+            with self.assertRaises((ValueError, OSError)): service.configure(invalid)
+            self.assertEqual(json.loads(config.read_text())['provider'], 'partial')
+            invalid['workspace'] = str(workspace)
+            service.configure(invalid)
+            self.assertTrue(service.status()['configured'])
+            self.assertEqual(len(list(root.glob('config.json.recovery-*'))), 1)
+            self.assertEqual((Path(json.loads(config.read_text())['provider_key_file']).stat().st_mode & 0o777), 0o600)
+            with self.assertRaisesRegex(ValueError, 'configuration_already_started'): service.configure(invalid)
+
+    def test_notification_bridge_uses_main_frame_and_native_permission(self):
+        source = (ROOT/'mac/Mimi.swift').read_text()
+        self.assertIn('forMainFrameOnly: true', source)
+        self.assertIn('guard message.frameInfo.isMainFrame', source)
+        self.assertIn('message.frameInfo.securityOrigin.port == 18260', source)
+        self.assertIn('requestAuthorization(options: [.alert, .sound])', source)
+        self.assertIn('settings.authorizationStatus == .authorized', source)
+        self.assertIn('NSSavePanel()', source)
+        self.assertIn('NSOpenPanel()', source)
 
     def test_brand_png_preserves_image_data_and_strips_metadata(self):
         def chunks(data):

@@ -5,6 +5,7 @@ SOURCE=${1:?Usage: setup_runtime.sh EXPORTED_SOURCE [KERNEL_SOURCE] [PYTHON]}
 KERNEL=${2:-}
 PYTHON=${3:-python3}
 MIMI_ROOT=${MIMI_HOME:-"$HOME/Library/Application Support/Mimi"}
+case "$MIMI_ROOT" in /*) ;; *) echo "MIMI_HOME must be an absolute path." >&2; exit 2;; esac
 case "$SOURCE" in /*) ;; *) echo 'Use an absolute source path.' >&2; exit 2;; esac
 [ -f "$SOURCE/backend/deploy/mimi_cli/mimi_harness.py" ] && [ -f "$SOURCE/frontend/server/app.py" ] || { echo 'Mimi harness or frontend missing from export.' >&2; exit 1; }
 [ -z "$KERNEL" ] || [ -d "$KERNEL" ] || { echo 'Specified kernel source is missing.' >&2; exit 1; }

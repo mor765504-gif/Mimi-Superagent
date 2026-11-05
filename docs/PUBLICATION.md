@@ -73,3 +73,7 @@ This review does not establish zero-access confidentiality or exhaustive absence
 For source rollback, use a normal PR reverting the root publication changes. Preserve the imported histories and any new runtime state; deleting a repository or rewriting shared history is not the rollback procedure. See [English operations](OPERATIONS.md) / [中文运维](OPERATIONS.zh-CN.md).
 
 源码回滚通过正常 PR 撤销根目录发布变更，保留已导入历史与新增运行状态；不以删除仓库或重写共享历史作为回滚流程。
+
+## macOS preparation boundary / macOS 准备边界
+
+The local macOS build uses private, non-final source inputs. It is neither a sanitized export nor a signed/notarized release. Final packaging must use the exact reviewed paired export supplied by C0 and must pass physical installation, lifecycle, file and notification acceptance. / 本地 macOS 构建使用私有、非最终源码，不是净化导出，也不是已签名或公证的发布包。最终包须使用 C0 提供的准确审查导出，并完成安装、生命周期、文件和通知的物理验收。

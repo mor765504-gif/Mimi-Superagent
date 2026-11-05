@@ -8,10 +8,12 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     var web: WKWebView!
     var host: Process?
     var healthTimer: Timer?
+    var configurationCheckPending = false
+    var configurationResult: String?
     let origin = URL(string: "http://127.0.0.1:18260/")!
     func applicationDidFinishLaunching(_ notification: Notification) {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
+        config.websiteDataStore = Bundle.main.object(forInfoDictionaryKey: "MimiHome") == nil && ProcessInfo.processInfo.environment["MIMI_HOME"] == nil ? .default() : .nonPersistent()
         config.userContentController.add(self, name: "mimiNotifications")
         let bridge = """
         (() => {
@@ -44,14 +46,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         reload.target = self; viewMenu.addItem(reload)
         let setup = NSMenuItem(title: "Configure Mimi… / 配置秘秘…", action: #selector(configureHost), keyEquivalent: ","); setup.target = self; appMenu.addItem(setup)
         let start = NSMenuItem(title: "Start Mimi / 启动秘秘", action: #selector(startHarness), keyEquivalent: ""); start.target = self; appMenu.addItem(start)
+        let logs = NSMenuItem(title: "Open Logs / 打开日志", action: #selector(openLogs), keyEquivalent: ""); logs.target = self; appMenu.addItem(logs)
+        let restart = NSMenuItem(title: "Restart Mimi… / 重新启动秘秘…", action: #selector(restartHost), keyEquivalent: ""); restart.target = self; appMenu.addItem(restart)
         NSApp.mainMenu = menu
-        if FileManager.default.fileExists(atPath: sourceRoot.appendingPathComponent("backend/deploy/mimi_cli/mimi_harness.py").path) {
-            let path = dataRoot.appendingPathComponent("config.json")
-            if let raw = try? Data(contentsOf: path), let config = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
-               ["provider", "model", "workspace", "provider_key_file"].contains(where: { (config[$0] as? String ?? "").isEmpty }) {
-                configureHost()
-            } else { startHarness() }
-        } else { reconnect() }
+        startHarness()
         NSApp.activate(ignoringOtherApps: true)
     }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -70,45 +68,121 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             }
         }
     }
-    var dataRoot: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Mimi", isDirectory: true) }
+    var dataRoot: URL {
+        let override = (Bundle.main.object(forInfoDictionaryKey: "MimiHome") as? String) ?? ProcessInfo.processInfo.environment["MIMI_HOME"]
+        if let path = override { return URL(fileURLWithPath: path.hasPrefix("/") ? path : "/dev/null", isDirectory: true).standardizedFileURL }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Mimi", isDirectory: true)
+    }
     var sourceRoot: URL { Bundle.main.resourceURL!.appendingPathComponent("source", isDirectory: true) }
-    @objc func configureHost() {
-        let config = dataRoot.appendingPathComponent("config.json")
-        guard let raw = try? Data(contentsOf: config), var values = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else {
-            message("Mimi setup is incomplete. Install the runtime and pinned kernel first. / Mimi 安装尚未完成，请先安装运行时和固定版本内核。")
-            return
+    var identityPath: URL { dataRoot.appendingPathComponent("host-identity.json") }
+    func command(_ executable: String, _ arguments: [String]) -> String? {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: executable); p.arguments = arguments
+        let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        do {
+            try p.run()
+            let timeout = DispatchWorkItem { if p.isRunning { p.terminate() } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: timeout)
+            let data = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); timeout.cancel()
+            guard p.terminationStatus == 0 else { return nil }
+            return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch { return nil }
+    }
+    func processStamp(_ pid: Int32) -> String? { command("/bin/ps", ["-p", String(pid), "-o", "lstart="]) }
+    func savedPID() -> Int32? {
+        guard let raw = try? Data(contentsOf: identityPath), let value = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any], let number = value["pid"] as? Int32, let stamp = value["started"] as? String, !stamp.isEmpty, processStamp(number) == stamp else { return nil }
+        return number
+    }
+    func trustedListener() -> Bool {
+        guard let pid = savedPID(), let owners = command("/usr/sbin/lsof", ["-nP", "-iTCP:18260", "-sTCP:LISTEN", "-t"]) else { return false }
+        return owners.split(whereSeparator: { $0.isNewline }).map(String.init) == [String(pid)]
+    }
+    @objc func restartHost() {
+        guard let pid = savedPID(), trustedListener() else { startHarness(); return }
+        let alert = NSAlert(); alert.messageText = "Restart Mimi? / 重新启动秘秘？"
+        alert.informativeText = "Running tasks may be interrupted. Saved data will be kept. / 正在运行的任务可能中断，已保存的数据会保留。"
+        alert.addButton(withTitle: "Restart / 重新启动"); alert.addButton(withTitle: "Cancel / 取消")
+        alert.beginSheetModal(for: window) { result in
+            guard result == .alertFirstButtonReturn, self.savedPID() == pid, self.trustedListener() else { return }
+            guard kill(pid, SIGTERM) == 0 else { self.message("Could not restart Mimi. Open Logs for help. / 无法重新启动，请打开日志查看。 "); return }
+            self.waitForExit(pid: pid, attempt: 0)
         }
-        let alert = NSAlert(); alert.messageText = "Configure Mimi / 配置秘秘"
-        alert.informativeText = "Enter the provider, model and workspace. Leave the key blank to keep the existing key. / 填写供应商、模型和工作目录；密钥留空则保留原值。"
+    }
+    func waitForExit(pid: Int32, attempt: Int) {
+        if savedPID() != pid { startHarness(); return }
+        if attempt >= 80 { message("Mimi is still stopping. Open Logs and try again later. / 秘秘仍在停止，请打开日志并稍后重试。 "); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.waitForExit(pid: pid, attempt: attempt + 1) }
+    }
+    @objc func openLogs() {
+        let logs = dataRoot.appendingPathComponent("logs", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let log = logs.appendingPathComponent("host.log")
+            if !FileManager.default.fileExists(atPath: log.path) { _ = FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
+            NSWorkspace.shared.activateFileViewerSelecting([log])
+        } catch { message("Could not open logs. / 无法打开日志。") }
+    }
+    @objc func configureHost() {
+        let alert = NSAlert(); alert.messageText = "Set up Mimi / 设置秘秘"
+        alert.informativeText = "Choose openai, openrouter, anthropic, deepseek or google. The workspace must already exist. / 请输入 openai、openrouter、anthropic、deepseek 或 google；工作目录须已存在。"
         let stack = NSStackView(); stack.orientation = .vertical; stack.spacing = 8; stack.frame = NSRect(x: 0, y: 0, width: 440, height: 125)
-        func field(_ placeholder: String, _ key: String) -> NSTextField { let f = NSTextField(string: values[key] as? String ?? ""); f.placeholderString = placeholder; f.widthAnchor.constraint(equalToConstant: 440).isActive = true; stack.addArrangedSubview(f); return f }
-        let provider = field("Provider / 供应商", "provider"), model = field("Model / 模型", "model"), workspace = field("Workspace / 工作目录", "workspace")
-        let secret = NSSecureTextField(); secret.placeholderString = "Provider key / 供应商密钥"; secret.widthAnchor.constraint(equalToConstant: 440).isActive = true; stack.addArrangedSubview(secret)
+        func field(_ placeholder: String) -> NSTextField { let f = NSTextField(); f.placeholderString = placeholder; f.widthAnchor.constraint(equalToConstant: 440).isActive = true; stack.addArrangedSubview(f); return f }
+        let provider = field("Provider / 服务商"), model = field("Model / 模型"), workspace = field("Workspace path / 工作目录路径")
+        let secret = NSSecureTextField(); secret.placeholderString = "Provider key / 服务商密钥"; secret.widthAnchor.constraint(equalToConstant: 440).isActive = true; stack.addArrangedSubview(secret)
         alert.accessoryView = stack; alert.addButton(withTitle: "Save / 保存"); alert.addButton(withTitle: "Cancel / 取消")
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
+            let chosen = provider.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard ["openai", "openrouter", "anthropic", "deepseek", "google"].contains(chosen) else { self.message("Choose a supported provider and try again. / 请选择支持的服务商后重试。 "); return }
+            let payload = ["provider": chosen, "model": model.stringValue, "workspace": workspace.stringValue, "credential": secret.stringValue]
+            secret.stringValue = ""
             do {
-                values["provider"] = provider.stringValue; values["model"] = model.stringValue; values["workspace"] = workspace.stringValue
-                if !secret.stringValue.isEmpty {
-                    let keys = self.dataRoot.appendingPathComponent("credentials", isDirectory: true)
-                    try FileManager.default.createDirectory(at: keys, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                    let key = keys.appendingPathComponent("provider-key")
-                    try Data(secret.stringValue.utf8).write(to: key, options: .atomic)
-                    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: key.path); values["provider_key_file"] = key.path
+                let proc = Process(); proc.executableURL = self.dataRoot.appendingPathComponent("runtime/bin/python3"); proc.currentDirectoryURL = self.sourceRoot
+                proc.arguments = ["-c", "import json,sys; from deploy.mimi_cli.mimi_onboarding import Onboarding; Onboarding(sys.argv[1],sys.argv[2]).configure(json.load(sys.stdin))", self.dataRoot.appendingPathComponent("state").path, self.dataRoot.appendingPathComponent("config.json").path]
+                proc.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "PYTHONPATH": self.sourceRoot.path + "/backend:" + self.sourceRoot.path + "/backend/core"]
+                let input = Pipe(), output = Pipe(); proc.standardInput = input; proc.standardError = output
+                try proc.run(); try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: payload)); try input.fileHandleForWriting.close()
+                let error = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""; proc.waitUntilExit()
+                guard proc.terminationStatus == 0 else {
+                    if error.contains("configuration_already_started") { self.message("Mimi is already configured. Existing settings were kept. / 秘秘已配置，现有设置已保留。") }
+                    else { self.message("Check all fields and the workspace, then try again. / 请检查所有项目和工作目录后重试。") }; return
                 }
-                let encoded = try JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys])
-                try encoded.write(to: config, options: .atomic)
-                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: config.path)
+                self.configurationResult = "ready"
                 self.startHarness()
-            } catch { self.message("Could not save Mimi configuration. / 无法保存配置。") }
+            } catch { self.message("Could not save settings. Open Logs for help. / 无法保存设置，请打开日志查看。") }
         }
     }
+    func configurationStatus() -> String? {
+        let script = "import sys; from deploy.mimi_cli.mimi_onboarding import Onboarding; print('ready' if Onboarding(sys.argv[1],sys.argv[2]).status()['configured'] else 'setup')"
+        return command(dataRoot.appendingPathComponent("runtime/bin/python3").path, ["-c", "import sys; sys.path[:0]=[sys.argv[3]+'/backend',sys.argv[3]+'/backend/core']; " + script, dataRoot.appendingPathComponent("state").path, dataRoot.appendingPathComponent("config.json").path, sourceRoot.path])
+    }
     @objc func startHarness() {
-        if host?.isRunning == true { reconnect(); return }
-        guard portIsFree() else { message("Port 18260 is already in use. Reconnect only to your trusted Mimi instance. / 端口已占用，请确认是可信的 Mimi 实例。 "); return }
+        let lock = open(dataRoot.appendingPathComponent(".host-launch.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard lock >= 0 else { message("Mimi setup is incomplete. Complete installation, then try again. / 秘秘安装尚未完成，请完成安装后重试。 "); return }
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { close(lock); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.startHarness() }; return }
+        defer { flock(lock, LOCK_UN); close(lock) }
+        if let pid = savedPID() {
+            if trustedListener() { reconnect(); return }
+            waitForHost(pid: pid, attempt: 0); return
+        }
+        guard portIsFree() else { message("Mimi could not start because its local port is in use. Open Logs or try again after closing the other app. / 本地端口已被占用，请关闭其他应用后重试，或打开日志查看。 "); return }
+        guard let configured = configurationResult else {
+            guard !configurationCheckPending else { return }
+            configurationCheckPending = true
+            DispatchQueue.global(qos: .userInitiated).async {
+                let status = self.configurationStatus()
+                DispatchQueue.main.async {
+                    self.configurationCheckPending = false
+                    guard let status = status else { self.message("Mimi setup is incomplete. Complete installation, then try again. / 秘秘安装尚未完成，请完成安装后重试。 "); return }
+                    self.configurationResult = status; self.startHarness()
+                }
+            }
+            return
+        }
+        if configured == "setup" { configureHost(); return }
+        guard configured == "ready" else { message("Mimi could not read its settings. Open Logs for help. / 秘秘无法读取设置，请打开日志查看。 "); return }
         let source = sourceRoot.path, python = dataRoot.appendingPathComponent("runtime/bin/python3").path
         let state = dataRoot.appendingPathComponent("state").path, config = dataRoot.appendingPathComponent("config.json").path
-        guard FileManager.default.isExecutableFile(atPath: python), FileManager.default.fileExists(atPath: source + "/backend/deploy/mimi_cli/mimi_harness.py") else { message("Mimi runtime is not installed. Run the package setup before opening Mimi. / Mimi 运行时尚未安装，请先运行安装步骤。 "); return }
+        guard FileManager.default.isExecutableFile(atPath: python), FileManager.default.fileExists(atPath: source + "/backend/deploy/mimi_cli/mimi_harness.py") else { message("Mimi setup is incomplete. Complete installation, then try again. / 秘秘安装尚未完成，请完成安装后重试。 "); return }
         do {
             let proc = Process(); proc.executableURL = URL(fileURLWithPath: python); proc.currentDirectoryURL = sourceRoot
             proc.arguments = ["-m", "deploy.mimi_cli.mimi_harness", "start", "--state-root", state, "--frontend-root", source + "/frontend", "--config", config, "--port", "18260"]
@@ -117,10 +191,13 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             for key in ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR"] { if let value = inherited[key] { env[key] = value } }
             env["PYTHONPATH"] = source + "/backend:" + source + "/backend/core"; proc.environment = env
             let logs = dataRoot.appendingPathComponent("logs", isDirectory: true); try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let log = logs.appendingPathComponent("host.log"); if !FileManager.default.fileExists(atPath: log.path) { FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
+            let log = logs.appendingPathComponent("host.log"); if !FileManager.default.fileExists(atPath: log.path) { _ = FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
             let output = try FileHandle(forWritingTo: log); try output.seekToEnd(); proc.standardOutput = output; proc.standardError = output
-            try proc.run(); host = proc; waitForHost(attempt: 0)
-        } catch { message("Mimi could not start. Check the local log. / Mimi 启动失败，请查看本地日志。") }
+            try proc.run(); host = proc
+            guard let stamp = processStamp(proc.processIdentifier), !stamp.isEmpty else { proc.terminate(); throw NSError(domain: "Mimi", code: 1) }
+            let data = try JSONSerialization.data(withJSONObject: ["pid": proc.processIdentifier, "started": stamp]); try data.write(to: identityPath, options: .atomic); try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: identityPath.path)
+            waitForHost(pid: proc.processIdentifier, attempt: 0)
+        } catch { message("Mimi could not start. Open Logs for help. / 秘秘启动失败，请打开日志查看。") }
     }
     func portIsFree() -> Bool {
         let fd = socket(AF_INET, SOCK_STREAM, 0); if fd < 0 { return false }; defer { close(fd) }
@@ -128,19 +205,17 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         address.sin_port = in_port_t(18260).bigEndian; address.sin_addr = in_addr(s_addr: in_addr_t(0x7f000001).bigEndian)
         return withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0 } }
     }
-    func waitForHost(attempt: Int) {
-        guard host?.isRunning == true else { message("Mimi stopped. Configure Mimi and inspect the local log. / Mimi 已停止，请检查配置和本地日志。"); return }
-        if attempt >= 80 { message("Mimi is not ready yet. See the local log. / Mimi 尚未就绪，请查看日志。"); return }
-        URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:18260/api/health")!) { _, response, _ in
-            DispatchQueue.main.async {
-                guard self.host?.isRunning == true else { self.message("Mimi stopped. See the local log. / Mimi 已停止，请查看日志。"); return }
-                if (response as? HTTPURLResponse)?.statusCode == 200 { self.reconnect() }
-                else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.waitForHost(attempt: attempt + 1) } }
-            }
-        }.resume()
+    func waitForHost(pid: Int32, attempt: Int) {
+        guard savedPID() == pid else { message("Mimi stopped. Open Logs, then try Start Mimi. / 秘秘已停止，请打开日志查看后重试。 "); return }
+        if trustedListener() { reconnect(); return }
+        if attempt >= 80 { message("Mimi is not ready. Open Logs, then try again. / 秘秘尚未就绪，请打开日志后重试。 "); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.waitForHost(pid: pid, attempt: attempt + 1) }
     }
     func message(_ text: String) { let a = NSAlert(); a.messageText = text; a.beginSheetModal(for: window) }
-    @objc func reconnect() { web.load(URLRequest(url: origin, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)) }
+    @objc func reconnect() {
+        guard trustedListener() else { startHarness(); return }
+        web.load(URLRequest(url: origin, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         window.title = "Mimi — disconnected"

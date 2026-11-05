@@ -3,6 +3,8 @@ set -eu
 DEST=${1:?Usage: mac/build.sh /absolute/output/directory}
 case "$DEST" in /*) ;; *) echo 'Destination must be absolute' >&2; exit 2;; esac
 SOURCE=${2:-}
+TEST_HOME=${3:-}
+if [ -n "$TEST_HOME" ]; then case "$TEST_HOME" in /*) ;; *) echo "Test home must be absolute" >&2; exit 2;; esac; fi
 APP="$DEST/Mimi.app"
 if [ -e "$APP" ]; then echo 'Destination already exists' >&2; exit 1; fi
 mkdir -p "$APP/Contents/MacOS"
@@ -21,6 +23,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>NSMicrophoneUsageDescription</key><string>Mimi uses the microphone only when requested by a feature and approved by you.</string>
 </dict></plist>
 PLIST
+if [ -n "$TEST_HOME" ]; then
+  /usr/libexec/PlistBuddy -c "Add :MimiHome string $TEST_HOME" "$APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier org.mimi.superagent.test.$(uuidgen | tr '[:upper:]' '[:lower:]')" "$APP/Contents/Info.plist"
+fi
 if [ -n "$SOURCE" ]; then
   [ -f "$SOURCE/backend/deploy/mimi_cli/mimi_harness.py" ] && [ -f "$SOURCE/frontend/server/app.py" ] || { echo 'Missing Mimi harness or frontend' >&2; exit 1; }
   if find "$SOURCE" -name .git -print -quit | grep -q .; then echo 'Refusing source with Git metadata' >&2; exit 1; fi
