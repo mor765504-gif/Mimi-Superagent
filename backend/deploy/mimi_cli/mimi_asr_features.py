@@ -7,10 +7,38 @@ its stable attempt ID before using it. It never retries a claimed execution.
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
 import wave
+
+
+def _normalize_local_segments(segments, frames, rate):
+    """Bound small Whisper end-timestamp overshoots to the observed source.
+
+    Whisper emits timestamp tokens on a coarse grid and can extend its last
+    segment into padded audio. Do not accept segments starting outside the
+    source, malformed values, or an overshoot larger than 100 ms.
+    """
+    duration = frames / rate
+    end_ms = frames * 1000 // rate
+    if not segments:
+        raise ValueError('local_transcript_empty')
+    result = []
+    for start, end, text in segments:
+        if (type(start) not in (int, float) or type(end) not in (int, float)
+                or not math.isfinite(start) or not math.isfinite(end)
+                or not isinstance(text, str) or not text.strip()
+                or not 0 <= start < end or start >= duration
+                or end > duration + 0.1):
+            raise ValueError('local_transcript_timestamps_invalid')
+        start_ms = round(start * 1000)
+        bounded_end_ms = min(round(end * 1000), end_ms)
+        if start_ms >= bounded_end_ms:
+            raise ValueError('local_transcript_timestamps_invalid')
+        result.append((start_ms, bounded_end_ms, text.strip()))
+    return result
 
 
 class LocalWhisperJobs:
@@ -162,12 +190,10 @@ class LocalASRExecutor:
                             raise RuntimeError('local_attempt_collision')
                         with store.provider_call():
                             segments = self.engine.transcribe(raw, options.get('language'))
-                        duration = observation['total_frames'] / observation['sample_rate']
-                        if not segments or any(not (0 <= a < b <= duration and t) for a, b, t in segments):
-                            raise ValueError('invalid_local_transcript')
+                        segments = _normalize_local_segments(segments, observation['total_frames'], observation['sample_rate'])
                         # Neutral archived transcript schema understood by Core evidence conversion.
                         transcript = dict(transcripts=[dict(text=' '.join(t for _, _, t in segments),
-                            sentences=[dict(text=t, begin_time=round(a*1000), end_time=round(b*1000)) for a,b,t in segments])])
+                            sentences=[dict(text=t, begin_time=a, end_time=b) for a,b,t in segments])])
                         content = json.dumps(transcript, ensure_ascii=False).encode()
                         digest = hashlib.sha256(json.dumps(transcript, sort_keys=True, separators=(',', ':'),
                             ensure_ascii=False, allow_nan=False).encode()).hexdigest()

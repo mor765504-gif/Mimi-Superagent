@@ -220,8 +220,13 @@ class ASRService:
         except PermissionError:
             capability = dict(status='needs_authorization', data=None, gaps=['current_processing_authority_required'],
                 evidence_refs=[], usage_refs=[], job_ref=row['attempt_id'])
-        except Exception:
-            capability = dict(status='unknown', data=None, gaps=['asr_execution_unknown'],
+        except Exception as error:
+            # Only expose fixed local transcript diagnostics; arbitrary exception
+            # messages may contain private paths or provider data. A claimed
+            # execution remains unknown and is never dispatched again.
+            safe = {'local_transcript_empty', 'local_transcript_timestamps_invalid'}
+            gap = str(error) if type(error) is ValueError and str(error) in safe else 'asr_execution_unknown'
+            capability = dict(status='unknown', data=None, gaps=[gap],
                 evidence_refs=[], usage_refs=[], job_ref=row['attempt_id'])
         states = {'ok': 'completed', 'partial': 'partial', 'running': 'processing', 'unknown': 'unknown',
             'failed': 'failed', 'unavailable': 'unavailable', 'needs_authorization': 'needs_authorization', 'empty': 'failed'}
