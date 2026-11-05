@@ -152,6 +152,42 @@ class NativeEnterpriseIdentityBindings:
             self._current[native_key] = selector
             self._generation[native_key] = generation
 
+    def renew(self, native_binding, *, previous_selector, customer, principal, session, generation, authority):
+        """Replace one held UI26 credential without changing C1 generation.
+
+        Both sources must be host-issued UI26 sources for the same current
+        session; the existing fenced authority and exact host binding survive.
+        This is a host operation and never an IPC registration endpoint.
+        """
+        from assisthub_core.enterprise_auth.grants import FencedAuthorityPort
+        expected = HostBinding(customer, principal, session, generation)
+        if not _valid(expected) or type(authority) is not FencedAuthorityPort or authority.effect_fence is not self.fence:
+            raise ValueError('invalid_enterprise_renewal')
+        a = self.material_authority
+        with a._fence(), a.lock:
+            new_row = a._grant(native_binding)
+            old = self._entries.get(previous_selector)
+            new_selector = native_binding['selector']
+            if (old is None or old[2] != expected or old[4] is not authority or
+                    self._current.get(old[1]) != previous_selector or
+                    self._generation.get(old[1]) != generation or
+                    new_selector in self._entries or new_selector in self._retired):
+                raise PermissionError('enterprise_renewal_scope_changed')
+            old_row = a.grants.get(previous_selector)
+            if (old_row is None or old_row.get('binding') != old[0] or not old_row.get('active') or
+                    not a._alive(old_row['connection']) or 'ui26_native' not in old_row or
+                    'ui26_native' not in new_row or
+                    (new_row['event']['sender'], new_row['event']['profile']) != old[1] or
+                    native_binding['owner'] != principal or native_binding['chat'] != session or
+                    native_binding['generation'] != generation or
+                    old[0]['owner'] != principal or old[0]['chat'] != session):
+                raise PermissionError('enterprise_renewal_source_changed')
+            self._invalidate(previous_selector, 'binding_changed')
+            self._entries.pop(previous_selector)
+            self._retired.add(previous_selector)
+            self._entries[new_selector] = (dict(native_binding), old[1], expected, old[3], authority)
+            self._current[old[1]] = new_selector
+
     def revoke(self, selector):
         with self.material_authority._fence(), self.material_authority.lock:
             self._invalidate(selector, 'revoked')

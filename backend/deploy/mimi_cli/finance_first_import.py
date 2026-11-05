@@ -130,6 +130,15 @@ def execute(service, port, selector, request_id, operation):
 
 
 def status_intent(service, port, selector, args):
+    # The intent lookup uses the same current operation policy as status().
+    token = port._operation.set('import_status')
+    try:
+        return _status_intent(service, port, selector, args)
+    finally:
+        port._operation.reset(token)
+
+
+def _status_intent(service, port, selector, args):
     """Look up current intent or rebind volatile trusted metadata as UNKNOWN."""
     if type(args) is not dict or set(args)!={'upload_key','request_key','pages'}:
         raise ValueError('invalid_enterprise_import')
