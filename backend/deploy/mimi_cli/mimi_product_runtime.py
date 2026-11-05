@@ -241,6 +241,12 @@ class ProductRuntime:
             if set(options) & set(self.routines.options):
                 raise ValueError('duplicate_routine_options')
             options.update(self.routines.options)
+            from .mimi_registry_features import build as registry_build, mount_native
+            registry_options = registry_build(state_dir=root, scope=scope, bindings=cfg['bindings'], model_id=config['model'])
+            options['registry'] = registry_options['registry']
+            if set(options['target_role']) & set(registry_options['target_role']):
+                raise ValueError('duplicate_registry_target_option')
+            options['target_role'].update(registry_options['target_role'])
             extra = self.enterprise.application_options(self.kernel, self.invocation, lambda: identity if self.alive else None)
             services = extra.pop('services')
             if set(options) & set(extra) or set(options.get('services', {})) & set(services):
@@ -267,6 +273,7 @@ class ProductRuntime:
                     try: personal_cleanup()
                     finally: prior_cleanup()
                 self.ui_cleanup = cleanup_personal
+            app.services['target_role'].update(mount_native(app=app, kernel=self.kernel, scope=scope, selector='live-owner', model_config=config_file))
             self.enterprise.bind_application(app)
             self._async(self.routines.start(self.kernel.runner, app.services))
             from deploy.mimi_cli.mimi_progress import install_managed_progress

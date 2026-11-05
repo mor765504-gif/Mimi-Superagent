@@ -47,3 +47,14 @@ test('loading, error and pending channel copy preserves explicit recipient witho
   const failed=centerHTML({...base,channels:[],pending:null,error:'DIAGNOSTIC',errorContext:'channels'});assert.match(failed,/Could not load channels: DIAGNOSTIC/);assert.doesNotMatch(failed,/No authorized/);
  }finally{if(before===undefined)delete globalThis.document;else globalThis.document=before;}
 });
+
+test('local availability is separate from OS display and remote delivery',()=>{
+ const before=globalThis.document;
+ try{
+  globalThis.document={documentElement:{lang:'zh'}};
+  assert.match(statusText({status:'local_available',delivered:false,os_displayed:null}),/工作区可读/);
+  globalThis.document={documentElement:{lang:'en'}};
+  const label=statusText({status:'local_available',delivered:false,os_displayed:null});
+  assert.match(label,/Available in workspace/);assert.doesNotMatch(label,/Delivered/);
+ }finally{if(before===undefined)delete globalThis.document;else globalThis.document=before;}
+});

@@ -6,10 +6,10 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 const state = ctx => { const s = states.get(ctx); if (!s) throw new Error(say('通知未挂载','Notifications are not mounted')); return s; };
 
 export function statusText(item) {
-  const labels = { queued: 'queued · 排队中', failed: 'failed · 失败', rejected: 'rejected · 被拒绝',
+  const labels = { local_available: 'local_available · 已在工作区可读', queued: 'queued · 排队中', failed: 'failed · 失败', rejected: 'rejected · 被拒绝',
     delivery_unknown: 'delivery_unknown · 投递结果未知', sent: 'sent · 未确认送达', deduplicated: 'deduplicated · 重复请求已合并' };
   // The adapter alone validates the ACK/alias chain. Never infer it from status.
-  const enLabels={queued:'Queued',failed:'Failed',rejected:'Rejected',delivery_unknown:'Delivery outcome unknown',sent:'Sent; delivery not confirmed',deduplicated:'Duplicate request merged'};
+  const enLabels={local_available:'Available in workspace',queued:'Queued',failed:'Failed',rejected:'Rejected',delivery_unknown:'Delivery outcome unknown',sent:'Sent; delivery not confirmed',deduplicated:'Duplicate request merged'};
   return ['sent', 'deduplicated'].includes(item.status) && item.delivered === true && typeof item.remote_receipt_id === 'string' && item.remote_receipt_id.trim()
     ? say(`${item.status} · 已送达`,`${item.status} · Delivered`) : (say(labels[item.status],enLabels[item.status] ? `${item.status} · ${enLabels[item.status]}` : undefined) || say('投递状态未知','Delivery status unknown'));
 }
