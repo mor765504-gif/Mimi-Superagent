@@ -613,14 +613,16 @@ def write_report(report, result):
 
 def release_body_baseline(source_html, public_html, manifest_bytes, test_bytes):
     manifest_data = json.loads(manifest_bytes)
-    original_body = source_html.split("<body>", 1)[1].split('<script type="module"', 1)[0]
-    if hashlib.sha256(original_body.encode()).hexdigest() != manifest_data["original_body_sha256"]:
+    source_body = source_html.split("<body>", 1)[1].split('<script type="module"', 1)[0]
+    baseline_key = "reviewed_body_sha256" if "reviewed_body_sha256" in manifest_data else "original_body_sha256"
+    if hashlib.sha256(source_body.encode()).hexdigest() != manifest_data[baseline_key]:
         raise Blocked("source_body_baseline_mismatch")
     public_body = public_html.split("<body>", 1)[1].split('<script type="module"', 1)[0]
     manifest_data["public_body_sha256"] = hashlib.sha256(public_body.encode()).hexdigest()
-    test_text = test_bytes.decode(); old = "manifest.original_body_sha256);"
+    test_text = test_bytes.decode(); old = "manifest." + baseline_key + ");"
     if test_text.count(old) != 1: raise Blocked("source_body_test_shape_changed")
     test_text = test_text.replace(old, "manifest.public_body_sha256);")
+    test_text = test_text.replace("original CSS and reviewed workspace body match recorded baselines", "original CSS and sanitized public body match recorded baselines")
     test_text = test_text.replace("fixed original CSS and static body markup remain verbatim", "fixed original CSS and sanitized public body match recorded baselines")
     return (json.dumps(manifest_data, ensure_ascii=False, indent=2) + "\n").encode(), test_text.encode()
 

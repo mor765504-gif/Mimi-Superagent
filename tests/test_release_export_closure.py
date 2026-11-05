@@ -52,6 +52,32 @@ class ExportClosureTests(unittest.TestCase):
         self.assertIn(b'manifest.public_body_sha256',rewritten)
         with self.assertRaises(builder.Blocked): builder.release_body_baseline(html+'changed',public,json.dumps({'original_body_sha256':'0'*64}).encode(),test)
 
+    def test_reviewed_workspace_body_and_public_transformation(self):
+        frontend=ROOT/'frontend'
+        html=(frontend/'index.html').read_text()
+        manifest=(frontend/'web/shell/import-manifest.json').read_bytes()
+        test=(frontend/'tests/integration/i0/import.test.mjs').read_bytes()
+        original=json.loads(manifest)
+        self.assertEqual(original['original_body_sha256'], '14411047748058872f23314ec5aafcc5d6ef42c0c6368eec7fce72ccc5449c92')
+        self.assertEqual(original['reviewed_body_sha256'], 'f946014f588abcc065737eb8106a58ea8c85a79c5a5f8d06dded14f65754f49e')
+        self.assertTrue(original['reviewed_body_reason'])
+        public=builder.inspect_text(frontend/'index.html','frontend/index.html',privacy,backend,rules,[],[],{}).decode()
+        result, rewritten=builder.release_body_baseline(html,public,manifest,test)
+        parsed=json.loads(result)
+        body=public.split('<body>',1)[1].split('<script type="module"',1)[0]
+        self.assertEqual(parsed['original_body_sha256'],original['original_body_sha256'])
+        self.assertEqual(parsed['reviewed_body_sha256'],original['reviewed_body_sha256'])
+        self.assertEqual(parsed['public_body_sha256'],hashlib.sha256(body.encode()).hexdigest())
+        self.assertIn(b'manifest.public_body_sha256);',rewritten)
+        self.assertNotIn(b'manifest.reviewed_body_sha256);',rewritten)
+        self.assertIn(original['original_body_sha256'].encode(),rewritten)
+        with self.assertRaises(builder.Blocked) as blocked:
+            builder.release_body_baseline(html.replace('<body>', '<body>unrelated drift', 1),public,manifest,test)
+        self.assertEqual(blocked.exception.category,'source_body_baseline_mismatch')
+        with self.assertRaises(builder.Blocked) as blocked:
+            builder.release_body_baseline(html,public,manifest,test.replace(b'manifest.reviewed_body_sha256);',b'manifest.original_body_sha256);'))
+        self.assertEqual(blocked.exception.category,'source_body_test_shape_changed')
+
     def test_reviewed_fixture_cannot_authorize_new_secret(self):
         name='deploy/mimi_cli/tests/test_private_native_headers.py'; text=(ROOT/'backend'/name).read_text()
         builder.raw_credentials(text,name,privacy,backend)
