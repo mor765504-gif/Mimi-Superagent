@@ -7,9 +7,9 @@ const mounted = new WeakMap();
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const english = () => globalThis.document?.documentElement?.lang?.startsWith('en');
 const words = (zh, en) => english() ? en : zh;
-const labelsEn = {idle:'Ready',submitting:'Submitting',running:'Running',completed:'Completed',failed:'Failed',cancelled:'Cancelled',unknown:'Outcome unknown; read back',rejected:'Not dispatched'};
+const labelsEn = {idle:'Session connected',submitting:'Submitting',running:'Running',completed:'Completed',failed:'Failed',cancelled:'Cancelled',unknown:'Outcome unknown; read back',rejected:'Not dispatched'};
 const statusLabel = status => (english() ? labelsEn : labels)[status] || status;
-const labels = {idle:'就绪',submitting:'正在提交',running:'运行中',completed:'已完成',failed:'失败',cancelled:'已取消',unknown:'结果未知，请回读',rejected:'未派出'};
+const labels = {idle:'会话已连接',submitting:'正在提交',running:'运行中',completed:'已完成',failed:'失败',cancelled:'已取消',unknown:'结果未知，请回读',rejected:'未派出'};
 const state = ctx => mounted.get(ctx);
 const getView = ctx => ctx.prototype.get('view');
 const input = ctx => ctx.slots.input || ctx.prototype.get('input');
@@ -36,6 +36,38 @@ function emptyComposer(ctx){
  const toolbar=thread.ownerDocument.createElement('div');toolbar.className='stamp';toolbar.dataset.chatToolbar='';
  toolbar.innerHTML=`<span role="status">${words('请创建或选择会话','Create or select a session')}</span> <button data-act="chat:sessions">${words('会话','Sessions')}</button> <button data-act="chat:new">${words('新会话','New session')}</button>`;thread.parentElement.insertBefore(toolbar,thread);
 }
+// History may contain assistant tool-call rows with null content and separate
+// tool result rows. Only use the actual call ID within this session.
+export function displayableMessage(m) {
+  const content=m.ui?.record?.text ?? m.content;
+  return Boolean(m.ui?.record || (typeof content==='string' ? content.trim() : content!=null && JSON.stringify(content)!=='[]') || (Array.isArray(m.tool_calls) && m.tool_calls.length));
+}
+export function toolActivityParts(message,rows) {
+  const calls=Array.isArray(message.tool_calls)?message.tool_calls:[];
+  const index=rows.findIndex(r=>r.presentation_key===message.presentation_key && r.session_id===message.session_id);
+  const following=index<0?[]:rows.slice(index+1);
+  const nextMessage=following.findIndex(r=>r.role==='assistant' || r.role==='user');
+  const results=nextMessage<0?following:following.slice(0,nextMessage);
+  return calls.map(call=>{const result=results.find(r=>r.role==='tool' && r.session_id===message.session_id && call.id!=null && r.tool_call_id===call.id);return {name:call.function?.name || call.name || '',args:call.function?.arguments ?? call.arguments,result:result?.content};});
+}
+function toolActivity(node,message,rows) {
+  const calls=Array.isArray(message.tool_calls)?message.tool_calls:[];
+  let detail=node.querySelector('[data-chat-tool-activity]');
+  if(!calls.length){detail?.remove();return;}
+  const parts=toolActivityParts(message,rows);
+  const signature=JSON.stringify([english(),parts]);
+  if(detail?.dataset.signature===signature)return;
+  const opened=detail?.open || false;if(!detail){detail=node.ownerDocument.createElement('details');detail.dataset.chatToolActivity='';node.append(detail);}
+  detail.dataset.signature=signature;detail.replaceChildren();detail.open=opened;
+  const summary=node.ownerDocument.createElement('summary');summary.textContent=words('工具活动','Tool activity');detail.append(summary);
+  for(const part of parts){
+    const title=node.ownerDocument.createElement('b');title.textContent=part.name || words('工具调用','Tool call');detail.append(title);
+    for(const [label,value] of [[words('输入','Input'),part.args],[words('返回','Output'),part.result]]){
+      if(value==null || value==='')continue;
+      const pre=node.ownerDocument.createElement('pre');pre.textContent=label+': '+(typeof value==='string'?value:JSON.stringify(value));detail.append(pre);
+    }
+  }
+}
 function project(ctx, session, redraw = false) {
   const s = state(ctx); if (!s || s.disposed) return;
   const threads = ctx.prototype.get('THREADS');
@@ -43,15 +75,16 @@ function project(ctx, session, redraw = false) {
   for (const [view, binding] of s.bindings) {
     if (s.sender.get(binding.session_id) !== session) continue;
     const previous = threads[view] || [];
-    const projected = session.messages.filter(m => ['user','assistant'].includes(m.role)).map(m => {
+    const allProjected = session.messages.filter(m => ['user','assistant'].includes(m.role)).map(m => {
       const old = previous.find(p => p.presentation_key === m.presentation_key);
       return {...old, ...m, id:m.presentation_key || m.local_key, t:'', me:m.role === 'user', text:old?.ui?.record?.text ?? '',
         who:m.target?.seat_id || binding.seat_id || 'mimi'};
     });
+    const projected=allProjected.filter(displayableMessage);
     threads[view] = projected;
     if (getView(ctx) !== view) continue;
     const thread = ctx.slots.thread;
-    const signature = projected.map(m => `${m.role}:${m.presentation_key || m.local_key}`).join('|');
+    const signature = projected.map(m => `${m.role}:${m.presentation_key || m.local_key}:${Boolean((typeof m.content==='string' && m.content.trim()) || m.ui?.record)}`).join('|');
     if (redraw || thread?.dataset.chatSignature !== signature) {
       if(s.shellHook && !s.drawing){s.drawing=true;try{ctx.prototype.call('renderThread');}finally{s.drawing=false;}}
       else ctx.prototype.call('original:renderThread');
@@ -82,7 +115,9 @@ function project(ctx, session, redraw = false) {
       if(!text){text=node.ownerDocument.createElement('span');text.dataset.chatText='';node.prepend(text);}
       const native=session.messages.find(x=>x.presentation_key===m.presentation_key);
       const content=m.ui?.record?.text ?? native.content;
-      text.textContent=typeof content==='string'?content:JSON.stringify(content);
+      text.textContent=content==null?'':typeof content==='string'?content:JSON.stringify(content);
+      toolActivity(node,m,session.messages);
+      if(m.role==='assistant' && !text.textContent.trim() && !m.ui?.record)node.querySelector('.macts')?.remove();
       materialPresentations.push({node,text,message:m,content,session_id:session.session_id,current:()=>{
         const binding=s.bindings.get(view),current=session.messages.find(x=>x.presentation_key===m.presentation_key);
         return !s.disposed&&getView(ctx)===view&&binding&&s.sender.get(binding.session_id)===session&&
@@ -95,7 +130,7 @@ function project(ctx, session, redraw = false) {
     if(toolbar?.dataset) toolbar.dataset.status=session.status || 'idle';
     if(toolbar) toolbar.innerHTML=`<span role="status">${esc(statusLabel(session.status))}${session.error?' · '+esc(session.error):''}${session.target?' · '+esc(session.target.seat_id):''}${session.run_id?' · '+esc(session.run_id):''}</span> <button data-act="chat:recover">${words('回读','Refresh')}</button> <button data-act="chat:sessions">${words('会话','Sessions')}</button> <button data-act="chat:new">${words('新会话','New session')}</button>`;
     const subtitle=ctx.slots.ident?.querySelector('small');if(subtitle)subtitle.textContent=`${statusLabel(session.status)} · ${session.session_id}`;
-    ctx.emit('chat:projection',{view,session_id:session.session_id,messages:projected,status:session.status});
+    ctx.emit('chat:projection',{view,session_id:session.session_id,messages:allProjected,status:session.status});
     for(const presentation of materialPresentations)s.presentMaterials(presentation);
   }
 }
@@ -166,6 +201,8 @@ export default {
  id:'target_role',
  async mount(ctx){
   if(!ctx.fixture){ctx.prototype.set('GROUPS',[]);ctx.prototype.set('SIDES',[]);ctx.prototype.call('renderList');}
+  const style=ctx.root.ownerDocument?.createElement?.('style');
+  if(style){style.textContent=`[data-chat-tool-activity]{font-size:13px;white-space:normal;max-width:100%;color:var(--ink-2)}[data-chat-tool-activity] summary{cursor:pointer;font-weight:600}[data-chat-tool-activity] pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;font:inherit;margin:4px 0 8px}`;ctx.root.ownerDocument.head?.append(style);}
   const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),mappingStatus:'loading',sessionList:[],initialPending:true,selectionGeneration:0,publishingSelection:null,restoreFlight:null,outgoing:new Map(),disposed:false};mounted.set(ctx,s);
   s.presentMaterials=createMaterialPresentation(ctx);
   s.draftStore=createDrafts(ctx.root.ownerDocument?.defaultView?.sessionStorage,ctx.auth);
@@ -207,7 +244,7 @@ export default {
   ctx.root.addEventListener?.('click',focusComposer);
   const onLanguage=()=>{const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));else {ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();emptyComposer(ctx);} composerTarget(ctx,getView(ctx));};
   ctx.root.ownerDocument?.addEventListener?.('mimi:language',onLanguage);
-  return()=>{ctx.root.removeEventListener?.('click',focusComposer);ctx.root.ownerDocument?.removeEventListener?.('mimi:language',onLanguage);edited();input(ctx).removeEventListener('input',edited);s.disposed=true;ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);};
+  return()=>{style?.remove?.();ctx.root.removeEventListener?.('click',focusComposer);ctx.root.ownerDocument?.removeEventListener?.('mimi:language',onLanguage);edited();input(ctx).removeEventListener('input',edited);s.disposed=true;ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);};
  },
  actions:{
   'chat:draft-capture':(_,ctx)=>{

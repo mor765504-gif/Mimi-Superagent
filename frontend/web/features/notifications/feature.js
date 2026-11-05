@@ -79,9 +79,17 @@ function paint(ctx, copyOnly=false) {
   for (const node of thread.querySelectorAll(':scope > .mine[data-session-id][data-message-id], :scope > .grp > .bub[data-session-id][data-message-id]')) {
     const {sessionId: session, messageId: message} = node.dataset;
     const m = messages.find(m => m.session_id === session && String(m.message_id ?? m.id) === message);
-    if (!m || !session || !message || !ctx.auth.allowed_sessions?.includes(session)) continue;
+    const content=m?.content;
+    const shareable=typeof content==='string' && content.trim().length>0;
+    const existing=node.querySelector('[data-notifications-region="message"]');
+    if (!m || m.native_identity!=='verified' || m.message_id==null || String(m.message_id)!==message || !shareable || !ctx.auth.allowed_sessions?.includes(session)) {existing?.remove();continue;}
+    let actions=node.querySelector(':scope > .macts');
+    if(!actions){actions=node.ownerDocument.createElement('span');actions.className='macts';actions.dataset.notificationActions='';node.append(actions);}
+    node.classList.add('notification-action-owner');
     const items = s.items.filter(i => i.reference.session_id === session && i.reference.message_id === message);
-    renderRegion(ctx, node, 'message', button({session_id: session, message_id: message}) + items.map(i => `<span class="d-meta">${esc(statusText(i))}</span>`).join(''), false, copyOnly);
+    const label=say('通知','Notify'), statuses=items.map(statusText).join(' · '), ref={session_id:session,message_id:message};
+    const html=`<button type="button" data-act="notification-compose" data-reference="${esc(JSON.stringify(ref))}" aria-label="${esc(statuses ? label+' · '+statuses : label)}" title="${esc(statuses ? label+' · '+statuses : label)}">${esc(label)}</button>`;
+    renderRegion(ctx, actions, 'message', html, false, copyOnly);
   }
 }
 async function refresh(ctx) {
@@ -156,6 +164,8 @@ async function markRead(payload, ctx) {
 export default {
   id: 'notifications',
   async mount(ctx) {
+    const style=ctx.root.ownerDocument.createElement?.('style');
+    if(style){style.textContent=`.notification-action-owner{position:relative}.notification-action-owner>.macts{position:absolute;right:10px;bottom:-15px;display:flex;gap:2px;padding:3px;border-radius:999px;background:var(--sheet);box-shadow:0 0 0 1px var(--line),0 4px 12px rgba(20,24,34,.08);opacity:0;pointer-events:none;z-index:1}.notification-action-owner:hover>.macts,.notification-action-owner:focus-within>.macts{opacity:1;pointer-events:auto}.notification-action-owner>.macts button{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--ink-3)}.notification-action-owner>.macts .ico{width:16px;height:16px}.notification-action-owner>.macts [data-act="notification-compose"]{width:auto;min-width:28px;padding:0 6px;font-size:12px}@media (hover:none){.bub.mb.notification-action-owner>.macts,.notification-action-owner>.macts{position:static;opacity:1;pointer-events:auto;transform:none;width:max-content;max-width:100%;margin:6px 0 -4px auto;padding:0;background:transparent;box-shadow:none}.bub.mb.notification-action-owner>.macts button,.notification-action-owner>.macts button{width:36px;height:36px}.bub.mb.notification-action-owner>.macts [data-act="notification-compose"],.notification-action-owner>.macts [data-act="notification-compose"]{width:auto;min-width:36px}}`;ctx.root.ownerDocument.head?.append(style);}
     const s = {items: [], channels: [], compose: null, pending: null, channel:null, error: '', errorContext:null, channelsLoading:false, generation: 0, rendered: new WeakMap(), disposed: false};
     states.set(ctx, s);
     const off = ['shell:render-panel', 'shell:render-thread', 'shell:view', 'shell:ready', 'feed:opened'].map(name => ctx.on(name, () => paint(ctx)));
@@ -170,7 +180,7 @@ export default {
     ctx.root.addEventListener?.('change',onChange);
     const doc=ctx.root.ownerDocument;const languageChanged=()=>paint(ctx,true);doc.addEventListener?.('mimi:language',languageChanged);
     await refresh(ctx);
-    return () => { ctx.root.removeEventListener?.('change',onChange);doc.removeEventListener?.('mimi:language',languageChanged);s.disposed = true; ++s.generation; clearInterval(timer); observer?.disconnect(); off.forEach(fn => fn()); states.delete(ctx); };
+    return () => { style?.remove?.();ctx.root.removeEventListener?.('change',onChange);doc.removeEventListener?.('mimi:language',languageChanged);s.disposed = true; ++s.generation; clearInterval(timer); observer?.disconnect(); off.forEach(fn => fn()); states.delete(ctx); };
   },
   actions: {
     'notifications-open': open,
