@@ -29,7 +29,9 @@ class CandidateBoundaryTests(unittest.TestCase):
         self.mod = load_tool()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.base = Path(self.temp.name)
+        # macOS commonly returns /var/... or /tmp, whose parent is a symlink;
+        # the exporter intentionally rejects symlinked source ancestors.
+        self.base = Path(self.temp.name).resolve()
         self.source = self.base / "source"
         self.source.mkdir()
         self.destination = self.base / "candidate"
@@ -313,8 +315,11 @@ class CandidateBoundaryTests(unittest.TestCase):
         self.put("backend/core/app.py", "print('dirty')\n")
         result = self.mod.build(self.source, self.destination, revision, report=self.report, rules=self.rules)
         self.assertEqual(result["status"], "BLOCKED")
-        self.assertIn("source_tracked_changes", result["blockers"])
+        self.assertIn("authenticated_inventory_required", result["blockers"])
         self.assertFalse(self.destination.exists())
+        with self.assertRaises(self.mod.Blocked) as blocked:
+            self.mod.checkout_inventory(self.source, revision, self.mod.isolated_env(self.base))
+        self.assertEqual(blocked.exception.category, "source_tracked_changes")
 
     def test_git_replace_cannot_substitute_declared_revision(self):
         def git(*args):
@@ -334,10 +339,18 @@ class CandidateBoundaryTests(unittest.TestCase):
         git("reset", "--hard", original)
         result = self.mod.build(self.source, self.destination, original, report=self.report, rules=self.rules)
         self.assertEqual(result["status"], "BLOCKED")
-        self.assertIn("source_replace_objects", result["blockers"])
+        self.assertIn("authenticated_inventory_required", result["blockers"])
         self.assertFalse(self.destination.exists())
+        with self.assertRaises(self.mod.Blocked) as blocked:
+            self.mod.checkout_inventory(self.source, original, self.mod.isolated_env(self.base))
+        self.assertEqual(blocked.exception.category, "source_replace_objects")
 
     def test_fresh_git_ignores_ambient_hooks_identity_and_object_directory(self):
+        # Demonstrate why rev-list alone cannot establish that build created a
+        # repository: Git can discover a repository above the candidate.
+        clean_env = self.mod.isolated_env(self.base)
+        subprocess.run(["git", "-C", str(self.base), "init", "--quiet"],
+                       env=clean_env, check=True)
         victim = self.base / "victim"
         victim.mkdir()
         hooks = self.base / "hooks"
@@ -350,7 +363,24 @@ class CandidateBoundaryTests(unittest.TestCase):
         with patch.dict(os.environ, {"GIT_DIR": str(victim), "GIT_OBJECT_DIRECTORY": str(victim),
                                     "GIT_CONFIG_GLOBAL": str(config), "GIT_AUTHOR_NAME": "Private Name",
                                     "GIT_AUTHOR_EMAIL": "private@private.invalid"}):
-            result = self.build()
+            with patch.object(self.mod, "git_run", side_effect=AssertionError("build must not invoke Git")):
+                result = self.build()
+            self.assertEqual(result["status"], "SEALED_UNAPPROVED")
+            self.assertFalse((self.destination / ".git").exists())
+            self.assertFalse(result["git"]["created"])
+            discovered = subprocess.check_output(
+                ["git", "-C", str(self.destination), "rev-parse", "--show-toplevel"],
+                env=clean_env, text=True).strip()
+            self.assertEqual(Path(discovered).resolve(), self.base)
+            # Exercise the isolated Git constructor explicitly in this disposable
+            # fixture; build() itself must never create or discover a repository.
+            isolation = self.base / "git-isolation"
+            isolation.mkdir()
+            self.mod.init_isolated_git(self.destination, result["files"], isolation)
+            discovered = subprocess.check_output(
+                ["git", "-C", str(self.destination), "rev-parse", "--show-toplevel"],
+                env=clean_env, text=True).strip()
+            self.assertEqual(Path(discovered).resolve(), self.destination)
         self.assertEqual(result["status"], "SEALED_UNAPPROVED")
         self.assertFalse((self.base / "hook-fired").exists())
         self.assertEqual(list(victim.iterdir()), [])
