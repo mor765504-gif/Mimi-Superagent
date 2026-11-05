@@ -7,7 +7,7 @@ export function createEnterpriseSurface(ctx,{open=()=>{},close=()=>{}}={}) {
  const labels={enterprise_finance:'企业财务',enterprise_meetings:'企业会议',browser_runtime:'浏览器运行'};
  const buttons=new Map();
  for(const [id,label] of Object.entries(labels)){const el=doc.createElement('button');el.type='button';el.textContent=label;el.addEventListener('click',()=>{if(current===id)return;close(current);current=id;open(current);});nav.append(el);buttons.set(id,el);}
- function language(){let en=false;try{en=doc.defaultView.localStorage.getItem('mimi.language')==='en';}catch{}button.textContent=en?'Enterprise':'企业';for(const [id,el] of buttons)el.textContent=en?({enterprise_finance:'Finance',enterprise_meetings:'Meetings',browser_runtime:'Browser'})[id]:labels[id];}
+ function language(){let en=false;try{en=doc.documentElement.lang ? doc.documentElement.lang.toLowerCase().startsWith('en') : doc.defaultView.localStorage.getItem('mimi.language')==='en';}catch{}button.textContent=en?'Enterprise':'企业';surface.setAttribute('aria-label',en?'Enterprise services':'企业服务');nav.setAttribute('aria-label',en?'Enterprise domains':'企业领域');for(const [id,el] of buttons)el.textContent=en?({enterprise_finance:'Finance',enterprise_meetings:'Meetings',browser_runtime:'Browser'})[id]:labels[id];}
  language();doc.addEventListener?.('mimi:language',language);
  const content=surface;header.append(button);body.parentElement.append(nav,surface);ctx.slots.enterprise=content;
  function hide(){if(!shown)return;shown=false;surface.hidden=true;nav.hidden=true;body.hidden=false;button.setAttribute('aria-pressed','false');close(current);}

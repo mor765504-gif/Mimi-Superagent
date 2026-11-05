@@ -1,5 +1,8 @@
 import { createBlockStore } from '../../shared/genui-state.js';
 import { guMorph, esc } from '../../shared/genui/renderer.js';
+import {translator} from '../../shared/i18n.js';
+
+const copy={src:['秘秘写的','Mimi’s source'],plain:['企业微信里','Plain text'],diag:['诊断','Diagnostics']};
 
 const instances=new WeakMap();
 const same=(b,d)=>b.session_id===d.sessionId && b.message_id===d.messageId && b.block_id===d.blockId;
@@ -20,6 +23,7 @@ export function restoreNativeHistory(store,history) {
 export default {
  id:'gu_renderer',
  mount(ctx) {
+  const doc=ctx.root.ownerDocument, t=translator(copy,doc);
   const originals={};
   let disposed=false;
   const store=createBlockStore({onChange:record=>{
@@ -62,7 +66,7 @@ export default {
     if(!m.ui?.blocks) return originals.guSrcHTML(m);
     const tab=m.ui.tab||'src';
     const body=m.ui.blocks.map(b=>tab==='plain'?b.plain_text:tab==='diag'?b.diagnostics.join('\n'):b.raw_markup).join('\n');
-    return `<div class="gu-src"><div class="gu-tabs" role="tablist">${[['src','秘秘写的'],['plain','企业微信里'],['diag','诊断']].map(([v,label])=>`<button type="button" role="tab" data-act="gu-tab" data-mid="${esc(m.id)}" data-session-id="${esc(m.session_id)}" data-message-id="${esc(m.message_id||m.id)}" data-v="${v}" aria-selected="${tab===v}">${label}</button>`).join('')}</div><pre>${esc(body)}</pre></div>`;
+    return `<div class="gu-src"><div class="gu-tabs" role="tablist">${['src','plain','diag'].map(v=>`<button type="button" role="tab" data-act="gu-tab" data-mid="${esc(m.id)}" data-session-id="${esc(m.session_id)}" data-message-id="${esc(m.message_id||m.id)}" data-v="${v}" aria-selected="${tab===v}">${t(v)}</button>`).join('')}</div><pre>${esc(body)}</pre></div>`;
   });
   // Keep the native HTML producer; intercept its thread assignment and use its native DOM patch.
   // Ordinary message/control redraws retain existing iframe nodes and browsing contexts.
@@ -97,7 +101,9 @@ export default {
     .catch(error=>ctx.ui.toast('UI 历史恢复失败：'+error.message));
   // U14 consumes this exact store and its revision-bound actions; no second catalog/state copy.
   ctx.emit('genui:ready',{store});
-  return ()=>{disposed=true;off.forEach(fn=>fn());for(const [name,fn]of Object.entries(originals))ctx.prototype.set(name,fn);instances.delete(ctx.root)};
+  const onLanguage=()=>{for(const button of ctx.root.querySelectorAll('.gu-tabs [data-act="gu-tab"]')) if(copy[button.dataset.v])button.textContent=t(button.dataset.v)};
+  doc?.addEventListener?.('mimi:language',onLanguage);
+  return ()=>{disposed=true;doc?.removeEventListener?.('mimi:language',onLanguage);off.forEach(fn=>fn());for(const [name,fn]of Object.entries(originals))ctx.prototype.set(name,fn);instances.delete(ctx.root)};
  },
  actions:{
   // Await this dispatch before a producer releases its control/action queue.

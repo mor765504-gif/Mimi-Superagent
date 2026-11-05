@@ -1,4 +1,5 @@
 import {sourcedMinutes} from './minutes.js';
+import {language} from '../../shared/i18n.js';
 const message=(zh,en)=>globalThis.localStorage && globalThis.localStorage.getItem('mimi.language')!=='en'?zh:en;
 
 // Host contract: scope identifies the same overlapping proposal across transcript
@@ -115,10 +116,8 @@ export function mountMeetingActions(root, options) {
   let disposed=false;
   const listenerCleanups=[];
   const on=(el,name,fn)=>{el.addEventListener(name,fn);listenerCleanups.push(()=>el.removeEventListener?.(name,fn));};
-  const storage=root.ownerDocument.defaultView?.localStorage;
-  const en=storage ? storage.getItem('mimi.language')==='en' : true;
-  const t=(zh,enText)=>en?enText:zh;
   const doc = root.ownerDocument;
+  const t=(zh,enText)=>language(doc)==='en'?enText:zh;
   const title = doc.createElement('h2'); title.textContent = t('会议纪要与回执','Meeting minutes and receipts'); root.append(title);
   const select = doc.createElement('select');
   actions.minutes.forEach((minute, index) => { const option = doc.createElement('option'); option.value = String(index); option.textContent = minute.text; select.append(option); const p = doc.createElement('p'); p.textContent = `${minute.text} — ${minute.sources.map(s => `${s.transcript_id} r${s.revision} ${s.start_ms}–${s.end_ms}ms: ${s.text}`).join('; ')}`; root.append(p); });
@@ -128,20 +127,23 @@ export function mountMeetingActions(root, options) {
   const confirm = doc.createElement('button'); confirm.textContent = t('确认创建任务','Confirm task'); confirm.disabled = true;
   const another = doc.createElement('button'); another.textContent = t('创建另一任务','Create another task'); another.disabled = true;
   const status = doc.createElement('p'); status.setAttribute('role', 'status');
+  let receiptMode=false;
+  const onLanguage=()=>{title.textContent=t('会议纪要与回执','Meeting minutes and receipts');assignee.placeholder=t('负责人','Assignee');assignee.setAttribute('aria-label',t('负责人','Assignee'));deadline.setAttribute('aria-label',t('截止日期','Deadline'));prepare.textContent=t('复核任务','Review task');confirm.textContent=receiptMode?t('查询回执','Check receipt'):t('确认创建任务','Confirm task');another.textContent=t('创建另一任务','Create another task');};
+  onLanguage();doc.addEventListener?.('mimi:language',onLanguage);
   const lock = () => { prepare.disabled = true; select.disabled = true; assignee.disabled = true; deadline.disabled = true; };
   const invalidate = () => { confirm.disabled = true; status.textContent = t('确认前请重新复核。','Review changes before confirming.'); };
   for (const element of [select, assignee, deadline]) on(element,'change', invalidate);
   on(assignee,'input', invalidate); on(deadline,'input', invalidate);
   on(prepare,'click', async () => { lock(); try { const d = await actions.prepare({minuteIndex: Number(select.value), assignee: assignee.value, deadline: deadline.value}); if(disposed)return;status.textContent = `Review: ${d.minute.text}, ${d.assignee}, ${d.deadline}`; confirm.disabled = false; } catch (e) { if(disposed)return;status.textContent = e.message; confirm.disabled = true; } finally { if(!disposed){prepare.disabled = false; select.disabled = false; assignee.disabled = false; deadline.disabled = false;} } });
-  on(confirm,'click', async () => { confirm.disabled = true; lock(); try { const r = await actions.confirm(); if(disposed)return;status.textContent = `${t('任务已创建，回执：','Task created. Receipt: ')}${r.receipt_id}`; another.disabled = false; } catch (e) { if(disposed)return;status.textContent = e.message; confirm.textContent = t('查询回执','Check receipt'); confirm.disabled = false; } });
-  on(another,'click', async () => { another.disabled = true; try { await actions.startAnother(); if(disposed)return;another.disabled = true; prepare.disabled = false; select.disabled = false; assignee.disabled = false; deadline.disabled = false; confirm.textContent = t('确认创建任务','Confirm task'); status.textContent = t('请先复核新任务。','Review a new task before confirming.'); } catch (e) { if(disposed)return;status.textContent = e.message; another.disabled = false; } });
+  on(confirm,'click', async () => { confirm.disabled = true; lock(); try { const r = await actions.confirm(); if(disposed)return;status.textContent = `${t('任务已创建，回执：','Task created. Receipt: ')}${r.receipt_id}`; another.disabled = false; } catch (e) { if(disposed)return;status.textContent = e.message; receiptMode=true;confirm.textContent = t('查询回执','Check receipt'); confirm.disabled = false; } });
+  on(another,'click', async () => { another.disabled = true; try { await actions.startAnother(); if(disposed)return;another.disabled = true; prepare.disabled = false; select.disabled = false; assignee.disabled = false; deadline.disabled = false; receiptMode=false;confirm.textContent = t('确认创建任务','Confirm task'); status.textContent = t('请先复核新任务。','Review a new task before confirming.'); } catch (e) { if(disposed)return;status.textContent = e.message; another.disabled = false; } });
   root.append(select, assignee, deadline, prepare, confirm, another, status);
   lock();
   try {
     const ready = actions.recovery();
     const show = saved => {
       if(disposed)return;
-      if (saved) { confirm.textContent = t('查询回执','Check receipt'); confirm.disabled = options.canRecover===false; status.textContent = `${t('结果未知，请查询回执：','Result unknown; check receipt: ')}${saved.draft.minute.text}, ${saved.draft.assignee}, ${saved.draft.deadline}.`; }
+      if (saved) { receiptMode=true;confirm.textContent = t('查询回执','Check receipt'); confirm.disabled = options.canRecover===false; status.textContent = `${t('结果未知，请查询回执：','Result unknown; check receipt: ')}${saved.draft.minute.text}, ${saved.draft.assignee}, ${saved.draft.deadline}.`; }
       else if(options.canConfirm===false&&!options.recoveryOnly){status.textContent=t('可核对纪要，当前未获任务确认授权','Minutes available; task confirmation is not authorized');}
       else if(options.recoveryOnly){status.textContent=options.canRecover===false?t('当前身份没有回执读取权限','Current identity cannot read receipts'):t('没有此身份的待恢复确认记录','No saved confirmation for this profile');}
       else { prepare.disabled = false; select.disabled = false; assignee.disabled = false; deadline.disabled = false; }
@@ -149,5 +151,5 @@ export function mountMeetingActions(root, options) {
     if (ready && typeof ready.then === 'function') ready.then(show, e => { if(disposed)return;status.textContent = e.message; }); else show(ready);
   } catch (e) { if(disposed)return;status.textContent = e.message; }
   void Promise.resolve(actions.legacyRecovery()).then(found=>{if(found&&!disposed)status.textContent=t('存在旧版未归属记录；请在原身份下核对，不会自动迁移或重发。','Legacy records need original-profile reconciliation; no migration or resubmission.');},()=>{});
-  return {actions,dispose() { disposed=true;listenerCleanups.forEach(off=>off());actions.dispose();root.replaceChildren(); }};
+  return {actions,dispose() { disposed=true;doc.removeEventListener?.('mimi:language',onLanguage);listenerCleanups.forEach(off=>off());actions.dispose();root.replaceChildren(); }};
 }

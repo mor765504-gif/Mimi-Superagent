@@ -88,7 +88,7 @@ class Element {
  addEventListener(name,fn) { this.listeners[name]=fn; }
  async fire(name) { if (!this.disabled) await this.listeners[name]?.(); }
 }
-const root = () => { const doc={createElement:tag=>new Element(tag,doc)}; return new Element('root',doc); };
+const root = () => { const doc={documentElement:{lang:'en'},createElement:tag=>new Element(tag,doc)}; return new Element('root',doc); };
 test('mounted UI reports unknown and remount offers receipt reconciliation', async () => {
  const journal=store(); let calls=0, reads=0;
  const port={createTask:async()=>{calls++; return {receipt_id:'r'}},readReceipt:async()=>{if(++reads===1) throw Error('offline'); return readback();}};

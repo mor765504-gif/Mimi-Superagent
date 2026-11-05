@@ -1,10 +1,14 @@
-const meetingText=(doc,zh,en)=>doc.defaultView?.localStorage?.getItem('mimi.language')==='en'?en:zh;
+import {language} from '../shared/i18n.js';
+const meetingText=(doc,zh,en)=>{let lang;try{lang=doc?.documentElement?.lang ? language(doc) : doc?.defaultView?.localStorage?.getItem('mimi.language');}catch{}return lang==='en'?en:zh;};
 // A viewer owns its URL and server capability for one selection lifetime.
 export function createOriginalViewer(root, port) {
   const win=root.ownerDocument.defaultView; let generation=0, active=null, objectURL=null, disposed=false;
+  const doc=root.ownerDocument;let viewCopy=null;
+  const refreshCopy=()=>{if(!viewCopy)return;const {label,close,frame,page,table,row,column}=viewCopy;label.textContent=meetingText(doc,`原文：第 ${page} 页 / 表 ${table} / 行 ${row} / 列 ${column}`,`Source: page ${page} / table ${table} / row ${row} / column ${column}`);close.textContent=meetingText(doc,'关闭原文','Close source');frame.title=meetingText(doc,'财务原文 PDF','Financial source PDF');};
+  doc.addEventListener?.('mimi:language',refreshCopy);
   const released=new Set();
   const release = id => { if (id && !released.has(id)) { released.add(id); void Promise.resolve().then(()=>port.close(id)).catch(()=>{}); } };
-  function clear() { generation++; if (objectURL) { win.URL.revokeObjectURL(objectURL); objectURL=null; } root.replaceChildren(); const id=active; active=null; release(id); }
+  function clear() { generation++;viewCopy=null; if (objectURL) { win.URL.revokeObjectURL(objectURL); objectURL=null; } root.replaceChildren(); const id=active; active=null; release(id); }
   async function open(cell) {
     if (disposed) throw Error('原文查看器已关闭');
     clear(); const token=generation; let id;
@@ -28,11 +32,12 @@ export function createOriginalViewer(root, port) {
       const label=root.ownerDocument.createElement('p');label.textContent=`原文：第 ${page} 页 / 表 ${table} / 行 ${row} / 列 ${column}`;
       const close=root.ownerDocument.createElement('button');close.type='button';close.textContent='关闭原文';close.addEventListener('click',clear);
       const frame=root.ownerDocument.createElement('iframe');frame.title='财务原文 PDF';frame.className='finance-original-viewer';frame.width='100%';frame.height='512';frame.src=objectURL+'#page='+page;
+      viewCopy={label,close,frame,page,table,row,column};refreshCopy();
       root.replaceChildren(label,close,frame);
       return {version:'c-f/1.0',outcome:'success',reason:null,payload:{document_id,revision,page,table,row,column}};
     } catch (error) { if (id && active!==id) release(id); else if (token===generation) clear(); throw error; }
   }
-  return {open,reset:clear,dispose(){if(disposed)return;disposed=true;clear();}};
+  return {open,reset:clear,dispose(){if(disposed)return;disposed=true;doc.removeEventListener?.('mimi:language',refreshCopy);clear();}};
 }
 
 // The host supplies domain ports and identifiers explicitly. No endpoint is assumed.
@@ -41,14 +46,18 @@ export function mountEnterprise(ctx, id, config = {}) {
   const container = doc.createElement('section');
   container.dataset.enterpriseFeature = id;
   const heading = doc.createElement('h2');
-  heading.textContent = ({enterprise_finance:'企业财务', enterprise_meetings:'企业会议', browser_runtime:'浏览器运行'})[id];
+  const names={enterprise_finance:['企业财务','Enterprise finance'],enterprise_meetings:['企业会议','Enterprise meetings'],browser_runtime:['浏览器运行','Browser runtime']};
+  const unavailableNames={'财务资料':'Financial materials','财报导入':'Financial report import','财务问答':'Financial Q&A','会议转录':'Meeting transcript','会议纪要':'Meeting minutes','浏览器服务':'Browser service'};
+  const notices=[];
+  const onLanguage=()=>{const title=names[id];if(title)heading.textContent=meetingText(doc,...title);for(const {node,name,error} of notices){const label=meetingText(doc,name,unavailableNames[name]||name);node.textContent=meetingText(doc,`${label}不可用`,`${label} unavailable`)+(error?.message ? ': '+error.message : '');}};
+  onLanguage();doc.addEventListener?.('mimi:language',onLanguage);
   container.append(heading);
   (ctx.slots?.enterprise || ctx.root).append(container);
   const cleanups = [];
   let disposed = false;
   const unavailable = (name, error) => {
     const p = doc.createElement('p'); p.setAttribute('role', 'status');
-    p.textContent = `${name}不可用${error?.message ? ': ' + error.message : ''}`;
+    notices.push({node:p,name,error});onLanguage();
     container.append(p);
   };
   const area = () => { const node = doc.createElement('div'); container.append(node); return node; };
@@ -87,10 +96,10 @@ export function mountEnterprise(ctx, id, config = {}) {
       const unsubscribe = config.original.subscribe(available => {
         if (!available) viewer.reset();
         if (materialRoot) {
-          for (const button of materialRoot.querySelectorAll('.finance-cell button')) if (button.textContent === '打开原文位置') { button.disabled=!available; button.title=available ? '' : '原文服务未配置'; }
-          for (const note of materialRoot.querySelectorAll('p')) if (note.textContent === '原文服务未配置') note.hidden=available;
+          for (const button of materialRoot.querySelectorAll('.finance-cell button')) if (button.dataset?.financeOperation === 'original_open' || button.textContent === '打开原文位置') { const allowed=!config.permissions || config.permissions.original_open===true;button.disabled=!available || !allowed; button.title=!allowed ? '当前身份未获授权' : available ? '' : '原文服务未配置'; }
+          for (const note of materialRoot.querySelectorAll('p')) if (note.hasAttribute?.('data-finance-source-unavailable') || note.textContent === '原文服务未配置') note.hidden=available;
         }
-        if (answerRoot) for (const button of answerRoot.querySelectorAll('[data-finance-source]')) { button.disabled=!available; button.title=available ? '' : '原文服务未配置'; }
+        if (answerRoot) for (const button of answerRoot.querySelectorAll('[data-finance-source]')) { const allowed=!config.permissions || config.permissions.original_open===true;button.disabled=!available || !allowed; button.title=!allowed ? '当前身份未获授权' : available ? '' : '原文服务未配置'; }
       });
       cleanups.push(unsubscribe);
     }
@@ -140,6 +149,7 @@ export function mountEnterprise(ctx, id, config = {}) {
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    doc.removeEventListener?.('mimi:language',onLanguage);
     const errors = [];
     for (const cleanup of cleanups.reverse()) {
       try { cleanup(); } catch (error) { errors.push(error); }
@@ -149,7 +159,7 @@ export function mountEnterprise(ctx, id, config = {}) {
   };
   if(id==='enterprise_finance' && config.permissions){
     const apply=()=>{for(const el of container.querySelectorAll('button')){
-      const text=el.textContent.trim();const operation=text==='提交修订'?'revise':el.matches('[data-finance-export]')?'export':el.closest('[data-finance-question]')?'answer':text==='打开原文位置'?'original_open':null;
+      const text=el.textContent.trim();const operation=el.dataset?.financeOperation || (text==='提交修订'?'revise':el.matches('[data-finance-export]')?'export':el.matches('[data-finance-source]')?'original_open':el.closest('[data-finance-question]')?'answer':text==='打开原文位置'?'original_open':null);
       if(operation && config.permissions[operation]!==true && !el.disabled){el.disabled=true;el.title='当前身份未获授权';}
     }};
     const Observer=doc.defaultView?.MutationObserver;if(Observer){const observer=new Observer(apply);observer.observe(container,{childList:true,subtree:true});cleanups.push(()=>observer.disconnect());}
@@ -286,6 +296,7 @@ export function startEnterpriseProducer(ctx, {domains = ['enterprise_finance']} 
   status.textContent = '企业服务连接中…'; panel.append(status); (ctx.slots?.enterprise || ctx.root).append(panel);
   const controller = new AbortController(), configured = new Set(), operationScope = {};
   let disposed = false, ownEvent = false, watch = null, meetingAudio = null, retryTimer = null, startupRetries = 0;
+  const localeUpdates=new Set();const onLocale=()=>{for(const update of localeUpdates)update();};doc.addEventListener?.('mimi:language',onLocale);
   const off = ctx.on('enterprise:configure', detail => { if (!ownEvent && detail?.id) configured.add(detail.id); });
   const emit = (id, config) => {
     if (disposed || configured.has(id)) return;
@@ -483,6 +494,7 @@ export function startEnterpriseProducer(ctx, {domains = ['enterprise_finance']} 
       if (demanded.has('enterprise_meetings') && access.capabilities.meetings === 'available' && !configured.has('enterprise_meetings')) {
         const form=doc.createElement('form'), label=doc.createElement('label'), input=doc.createElement('input'), button=doc.createElement('button');
         label.textContent=meetingText(doc,'转录 ID','Transcript ID'); input.required=true; input.setAttribute('aria-label','转录 ID'); label.append(input); button.type='submit'; button.textContent=meetingText(doc,'打开转录 / 回执','Open transcript / receipts'); form.append(label,button); panel.append(form);
+        const updateForm=()=>{if(label.firstChild?.nodeType===3)label.firstChild.data=meetingText(doc,'转录 ID','Transcript ID');input.setAttribute('aria-label',meetingText(doc,'转录 ID','Transcript ID'));button.textContent=meetingText(doc,'打开转录 / 回执','Open transcript / receipts');};localeUpdates.add(updateForm);updateForm();
         let audio;
         button.disabled=typeof ctx.auth?.profile!=='string' || !Number.isSafeInteger(access.generation);
         if(button.disabled){const note=doc.createElement('p');note.textContent=meetingText(doc,'需要当前身份与代际信息才能恢复会议记录','Current profile and generation are required for meeting recovery');panel.append(note);}
@@ -490,7 +502,8 @@ export function startEnterpriseProducer(ctx, {domains = ['enterprise_finance']} 
           event.preventDefault(); const transcriptId=input.value.trim(); if (!transcriptId || disposed || configured.has('enterprise_meetings')) return;
           meetingAudio?.dispose(); audio?.remove(); audio=doc.createElement('audio'); audio.controls=true; audio.preload='none'; panel.append(audio);
           const audioStatus=doc.createElement('p'), audioButton=doc.createElement('button'); audioStatus.setAttribute('role','status'); audioButton.type='button'; audioButton.textContent='加载会议录音'; audioButton.disabled=true; panel.append(audioStatus,audioButton);
-          meetingAudio=createMeetingAudioBinding({audio, verify:verifyScope,isCurrent:()=>!disposed&&!invalidated&&access.watch_available===true&&!!watch&&Number.isSafeInteger(access.generation),api:{status:r=>post('enterprise_meetings','audio/status',r),open:r=>post('enterprise_meetings','audio/open',r),release:r=>ctx.http('/api/features/enterprise_meetings/audio/release',{method:'POST',body:r,keepalive:true})},onStatus:state=>{audioStatus.textContent=({unconfigured:'会议录音未配置',available:'会议录音可用',loading:'正在打开会议录音',ready:'会议录音已就绪'})[state];audioButton.disabled=!['available','ready'].includes(state);}});
+          let audioState='unconfigured';const updateAudio=()=>{audioButton.textContent=meetingText(doc,'加载会议录音','Load meeting audio');const labels={unconfigured:['会议录音未配置','Meeting audio not configured'],available:['会议录音可用','Meeting audio available'],loading:['正在打开会议录音','Opening meeting audio'],ready:['会议录音已就绪','Meeting audio ready']};audioStatus.textContent=meetingText(doc,...labels[audioState]);};localeUpdates.add(updateAudio);updateAudio();
+          meetingAudio=createMeetingAudioBinding({audio, verify:verifyScope,isCurrent:()=>!disposed&&!invalidated&&access.watch_available===true&&!!watch&&Number.isSafeInteger(access.generation),api:{status:r=>post('enterprise_meetings','audio/status',r),open:r=>post('enterprise_meetings','audio/open',r),release:r=>ctx.http('/api/features/enterprise_meetings/audio/release',{method:'POST',body:r,keepalive:true})},onStatus:state=>{audioState=state;updateAudio();audioButton.disabled=!['available','ready'].includes(state);}});
           audioButton.addEventListener('click',()=>{void meetingAudio.open().catch(()=>{});});
           const transcripts={load:invoke('load_transcript',r=>post('enterprise_meetings','load',r)),save:invoke('save_transcript',r=>post('enterprise_meetings','save',r))};
           const ports=createMeetingActionPorts(post, invoke);
@@ -518,5 +531,5 @@ export function startEnterpriseProducer(ctx, {domains = ['enterprise_finance']} 
     }
   };
   void work();
-  return (options = {}) => { if (disposed) return; disposed=true; meetingAudio?.dispose(); if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } releaseWatch(); controller.abort(); off(); panel.remove(); };
+  return (options = {}) => { if (disposed) return; disposed=true;doc.removeEventListener?.('mimi:language',onLocale);localeUpdates.clear(); meetingAudio?.dispose(); if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } releaseWatch(); controller.abort(); off(); panel.remove(); };
 }

@@ -1,4 +1,14 @@
 import {exportRevision} from './exports.js';
+import {translator, updateCopy} from '../../shared/i18n.js';
+const copy = {
+  revision:['当前版本','Current revision'], unknown:['未知','unknown'], question:['问题','Question'], ask:['提问','Ask'],
+  source:['打开原文','Open source'], sourceUnavailable:['原文服务未配置','Source service is not configured'], export:['导出版本','Export revision'],
+  exported:['导出','Export'], page:['页','page'], table:['表','table'], row:['行','row'], column:['列','column'],
+  idle:['尚未提问','Not asked'], waiting:['处理中','Processing'], success:['已完成','Completed'], denial:['已拒绝','Denied'], failure:['失败','Failed'], conflict:['冲突','Conflict'], error:['错误','Error'], unverified:['未核验','Unverified'],
+  'Invalid fixture response':['响应格式无效','Invalid response'], 'Unknown error':['未知错误','Unknown error'],
+  'Question and current revision required':['需要问题和当前版本','Question and current revision required'],
+  'Invalid answer or citations':['回答或引用无效','Invalid answer or citations'], 'An answer is required':['需要先获得回答','An answer is required']
+};
 const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Provisional fixture port: ask({question, revision}) returns a C-F-style
 // outcome envelope with payload {revision, answer, citations: FinancialCell[]}.
@@ -44,15 +54,20 @@ export function createAnswers(port, onChange = () => {}) {
     }); }
   };
 }
-export function answersHTML(state) {
+export function answersHTML(state, doc) {
+  const t=translator(copy,doc);
   const a = state.answer;
-  return `<section class="finance-answers"><p>Current revision: ${esc(state.revision || 'unknown')}</p><p role="status">${esc(state.status)} ${esc(state.message)}</p><form data-finance-question><label>Question <input name="question" required></label><button ${state.status === 'waiting' ? 'disabled' : ''}>Ask</button></form>${a ? `<p>${esc(a.answer)}</p><ul>${a.citations.map((c,i) => `<li>${esc(c.document_id)} · ${esc(c.revision)} · p${c.page} table ${c.table} row ${c.row} column ${c.column}: ${esc(c.text)} (${esc(c.verification_status)}) <button type="button" data-finance-source="${i}">打开原文</button></li>`).join('')}</ul><button data-finance-export ${state.status === 'waiting' ? 'disabled' : ''}>Export revision</button>` : ''}${state.exportResult ? `<p>Export: ${esc(state.exportResult.export_id)} · revision ${esc(state.exportResult.revision)}</p>` : ''}</section>`;
+  return `<section class="finance-answers"><p>${t('revision')}: ${esc(state.revision || t('unknown'))}</p><p role="status">${esc(t(state.status))} ${esc(t(state.message))}</p><form data-finance-question><label>${t('question')} <input name="question" required></label><button ${state.status === 'waiting' ? 'disabled' : ''}>${t('ask')}</button></form>${a ? `<p>${esc(a.answer)}</p><ul>${a.citations.map((c,i) => `<li>${esc(c.document_id)} · ${esc(c.revision)} · ${t('page')} ${c.page} ${t('table')} ${c.table} ${t('row')} ${c.row} ${t('column')} ${c.column}: ${esc(c.text)} (${esc(t(c.verification_status))}) <button type="button" data-finance-source="${i}">${t('source')}</button></li>`).join('')}</ul><button data-finance-export ${state.status === 'waiting' ? 'disabled' : ''}>${t('export')}</button>` : ''}${state.exportResult ? `<p>${t('exported')}: ${esc(state.exportResult.export_id)} · ${t('revision')} ${esc(state.exportResult.revision)}</p>` : ''}</section>`;
 }
 
 // Host supplies a revision and stable key generator; no global mount is installed.
 export function mountAnswers(root, port, {revision, newKey}) {
   let key;
-  const controller = createAnswers(port, state => { root.innerHTML = answersHTML(state); if (typeof port.openSource!=='function') for (const button of root.querySelectorAll('[data-finance-source]')) { button.disabled=true; button.title='原文服务未配置'; } });
+  const doc=root.ownerDocument, t=translator(copy,doc);
+  const paint = (state, inPlace=false) => { const html=answersHTML(state,doc); if(inPlace) updateCopy(root,html); else root.innerHTML=html; if (typeof port.openSource!=='function') for (const button of root.querySelectorAll('[data-finance-source]')) { button.disabled=true; button.title=t('sourceUnavailable'); } };
+  const controller = createAnswers(port, state => paint(state));
+  const onLanguage=()=>paint(controller.state,true);
+  doc?.addEventListener?.('mimi:language',onLanguage);
   const onSubmit = event => {
     if (!event.target.matches('[data-finance-question]')) return;
     event.preventDefault(); key = undefined;
@@ -67,6 +82,6 @@ export function mountAnswers(root, port, {revision, newKey}) {
   root.addEventListener('submit', onSubmit); root.addEventListener('click', onClick);
   controller.setRevision(revision);
   const dispose = controller.dispose;
-  controller.dispose = () => { root.removeEventListener('submit', onSubmit); root.removeEventListener('click', onClick); dispose(); };
+  controller.dispose = () => { doc?.removeEventListener?.('mimi:language',onLanguage); root.removeEventListener('submit', onSubmit); root.removeEventListener('click', onClick); dispose(); };
   return controller;
 }
