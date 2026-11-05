@@ -1,4 +1,5 @@
-import { projectTasks, tasksHTML, taskSummary, taskDetail as renderTaskDetail, taskHTML, escapeHTML } from '../../shared/workshop/tasks.js';
+import {mountCopy, copy as ui} from '../../shared/workshop/copy.js';
+import { projectTasks, tasksHTML, taskSummary, taskSummaryEnglish, taskDetail as renderTaskDetail, taskHTML, escapeHTML } from '../../shared/workshop/tasks.js';
 import { createWorkshopActions } from '../../shared/workshop/collect.js';
 import { beam } from '../../shared/workshop/beam.js';
 
@@ -29,6 +30,7 @@ function revisedEditor(payload, ctx) {
 export default {
   id: 'workshop_redo',
   async mount(ctx) {
+    const stopCopy = mountCopy(ctx);
     const state = {tasks:[], error:null, actions:createWorkshopActions(ctx)};
     mounted.set(ctx, state);
     const taskDetail = task => renderTaskDetail(task, state.actions.pendingRedo(task.id));
@@ -46,7 +48,7 @@ export default {
         body.innerHTML = taskDetail(task);
       } else if (!sub && view === 'c0') {
         if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = '任务';
-        body.innerHTML = state.error ? `<p class="ro" role="alert">${escapeHTML(state.error.message)}</p><button data-act="workshop:refresh">重新连接任务</button>` : `<p class="wlead">${escapeHTML(taskSummary(state.tasks))}</p>${tasksHTML(state.tasks)}`;
+        body.innerHTML = state.error ? `<p class="ro" role="alert">${escapeHTML(state.error.message)}</p><button data-act="workshop:refresh">${ui('重新连接任务','Reconnect tasks')}</button>` : `<p class="wlead">${ui(taskSummary(state.tasks),taskSummaryEnglish(state.tasks))}</p>${tasksHTML(state.tasks)}`;
       }
     }
     let disposed = false;
@@ -101,7 +103,7 @@ export default {
       } catch { /* the next explicit refresh reports the error */ } finally { polling = false; }
     }, POLL_MS);
     return () => {
-      disposed = true; beamLifetime.abort(); clearInterval(timer); unsubscribers.forEach(fn => fn());
+      disposed = true; stopCopy(); beamLifetime.abort(); clearInterval(timer); unsubscribers.forEach(fn => fn());
       previous.forEach((value,key) => ctx.prototype.set(key,value));
       mounted.delete(ctx);
     };

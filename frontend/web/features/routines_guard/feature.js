@@ -1,3 +1,4 @@
+import {mountCopy, copy as ui} from '../../shared/workshop/copy.js';
 import {projectQuota, quotaHTML} from '../../shared/workshop/quota.js';
 const states = new WeakMap();
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -20,6 +21,11 @@ function guardText(r) {
   if (!g) return null;
   return g.mode === 'pause' ? `已暂停「${r.name}」${r.enabled ? '；来源当前已恢复' : ''}` :
     g.mode === 'snooze' ? `30 天内不再问，到 ${displayTime(g.suppress_until,r.timezone)}` : `继续跑，到第 ${g.remind_at_count} 次再问`;
+}
+function guardTextEnglish(r) {
+  const g=r.guard;if(!g)return '';
+  return g.mode==='pause' ? `Paused “${r.name}”${r.enabled?'; source has since resumed':''}` :
+    g.mode==='snooze' ? `Snoozed until ${displayTime(g.suppress_until,r.timezone)}` : `Continue; ask again at run ${g.remind_at_count}`;
 }
 function render(ctx) {
   const s = states.get(ctx);
@@ -66,14 +72,15 @@ async function mutate(ctx, op, r, more) {
 export default {
   id:'routines_guard',
   async mount(ctx) {
+    const stopCopy=mountCopy(ctx);
     const original = Object.fromEntries(['routinesHTML','runsHTML','poolsHTML'].map(k => [k,ctx.prototype.get(k)]));
     const s = {items:[], quotas:[], execution:null, usage:null, error:null, original};
     states.set(ctx,s);
     ctx.prototype.set('routinesHTML', list => {
       const html = list.map(r=>`<div class="routine"><span class="t"><b>${esc(r.name)}</b><span>${esc(r.owner)} · ${esc(r.when)}</span></span><button class="switch" role="switch" data-act="routine" data-id="${esc(r.id)}" aria-checked="${r.on}" aria-label="${esc(r.name)}"></button></div>`).join('');
       return html + (s.error ? `<p class="ro">${esc(s.error)}</p>` : '') +
-        list.filter(r=>r.guard && !r.should_prompt).map(r=>`<div class="after"><span>${esc(guardText(r))}</span><button data-act="guard-undo" data-id="${esc(r.id)}">撤销</button></div>`).join('') +
-        list.filter(r=>r.should_prompt).map(r=>`<div class="guard"><span class="k">花费守卫</span><b>${esc(r.name)}</b><p>还要继续吗？不理的话，${esc(r.prompt?.deadline ? displayTime(r.prompt.deadline,r.timezone) : '待来源确认')} 会自动暂停。</p><div class="three">${[['pause','暂停'],['snooze','静音 30 天'],['keep','继续跑']].map(([v,label])=>`<button data-act="guard" data-id="${esc(r.id)}" data-v="${v}"${v==='keep'?' class="primary"':''}>${label}</button>`).join('')}</div></div>`).join('');
+        list.filter(r=>r.guard && !r.should_prompt).map(r=>`<div class="after"><span>${ui(guardText(r),guardTextEnglish(r))}</span><button data-act="guard-undo" data-id="${esc(r.id)}">${ui('撤销','Undo')}</button></div>`).join('') +
+        list.filter(r=>r.should_prompt).map(r=>`<div class="guard"><span class="k">${ui('花费守卫','Usage guard')}</span><b>${esc(r.name)}</b><p>${ui(`还要继续吗？不理的话，${r.prompt?.deadline ? displayTime(r.prompt.deadline,r.timezone) : '待来源确认'} 会自动暂停。`,`Continue? If no action is taken, it will pause at ${r.prompt?.deadline ? displayTime(r.prompt.deadline,r.timezone) : 'a time to be confirmed by the source'}.`)}</p><div class="three">${[['pause','暂停'],['snooze','静音 30 天'],['keep','继续跑']].map(([v,label])=>`<button data-act="guard" data-id="${esc(r.id)}" data-v="${v}"${v==='keep'?' class="primary"':''}>${ui(label,({pause:'Pause',snooze:'Snooze 30 days',keep:'Continue'})[v])}</button>`).join('')}</div></div>`).join('');
     });
     ctx.prototype.set('runsHTML', owners => {
       const selected = s.items.filter(r => owners.includes(r.owner));
@@ -100,7 +107,7 @@ export default {
         if (text != null) node.innerHTML=`<div class="code">${esc(text)}</div>`;
       } else {
         const list=ctx.prototype.get('ROUTINES');
-        node.innerHTML = `<div class="d-h">例行任务</div>${ctx.prototype.call('routinesHTML',list)}<div class="d-h">运行历史</div>${ctx.prototype.call('runsHTML', [...new Set(list.map(r=>r.owner))])}<div class="d-h">号池额度</div>${ctx.prototype.call('poolsHTML')}`;
+        node.innerHTML = `<div class="d-h">${ui('例行任务','Routines')}</div>${ctx.prototype.call('routinesHTML',list)}<div class="d-h">${ui('运行历史','Run history')}</div>${ctx.prototype.call('runsHTML', [...new Set(list.map(r=>r.owner))])}<div class="d-h">${ui('号池额度','Quota')}</div>${ctx.prototype.call('poolsHTML')}`;
       }
       element.append(node);
     };
@@ -122,7 +129,7 @@ export default {
         .catch(error=>{s.quotas=s.quotas.map(q=>({...q,freshness:'stale',available_pct:null}));ctx.ui.toast(error.message);ctx.ui.refresh();});
     }, 60000);
     const off=ctx.on('routines_guard:refresh', ()=>{void reload(ctx).catch(error=>{s.error=error.message;ctx.ui.toast(error.message);ctx.ui.refresh();});});
-    return () => {globalThis.clearInterval(timer);off();offPanel();for(const [k,v] of Object.entries(original))ctx.prototype.set(k,v);states.delete(ctx);};
+    return () => {stopCopy();globalThis.clearInterval(timer);off();offPanel();for(const [k,v] of Object.entries(original))ctx.prototype.set(k,v);states.delete(ctx);};
   },
   actions:{
     routine:async(payload,ctx)=>{if(!payload.id && !payload.args?.[0]) {ctx.prototype.set('panelSub',null);ctx.ui.refresh();ctx.prototype.call('openPanel');return;}const r=itemFor(payload,ctx);return mutate(ctx,'set_enabled',r,{enabled:!r.enabled});},

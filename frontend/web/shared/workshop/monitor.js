@@ -1,3 +1,4 @@
+import {copy as ui} from './copy.js';
 import { escapeHTML as e, TERMINAL } from './workers.js';
 
 export function overview(snapshot) {
@@ -12,7 +13,7 @@ export function overview(snapshot) {
 }
 export function overviewHTML(snapshot) {
   const m = overview(snapshot);
-  return `<div class="d-h">工坊观察</div><p class="wlead">${m.running} 个在跑，${m.cancelling} 个等待退出确认，${m.unknown} 个 UNKNOWN，${m.terminal} 个已退出。</p>
-    <p class="ro">${m.claims} 项资源声明 · ${m.held ?? '未知'} 个先放着 · revision ${m.revision}</p>
+  return `<div class="d-h">${ui('工坊观察','Workshop observations')}</div><p class="wlead">${ui(`${m.running} 个在跑，${m.cancelling} 个等待退出确认，${m.unknown} 个 UNKNOWN，${m.terminal} 个已退出。`,`${m.running} running, ${m.cancelling} awaiting exit confirmation, ${m.unknown} UNKNOWN, ${m.terminal} exited.`)}</p>
+    <p class="ro">${ui(`${m.claims} 项资源声明 · ${m.held ?? '未知'} 个先放着`,`${m.claims} resource claims · ${m.held ?? 'unknown'} on hold`)} · revision ${m.revision}</p>
     <p class="ro">来源 ${e(m.source)} · 观察于 ${e(new Date(m.observed_at * 1000).toLocaleString())}</p>`;
 }

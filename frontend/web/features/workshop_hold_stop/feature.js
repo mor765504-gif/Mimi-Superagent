@@ -1,3 +1,4 @@
+import {mountCopy, copy as ui} from '../../shared/workshop/copy.js';
 import { projectWorkers, workerDetail, escapeHTML as e } from '../../shared/workshop/workers.js';
 import { overviewHTML } from '../../shared/workshop/monitor.js';
 
@@ -77,7 +78,7 @@ function renderFeature(ctx, state) {
   if (!state.snapshot) {
     section.innerHTML = `<p class="ro" role="status">${e(state.error || '读取工坊状态中…')}</p>
       <label class="wfind">工坊 repo_id<input data-u17-repo value="${e(ctx.root.dataset.workshopRepoId || '')}"></label>
-      <button data-act="workshop:refresh">读取工坊</button>`;
+      <button data-act="workshop:refresh">${ui('读取工坊','Load workshop')}</button>`;
     body.prepend(section); return;
   }
   const snapshot = state.snapshot;
@@ -105,16 +106,16 @@ function renderFeature(ctx, state) {
     return;
   }
   section.innerHTML = (state.error ? `<p class="ro" role="alert">${e(state.error)}；以下为旧观察</p>` : '') + overviewHTML(snapshot) +
-    '<div class="three two"><button data-act="workshop:refresh">刷新观察</button></div>';
+    `<div class="three two"><button data-act="workshop:refresh">${ui('刷新观察','Refresh observations')}</button></div>`;
   if (sub?.startsWith('tk:') || (!sub && view === 'c0')) {
     const tasks = sub?.startsWith('tk:') ? snapshot.tasks.filter(t => t.spec.task_id === sub.slice(3)) : snapshot.tasks;
     section.innerHTML += tasks.map(task => {
       const id = task.spec.task_id, hold = snapshot.holds?.find(h => h.task_id === id), p = state.pending.get(`task:${id}`);
       return `<div class="task"><div class="top"><b>${e(task.spec.goal)}</b><span class="model">${e(task.state)}</span></div>
         <p class="ro">${e(id)}${hold?.active ? ` · 先放着：${e(hold.reason)} · 恢复需旧 attempt 确认退出并释放资源` : ''}</p>
-        <label class="wfind">暂停原因<input data-u17-reason value="${e(hold?.reason || '用户选择先放着，等待明确恢复')}"></label>
-        <div class="three two"><button data-act="hold" data-id="${e(id)}"${['sending', 'refreshing'].includes(p?.phase) ? ' disabled' : ''}>先放着</button>
-        <button data-act="workshop:resume" data-id="${e(id)}"${['sending', 'refreshing'].includes(p?.phase) ? ' disabled' : ''}>恢复</button></div>
+        <label class="wfind">${ui('暂停原因','Hold reason')}<input data-u17-reason value="${e(hold?.reason || '用户选择先放着，等待明确恢复')}"></label>
+        <div class="three two"><button data-act="hold" data-id="${e(id)}"${['sending', 'refreshing'].includes(p?.phase) ? ' disabled' : ''}>${ui('先放着','Hold')}</button>
+        <button data-act="workshop:resume" data-id="${e(id)}"${['sending', 'refreshing'].includes(p?.phase) ? ' disabled' : ''}>${ui('恢复','Resume')}</button></div>
         <p class="ro" role="status">${e(p?.phase === 'sending' ? '请求中…' : p?.error || (hold?.active ? '阻止再次调度；不终止当前进程' : ''))}</p></div>`;
     }).join('');
   }
@@ -149,6 +150,7 @@ const navigate = update => (payload, ctx) => {
 export default {
   id: 'workshop_hold_stop',
   async mount(ctx) {
+    const stopCopy=mountCopy(ctx);
     const controller = createController(ctx, {repoId: ctx.root?.dataset.workshopRepoId,
       render: state => {renderFeature(ctx, state); renderRoster(ctx, state);}});
     instances.set(ctx, controller);
@@ -164,7 +166,7 @@ export default {
     // trigger another observation or interfere with other owners' renderers.
     observer?.observe(roster, {childList: true});
     try { await controller.refresh(); } catch (error) { ctx.emit('workshop:error', {operation: 'snapshot', error}); }
-    return () => {controller.dispose(); off(); snapshotOff(); observer?.disconnect(); instances.delete(ctx);};
+    return () => {stopCopy();controller.dispose(); off(); snapshotOff(); observer?.disconnect(); instances.delete(ctx);};
   },
   actions: {hold: invoke('hold'), wstop: invoke('stop'), 'workshop:resume': invoke('resume'),
     'workshop:inspect': invoke('inspect'), 'workshop:release': invoke('release'),
