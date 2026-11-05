@@ -90,6 +90,11 @@ try:
   password=(root/'authority/local-password').read_text().strip()
   req=urllib.request.Request(url+'/api/local-login',data=json.dumps({'password':password}).encode(),headers={'Content-Type':'application/json','Origin':url})
   with urllib.request.urlopen(req) as res: cookie=res.headers['Set-Cookie'].split(';')[0]
+  if os.environ.get('MIMI_ASSERT_NO_GIT'):
+   assert app.services['workshop_setup']=={'configured':False,'reason':'WORKSHOP_WORKSPACE_UNCONFIGURED'}
+   try:urllib.request.urlopen(urllib.request.Request(url+'/api/features/workshop_hold_stop/snapshot?repo_id=mimi-workspace',headers={'Cookie':cookie}))
+   except urllib.error.HTTPError as error:assert error.code==503 and json.load(error)['error']['code']=='WORKSHOP_WORKSPACE_UNCONFIGURED'
+   else:raise AssertionError('non-Git workspace was presented as configured')
   with urllib.request.urlopen(urllib.request.Request(url+'/api/features/mimi_profiles/bindings',headers={'Cookie':cookie})) as res: print('HTTP BINDINGS',res.status, res.read().decode()[:300],flush=True)
   req=urllib.request.Request(url+'/api/features/mimi_profiles/mimi/sessions',data=json.dumps({'request_key':'product-test-1','title':'Local test'}).encode(),headers={'Content-Type':'application/json','Cookie':cookie,'Origin':url})
   with urllib.request.urlopen(req) as res: created=json.load(res); print('CREATE SESSION',res.status,created,flush=True)
@@ -270,7 +275,7 @@ class RealProductRuntime(unittest.TestCase):
             frontend=Path(__file__).resolve().parents[4]/'frontend'
             env=dict(os.environ, MIMI_PROBE_ROOT=str(root), PYTHONDONTWRITEBYTECODE='1',
                      TIRITH_ENABLED='false', PYTHONPATH=os.pathsep.join((str(frontend),str(app),str(app/'core'))),
-                     INSTALLED_PRODUCT_ROOT=str(app))
+                     INSTALLED_PRODUCT_ROOT=str(app), MIMI_ASSERT_NO_GIT='1')
             check="import os,pathlib,deploy.mimi_cli.mimi_product_runtime as m; assert pathlib.Path(m.__file__).resolve().is_relative_to(pathlib.Path(os.environ['INSTALLED_PRODUCT_ROOT']).resolve())\n"
             for script,required in ((_FIRST_PROBE,'DURABLE RESULT 1'),(_REENTRY_PROBE,'RESTART TASK READBACK 1')):
                 result=subprocess.run([sys.executable,'-c',check+script],env=env,text=True,capture_output=True,timeout=120)

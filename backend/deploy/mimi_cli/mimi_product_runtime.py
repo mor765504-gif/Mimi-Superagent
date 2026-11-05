@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 import shutil
 import sys
 import threading
@@ -17,7 +18,7 @@ class ProductRuntime:
         self.frontend = Path(frontend_root).expanduser().resolve()
         self.config_path = Path(config_path).expanduser().resolve()
         self.core = self.invocation = self.attached = self.kernel = self.enterprise = None
-        self.loop = self.thread = self.ui_cleanup = self.routines = None
+        self.loop = self.thread = self.ui_cleanup = self.routines = self.meeting_cleanup = self.connection_cleanup = self.workshop_cleanup = self.native_browser_bridge = None
         self.alive = False
         self.mcp_started = False
         self.environment = {}
@@ -254,17 +255,26 @@ class ProductRuntime:
             options.setdefault('services', {}).update(services)
             options.update(extra)
             from .mimi_personal_features import build as personal_build
+            from .mimi_connection_config import load as load_connections, prepare as prepare_connections
             personal_cleanup = None
             def personal_options(current):
                 nonlocal personal_cleanup
                 personal_path = root/'personal-sources.json'
-                sources = json.loads(self._private(personal_path)) if personal_path.exists() else {}
+                if personal_path.exists(): self._private(personal_path)
+                sources, self.connection_cleanup = prepare_connections(load_connections(personal_path))
                 extra_options, personal_cleanup = personal_build(current, profile={}, sources=sources, kernel_config=config_file)
                 return extra_options
             def live_identity(selector):
                 if selector != 'live-owner' or not self.alive:
                     return None
                 return dict(authenticated=True, principal='owner', profile='default')
+            from .mimi_calendar_features import build as calendar_build
+            calendar_services = calendar_build(live_identity, selector='live-owner', scope=scope,
+                authority=self.core.tool_authority, binding_ref=self.invocation.reference,
+                config_path=root/'calendar-projection.json')
+            if set(options['services']) & set(calendar_services):
+                raise ValueError('duplicate_calendar_service')
+            options['services'].update(calendar_services)
             app, self.ui_cleanup = build(self.core.services, self.frontend, root, config=cfg,
                 application_options=options, application_options_factory=personal_options, current_identity=live_identity)
             if personal_cleanup is not None:
@@ -275,6 +285,134 @@ class ProductRuntime:
                 self.ui_cleanup = cleanup_personal
             app.services['target_role'].update(mount_native(app=app, kernel=self.kernel, scope=scope, selector='live-owner', model_config=config_file))
             self.enterprise.bind_application(app)
+            from .mimi_workshop import build as build_workshop
+            from server.shared.workshop_control import WorkshopError
+            workshop_path = root/'workshop-config.json'
+            workshop_config = json.loads(self._private(workshop_path)) if workshop_path.exists() else {}
+            if (not isinstance(workshop_config, dict) or set(workshop_config) - {'version','repo_id','acceptance','delivery'}
+                    or (workshop_config and workshop_config.get('version') != 1)):
+                raise ValueError('workshop_configuration_invalid')
+            repo_id = workshop_config.get('repo_id', 'mimi-workspace')
+            native_gateway = self.kernel.runner._mimi_orchestration
+            workshop_args = dict(core_host=self.core.services, profile_host=app.services['mimi_profiles'],
+                native=native_gateway.runtime, scope=scope, workspace=workspace, repo_id=repo_id,
+                state_dir=root, execution_profiles=native_gateway.policy.config.get('execution_profiles', {}))
+            try:
+                # Install a baseline without authorizing any acceptance or target.
+                workshop_options, workshop_cleanup = build_workshop(**workshop_args)
+            except (FileNotFoundError, TimeoutError, subprocess.TimeoutExpired) as error:
+                workshop_options = None
+                workshop_reason = 'WORKSHOP_GIT_UNAVAILABLE'
+            except ValueError as error:
+                if str(error) not in ('configure_workspace_git_root', 'configure_existing_workspace'):
+                    raise
+                workshop_options = None
+                workshop_reason = 'WORKSHOP_WORKSPACE_UNCONFIGURED'
+            if workshop_options is None:
+                class UnconfiguredWorkshop:
+                    def call(self, operation, payload, identity):
+                        if not isinstance(identity, dict) or identity.get('authenticated') is not True:
+                            raise WorkshopError(401, 'AUTH_REQUIRED', 'Current host identity required.')
+                        if (identity.get('principal'), identity.get('profile')) != scope:
+                            raise WorkshopError(403, 'WORKSHOP_FORBIDDEN', 'Current host scope required.')
+                        raise WorkshopError(503, workshop_reason, 'Configure an existing Git workspace to use workshop.')
+                if 'workshop_control' in app.services:
+                    raise ValueError('duplicate_workshop_service')
+                app.services['workshop_control'] = UnconfiguredWorkshop()
+                for service_name in ('workshop_redo_repo_id','workshop_flags_repo_id','workshop_deliver_repo_id'):
+                    app.services[service_name] = repo_id
+                app.services['workshop_setup'] = {'configured': False, 'reason': workshop_reason}
+            else:
+                optional_error = None
+                if workshop_config.get('acceptance') is not None or workshop_config.get('delivery') is not None:
+                    try:
+                        selected, selected_cleanup = build_workshop(**workshop_args,
+                            acceptance=workshop_config.get('acceptance'), delivery=workshop_config.get('delivery'))
+                    except (ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+                        optional_error = 'WORKSHOP_OPTIONAL_CONFIGURATION_INVALID'
+                    else:
+                        workshop_cleanup(); workshop_options, workshop_cleanup = selected, selected_cleanup
+                if set(workshop_options['services']) & set(app.services):
+                    workshop_cleanup()
+                    raise ValueError('duplicate_workshop_service')
+                previous_registry = app.services.get('org_formal')
+                native_workshop = workshop_options['services']['workshop_control']
+                class CheckedWorkshop:
+                    def __getattr__(self, name): return getattr(native_workshop, name)
+                    def call(self, operation, payload, identity):
+                        try:
+                            return native_workshop.call(operation, payload, identity)
+                        except AttributeError as error:
+                            if error.name in ('set_hold', 'recheck_current_result') and not hasattr(native_gateway.runtime, error.name):
+                                raise WorkshopError(503, 'NATIVE_WORKSHOP_CAPABILITY_UNAVAILABLE', 'Required native workshop capability is unavailable.') from error
+                            raise
+                workshop_options['services']['workshop_control'] = CheckedWorkshop()
+                app.services.update(workshop_options['services'])
+                app.services['org_formal'] = workshop_options['registry']
+                app.services['workshop_setup'] = {'configured': True, 'repo_id': repo_id,
+                    'acceptance_configured': 'workshop_accept_repo_id' in workshop_options['services'],
+                    'delivery_configured': workshop_config.get('delivery') is not None and optional_error is None,
+                    'native_hold_available': callable(getattr(native_gateway.runtime, 'set_hold', None)),
+                    'native_recheck_available': callable(getattr(native_gateway.runtime, 'recheck_current_result', None)),
+                    'reason': optional_error}
+                def cleanup_workshop():
+                    try: workshop_cleanup()
+                    finally:
+                        if app.services.get('org_formal') is workshop_options['registry']:
+                            if previous_registry is None: app.services.pop('org_formal', None)
+                            else: app.services['org_formal'] = previous_registry
+                        for name, value in workshop_options['services'].items():
+                            if app.services.get(name) is value: app.services.pop(name, None)
+                self.workshop_cleanup = cleanup_workshop
+            from .mimi_meeting_runtime import mount as mount_meetings
+            self.meeting_cleanup = mount_meetings(app, self.enterprise, self.kernel)
+            from .mimi_finance_language import FinanceLanguage, HermesSelectionModel, LanguageCoordinator, NeedsInput, format_answer
+            enterprise_service = app.services['enterprise']
+            language = FinanceLanguage(store=self.core.store, session_context=self.enterprise.bindings.session_context,
+                finance_key=enterprise_service.finance_key, revision_authorized=enterprise_service._revision_authorized,
+                model=HermesSelectionModel())
+            coordinator = LanguageCoordinator(language)
+            lexical_selector, lexical_answerer = enterprise_service.finance_selector, enterprise_service.finance_answerer
+            def finance_selector(customer, principal, question, revision):
+                if coordinator._prepared is not None:
+                    return coordinator.selector(customer, principal, question, revision)
+                return lexical_selector(customer, principal, question, revision)
+            def finance_answerer(question, evidence):
+                if coordinator._prepared is not None:
+                    return format_answer(question, evidence)
+                return lexical_answerer(question, evidence)
+            enterprise_service.finance_selector = finance_selector
+            enterprise_service.finance_answerer = finance_answerer
+            original_finance = app.services['enterprise_finance']
+            owner = self.enterprise
+            class FinanceRouting:
+                def __getattr__(self, name): return getattr(original_finance, name)
+                def call(self, operation, args, auth):
+                    if operation != 'answer': return original_finance.call(operation, args, auth)
+                    selector = owner._select(auth)
+                    revision, question = args.get('revision'), args.get('question')
+                    if not isinstance(revision, str) or not isinstance(question, str):
+                        raise ValueError('invalid_finance_question')
+                    if question.strip().casefold() in ('show sourced facts', '显示来源数据'):
+                        with coordinator._gate: return original_finance.call(operation, args, auth)
+                    with owner.core.store._lock:
+                        documents = {doc for sel, doc, rev in enterprise_service._revision_sources if sel == selector and rev == revision}
+                    if len(documents) != 1: raise ValueError('finance_document_ambiguous')
+                    from gateway.run import _profile_runtime_scope
+                    try:
+                        with _profile_runtime_scope(home):
+                            with coordinator.request(selector, next(iter(documents)), revision, question):
+                                return original_finance.call(operation, args, auth)
+                    except NeedsInput:
+                        # Existing lexical selection remains a deterministic fallback.
+                        try:
+                            with coordinator._gate: return original_finance.call(operation, args, auth)
+                        except Exception as error:
+                            if isinstance(error, (ValueError, KeyError)) or getattr(error, 'code', None) == 'BAD_REQUEST':
+                                from server.shared.transport import ApiError
+                                raise ApiError(422, 'FINANCE_NEEDS_INPUT', '请明确指定资料中的单一事实 / Specify one fact from the document.') from None
+                            raise
+            app.services['enterprise_finance'] = FinanceRouting()
             self._async(self.routines.start(self.kernel.runner, app.services))
             from deploy.mimi_cli.mimi_progress import install_managed_progress
             progress_cleanup = install_managed_progress(
@@ -314,6 +452,20 @@ class ProductRuntime:
                     raise
                 browser_prior_cleanup()
             self.ui_cleanup = cleanup_browser
+            from .native_browser_bridge import mount as mount_native_browser
+            native_browser = mount_native_browser(app, self.kernel, selector='live-owner')
+            self.native_browser_bridge = native_browser
+            browser_cleanup = self.ui_cleanup
+            def cleanup_native_browser():
+                try:
+                    native_browser.close(); self.native_browser_bridge = None
+                except BaseException as bridge_error:
+                    try: browser_cleanup()
+                    except BaseException as browser_error:
+                        raise BaseExceptionGroup('native browser bridge and browser cleanup failed', [bridge_error, browser_error])
+                    raise
+                browser_cleanup()
+            self.ui_cleanup = cleanup_native_browser
             return app
         except BaseException:
             try: self.close()
@@ -321,12 +473,27 @@ class ProductRuntime:
             raise
 
     def close(self):
-        # Finish accepted jobs before releasing UI, kernel or Core ownership.
+        # Finish accepted jobs before releasing meeting, UI, kernel or Core ownership.
         if self.routines is not None:
             self._async(self.routines.close()); self.routines = None
+        if self.workshop_cleanup is not None:
+            self.workshop_cleanup(); self.workshop_cleanup = None
+        if self.meeting_cleanup is not None:
+            self.meeting_cleanup(); self.meeting_cleanup = None
         # Do not close the Store if a bridge or native shutdown reports failure.
         if self.ui_cleanup is not None:
-            self.ui_cleanup(); self.ui_cleanup = None
+            try:
+                self.ui_cleanup()
+            except BaseException as ui_error:
+                if self.connection_cleanup is not None:
+                    try:
+                        self.connection_cleanup(); self.connection_cleanup = None
+                    except BaseException as connection_error:
+                        raise BaseExceptionGroup('UI and connection cleanup failed', [ui_error, connection_error])
+                raise
+            self.ui_cleanup = None
+        if self.connection_cleanup is not None:
+            self.connection_cleanup(); self.connection_cleanup = None
         if self.enterprise is not None:
             self.enterprise.close(); self.enterprise = None
         if self.kernel is not None:

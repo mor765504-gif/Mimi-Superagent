@@ -118,8 +118,6 @@ class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
         # must compile, while neither they nor arbitrary siblings are shipped.
         host_only = (
             'core/assisthub_core/derived_materials.pending.sql',
-            'core/assisthub_core/enterprise_meetings/actions.py',
-            'core/assisthub_core/enterprise_meetings/action_repository.py',
             'core/assisthub_core/enterprise_meetings/actions.pending.sql',
         )
         source = self.source_fixture()
@@ -217,9 +215,9 @@ print(json.dumps(origins, sort_keys=True))
             for plugin,name in profile_members})
         # B15 + School leaves and current Core lifecycle dependencies.
         # Frozen 173 Student leaves; current invocation dependencies are separate.
-        self.assertEqual(len(PATHS), 417)
+        self.assertEqual(len(PATHS), 453)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 423)
+        self.assertEqual(len(compiled), 459)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
