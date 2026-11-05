@@ -67,7 +67,7 @@ try{
   }
 
  await check('complete registered inventory: 28 browser / 30 server / 41 with aliases',registeredInventoryExpression(expected));
- await check('ordinary cold boot mounts exactly seven modules',mountedExpression(['approval','attachments','groups','gu_actions','gu_renderer','notifications','target_role']));
+ await check('ordinary cold boot mounts eight modules including Today',mountedExpression(['approval','attachments','groups','gu_actions','gu_renderer','notifications','target_role','mimi_today_brief']));
  checks.push({name:'ordinary cold boot starts zero enterprise requests or bundles',status:networkRequests.some(url=>/\/api\/features\/enterprise_|\/web\/features\/enterprise_|\/web\/shell\/enterprise\.js/.test(url))?'FAIL':'PASS',actual:networkRequests.filter(url=>/\/api\/features\/enterprise_|\/web\/features\/enterprise_|\/web\/shell\/enterprise\.js/.test(url))});
  await check('original visual shell remains',`!!document.querySelector('#mimi-body') && !!document.querySelector('#composer')`);
  // Use existing panel/Today entries to demand the owners, never preload them.

@@ -3,6 +3,8 @@ import {displayableMessage,toolActivityParts} from '../../../web/features/target
 test('tool-only activity is visible, empty placeholders are not, final text remains',()=>{
  assert.equal(displayableMessage({role:'assistant',content:null}),false);
  assert.equal(displayableMessage({role:'assistant',content:null,tool_calls:[{id:'call'}]}),true);
+ assert.equal(displayableMessage({role:'assistant',content:'',ui:{record:{text:'',blocks:[]}},tool_calls:[{id:'call'}]}),true);
+ assert.equal(displayableMessage({role:'assistant',content:'',ui:{record:{text:'',blocks:[]}}}),false);
  assert.equal(displayableMessage({role:'assistant',content:'最终回复'}),true);
 });
 test('tool outputs associate only after their own call and within their own session',()=>{

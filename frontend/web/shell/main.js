@@ -70,10 +70,13 @@ try {
   const updateBanner = () => { banner.textContent = shellText(context.fixture ? 'fixture' : 'candidate'); };
   updateBanner(); document.addEventListener('mimi:language', updateBanner);
   addEventListener('pagehide', () => document.removeEventListener('mimi:language', updateBanner), {once:true});
-  document.body.append(banner);
+  (root.querySelector('.head') || document.body).append(banner);
   const failed = [];
   for (const id of bootstrap) {
     try {await runtime.ensure(id);} catch(error){failed.push(id);toast(`${id}: ${error.message}`);console.error(error);}
+  }
+  if(context.features?.includes('mimi_today_brief')) {
+    try {await runtime.ensure('mimi_today_brief');} catch(error) {failed.push('mimi_today_brief');toast(`${shellText('unavailable')} (mimi_today_brief)`);console.error(error);}
   }
   if(context.features?.includes('mimi_profiles')) {
     try {await runtime.mount((await import('../features/mimi_profiles/feature.js')).default,'mimi_profiles');}

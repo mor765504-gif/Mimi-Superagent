@@ -100,19 +100,11 @@ let showAllTrack=false, showAllGoals=false;
 function setMood(m){ mood=m; if(isMimiView()) renderHead() }
 function ring(g){ const n=g.steps.length, d=g.steps.filter(s=>s[1]).length, C=2*Math.PI*16, p=d/n, left=n-d;
  return `<svg class="ring" viewBox="0 0 40 40" role="img" aria-label="完成 ${d} / ${n}"><circle class="trk" cx="20" cy="20" r="16" fill="none" stroke-width="3.5"/>${p>0?`<circle class="val" cx="20" cy="20" r="16" fill="none" stroke="${p===1?'#24A56C':'var(--steel)'}" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="${(C*p).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 20 20)"/>`:''}${p===1?'<path d="M14.5 20.5l3.8 3.8 7.4-8" fill="none" stroke="#24A56C" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>':`<text x="20" y="24" text-anchor="middle">${left}</text>`}</svg>` }
-function todayHTML(){ const tr=showAllTrack?TRACK:TRACK.slice(0,3), gl=showAllGoals?GOALS:GOALS.slice(0,2);
- const nNew=FEED.filter(f=>f.unread).length, nTodo=TRACK.filter(t=>!t.done).length;
- let h=`<div class="date">10 月 25 日 周六</div><p class="brief">${nNew?nNew+' 条新内容':'没有新内容'} · ${nTodo?nTodo+' 件要盯':'没有待办'}</p>`;
- h+=`<div class="label"><span>昨夜刷到</span>${nNew?'<button data-act="mark-read">全部已读</button>':''}</div>`;
- h+=FEED.map(f=>`<button class="item" data-act="feed" data-id="${f.id}">${f.unread?'<i class="unread" aria-label="未读"></i>':'<i class="unread read"></i>'}<span class="t"><b>${esc(f.title)}</b><span>${esc(f.kind)} · ${esc(f.src)}</span></span><span class="time">${f.time}</span></button>`).join('');
- h+='<div class="label"><span>要盯着的</span></div>'+(TRACK.every(t=>t.done)?'<p class="empty-line">都处理完了。</p>':'');
- h+=tr.map(t=>`<div class="item ${t.done?'done':''}"><button class="chk ${t.done?'on':''}" data-act="track" data-id="${t.id}" role="checkbox" aria-checked="${t.done}" aria-label="完成 ${esc(t.title)}">${t.done?ic('check','ico s'):''}</button><span class="t"><b>${esc(t.title)}</b><span>${esc(t.sub)}</span></span></div>`).join('');
- if(TRACK.length>3) h+=`<button class="linkish" data-act="more-track">${showAllTrack?'收起':'还有 '+(TRACK.length-3)+' 件'}</button>`;
- h+='<div class="label"><span>在推进的</span><button data-act="new-goal">新建</button></div>';
- h+=gl.map(g=>{ const left=g.steps.filter(s=>!s[1]).length; return `<button class="item" data-act="goal" data-id="${g.id}">${ring(g)}<span class="t"><b>${esc(g.title)}</b><span>${left?'还差 '+left+' 步 · ':'已完成 · '}${esc(g.sub)}</span></span></button>` }).join('');
- if(GOALS.length>2) h+=`<button class="linkish" data-act="more-goals">${showAllGoals?'收起':'还有 '+(GOALS.length-2)+' 个'}</button>`;
- if(isSide(view)) h+=`<button class="dropbtn" data-act="drop-side">删掉这个侧聊</button>`;
- return h }
+function todayHTML(){
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ const date=new Intl.DateTimeFormat(en?'en':'zh-CN',{dateStyle:'full'}).format(new Date());
+ return `<div class="date">${esc(en?'Local date: ':'本机日期：')}${esc(date)}</div><p class="brief" role="status">${esc(en?'Today has not been loaded yet.':'今天的数据尚未读取。')}</p>`;
+}
 function mimiPanel(B){
  const k=panelSub||'';
  if(k.startsWith('feed:')){ const f=FEED.find(x=>x.id===k.slice(5)); f.unread=false; $('#p-title').textContent=f.kind;
@@ -668,7 +660,7 @@ thread.addEventListener('mouseleave',()=>{ thread.querySelectorAll('.oe').forEac
 const fmt=s=>esc(s).replace(/@([一-龥A-Za-z]+)/g,'<span class="mention">@$1</span>');
 function renderThread(){
  $('#app').classList.toggle('org-mode',view==='org'); if(view==='org'){ thread.innerHTML=orgHTML(); if(orgView==='graph') requestAnimationFrame(graphMount); return }
- const ms=THREADS[view]||[]; let h=view==='mimi'?`<div class="hero">${dango('idle',104,96)}<b>早，润</b><span>10 月 25 日 周六</span></div>`:'', last=null;
+ const ms=THREADS[view]||[]; let h=view==='mimi'?`<div class="hero">${dango('idle',104,96)}<b>${esc(L('秘秘','Mimi'))}</b><span></span></div>`:'', last=null;
  ms.forEach(m=>{
   if(m.stamp){ h+=`<div class="stamp">${esc(m.stamp)}</div>`; last=null; return }
   if(m.me){ h+=m.img?`<div class="mine img"><img src="${m.img}" alt="${esc(m.name||'图片')}"></div>`:`<div class="mine">${m.quote?`<span class="qline">${esc(m.quote)}</span>`:''}${fmt(m.text)}</div>`; last=null; return }

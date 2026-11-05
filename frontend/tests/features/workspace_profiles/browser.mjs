@@ -40,13 +40,13 @@ try{
  await cdp('Page.reload');await ready();await ev("document.querySelector('#overview-close')?.click();await ui26.ctx.dispatch('view',{id:'a3'})");
  await check('reload keeps selected repair and per-session draft',"document.querySelector('#input').value==='New repair draft'");
  await ev("document.querySelector('#overview-entry').click();document.querySelector('#overview-language').click();document.querySelector('#overview-close').click()");
- await check('language keeps draft and translates extension',"document.documentElement.lang==='en' && document.querySelector('#input').value==='New repair draft' && document.querySelector('[data-profile-status]').textContent.includes('Session bound') && !document.querySelector('[data-profile-status] button')");
+ await check('language keeps draft and translates extension',"document.documentElement.lang==='en' && document.querySelector('#input').value==='New repair draft' && document.querySelector('[data-profile-status]').textContent.includes('Connected to this session') && !document.querySelector('[data-profile-status] button')");
  await check('history stays empty without fake model reply',"ui26.ctx.prototype.get('THREADS').a3.length===0");
  await check('current header uses Repair only, no navigation strip',"document.querySelector('[data-profile-status]').dataset.profileBot==='a3' && !document.querySelector('[data-profile-seats]')");
  await ev("await fetch('/api/features/mimi_profiles/fixture-entry',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({configured:false})});await ui26.ctx.dispatch('profiles:refresh')");
  await check('unconfigured entry is explicit, preserves draft and has no connection retry',"document.querySelector('[data-profile-status]').textContent.includes('Message entry is not configured') && !document.querySelector('[data-profile-status] button') && document.querySelector('#input').value==='New repair draft'");
  await ev("document.querySelector('#overview-entry').click();document.querySelector('#overview-language').click();document.querySelector('#overview-close').click()");
- await check('Chinese current seat and unavailable reason',"document.querySelector('[data-profile-status]').textContent.includes('维修 · 会话已绑定') && document.querySelector('[data-profile-status]').textContent.includes('消息入口未配置')");
+ await check('Chinese current seat and unavailable reason',"document.querySelector('[data-profile-status]').textContent.includes('维修 · 已连接此会话') && document.querySelector('[data-profile-status]').textContent.includes('消息入口未配置')");
  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
  await ev("document.documentElement.dataset.theme='dark';document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");await delay(350);
  await check('dark narrow no overflow or draft loss',"document.documentElement.scrollWidth<=innerWidth && document.querySelector('#input').value==='New repair draft' && !document.querySelector('#app').classList.contains('drawer') && document.querySelector('[data-profile-status]').getBoundingClientRect().right<=innerWidth");

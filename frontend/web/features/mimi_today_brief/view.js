@@ -1,3 +1,4 @@
+import {language} from '../../shared/i18n.js';
 import {ui, status} from './copy.js';
 import {projectionStatus} from '../../shared/tracking/schedule.js';
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -14,6 +15,7 @@ export function localTime(value, zone = '+08:00') {
   try { return new Intl.DateTimeFormat('zh-CN',{timeZone:zone,dateStyle:'short',timeStyle:'short',hourCycle:'h23'}).format(date)+' '+zone; }
   catch { return String(value); }
 }
+const weekdayText=value=>{const names={周一:'Monday',周二:'Tuesday',周三:'Wednesday',周四:'Thursday',周五:'Friday',周六:'Saturday',周日:'Sunday',周天:'Sunday'};if(language()==='en')return names[value] || value;return Object.entries(names).find(([,en])=>en===value)?.[0] || value;};
 const known = s => s && ['ok', 'empty'].includes(s.status);
 const stamp = s => `${ui("来源")} ${esc(s?.as_of || 'unknown')}${s?.version != null ? ui(' · 版本 ') + esc(s.version) : ''}`;
 function label(title, source) { return `<div class="label"><span>${title}</span><small>${esc(status(source?.status || 'unknown'))} · ${stamp(source)}</small></div>`; }
@@ -23,7 +25,7 @@ export function todayHTML(model = {}, state = {}, ring) {
   const {tasks, waiting, schedule, feed, goals, morning} = model;
   const taskRows = ['overdue', 'today'].flatMap(group => (tasks?.[group] || []).map(t => ({...t, group})));
   const nTodo = known(tasks) && ['upcoming_count','undated_count','snoozed_count'].every(k=>Number.isInteger(tasks[k])) ? taskRows.length + ['upcoming_count','undated_count','snoozed_count'].reduce((n,k) => n + (Number.isInteger(tasks[k]) ? tasks[k] : 0),0) : null;
-  let h = `<div class="date">${esc(model.date || ui('日期 unknown'))} ${esc(model.weekday)} · ${esc(model.timezone || ui('时区 unknown'))}</div><p class="brief">${known(feed) && Number.isInteger(feed.unread_count) ? feed.unread_count + ui(' 条新内容') : ui('新内容 unknown')} · ${nTodo == null ? ui('待办 unknown') : nTodo + ui(' 件要盯')}</p>`;
+  let h = `<div class="date">${esc(model.date || ui('日期 unknown'))} ${esc(weekdayText(model.weekday))} · ${esc(model.timezone || ui('时区 unknown'))}</div><p class="brief">${known(feed) && Number.isInteger(feed.unread_count) ? feed.unread_count + ui(' 条新内容') : ui('新内容 unknown')} · ${nTodo == null ? ui('待办 unknown') : nTodo + ui(' 件要盯')}</p>`;
   h += label(ui('昨夜刷到'), feed);
   if (!known(feed)) h += missing(feed);
   else {

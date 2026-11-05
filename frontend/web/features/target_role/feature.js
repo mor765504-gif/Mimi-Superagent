@@ -40,7 +40,8 @@ function emptyComposer(ctx){
 // tool result rows. Only use the actual call ID within this session.
 export function displayableMessage(m) {
   const content=m.ui?.record?.text ?? m.content;
-  return Boolean(m.ui?.record || (typeof content==='string' ? content.trim() : content!=null && JSON.stringify(content)!=='[]') || (Array.isArray(m.tool_calls) && m.tool_calls.length));
+  const blocks=m.ui?.record?.blocks;
+  return Boolean((typeof content==='string' ? content.trim() : content!=null && JSON.stringify(content)!=='[]') || (Array.isArray(blocks) && blocks.length) || (Array.isArray(m.tool_calls) && m.tool_calls.length));
 }
 export function toolActivityParts(message,rows) {
   const calls=Array.isArray(message.tool_calls)?message.tool_calls:[];
@@ -48,7 +49,7 @@ export function toolActivityParts(message,rows) {
   const following=index<0?[]:rows.slice(index+1);
   const nextMessage=following.findIndex(r=>r.role==='assistant' || r.role==='user');
   const results=nextMessage<0?following:following.slice(0,nextMessage);
-  return calls.map(call=>{const result=results.find(r=>r.role==='tool' && r.session_id===message.session_id && call.id!=null && r.tool_call_id===call.id);return {name:call.function?.name || call.name || '',args:call.function?.arguments ?? call.arguments,result:result?.content};});
+  return calls.map(call=>{const result=results.find(r=>r.role==='tool' && r.session_id===message.session_id && call.id!=null && r.tool_call_id===call.id);return {name:call.function?.name || call.name || '',args:call.function?.arguments ?? call.arguments,result:result?.content,call,record:result};});
 }
 function toolActivity(node,message,rows) {
   const calls=Array.isArray(message.tool_calls)?message.tool_calls:[];
@@ -66,6 +67,8 @@ function toolActivity(node,message,rows) {
       if(value==null || value==='')continue;
       const pre=node.ownerDocument.createElement('pre');pre.textContent=label+': '+(typeof value==='string'?value:JSON.stringify(value));detail.append(pre);
     }
+    const raw=node.ownerDocument.createElement('details'), rawTitle=node.ownerDocument.createElement('summary'), pre=node.ownerDocument.createElement('pre');
+    rawTitle.textContent=words('原始工具记录','Raw tool records');pre.textContent=JSON.stringify({call:part.call,...(part.record?{result:part.record}:{})},null,2);raw.append(rawTitle,pre);detail.append(raw);
   }
 }
 function project(ctx, session, redraw = false) {
@@ -91,7 +94,7 @@ function project(ctx, session, redraw = false) {
       if (thread) thread.dataset.chatSignature = signature;
       // The original main-chat greeting contains a fixed sample date.
       const hero = thread?.querySelector('.hero');
-      if (hero) { const title=hero.querySelector('b'),sub=hero.querySelector('span'); if(title)title.textContent='秘秘';if(sub)sub.textContent=''; }
+      if (hero) { const title=hero.querySelector('b'),sub=hero.querySelector('span'); if(title)title.textContent=words('秘秘','Mimi');if(sub)sub.textContent=''; }
     }
     // Empty workspace uses real navigation actions; no prompt is sent automatically.
     const hero=thread?.querySelector('.hero');
@@ -109,8 +112,13 @@ function project(ctx, session, redraw = false) {
       // U09's quote action consumes a canonical selector; the row/menu UI key stays stable.
       node.querySelectorAll('[data-act="m-quote"]').forEach(button=>{button.dataset.id=String(m.message_id ?? m.presentation_key);});
       node.dataset.chatStatus=m.status || session.status;
-      // U13 owns markup inside its rendered message, including its text projection.
-      if(m.ui?.record){node.querySelector('[data-chat-text]')?.remove();return;}
+      // U13 owns its markup, but native tool activity remains U01's responsibility.
+      if(m.ui?.record){
+        node.querySelector('[data-chat-text]')?.remove();
+        toolActivity(node,m,session.messages);
+        if(m.role==='assistant' && !(typeof m.content==='string' && m.content.trim()) && !(m.ui.record.blocks?.length))node.querySelector('.macts')?.remove();
+        return;
+      }
       let text=node.querySelector('[data-chat-text]');
       if(!text){text=node.ownerDocument.createElement('span');text.dataset.chatText='';node.prepend(text);}
       const native=session.messages.find(x=>x.presentation_key===m.presentation_key);

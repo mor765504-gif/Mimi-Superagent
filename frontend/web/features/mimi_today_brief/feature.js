@@ -90,6 +90,8 @@ export async function mount(ctx) {
   const wrapped = (...args) => { const value = previous.renderPanel(...args); paint(); return value; };
   ctx.prototype.set('renderPanel',wrapped);
   const unsubs = ['tasks:changed','waiting:changed','goals:changed','feed:changed','routines:changed'].map(event => ctx.on(event, () => { void refresh().catch(error => ctx.ui.toast(error.message)); }));
+  unsubs.push(ctx.on('shell:view', ({id}) => { if(id==='mimi') void refresh().catch(error=>ctx.ui.toast(error.message)); }));
+  unsubs.push(ctx.on('chat:session', ({view}) => { if(view==='mimi') void refresh().catch(error=>ctx.ui.toast(error.message)); }));
   unsubs.push(ctx.on('domain:receipt', receipt => {
     if (['tasks','waiting','goals','feed','jobs'].includes(receipt?.domain)) void refresh().catch(error => ctx.ui.toast(error.message));
   }));

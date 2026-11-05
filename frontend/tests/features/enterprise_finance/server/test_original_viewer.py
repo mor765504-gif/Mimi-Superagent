@@ -171,7 +171,7 @@ def browser_fixture():
  print('SYNTHETIC_PDF_PARSER_PAGE_2_OK',flush=True)
  state={'generation':1,'reads':[],'releases':0};watches=[]
  ops={name:'available' for name in ('list_materials','get_revision','answer','original_open','original_read','original_release')}
- def context():return dict(version='enterprise-context/1',customer_id='c',principal_id='p',session_id='s',generation=state['generation'],capabilities=dict(finance='available',meetings='unconfigured',browser='unconfigured'),operations=ops.copy())
+ def context():return dict(version='enterprise-context/1',customer_id='c',principal_id='p',session_id='s',generation=state['generation'],capabilities=dict(finance='available',meetings='unconfigured',browser='unconfigured'),operations=ops.copy(),permissions={'finance':{name:True for name in ops},'meetings':{}})
  class Watch:
   def __init__(self):self.q=queue.Queue();self.epoch='fixture-'+str(state['generation']);self.q.put(dict(version='enterprise-watch/1',type='snapshot',stream_epoch=self.epoch,sequence=0,context=context()));watches.append(self)
   def next_frame(self):

@@ -111,7 +111,7 @@ try {
   await check('host mode is truthfully labelled', shellPrototype ? `document.querySelector('.overview-connection').textContent.includes('FIXTURE')` : `!window.ui26.ctx.fixture && document.querySelector('.shell-mode').textContent.includes('本地组合候选')`);
   if(!shellPrototype) {
     await check('complete registered inventory: 30 server / 28 browser / 41 aliases and owners',registeredInventoryExpression(expected));
-    await check('ordinary home mounts exactly seven necessary modules',mountedExpression(['approval','attachments','groups','gu_actions','gu_renderer','notifications','target_role']));
+    await check('ordinary home mounts eight necessary modules including Today',mountedExpression(['approval','attachments','groups','gu_actions','gu_renderer','notifications','target_role','mimi_today_brief']));
     assert.deepEqual(networkRequests.filter(url=>/\/api\/features\/enterprise_|\/web\/features\/enterprise_|\/web\/shell\/enterprise\.js/.test(url)),[],'ordinary home has zero enterprise requests or bundles');
     checks.push({name:'ordinary home has zero enterprise requests or bundles',status:'PASS'});
   }

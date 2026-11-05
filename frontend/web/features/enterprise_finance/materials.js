@@ -64,7 +64,8 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
   const onLanguage=()=>{for(const [node,key] of labels){if(node.isConnected===false){labels.delete(node);continue;}node.textContent=t(key);}for(const [node,fn] of dynamic){if(node.isConnected===false){dynamic.delete(node);continue;}fn();}};doc?.addEventListener?.('mimi:language',onLanguage);
   root.replaceChildren(); root.classList.add('finance-materials');
   ui('h2', '财务资料'); const modeLabel=el('p','');bind(modeLabel,()=>modeLabel.textContent=local(mode === 'fixture' ? '测试数据（fixture）' : '实时模式'));
-  if (typeof api.openSource !== 'function') ui('p', '原文服务未配置').setAttribute('data-finance-source-unavailable','');
+  const sourceUnavailable=()=>api.sourceConfigured ? languageText('原文当前不可用，请检查授权与服务状态','Source currently unavailable; check authorization and service status') : t('原文服务未配置');
+  if (typeof api.openSource !== 'function') {const note=el('p','');note.setAttribute('data-finance-source-unavailable','');bind(note,()=>note.textContent=sourceUnavailable());}
   ui('p', '未确认的修订及其内容保存在本标签页的会话存储中，用于恢复提交。');
   const status = el('p', '', root); status.setAttribute('role', 'status');
   const operation = el('section');bind(operation,()=>operation.setAttribute('aria-label',local('修订状态')));
@@ -197,7 +198,7 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
         const sourceText=el('p','',row);bind(sourceText,()=>sourceText.textContent=languageText('原文：','Source: ')+cell.text);
         const source = ui('button', '打开原文位置', row);
         source.setAttribute('data-finance-operation','original_open');
-        source.disabled = typeof api.openSource !== 'function'; if (source.disabled) bind(source,()=>source.title=t('原文服务未配置'));
+        source.disabled = typeof api.openSource !== 'function'; if (source.disabled) bind(source,()=>source.title=sourceUnavailable());
         source.addEventListener('click', async () => { if (owner && blocked()) { statusSet("请先确认修订状态"); return; } try { await review.openSource(cell); if (!destroyed && token === generation) statusSet("已打开原文位置"); } catch (e) { if (!destroyed && token === generation) error(e); } });
         const input = el('textarea', null, row);
         try { const draft=localScope && localSession ? localSession.getItem(draftKey(cell)) : null; input.value=draft === null || draft === false ? cell.text : draft; }

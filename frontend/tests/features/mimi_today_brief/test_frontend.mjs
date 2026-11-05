@@ -103,3 +103,10 @@ test('form retry keeps record request key when Core write succeeds but readback 
     assert.equal(requests[0].request_key,requests[1].request_key);
   } finally {globalThis.FormData=NativeFormData;dispose();}
 });
+
+
+test('Mimi session binding refreshes Today after initial bootstrap',async()=>{
+ const {ctx,body,events,calls}=context();const dispose=await feature.mount(ctx);const before=calls.filter(x=>x.path?.endsWith('/today')).length;
+ ctx.model={...model(),date:'2026-11-05'};events.get('chat:session')({view:'mimi',session_id:'new-session'});await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls.filter(x=>x.path?.endsWith('/today')).length,before+1);assert.match(body.innerHTML,/2026-11-05/);dispose();
+});

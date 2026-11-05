@@ -88,6 +88,7 @@ export function mountEnterprise(ctx, id, config = {}) {
     const sourcePort = port => {
       if (!port || !viewer) return port;
       const wrapped = {...port};
+      Object.defineProperty(wrapped, 'sourceConfigured', {get: () => true});
       Object.defineProperty(wrapped, 'openSource', {get: () => config.original.available === false ? undefined : cell => viewer.open(cell)});
       return wrapped;
     };
