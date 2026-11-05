@@ -237,7 +237,6 @@ REGISTERED_CORE_FILES = (
 # literal paths in a source checkout; do not include them in the distribution.
 # In particular pending schema fragments duplicate registered versioned SQL.
 KNOWN_UI26_SOURCE_FILES = (
-    'core/assisthub_core/ui26_material_authority.py',
     'core/assisthub_core/ui26_schema_approval.sql',
     'core/assisthub_core/ui26_schema_asr.sql',
     'core/assisthub_core/ui26_schema_attachments.sql',
@@ -326,6 +325,14 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'deploy/mimi_cli/mimi_setup_web.py',
     'deploy/mimi_cli/mimi_progress.py',
     'deploy/mimi_cli/mimi_registry_features.py',
+    'deploy/mimi_cli/mimi_inbox_features.py',
+    'deploy/mimi_cli/mimi_inbox_tasks.py',
+    'deploy/mimi_cli/mimi_inbox_sources.py',
+    'deploy/mimi_cli/mimi_asr_features.py',
+    'deploy/mimi_cli/mimi_media_features.py',
+    'deploy/mimi_cli/ui26_asr_authority.py',
+    'adapters/multimodal/ui26_asr.py',
+    'core/assisthub_core/ui26_material_authority.py',
     'deploy/mimi_cli/mimi_workshop.py',
     'deploy/mimi_cli/mimi_workshop_acceptance.py',
     'deploy/mimi_cli/mimi_workshop_delivery.py',

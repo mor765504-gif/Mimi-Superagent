@@ -99,6 +99,11 @@ try:
   req=urllib.request.Request(url+'/api/features/mimi_profiles/mimi/sessions',data=json.dumps({'request_key':'product-test-1','title':'Local test'}).encode(),headers={'Content-Type':'application/json','Cookie':cookie,'Origin':url})
   with urllib.request.urlopen(req) as res: created=json.load(res); print('CREATE SESSION',res.status,created,flush=True)
   sid=created['session']['id']
+  if os.environ.get('MIMI_ASSERT_NO_GIT'):
+   assert app.services.get('asr') is None
+   try:urllib.request.urlopen(urllib.request.Request(url+'/api/features/asr/jobs?session_id='+sid,headers={'Cookie':cookie}))
+   except urllib.error.HTTPError as error:assert error.code==503 and json.load(error)['error']['code']=='asr_host_unconfigured'
+   else:raise AssertionError('missing local ASR model was presented as configured')
   native_url='http://127.0.0.1:'+str(r.kernel.port)+'/api/sessions/'+sid+'/chat'
   for headers in ({'Authorization':'Bearer wrong'},
                   {'Authorization':'Bearer '+(root/'authority/native-bearer').read_text().strip(),

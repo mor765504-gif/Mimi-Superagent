@@ -1,5 +1,6 @@
 """Owned local composition of the existing Core, native kernel and UI."""
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import shutil
 import sys
 import threading
 import tempfile
+import time
 import uuid
 
 
@@ -18,7 +20,7 @@ class ProductRuntime:
         self.frontend = Path(frontend_root).expanduser().resolve()
         self.config_path = Path(config_path).expanduser().resolve()
         self.core = self.invocation = self.attached = self.kernel = self.enterprise = None
-        self.loop = self.thread = self.ui_cleanup = self.routines = self.meeting_cleanup = self.connection_cleanup = self.workshop_cleanup = self.native_browser_bridge = None
+        self.loop = self.thread = self.ui_cleanup = self.routines = self.meeting_cleanup = self.connection_cleanup = self.workshop_cleanup = self.native_browser_bridge = self.inbox_cleanup = self.asr_ordinary = self.asr_meeting = self.ingress_drain = None
         self.alive = False
         self.mcp_started = False
         self.environment = {}
@@ -155,13 +157,77 @@ class ProductRuntime:
                         if os.path.exists(temporary): os.unlink(temporary)
             from .mimi_enterprise import MimiEnterprise
             self.enterprise = MimiEnterprise(root, 'owner', 'default', account)
+            asr_path = root/'asr-config.json'
+            asr_model = None
+            if asr_path.exists():
+                asr_config = json.loads(self._private(asr_path))
+                if not isinstance(asr_config, dict) or set(asr_config) != {'version','model_path'} or asr_config['version'] != 1 or not isinstance(asr_config['model_path'], str) or not Path(asr_config['model_path']).is_absolute():
+                    raise ValueError('asr_config_requires_version_and_absolute_model_path')
+                candidate = Path(asr_config['model_path']).expanduser()
+                if candidate.is_dir() and all((candidate/name).is_file() for name in ('model.bin','config.json','tokenizer.json','vocabulary.txt')):
+                    import importlib.util
+                    if all(importlib.util.find_spec(name) is not None for name in ('faster_whisper','av','lxml')):
+                        asr_model = candidate.resolve()
+            asr_app = {}
+            owner_ref = json.dumps(['owner','default'], ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+            managed_mm = None
+            asr_verifiers = {}
+            asr_verifier_lock = threading.Lock()
+            router = None
+            if asr_model is not None:
+                from .mimi_media_features import MimiMediaVerifier
+                from adapters.secretary_school.turn_auth import TurnVerifier
+                clock = self.enterprise.material_turn_verifier.clock
+                def current_asr(selector):
+                    if selector != 'live-owner' or asr_app.get('app') is None or self.enterprise.ownership is None:
+                        return None
+                    # ASR completion revalidates inside the Core transaction.
+                    # Use the same live host identity and C1 owner, whose read
+                    # does not open a nested Core transaction.
+                    try:
+                        facts = self.enterprise._identity()
+                        return dict(facts, allowed_sessions=self.enterprise.ownership.sessions(facts))
+                    except (PermissionError, ValueError):
+                        return None
+                def verifier_for(owner, chat, profile):
+                    current = current_asr('live-owner')
+                    if owner != owner_ref or profile != 'default' or not current or chat not in current.get('allowed_sessions', []): return None
+                    with asr_verifier_lock:
+                        if chat not in asr_verifiers:
+                            asr_verifiers[chat] = TurnVerifier(self.enterprise.material_turn_verifier.key, owner=owner_ref, chat=chat, profile='default', clock=clock)
+                        return asr_verifiers[chat]
+                def is_asr_material(binding):
+                    with self.core.services.material_authority.lock:
+                        source = self.core.services.material_authority.grants.get(binding['selector'])
+                        if source is None: raise ValueError('source_missing')
+                        return 'ui26_asr' in source
+                router = MimiMediaVerifier(self.enterprise.material_turn_verifier, identity_for=current_asr,
+                    verifier_for=verifier_for, clock=clock, is_asr_material=is_asr_material)
             self.core = CoreServer(root/'core.db', root/'blobs', root/'core.sock',
                 host_socket_path=root/'host.sock', tool_owner_ref='owner', tool_scope='shared',
-                memory_bindings={'owner-memory':grant}, material_turn_verifier=self.enterprise.material_turn_verifier)
+                memory_bindings={'owner-memory':grant}, material_turn_verifier=router or self.enterprise.material_turn_verifier)
             from assisthub_core.ui26_owned_socket_recovery import OwnedSocketRecovery
             recovery = OwnedSocketRecovery(self.core, root)
             self.core.services.mimi_socket_recovery = recovery
-            self.enterprise.bind_core(self.core)
+            self.enterprise.bind_core(self.core, media_verifier=router) if router is not None else self.enterprise.bind_core(self.core)
+            if asr_model is not None:
+                from adapters.multimodal.production import MMJobStore
+                materials_root = root/'materials'; materials_root.mkdir(mode=0o700, exist_ok=True)
+                owner_root = materials_root/hashlib.sha256(owner_ref.encode()).hexdigest(); owner_root.mkdir(mode=0o700, exist_ok=True)
+                media = owner_root/'media'; media.mkdir(mode=0o700, exist_ok=True)
+                control = root/'mm-asr-control'; control.mkdir(mode=0o700, exist_ok=True)
+                mm = MMJobStore(media, control_root=control)
+                if not mm.guard.control.path.exists(): mm.guard.initialize_live()
+                if mm.guard.status().get('state') != 'READY': raise ValueError('asr_mm_recovery_required')
+                managed_mm = mm
+                self.core.configure_asr_completion(broker_socket=root/'asr-broker.sock', mm_root=media, mm_control_root=control)
+            elif (root/'mm-asr-control'/'mm-control.json').exists():
+                # A previously established MM authority remains authoritative
+                # even when the offline model has been removed or disabled.
+                from adapters.multimodal.production import MMJobStore
+                media = root/'materials'/hashlib.sha256(owner_ref.encode()).hexdigest()/'media'
+                if media.is_dir(): managed_mm = MMJobStore(media, control_root=root/'mm-asr-control')
+                else: managed_mm = False
             self.core.start()
             stage = root/'staging'; stage.mkdir(mode=0o700, exist_ok=True)
             self.core.services.material_staging_dir = str(stage)
@@ -231,7 +297,7 @@ class ProductRuntime:
                 memory_grants=[dict(principal='owner',profile='default',selector='owner-memory',**grant)],
                 target_role={'native_invocation_audience':'mimi-ui'},
                 genui_capability_provider=lambda auth,sid:dict(channel='ui26', supports_ui=True, supports_app=True),
-                materials=dict(registry_root=root/'materials', allowed_mimes=['application/pdf','image/png','audio/wav','text/plain'],
+                materials=dict(registry_root=root/'materials', allowed_mimes=['application/pdf','image/png','audio/wav','audio/webm','text/plain'],
                                message_reader=HermesMessageReader(lambda method,path:client.open(method,path))),
                 approval=dict(transport=NativeTransport(client), action_bindings={},
                               native_adapter=self.kernel.adapter, identity_for_run=run_identity),
@@ -285,6 +351,39 @@ class ProductRuntime:
                 self.ui_cleanup = cleanup_personal
             app.services['target_role'].update(mount_native(app=app, kernel=self.kernel, scope=scope, selector='live-owner', model_config=config_file))
             self.enterprise.bind_application(app)
+            asr_app['app'] = app
+            if managed_mm is not None:
+                from adapters.multimodal.ui26_asr import recovery_registry_factory
+                if managed_mm is False or managed_mm.guard.status().get('state') != 'READY':
+                    def unavailable_media_registry(*_args): raise ValueError('asr_mm_recovery_required')
+                    app.services['attachments']._registry_type = unavailable_media_registry
+                else:
+                    def store_for_root(path):
+                        if path != managed_mm.guard.root: raise ValueError('asr_mm_root_mismatch')
+                        return managed_mm
+                    app.services['attachments']._registry_type = recovery_registry_factory(store_for_root)
+            if asr_model is not None:
+                from .mimi_asr_features import C1ASRActionJournal, C1LocalASRMount, LocalWhisperEngine, mount_meeting_asr
+                from .ui26_asr_authority import NativeASRAuthority
+                from adapters.multimodal.production import ProcessingHostContext
+                from adapters.secretary_school.turn_auth import TurnSigner
+                materials = app.services['attachments']
+                journal = C1ASRActionJournal(self.enterprise.ownership)
+                journal.install(app.services['ui26.identity_for']('live-owner'))
+                def native_context(identity, row):
+                    if (identity.get('principal'),identity.get('profile')) != ('owner','default'): raise PermissionError('asr_scope_denied')
+                    return dict(ProcessingHostContext(owner_ref,row['session_id'],'default','mimi-asr',row['task_ref'],row['attempt_id']).to_dict(),
+                        blob_root=mm.guard.root, job_store=mm, artifact_sink=mm.artifact_sink)
+                def signer_for_scope(owner, chat, profile):
+                    verifier = verifier_for(owner,chat,profile)
+                    return TurnSigner(verifier.key,owner=owner,chat=chat,profile=profile,clock=clock) if verifier is not None else None
+                authority = NativeASRAuthority(self.core.services, materials, selector_for=lambda _:'live-owner',
+                    identity_for=current_asr, native_context=native_context, material_broker=root/'asr-broker.sock',
+                    signer_for_scope=signer_for_scope, action_journal=journal, c1_asr_host_socket=root/'host.sock')
+                self.asr_ordinary = C1LocalASRMount(app, self.core.store, materials, authority, journal, LocalWhisperEngine(asr_model))
+                self.asr_meeting = mount_meeting_asr(app, self.enterprise, self.asr_ordinary)
+            from .mimi_inbox_features import mount_c1 as mount_inbox
+            self.inbox_cleanup = mount_inbox(app, ownership=self.enterprise.ownership, selector='live-owner')
             from .mimi_workshop import build as build_workshop
             from server.shared.workshop_control import WorkshopError
             workshop_path = root/'workshop-config.json'
@@ -336,6 +435,31 @@ class ProductRuntime:
                     workshop_cleanup()
                     raise ValueError('duplicate_workshop_service')
                 previous_registry = app.services.get('org_formal')
+                if not isinstance(previous_registry, dict):
+                    workshop_cleanup(); raise ValueError('c1_registry_required_for_workshop')
+                c1_raw = self._private(Path(previous_registry['registry_path']))
+                profiles_raw = self._private(Path(workshop_options['registry']['registry_path']))
+                c1_rows, profile_rows = json.loads(c1_raw)['seats'], json.loads(profiles_raw)['seats']
+                ids = [row['id'] for row in c1_rows + profile_rows]
+                if len(set(ids)) != len(ids):
+                    workshop_cleanup(); raise ValueError('duplicate_combined_registry_seat')
+                registry_bytes = json.dumps({'metadata': {'source': 'C1 bindings and native execution profiles',
+                    'source_sha256': [hashlib.sha256(c1_raw.encode()).hexdigest(), hashlib.sha256(profiles_raw.encode()).hexdigest()]},
+                    'seats': c1_rows + profile_rows}, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
+                combined_path = root/('combined-registry-' + hashlib.sha256(registry_bytes).hexdigest() + '.json')
+                try:
+                    fd = os.open(combined_path, os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_NOFOLLOW',0), 0o600)
+                except FileExistsError:
+                    if combined_path.is_symlink() or self._private(combined_path).encode() != registry_bytes:
+                        workshop_cleanup(); raise ValueError('combined_registry_content_mismatch')
+                else:
+                    with os.fdopen(fd, 'wb') as out: out.write(registry_bytes)
+                combined_registry = dict(registry_path=combined_path, source_kind='registry',
+                    source_id='C1 bindings and native execution profiles', registry_readers=[scope[0]])
+                previous_target_registry = app.services['target_role'].get('registry')
+                from server.features.org_formal.registry import RegistryReader
+                def current_combined_registry():
+                    return RegistryReader(combined_path, source_kind='registry', source_id=combined_registry['source_id']).read()
                 native_workshop = workshop_options['services']['workshop_control']
                 class CheckedWorkshop:
                     def __getattr__(self, name): return getattr(native_workshop, name)
@@ -348,7 +472,8 @@ class ProductRuntime:
                             raise
                 workshop_options['services']['workshop_control'] = CheckedWorkshop()
                 app.services.update(workshop_options['services'])
-                app.services['org_formal'] = workshop_options['registry']
+                app.services['org_formal'] = combined_registry
+                app.services['target_role']['registry'] = current_combined_registry
                 app.services['workshop_setup'] = {'configured': True, 'repo_id': repo_id,
                     'acceptance_configured': 'workshop_accept_repo_id' in workshop_options['services'],
                     'delivery_configured': workshop_config.get('delivery') is not None and optional_error is None,
@@ -358,7 +483,9 @@ class ProductRuntime:
                 def cleanup_workshop():
                     try: workshop_cleanup()
                     finally:
-                        if app.services.get('org_formal') is workshop_options['registry']:
+                        if app.services['target_role'].get('registry') is current_combined_registry:
+                            app.services['target_role']['registry'] = previous_target_registry
+                        if app.services.get('org_formal') is combined_registry:
                             if previous_registry is None: app.services.pop('org_formal', None)
                             else: app.services['org_formal'] = previous_registry
                         for name, value in workshop_options['services'].items():
@@ -466,6 +593,51 @@ class ProductRuntime:
                     raise
                 browser_cleanup()
             self.ui_cleanup = cleanup_native_browser
+            # Stop new API work and drain synchronous handlers before teardown.
+            ingress = threading.Condition()
+            ingress_state = {'closing':False, 'active':0}
+            handle = app.handle
+            def guarded_handle(request):
+                from server.shared.transport import ApiError
+                from server.app import Response
+                with ingress:
+                    if ingress_state['closing']: raise ApiError(503, 'HOST_STOPPING', 'Runtime is stopping')
+                    ingress_state['active'] += 1
+                released = [False]
+                def release():
+                    with ingress:
+                        if not released[0]:
+                            released[0] = True
+                            ingress_state['active'] -= 1
+                            ingress.notify_all()
+                class TrackedBody:
+                    def __init__(self, source): self.source = source
+                    def __iter__(self):
+                        try: yield from self.source
+                        finally: self.close()
+                    def close(self):
+                        try:
+                            close = getattr(self.source, 'close', None)
+                            if close is not None and not released[0]: close()
+                        finally: release()
+                    def __del__(self):
+                        try: self.close()
+                        except Exception: release()
+                deferred = False
+                try:
+                    status, result = handle(request)
+                    if isinstance(result, Response) and not isinstance(result.body, (bytes, str)):
+                        result.body = TrackedBody(result.body)
+                        deferred = True
+                    return status, result
+                finally:
+                    if not deferred: release()
+            def drain_ingress():
+                with ingress:
+                    ingress_state['closing'] = True
+                    while ingress_state['active']: ingress.wait()
+            app.handle = guarded_handle
+            self.ingress_drain = drain_ingress
             return app
         except BaseException:
             try: self.close()
@@ -473,9 +645,17 @@ class ProductRuntime:
             raise
 
     def close(self):
+        if self.ingress_drain is not None:
+            self.ingress_drain(); self.ingress_drain = None
         # Finish accepted jobs before releasing meeting, UI, kernel or Core ownership.
         if self.routines is not None:
             self._async(self.routines.close()); self.routines = None
+        if self.asr_meeting is not None:
+            self.asr_meeting.close(); self.asr_meeting = None
+        if self.asr_ordinary is not None:
+            self.asr_ordinary.close(); self.asr_ordinary = None
+        if self.inbox_cleanup is not None:
+            self.inbox_cleanup(); self.inbox_cleanup = None
         if self.workshop_cleanup is not None:
             self.workshop_cleanup(); self.workshop_cleanup = None
         if self.meeting_cleanup is not None:
