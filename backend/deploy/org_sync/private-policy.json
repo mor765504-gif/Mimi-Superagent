@@ -242,6 +242,10 @@
     "润：": "用户："
   },
   "reviewed_synthetic_literals": {
+    "deploy/mimi_cli/tests/test_c1_finance_source_retention.py": [
+      "'password':'local-test-password'",
+      "password:'local-test-password'"
+    ],
     "adapters/capability_contracts/mapping.py": [
       "'needs_authorization': 'unavailable'"
     ],

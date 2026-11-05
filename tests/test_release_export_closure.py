@@ -102,4 +102,21 @@ class ExportClosureTests(unittest.TestCase):
                 with self.assertRaises(builder.Blocked):
                     builder.raw_credentials(text+"\napi_key='sk-"+'Z'*32+"'\n",name,privacy,backend)
 
+    def test_finance_retention_fixture_exceptions_are_exact_and_path_scoped(self):
+        name='deploy/mimi_cli/tests/test_c1_finance_source_retention.py'
+        literals=privacy.policy['reviewed_synthetic_literals'][name]
+        self.assertEqual({hashlib.sha256(value.encode()).hexdigest() for value in literals}, {
+            '98332eacdb8a1417645de17b9a6f7b2b49d393b0e375f2c6a4af3f60e61a2728',
+            'a30b60c3b307522b6edc5d5ff9909711e6b29707a73b890e34208b62eafa2cc2',
+        })
+        for value in literals:
+            with self.subTest(digest=hashlib.sha256(value.encode()).hexdigest()):
+                builder.raw_credentials(value,name,privacy,backend)
+                with self.assertRaises(builder.Blocked):
+                    builder.raw_credentials(value,'deploy/mimi_cli/tests/other.py',privacy,backend)
+                with self.assertRaises(builder.Blocked):
+                    builder.raw_credentials(value+"\napi_key='unrecognized-value-784239'\n",name,privacy,backend)
+                with self.assertRaises(builder.Blocked):
+                    builder.raw_credentials(value+"\napi_key='sk-"+'Z'*32+"'\n",name,privacy,backend)
+
 if __name__=='__main__': unittest.main()
