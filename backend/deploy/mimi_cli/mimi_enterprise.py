@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 import stat
 import uuid
+import hashlib
+import re
 import threading
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -89,7 +91,13 @@ class MimiEnterprise:
         from server.features.enterprise_access.feature import HostAccess
         host = self.core._host_sock_server.server_address
         self.client = CoreClient(host)
-        self.access = HostAccess(self.client.call, self._select,
+        owner = self
+        class LocalAccess(HostAccess):
+            def read_context(self, auth):
+                context = super().read_context(auth)
+                context['operations'] = dict(context['operations'], **owner._import_operations())
+                return context
+        self.access = LocalAccess(self.client.call, self._select,
             watch_factory=lambda selector: EnterpriseWatchClient(host,selector,timeout=310))
         def generation(selector,sid):
             if selector != 'live-owner': raise PermissionError('enterprise_identity_mismatch')
@@ -121,15 +129,30 @@ class MimiEnterprise:
                 raise PermissionError('enterprise_document_scope_required')
             return self.account+':'+document
         def select(customer,principal,question,revision):
-            if (customer,principal) != (self.account,self.principal) or question.strip().lower() not in ('show sourced facts','显示来源数据'):
-                raise ValueError('finance_question_needs_input')
+            if (customer,principal) != (self.account,self.principal):
+                raise PermissionError('enterprise_identity_mismatch')
             service = self.app.services['enterprise']
             selector = self._native['selector'] if self._native else None
             matches = [document for sel,document,rev in service._revision_sources if sel == selector and rev == revision]
             if len(matches) != 1: raise ValueError('finance_document_ambiguous')
             from assisthub_core.enterprise_finance.repository import SQLiteRepository
-            evidence = SQLiteRepository(self.core.store,caller_owned=True).read_completed_evidence(key(customer,matches[0]),revision)
-            return dict(document_id=matches[0],fact_ids=[f['id'] for f in evidence['facts']])
+            repository = SQLiteRepository(self.core.store,caller_owned=True)
+            internal = key(customer,matches[0])
+            evidence = repository.read_completed_evidence(internal,revision)
+            if question.strip().lower() in ('show sourced facts','显示来源数据'):
+                selected = evidence['facts']
+            else:
+                cells = repository.read_revision(internal,revision)
+                normalized = question.casefold()
+                selected = []
+                for fact in evidence['facts']:
+                    refs = fact['sources']
+                    if any(c['text'].strip() and len(c['text'].strip()) >= 3 and c['text'].strip().casefold() in normalized
+                           and any((c['page'],c['table'],c['row']) == (r['page'],r['table'],r['row']) and c['column'] != r['column'] for r in refs)
+                           for c in cells):
+                        selected.append(fact)
+                if not selected: raise ValueError('finance_question_needs_input')
+            return dict(document_id=matches[0],fact_ids=[f['id'] for f in selected])
         def answer(question,evidence):
             values = [str(f['payload']['value'])+' '+str(f['payload']['currency'])+' '+str(f['payload']['unit'])+' '+str(f['payload']['period']) for f in evidence['facts']]
             result = '; '.join(values)
@@ -139,6 +162,19 @@ class MimiEnterprise:
                         finance_key=key,finance_revision_selector=select_sourced_facts,finance_selector=select,finance_answerer=answer),
                     native_ui26_source=dict(ownership=self.ownership,generation_for=generation,message_for=message),
                     services={'enterprise_access':self.access,'enterprise_finance':self.finance})
+
+    def _import_operations(self):
+        service = self.app.services['enterprise']
+        port = service.native_import_port
+        ready = (port is not None and port.bindings is self.bindings and port.materials is self.app.services.get('attachments'))
+        result = {}
+        for name in ('import_prepare','import_status','import_approve_read','import_approve_processing','import_commit'):
+            configured = ready
+            if name.startswith('import_approve_'):
+                configured = configured and port.provider is not None and port.action_verifier is not None
+            if name == 'import_commit': configured = configured and callable(service.finance_revision_selector)
+            result[name] = service._lifecycle('finance',name) or ('available' if configured else 'unconfigured')
+        return result
 
     def bind_application(self, app):
         if self.app is not None or self.ownership is None:
@@ -154,18 +190,42 @@ class MimiEnterprise:
         def activate(request):
             from server.shared.transport import ApiError
             body = request.json
-            if request.query or type(body) is not dict or set(body) != {'session_id','event_id'}:
-                raise ApiError(400,'INVALID_ACCESS_REQUEST','Session and user event are required')
+            if request.query or type(body) is not dict or set(body) not in ({'session_id','event_id'}, {'request_key'}):
+                raise ApiError(400,'INVALID_ACCESS_REQUEST','A finance action or owned user event is required')
             try:
-                self.activate(request.auth,body['session_id'],body['event_id'])
+                if 'request_key' in body:
+                    self.activate_action(request.auth,body['request_key'])
+                else:
+                    self.activate(request.auth,body['session_id'],body['event_id'])
             except (PermissionError, ValueError, KeyError) as exc:
                 raise ApiError(403,'ACCESS_DENIED','Owned current user event required') from exc
             return {'activated':True}
         return self
 
-    def grant_import(self, auth, args):
+    def activate_action(self, auth, request_key):
+        if (type(auth) is not dict or auth.get('authenticated') is not True or
+                (auth.get('principal'),auth.get('profile')) != (self.principal,self.profile) or
+                type(request_key) is not str or re.fullmatch(r'[A-Za-z0-9_-]{1,160}',request_key) is None):
+            raise PermissionError('authenticated_finance_action_required')
+        facts = self._identity()
+        profiles = self.app.services['mimi_profiles']
+        route = profiles.provision(facts,'mimi',request_key,bootstrap=True)
+        sid = route.get('native_sid')
+        if route.get('state') != 'active' or not sid:
+            raise PermissionError('current_finance_session_required')
+        db,_ = self.ownership._store(facts)
+        marker = 'mimi-finance:' + hashlib.sha256((self.account+'\0'+sid+'\0'+request_key).encode()).hexdigest()
+        text = 'Open finance workspace'
+        with self._lock, self.ownership.hold(facts,sid):
+            rows = db._read_all('SELECT id,role,content FROM messages WHERE session_id=? AND platform_message_id=?', (sid,marker))
+            if len(rows)>1 or (rows and (rows[0]['role']!='user' or rows[0]['content']!=text)):
+                raise PermissionError('finance_action_conflict')
+            event_id = str(rows[0]['id']) if rows else str(db.append_message(sid,'user',text,platform_message_id=marker))
+        self.activate(auth,sid,event_id)
+
+    def grant_import(self, auth, args, *, require_existing=False):
         from .mimi_enterprise_finance import admit_import
-        return admit_import(self,auth,args)
+        return admit_import(self,auth,args,require_existing=require_existing)
 
     def activate(self, auth, session_id, event_id):
         from assisthub_core.core_protocol import CoreSession

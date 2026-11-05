@@ -103,6 +103,8 @@ class ContextHTTPTest(unittest.TestCase):
                 fbase='/api/features/enterprise_finance/import'
                 code,prepared=request(fbase+'/prepare',dict(upload_key='upload1',request_key='import1',pages=[1]));self.assertEqual(code,200,prepared)
                 rid=prepared['payload']['request_id']
+                self.assertEqual(request(fbase+'/prepare',dict(upload_key='upload1',request_key='import1',pages=[2]))[0],409)
+                with core.store._lock:self.assertEqual(core.store.conn.execute("SELECT count(*) FROM source_events WHERE kind='finance_import_intent'").fetchone()[0],1)
                 for op in ('approve_read','approve_processing'):
                     code,result=request(fbase+'/'+op,dict(request_id=rid));self.assertEqual(code,200,(op,result))
                 code,result=request(fbase+'/commit',dict(request_id=rid));self.assertEqual(code,200,('commit',result))
@@ -156,6 +158,16 @@ class ContextHTTPTest(unittest.TestCase):
                     self.assertEqual(core.store.conn.execute('SELECT count(*) FROM finance_initial_import_receipts').fetchone()[0],2)
                 code,recovered_answer=request('/api/features/enterprise_finance/answer',dict(question='show sourced facts',revision=pending['payload']['revision']))
                 self.assertEqual(code,200,recovered_answer);self.assertTrue(recovered_answer['payload']['citations'])
+                missing=io.BytesIO();pdf=canvas.Canvas(missing,pagesize=(300,300))
+                for i,(label,value) in enumerate([('millions FY 2025','Value'),('Revenue','12.50'),('Costs','4.00'),('Assets','7.00'),('Equity','8.00'),('Profit','3.00')]):pdf.drawString(30,260-i*28,label);pdf.drawString(200,260-i*28,value)
+                pdf.save();code,amb=request('/api/features/attachments/upload',dict(session_id=sid,request_key='ambiguous',original_name='ambiguous.pdf',declared_mime='application/pdf',content_base64=base64.b64encode(missing.getvalue()).decode()))
+                self.assertEqual(code,200,amb);self.assertEqual(amb['status'],'registered')
+                code,amb=request(fbase+'/prepare',dict(upload_key='ambiguous',request_key='ambiguous-intent',pages=[1]));self.assertEqual(code,200,amb);amb_id=amb['payload']['request_id']
+                for op in ('approve_read','approve_processing'):
+                    code,amb=request(fbase+'/'+op,dict(request_id=amb_id));self.assertEqual(code,200,(op,amb))
+                code,amb=request(fbase+'/commit',dict(request_id=amb_id));self.assertEqual(code,422,amb)
+                self.assertEqual(amb['error']['code'],'FINANCE_METADATA_NEEDS_INPUT')
+                with core.store._lock:self.assertEqual(core.store.conn.execute('SELECT count(*) FROM finance_initial_import_receipts').fetchone()[0],2)
                 live_identity[0]=HostIdentity('other','default',account,'shared',1)
                 self.assertEqual(request(base+'/context')[0],403)
                 live_identity[0]=identity

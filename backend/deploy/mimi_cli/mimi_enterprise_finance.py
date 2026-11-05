@@ -13,11 +13,50 @@ class LocalFinance(HostFinance):
 
     def call(self, operation, args, auth):
         if operation == 'import_prepare':
+            self.owner._select(auth)
+            with self.owner._lock:
+                native = self.owner._native
+                with self.owner.bindings.session_context(native['selector']) as context:
+                    if context is None:
+                        raise PermissionError('current_enterprise_source_required')
+                authority = self.owner.core.services.material_authority
+                with authority.lock:
+                    source = authority.grants.get(native['selector'])
+                    ref = source.get('ui26_native',{}).get('ref') if source else None
+                if ref is not None and ref.get('revision') != args.get('upload_key'):
+                    self.owner.activate(auth,native['chat'],native['event_id'])
             self.owner.grant_import(auth,args)
+        elif operation == 'import_status' and type(args) is dict and 'upload_key' in args:
+            self.owner.grant_import(auth,args,require_existing=True)
+        elif operation == 'import_commit':
+            preflight_metadata(self.owner,auth,args)
         return super().call(operation,args,auth)
 
 
-def admit_import(owner, auth, args):
+
+def preflight_metadata(owner, auth, args):
+    """Surface ambiguous metadata after current read/processing approval."""
+    from adapters.capability_contracts import MaterialRef
+    from adapters.enterprise_finance.pdf_parser import PDFFinancialParser, PDFSource
+    from deploy.mimi_cli.finance_first_import import _facts, _read_original
+    from deploy.mimi_cli.mimi_enterprise_source import FinanceMetadataNeedsInput, select_sourced_facts
+    from server.shared.transport import ApiError
+    if type(args) is not dict or set(args) != {'request_id'} or type(args['request_id']) is not str:
+        raise ValueError('invalid_import_request')
+    selector = owner._select(auth)
+    port = owner.app.services['enterprise.finance_import_port']
+    with port.effect_context(selector,request_id=args['request_id']) as context:
+        ref = MaterialRef.from_dict(context.material_ref); ref.validate()
+        registry = port.materials._registry(context.binding.principal,context.native_binding['profile'],ref.mime)
+        raw = _read_original(owner.app.services['enterprise'],registry,ref)
+        parsed = PDFFinancialParser().parse(context.document_id,'metadata-preflight',PDFSource(raw,context.pages))
+        try:
+            _facts([cell.to_cf_cell() for cell in parsed.cells],select_sourced_facts)
+        except FinanceMetadataNeedsInput as exc:
+            raise ApiError(422,'FINANCE_METADATA_NEEDS_INPUT',
+                           '请确认财报中明确标明币种、单位和会计期间后重试。') from exc
+
+def admit_import(owner, auth, args, *, require_existing=False):
     from adapters.capability_contracts import MaterialRef
     from assisthub_core.enterprise_auth.grants import Grant, AuthoritySnapshot
     if (type(args) is not dict or set(args) != {'upload_key','request_key','pages'} or
@@ -47,6 +86,32 @@ def admit_import(owner, auth, args):
                     raise PermissionError('current_original_unavailable')
                 stable=json.dumps([owner.account,owner.principal,owner.profile,ref],sort_keys=True,separators=(',',':'))
                 document='upload-'+hashlib.sha256(stable.encode()).hexdigest()[:32]
+                # Existing Core source-event/receipt ledger records the exact
+                # accepted user intent. It is evidence, never an authorization.
+                from assisthub_core.contracts import make_envelope
+                event_id = 'mimi-finance-' + hashlib.sha256(json.dumps(
+                    [owner.account,owner.principal,owner.profile,args['request_key']],
+                    separators=(',',':')).encode()).hexdigest()
+                journal = dict(customer=owner.account,principal=owner.principal,profile=owner.profile,
+                               session=native['chat'],upload_key=args['upload_key'],request_key=args['request_key'],
+                               pages=list(args['pages']),material=ref,document_id=document)
+                previous=owner.core.store.conn.execute(
+                    "SELECT payload_json FROM source_events WHERE idempotency_key=? ORDER BY version",
+                    ('hermes:'+event_id,)).fetchall()
+                if previous and any(json.loads(item[0]) != journal for item in previous):
+                    raise ValueError('request_key_conflict')
+                if require_existing and not previous:
+                    saved=owner.core.store.conn.execute(
+                        'SELECT intent_json,document_id FROM finance_initial_import_receipts WHERE customer=? AND principal=? AND profile=? AND request_key=?',
+                        (owner.account,owner.principal,owner.profile,args['request_key'])).fetchone()
+                    if saved is None or json.loads(saved[0]) != dict(upload_key=args['upload_key'],material=ref,pages=args['pages']) or saved[1] != owner.account+':'+document:
+                        raise PermissionError('finance_intent_unavailable')
+                if not previous:
+                    envelope=make_envelope('hermes',event_id,'finance_import_intent',journal,
+                                           datetime.now(timezone.utc).isoformat())
+                    receipt=owner.core.store.ingest(envelope)
+                    if receipt['status'] not in ('accepted','duplicate'):
+                        raise ValueError('finance_intent_conflict')
                 snapshot=owner._authority.current()
                 if snapshot is None or not snapshot.active: raise PermissionError('enterprise_authority_revoked')
                 now=datetime.now(timezone.utc); expiry=now+timedelta(minutes=5)

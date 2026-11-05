@@ -295,7 +295,7 @@ export function startEnterpriseProducer(ctx, {domains = ['enterprise_finance']} 
   const status = doc.createElement('p'); status.setAttribute('role','status');
   status.textContent = '企业服务连接中…'; panel.append(status); (ctx.slots?.enterprise || ctx.root).append(panel);
   const controller = new AbortController(), configured = new Set(), operationScope = {};
-  let disposed = false, ownEvent = false, watch = null, meetingAudio = null, retryTimer = null, startupRetries = 0;
+  let disposed = false, ownEvent = false, watch = null, meetingAudio = null, retryTimer = null, renewalTimer = null, startupRetries = 0;
   const localeUpdates=new Set();const onLocale=()=>{for(const update of localeUpdates)update();};doc.addEventListener?.('mimi:language',onLocale);
   const off = ctx.on('enterprise:configure', detail => { if (!ownEvent && detail?.id) configured.add(detail.id); });
   const emit = (id, config) => {
@@ -308,7 +308,29 @@ export function startEnterpriseProducer(ctx, {domains = ['enterprise_finance']} 
   const work = async () => {
     let starting = true;
     try {
-      const access = await ctx.http('/api/features/enterprise_access/context', {signal:controller.signal});
+      let access;
+      try { access = await ctx.http('/api/features/enterprise_access/context', {signal:controller.signal}); }
+      catch (error) {
+        if (ctx.fixture || !demanded.has('enterprise_finance') || error?.status !== 403) throw error;
+        const storage = doc.defaultView.localStorage;
+        const slot = 'mimi-finance-activation:' + JSON.stringify([ctx.auth?.principal,ctx.auth?.profile]);
+        let key = storage.getItem(slot);
+        if (!key) { key = crypto.randomUUID(); storage.setItem(slot,key); }
+        await ctx.http('/api/features/enterprise_access/activate',{method:'POST',body:{request_key:key}});
+        access = await ctx.http('/api/features/enterprise_access/context', {signal:controller.signal});
+      }
+      if (!ctx.fixture && demanded.has('enterprise_finance')) {
+        if (renewalTimer !== null) clearTimeout(renewalTimer);
+        renewalTimer = setTimeout(async () => {
+          if (disposed) return;
+          try {
+            const slot = 'mimi-finance-activation:' + JSON.stringify([ctx.auth?.principal,ctx.auth?.profile]);
+            const key = doc.defaultView.localStorage.getItem(slot);
+            if (!key) throw Error('finance activation missing');
+            await ctx.http('/api/features/enterprise_access/activate',{method:'POST',body:{request_key:key}});
+          } catch (error) { if (!disposed) status.textContent = `企业上下文不可用：${error.message}`; }
+        }, 240000);
+      }
       if (disposed) return;
       const states = ['available','unconfigured','paused','retired','failed'];
       if (access?.version !== 'enterprise-context/1' || !['session_id','customer_id','principal_id'].every(k => typeof access[k] === 'string' && access[k].trim() && access[k] === access[k].trim()) || !access.capabilities || !['finance','meetings','browser'].every(k => states.includes(access.capabilities[k]))) throw Error('企业上下文格式无效');
@@ -531,5 +553,5 @@ export function startEnterpriseProducer(ctx, {domains = ['enterprise_finance']} 
     }
   };
   void work();
-  return (options = {}) => { if (disposed) return; disposed=true;doc.removeEventListener?.('mimi:language',onLocale);localeUpdates.clear(); meetingAudio?.dispose(); if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } releaseWatch(); controller.abort(); off(); panel.remove(); };
+  return (options = {}) => { if (disposed) return; disposed=true;doc.removeEventListener?.('mimi:language',onLocale);localeUpdates.clear(); meetingAudio?.dispose(); if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } if (renewalTimer !== null) { clearTimeout(renewalTimer); renewalTimer = null; } releaseWatch(); controller.abort(); off(); panel.remove(); };
 }

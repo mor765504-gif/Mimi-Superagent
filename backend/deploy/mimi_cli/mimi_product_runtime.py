@@ -16,7 +16,7 @@ class ProductRuntime:
         self.state = Path(state_root).expanduser().resolve()
         self.frontend = Path(frontend_root).expanduser().resolve()
         self.config_path = Path(config_path).expanduser().resolve()
-        self.core = self.invocation = self.attached = self.kernel = None
+        self.core = self.invocation = self.attached = self.kernel = self.enterprise = None
         self.loop = self.thread = self.ui_cleanup = None
         self.alive = False
         self.mcp_started = False
@@ -122,9 +122,12 @@ class ProductRuntime:
             from .native_attach import attach
             from .mimi_kernel import MimiKernel
             grant = dict(owner_ref='owner', scope='shared', read=True, write=True)
+            from .mimi_enterprise import MimiEnterprise
+            self.enterprise = MimiEnterprise(root, 'owner', 'default', account)
             self.core = CoreServer(root/'core.db', root/'blobs', root/'core.sock',
                 host_socket_path=root/'host.sock', tool_owner_ref='owner', tool_scope='shared',
-                memory_bindings={'owner-memory':grant})
+                memory_bindings={'owner-memory':grant}, material_turn_verifier=self.enterprise.material_turn_verifier)
+            self.enterprise.bind_core(self.core)
             self.core.start()
             stage = root/'staging'; stage.mkdir(mode=0o700, exist_ok=True)
             self.core.services.material_staging_dir = str(stage)
@@ -200,7 +203,14 @@ class ProductRuntime:
                               native_adapter=self.kernel.adapter, identity_for_run=run_identity),
                 notification=dict(spool_dir=root/'outbox', hermes_get=lambda path:client.open('GET',path), channels={}),
                 routine_providers={'hermes':HermesJobs(lambda path,method='GET',body=None:client.open(method,path,body))})
+            extra = self.enterprise.application_options(self.kernel, self.invocation, lambda: identity if self.alive else None)
+            services = extra.pop('services')
+            if set(options) & set(extra) or set(options.get('services', {})) & set(services):
+                raise ValueError('duplicate_enterprise_options')
+            options.setdefault('services', {}).update(services)
+            options.update(extra)
             app, self.ui_cleanup = build(self.core.services, self.frontend, root, config=cfg, application_options=options)
+            self.enterprise.bind_application(app)
             from deploy.mimi_cli.mimi_progress import install_managed_progress
             progress_cleanup = install_managed_progress(
                 app, core_host=self.core.services, profile_host=app.services['mimi_profiles'],
@@ -224,6 +234,8 @@ class ProductRuntime:
         # Do not close the Store if a bridge or native shutdown reports failure.
         if self.ui_cleanup is not None:
             self.ui_cleanup(); self.ui_cleanup = None
+        if self.enterprise is not None:
+            self.enterprise.close(); self.enterprise = None
         if self.kernel is not None:
             self._async(self.kernel.close()); self.kernel = None
         if self.loop is not None:

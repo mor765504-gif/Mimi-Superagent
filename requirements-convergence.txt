@@ -3,3 +3,6 @@ httpx==0.28.1
 PyYAML==6.0.3
 # SDK verified with the pinned Hermes kernel.
 mcp==2.3.0
+
+# PDF table extraction for finance imports.
+pdfplumber==0.11.10
