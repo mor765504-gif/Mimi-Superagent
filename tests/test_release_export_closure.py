@@ -83,4 +83,23 @@ class ExportClosureTests(unittest.TestCase):
         builder.raw_credentials(text,name,privacy,backend)
         with self.assertRaises(builder.Blocked): builder.raw_credentials(text+"\napi_key='sk-"+'Z'*32+"'\n",name,privacy,backend)
 
+    def test_integrated_fixture_exceptions_are_path_and_literal_scoped(self):
+        names = [
+            'deploy/hermes/test_ui26_native_turn.py',
+            'deploy/mimi_cli/tests/test_mimi_enterprise_context.py',
+            'deploy/mimi_cli/tests/test_mimi_product_runtime.py',
+            'deploy/mimi_cli/tests/test_mimi_setup_web.py',
+            'deploy/mimi_cli/tests/test_ui26_profile_transport.py',
+        ]
+        for name in names:
+            with self.subTest(name=name):
+                text=(ROOT/'backend'/name).read_text()
+                builder.raw_credentials(text,name,privacy,backend)
+                with self.assertRaises(builder.Blocked):
+                    builder.raw_credentials(text,'different/path.py',privacy,backend)
+                with self.assertRaises(builder.Blocked):
+                    builder.raw_credentials(text+"\napi_key='unrecognized-value-784239'\n",name,privacy,backend)
+                with self.assertRaises(builder.Blocked):
+                    builder.raw_credentials(text+"\napi_key='sk-"+'Z'*32+"'\n",name,privacy,backend)
+
 if __name__=='__main__': unittest.main()

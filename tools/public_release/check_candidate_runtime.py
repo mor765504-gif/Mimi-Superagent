@@ -27,6 +27,7 @@ def main():
     from assisthub_core.service_host import CoreServiceHost
     from assisthub_core.memory_service import preflight_host_memory, bind_host_memory
     from assisthub_core.contracts import SCHEMA_VERSION
+    from assisthub_core.tools.authority import HostAuthority, HostIdentity
     from server.app import create_server
     from server.shared.ui26_host import create_application
 
@@ -47,12 +48,18 @@ def main():
         store = Store(state / "core.db", state / "blobs")
         guard = bind_host_memory(store, provision=provision)
         host = CoreServiceHost(store, scopes={}, memory_bindings={}, mail_bindings={}, memory_guard=guard)
+        authority = HostAuthority()
+        tool_identity = HostIdentity(scope[0], scope[1], "public-smoke-fixture", "shared", 1)
+        reference = authority.register(
+            current=lambda: tool_identity if identities.get(selector) == identity else None,
+            permits=lambda *_: False, catalog=frozenset())
         server, thread = None, None
         try:
             app = create_application(host, root=frontend,
                 identity_for=identities.get,
                 verify_session=lambda req: selector if req.headers.get("Cookie", "") == cookie else None,
                 native_for=native_for, selectors={scope: selector}, legacy_scopes=[scope],
+                tool_bindings={scope: (authority, reference)},
                 preference_profiles={selector: dict(principal=scope[0], profile=dict(timezone="UTC"))},
                 target_role=dict(roles=lambda: []))
             assert app.services["mimi_goals"].store is store
@@ -92,6 +99,7 @@ def main():
             if thread is not None:
                 thread.join(timeout=5)
                 assert not thread.is_alive()
+            authority.revoke(reference)
             guard.retire()
             host.material_authority.close()
             store.close()
