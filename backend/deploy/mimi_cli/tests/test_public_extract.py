@@ -281,6 +281,28 @@ print(json.dumps(origins, sort_keys=True))
         (self.destination/'.env').write_text('private fixture')
         self.assertEqual(check.scan_extracted(self.destination, ('module.py',))['state'], 'failed')
 
+    def test_public_persona_builder_only_and_content_scan(self):
+        self.destination.mkdir(mode=0o700)
+        builder = self.destination/'deploy/hermes/persona/build.py'
+        builder.parent.mkdir(parents=True)
+        builder.write_text('# public builder\n')
+        name = 'deploy/hermes/persona/build.py'
+        self.assertEqual(check.scan_extracted(self.destination, (name,))['state'], 'scanned')
+        builder.write_bytes(b'api_key="'+b'Z'*32+b'"\n')
+        result = check.scan_extracted(self.destination, (name,))
+        self.assertEqual(result['reason'], 'artifact_content_refused')
+        self.assertEqual(result['findings'], [dict(path=name, reason='literal_secret')])
+        builder.write_text('# public builder\n')
+        for suffix in ('card.json', 'profiles.json', 'provenance.json', 'evals/cases.jsonl', 'nested/build.py'):
+            leaf = builder.parent/suffix
+            leaf.parent.mkdir(parents=True, exist_ok=True)
+            leaf.write_text('{}')
+            result = check.scan_extracted(self.destination, (name, leaf.relative_to(self.destination).as_posix()))
+            self.assertEqual(result['reason'], 'private_overlay_path', suffix)
+            leaf.unlink()
+            if leaf.parent != builder.parent:
+                leaf.parent.rmdir()
+
     def test_scan_missing_duplicate_traversal_and_symlink_refuse(self):
         self.destination.mkdir(mode=0o700)
         leaf = self.destination/'module.py'; leaf.write_text('# fixture\n')

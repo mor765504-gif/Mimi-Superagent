@@ -30,6 +30,9 @@ from urllib.parse import unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 CONTROL_PREFIX = "backend/deploy/org_sync/"
+PUBLIC_CONTEXT_TEMPLATES = frozenset(CONTROL_PREFIX + "templates/" + n for n in ("card.json", "profiles.json", "runtime.yaml"))
+PUBLIC_PERSONA_PREFIX = "backend/deploy/hermes/persona/"
+PUBLIC_PERSONA_FILES = frozenset(PUBLIC_PERSONA_PREFIX + n for n in ("build.py", "card.json", "profiles.json", "runtime.yaml"))
 CONTROL_NAMES = {"private-policy.json", "sources.lock.json", "SYNC_PROGRESS.md", "SYNC_REPORT.json", ".org-sync-manifest.json"}
 MEDIA_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".svg", ".pdf", ".woff", ".woff2", ".ttf", ".eot", ".mp3", ".mp4", ".wav", ".ogg", ".zip", ".gz"}
 PRIVATE_PARTS = {".claude", ".local", ".venv", "venv", "node_modules", "__pycache__", "evidence", "history", "captured", "captures", "internal", "internal_notes", "internal-notes", "private"}
@@ -244,6 +247,8 @@ PORTABLE_VPS |= frozenset(name.removeprefix("backend/") for name in _compatible)
 
 def included_backend(name, exporter, policy):
     p = safe_name(name)
+    if name.startswith("deploy/hermes/persona/"):
+        return name == "deploy/hermes/persona/build.py" and not exporter.excluded(name, policy)
     if name in PORTABLE_VPS:
         return not private_path(name)
     if p.parent.as_posix() == "engineering/parallel_control" and p.suffix in {".py", ".sql"}:
@@ -255,6 +260,8 @@ def included_backend(name, exporter, policy):
 
 
 def is_private_control(name):
+    if name in PUBLIC_CONTEXT_TEMPLATES:
+        return False
     return PurePosixPath(name).name in CONTROL_NAMES or "/org_sync/" in "/" + name
 
 
@@ -520,6 +527,8 @@ def final_scan(stage, privacy, exporter, approvals, repos, commits):
             raise Blocked("candidate_symlink")
         if not path.is_file():
             continue
+        if name.startswith(PUBLIC_PERSONA_PREFIX) and name not in PUBLIC_PERSONA_FILES:
+            raise Blocked("private_control_file")
         if private_path(name) or is_private_control(name) or name.startswith("backend/docs/"):
             raise Blocked("private_control_file")
         raw = path.read_bytes()
@@ -543,6 +552,11 @@ def final_scan(stage, privacy, exporter, approvals, repos, commits):
                 raise Blocked("privacy_scan_failed") from None
             scan_decoded(text, name.removeprefix("backend/"), privacy, exporter)
         manifest[name] = {"sha256": hashlib.sha256(raw).hexdigest(), "mode": "100755" if path.stat().st_mode & 0o111 else "100644"}
+    for name in ("card.json", "profiles.json", "runtime.yaml"):
+        persona = stage / (PUBLIC_PERSONA_PREFIX + name)
+        template = stage / (CONTROL_PREFIX + "templates/" + name)
+        if not persona.is_file() or not template.is_file() or persona.read_bytes() != template.read_bytes():
+            raise Blocked("public_persona_template_mismatch")
     try:
         exporter.validate_tree(stage)
     except exporter.Refusal:
@@ -689,6 +703,9 @@ def build(source, destination, revision, *, inventory=None, report=None,
             metadata = rules.audit_metadata()
             selected = []
             for name in sorted(files):
+                if name in PUBLIC_CONTEXT_TEMPLATES:
+                    selected.append(name)
+                    continue
                 if name.startswith(CONTROL_PREFIX) or name == "sources.lock.json":
                     continue
                 if is_private_control(name):
@@ -754,7 +771,7 @@ def build(source, destination, revision, *, inventory=None, report=None,
                 raise Blocked("source_date_required")
             stage = Path(tempfile.mkdtemp(prefix=".public-candidate-", dir=destination.parent))
             stage.chmod(0o700)
-            backend_names = [name[8:] for name in selected if name.startswith("backend/") and name[8:] not in PORTABLE_VPS and name not in REVIEWED_ATTRIBUTION]
+            backend_names = [name[8:] for name in selected if name.startswith("backend/") and name[8:] not in PORTABLE_VPS and name not in REVIEWED_ATTRIBUTION and name not in PUBLIC_CONTEXT_TEMPLATES]
             # The inherited producer may leave sibling staging artifacts with
             # private provenance. Contain all of its work outside the candidate
             # and admit only its completed, specifically named output tree.

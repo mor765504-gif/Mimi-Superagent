@@ -98,8 +98,10 @@ class CandidateBoundaryTests(unittest.TestCase):
         self.assertTrue((self.destination / "backend/ops/service.py").is_file())
         self.assertTrue((self.destination / "frontend/server/app.py").is_file())
         for name in ("backend/docs", "backend/engineering", "backend/AGENTS.md",
-                     "backend/deploy/org_sync", "backend/tests/evidence", "sources.lock.json"):
+                     "backend/deploy/org_sync/export.py", "backend/deploy/org_sync/private-policy.json", "backend/tests/evidence", "sources.lock.json"):
             self.assertFalse((self.destination / name).exists(), name)
+        self.assertEqual({p.name for p in (self.destination / 'backend/deploy/org_sync/templates').iterdir()},
+                         {'card.json', 'profiles.json', 'runtime.yaml'})
         public = b"\n".join(p.read_bytes() for p in self.destination.rglob("*") if p.is_file() and ".git" not in p.parts)
         self.assertNotIn(self.revision.encode(), public)
         self.assertNotIn(b"DO NOT EXPORT", public)
@@ -108,6 +110,48 @@ class CandidateBoundaryTests(unittest.TestCase):
         inventory = self.inventory()
         (self.source / "backend/ops/service.py").unlink()
         self.assert_blocked("missing_or_nonregular_source", inventory)
+
+    def test_public_context_template_rejects_new_credentials(self):
+        template = self.source / 'backend/deploy/org_sync/templates/runtime.yaml'
+        template.write_text(template.read_text() + "\napi_key: 'sk-" + 'Z'*32 + "'\n")
+        result = self.build()
+        self.assertEqual(result['status'], 'BLOCKED')
+        self.assertIn('credential_signature', result['blockers'])
+        self.assertFalse(self.destination.exists())
+
+    def test_persona_export_keeps_builder_and_uses_only_public_templates(self):
+        self.put('backend/deploy/hermes/persona/build.py', '# public builder\n')
+        self.put('backend/deploy/hermes/persona/card.json', '{"private_marker": "DO NOT EXPORT"}')
+        self.put('backend/deploy/hermes/persona/evals/private.py', '# DO NOT EXPORT\n')
+        self.put('backend/deploy/hermes/persona/provenance.json', '{"private": true}')
+        result = self.build()
+        self.assertEqual(result['status'], 'SEALED_UNAPPROVED', result)
+        persona = self.destination/'backend/deploy/hermes/persona'
+        templates = self.destination/'backend/deploy/org_sync/templates'
+        self.assertTrue((persona/'build.py').is_file())
+        for name in ('card.json', 'profiles.json', 'runtime.yaml'):
+            self.assertEqual((persona/name).read_bytes(), (templates/name).read_bytes())
+        self.assertNotIn(b'DO NOT EXPORT', (persona/'card.json').read_bytes())
+        self.assertFalse((persona/'evals').exists())
+        self.assertFalse((persona/'provenance.json').exists())
+
+    def test_generated_persona_must_match_reviewed_public_template(self):
+        original_load = self.mod.load_module
+        def load(path, name):
+            module = original_load(path, name)
+            if name == '_private_backend_exporter':
+                original_export = module.export
+                def export(*args, **kwargs):
+                    result = original_export(*args, **kwargs)
+                    (Path(kwargs['destination'])/'deploy/hermes/persona/card.json').write_text('{}')
+                    return result
+                module.export = export
+            return module
+        with patch.object(self.mod, 'load_module', side_effect=load):
+            result = self.build()
+        self.assertEqual(result['status'], 'BLOCKED')
+        self.assertIn('public_persona_template_mismatch', result['blockers'])
+        self.assertFalse(self.destination.exists())
 
     def test_stale_inventory_blob_sha_is_rejected(self):
         inventory = self.inventory()
