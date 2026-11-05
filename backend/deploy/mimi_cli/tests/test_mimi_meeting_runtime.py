@@ -41,7 +41,10 @@ class ServedMeetingRuntime(unittest.TestCase):
    service=app.services['mimi_profiles'].services[('owner','default')]
    reservation=service.reserve('mimi','test');attempt=service.mark_native_attempt(port,reservation['route_id'],reservation['revision'])
    route=service.complete_native(port,NativeReadback(attempt['route_id'],attempt['attempt_id'],attempt['native_sid'],'default','created'),attempt['revision'])
-   sid=route['native_sid'];native.create_session(sid,'api_server',session_key='meeting-test',model=cfg['model'],user_id='owner',profile_name='default')
+   # Real API-created C1 sessions do not require gateway identity fields.
+   sid=route['native_sid'];native.create_session(sid,'api_server',profile_name='default')
+   row=native.get_session(sid)
+   self.assertFalse(row.get('session_key'));self.assertIsNone(row.get('user_id'))
    native.append_message(sid,'user','Please create a meeting transcript.')
    cleanup=mount(app,owner,kernel);http=create_server(app,0)
    base=http.RequestHandlerClass
@@ -65,6 +68,13 @@ startEnterpriseProducer({root,auth:{principal:'owner',profile:'default'},http,on
     seg={'text':'Alice: I will send the meeting notes to the team tomorrow.','start_ms':0,'end_ms':100}
     self.assertEqual(post('create',{'transcript_id':'meeting-1','segments':[seg]})['payload']['revision'],1)
     self.assertEqual(post('load',{'transcript_id':'meeting-1'})['payload']['segments'],[seg])
+    original_get=native.get_session
+    try:
+     for field,value in (('user_id','foreign'),('profile_name','foreign'),('id','foreign'),('source','foreign')):
+      native.get_session=lambda key,field=field,value=value:{**original_get(key),field:value}
+      with self.assertRaises(HTTPError) as denied:post('minutes',{'transcript_id':'meeting-1','revision':1})
+      self.assertEqual(denied.exception.code,403)
+    finally:native.get_session=original_get
     view=post('minutes',{'transcript_id':'meeting-1','revision':1})['payload']; action=view['sections']['actions'][0]
     self.assertEqual(action['segmentIndexes'],[0]); minute={'text':action['text'].strip(),'sources':[{'transcript_id':'meeting-1','revision':1,**seg}]}
     draft={'idempotency_key':'meeting-key','minute':minute,'assignee':'owner','deadline':'2026-11-30'}

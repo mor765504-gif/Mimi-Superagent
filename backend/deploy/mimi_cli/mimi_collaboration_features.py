@@ -251,6 +251,8 @@ class HermesMinutesProvider:
         from run_agent import AIAgent
         from toolsets import get_all_toolsets
         runtime, _ = self.runtime._runtime()
+        if type(runtime.get('model')) is not str or not runtime['model'].strip():
+            raise RuntimeError('minutes_model_unavailable')
         runtime.update(enabled_toolsets=[], disabled_toolsets=list(get_all_toolsets()),
             skip_memory=True, skip_context_files=True, skip_background_review=True,
             quiet_mode=True, verbose_logging=False, save_trajectories=False,

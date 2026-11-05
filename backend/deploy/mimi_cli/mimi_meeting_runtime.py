@@ -77,20 +77,30 @@ class MeetingRuntime:
 
     def _generate(self, snapshot):
         owner = self.owner
-        native = owner._native
-        if native is None: raise PermissionError('meeting_source_unavailable')
-        sid = native['chat']
-        db = self.kernel.adapter._ensure_session_db()
         facts = owner._identity()
-        owner.ownership.generation(facts,sid)
-        expected, _ = owner.ownership._store(facts)
-        if getattr(db, '_db', db) is not getattr(expected, '_db', expected):
-            raise PermissionError('meeting_native_store_mismatch')
-        row = db.get_session(sid) if db is not None else None
-        if (not isinstance(row,dict) or row.get('source') != 'api_server' or not row.get('session_key')
-                or row.get('user_id') != owner.principal or row.get('profile_name') != owner.profile):
-            raise PermissionError('meeting_native_runtime_unavailable')
-        provider = HermesMinutesProvider(self.kernel.adapter,session_id=sid,gateway_session_key=row['session_key'],session_model=row.get('model'))
+        if self.admission is None:
+            raise PermissionError('meeting_source_unavailable')
+        # C1's held route and current source establish ownership of this API
+        # session. API-created sessions need not have gateway-origin metadata.
+        # Do not retain either authority fence across the model invocation.
+        with self.admission._held(facts):
+            native = owner._native
+            if native is None: raise PermissionError('meeting_source_unavailable')
+            sid = native['chat']
+            db = self.kernel.adapter._ensure_session_db()
+            expected, _ = owner.ownership._store(facts)
+            if getattr(db, '_db', db) is not getattr(expected, '_db', expected):
+                raise PermissionError('meeting_native_store_mismatch')
+            row = db.get_session(sid) if db is not None else None
+            if (not isinstance(row,dict) or row.get('id') != sid or row.get('source') != 'api_server'
+                    or row.get('profile_name') != owner.profile
+                    or row.get('user_id') not in (None, owner.principal)):
+                raise PermissionError('meeting_native_runtime_unavailable')
+            session_key = row.get('session_key') or None
+            session_model = row.get('model') or None
+        # The native adapter explicitly falls back to session_id for an absent
+        # gateway key and resolves the configured model when no override exists.
+        provider = HermesMinutesProvider(self.kernel.adapter,session_id=sid,gateway_session_key=session_key,session_model=session_model)
         return provider(snapshot)
 
     def call(self, operation, args, auth):
