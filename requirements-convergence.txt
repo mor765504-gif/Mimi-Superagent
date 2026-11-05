@@ -1,3 +1,5 @@
 # Same required packages as frontend/requirements.txt; Python 3.11+.
 httpx==0.28.1
 PyYAML==6.0.3
+# SDK verified with the pinned Hermes kernel.
+mcp==2.3.0

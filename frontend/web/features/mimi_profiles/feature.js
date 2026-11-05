@@ -1,3 +1,4 @@
+import {installManagedProgress} from './progress.js';
 // I0 optional extension: Core routes; U01 still owns history, drafts and sends.
 const states=new WeakMap();
 const words={zh:{history_error:'历史暂不可用',history_retry:'重试回读',connect:'连接席位',retry:'重试连接',new:'新会话',active:'会话已绑定',mimi:'Mimi',a3:'维修',admission_unconfigured:'消息入口未配置',issuer_unconfigured:'消息授权未配置',configured:'消息入口已配置',pending_native:'等待创建',unknown_native_outcome:'创建结果未知，请重试回读',conflict:'会话冲突',revoked:'已撤权',disabled:'未配置',unavailable:'不可用',error:'连接失败，请重试'},en:{history_error:'History unavailable',history_retry:'Retry history',connect:'Connect seats',retry:'Retry connection',new:'New session',active:'Session bound',mimi:'Mimi',a3:'Repair',admission_unconfigured:'Message entry is not configured',issuer_unconfigured:'Message authorization is not configured',configured:'Message entry configured',pending_native:'Pending creation',unknown_native_outcome:'Creation outcome unknown; retry readback',conflict:'Session conflict',revoked:'Access revoked',disabled:'Not configured',unavailable:'Unavailable',error:'Connection failed; retry'}};
@@ -51,8 +52,9 @@ export default {id:'mimi_profiles',async mount(ctx){
  const off=[ctx.on('chat:session',p=>{if(['mimi','a3'].includes(p.view)){storage.setItem(s.prefix+'selected:'+p.view,p.session_id);s.render();}}),
   ...['shell:view','shell:render-thread','chat:projection'].map(name=>ctx.on(name,()=>queueMicrotask(s.render)))];
  document.addEventListener('mimi:language',s.render);
- try{await refresh(ctx,true);}catch{ctx.ui.toast(text('error'));s.render();}
- return()=>{off.forEach(fn=>fn());document.removeEventListener('mimi:language',s.render);panel.remove();style.remove();states.delete(ctx);};
+ const disposeProgress=installManagedProgress(ctx);
+ try{await refresh(ctx,true);}catch{try{ctx.ui.toast(text('error'));s.render();}catch(error){disposeProgress();throw error;}}
+ return()=>{disposeProgress();off.forEach(fn=>fn());document.removeEventListener('mimi:language',s.render);panel.remove();style.remove();states.delete(ctx);};
 },actions:{'profiles:refresh':(_,ctx)=>refresh(ctx),'profiles:new':async(p,ctx)=>{
  const s=states.get(ctx),bot=current(ctx),slot='new:'+bot;
  const result=await ctx.http(`${base}/${bot}/sessions`,{method:'POST',body:{request_key:key(s,slot),...(p?.title?{title:p.title}:{})}});

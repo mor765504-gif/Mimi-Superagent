@@ -120,18 +120,22 @@ try:
     if index == 0:
      import mimi_search_strategy as search
      assert json.dumps(search.build_context('plan fixture'),ensure_ascii=False)[1:-1] in json.dumps(kwargs,ensure_ascii=False,default=str)
-     candidates=[name for name in names if name and name.startswith('mcp__') and name.endswith('get_tasks')]
+     from tools.registry import registry
+     candidates=[name for name in registry.get_all_tool_names() if name.startswith('mcp__') and name.endswith('get_tasks')]
      assert len(candidates)==1, ('MCP_NOT_ADVERTISED', names)
      name=candidates[0]; args={}
     elif index == 1:
      assert 'get_tasks' in input_text, ('MCP_RESULT_MISSING',input_text)
-     assert 'mimi_submit_plan' in names, ('PLAN_NOT_ADVERTISED',names)
+     assert 'mimi_submit_plan' in names or 'tool_call' in names, ('PLAN_NOT_ADVERTISED',names)
      name='mimi_submit_plan'
      args=dict(request_id='product-submit-1',decision_revision=1,nodes=[dict(node_key='a',goal='Return exactly child fixture result',context_refs=[],result_rule={'kind':'native_check','name':'native_summary_equals','expected':'child fixture result'},execution_profile_ref='inherit',environment_ref='work',resource_claims={'cpu':1})],edges=[])
     else:
      assert index == 2 and 'ACCEPTED' in input_text, ('PLAN_RESULT_MISSING',input_text)
      print('ORIGINAL TOOL LOOP ACCEPTED',flush=True)
      name=None
+    if name and name not in names:
+     assert 'tool_call' in names, ('DEFERRED_TOOL_BRIDGE_MISSING',name,names)
+     name,args='tool_call',{'calls':[{'name':name,'arguments':args}]}
     if name:
      output=[{'id':'fc_'+str(index),'type':'function_call','call_id':'call_'+str(index),'name':name,'arguments':json.dumps(args),'status':'completed'}]
     else:
@@ -153,6 +157,12 @@ try:
   assert len(finished)==1 and finished[0]['basis'] is not None, finished
   assert finished[0]['receipt']['results'][0]['summary']=='child fixture result', finished
   assert json.loads(results[0][0])['result_ref']==finished[0]['result_ref']
+  with urllib.request.urlopen(urllib.request.Request(url+'/api/features/mimi_progress/sessions/'+sid,headers={'Cookie':cookie})) as res:
+   progress=json.load(res)
+  assert len(progress['tasks']) == 1, progress
+  assert progress['tasks'][0]['results'][0]['summaries'] == ['child fixture result'], progress
+  assert progress['tasks'][0]['results'][0]['verification'] == 'verified', progress
+  print('HTTP PROGRESS VERIFIED SUMMARY',flush=True)
   print('DURABLE RESULT',len(results),flush=True)
  finally:server.shutdown();server.server_close();t.join()
 finally:r.close()
@@ -217,6 +227,31 @@ class RealProductRuntime(unittest.TestCase):
             with self.assertRaises(ValueError): prepare_native_sources(root)
             self.assertEqual(before, {name:(root/name).read_bytes() for name in paths})
 
+    def test_installed_cli_setup_and_start(self):
+        import subprocess, sys, time
+        from deploy.mimi_cli.payload import payload
+        with tempfile.TemporaryDirectory(prefix='mcs-', dir='/tmp') as directory:
+            base = Path(directory).resolve(); app = base/'installed'/'app'
+            for path, data in payload(base/'installed', 'synthetic').items():
+                path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(data)
+            frontend = Path(__file__).resolve().parents[4]/'frontend'
+            state = base/'state'; config = base/'config.json'
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONPATH=os.pathsep.join((str(frontend), str(app), str(app/'core'))))
+            args = ['--state-root', str(state), '--frontend-root', str(frontend), '--config', str(config)]
+            cli = [sys.executable, '-m', 'deploy.mimi_cli.mimi_harness']
+            setup = subprocess.run(cli+['setup']+args, env=env, text=True, capture_output=True, timeout=180, cwd=base)
+            self.assertEqual(setup.returncode, 0, setup.stderr)
+            self.assertEqual(json.loads(setup.stdout)['setup'], 'complete')
+            proc = subprocess.Popen(cli+['start']+args+['--port','0'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=base)
+            try:
+                line = proc.stdout.readline().strip()
+                self.assertTrue(line.startswith('Mimi setup: http://127.0.0.1:'), line)
+                with urlopen(line.removeprefix('Mimi setup: '), timeout=10) as response:
+                    self.assertIn(b'First-time setup', response.read())
+            finally:
+                proc.terminate(); proc.communicate(timeout=30)
+            self.assertEqual(proc.returncode, 0)
+
     def test_installed_product_runtime_tool_loop(self):
         import subprocess, sys
         from deploy.mimi_cli.payload import payload
@@ -240,7 +275,9 @@ class RealProductRuntime(unittest.TestCase):
                 result=subprocess.run([sys.executable,'-c',check+script],env=env,text=True,capture_output=True,timeout=120)
                 self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
                 self.assertIn(required,result.stdout)
-                if script is _FIRST_PROBE:self.assertIn('ORIGINAL TOOL LOOP ACCEPTED',result.stdout)
+                if script is _FIRST_PROBE:
+                    self.assertIn('ORIGINAL TOOL LOOP ACCEPTED',result.stdout)
+                    self.assertIn('HTTP PROGRESS VERIFIED SUMMARY',result.stdout)
 
     def test_http_native_turn_and_restart_readback(self):
         import subprocess

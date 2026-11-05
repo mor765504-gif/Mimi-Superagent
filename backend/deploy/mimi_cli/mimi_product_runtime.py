@@ -201,6 +201,18 @@ class ProductRuntime:
                 notification=dict(spool_dir=root/'outbox', hermes_get=lambda path:client.open('GET',path), channels={}),
                 routine_providers={'hermes':HermesJobs(lambda path,method='GET',body=None:client.open(method,path,body))})
             app, self.ui_cleanup = build(self.core.services, self.frontend, root, config=cfg, application_options=options)
+            from deploy.mimi_cli.mimi_progress import install_managed_progress
+            progress_cleanup = install_managed_progress(
+                app, core_host=self.core.services, profile_host=app.services['mimi_profiles'],
+                kernel=self.kernel, loop=self.loop, principal='owner', core_profile='default')
+            old_cleanup = self.ui_cleanup
+            def cleanup_ui():
+                try:
+                    progress_cleanup()
+                finally:
+                    if old_cleanup is not None:
+                        old_cleanup()
+            self.ui_cleanup = cleanup_ui
             app_holder['app'] = app
             return app
         except BaseException:

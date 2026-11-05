@@ -644,6 +644,8 @@ class InstalledConsumerTests(unittest.TestCase):
             'deploy/mimi_cli/mimi_kernel.py',
             'deploy/mimi_cli/mimi_onboarding.py',
             'deploy/mimi_cli/mimi_product_runtime.py',
+            'deploy/mimi_cli/mimi_setup_web.py',
+            'deploy/mimi_cli/mimi_progress.py',
             'deploy/mimi_cli/ui26_profile_transport.py',
             'deploy/hermes/ui26_gu_injection.py',
             'adapters/capability_contracts/ui26_dispatch.py',

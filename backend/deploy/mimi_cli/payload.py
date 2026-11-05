@@ -328,6 +328,8 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'deploy/mimi_cli/mimi_onboarding.py',
     'deploy/mimi_cli/mimi_kernel.py',
     'deploy/mimi_cli/mimi_product_runtime.py',
+    'deploy/mimi_cli/mimi_setup_web.py',
+    'deploy/mimi_cli/mimi_progress.py',
     'core/assisthub_core/ui26_native_turn_transport.py',
     'deploy/mimi_cli/ui26_profile_transport.py',
     'deploy/hermes/ui26_native_turn.py',
