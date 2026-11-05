@@ -45,6 +45,8 @@ class CandidateBoundaryTests(unittest.TestCase):
         self.put("backend/ops/service.py", "ENABLED = True\n")
         self.put("frontend/server/app.py", "ENABLED = True\n")
         self.put("frontend/index.html", "<!doctype html><title>Example</title>\n")
+        for name in self.mod.PUBLIC_GUIDE_FILES:
+            self.put(name, "# Guide\n\nPublic example.\n")
         self.put("LICENSE", "All rights reserved.\n")
         self.put("backend/docs/private.md", "DO NOT EXPORT\n")
         self.put("backend/engineering/notes.md", "DO NOT EXPORT\n")
@@ -110,6 +112,55 @@ class CandidateBoundaryTests(unittest.TestCase):
         inventory = self.inventory()
         (self.source / "backend/ops/service.py").unlink()
         self.assert_blocked("missing_or_nonregular_source", inventory)
+
+    def test_public_guides_are_source_bound_and_unselected_docs_stay_private(self):
+        self.put('README.md', '# Guide\n\n[Operations](docs/OPERATIONS.md)\n')
+        self.put('docs/secret.md', 'DO NOT EXPORT\n')
+        result = self.build()
+        self.assertEqual(result['status'], 'SEALED_UNAPPROVED', result)
+        self.assertEqual((self.destination/'README.md').read_text(), '# Guide\n\n[Operations](docs/OPERATIONS.md)\n')
+        self.assertFalse((self.destination/'docs/secret.md').exists())
+        record = result['public_guide_source_map']['README.md']
+        self.assertEqual(record['source_sha256'], hashlib.sha256((self.source/'README.md').read_bytes()).hexdigest())
+        self.assertEqual(record['output_sha256'], hashlib.sha256((self.destination/'README.md').read_bytes()).hexdigest())
+
+    def test_guide_rejects_missing_links_and_unknown_credentials(self):
+        self.put('README.md', '# Guide\n\n[Missing](docs/private.md)\n')
+        result = self.build()
+        self.assertEqual(result['status'], 'BLOCKED')
+        self.assertIn('public_guide_link_unavailable', result['blockers'])
+        self.assertEqual(result['guide_findings'][0]['path'], 'README.md')
+        self.assertFalse(self.destination.exists())
+        self.put('README.md', "# Guide\n\napi_key='sk-" + 'Z'*32 + "'\n")
+        self.assert_blocked('credential_signature')
+
+    def test_missing_public_guide_fails_closed(self):
+        (self.source/'docs/OPERATIONS.md').unlink()
+        self.assert_blocked('public_guide_source_missing')
+
+    def test_guide_links_cover_images_references_html_and_headings(self):
+        stage = self.base/'link-stage'; stage.mkdir()
+        for name in self.mod.PUBLIC_GUIDE_FILES:
+            path=stage/name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text('# Guide\n')
+        readme=stage/'README.md'
+        readme.write_text('# Guide\n\n![Picture](missing.png)\n[ref]: docs/no.md\n<a href="absent.html">x</a>\n[part](docs/OPERATIONS.md#missing)\n[private](https://example.invalid/source/project)\n[bad](javascript:alert)\n')
+        findings=self.mod.guide_link_findings(stage)
+        self.assertEqual([x['reason'] for x in findings].count('unavailable_local_target'), 3)
+        self.assertIn('unavailable_heading', [x['reason'] for x in findings])
+        self.assertIn('private_reference_requires_review', [x['reason'] for x in findings])
+        self.assertIn('unsupported_link_scheme', [x['reason'] for x in findings])
+        self.assertNotIn('missing.png', json.dumps(findings))
+
+    def test_guide_uses_reviewed_brand_asset_in_export(self):
+        name = 'frontend/web/assets/mimi/default.png'
+        image = self.source/name
+        image.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT/name, image)
+        self.put('docs/guide/OVERVIEW.en.md', '# Guide\n\n![Mimi](../../frontend/web/assets/mimi/default.png)\n')
+        result = self.build()
+        self.assertEqual(result['status'], 'SEALED_UNAPPROVED', result)
+        self.assertTrue((self.destination/name).is_file())
+        self.assertIn(name, result['files'])
 
     def test_public_context_template_rejects_new_credentials(self):
         template = self.source / 'backend/deploy/org_sync/templates/runtime.yaml'

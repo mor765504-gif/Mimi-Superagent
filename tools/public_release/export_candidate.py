@@ -13,6 +13,7 @@ import binascii
 from collections import Counter
 import hashlib
 import html
+from html.parser import HTMLParser
 import importlib.util
 import json
 import os
@@ -37,35 +38,7 @@ CONTROL_NAMES = {"private-policy.json", "sources.lock.json", "SYNC_PROGRESS.md",
 MEDIA_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".svg", ".pdf", ".woff", ".woff2", ".ttf", ".eot", ".mp3", ".mp4", ".wav", ".ogg", ".zip", ".gz"}
 PRIVATE_PARTS = {".claude", ".local", ".venv", "venv", "node_modules", "__pycache__", "evidence", "history", "captured", "captures", "internal", "internal_notes", "internal-notes", "private"}
 ROOT_FILES = {".gitignore", "requirements-convergence.txt", "LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "NOTICE", "NOTICE.md", "AUTHORS", "COPYING"}
-ROOT_README = """# Mimi / 秘秘
-
-Mimi is a personal superagent with its own harness, a pinned agent kernel,
-Core-backed permissions and state, and a bilingual workspace. Chat, search,
-delegation, meeting and finance features require their corresponding bindings
-and user authorization. Model providers require a user-supplied configuration.
-
-## Local setup
-
-Install Python 3.11+ and Node.js 24+. Create a Python venv and install
-`requirements-convergence.txt`. On macOS, build an app using
-`mac/build.sh ABSOLUTE_OUTPUT ABSOLUTE_EXPORTED_SOURCE`, then install it with
-`python3 mac/install.py ABSOLUTE_OUTPUT/Mimi.app DESTINATION_DIRECTORY`.
-`mac/setup_runtime.sh ABSOLUTE_EXPORTED_SOURCE` prepares Mimi's owned runtime
-in the user's Application Support directory and retrieves the verified kernel.
-Open Mimi and configure the provider, model, workspace and key. The runtime
-startup integration must be complete in the assembled release; a fixture or a
-loaded page alone is not provider acceptance.
-
-The application state is outside the app bundle. Before an upgrade use the
-host's writer-bound snapshot and verify a restore in a separate directory. The
-installer retains the prior app; replacing the app does not restore state.
-For local diagnostics check the Mimi data directory's logs and verify the
-loopback service, provider configuration and permissions. The separate original
-source history and private release policy are not part of this snapshot.
-
-The legacy attendance API requires `ASSISTHUB_API_RELEASE` set to the included\n`backend/vps/opt-assisthub/intelligence-production/releases/30b6e21b3c940165`\ndirectory; configure its database and service secrets separately. To include the\noptional spool in the WhatsApp collector image, use the backend directory as\nbuild context and `-f vps/opt-assisthub/collector/Dockerfile.portable`.\n\nThird-party components keep their own licenses and notices; see NOTICE.md and
-individual component files. This local snapshot remains unapproved for release.
-"""
+PUBLIC_GUIDE_FILES = frozenset({"README.md", "README.zh-CN.md", "docs/OPERATIONS.md", "docs/OPERATIONS.zh-CN.md", "docs/PUBLICATION.md", "docs/guide/OVERVIEW.en.md", "docs/guide/OVERVIEW.zh-CN.md"})
 BACKEND_README = """# Backend source candidate
 
 Backend product modules and sanitized examples for local review.
@@ -518,6 +491,62 @@ def write_candidate_file(root, name, data, mode=0o644):
     path.chmod(mode)
 
 
+def guide_link_findings(stage):
+    """Validate guide Markdown and HTML targets without exposing target values."""
+    findings = []
+    class Links(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.targets = []
+        def handle_starttag(self, tag, attrs):
+            self.targets.extend(value for key, value in attrs if key in ('href', 'src') and value)
+    for name in sorted(PUBLIC_GUIDE_FILES):
+        path = stage / name
+        text = path.read_text(encoding="utf-8")
+        fenced = False
+        lines = []
+        for line in text.splitlines():
+            if re.match(r'^\s*(?:```|~~~)', line):
+                fenced = not fenced
+                continue
+            if fenced:
+                continue
+            lines.append(re.sub(r'`+[^`]*`+', '', line))
+        document = '\n'.join(lines)
+        targets = [m.group(1).strip('<>') for m in re.finditer(r'!?\[[^\]]*\]\(([^\s)]+)(?:\s+["\'][^)]*["\'])?\)', document)]
+        # Reference definitions themselves are checked, including an unused one:
+        # a later reference must not silently acquire a broken destination.
+        targets.extend(m.group(1).strip('<>') for m in re.finditer(r'^\s*\[[^\]]+\]:\s*(<?\S+?>?)(?:\s|$)', document, re.M))
+        parser = Links(); parser.feed(document); targets.extend(parser.targets)
+        for target in targets:
+                parsed = urlsplit(target)
+                if parsed.hostname == 'example.invalid':
+                    findings.append({'path': name, 'reason': 'private_reference_requires_review', 'target_sha256': hashlib.sha256(target.encode()).hexdigest()})
+                    continue
+                if parsed.scheme and parsed.scheme.lower() not in ('http', 'https', 'mailto'):
+                    findings.append({'path': name, 'reason': 'unsupported_link_scheme', 'target_sha256': hashlib.sha256(target.encode()).hexdigest()})
+                    continue
+                if parsed.scheme or parsed.netloc:
+                    continue
+                relative = unquote(parsed.path)
+                resolved = (path.parent / relative).resolve() if relative else path
+                reason = None
+                if not inside(resolved, stage.resolve()) or not resolved.exists():
+                    reason = 'unavailable_local_target'
+                elif parsed.fragment and resolved.is_file() and resolved.suffix.lower() in ('.md', '.markdown'):
+                    headings = set()
+                    counts = {}
+                    for heading in re.findall(r'^#{1,6}\s+(.+?)\s*#*\s*$', resolved.read_text(encoding='utf-8'), re.M):
+                        slug = re.sub(r'[^\w\- ]', '', heading.lower()).replace(' ', '-')
+                        count = counts.get(slug, 0); counts[slug] = count + 1
+                        headings.add(slug if count == 0 else slug + '-' + str(count))
+                    if unquote(parsed.fragment) not in headings:
+                        reason = 'unavailable_heading'
+                if reason:
+                    findings.append({'path': name, 'reason': reason, 'target_sha256': hashlib.sha256(target.encode()).hexdigest()})
+    return findings
+
+
 def final_scan(stage, privacy, exporter, approvals, repos, commits):
     manifest = {}
     for path in sorted(stage.rglob("*")):
@@ -701,6 +730,8 @@ def build(source, destination, revision, *, inventory=None, report=None,
             if rules is None:
                 rules = load_module(HERE / "frontend_rules.py", "_public_frontend_rules")
             metadata = rules.audit_metadata()
+            if not PUBLIC_GUIDE_FILES.issubset(files):
+                raise Blocked("public_guide_source_missing")
             selected = []
             for name in sorted(files):
                 if name in PUBLIC_CONTEXT_TEMPLATES:
@@ -714,7 +745,7 @@ def build(source, destination, revision, *, inventory=None, report=None,
                     selected.append(name)
                 elif name.startswith("frontend/") and not private_path(name) and rules.include(name[9:]):
                     selected.append(name)
-                elif name in ROOT_FILES or name in {"tools/superagent.py", "tools/check_mcp_lifecycle.py", "tools/smoke_fixture.py"} or name.startswith("mac/"):
+                elif name in PUBLIC_GUIDE_FILES or name in ROOT_FILES or name in {"tools/superagent.py", "tools/check_mcp_lifecycle.py", "tools/smoke_fixture.py"} or name.startswith("mac/"):
                     selected.append(name)
             exclusions = {}
             for name in sorted(set(files) - set(selected)):
@@ -740,6 +771,7 @@ def build(source, destination, revision, *, inventory=None, report=None,
             approvals = binary_approvals(policy)
             transformed = {}
             errors = Counter()
+            guide_scan_findings = []
             for name in selected:
                 try:
                     if privacy.sanitize(name) != name:
@@ -748,11 +780,17 @@ def build(source, destination, revision, *, inventory=None, report=None,
                     transformed[name] = inspect_text(source / name, name, privacy, exporter, rules, repos, commits, approvals)
                 except Blocked as error:
                     errors[error.category] += 1
+                    if name in PUBLIC_GUIDE_FILES:
+                        guide_scan_findings.append({'path': name, 'reason': error.category})
                 except exporter.Refusal:
                     errors["privacy_scan_failed"] += 1
+                    if name in PUBLIC_GUIDE_FILES:
+                        guide_scan_findings.append({'path': name, 'reason': 'privacy_scan_failed'})
             if errors:
                 result["counts"] = dict(errors)
                 result["blockers"] = sorted(errors)
+                if guide_scan_findings:
+                    result['guide_findings'] = guide_scan_findings
                 raise Blocked("content_review_required")
             # Keep the recorded source baseline and verify it before deriving a
             # separate release baseline for the intentionally sanitized body.
@@ -823,9 +861,11 @@ CMD ["node", "collector.mjs"]
             portable_inputs = ("backend/vps/opt-assisthub/collector/collector.mjs", "backend/vps/opt-assisthub/collector/package.json", "backend/vps/opt-assisthub/collector/package-lock.json", "backend/adapters/spool-node/spool.mjs", "backend/adapters/spool-node/package.json", "backend/adapters/spool-node/package-lock.json")
             if all(name in transformed for name in portable_inputs):
                 write_candidate_file(stage, "backend/vps/opt-assisthub/collector/Dockerfile.portable", portable_dockerfile.encode())
-            write_candidate_file(stage, "README.md", ROOT_README.encode())
-            write_candidate_file(stage, "README.zh-CN.md", "# 秘秘\n\n秘秘使用自有 harness、固定版本内核与 Core 权限和状态，提供聊天、搜索、委派、会议和财务工作区。相关功能需要配置对应服务并取得用户授权。\n\n安装 Python 3.11+ 与 Node.js 24+。macOS 上使用 `mac/build.sh 输出绝对路径 导出源码绝对路径` 构建，用 `python3 mac/install.py 应用路径 目标目录` 安装，再用 `mac/setup_runtime.sh 导出源码绝对路径` 准备私有运行时与固定版本内核。打开秘秘后配置模型供应商、模型、工作目录和密钥。运行时集成须在最终组装版本完成；fixture 或页面加载不代表真实供应商已验证。\n\n升级前通过当前写入器创建快照并在独立目录验证恢复。安装器保留上一版应用，业务数据位于应用包外。出现问题时检查本地日志、连接、供应商配置及权限。第三方组件保留各自许可证和署名；原始源码历史及私有策略不包含在此候选中。\n".encode())
             write_candidate_file(stage, "backend/README.md", BACKEND_README.encode())
+            guide_findings = guide_link_findings(stage)
+            if guide_findings:
+                result['guide_findings'] = guide_findings
+                raise Blocked('public_guide_link_unavailable')
             # Backend neutral templates also receive strict monorepo provenance
             # treatment; attribution files may never be modified here.
             for path in (stage / "backend").rglob("*"):
@@ -854,6 +894,7 @@ CMD ["node", "collector.mjs"]
             result.update({"status": "SEALED_UNAPPROVED", "scan_passed": True,
                            "blockers": sorted(set(blockers)), "counts": {"files": len(manifest), "source_files_verified": len(used)},
                            "files": manifest, "git": git_report, "excluded_source_paths": exclusions})
+            result['public_guide_source_map'] = {name: {'source_sha256': snapshots[name][0], 'output_sha256': manifest[name]['sha256']} for name in sorted(PUBLIC_GUIDE_FILES)}
             if destination.exists() or destination.is_symlink():
                 raise Blocked("destination_appeared")
             # A report failure must leave only the removable private staging
