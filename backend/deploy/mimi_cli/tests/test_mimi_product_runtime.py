@@ -106,27 +106,37 @@ try:
   from run_agent import AIAgent
   from gateway import run as native_run
   from openai.types.responses import Response
-  from mimi_orchestration.gateway import dispatch_tool
   import httpx
   native_run._resolve_runtime_agent_kwargs=lambda:dict(model='test-model',provider='openai-codex',api_mode='codex_responses',api_key='test-only',base_url='https://fixture.invalid')
+  parent_calls = []
   def fake(agent,kwargs,**extra):
    from mimi_orchestration.gateway import _TURN
    if _TURN.get() is None:
-    return Response(id='child-response',created_at=1,model='test-model',object='response',output=[{'id':'msg_child','type':'message','role':'assistant','status':'completed','content':[{'type':'output_text','text':'child fixture result','annotations':[]}]}],status='completed',parallel_tool_calls=True,tool_choice='auto',tools=[])
-   from tools.registry import registry
-   names=[name for name in registry.get_all_tool_names() if name.startswith('mcp__') and name.endswith('get_tasks')]
-   assert len(names)==1, names
-   result=registry.get_entry(names[0]).handler({})
-   envelope=json.loads(result) if isinstance(result,str) else result
-   payload=json.loads(envelope['result']) if isinstance(envelope.get('result'),str) else envelope['result']
-   assert payload['tool']=='get_tasks' and payload['status'] in ('ok','empty') and payload['error'] is None, payload
-   print('BOUND MCP GET_TASKS',flush=True)
-   import mimi_search_strategy as search
-   expected=json.dumps(search.build_context('plan fixture'),ensure_ascii=False)[1:-1]
-   assert expected in json.dumps(kwargs,ensure_ascii=False,default=str), 'native search hook not observed'
-   args=dict(request_id='product-submit-1',decision_revision=1,nodes=[dict(node_key='a',goal='fixture',context_refs=[],result_rule={'kind':'native_check','name':'fixture'},execution_profile_ref='inherit',environment_ref='work',resource_claims={'cpu':1})],edges=[])
-   result=json.loads(dispatch_tool('submit_plan',args)); assert result['outcome']=='ACCEPTED', result; print('SUBMIT ACCEPTED',flush=True)
-   return Response(id='fixture-response',created_at=1,model='test-model',object='response',output=[{'id':'msg_fixture','type':'message','role':'assistant','status':'completed','content':[{'type':'output_text','text':'fixture result','annotations':[]}]}],status='completed',parallel_tool_calls=True,tool_choice='auto',tools=[])
+    output=[{'id':'msg_child','type':'message','role':'assistant','status':'completed','content':[{'type':'output_text','text':'child fixture result','annotations':[]}]}]
+   else:
+    names=[tool.get('name') or tool.get('function',{}).get('name') for tool in kwargs.get('tools',[])]
+    input_text=json.dumps(kwargs.get('input',kwargs.get('messages')),ensure_ascii=False,default=str)
+    index=len(parent_calls);parent_calls.append(names)
+    if index == 0:
+     import mimi_search_strategy as search
+     assert json.dumps(search.build_context('plan fixture'),ensure_ascii=False)[1:-1] in json.dumps(kwargs,ensure_ascii=False,default=str)
+     candidates=[name for name in names if name and name.startswith('mcp__') and name.endswith('get_tasks')]
+     assert len(candidates)==1, ('MCP_NOT_ADVERTISED', names)
+     name=candidates[0]; args={}
+    elif index == 1:
+     assert 'get_tasks' in input_text, ('MCP_RESULT_MISSING',input_text)
+     assert 'mimi_submit_plan' in names, ('PLAN_NOT_ADVERTISED',names)
+     name='mimi_submit_plan'
+     args=dict(request_id='product-submit-1',decision_revision=1,nodes=[dict(node_key='a',goal='Return exactly child fixture result',context_refs=[],result_rule={'kind':'native_check','name':'native_summary_equals','expected':'child fixture result'},execution_profile_ref='inherit',environment_ref='work',resource_claims={'cpu':1})],edges=[])
+    else:
+     assert index == 2 and 'ACCEPTED' in input_text, ('PLAN_RESULT_MISSING',input_text)
+     print('ORIGINAL TOOL LOOP ACCEPTED',flush=True)
+     name=None
+    if name:
+     output=[{'id':'fc_'+str(index),'type':'function_call','call_id':'call_'+str(index),'name':name,'arguments':json.dumps(args),'status':'completed'}]
+    else:
+     output=[{'id':'msg_fixture','type':'message','role':'assistant','status':'completed','content':[{'type':'output_text','text':'fixture result','annotations':[]}]}]
+   return Response(id='fixture-response',created_at=1,model='test-model',object='response',output=output,status='completed',parallel_tool_calls=True,tool_choice='auto',tools=[])
   AIAgent._interruptible_api_call=fake;AIAgent._interruptible_streaming_api_call=fake
   httpx.Client.send=lambda *a,**k:(_ for _ in ()).throw(AssertionError('external provider forbidden'))
   req=urllib.request.Request(url+'/api/features/target_role/sessions/'+sid+'/chat/stream',data=json.dumps({'message':'plan fixture'}).encode(),headers={'Content-Type':'application/json','Cookie':cookie,'Origin':url})
@@ -134,9 +144,15 @@ try:
   import sqlite3,time
   for _ in range(100):
    db=sqlite3.connect(root/'hermes-home/state.db'); events=db.execute('select data from mimi_orchestration_events').fetchall(); results=db.execute('select data from mimi_orchestration_results').fetchall();db.close()
-   if results: break
+   if results and json.loads(results[0][0]).get('verified') and json.loads(results[0][0]).get('valid'): break
    time.sleep(.1)
-  assert results and any(json.loads(row[0])['kind']=='execution_finished' for row in events), (events,results)
+  assert len(results)==1 and json.loads(results[0][0])['verified'] is True and json.loads(results[0][0])['valid'] is True, (events,results)
+  db=sqlite3.connect(root/'hermes-home/state.db'); tasks=db.execute('select data from mimi_orchestration_tasks').fetchall();db.close()
+  assert len(tasks)==1 and json.loads(tasks[0][0])['disposition']=='SATISFIED', tasks
+  finished=[json.loads(row[0]) for row in events if json.loads(row[0])['kind']=='execution_finished']
+  assert len(finished)==1 and finished[0]['basis'] is not None, finished
+  assert finished[0]['receipt']['results'][0]['summary']=='child fixture result', finished
+  assert json.loads(results[0][0])['result_ref']==finished[0]['result_ref']
   print('DURABLE RESULT',len(results),flush=True)
  finally:server.shutdown();server.server_close();t.join()
 finally:r.close()
@@ -170,6 +186,8 @@ try:
   db=sqlite3.connect(root/'hermes-home/state.db')
   rows=db.execute('select id,data from mimi_orchestration_tasks').fetchall(); results=db.execute('select data from mimi_orchestration_results').fetchall(); db.close()
   assert len(rows)==1 and len(results)==1 and json.loads(rows[0][1])['ui26_turn_ref']['operation_id']
+  assert json.loads(rows[0][1])['disposition']=='SATISFIED'
+  assert json.loads(results[0][0])['valid'] is True and json.loads(results[0][0])['verified'] is True
   print('RESTART TASK READBACK',len(rows),json.loads(rows[0][1])['waiting_reason'],flush=True)
  finally:server.shutdown();server.server_close();t.join()
 finally:r.close()
@@ -178,6 +196,52 @@ finally:r.close()
 
 @unittest.skipUnless(os.environ.get('MIMI_KERNEL_FIXTURE'), 'prepared kernel fixture not configured')
 class RealProductRuntime(unittest.TestCase):
+    def test_input_patch_reapply_and_drift_refusal(self):
+        import shutil
+        from deploy.mimi_cli.ui26_host import prepare_native_sources
+        fixture = Path(os.environ['MIMI_KERNEL_FIXTURE']).resolve(strict=True) / 'kernel'
+        with tempfile.TemporaryDirectory(prefix='mip-', dir='/tmp') as directory:
+            root = Path(directory)
+            paths = prepare_native_sources(fixture)
+            for name in paths:
+                target = root/name; target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(fixture/name, target)
+            (root/'.ui26-isolated-native').write_text('test')
+            before = {name:(root/name).read_bytes() for name in paths}
+            prepare_native_sources(root)
+            self.assertEqual(before, {name:(root/name).read_bytes() for name in paths})
+            path = root/'agent/turn_api_call.py'
+            source = path.read_text().replace('    # mimi-input-v1: observe only the payload actually passed through middleware.', '    # altered input seam', 1)
+            path.write_text(source)
+            before = {name:(root/name).read_bytes() for name in paths}
+            with self.assertRaises(ValueError): prepare_native_sources(root)
+            self.assertEqual(before, {name:(root/name).read_bytes() for name in paths})
+
+    def test_installed_product_runtime_tool_loop(self):
+        import subprocess, sys
+        from deploy.mimi_cli.payload import payload
+        fixture = Path(os.environ['MIMI_KERNEL_FIXTURE']).resolve(strict=True)
+        with tempfile.TemporaryDirectory(prefix='mji-', dir='/tmp') as directory:
+            base=Path(directory).resolve(); root=base/'state'; root.mkdir(mode=0o700)
+            app=base/'installed'/'app'
+            for path,data in payload(base/'installed','synthetic').items():
+                path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)
+            for name in ('kernel','native-tools'):
+                (root/name).symlink_to(fixture/name,target_is_directory=True)
+            authority=root/'authority';authority.mkdir(mode=0o700)
+            for name in ('issuer.key','local-password','native-bearer'):
+                path=authority/name;path.write_text('test-only-'+name+'-'+'x'*40);path.chmod(0o600)
+            frontend=Path(__file__).resolve().parents[4]/'frontend'
+            env=dict(os.environ, MIMI_PROBE_ROOT=str(root), PYTHONDONTWRITEBYTECODE='1',
+                     TIRITH_ENABLED='false', PYTHONPATH=os.pathsep.join((str(frontend),str(app),str(app/'core'))),
+                     INSTALLED_PRODUCT_ROOT=str(app))
+            check="import os,pathlib,deploy.mimi_cli.mimi_product_runtime as m; assert pathlib.Path(m.__file__).resolve().is_relative_to(pathlib.Path(os.environ['INSTALLED_PRODUCT_ROOT']).resolve())\n"
+            for script,required in ((_FIRST_PROBE,'DURABLE RESULT 1'),(_REENTRY_PROBE,'RESTART TASK READBACK 1')):
+                result=subprocess.run([sys.executable,'-c',check+script],env=env,text=True,capture_output=True,timeout=120)
+                self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
+                self.assertIn(required,result.stdout)
+                if script is _FIRST_PROBE:self.assertIn('ORIGINAL TOOL LOOP ACCEPTED',result.stdout)
+
     def test_http_native_turn_and_restart_readback(self):
         import subprocess
         import sys
@@ -189,13 +253,13 @@ class RealProductRuntime(unittest.TestCase):
             authority=root/'authority'; authority.mkdir(mode=0o700)
             for name in ('issuer.key','local-password','native-bearer'):
                 path=authority/name; path.write_text('test-only-'+name+'-'+'x'*40); path.chmod(0o600)
-            env=dict(os.environ, MIMI_PROBE_ROOT=str(root), PYTHONDONTWRITEBYTECODE='1')
+            env=dict(os.environ, MIMI_PROBE_ROOT=str(root), PYTHONDONTWRITEBYTECODE='1', TIRITH_ENABLED='false')
             for script, required in ((_FIRST_PROBE, 'DURABLE RESULT 1'), (_REENTRY_PROBE, 'RESTART TASK READBACK 1')):
                 result=subprocess.run([sys.executable, '-c', script], env=env, text=True,
                                       capture_output=True, timeout=120)
                 self.assertEqual(result.returncode, 0, result.stdout+'\n'+result.stderr)
                 self.assertIn(required, result.stdout)
-                if script is _FIRST_PROBE: self.assertIn('BOUND MCP GET_TASKS', result.stdout)
+                if script is _FIRST_PROBE: self.assertIn('ORIGINAL TOOL LOOP ACCEPTED', result.stdout)
                 self.assertNotIn('Task was destroyed but it is pending',result.stderr)
 
 if __name__ == '__main__':

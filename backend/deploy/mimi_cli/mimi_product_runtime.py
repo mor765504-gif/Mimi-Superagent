@@ -95,15 +95,16 @@ class ProductRuntime:
         orchestration.setdefault('environments', {}).setdefault('work', {})['cwd'] = str(workspace)
         orchestration.setdefault('execution_profiles', {}).setdefault('inherit', {'source_profile':'default'})
         orchestration.setdefault('resource_capacities', {}).setdefault('cpu', 1)
-        plugin_dir = home/'plugins'/'mimi_search_strategy'
-        if not plugin_dir.exists():
-            plugin_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            shutil.copytree(Path(__file__).resolve().parents[1]/'hermes/plugins/mimi_search_strategy', plugin_dir,
-                            ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         plugins = projection.setdefault('plugins', {})
         enabled = plugins.setdefault('enabled', [])
         if not isinstance(enabled, list): raise ValueError('native_plugins_enabled_list_required')
-        if 'mimi_search_strategy' not in enabled: enabled.append('mimi_search_strategy')
+        for plugin in ('mimi_search_strategy', 'mimi_orchestration'):
+            plugin_dir = home/'plugins'/plugin
+            if not plugin_dir.exists():
+                plugin_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                shutil.copytree(Path(__file__).resolve().parents[1]/'hermes/plugins'/plugin, plugin_dir,
+                                ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+            if plugin not in enabled: enabled.append(plugin)
         self._write_projection(config_file, projection)
         self.path_before = sys.path[:]
         backend = Path(__file__).resolve().parents[2]
@@ -111,7 +112,7 @@ class ProductRuntime:
         sys.path[:0] = paths
         self._setenv('PYTHONPATH', os.pathsep.join(paths + [str(backend), str(backend/'core'), os.environ.get('PYTHONPATH','')]))
         self._setenv('HOME', home); self._setenv('HERMES_HOME', home)
-        self._setenv('TERMINAL_CWD', workspace); self._setenv('TIRITH_ENABLED', 'false')
+        self._setenv('TERMINAL_CWD', workspace)
         self._setenv(provider_keys[config['provider']], key)
         try:
             from assisthub_core.server import CoreServer

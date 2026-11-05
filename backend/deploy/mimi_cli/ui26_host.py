@@ -207,9 +207,19 @@ def prepare_native_sources(root):
     planned = identity.patched_sources({path: native_turn.unpatch((root/path).read_text()) if path.endswith('api_server.py') else (root/path).read_text() for path in paths})
     planned['gateway/platforms/api_server.py'] = approval.patch_native_session_source(planned['gateway/platforms/api_server.py'])
     planned['agent/turn_context.py'] = memory.patched_source(planned['agent/turn_context.py'])
+    from deploy.hermes.patch_hermes_orchestration_input import EDITS as INPUT_EDITS
+    original, guarded = INPUT_EDITS['agent/tool_executor.py'][0]
+    approved_line = '        return _run_with_activity_heartbeat(agent, ref.name, lambda: execute(ref.args) if ref.name == "terminal" else _ui26_outer_effect(lambda: execute(ref.args)))'
+    combined = '\n'.join('    '+line if line else line for line in guarded.split('\n'))
+    combined = combined.replace('return execute(ref.args)', 'return execute(ref.args) if ref.name == "terminal" else _ui26_outer_effect(lambda: execute(ref.args))')
+    def approval_executor(source):
+        if combined in source:
+            if source.count(combined) != 1: raise ValueError('duplicate_composed_input_guard')
+            source = source.replace(combined, approved_line, 1)
+        return approval.patch_native_executor_source(source)
     for path, patch in (
         ('gateway/platforms/api_server_runs.py', approval.patch_native_runs_source),
-        ('agent/tool_executor.py', approval.patch_native_executor_source),
+        ('agent/tool_executor.py', approval_executor),
         ('tools/approval_gateway_wait.py', approval.patch_native_waiter_source),
         ('tools/terminal_tool.py', approval.patch_native_terminal_source),
     ):
@@ -246,6 +256,25 @@ def prepare_native_sources(root):
         orchestration_patch(staged)
         for path in CHANGES:
             planned[path] = (staged/path).read_text()
+    # The input patch must see already-planned approval bytes for shared files.
+    # Stage all seams before writing anything to the owned source tree.
+    from deploy.hermes.patch_hermes_orchestration_input import apply_patch as input_patch, EDITS
+    with tempfile.TemporaryDirectory(prefix='ui26-input-plan-', dir='/tmp') as directory:
+        staged = Path(directory)
+        for path in EDITS:
+            target = staged/path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # Use an isolated syntactic sentinel for the shared approval seam;
+            # combine the two exact patches below without weakening either guard.
+            target.write_text('def sentinel(agent, ref, execute):\n' + original + '\n' if path == 'agent/tool_executor.py' else (planned[path] if path in planned else (root/path).read_text()))
+        input_patch(staged)
+        for path in EDITS:
+            if path == 'agent/tool_executor.py':
+                source = planned[path]
+                if source.count(approved_line) != 1: raise ValueError('unsupported_combined_executor_seam')
+                planned[path] = source.replace(approved_line, combined, 1)
+            else:
+                planned[path] = (staged/path).read_text()
     planned['gateway/platforms/api_server.py'] = native_turn.patched_source(planned['gateway/platforms/api_server.py'])
     planned['gateway/platforms/api_server_runs.py'] = native_turn.patched_runs_source(planned['gateway/platforms/api_server_runs.py'])
     planned['ui26_native_turn.py'] = Path(native_turn.__file__).with_name('ui26_native_turn.py').read_text()

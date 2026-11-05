@@ -48,7 +48,7 @@ class CoreFoundationClosureTests(_PublicExtractFixture, unittest.TestCase):
             KNOWN_UI26_SOURCE_FILES,
         )
         expected = ('core/assisthub_core/ui26_task_restore.py',) + tuple(
-            'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 42))
+            'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 43)) + ('core/assisthub_core/ui26_profiles.py',)
         self.assertEqual(REGISTERED_CORE_FILES, expected)
         self.assertEqual(len(STUDENT_FILES), 173)
         self.assertEqual(len(INVOCATION_FILES), 8)
@@ -217,9 +217,9 @@ print(json.dumps(origins, sort_keys=True))
             for plugin,name in profile_members})
         # B15 + School leaves and current Core lifecycle dependencies.
         # Frozen 173 Student leaves; current invocation dependencies are separate.
-        self.assertEqual(len(PATHS), 341)
+        self.assertEqual(len(PATHS), 382)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 347)
+        self.assertEqual(len(compiled), 388)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
@@ -342,7 +342,7 @@ print(json.dumps(origins, sort_keys=True))
         self.assertEqual(result['gate']['status']['state'], 'degraded')
         self.assertEqual(result['gate']['doctor']['checks']['provider']['state'], 'missing')
         for phase in ('backup', 'verify', 'restore'):
-            self.assertEqual(result['gate'][phase]['schema_version'], 41)
+            self.assertEqual(result['gate'][phase]['schema_version'], 42)
             self.assertEqual(result['gate'][phase]['contract_version'], '1.0')
             self.assertIn('enterprise_transcript_revisions', result['gate'][phase]['row_counts'])
             self.assertIn('finance_documents', result['gate'][phase]['row_counts'])
