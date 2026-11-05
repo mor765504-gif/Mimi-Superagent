@@ -48,6 +48,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         let start = NSMenuItem(title: "Start Mimi / 启动秘秘", action: #selector(startHarness), keyEquivalent: ""); start.target = self; appMenu.addItem(start)
         let logs = NSMenuItem(title: "Open Logs / 打开日志", action: #selector(openLogs), keyEquivalent: ""); logs.target = self; appMenu.addItem(logs)
         let restart = NSMenuItem(title: "Restart Mimi… / 重新启动秘秘…", action: #selector(restartHost), keyEquivalent: ""); restart.target = self; appMenu.addItem(restart)
+        let stop = NSMenuItem(title: "Stop Mimi… / 停止秘秘…", action: #selector(stopHost), keyEquivalent: ""); stop.target = self; appMenu.addItem(stop)
         NSApp.mainMenu = menu
         startHarness()
         NSApp.activate(ignoringOtherApps: true)
@@ -96,6 +97,16 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     func trustedListener() -> Bool {
         guard let pid = savedPID(), let owners = command("/usr/sbin/lsof", ["-nP", "-iTCP:18260", "-sTCP:LISTEN", "-t"]) else { return false }
         return owners.split(whereSeparator: { $0.isNewline }).map(String.init) == [String(pid)]
+    }
+    @objc func stopHost() {
+        guard let pid = savedPID(), trustedListener() else { message("Mimi is not running, or its local service cannot be verified. / 秘秘未运行，或无法确认本地服务身份。 "); return }
+        let alert = NSAlert(); alert.messageText = "Stop Mimi? / 停止秘秘？"
+        alert.informativeText = "Running tasks may be interrupted. Saved data will be kept. / 运行中的任务可能中断，已保存的数据会保留。"
+        alert.addButton(withTitle: "Stop / 停止"); alert.addButton(withTitle: "Cancel / 取消")
+        alert.beginSheetModal(for: window) { result in
+            guard result == .alertFirstButtonReturn, self.savedPID() == pid, self.trustedListener() else { return }
+            if kill(pid, SIGTERM) != 0 { self.message("Could not stop Mimi. Open Logs for help. / 无法停止秘秘，请打开日志查看。 ") }
+        }
     }
     @objc func restartHost() {
         guard let pid = savedPID(), trustedListener() else { startHarness(); return }

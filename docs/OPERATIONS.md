@@ -134,3 +134,30 @@ The first launch asks for provider, model, key and an existing workspace; settin
 The assembled local build is ad hoc signed and passes strict code-signature verification; it has no Developer ID and is unnotarized, so Gatekeeper distribution acceptance is not established. The app signs into the verified owned local service before opening the workspace. File picker, download destination and native notification bridge require physical testing with permission and a real workflow. Readiness does not prove provider or task completion.
 
 Keep isolated test-home paths short enough for the Unix socket path (the macOS limit applies); an overly long data path causes startup to fail.
+
+### Local maintenance and upgrades
+
+Use the Mimi application menu **Stop Mimi** to stop its service; closing its window leaves the service running. Stop may interrupt active work. The following commands operate on the standard default home and an installed app; adjust the two paths together for an isolated home. The app must contain the matching maintenance module and the private runtime must already be installed.
+
+```sh
+MIMI_HOME="$HOME/Library/Application Support/Mimi"
+MIMI_APP="$HOME/Applications/Mimi.app"
+MIMI_SOURCE="$MIMI_APP/Contents/Resources/source"
+MIMI_PY="$MIMI_HOME/runtime/bin/python3"
+export PYTHONPATH="$MIMI_SOURCE/backend:$MIMI_SOURCE/backend/core"
+export PYTHONDONTWRITEBYTECODE=1
+"$MIMI_PY" -m deploy.mimi_cli.mimi_maintenance --home "$MIMI_HOME" diagnose
+"$MIMI_PY" -m deploy.mimi_cli.mimi_maintenance --home "$MIMI_HOME" stop
+mkdir -m 700 "$HOME/Mimi Private Backups"
+"$MIMI_PY" -m deploy.mimi_cli.mimi_maintenance --home "$MIMI_HOME" backup --output "$HOME/Mimi Private Backups/before-upgrade.tar.gz"
+```
+
+Use a new backup filename each time and protect the private backup directory: the archive includes configuration, keys and state, and is not encrypted. Backup checks the instance identity, listener and open files and refuses a running or unverified service, links and special files. It includes the owned state including kernel and custom content, but does not copy the Python runtime or external workspace. Back up workspace files separately. A crash can leave sockets that require owner investigation; do not delete them automatically.
+
+With the service stopped and a verified backup, build the updated app from its matching reviewed export (`mac/build.sh /absolute/output /absolute/export`) and install it with `python3 mac/install.py /absolute/output/Mimi.app "$HOME/Applications"`. The installer retains the old app alongside the new one; the existing data directory and Python runtime are not replaced. Start the new app and verify its own workflows. For rollback, stop the service, retain the current app, and install the retained previous app using the same installer. If state rollback is needed, with the service stopped run:
+
+```sh
+"$MIMI_PY" -m deploy.mimi_cli.mimi_maintenance --home "$MIMI_HOME" restore --archive "$HOME/Mimi Private Backups/before-upgrade.tar.gz" --replace
+```
+
+Restore validates the private archive, path types and per-file hashes before replacing anything and retains the prior state and configuration alongside them. **Current restore accepts only the original home path**: moving state requires a verified Core authority and Native path migration that is not implemented. A fresh installation at the original path must separately provision a compatible runtime. These commands have not established recovery from an interrupted restore or all database corruption cases.

@@ -134,3 +134,30 @@ factory 是可执行的可信代码，不是随意下载的配置文件。它须
 组装后的本地准备包采用 ad hoc 签名并通过严格签名校验，但没有 Developer ID、未公证，尚未通过 Gatekeeper 分发验收。应用会先登录经过身份核验的本地服务再打开工作区。文件选择、下载位置和原生通知需结合实际操作与授权进行物理测试；页面就绪不代表服务商可用或任务完成。
 
 隔离测试数据目录应保持路径简短，以免超过 macOS Unix socket 路径限制而无法启动。
+
+### 本地维护与升级
+
+应用菜单 **停止秘秘** 会停止服务；仅关闭窗口会让服务继续运行。主动停止可能中断正在运行的任务。以下命令使用默认数据目录及已安装应用；隔离环境须同时调整两个路径。应用必须包含配套维护模块，私有运行时须已安装。
+
+```sh
+MIMI_HOME="$HOME/Library/Application Support/Mimi"
+MIMI_APP="$HOME/Applications/Mimi.app"
+MIMI_SOURCE="$MIMI_APP/Contents/Resources/source"
+MIMI_PY="$MIMI_HOME/runtime/bin/python3"
+export PYTHONPATH="$MIMI_SOURCE/backend:$MIMI_SOURCE/backend/core"
+export PYTHONDONTWRITEBYTECODE=1
+"$MIMI_PY" -m deploy.mimi_cli.mimi_maintenance --home "$MIMI_HOME" diagnose
+"$MIMI_PY" -m deploy.mimi_cli.mimi_maintenance --home "$MIMI_HOME" stop
+mkdir -m 700 "$HOME/Mimi Private Backups"
+"$MIMI_PY" -m deploy.mimi_cli.mimi_maintenance --home "$MIMI_HOME" backup --output "$HOME/Mimi Private Backups/before-upgrade.tar.gz"
+```
+
+每次使用新备份文件名并保护私有备份目录：归档包含配置、密钥及状态，但没有加密。备份检查实例身份、监听进程和打开的文件；服务运行、身份不明、状态包含链接或特殊文件时会拒绝。备份包含自有状态、内核及自定义内容，不包含 Python 运行时或外部工作目录，请单独备份工作目录文件。崩溃后可能留下 socket，需要 owner 排查，不要自动删除。
+
+停止服务并验证备份后，从配套审查导出包构建新应用（`mac/build.sh /输出绝对路径 /导出绝对路径`），用 `python3 mac/install.py /输出绝对路径/Mimi.app "$HOME/Applications"` 安装。安装器保留旧应用，不替换数据目录或 Python 运行时。启动新版并验证功能；需要回滚应用时，先停止服务，再用同一安装器安装保留的旧版，并保留当前版本。如需回滚状态，停止服务后执行：
+
+```sh
+"$MIMI_PY" -m deploy.mimi_cli.mimi_maintenance --home "$MIMI_HOME" restore --archive "$HOME/Mimi Private Backups/before-upgrade.tar.gz" --replace
+```
+
+恢复会先验证私有归档、路径类型及逐文件哈希，然后替换，并在旁边保留替换前的状态与配置。**当前仅支持恢复到原数据目录路径**；迁移到其他路径需要尚未实现的 Core 权限与 Native 路径迁移。原路径全新安装也须另行准备兼容运行时。上述命令尚未证明恢复中途被中断或所有数据库损坏情况的恢复。

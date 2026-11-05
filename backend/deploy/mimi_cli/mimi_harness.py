@@ -138,6 +138,27 @@ def start(state_root, frontend_root, config_path, port):
     root = private_dir(state_root)
     frontend = Path(frontend_root).expanduser().resolve(strict=True)
     config = Path(config_path).expanduser().absolute()
+    # Standard Mac homes share the launch lock and instance record with the UI.
+    if root.name == 'state' and config.parent.resolve() == root.parent and port == 18260:
+        import fcntl
+        from .mimi_maintenance import home_dir, identity, stamp
+        home = home_dir(root.parent)
+        lock = os.open(str(home/'.host-launch.lock'), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            existing = identity(home)
+            if existing is not None and existing != os.getpid():
+                raise ValueError('owned_instance_already_running')
+            started = stamp(os.getpid())
+            if not started: raise ValueError('cannot_record_instance_identity')
+            tmp = home / ('.host-identity-' + secrets.token_hex(12))
+            try:
+                _write_private(tmp, json.dumps({'pid': os.getpid(), 'started': started}))
+                os.replace(tmp, home/'host-identity.json')
+            finally:
+                tmp.unlink(missing_ok=True)
+        finally:
+            os.close(lock)
     if str(frontend) not in sys.path:
         sys.path.insert(0, str(frontend))
     from .mimi_onboarding import Onboarding
