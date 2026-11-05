@@ -32,5 +32,8 @@ if [ -n "$SOURCE" ]; then
   if find "$SOURCE" -name .git -print -quit | grep -q .; then echo 'Refusing source with Git metadata' >&2; exit 1; fi
   mkdir -p "$APP/Contents/Resources"
   ditto "$SOURCE" "$APP/Contents/Resources/source"
+  chmod -R a-w "$APP/Contents/Resources/source"
 fi
+codesign --force --sign - --timestamp=none "$APP"
+codesign --verify --deep --strict "$APP"
 printf 'Built %s\n' "$APP"

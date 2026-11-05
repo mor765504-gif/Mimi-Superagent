@@ -76,4 +76,4 @@ For source rollback, use a normal PR reverting the root publication changes. Pre
 
 ## macOS preparation boundary / macOS 准备边界
 
-The local macOS build uses private, non-final source inputs. It is neither a sanitized export nor a signed/notarized release. Final packaging must use the exact reviewed paired export supplied by C0 and must pass physical installation, lifecycle, file and notification acceptance. / 本地 macOS 构建使用私有、非最终源码，不是净化导出，也不是已签名或公证的发布包。最终包须使用 C0 提供的准确审查导出，并完成安装、生命周期、文件和通知的物理验收。
+The local macOS build uses private, non-final source inputs. It is neither a sanitized export nor a Developer ID signed/notarized release; local ad hoc signing only verifies bundle integrity. Final packaging must use the exact reviewed paired export supplied by C0 and must pass physical installation, lifecycle, file and notification acceptance. / 本地 macOS 构建使用私有、非最终源码，不是净化导出，也不是采用 Developer ID 签名或公证的发布包；本地 ad hoc 签名仅用于校验包完整性。最终包须使用 C0 提供的准确审查导出，并完成安装、生命周期、文件和通知的物理验收。

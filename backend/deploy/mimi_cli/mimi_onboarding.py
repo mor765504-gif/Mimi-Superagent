@@ -104,3 +104,58 @@ class Onboarding:
         finally:
             os.close(fd)
         return {'configured': True}
+
+    def update(self, value):
+        """Update a configured installation without modifying the running service."""
+        if not isinstance(value, dict) or set(value) != {'model', 'provider', 'credential', 'workspace'}:
+            raise ValueError('invalid_configuration_fields')
+        for name in ('model', 'provider', 'credential', 'workspace'):
+            v = value[name]
+            if not isinstance(v, str) or (name != 'credential' and not v.strip()) or len(v) > 4096 or any(c in v for c in '\x00\n\r'):
+                raise ValueError('invalid_' + name)
+        if value['credential'] and not value['credential'].strip():
+            raise ValueError('invalid_credential')
+        workspace = Path(value['workspace']).expanduser().resolve(strict=True)
+        if not workspace.is_dir():
+            raise ValueError('workspace_must_be_directory')
+        fd = os.open(str(self.root / '.onboarding.lock'), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            data = self._read()
+            if not self._configured(data):
+                raise ValueError('configuration_not_ready')
+            old_key = Path(data['provider_key_file']).expanduser()
+            if not value['credential']:
+                keyfd = os.open(str(old_key), os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+                try:
+                    st = os.fstat(keyfd)
+                    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077 or not os.read(keyfd, 1):
+                        raise ValueError('existing_credential_invalid')
+                finally:
+                    os.close(keyfd)
+            backup = self.path.with_name(self.path.name + '.recovery-' + secrets.token_hex(12))
+            os.link(self.path, backup, follow_symlinks=False)
+            new_key = None
+            try:
+                if value['credential']:
+                    new_key = self.root / 'authority' / ('provider-' + secrets.token_hex(16))
+                    keyfd = os.open(str(new_key), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+                    with os.fdopen(keyfd, 'w') as stream:
+                        stream.write(value['credential']); stream.flush(); os.fsync(stream.fileno())
+                data.update(model=value['model'].strip(), provider=value['provider'].strip(),
+                            workspace=str(workspace), provider_key_file=str(new_key or old_key))
+                tmp = self.path.with_name('.' + self.path.name + '.' + secrets.token_hex(12))
+                try:
+                    cfgfd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    with os.fdopen(cfgfd, 'w') as stream:
+                        json.dump(data, stream, indent=2); stream.write('\n'); stream.flush(); os.fsync(stream.fileno())
+                    os.replace(tmp, self.path)
+                finally:
+                    tmp.unlink(missing_ok=True)
+            except BaseException:
+                if new_key is not None:
+                    new_key.unlink(missing_ok=True)
+                raise
+        finally:
+            os.close(fd)
+        return {'configured': True, 'restart_required': True}

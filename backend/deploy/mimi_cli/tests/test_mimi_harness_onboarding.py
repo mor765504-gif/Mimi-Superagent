@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -84,3 +85,46 @@ def test_missing_config_can_be_recreated(setup):
     assert not service.status()['configured']
     service.configure(dict(model='m', provider='p', credential='secret', workspace=str(workspace)))
     assert service.status()['configured'] and config.stat().st_mode & 0o077 == 0
+
+
+def test_update_retains_key_and_recovers_prior_config(setup):
+    service, config, workspace = setup
+    first = dict(model='old', provider='openai', credential='old-key', workspace=str(workspace))
+    service.configure(first)
+    previous = json.loads(config.read_text()); key = Path(previous['provider_key_file'])
+    updated = dict(model='new', provider='openai', credential='', workspace=str(workspace))
+    assert service.update(updated)['restart_required']
+    assert json.loads(config.read_text())['provider_key_file'] == str(key)
+    assert key.read_text() == 'old-key'
+    assert json.loads(list(config.parent.glob('config.json.recovery-*'))[0].read_text()) == previous
+    updated['credential'] = 'new-key'
+    service.update(updated)
+    assert key.read_text() == 'old-key'
+    assert Path(json.loads(config.read_text())['provider_key_file']).read_text() == 'new-key'
+
+
+def test_update_rejects_bad_workspace_and_empty_existing_key(setup):
+    service, config, workspace = setup
+    values = dict(model='m', provider='openai', credential='key', workspace=str(workspace))
+    service.configure(values); before = config.read_bytes()
+    values.update(credential='', workspace=str(workspace/'missing'))
+    with pytest.raises((ValueError, OSError)): service.update(values)
+    assert config.read_bytes() == before
+    values['workspace'] = str(workspace)
+    Path(json.loads(before)['provider_key_file']).write_text('')
+    with pytest.raises(ValueError, match='existing_credential_invalid'): service.update(values)
+    assert config.read_bytes() == before
+
+
+def test_update_failure_keeps_old_config_and_key(setup, monkeypatch):
+    service, config, workspace = setup
+    values = dict(model='old', provider='openai', credential='first', workspace=str(workspace))
+    service.configure(values)
+    before = config.read_bytes(); old_key = Path(json.loads(before)['provider_key_file'])
+    def fail(*args): raise OSError('injected replace failure')
+    monkeypatch.setattr(os, 'replace', fail)
+    with pytest.raises(OSError, match='injected'):
+        service.update(dict(model='new', provider='openai', credential='second', workspace=str(workspace)))
+    assert config.read_bytes() == before and old_key.read_text() == 'first'
+    assert list((service.root/'authority').glob('provider-*')) == [old_key]
+    assert list(config.parent.glob('config.json.recovery-*'))[0].read_bytes() == before

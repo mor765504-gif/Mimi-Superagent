@@ -3,7 +3,7 @@ import WebKit
 import Darwin
 import UserNotifications
 
-final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
+final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, URLSessionTaskDelegate {
     var window: NSWindow!
     var web: WKWebView!
     var host: Process?
@@ -77,6 +77,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     var identityPath: URL { dataRoot.appendingPathComponent("host-identity.json") }
     func command(_ executable: String, _ arguments: [String]) -> String? {
         let p = Process(); p.executableURL = URL(fileURLWithPath: executable); p.arguments = arguments
+        var environment = ProcessInfo.processInfo.environment; environment["PYTHONDONTWRITEBYTECODE"] = "1"; p.environment = environment
         let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
         do {
             try p.run()
@@ -122,11 +123,15 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         } catch { message("Could not open logs. / 无法打开日志。") }
     }
     @objc func configureHost() {
-        let alert = NSAlert(); alert.messageText = "Set up Mimi / 设置秘秘"
+        let updating = configurationStatus() == "ready"
+        let configURL = dataRoot.appendingPathComponent("config.json")
+        let raw = (try? Data(contentsOf: configURL)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
+        let alert = NSAlert(); alert.messageText = updating ? "Change settings / 修改设置" : "Set up Mimi / 设置秘秘"
         alert.informativeText = "Choose openai, openrouter, anthropic, deepseek or google. The workspace must already exist. / 请输入 openai、openrouter、anthropic、deepseek 或 google；工作目录须已存在。"
         let stack = NSStackView(); stack.orientation = .vertical; stack.spacing = 8; stack.frame = NSRect(x: 0, y: 0, width: 440, height: 125)
         func field(_ placeholder: String) -> NSTextField { let f = NSTextField(); f.placeholderString = placeholder; f.widthAnchor.constraint(equalToConstant: 440).isActive = true; stack.addArrangedSubview(f); return f }
         let provider = field("Provider / 服务商"), model = field("Model / 模型"), workspace = field("Workspace path / 工作目录路径")
+        if updating { provider.stringValue = raw["provider"] as? String ?? ""; model.stringValue = raw["model"] as? String ?? ""; workspace.stringValue = raw["workspace"] as? String ?? ""; alert.informativeText += "\nLeave the key blank to keep it. Changes apply after a restart. / 密钥留空则保留，设置在重新启动后生效。" }
         let secret = NSSecureTextField(); secret.placeholderString = "Provider key / 服务商密钥"; secret.widthAnchor.constraint(equalToConstant: 440).isActive = true; stack.addArrangedSubview(secret)
         alert.accessoryView = stack; alert.addButton(withTitle: "Save / 保存"); alert.addButton(withTitle: "Cancel / 取消")
         alert.beginSheetModal(for: window) { response in
@@ -137,8 +142,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             secret.stringValue = ""
             do {
                 let proc = Process(); proc.executableURL = self.dataRoot.appendingPathComponent("runtime/bin/python3"); proc.currentDirectoryURL = self.sourceRoot
-                proc.arguments = ["-c", "import json,sys; from deploy.mimi_cli.mimi_onboarding import Onboarding; Onboarding(sys.argv[1],sys.argv[2]).configure(json.load(sys.stdin))", self.dataRoot.appendingPathComponent("state").path, self.dataRoot.appendingPathComponent("config.json").path]
-                proc.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "PYTHONPATH": self.sourceRoot.path + "/backend:" + self.sourceRoot.path + "/backend/core"]
+                proc.arguments = ["-c", "import json,sys; from deploy.mimi_cli.mimi_onboarding import Onboarding; getattr(Onboarding(sys.argv[1],sys.argv[2]),sys.argv[3])(json.load(sys.stdin))", self.dataRoot.appendingPathComponent("state").path, self.dataRoot.appendingPathComponent("config.json").path, updating ? "update" : "configure"]
+                proc.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": self.sourceRoot.path + "/backend:" + self.sourceRoot.path + "/backend/core"]
                 let input = Pipe(), output = Pipe(); proc.standardInput = input; proc.standardError = output
                 try proc.run(); try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: payload)); try input.fileHandleForWriting.close()
                 let error = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""; proc.waitUntilExit()
@@ -147,7 +152,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
                     else { self.message("Check all fields and the workspace, then try again. / 请检查所有项目和工作目录后重试。") }; return
                 }
                 self.configurationResult = "ready"
-                self.startHarness()
+                if updating { self.message("Settings saved. They apply after you choose Restart Mimi; running tasks may be interrupted. / 设置已保存。选择重新启动秘秘后生效；运行中任务可能中断。") }
+                else { self.startHarness() }
             } catch { self.message("Could not save settings. Open Logs for help. / 无法保存设置，请打开日志查看。") }
         }
     }
@@ -189,7 +195,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             let inherited = ProcessInfo.processInfo.environment
             var env: [String: String] = [:]
             for key in ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR"] { if let value = inherited[key] { env[key] = value } }
-            env["PYTHONPATH"] = source + "/backend:" + source + "/backend/core"; proc.environment = env
+            env["PYTHONDONTWRITEBYTECODE"] = "1"; env["PYTHONPATH"] = source + "/backend:" + source + "/backend/core"; proc.environment = env
             let logs = dataRoot.appendingPathComponent("logs", isDirectory: true); try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let log = logs.appendingPathComponent("host.log"); if !FileManager.default.fileExists(atPath: log.path) { _ = FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
             let output = try FileHandle(forWritingTo: log); try output.seekToEnd(); proc.standardOutput = output; proc.standardError = output
@@ -212,9 +218,44 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.waitForHost(pid: pid, attempt: attempt + 1) }
     }
     func message(_ text: String) { let a = NSAlert(); a.messageText = text; a.beginSheetModal(for: window) }
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+    func readLocalPassword() throws -> String {
+        let path = dataRoot.appendingPathComponent("state/authority/local-password").path
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw NSError(domain: "Mimi", code: 1) }; defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid(), (st.st_mode & 0o077) == 0, st.st_size > 0, st.st_size <= 4096 else { throw NSError(domain: "Mimi", code: 2) }
+        let data = FileHandle(fileDescriptor: fd, closeOnDealloc: false).readDataToEndOfFile()
+        guard let password = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !password.isEmpty else { throw NSError(domain: "Mimi", code: 3) }
+        return password
+    }
+    func loginOwned(completion: @escaping (HTTPCookie?) -> Void) {
+        guard trustedListener(), let password = try? readLocalPassword() else { completion(nil); return }
+        var request = URLRequest(url: origin.appendingPathComponent("api/local-login"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.httpMethod = "POST"; request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.setValue("http://127.0.0.1:18260", forHTTPHeaderField: "Origin")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["password": password])
+        let cfg = URLSessionConfiguration.ephemeral; cfg.httpCookieStorage = nil; cfg.httpShouldSetCookies = false; cfg.urlCache = nil; cfg.connectionProxyDictionary = [:]
+        let session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+        session.dataTask(with: request) { _, response, error in
+            defer { session.finishTasksAndInvalidate() }
+            let http = response as? HTTPURLResponse
+            let headers = http?.allHeaderFields.reduce(into: [String: String]()) { result, item in if let k = item.key as? String, let v = item.value as? String { result[k] = v } } ?? [:]
+            let cookies = HTTPCookie.cookies(withResponseHeaderFields: headers, for: self.origin).filter { $0.name == "ui26_session" && $0.value == password && $0.domain == "127.0.0.1" && $0.path == "/" && !$0.isSecure && $0.isHTTPOnly }
+            guard error == nil, http?.statusCode == 200, http?.url == request.url, cookies.count == 1, self.trustedListener() else { completion(nil); return }
+            completion(cookies[0])
+        }.resume()
+    }
     @objc func reconnect() {
         guard trustedListener() else { startHarness(); return }
-        web.load(URLRequest(url: origin, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+        loginOwned { cookie in
+            DispatchQueue.main.async {
+                guard let cookie = cookie else { self.message("Could not sign in. Open Logs and choose Reconnect to try again. / 无法登录，请打开日志并选择重新连接重试。 "); return }
+                self.web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
+                    guard self.trustedListener() else { self.message("Mimi disconnected. Choose Start Mimi to try again. / 秘秘已断开，请选择启动秘秘重试。 "); return }
+                    self.web.load(URLRequest(url: self.origin, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+                }
+            }
+        }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -246,6 +287,25 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         panel.canChooseDirectories = parameters.allowsDirectories; panel.canChooseFiles = !parameters.allowsDirectories
         panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.urls : nil) }
     }
+}
+if CommandLine.arguments.contains("--verify-local-login") {
+    let verifier = App(); let semaphore = DispatchSemaphore(value: 0); var result = false
+    verifier.loginOwned { cookie in
+        guard let cookie = cookie else { semaphore.signal(); return }
+        var request = URLRequest(url: verifier.origin.appendingPathComponent("api/context")); request.setValue("\(cookie.name)=\(cookie.value)", forHTTPHeaderField: "Cookie")
+        let cfg = URLSessionConfiguration.ephemeral; cfg.httpCookieStorage = nil; cfg.connectionProxyDictionary = [:]
+        let session = URLSession(configuration: cfg, delegate: verifier, delegateQueue: nil)
+        session.dataTask(with: request) { data, response, error in
+            defer { session.finishTasksAndInvalidate(); semaphore.signal() }
+            guard error == nil, (response as? HTTPURLResponse)?.statusCode == 200, let data = data,
+                  let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let auth = json["auth"] as? [String: Any] else { return }
+            result = (auth["authenticated"] as? Bool) == true
+        }.resume()
+    }
+    _ = semaphore.wait(timeout: .now() + 30)
+    print(result ? "AUTHENTICATED" : "LOGIN_FAILED")
+    exit(result ? 0 : 1)
 }
 let app = NSApplication.shared
 let delegate = App(); app.delegate = delegate
