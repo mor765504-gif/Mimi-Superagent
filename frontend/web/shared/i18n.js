@@ -19,11 +19,15 @@ export function updateCopy(target, html) {
   function patch(old, next) {
     if (old.nodeType === 3) { if (old.data !== next.data) old.data = next.data; return; }
     if (old.nodeType !== 1) return;
+    if (old.tagName === 'OPTION' && next.hasAttribute('data-i18n-copy') && !old.hasAttribute('value') && old.textContent !== next.textContent) old.setAttribute('value', old.value);
     for (const attr of next.attributes) {
       if (['value','checked','selected'].includes(attr.name)) continue;
       if (old.getAttribute(attr.name) !== attr.value) old.setAttribute(attr.name, attr.value);
     }
-    if (['INPUT','TEXTAREA','SELECT'].includes(old.tagName)) return;
+    if (['INPUT','TEXTAREA'].includes(old.tagName)) return;
+    // Options may contain user data. Only templates explicitly marking UI copy
+    // opt in; the option nodes and their live selection are never replaced.
+    if (old.tagName === 'OPTION' && !next.hasAttribute('data-i18n-copy')) return;
     [...old.childNodes].forEach((child, i) => patch(child, next.childNodes[i]));
   }
   function same(a,b) {

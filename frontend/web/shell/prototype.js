@@ -124,7 +124,7 @@ function settingsPanel(B){
  if(panelSub==='memory'){ $('#p-title').textContent='秘秘记得的事';
   B.innerHTML=`<p class="d-p" style="margin-top:6px">不对的就删掉，她以后不会再用。</p>${MEMORY.map(m=>`<div class="mem"><span class="t">${esc(m.text)}<small>${m.when} 记下</small></span><button class="ghost" data-act="del-mem" data-id="${m.id}" aria-label="删掉这条">${ic('close','ico s')}</button></div>`).join('')||'<p class="d-p">暂时没有。</p>'}<div class="t-foot"><button class="primary" data-act="add-mem">让秘秘记一条</button></div>`; return }
  $('#p-title').textContent='设置与连接';
- B.innerHTML=`<div class="d-h" style="margin-top:6px">连接</div>${CONNECT.map(c=>`<div class="opt"><span class="t"><b>${esc(c.name)}</b><span>${esc(c.desc)}</span></span><button class="mini ${c.on?'on':''}" data-act="connect" data-id="${c.id}">${c.on?'已连接':'连接'}</button></div>`).join('')}<div class="d-h">字体</div><div class="fonts">${FONTS.map(f=>`<button class="font-opt" data-act="font" data-id="${f.id}" aria-pressed="${FONT===f.id}" style="font-family:${f.css}"><b>${esc(f.name)}</b><span>秘秘在呢 Aa 123</span></button>`).join('')}</div><div class="d-h">秘秘的习惯</div>${PREFS.map(p=>`<div class="opt"><span class="t"><b>${esc(p.name)}</b>${p.desc?`<span>${esc(p.desc)}</span>`:''}</span><button class="switch" role="switch" data-act="pref" data-id="${p.id}" aria-checked="${p.on}" aria-label="${esc(p.name)}"></button></div>`).join('')}<div class="t-foot"><button data-act="memory">秘秘记得的事 · ${MEMORY.length}</button></div>` }
+ B.innerHTML=`<div class="d-h" style="margin-top:6px">连接</div>${CONNECT.map(c=>`<div class="opt"><span class="t"><b>${esc(c.name)}</b><span>${esc(c.desc)}</span></span><button class="mini ${c.on?'on':''}" data-act="connect" data-id="${c.id}">${c.on?'已连接':'连接'}</button></div>`).join('')}<div class="d-h">字体</div><div class="fonts">${FONTS.map(f=>`<button class="font-opt" data-act="font" data-id="${f.id}" aria-pressed="${FONT===f.id}" style="font-family:${f.css}"><b>${esc(f.name)}</b><span>秘秘在呢 Aa 123</span></button>`).join('')}</div><div class="d-h">秘秘的习惯</div>${PREFS.map(p=>`<div class="opt"><span class="t"><b>${esc(p.name)}</b>${p.desc?`<span>${esc(p.desc)}</span>`:''}</span><button class="switch" role="switch" data-act="pref" data-id="${p.id}" aria-checked="${p.on}" aria-label="${esc(p.name)}"></button></div>`).join('')}<div class="t-foot"><button data-act="memory">秘秘记得的事 · ${MEMORY.length}</button></div>`; updateSettingsCopy() }
 /* 宽屏：秘秘默认不开右栏，只留对话 */
 function applyCalm(){ const A=$('#app').classList; A.toggle('calm',isWide()&&isMimiView()&&!mimiOpen); syncPanelBtn() }
 function showPanelWide(){ if(!isWide()) { openPanel(); return } if(isMimiView()) mimiOpen=true; else setLayout('no-panel',false); applyCalm() }
@@ -343,10 +343,10 @@ function seatDetail(x,inChat){ const by=CALLS.filter(c=>c[1]===x.id), to=CALLS.f
  return `<div class="d-meta" style="margin-top:4px">${esc(LAYERS[x.layer])} · 上级 ${esc(seat(x.parent)?.name||'')}${x.via?` · 平时由 ${x.via.map(v=>esc(seat(v).name)).join('、')} 转来`:''}</div><div class="d-title">${esc(x.purpose||'')}</div>`+
   (x.sum?`<div class="osum"><small>最近在干什么 · 模型总结</small>${esc(x.sum)}</div>`:'')+
   offCalls(x.id).map(c=>{ const pr=PROPOSALS.find(q=>q.seat===x.id&&!q.st); return `<div class="odiff"><b>和登记表不一致</b><p>${esc(seat(c[0]).name)} 30 天叫了它 ${c[2]} 次，但登记表里没写${esc(seat(c[0]).name)}能叫它。</p>${pr?`<button data-act="org-prop" data-id="${pr.id}">看调整建议</button>`:''}</div>` }).join('')+
-  `<div class="d-h">怎么找它</div><div class="kv"><span>直接</span><b>@${esc(x.name)}</b></div>${x.via?`<div class="kv"><span>平时转来</span><b>${x.via.map(v=>esc(seat(v).name)).join('、')}</b></div>`:x.parent&&x.parent!=='run'?`<div class="kv"><span>平时转来</span><b>${esc(seat(x.parent).name)}</b></div>`:''}`+
-  `<div class="d-h">最近 30 天</div><div class="kv"><span>被叫</span><b>${n} 次</b></div>${by.map(c=>`<div class="kv sub"><span>来自 ${esc(seat(c[0]).name)}</span><b>${c[2]}</b></div>`).join('')}<div class="kv"><span>临时 agent 在跑</span><b>${t}</b></div>${(()=>{ const sub=SEATS.filter(y=>y.parent===x.id).reduce((a,y)=>a+tempsOf(y.id),0); return sub?`<div class="kv sub"><span>下属岗位名下</span><b>${sub}</b></div>`:'' })()}`+
+  `<div class="d-h">怎么找它</div><div class="kv"><span class="shell-label">直接</span><b>@${esc(x.name)}</b></div>${x.via?`<div class="kv"><span class="shell-label">平时转来</span><b>${x.via.map(v=>esc(seat(v).name)).join('、')}</b></div>`:x.parent&&x.parent!=='run'?`<div class="kv"><span class="shell-label">平时转来</span><b>${esc(seat(x.parent).name)}</b></div>`:''}`+
+  `<div class="d-h">最近 30 天</div><div class="kv"><span class="shell-label">被叫</span><b>${n} 次</b></div>${by.map(c=>`<div class="kv sub"><span>来自 ${esc(seat(c[0]).name)}</span><b>${c[2]}</b></div>`).join('')}<div class="kv"><span class="shell-label">临时 agent 在跑</span><b>${t}</b></div>${(()=>{ const sub=SEATS.filter(y=>y.parent===x.id).reduce((a,y)=>a+tempsOf(y.id),0); return sub?`<div class="kv sub"><span class="shell-label">下属岗位名下</span><b>${sub}</b></div>`:'' })()}`+
   `<div class="d-h">权限</div>${(x.perm||[]).map(p=>`<div class="kv"><span>${esc(p[0])}</span><b class="pv ${p[1]==='不允许'?'no':p[1]==='要问你'?'ask':'yes'}">${p[1]}</b></div>`).join('')}`+
-  `<div class="d-h">配置</div><div class="kv"><span>模型</span><b class="mono">${esc(x.model||'')}</b></div><div class="kv"><span>记忆</span><b>${esc(x.mem||'')}</b></div>`+
+  `<div class="d-h">配置</div><div class="kv"><span class="shell-label">模型</span><b class="mono">${esc(x.model||'')}</b></div><div class="kv"><span class="shell-label">记忆</span><b>${esc(x.mem||'')}</b></div>`+
   (x.go&&!inChat?`<div class="t-foot" style="padding:18px 6px 0"><button class="primary" data-act="oseat-go" data-id="${x.id}">${x.go==='@workers'?'看 worker':'去对话'}</button></div>`:'') }
 
 /* ================= 名单 ================= */
@@ -391,7 +391,7 @@ function renderList(){
  h+=`<button class="rs-nav" data-act="view" data-id="org" aria-current="${view==='org'}"><svg class="ico"><use href="#i-org"/></svg>${shellText('organization')}</button>`;
  h+=`<button class="rs-nav" data-act="attachment-link"><svg class="ico"><use href="#i-file"/></svg>${document.documentElement.lang.startsWith('en')?'Collect link':'收取链接'}</button>`;
  const talks=[...SIDES.map(x=>chat(x.id,x.name,x.t)),...GROUPS.filter(g=>g.id!=='g1').map(g=>chat(g.id,g.name,g.t))];
- if(talks.length) h+=`<div class="rs-when">最近对话</div>`+talks.join('');
+ if(talks.length) h+=`<div class="rs-when">${document.documentElement.lang.startsWith('en')?'Recent conversations':'最近对话'}</div>`+talks.join('');
  $('#list').innerHTML=h;
 }
 function renderHead(){
@@ -801,13 +801,14 @@ $('#find-in').addEventListener('input',e=>{ q=e.target.value.trim(); renderList(
 const menu=$('#menu'); let owner=null;
 menu.addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target.id==='mf-name'){ e.preventDefault(); menu.querySelector('.mbtns .primary')?.click() } });
 
-function openMenu(a,html){ menu.innerHTML=html; menu.classList.add('open'); owner=a; const r=a.getBoundingClientRect(), mw=menu.offsetWidth, mh=menu.offsetHeight; let y=r.top-mh-8; if(y<10) y=r.bottom+8; menu.style.left=Math.max(10,Math.min(r.left,innerWidth-mw-10))+'px'; menu.style.top=y+'px'; menu.querySelector('button')?.focus({preventScroll:true}) }
+function openMenu(a,html){ menu.innerHTML=html; localizeShellCopy(); menu.classList.add('open'); owner=a; const r=a.getBoundingClientRect(), mw=menu.offsetWidth, mh=menu.offsetHeight; let y=r.top-mh-8; if(y<10) y=r.bottom+8; menu.style.left=Math.max(10,Math.min(r.left,innerWidth-mw-10))+'px'; menu.style.top=y+'px'; menu.querySelector('button')?.focus({preventScroll:true}) }
 function closeMenu(){ menu.classList.remove('open'); owner=null }
 
 /* ================= 所有按钮 ================= */
 function go(id){ if(!ctx.fixture){ view=id; panelSub=null; if(!isMimiView()) mimiOpen=false; applyCalm(); renderList(); renderHead(); renderThread(); renderPanel(); $('#app').classList.remove('drawer'); ctx.emit('shell:view',{id}); return }  view=id; panelSub=null; if(!(id==='mimi'||isSide(id))) mimiOpen=false; applyCalm(); if(isSide(id)&&!THREADS[id]){ push(id,{stamp:'侧聊 · '+side(id).name}); push(id,{who:'mimi',text:side(id).id==='s1'?'上次说到问卷信度，Cronbach α 和 ω 两种算法我都查好了，要看对比吗？':'好，「'+side(id).name+'」单独在这儿聊。'}) } if(id==='org'){ orgSel=null; renderList(); renderHead(); renderThread(); renderPanel(); const sc=thread.closest('.scroll')||thread; sc.scrollTop=0; $('#app').classList.remove('drawer'); return } renderList(); renderHead(); renderThread(); renderPanel(); $('#app').classList.remove('drawer'); if(!THREADS[id]&&id==='c0'){ push(id,{stamp:'今天'}); const run=WORKERS.filter(w=>w.st==='run').length, wait=WORKERS.filter(w=>w.st==='wait').length, st=TASKS.find(t=>t.stuck); push(id,{who:'c0',text:`现在 ${TASKS.length} 包在推进，${run} 个 worker 在跑，${wait} 个写完了我在收。${needYou()?`督工提了 ${needYou()} 条疑点，在工程组里等你看。`:''}${st?`\n${st.name} 卡住了：同一失败两轮没有新证据，我已经停了重试。`:''}`}); if(st) push(id,{who:'c0',text:'要我换个思路重派它吗？会带上 Luna 的证据。',ask:{no:'先放着',yes:'重派',doneYes:'已重派，从「运行中」重新开始',doneNo:'先放着，不再自动重试'},redo:st.id}) }
  if(!THREADS[id]){ push(id,{stamp:'今天'}); const b=bot(id); push(id,{who:b?id:'c0',text:b?(b.kind==='w'?'在。要派什么活？我只在自己的分支上写，不碰 main。':seat(id)?.purpose?`在。我管${seat(id).purpose.replace(/，.*$/,'')}，要我做什么？`:'在。要我做什么？'):id==='g2'?'今晚 12:00 谷时继续刷 B 站：刷站粗筛，挑中的交文献对一遍 Zotero，维修盯着代理和额度。':'群建好了，@ 谁就派给谁。'}); if(id==='g2'){ push(id,{who:'a1',text:'昨夜扫了 50 条，细看 3 条，已经放进早报。'}) } } }
 async function handleAction(e){
+ if(e.target.closest('#overview-entry, #mimi-overview') || e.composedPath?.().some(node=>node?.id==='mimi-overview')) return;
  const b=e.target.closest('[data-act]'); if(!b){ if(!menu.contains(e.target)) closeMenu(); return }
  const a=b.dataset.act, id=b.dataset.id; if(!['mention-menu','new-group','quote'].includes(a)&&!menu.contains(b)) closeMenu();
  if(await ctx.route(a,{id,value:b.dataset.v,element:b,event:e,dataset:{...b.dataset}})) return;
@@ -879,7 +880,7 @@ async function handleAction(e){
   case 'gu-tick': { const m=guMsg(b.dataset.mid), arr=m.ui.S.__cl[b.dataset.name]; arr[+b.dataset.i]=!arr[+b.dataset.i]; guPaint(m); break }
   case 'gu-btn': { const m=guMsg(b.dataset.mid), x=m&&m.ui.acts[b.dataset.k]; if(!x) break; if(x.copy!=null){ try{ navigator.clipboard.writeText(String(x.copy)) }catch(e){} toast('已复制') } if(x.turn!=null) send(String(x.turn)); break }
   case 'm-rate': { rated[id]=rated[id]===b.dataset.v?null:b.dataset.v; renderThread(); if(rated[id]) toast(rated[id]==='up'?'记下了，这类回答多来点':'记下了，下次换个说法'); break }
-  case 'nk': { menu.querySelectorAll('.mseg button').forEach(x=>x.setAttribute('aria-selected',x===b)); const g=id==='group'; $('#mf-ok').dataset.act=g?'create-group':'create-side'; $('#mf-name').placeholder=g?'群名，比如 R7 修复':'聊什么，比如 公司法作业'; $('#mf-name').focus(); break }
+  case 'nk': { menu.querySelectorAll('.mseg button').forEach(x=>x.setAttribute('aria-selected',x===b)); const g=id==='group'; $('#mf-ok').dataset.act=g?'create-group':'create-side'; localizeShellCopy(); $('#mf-name').focus(); break }
   case 'create-side': { const nm=($('#mf-name')?.value||'').trim(); closeMenu(); const x={id:'s'+Date.now(),name:nm||'新侧聊 '+(SIDES.length+1),act:'刚建好',t:nowT()}; SIDES.push(x); go(x.id); break }
   case 'drop-side': { const i=SIDES.findIndex(x=>x.id===view); if(i>=0){ SIDES.splice(i,1); delete THREADS[view] } go('mimi'); if(!isWide()) closePanel(); break }
   case 'sub-back': if(panelSub&&(panelSub.startsWith('feed:')||panelSub.startsWith('goal:')||panelSub==='new-goal')){ panelSub=null; renderPanel(); break } if(panelSub==='memory'){ panelSub='settings'; renderPanel(); break } panelSub=panelSub&&panelSub.startsWith('art:')&&panelPrev?panelPrev:panelSub&&panelSub.startsWith('wk:')?'workers':null; panelPrev=null; renderPanel(); renderList(); break;
@@ -909,8 +910,167 @@ async function handleAction(e){
 document.addEventListener('click',handleAction);
 const stopMascotMotion=mountMascotMotion($('#app'));
 const stopLoopMotion=mountLoopMotion($('#app'));
-const languageChanged=()=>renderList();
+// Static shell chrome is updated in place so drafts, open controls and focus survive.
+const shellChrome = [
+ ['#roster','aria-label','名单','Roster'],
+ ['[data-act="roster-toggle"]','aria-label','收起名单','Collapse roster'],
+ ['[data-act="roster-toggle"]','title','收起名单','Collapse roster'],
+ ['.show-roster','aria-label','展开名单','Expand roster'],
+ ['.show-roster','title','展开名单','Expand roster'],
+ ['.brand [data-act="find"]','aria-label','搜索','Search'],
+ ['.brand [data-id="org"]','aria-label','组织','Organization'],
+ ['.brand [data-id="org"]','title','组织','Organization'],
+ ['[data-act="new-group"]','aria-label','新建群聊','New group chat'],
+ ['#find .sr','text','搜索','Search'], ['#find-in','placeholder','搜名字、模型、任务','Search names, models, tasks'],
+ ['.mebtn','aria-label','设置与连接','Settings & connections'],
+ ['main.sheet','aria-label','对话','Conversation'], ['[data-act="drawer"]','aria-label','打开名单','Open roster'],
+ ['.solo.r','aria-label','看详情','View details'], ['#pbtn','title','右侧详情','Details'],
+ ['#pbtn span','text','详情','Details'], ['.comp .add','aria-label','添加','Add'],
+ ['label[for="input"]','text','发消息','Message'], ['.send','aria-label','发送','Send'],
+ ['.recb','aria-label','停止录音','Stop recording'], ['#panel','aria-label','运行面板','Activity panel'],
+ ['#sub-back','aria-label','返回','Back'], ['[data-act="panel-close"]','aria-label','关闭','Close'],
+ ['.me-brand','aria-label','和秘秘聊','Chat with Mimi']
+];
+// Only fixed chrome selectors are translated; registry names, messages and
+// model-provided descriptions are deliberately never walked as copy.
+const shellLabels = [
+ ['#menu [data-act="nk"][data-id="side"]','侧聊','Side chat'], ['#menu [data-act="nk"][data-id="group"]','群聊','Group chat'],
+ ['#menu [data-act="menu-cancel"]','取消','Cancel'], ['#menu #mf-ok','建好','Create'],
+ ['#menu [data-act="mic"]','语音输入','Voice input'], ['#menu [data-act="pick-img"]','发图片','Send image'],
+ ['#menu [data-act="pick-file"]','上传文件','Upload file'], ['#menu [data-act="quote"]','引用昨夜刷到的','Quote recent finds'],
+ ['.oseg2 [data-id="graph"]','图谱','Graph'], ['.oseg2 [data-id="list"]','列表','List'],
+ ['.oglegend span','上下级','Reporting line'], ['.oglegend span','光点越常出现 = 30 天调用越多','More pulses = more calls in 30 days'],
+ ['.oglegend span','常叫但没登记','Frequent calls not registered'], ['.oglegend span','平时由谁转来','Usual referral'], ['.oglegend span','在同一个群','Same group'], ['.oglegend span','临时 agent','Temporary agents'],
+ ['.org .d-h','调整建议','Suggested changes'], ['.org .d-h','最忙','Most active'], ['.org .d-h','和登记表不一致','Differs from registry'], ['.org .d-h','30 天没被叫','No calls in 30 days'],
+ ['.org [data-act="prop-undo"]','撤销','Undo'], ['.org [data-act="prop"][data-v="no"]','不采纳','Decline'], ['.org [data-act="prop"][data-v="ok"]','采纳','Accept'], ['.org [data-act="prop"][data-v="ok"]','知道了','Got it'],
+ ['#p-body .d-h','怎么找它','How to reach'], ['#p-body .d-h','最近 30 天','Last 30 days'], ['#p-body .d-h','权限','Permissions'], ['#p-body .d-h','配置','Configuration'], ['#p-body .d-h','你最常找','Most contacted'], ['#p-body .d-h','和登记表不一致','Differs from registry'],
+ ['#p-body [data-act="org-prop"]','看调整建议','View suggested change'], ['#p-body [data-act="oseat-go"]','去对话','Open chat'], ['#p-body [data-act="oseat-go"]','看 worker','View workers'],
+ ['#p-body .kv > .shell-label','直接','Direct'], ['#p-body .kv > .shell-label','平时转来','Usually referred by'], ['#p-body .kv > .shell-label','被叫','Calls'], ['#p-body .kv > .shell-label','临时 agent 在跑','Temporary agents running'], ['#p-body .kv > .shell-label','下属岗位名下','Under subordinate seats'], ['#p-body .kv > .shell-label','模型','Model'], ['#p-body .kv > .shell-label','记忆','Memory'],
+ ['#p-body .label > span','昨夜刷到','Recent finds'], ['#p-body .label > span','要盯着的','To follow'], ['#p-body .label > span','在推进的','In progress'], ['#p-body [data-act="mark-read"]','全部已读','Mark all read'], ['#p-body [data-act="new-goal"]','新建','New'], ['#p-body .empty-line','都处理完了。','All handled.'],
+ ['#p-body [data-act="drop-side"]','删掉这个侧聊','Delete this side chat'], ['#p-body .d-h','要点','Key points'], ['#p-body .d-h','对你有什么用','Why this matters'], ['#p-body [data-act="rate"][data-v="up"]','有用','Useful'], ['#p-body [data-act="rate"][data-v="down"]','没用','Not useful'], ['#p-body [data-act="share"]','发到对话','Send to chat'],
+ ['#p-body .d-h','步骤','Steps'], ['#p-body [data-act="del-goal"]','删掉','Delete'], ['#p-body [data-act="push-goal"]','让秘秘推进','Ask Mimi to advance'], ['#p-body label[for="g-name"]','名字','Name'], ['#p-body label[for="g-step"]','第一步','First step'], ['#p-body [data-act="save-goal"]','建好','Create'], ['#p-body [data-act="sub-back"]','算了','Cancel']
+];
+// Only presentation fragments at known prototype slots are translated. Each
+// text node keeps its original string so switching back never touches data.
+const dynamicCopy = new WeakMap();
+const fixedFragments = [
+ [/^(\d+) 条新内容 · (\d+) 件要盯$/,m=>`${m[1]} new items · ${m[2]} to follow`], [/^没有新内容 · (\d+) 件要盯$/,m=>`No new items · ${m[1]} to follow`], [/^(\d+) 条新内容 · 没有待办$/,m=>`${m[1]} new items · No tasks`], [/^没有新内容 · 没有待办$/,()=>`No new items · No tasks`],
+ [/^ · 昨夜 /,()=>` · Last night `], [/^昨夜 /,()=>`Last night `],
+ [/^完成 (\d+) \/ (\d+)$/,m=>`Completed ${m[1]} / ${m[2]}`],
+
+ [/^(\d+) 条新内容$/,m=>`${m[1]} new items`], [/^没有新内容$/,()=>`No new items`],
+ [/^(\d+) 件要盯$/,m=>`${m[1]} to follow`], [/^没有待办$/,()=>`No tasks`],
+ [/^还差 (\d+) 步 · /,m=>`${m[1]} steps remaining · `], [/^已完成 · /,()=>`Completed · `], [/^都完成了 · /,()=>`All completed · `],
+ [/^还有 (\d+) 件$/,m=>`${m[1]} more`], [/^还有 (\d+) 个$/,m=>`${m[1]} more`], [/^收起$/,()=>`Show less`],
+ [/^30 天调用$/,()=>`Calls in 30 days`], [/^个岗位$/,()=>`Seats`], [/^临时在跑$/,()=>`Temporary agents running`],
+ [/^(\d+) 次$/,m=>`${m[1]} calls`], [/^(\d+) 条建议等你定$/,m=>`${m[1]} suggestions awaiting your decision`],
+ [/^调整建议(.*)$/,m=>`Suggested changes${m[1]}`], [/^模型对照登记表和 30 天调用记录写的，你采纳了才改登记表$/,()=>`Suggestions compare the registry with 30 days of calls; the registry changes only when accepted.`],
+ [/^点任一岗位看职责、权限和找它的方式。$/,()=>`Select a seat to see its responsibilities, permissions and contact options.`],
+ [/^结构由脚本读 seats.yaml 生成，次数由脚本统计最近 30 天的运行日志。临时 agent 不单独列，只算在派它的岗位上。$/,()=>`The structure comes from the registry; counts cover the last 30 days. Temporary agents count under their assigning seat.`],
+ [/^右边是 30 天被叫的次数$/,()=>`Calls in the last 30 days appear on the right`],
+ [/^按需调用的部门$/,()=>`On-demand departments`], [/^直接向你负责，按需拉进来$/,()=>`Report to you and join as needed`], [/^干活$/,()=>`Work`], [/^检查$/,()=>`Review`],
+ [/^你$/,()=>`You`], [/^中间线$/,()=>`Middle line`], [/^下属岗位$/,()=>`Subordinate seats`], [/^群$/,()=>`Groups`],
+ [/^按需调用的部门 · 直接向你负责$/,()=>`On-demand departments · report to you`], [/^检查 · 定标准、做检查$/,()=>`Review · set standards and review`],
+ [/^最近在干什么 · 模型总结$/,()=>`Recent activity · model summary`], [/^所有岗位最终向你负责。你只叫岗位名，临时 agent 由岗位自己派。$/,()=>`All seats report to you. Address a seat by name; it assigns temporary agents.`],
+ [/^和登记表不一致$/,()=>`Differs from registry`], [/^上级 /,()=>`Reports to `], [/^ · 上级 /,()=>` · Reports to `], [/^ · 平时由 /,()=>` · Usually referred by `], [/^ 转来$/,()=>` `],
+ [/^来自 /,()=>`From `], [/^30 天被叫$/,()=>`Calls in 30 days`], [/^没有$/,()=>`None`], [/^没登记$/,()=>`Not registered`],
+ [/^点一下看详情 · 双击进对话$/,()=>`Click for details · double-click to chat`], [/^未登记$/,()=>`Not registered`],
+ [/^允许$/,()=>`Allowed`], [/^不允许$/,()=>`Not allowed`], [/^要问你$/,()=>`Ask you`],
+ [/^已采纳：/,()=>`Accepted: `], [/^知道了：/,()=>`Acknowledged: `], [/^不采纳：/,()=>`Declined: `],
+ [/^没找到“(.*)”$/,m=>`No results for “${m[1]}”`], [/^(\d+) 个 worker$/,m=>`${m[1]} workers`], [/^Worker 尚未连接$/,()=>`Workers not connected`], [/^(\d+) 在跑$/,m=>`${m[1]} running`], [/^状态不可用$/,()=>`Status unavailable`],
+ [/^· (\d+) 个临时$/,m=>`· ${m[1]} temporary`], [/^· (\d+) 个临时在跑$/,m=>`· ${m[1]} temporary running`],
+ [/^(\d+) 个临时在跑$/,m=>`${m[1]} temporary running`], [/^30 天没被叫$/,()=>`No calls in 30 days`], [/^新$/,()=>`New`],
+ [/^(.+)常叫 · 未登记$/,m=>`${m[1]} calls frequently · not registered`], [/^(.+)常叫 · 没登记$/,m=>`${m[1]} calls frequently · not registered`],
+ [/^(.+)常叫$/,m=>`${m[1]} calls frequently`], [/^(.+)常叫 (\d+) 次$/,m=>`${m[1]} called ${m[2]} times`],
+ [/^(.+)转来$/,m=>`Referred by ${m[1]}`], [/^来自 (.+)$/,m=>`From ${m[1]}`],
+ [/^(.+) 30 天叫了它 (\d+) 次，但登记表里没写(.+)能叫它。$/,m=>`${m[1]} called ${m[2]} times in 30 days, but ${m[3]} is not registered as a caller.`],
+ [/^中间线$/,()=>`Middle line`], [/^干活的$/,()=>`Delivery`], [/^定标准、做检查$/,()=>`Standards and review`],
+ [/^转来$/,()=>`Referred`], [/^次$/,()=>`calls`], [/^尚未连接$/,()=>`Not connected`],
+ [/^调整建议( · \d+)?$/,m=>`Suggested changes${m[1]||''}`],
+ [/^在$/,()=>`Available`], [/^在想$/,()=>`Thinking`], [/^在找$/,()=>`Searching`], [/^在听$/,()=>`Listening`], [/^在写$/,()=>`Writing`], [/^等你点头$/,()=>`Waiting for you`], [/^找到了$/,()=>`Found`], [/^好了$/,()=>`Done`], [/^在休息$/,()=>`Resting`],
+ [/^今天$/,()=>`Today`], [/^在推进的$/,()=>`In progress`], [/^新建$/,()=>`New`], [/^组织$/,()=>`Organization`],
+ [/^(\d+) 个岗位 · (\d+) 个临时 agent 在跑$/,m=>`${m[1]} seats · ${m[2]} temporary agents running`],
+ [/^(.+) · 上级 (.+)$/,m=>`${m[1]} · Reports to ${m[2]}`],
+ [/^引用到对话$/,()=>`Quote in chat`], [/^@ 谁$/,()=>`Mention someone`], [/^在 B 站打开原视频$/,()=>`Open original video on Bilibili`],
+ [/^想推进什么$/,()=>`What would you like to advance?`], [/^加一步$/,()=>`Add a step`], [/^加上$/,()=>`Add`],
+];
+function patchFixedText(el,en){
+ for(const node of el.childNodes){if(node.nodeType!==3)continue;let item=dynamicCopy.get(node);
+  if(item && node.data!==item.zh && node.data!==item.en)item=null;
+  if(!item){const zh=node.data;let translated=zh;for(const [re,fn] of fixedFragments){translated=translated.replace(re,(...a)=>fn(a));}if(translated===zh)continue;item={zh,en:translated};dynamicCopy.set(node,item);}
+  const value=en?item.en:item.zh;if(node.data!==value)node.data=value;
+ }
+}
+function sideOfPlaceholder(){
+ if(isMimiView())return {zh:'给秘秘发消息',en:'Message Mimi'};
+ const g=grp(view); if(g)return {zh:g.id==='g1'?'交代任务，@ 谁':`在${g.name}里派活，@ 谁`,en:g.id==='g1'?'Assign a task, @ someone':`Assign a task in ${g.name}`};
+ const b=bot(view);return b?{zh:`给${b.name}派活或问进度`,en:`Message ${b.name}`} : null;
+}
+function localizeShellCopy(){
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ for(const [selector,zh,english] of shellLabels) for(const el of document.querySelectorAll(selector)){
+  // Preserve icons and dynamic siblings. Only exact fixed text nodes qualify.
+  for(const node of el.childNodes) if(node.nodeType===3 && (node.data.trim()===zh || node.data.trim()===english)) { const value=en?english:zh; if(node.data!==value)node.data=value; }
+ }
+ const selectors=['#list .rs-none','#list .wsum .t > b','#list .wsum .s','#menu h6',
+  '#p-body .brief','#p-body .brief *','#p-body [data-act=goal] .t > span','#p-body .g-top .d-meta','#p-body [data-act="more-track"]','#p-body [data-act="more-goals"]',
+  '#p-body .ostat span','#p-body .ovl b','#p-body .t-foot [data-act="org-prop"]','#p-body .osum small','#p-body .odiff b','#p-body .kv .shell-label','#p-body .pv','#p-body .ro','#p-body .src','#p-body label[for="step-in"]','#p-body .addstep button',
+  '.org .d-h','.org .d-h small','.org .oroot small','.org .ohead2 b','.org .ohead2 .ot > span','.org .osl','.org > .ro','.org .flagdone > span',
+  '.tgrp > span','#p-title','#oglay span','#ogbands text','#ogtip .tk i','#ogtip .tk em','#ogtip > small','#ognodes .gn2 small','#ognodes .newb','.orow .newt','.orow .ot > b > em','.orow .ometa i','.orow .ou small','.orow .offtag','#p-body .odiff p'];
+ for(const selector of selectors)for(const el of document.querySelectorAll(selector)){if(el.closest('.kv')?.querySelector('.pv') && !el.classList.contains('pv'))continue;patchFixedText(el,en);}
+ if(panelSub==='new-goal'){const title=document.querySelector('#p-body > .d-title');if(title)patchFixedText(title,en);}
+ if(view==='org'){for(const el of document.querySelectorAll('#ident small, #p-body > .d-meta'))patchFixedText(el,en);}
+ if(view==='org' && orgSel==='run'){for(const el of document.querySelectorAll('#p-body > .d-title, #p-body > .d-p'))patchFixedText(el,en);}
+ for(const el of document.querySelectorAll('#list .rs-tile')){const label=el.querySelector('.l')?.textContent, count=el.querySelector('.n')?.textContent;if(label)el.setAttribute('aria-label',label+(count?`, ${count}`:''));}
+ const placeholders=[['#g-name','比如：写完方法论一章','E.g. finish a methodology chapter'],['#g-step','比如：列出要读的五篇','E.g. list five papers to read'],['#step-in','加一步，回车确认','Add a step and press Enter']];
+ for(const [selector,zh,english] of placeholders){const el=document.querySelector(selector);if(el)el.placeholder=en?english:zh;}
+ const field=menu.querySelector('#mf-name'); if(field) {const group=menu.querySelector('[data-act="nk"][data-id="group"]')?.getAttribute('aria-selected')==='true';field.placeholder=en?(group?'Group name':'What is this chat about?'):(group?'群名，比如 R7 修复':'聊什么，比如 公司法作业');}
+ const input=document.querySelector('#input');
+ if(input){const p=input.placeholder;const side=sideOfPlaceholder();if(side && /^(给秘秘发消息|交代任务，@ 谁|在.*里派活，@ 谁|给.*派活或问进度|Message Mimi|Assign a task.*|Message .*)$/.test(p)) input.placeholder=en?side.en:side.zh;}
+ for(const el of document.querySelectorAll('#ident .t > b'))if(view==='org')patchFixedText(el,en);
+ const attrs=[['#p-body .ring','aria-label'],['#p-body [data-act="track"]','aria-label'],['#p-body .unread','aria-label'],['.orow .ou','title']];
+ for(const [selector,attr] of attrs)for(const el of document.querySelectorAll(selector)){
+  const v=el.getAttribute(attr);if(v==null)continue;const key='locale'+attr.replace(/[^a-z]/g,'');
+  if(!el.dataset[key])el.dataset[key]=v;const zh=el.dataset[key];let out=zh;
+  if(en){out=out.replace(/^完成 (\d+) \/ (\d+)$/, 'Completed $1 / $2').replace(/^完成 (.+)$/, 'Complete $1').replace(/^未读$/, 'Unread').replace(/^30 天被叫 (\d+) 次$/, '$1 calls in 30 days');}
+  if(v!==out)el.setAttribute(attr,out);
+ }
+ const zoom={in:['放大','Zoom in'],out:['缩小','Zoom out'],fit:['复位','Reset view']};
+ for(const el of document.querySelectorAll('[data-act="og-zoom"]')){const c=zoom[el.dataset.id];if(c)el.setAttribute('aria-label',c[en?1:0]);}
+ const collab=document.querySelector('[data-act="og-collab"]');if(collab){const value=en?(orgCollab?'Hide collaboration':'Show collaboration'):(orgCollab?'隐藏协作关系':'显示协作关系');if(collab.textContent!==value)collab.textContent=value;}
+}
+function updateSettingsCopy(){
+ if(panelSub!=='settings') return;
+ const en=document.documentElement.lang.toLowerCase().startsWith('en'), body=$('#p-body');
+ const set=(el,zh,english)=>{if(el && el.textContent!==(en?english:zh))el.textContent=en?english:zh;};
+ set($('#p-title'),'设置与连接','Settings & connections');
+ const headings=body.querySelectorAll(':scope > .d-h');
+ [['连接','Connections'],['字体','Fonts'],['秘秘的习惯','Mimi’s habits']].forEach(([zh,english],i)=>set(headings[i],zh,english));
+ const fonts=[['系统 · 苹方（默认）','System · PingFang (default)'],['圆润 · Nunito + 思源黑体','Rounded · Nunito + Source Han Sans'],['温和 · 霞鹜文楷','Gentle · LXGW WenKai']];
+ body.querySelectorAll('[data-act="font"]').forEach((el,i)=>{if(fonts[i])set(el.querySelector('b'),...fonts[i]);set(el.querySelector('span'),'秘秘在呢 Aa 123','Mimi is here Aa 123');});
+ const habits={p1:['谷时自动刷站','Browse automatically off peak','12–14 点、18–9 点','12–14, 18–9'],p2:['收藏关注自动允许','Automatically allow saves and follows','评分过线时','When the score meets the threshold'],p3:['主动提议','Proactive suggestions','一天最多两条','Up to two per day']};
+ body.querySelectorAll('[data-act="pref"]').forEach(el=>{const c=habits[el.dataset.id];if(!c)return;const row=el.closest('.opt');set(row?.querySelector('.t b'),c[0],c[1]);set(row?.querySelector('.t span'),c[2],c[3]);el.setAttribute('aria-label',en?c[1]:c[0]);});
+ const mem=body.querySelector('[data-act="memory"]');if(mem)set(mem,`秘秘记得的事 · ${MEMORY.length}`,`Mimi’s memories · ${MEMORY.length}`);
+}
+function updateShellChrome(){
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ for(const [selector,attr,zh,english] of shellChrome) for(const el of document.querySelectorAll(selector)) {
+  if(attr==='text') el.textContent=en?english:zh; else el.setAttribute(attr,en?english:zh);
+ }
+ const who=$('.mebtn .who b');
+ if(who && !ctx.fixture){const profile=ctx.auth?.profile;const name=profile && typeof profile==='object' && typeof profile.display_name==='string' ? profile.display_name.trim() : '';who.textContent=name || (ctx.auth?.authenticated ? (en?'You':'你') : (en?'Guest':'访客'));}
+}
+const languageChanged=()=>{
+ updateShellChrome(); updateSettingsCopy(); localizeShellCopy();
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ for(const [selector,key] of [['[data-act="nav-today"] .l','today'],['.rs-tile[data-id="g1"] .l','tasks'],['.rs-tile[data-id="c0"] .l','tasks'],['.rs-tile[data-id="a1"] .l','discover'],['.rs-tile[data-id="a2"] .l','library']]) {const el=$('#list '+selector);if(el)el.textContent=shellText(key);}
+ const org=$('#list [data-id="org"]');if(org){const node=[...org.childNodes].find(n=>n.nodeType===3);if(node)node.data=shellText('organization');}
+ const link=$('#list [data-act="attachment-link"]');if(link){const node=[...link.childNodes].find(n=>n.nodeType===3);if(node)node.data=en?'Collect link':'收取链接';}
+ const recent=$('#list .rs-when');if(recent)recent.textContent=en?'Recent conversations':'最近对话';
+};
+queueMicrotask(updateShellChrome);
 document.addEventListener('mimi:language',languageChanged);
+const localeObserver=new MutationObserver(localizeShellCopy); for(const node of [menu,$('#thread'),$('#p-body'),$('#list'),$('#ident')]) localeObserver.observe(node,{childList:true,subtree:true});
 document.addEventListener('keydown',e=>{ if($('#mimi-overview')?.open||e.key!=='Escape') return; if(menu.classList.contains('open')){ closeMenu(); return } if(view==='org'&&orgSel){ orgSel=null; if(orgView==='graph'){ graphHL() } else renderThread(); renderPanel(); return } $('#app').classList.remove('drawer'); if(panelSub){ panelSub=null; renderPanel() } else if(!isWide()) closePanel() });
 let lastSize=''; addEventListener('resize',()=>{ closeMenu(); if(view==='org'&&orgView==='graph'){ clearTimeout(GR.rt); GR.rt=setTimeout(()=>{ const el=$('#ograph'); if(!el) return; if((el.clientWidth<520)!==GR.vert) graphMount(); else if(!GR.vert){ GR.w=el.clientWidth; GR.h=el.clientHeight; graphFit() } },160) } const s=isSmall()?'s':isWide()?'w':'m'; if(s!==lastSize){ lastSize=s; renderPanel() } });
 
@@ -1250,6 +1410,6 @@ busy:v=>busy=v,
 openPkg:v=>openPkg=v,
 openFlag:v=>openFlag=v,
 mid:v=>mid=v};
-return Object.freeze({dispose(){stopFlowMotion();stopLoopMotion();stopMascotMotion();document.removeEventListener('mimi:language',languageChanged);document.removeEventListener('click',handleAction);cancelAnimationFrame(flowRAF);},action(name,payload={}){const element=payload.element||document.createElement('button'); if(!payload.element){Object.assign(element.dataset,payload.dataset||{}, {act:name}); if(payload.id!=null)element.dataset.id=payload.id;if(payload.value!=null)element.dataset.v=payload.value}return handleAction(payload.event||{target:element})},get(name){if(name.startsWith("original:")){const fn=originalRenderers[name.slice(9)];if(!fn) throw new Error("Unknown original renderer: "+name);return fn} if(!getters[name]) throw new Error("Unknown prototype port: "+name); return getters[name]()},set(name,value){const old=this.get(name); if(setters[name]) return setters[name](value); if(Array.isArray(old)&&Array.isArray(value)){old.splice(0,old.length,...value);return old} if(old&&typeof old==="object"&&value&&typeof value==="object"){Object.keys(old).forEach(k=>delete old[k]);Object.assign(old,value);return old} throw new Error("Read-only prototype port: "+name)},call(name,...args){const fn=this.get(name); if(typeof fn!=="function") throw new Error("Not callable: "+name); return fn(...args)}});
+return Object.freeze({dispose(){localeObserver.disconnect();stopFlowMotion();stopLoopMotion();stopMascotMotion();document.removeEventListener('mimi:language',languageChanged);document.removeEventListener('click',handleAction);cancelAnimationFrame(flowRAF);},action(name,payload={}){const element=payload.element||document.createElement('button'); if(!payload.element){Object.assign(element.dataset,payload.dataset||{}, {act:name}); if(payload.id!=null)element.dataset.id=payload.id;if(payload.value!=null)element.dataset.v=payload.value}return handleAction(payload.event||{target:element})},get(name){if(name.startsWith("original:")){const fn=originalRenderers[name.slice(9)];if(!fn) throw new Error("Unknown original renderer: "+name);return fn} if(!getters[name]) throw new Error("Unknown prototype port: "+name); return getters[name]()},set(name,value){const old=this.get(name); if(setters[name]) return setters[name](value); if(Array.isArray(old)&&Array.isArray(value)){old.splice(0,old.length,...value);return old} if(old&&typeof old==="object"&&value&&typeof value==="object"){Object.keys(old).forEach(k=>delete old[k]);Object.assign(old,value);return old} throw new Error("Read-only prototype port: "+name)},call(name,...args){const fn=this.get(name); if(typeof fn!=="function") throw new Error("Not callable: "+name); return fn(...args)}});
 
 }
