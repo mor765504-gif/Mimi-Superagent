@@ -77,7 +77,13 @@ export async function mount(ctx) {
     try {
       if (operation==='record_task') {
         state.taskDraft=values;
-        const receipt=await client.command(operation,values,'new-task');
+        // Capture the selected native chat; the server independently authorizes it.
+        const captured=await ctx.dispatch('chat:draft-capture',{});
+        const sid=captured?.session_id;
+        if (typeof sid!=='string' || !sid.trim() || sid!==sid.trim() ||
+            ctx.auth?.authenticated!==true || !Array.isArray(ctx.auth.allowed_sessions) ||
+            !ctx.auth.allowed_sessions.includes(sid)) throw new Error('current_chat_unavailable');
+        const receipt=await client.command(operation,{...values,session_id:sid},'new-task');
         if(receipt.applied || receipt.reason==='already_recorded') {state.newTask=false;state.taskDraft={};}
         else state.error=receipt.reason;
       } else if (operation==='record_waiting') {
