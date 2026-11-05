@@ -42,6 +42,9 @@ class MeetingRoutes(unittest.TestCase):
         binding = HostBinding('tenant-a', 'alice', 'session', 1)
         grants = tuple(Grant('tenant-a', 'alice', 'owner', 'transcript', 't', action,
                              NOW + timedelta(days=1), False) for action in ('read', 'write'))
+        from deploy.mimi_cli.enterprise_service import MEETINGS
+        grants += tuple(Grant('tenant-a', 'alice', 'owner', 'enterprise_meetings', op, 'execute',
+                              NOW + timedelta(days=1), False) for op in MEETINGS)
         self.source = type('Source', (), {})()
         self.source.current = lambda: TrustedProjection(binding, 'owner', AuthoritySnapshot('alice', True, grants))
         @contextmanager
@@ -266,6 +269,9 @@ try {
                        for kind, obj, action in [('enterprise','context','read'),
                             ('transcript','t','read'), ('transcript','t','write'),
                             ('meeting_action',proposal,'read'), ('meeting_action',proposal,'write')])
+        from deploy.mimi_cli.enterprise_service import MEETINGS
+        grants += tuple(Grant('tenant-a','alice','owner','enterprise_meetings',op,'execute',
+                              NOW + timedelta(days=1),False) for op in MEETINGS)
         source = type('Source', (), {'current': lambda _: TrustedProjection(
             binding, 'owner', AuthoritySnapshot('alice', True, grants))})()
         @contextmanager

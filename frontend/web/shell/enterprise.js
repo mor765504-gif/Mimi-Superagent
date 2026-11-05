@@ -288,6 +288,19 @@ export function createMeetingAudioBinding({audio,api,verify,isCurrent,onStatus=(
 // Default host producer. All authority comes from the authenticated context and
 // feature routes; a caller's explicit enterprise configuration takes precedence.
 export function startEnterpriseProducer(ctx, {domains = ['enterprise_finance']} = {}) {
+  const legacy=startLegacyEnterpriseProducer(ctx,{domains});
+  if (domains.length !== 1 || domains[0] !== 'enterprise_meetings') return legacy;
+  let disposed=false, cleanup;
+  void Promise.resolve().then(()=>ctx.http('/api/features/enterprise_meetings/workspace')).then(async value=>{
+    if(disposed || value?.available!==true)return;
+    const module=await import('../features/enterprise_meetings/workspace.js');
+    if(disposed)return;
+    legacy(); cleanup=module.mountMeetingWorkspace(ctx, value);
+  }).catch(()=>{});
+  return ()=>{disposed=true;cleanup?.();legacy();};
+}
+
+function startLegacyEnterpriseProducer(ctx, {domains = ['enterprise_finance']} = {}) {
   const demanded = new Set(domains);
   const meetingSubject={principal:ctx.auth?.principal,profile:ctx.auth?.profile};
   const doc = ctx.root.ownerDocument, panel = doc.createElement('section');
