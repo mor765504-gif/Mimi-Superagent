@@ -256,6 +256,8 @@ class MimiEnterprise:
                     from .enterprise_service import FINANCE
                     coarse = tuple(Grant(self.account,self.principal,'owner','enterprise_finance',op,'execute',expiry,False) for op in FINANCE)
                     authority = FencedAuthorityPort(AuthoritySnapshot(self.principal,True,(grant,)+coarse),self.core.notification_fence)
+                    from .mimi_enterprise_finance import install_revocation_journal
+                    install_revocation_journal(self,authority)
                     self.bindings.register(native,customer=self.account,principal=self.principal,session=session_id,
                         generation=generation,role='owner',authority=authority)
                     old_session = None

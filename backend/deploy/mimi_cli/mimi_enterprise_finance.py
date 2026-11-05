@@ -12,9 +12,11 @@ class LocalFinance(HostFinance):
         self.owner = owner
 
     def call(self, operation, args, auth):
-        if operation == 'import_prepare':
-            self.owner._select(auth)
-            with self.owner._lock:
+        # Renewal/switch cannot retire the source while an admitted operation
+        # is using it. No Core socket call occurs while holding the Core fence.
+        with self.owner._lock:
+            if operation in ('import_prepare','import_status') and type(args) is dict and 'upload_key' in args:
+                self.owner._select(auth)
                 native = self.owner._native
                 with self.owner.bindings.session_context(native['selector']) as context:
                     if context is None:
@@ -25,12 +27,99 @@ class LocalFinance(HostFinance):
                     ref = source.get('ui26_native',{}).get('ref') if source else None
                 if ref is not None and ref.get('revision') != args.get('upload_key'):
                     self.owner.activate(auth,native['chat'],native['event_id'])
-            self.owner.grant_import(auth,args)
-        elif operation == 'import_status' and type(args) is dict and 'upload_key' in args:
-            self.owner.grant_import(auth,args,require_existing=True)
-        elif operation == 'import_commit':
-            preflight_metadata(self.owner,auth,args)
-        return super().call(operation,args,auth)
+                self.owner.grant_import(auth,args,require_existing=operation == 'import_status')
+            elif operation == 'import_commit':
+                preflight_metadata(self.owner,auth,args)
+            result = super().call(operation,args,auth)
+            if operation == 'list_materials' and result.get('outcome') == 'success':
+                return catalog(self.owner,auth,result)
+            return result
+
+
+def _revocation_event(owner, document, action):
+    return 'mimi-finance-revoke-' + hashlib.sha256(json.dumps(
+        [owner.account,owner.principal,owner.profile,document,action],separators=(',',':')).encode()).hexdigest()
+
+
+def is_revoked(owner, document, action):
+    key='hermes:'+_revocation_event(owner,document,action)
+    with owner.core.store._lock:
+        return owner.core.store.conn.execute(
+            "SELECT 1 FROM source_events WHERE idempotency_key=? AND kind='finance_document_revoked' LIMIT 1",(key,)).fetchone() is not None
+
+
+def install_revocation_journal(owner, authority):
+    """Persist host-policy revocations before publishing a changed snapshot."""
+    from assisthub_core.enterprise_auth.grants import _validated_snapshot
+    from assisthub_core.contracts import make_envelope
+    original=authority.replace
+    def replace_snapshot(snapshot):
+        snapshot=_validated_snapshot(snapshot)
+        if snapshot is None:
+            return original(snapshot)
+        with owner.core.notification_fence.hold():
+            for grant in snapshot.grants:
+                if ((grant.domain,grant.principal,grant.role,grant.object_kind)==
+                        (owner.account,owner.principal,'owner','financial_document') and
+                        grant.action in ('read','write','export')):
+                    already=is_revoked(owner,grant.object_id,grant.action)
+                    if already and not grant.revoked:
+                        raise PermissionError('enterprise_document_revoked')
+                    if grant.revoked and not already:
+                        payload=dict(customer=owner.account,principal=owner.principal,profile=owner.profile,
+                                     document_id=grant.object_id,action=grant.action)
+                        event=make_envelope('hermes',_revocation_event(owner,grant.object_id,grant.action),
+                                            'finance_document_revoked',payload,datetime.now(timezone.utc).isoformat())
+                        result=owner.core.store.ingest(event)
+                        if result['status'] not in ('accepted','duplicate'):
+                            raise ValueError('enterprise_revocation_journal_conflict')
+            return original(snapshot)
+    authority.replace=replace_snapshot
+
+
+
+def catalog(owner, auth, result):
+    """Project owned immutable receipts; a listing is not document authority."""
+    from deploy.mimi_cli.enterprise_binding import CurrentPolicyProjection
+    from assisthub_core.enterprise_auth.policy import Policy
+    selector = owner._select(auth)
+    facts = owner._identity()
+    with owner.bindings.session_context(selector) as context:
+        if context is None or context[1].customer != owner.account:
+            raise PermissionError('current_enterprise_source_required')
+        source,binding = context
+        check = CurrentPolicyProjection(source,binding,Policy,owner.app.services['enterprise'].clock)
+        with owner.ownership.hold(facts,binding.session,binding.generation):
+            if not check('enterprise','context','read') or not check('enterprise_finance','list_materials','execute'):
+                raise PermissionError('current_finance_operation_denied')
+            rows = owner.core.store.conn.execute(
+                'SELECT request_key,intent_json,document_id,revision FROM finance_initial_import_receipts WHERE customer=? AND principal=? AND profile=?',
+                (owner.account,owner.principal,owner.profile)).fetchall()
+            snapshot = owner._authority.current()
+            if snapshot is None or not snapshot.active:
+                raise PermissionError('enterprise_authority_revoked')
+            items = {row['document_id']:dict(row) for row in result['payload']
+                     if check('financial_document',row['document_id'],'read')}
+            active = owner.app.services['enterprise']._revision_sources
+            for request_key, encoded, internal, revision in rows:
+                intent = json.loads(encoded)
+                material = intent.get('material',{})
+                if (not internal.startswith(owner.account+':upload-') or
+                    material.get('source_ref') != {'surface':'ui26-attachments','session_id':binding.session,'request_key':intent.get('upload_key')} or
+                    type(intent.get('pages')) is not list or not intent['pages'] or
+                    type(material.get('original_name')) is not str or not material['original_name']):
+                    continue
+                document = internal[len(owner.account)+1:]
+                revoked = any(g.revoked and (g.domain,g.principal,g.role,g.object_kind,g.object_id,g.action) ==
+                    (owner.account,owner.principal,'owner','financial_document',document,'read') for g in snapshot.grants)
+                if revoked or is_revoked(owner,document,'read'): continue
+                item = items.setdefault(document,dict(document_id=document,revision=revision,title=material['original_name']))
+                if item['revision'] == revision and (selector,document,revision) not in active:
+                    item['reauthorize'] = dict(upload_key=intent['upload_key'],request_key=request_key,pages=intent['pages'])
+            if owner._identity() != facts or not check('enterprise','context','read') or not check('enterprise_finance','list_materials','execute'):
+                raise PermissionError('current_finance_operation_denied')
+            return dict(result,payload=list(items.values()))
+
 
 
 
@@ -117,6 +206,7 @@ def admit_import(owner, auth, args, *, require_existing=False):
                 now=datetime.now(timezone.utc); expiry=now+timedelta(minutes=5)
                 grants=list(snapshot.grants)
                 for action in ('read','write','export'):
+                    if is_revoked(owner,document,action): raise PermissionError('enterprise_document_revoked')
                     matches=[g for g in grants if (g.domain,g.principal,g.role,g.object_kind,g.object_id,g.action)==
                              (owner.account,owner.principal,'owner','financial_document',document,action)]
                     if any(g.revoked for g in matches): raise PermissionError('enterprise_document_revoked')

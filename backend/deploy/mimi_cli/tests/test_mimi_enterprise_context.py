@@ -158,6 +158,16 @@ class ContextHTTPTest(unittest.TestCase):
                     self.assertEqual(core.store.conn.execute('SELECT count(*) FROM finance_initial_import_receipts').fetchone()[0],2)
                 code,recovered_answer=request('/api/features/enterprise_finance/answer',dict(question='show sourced facts',revision=pending['payload']['revision']))
                 self.assertEqual(code,200,recovered_answer);self.assertTrue(recovered_answer['payload']['citations'])
+                code,catalog=request('/api/features/enterprise_finance/materials');self.assertEqual(code,200,catalog)
+                first=next(item for item in catalog['payload'] if item['document_id']==result['payload']['document_id'])
+                self.assertEqual(first['reauthorize'],dict(upload_key='upload1',request_key='import1',pages=[1]))
+                code,rebind=request(fbase+'/status',first['reauthorize']);self.assertEqual(code,200,rebind)
+                rid_a=rebind['payload']['request_id']
+                for op in ('approve_read','approve_processing','status'):
+                    code,rebind=request(fbase+'/'+op,dict(request_id=rid_a));self.assertEqual(code,200,(op,rebind))
+                self.assertEqual(rebind['payload']['revision'],result['payload']['revision'])
+                code,again=request('/api/features/enterprise_finance/revision',dict(document_id=result['payload']['document_id'],revision=result['payload']['revision']));self.assertEqual(code,200,again)
+                with core.store._lock:self.assertEqual(core.store.conn.execute('SELECT count(*) FROM finance_initial_import_receipts').fetchone()[0],2)
                 missing=io.BytesIO();pdf=canvas.Canvas(missing,pagesize=(300,300))
                 for i,(label,value) in enumerate([('millions FY 2025','Value'),('Revenue','12.50'),('Costs','4.00'),('Assets','7.00'),('Equity','8.00'),('Profit','3.00')]):pdf.drawString(30,260-i*28,label);pdf.drawString(200,260-i*28,value)
                 pdf.save();code,amb=request('/api/features/attachments/upload',dict(session_id=sid,request_key='ambiguous',original_name='ambiguous.pdf',declared_mime='application/pdf',content_base64=base64.b64encode(missing.getvalue()).decode()))
@@ -168,6 +178,67 @@ class ContextHTTPTest(unittest.TestCase):
                 code,amb=request(fbase+'/commit',dict(request_id=amb_id));self.assertEqual(code,422,amb)
                 self.assertEqual(amb['error']['code'],'FINANCE_METADATA_NEEDS_INPUT')
                 with core.store._lock:self.assertEqual(core.store.conn.execute('SELECT count(*) FROM finance_initial_import_receipts').fetchone()[0],2)
+                # Real approved commit held in preflight: concurrent renewal
+                # must wait, then recovery must return the same single receipt.
+                code,upload3=request('/api/features/attachments/upload',dict(session_id=sid,request_key='inflight',original_name='inflight.pdf',declared_mime='application/pdf',content_base64=base64.b64encode(buffer.getvalue()).decode()));self.assertEqual(code,200,upload3)
+                code,flight=request(fbase+'/prepare',dict(upload_key='inflight',request_key='inflight-intent',pages=[1]));self.assertEqual(code,200,flight);flight_id=flight['payload']['request_id']
+                for op in ('approve_read','approve_processing'):
+                    code,flight=request(fbase+'/'+op,dict(request_id=flight_id));self.assertEqual(code,200,(op,flight))
+                from unittest.mock import patch
+                from deploy.mimi_cli import mimi_enterprise_finance as finance_module
+                entered_commit=threading.Event();release_commit=threading.Event();renewed_commit=threading.Event();flight_results=[]
+                real_preflight=finance_module.preflight_metadata
+                def held_preflight(*args):
+                    entered_commit.set()
+                    if not release_commit.wait(5):raise RuntimeError('test timeout')
+                    return real_preflight(*args)
+                def commit_request():flight_results.append(('commit',request(fbase+'/commit',dict(request_id=flight_id))))
+                def renew_during_commit():
+                    flight_results.append(('renew',request(base+'/activate',{'session_id':sid,'event_id':str(mid)})));renewed_commit.set()
+                with patch.object(finance_module,'preflight_metadata',held_preflight):
+                    committing=threading.Thread(target=commit_request);committing.start();self.assertTrue(entered_commit.wait(5))
+                    renewing=threading.Thread(target=renew_during_commit);renewing.start();self.assertFalse(renewed_commit.wait(.15))
+                    release_commit.set();committing.join(15);renewing.join(15)
+                self.assertFalse(committing.is_alive());self.assertFalse(renewing.is_alive())
+                flight_map=dict(flight_results);self.assertEqual(flight_map['commit'][0],200,flight_map);self.assertEqual(flight_map['renew'][0],200,flight_map)
+                flight_revision=flight_map['commit'][1]['payload']['revision']
+                code,flight=request(fbase+'/status',dict(upload_key='inflight',request_key='inflight-intent',pages=[1]));self.assertEqual(code,200,flight);flight_id=flight['payload']['request_id']
+                for op in ('approve_read','approve_processing','status'):
+                    code,flight=request(fbase+'/'+op,dict(request_id=flight_id));self.assertEqual(code,200,(op,flight))
+                self.assertEqual(flight['payload']['revision'],flight_revision)
+                with core.store._lock:self.assertEqual(core.store.conn.execute('SELECT count(*) FROM finance_initial_import_receipts').fetchone()[0],3)
+                # The same activation used by idle renewal must wait for an
+                # already admitted finance operation to release its lifecycle lock.
+                from unittest.mock import patch
+                from server.features.enterprise_finance.feature import HostFinance
+                entered=threading.Event(); release=threading.Event(); renewal_done=threading.Event(); concurrent=[]
+                original_call=HostFinance.call
+                def delayed(host,operation,args,auth):
+                    if operation=='list_materials':
+                        entered.set()
+                        if not release.wait(5): raise RuntimeError('test timeout')
+                    return original_call(host,operation,args,auth)
+                def list_request():concurrent.append(('list',request('/api/features/enterprise_finance/materials')[0]))
+                def renew_request():
+                    concurrent.append(('renew',request(base+'/activate',{'session_id':sid,'event_id':str(mid)})[0]));renewal_done.set()
+                with patch.object(HostFinance,'call',delayed):
+                    first_thread=threading.Thread(target=list_request);first_thread.start();self.assertTrue(entered.wait(5))
+                    renewal_thread=threading.Thread(target=renew_request);renewal_thread.start();self.assertFalse(renewal_done.wait(.15))
+                    release.set();first_thread.join(10);renewal_thread.join(10)
+                self.assertFalse(first_thread.is_alive());self.assertFalse(renewal_thread.is_alive())
+                self.assertEqual(dict(concurrent),{'list':200,'renew':200})
+                # An explicit document revoke remains denied and absent even
+                # across a later same-generation activation.
+                from dataclasses import replace
+                from assisthub_core.enterprise_auth.grants import AuthoritySnapshot
+                revoked_doc=result['payload']['document_id']; snapshot=enterprise._authority.current()
+                revoked=tuple(replace(g,revoked=True) if (g.object_kind,g.object_id,g.action)==('financial_document',revoked_doc,'read') else g for g in snapshot.grants)
+                enterprise._authority.replace(AuthoritySnapshot('owner',True,revoked))
+                code,visible=request('/api/features/enterprise_finance/materials');self.assertEqual(code,200,visible)
+                self.assertNotIn(revoked_doc,[item['document_id'] for item in visible['payload']])
+                self.assertEqual(request(fbase+'/status',dict(upload_key='upload1',request_key='import1',pages=[1]))[0],403)
+                self.assertEqual(request(base+'/activate',{'session_id':sid,'event_id':str(mid)})[0],200)
+                self.assertTrue(any(g.revoked for g in enterprise._authority.current().grants if (g.object_kind,g.object_id,g.action)==('financial_document',revoked_doc,'read')))
                 live_identity[0]=HostIdentity('other','default',account,'shared',1)
                 self.assertEqual(request(base+'/context')[0],403)
                 live_identity[0]=identity

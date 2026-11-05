@@ -111,7 +111,7 @@ class ProductRuntime:
         paths = [str(tools), str(kernel), str(backend/'deploy/hermes'), str(backend/'deploy/hermes/plugins'), str(self.frontend)]
         sys.path[:0] = paths
         self._setenv('PYTHONPATH', os.pathsep.join(paths + [str(backend), str(backend/'core'), os.environ.get('PYTHONPATH','')]))
-        self._setenv('HOME', home); self._setenv('HERMES_HOME', home)
+        self._setenv('HERMES_HOME', home)
         self._setenv('TERMINAL_CWD', workspace)
         self._setenv(provider_keys[config['provider']], key)
         try:

@@ -252,3 +252,17 @@ test('152 COMPLETE acknowledgement allows a fresh current-revision read',async()
 });
 
 test('locale switch during pending revision preserves selected document, draft and request',async()=>{let resolve,calls=0;const api=apiFor(()=>{calls++;return new Promise(r=>resolve=r)});const {root,unmount}=await setup(api);const input=tag(root,'textarea');input.value='draft unchanged';const pending=find(root,'提交修订').click();assert.equal(calls,1);const retry=find(root,'恢复未确认修订');assert.equal(retry.disabled,true);document.documentElement.lang='en';document.events.get('mimi:language')();assert.equal(tag(root,'textarea'),input);assert.equal(input.value,'draft unchanged');assert.ok(find(root,'Report · 1'));assert.equal(retry.textContent,'Recover unconfirmed revision');assert.equal(calls,1);document.documentElement.lang='zh';document.events.get('mimi:language')();resolve({version:'c-f/1.0',outcome:'unknown',payload:null,reason:'synthetic'});await pending;assert.equal(calls,1);unmount();assert.equal(document.events.has('mimi:language'),false)});
+test('owned selection and unsent text survive remount without writing revision',async()=>{
+  const session=store(), previous=document.defaultView;document.defaultView={sessionStorage:session};
+  try {
+    let writes=0;const api=apiFor(async r=>{writes++;return ok(receipt(r))});
+    const owner={customer:'c',principal:'p',session:'s',generation:1};
+    const first=new Node('root');first.ownerDocument=document;
+    const off=mountMaterials(first,{mode:'live',api,operationStore:store(),intentScope:owner,profile:'default'});
+    await tick();await find(first,'Report · 1').click();
+    const input=tag(first,'textarea');input.value='  Ω preserved\n原文  ';input.listeners.input();
+    off();const second=new Node('root');second.ownerDocument=document;
+    mountMaterials(second,{mode:'live',api,operationStore:store(),intentScope:owner,profile:'default'});
+    await tick();await tick();assert.equal(tag(second,'textarea').value,'  Ω preserved\n原文  ');assert.equal(writes,0);
+  } finally {document.defaultView=previous;}
+});

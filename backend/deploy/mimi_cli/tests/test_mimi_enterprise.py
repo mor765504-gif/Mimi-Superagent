@@ -103,5 +103,32 @@ class FactReceiptTests(unittest.TestCase):
             initial_import_status(fixture.repo, wrong, 'request', fixture.intent, 'customer:doc', allowed)
 
 
+class DurableDocumentRevocationTests(unittest.TestCase):
+    def test_explicit_document_revoke_survives_core_reopen(self):
+        import uuid
+        from datetime import datetime, timedelta, timezone
+        from dataclasses import replace
+        from assisthub_core.enterprise_auth.grants import Grant,AuthoritySnapshot,FencedAuthorityPort
+        from deploy.mimi_cli.mimi_enterprise import MimiEnterprise
+        from deploy.mimi_cli.mimi_enterprise_finance import install_revocation_journal,is_revoked
+        with tempfile.TemporaryDirectory(prefix='mrev-',dir='/private/tmp') as td:
+            root=Path(td);account=str(uuid.uuid4())
+            for phase in ('revoke','reopen'):
+                owner=MimiEnterprise(root,'owner','default',account)
+                core=CoreServer(root/'db',root/'blobs',root/'core.sock',host_socket_path=root/'host.sock',material_turn_verifier=owner.material_turn_verifier)
+                owner.bind_core(core);core.start()
+                try:
+                    grant=Grant(account,'owner','owner','financial_document','upload-document','read',datetime.now(timezone.utc)+timedelta(minutes=5),False)
+                    authority=FencedAuthorityPort(AuthoritySnapshot('owner',True,()),core.notification_fence)
+                    install_revocation_journal(owner,authority)
+                    if phase=='revoke':
+                        authority.replace(AuthoritySnapshot('owner',True,(replace(grant,revoked=True),)))
+                    else:
+                        self.assertTrue(is_revoked(owner,'upload-document','read'))
+                        with self.assertRaises(PermissionError):authority.replace(AuthoritySnapshot('owner',True,(grant,)))
+                finally:
+                    owner.close();core.stop()
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -33,7 +33,7 @@ function coordinator(store, scope, key = storageKey, binding = null) {
 // The first wrapper remains the store for that scope and must remain usable.
 // Without an explicit scope, the Storage object itself is the scope. This does
 // not coordinate separate JS realms or provide cross-tab/process locking.
-export function mountMaterials(root, {mode, api, operationStore = globalThis.sessionStorage, operationScope = operationStore, recoveryScope = null, intentScope = null, onSelection = () => {}} = {}) {
+export function mountMaterials(root, {mode, api, operationStore = globalThis.sessionStorage, operationScope = operationStore, recoveryScope = null, intentScope = null, onSelection = () => {}, onReauthorize = null, profile = null} = {}) {
   const uiError=key=>Object.assign(new Error(key),{financeCopyKey:key});
   const initialError=(zh,en)=>new Error(language(root.ownerDocument)==='en'?en:zh);
   if (!['fixture', 'live'].includes(mode)) throw initialError('必须指定 fixture 或 live 模式','Fixture or live mode is required');
@@ -49,7 +49,11 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
   const scoped = owner ? coordinator(operationStore,operationScope,scopedKey,owner) : null;
   const binding = recovery ? owner : null;
   const review = createReview(api), ops = recovery ? scoped : legacy, other = owner ? (recovery ? legacy : scoped) : null;
-  let selected = null, generation = 0, destroyed = false, reading = false;
+  let selected = null, generation = 0, destroyed = false, reading = false, restoreSelection = true;
+  let localSession=null;try { localSession=root.ownerDocument?.defaultView?.sessionStorage || null; } catch {}
+  const localScope = owner && typeof profile==='string' && profile ? [owner.customer,owner.principal,profile,owner.session,mode] : null;
+  const selectionKey = localScope && localSession ? 'finance-selected-document-v1:'+JSON.stringify(localScope) : null;
+  const draftKey = cell => 'finance-cell-draft-v1:'+JSON.stringify([...localScope,cell.document_id,cell.revision,cell.page,cell.table,cell.row,cell.column]);
   const blocked = () => Boolean(ops.problem || ops.record || ops.busy || (other && (other.problem || other.record || other.busy)));
   const el = (tag, text, parent = root) => { const n = document.createElement(tag); if (text != null) n.textContent = text; parent.appendChild(n); return n; };
   const doc=root.ownerDocument || globalThis.document, t=translator({"财务资料":["财务资料","Financial materials"],"原文服务未配置":["原文服务未配置","Source service not configured"],"未确认的修订及其内容保存在本标签页的会话存储中，用于恢复提交。":["未确认的修订及其内容保存在本标签页的会话存储中，用于恢复提交。","Unconfirmed revisions and their content are stored in this tab for recovery."],"刷新资料":["刷新资料","Refresh materials"],"确认并继续":["确认并继续","Confirm and continue"],"检查修订状态":["检查修订状态","Check revision status"],"继续此处理":["继续此处理","Continue this operation"],"恢复未确认修订":["恢复未确认修订","Recover unconfirmed revision"],"没有可核对的单元格":["没有可核对的单元格","No cells to review"],"打开原文位置":["打开原文位置","Open source location"],"提交修订":["提交修订","Submit revision"],"旧版修订记录未绑定当前身份，不能用于新恢复":["旧版修订记录未绑定当前身份，不能用于新恢复","Legacy revision is not bound to this identity and cannot be recovered here"],"如需恢复旧修订，请使用原请求键并重新取得当前授权":["如需恢复旧修订，请使用原请求键并重新取得当前授权","To recover an old revision, use its original request key and obtain current authorization"],"无法读取旧版修订记录":["无法读取旧版修订记录","Cannot read legacy revision"],"存在另一模式的未完成修订，请回到原模式处理":["存在另一模式的未完成修订，请回到原模式处理","An unfinished revision belongs to another mode; return to that mode"],"已确认该修订未应用；可以重新编辑":["已确认该修订未应用；可以重新编辑","Revision confirmed not applied; you can edit again"]},doc), labels=new Map();
@@ -157,12 +161,28 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
       if (destroyed || token !== generation) return;
       statusSet(items.length ? '' : '暂无资料');
       for (const item of items) { const b = el('button', `${item.title} · ${item.revision}`, list); b.addEventListener('click', () => open(item)); }
+      if (restoreSelection) {
+        restoreSelection=false;
+        let saved=null; try { saved=selectionKey && JSON.parse(localSession.getItem(selectionKey) || 'null'); } catch {}
+        const previous=saved && items.find(x=>x.document_id===saved.document_id && x.revision===saved.revision);
+        if(previous) await open(previous);
+      }
       return items;
     } catch (e) { if (!destroyed && token === generation) error(e); }
   }
   async function open(item) {
     const token = ++generation; selected = null; onSelection(null); detail.replaceChildren();
     if (owner && blocked()) { statusSet("请先确认修订状态"); return; }
+    if (selectionKey) { try { localSession.setItem(selectionKey,JSON.stringify({document_id:item.document_id,revision:item.revision})); } catch { statusSet('无法保存修订状态；请恢复会话存储'); return; } }
+    if (item.reauthorize) {
+      if (typeof onReauthorize !== 'function') { statusSet('原文服务未配置'); return; }
+      const note=el('p','',detail);
+      bind(note,()=>note.textContent=languageText('读取此资料需要重新确认原文和处理授权。','Reading this document requires renewed source and processing authorization.'));
+      const button=el('button','',detail);button.type='button';
+      bind(button,()=>button.textContent=languageText('重新授权此资料','Reauthorize this document'));
+      button.addEventListener('click',()=>{try{onReauthorize(item.reauthorize,{document_id:item.document_id,revision:item.revision});}catch(e){error(e);}});
+      return;
+    }
     statusSet("加载原文…");
     reading=true;
     try {
@@ -179,7 +199,11 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
         source.setAttribute('data-finance-operation','original_open');
         source.disabled = typeof api.openSource !== 'function'; if (source.disabled) bind(source,()=>source.title=t('原文服务未配置'));
         source.addEventListener('click', async () => { if (owner && blocked()) { statusSet("请先确认修订状态"); return; } try { await review.openSource(cell); if (!destroyed && token === generation) statusSet("已打开原文位置"); } catch (e) { if (!destroyed && token === generation) error(e); } });
-        const input = el('textarea', null, row); input.value = cell.text; bind(input,()=>input.setAttribute('aria-label',local('修订内容')));
+        const input = el('textarea', null, row);
+        try { const draft=localScope && localSession ? localSession.getItem(draftKey(cell)) : null; input.value=draft === null || draft === false ? cell.text : draft; }
+        catch { input.value=cell.text; statusSet('无法读取当前资料'); }
+        input.addEventListener('input',()=>{if(!localScope || !localSession)return;try{localSession.setItem(draftKey(cell),input.value);}catch{statusSet('无法保存修订状态；请恢复会话存储');}});
+        bind(input,()=>input.setAttribute('aria-label',local('修订内容')));
         const save = ui('button', '提交修订', row);
         save.setAttribute('data-finance-operation','revise');
         save.addEventListener('click', async () => {
@@ -195,5 +219,6 @@ export function mountMaterials(root, {mode, api, operationStore = globalThis.ses
   refresh.addEventListener('click', load); load();
   const dispose = () => { destroyed = true; generation++; doc?.removeEventListener?.('mimi:language',onLanguage);labels.clear();dynamic.clear(); ops.listeners.delete(changed); other?.listeners.delete(changed); root.replaceChildren(); };
   dispose.refresh = load;
+  dispose.open = open;
   return dispose;
 }
