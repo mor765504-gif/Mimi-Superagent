@@ -1,5 +1,6 @@
 """Controlled executor; actual Core/C1, native Store/Runtime and UI routes."""
 import asyncio
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -23,8 +24,16 @@ from server.features.workshop_hold_stop.feature import register as hold_routes
 from server.features.org_formal.feature import register as formal_routes
 from server.features.org_actual.feature import register as actual_routes
 from server.features.workshop_accept.feature import register as acceptance_routes
+from server.features.workshop_deliver.feature import register as delivery_routes
+from server.features.workshop_flags.feature import register as flags_routes
 from deploy.mimi_cli.mimi_workshop import build
 from server.shared.workshop_control import WorkshopError
+
+
+def commit_fixture(repo):
+    subprocess.run(['git','-C',str(repo),'add','--all'],check=True)
+    subprocess.run(['git','-C',str(repo),'-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+                    'commit','-qm','fixture'],check=True)
 
 
 class Executor:
@@ -110,6 +119,7 @@ class BridgeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); repo=root/'repo'; repo.mkdir(); (repo/'input.txt').write_text('ok')
             subprocess.run(['git','init','-q',str(repo)],check=True)
+            commit_fixture(repo)
             core=CoreStore(root/'core.db',root/'blobs'); conn=sqlite3.connect(root/'native.db',check_same_thread=False)
             migrate(conn); conn.commit(); store=Store(conn); epoch=store.acquire_writer('test')
             scope=('owner','default'); port=object(); identity={'authenticated':True,'principal':'owner','profile':'default'}
@@ -131,7 +141,7 @@ class BridgeTest(unittest.TestCase):
             runtime.record_native_event(dict(event_id='finish',attempt_id=attempt['attempt_id'],native_ref=attempt['native_ref'],native_seq=1,kind='execution_finished',evidence_ref='controlled',receipt_id='r',result_ref='result',basis=attempt['basis'],receipt={'results':[{'status':'completed','summary':'controlled'}]}))
             runtime.record_native_event(dict(event_id='quiet',attempt_id=attempt['attempt_id'],native_ref=attempt['native_ref'],native_seq=2,kind='execution_quiet',evidence_ref='controlled'))
             self.assertFalse(store.get('results',store.get('tasks',tid)['result_id'])['verified'])
-            options,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}},acceptance={'inputs':['input.txt'],'checks':{'real-check':[sys.executable,'-c',"from pathlib import Path; assert Path('input.txt').read_text() == 'ok'"]}})
+            options,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}},acceptance={'base_ref':'HEAD','inputs':['input.txt'],'checks':{'real-check':[sys.executable,'-c',"from pathlib import Path; assert Path('input.txt').read_text() == 'ok'"]}})
             control=options['services']['workshop_control']; loop=asyncio.new_event_loop(); thread=threading.Thread(target=loop.run_forever,daemon=True); thread.start(); runtime._loop=loop
             try:
                 view=control.call('workshop_accept.current',{'repo_id':'local','task_id':tid},identity)
@@ -213,10 +223,16 @@ class BridgeTest(unittest.TestCase):
                 hold=dict(repo_id='local',task_id=tid,expected_revision=snapshot['revision'],request_key='hold',reason='test')
                 self.assertTrue(control.call('hold',hold,auth)['admission_held'])
                 self.assertTrue(control.call('hold',hold,auth)['admission_held'])
-                snapshot=control.call('snapshot',{'repo_id':'local'},auth)
-                self.assertTrue(snapshot['tasks'][0]['admission_held'])
-                resume_hold=dict(repo_id='local',task_id=tid,expected_revision=snapshot['revision'],request_key='release-hold')
-                self.assertEqual(control.call('resume',resume_hold,auth)['state'],'WAIT_QUIET')
+                def hold_resume():
+                    snapshot=control.call('snapshot',{'repo_id':'local'},auth)
+                    self.assertTrue(snapshot['tasks'][0]['admission_held'])
+                    body=dict(repo_id='local',task_id=tid,expected_revision=snapshot['revision'],request_key='release-hold')
+                    try: return body,control.call('resume',body,auth)
+                    except WorkshopError as exc:
+                        if exc.code=='STALE_STATE': return None
+                        raise
+                resume_hold,hold_response=until(hold_resume)
+                self.assertEqual(hold_response['state'],'WAIT_QUIET')
                 body['expected_revision']=control.call('snapshot',{'repo_id':'local'},auth)['revision']
                 with self.assertRaises(Exception): control.call('stop',body,dict(auth,profile='other'))
                 with self.assertRaises(WorkshopError): control.call('stop',dict(body,pid=123),auth)
@@ -283,7 +299,40 @@ class BridgeTest(unittest.TestCase):
                 self.assertEqual(store.get('tasks',tid)['current_attempt'],newer)
                 loop.call_soon_threadsafe(executor.stop_gates[newer].set)
                 until(lambda: store.get('attempts',newer)['quiet'])
-                until(lambda: store.get('tasks',tid)['current_attempt'] != newer)
+                third=until(lambda: (x if (x:=store.get('tasks',tid)['current_attempt'])!=newer else None))
+                until(lambda: store.get('attempts',third)['phase']=='RUNNING')
+                third_row=store.get('attempts',third)
+                runtime.record_native_event(dict(event_id='controlled-error',attempt_id=third,native_ref=third_row['native_ref'],native_seq=5,
+                    kind='execution_error',evidence_ref='controlled-error-ref',retry_state='failed'))
+                incidents=control.call('read_ui_incidents',{'repo_id':'local'},auth)['incidents']
+                flag=next(i for i in incidents if i['incident_id']=='native-event:controlled-error')
+                decision=control.call('record_ui_decision',dict(repo_id='local',incident_id=flag['incident_id'],expected_version=0,request_key='flag-redo',action='redo'),auth)
+                ref=decision['decision']['decision_ref']
+                self.assertIn(decision['effects'][ref]['status'],('pending','unknown'))
+                corrected=control.call('correct_ui_decision',dict(repo_id='local',incident_id=flag['incident_id'],expected_version=1,
+                    request_key='flag-correct',supersedes=ref,reason='correction'),auth)
+                self.assertIn(ref,corrected['effects'])
+                def stop_third():
+                    snap=control.call('snapshot',{'repo_id':'local'},auth)
+                    try: return control.call('stop',dict(repo_id='local',task_id=tid,attempt_id=third,expected_revision=snap['revision'],request_key='stop-third'),auth)
+                    except WorkshopError as exc:
+                        if exc.code=='STALE_STATE': return None
+                        raise
+                until(stop_third); until(lambda: third in executor.stop_gates)
+                loop.call_soon_threadsafe(executor.stop_gates[third].set)
+                until(lambda: store.get('attempts',third)['quiet'])
+                with patch.object(control,'_on_native_loop',side_effect=lost_ack):
+                    ambiguous=control.call('resume_ui_redo',dict(repo_id='local',decision_ref=ref),auth)
+                self.assertEqual(ambiguous['status'],'unknown')
+                def flag_finished():
+                    r=control.call('resume_ui_redo',dict(repo_id='local',decision_ref=ref),auth)
+                    return r if r['status']=='accepted' else None
+                effect=until(flag_finished)
+                self.assertTrue(effect['related_op_ref'])
+                history=control.call('read_ui_decisions',dict(repo_id='local',incident_id=flag['incident_id']),auth)
+                self.assertEqual(history['current']['action'],'correct')
+                self.assertEqual(history['effects'][ref]['status'],'accepted')
+                self.assertTrue(any(i['incident_id']==flag['incident_id'] for i in control.call('read_ui_incidents',{'repo_id':'local'},auth)['incidents']))
                 self.assertEqual((repo/'data.txt').read_text(),'read-only')
                 with self.assertRaises(Exception): control.call('workshop_redo.redo',dict(redo,task_spec={'goal':'forged'}),auth)
                 c1.revoke(port,route['route_id'],route['revision'])
@@ -301,8 +350,13 @@ class BridgeTest(unittest.TestCase):
     def test_core_c1_native_routes_and_revocation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); repo = root/'repo'; repo.mkdir()
-            (repo/'check.txt').write_text('expected')
-            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            subprocess.run(['git', 'init', '-q', '-b', 'main', str(repo)], check=True)
+            (repo/'baseline.txt').write_text('base')
+            commit_fixture(repo)
+            base_commit=subprocess.run(['git','-C',str(repo),'rev-parse','HEAD'],check=True,stdout=subprocess.PIPE,text=True).stdout.strip()
+            bare=root/'target.git'; subprocess.run(['git','clone','-q','--bare',str(repo),str(bare)],check=True)
+            (repo/'check.txt').write_text('expected'); commit_fixture(repo)
+            subprocess.run(['git','-C',str(repo),'push','-q',str(bare),'HEAD:refs/heads/staging'],check=True)
             core = CoreStore(root/'core.db', root/'blobs')
             conn = sqlite3.connect(root/'native.db'); migrate(conn); conn.commit()
             store = Store(conn); epoch = store.acquire_writer('controlled')
@@ -336,7 +390,7 @@ class BridgeTest(unittest.TestCase):
                 store.put('tasks',tid,task)
             base=dict(attempt_id=a['attempt_id'],native_ref=a['native_ref'],native_seq=1,evidence_ref='controlled-evidence')
             runtime.record_native_event(dict(base,event_id='start',kind='execution_started'))
-            check_config=dict(inputs=['check.txt'],checks={'read-check':[sys.executable,'-c',"from pathlib import Path; assert Path('check.txt').read_text() == 'expected'"]})
+            check_config=dict(base_ref=base_commit,inputs=['check.txt'],checks={'read-check':[sys.executable,'-c',"from pathlib import Path; assert Path('check.txt').read_text() == 'expected'"]})
             options,cleanup=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{'source_profile':'default'}},acceptance=check_config)
             absent = root/'not-a-repo'; absent.mkdir()
             with self.assertRaisesRegex(ValueError,'configure_workspace_git_root'):
@@ -344,7 +398,7 @@ class BridgeTest(unittest.TestCase):
             self.assertFalse((absent/'.git').exists())
             app=App(services={**options['services'],'org_formal':options['registry']})
             app.set_auth_provider(lambda request: auth if active[0] else None)
-            for register in (redo_routes,hold_routes,formal_routes,actual_routes,acceptance_routes): register(app)
+            for register in (redo_routes,hold_routes,formal_routes,actual_routes,acceptance_routes,delivery_routes,flags_routes): register(app)
             def request(method,path,data=None,query=None): return app.handle(Request(method,path,query or {},{},json=data))[1]
             snap=request('GET','/api/features/workshop_redo/tasks')
             self.assertEqual(snap['tasks'][0]['spec']['task_id'],tid)
@@ -361,19 +415,78 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(result['result']['verification'],'verified')
             self.assertEqual(result,request('POST','/api/features/workshop_redo/collect',body))
             runtime.record_native_event(dict(base,event_id='quiet',kind='execution_quiet'))
+            from mimi_orchestration.contracts import stable_id
+            legacy_key='old-file-only'; legacy_request={'repo_id':'local','task_id':tid,'request_key':legacy_key}
+            legacy_record={'state':'ACCEPTED','combined_sha':'sha256:controlled-old','checks':[{'status':'PASS'}],'evidence_refs':['old-ref']}
+            import json
+            with closing(sqlite3.connect(options['services']['workshop_control'].journal_path)) as db, db:
+                db.execute('INSERT INTO acceptance VALUES (?,?,?,?)',(stable_id('native-accept',list(scope),'local',legacy_key),tid,json.dumps(legacy_request),json.dumps(legacy_record)))
             view=request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})
+            self.assertFalse(view['accepted']); self.assertEqual(view['legacy_receipts'][0]['state'],'STALE')
+            self.assertEqual(view['legacy_receipts'][0]['evidence_refs'],['old-ref'])
             accept=dict(task_id=tid,attempt_id=a['attempt_id'],request_key='accept',expected_revision=view['expected_revision'],
                         base_sha=view['base_sha'],candidate_sha=view['candidate_sha'],acceptance_refs=view['acceptance_refs'])
             accepted=request('POST','/api/features/workshop_accept/dispatch',accept)
             self.assertTrue(accepted['accepted']); self.assertEqual(accepted['checks'][0]['status'],'PASS')
+            commit=subprocess.run(['git','-C',str(repo),'rev-parse','HEAD'],check=True,stdout=subprocess.PIPE,text=True).stdout.strip()
+            self.assertEqual(accepted['combined_sha'],commit)
+            self.assertEqual(accepted['base_sha'],base_commit)
+            self.assertTrue(accepted['file_manifest_sha'].startswith('sha256:'))
+            preview=request('POST','/api/features/workshop_deliver/preview',{'task_id':tid})
+            self.assertFalse(preview['configured']); self.assertEqual(preview['reason'],'TARGET_UNCONFIGURED')
+            self.assertEqual(request('POST','/api/features/workshop_deliver/execute',{'task_id':tid})['error']['code'],'TARGET_UNCONFIGURED')
+            deliver_options,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}},acceptance=check_config,delivery={'git_dir':str(bare),'target_ref':'refs/heads/main'})
+            app.services.update(deliver_options['services'])
+            described=request('GET','/api/features/workshop_deliver/binding',query={'task_id':[tid]})
+            operation={k:described[k] for k in ('task_id','request_key','run_id','op_id','target_ref','action_ref','expected_target_version')}
+            subprocess.run(['git','--git-dir',str(bare),'update-ref','refs/heads/main',commit],check=True)
+            stale=request('POST','/api/features/workshop_deliver/execute',operation)
+            self.assertEqual(stale['error']['code'],'TARGET_CHANGED')
+            subprocess.run(['git','--git-dir',str(bare),'update-ref','refs/heads/main',described['expected_target_version']],check=True)
+            delivery_port=deliver_options['services']['workshop_control'].delivery; real_git=delivery_port._git
+            def lost_git_ack(*args,**kwargs):
+                result=real_git(*args,**kwargs)
+                if args[:2]==('update-ref','--stdin'): raise subprocess.TimeoutExpired('controlled-lost-ack',1)
+                return result
+            with patch.object(delivery_port,'_git',side_effect=lost_git_ack):
+                delivered=request('POST','/api/features/workshop_deliver/execute',operation)
+            self.assertTrue(delivered['delivered']); self.assertEqual(delivered['observed_version'],commit)
+            reopened_delivery,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}},acceptance=check_config,delivery={'git_dir':str(bare),'target_ref':'refs/heads/main'})
+            app.services.update(reopened_delivery['services'])
+            self.assertTrue(request('POST','/api/features/workshop_deliver/reconcile',operation)['delivered'])
+            self.assertEqual(request('GET','/api/features/workshop_deliver/artifacts',query={'task_id':[tid]})['items'][0]['output_ref'],result['result']['result_ref'])
+            self.assertEqual(request('GET','/api/features/workshop_deliver/runs',query={'task_id':[tid]})['run_id'],described['run_id'])
+            from engineering.parallel_control.ui26_workshop_deliver import DeliveryMaterials, GithubMonitor
+            material_ref={'original_name':'controlled.txt','id':'controlled'}
+            class MaterialsFixture:
+                def call(self, operation, query, identity):
+                    return {'status':'registered','material_ref':material_ref} if operation=='lookup' else {'material_ref':material_ref,'content':'controlled'}
+            materials=DeliveryMaterials(MaterialsFixture(),lambda run,identity:[{'request_key':'controlled','output_ref':result['result']['result_ref']}])
+            github=GithubMonitor(lambda path,method='GET':{'observed':path,'method':method})
+            material_options,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}},acceptance=check_config,delivery={'git_dir':str(bare),'target_ref':'refs/heads/main'},delivery_materials=materials,delivery_github=github)
+            app.services.update(material_options['services'])
+            self.assertEqual(request('GET','/api/features/workshop_deliver/artifacts',query={'task_id':[tid]})['items'][0]['material_ref'],material_ref)
+            self.assertEqual(request('POST','/api/features/workshop_deliver/preview',{'task_id':tid,'material_ref':material_ref})['content'],'controlled')
+            self.assertEqual(request('GET','/api/features/workshop_deliver/artifact',query={'output_ref':[result['result']['result_ref']]})['item']['material_ref'],material_ref)
+            self.assertEqual(request('GET','/api/features/workshop_deliver/github',query={'task_id':[tid]})['method'],'GET')
+            app.services.update(options['services'])
             self.assertTrue(request('POST','/api/features/workshop_accept/dispatch',accept)['accepted'])
             reopened,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}},acceptance=check_config)
             app.services.update(reopened['services'])
             self.assertTrue(request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})['accepted'])
             (repo/'check.txt').write_text('changed')
             self.assertEqual(request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})['state'],'STALE')
+            app.services.update(reopened_delivery['services'])
+            self.assertTrue(request('POST','/api/features/workshop_deliver/reconcile',operation)['delivered'])
+            app.services.update(options['services'])
+            dirty_view=request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})
+            with self.assertRaises(Exception):
+                request('POST','/api/features/workshop_accept/dispatch',dict(accept,request_key='dirty',expected_revision=dirty_view['expected_revision'],base_sha=dirty_view['base_sha'],candidate_sha=dirty_view['candidate_sha'],acceptance_refs=dirty_view['acceptance_refs']))
             (repo/'check.txt').write_text('expected')
-            fail_config=dict(inputs=['check.txt'],checks={'fails':[sys.executable,'-c','raise SystemExit(3)'],
+            (repo/'later.txt').write_text('later'); commit_fixture(repo)
+            self.assertEqual(request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})['state'],'STALE')
+            subprocess.run(['git','-C',str(repo),'checkout','-q','--detach',commit],check=True)
+            fail_config=dict(base_ref=base_commit,inputs=['check.txt'],checks={'fails':[sys.executable,'-c','raise SystemExit(3)'],
                                                        'passes':[sys.executable,'-c','pass'], 'unrun':['/no-such-check-executable']})
             failed_options,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{'source_profile':'default'}},acceptance=fail_config)
             app.services.update(failed_options['services'])
@@ -381,7 +494,7 @@ class BridgeTest(unittest.TestCase):
             view=request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})
             failed=request('POST','/api/features/workshop_accept/dispatch',dict(accept,request_key='failure',expected_revision=view['expected_revision'],base_sha=view['base_sha'],candidate_sha=view['candidate_sha'],acceptance_refs=view['acceptance_refs']))
             self.assertFalse(failed['accepted']); self.assertEqual([c['status'] for c in failed['checks']],['FAIL','PASS','UNKNOWN'])
-            change_config=dict(inputs=['check.txt'],checks={'source-change':[sys.executable,'-c',"from pathlib import Path; import sys; Path(sys.argv[1]).write_text('changed during check')",str(repo/'check.txt')]})
+            change_config=dict(base_ref=base_commit,inputs=['check.txt'],checks={'source-change':[sys.executable,'-c',"from pathlib import Path; import sys; Path(sys.argv[1]).write_text('changed during check')",str(repo/'check.txt')]})
             changing,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}},acceptance=change_config)
             app.services.update(changing['services']); view=request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})
             changed=request('POST','/api/features/workshop_accept/dispatch',dict(accept,request_key='source-change',expected_revision=view['expected_revision'],base_sha=view['base_sha'],candidate_sha=view['candidate_sha'],acceptance_refs=view['acceptance_refs']))
@@ -415,6 +528,15 @@ class BridgeTest(unittest.TestCase):
             new_version=request('GET','/api/features/workshop_redo/tasks')['revision']
             unverified=request('POST','/api/features/workshop_redo/collect',dict(body,request_key='unverified',expected_version=new_version))
             self.assertEqual(unverified['result']['verification'],'unverified')
+            incident=request('GET','/api/features/workshop_flags/incidents')['incidents'][0]
+            decision_body=dict(request_key='flag-one',incident_id=incident['incident_id'],expected_version=0,action='ok')
+            decision=request('POST','/api/features/workshop_flags/decisions',decision_body)
+            self.assertEqual(request('POST','/api/features/workshop_flags/decisions',decision_body)['decision'],decision['decision'])
+            correction=request('POST','/api/features/workshop_flags/corrections',dict(request_key='flag-correct',incident_id=incident['incident_id'],expected_version=1,supersedes=decision['decision']['decision_ref'],reason='revise'))
+            self.assertEqual(correction['history'][1]['supersedes'],decision['decision']['decision_ref'])
+            flags_reopened,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}})
+            app.services.update(flags_reopened['services'])
+            self.assertEqual(len(request('GET','/api/features/workshop_flags/decisions',query={'incident_id':[incident['incident_id']]})['history']),2)
             restored_checks,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}},acceptance=check_config)
             app.services.update(restored_checks['services'])
             view=request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})
@@ -424,6 +546,8 @@ class BridgeTest(unittest.TestCase):
             with self.assertRaises(Exception): request('POST','/api/features/workshop_redo/collect',body)
             c1.revoke(port,route['route_id'],route['revision'])
             self.assertEqual(request('GET','/api/features/workshop_redo/tasks')['tasks'],[])
+            with self.assertRaises(WorkshopError):
+                reopened_delivery['services']['workshop_control'].call('delivery.reconcile',dict(operation,repo_id='local'),auth)
             active[0]=False
             with self.assertRaises(Exception): request('GET','/api/features/workshop_redo/tasks')
             cleanup(); conn.close(); core.close()

@@ -126,7 +126,13 @@ class NativeWorkshop:
                    'inspect': {'repo_id', 'task_id', 'attempt_id', 'expected_revision', 'request_key'},
                    'release': {'repo_id', 'task_id', 'attempt_id', 'expected_revision', 'request_key'},
                    'workshop_accept.current': {'repo_id', 'task_id', 'attempt_id'},
-                   'workshop_accept.dispatch': {'repo_id', 'task_id', 'attempt_id', 'request_key', 'expected_revision', 'base_sha', 'candidate_sha', 'acceptance_refs'}}
+                   'workshop_accept.dispatch': {'repo_id', 'task_id', 'attempt_id', 'request_key', 'expected_revision', 'base_sha', 'candidate_sha', 'acceptance_refs'},
+                   'read_ui_incidents': {'repo_id'}, 'read_ui_decisions': {'repo_id','incident_id'},
+                   'record_ui_decision': {'repo_id','request_key','incident_id','expected_version','action'},
+                   'correct_ui_decision': {'repo_id','request_key','incident_id','expected_version','supersedes','reason'},
+                   'resume_ui_redo': {'repo_id','decision_ref'},
+                   **{name: {'repo_id','task_id','session_id','request_key','run_id','op_id','target_ref','action_ref','expected_target_version','material_ref','output_ref'}
+                      for name in ('delivery.describe','delivery.execute','delivery.reconcile','delivery.artifacts','delivery.resolve_artifact','delivery.preview','delivery.runs','delivery.github_status','delivery.github_refresh')}}
         if operation not in allowed:
             raise WorkshopError(503, 'NATIVE_OPERATION_UNAVAILABLE', 'Operation is not bound in this slice')
         if set(payload) - allowed[operation]:
@@ -135,6 +141,10 @@ class NativeWorkshop:
             if getattr(self, 'acceptance', None) is None:
                 raise WorkshopError(503, 'ACCEPTANCE_UNCONFIGURED', 'Trusted project checks are not configured')
             return self.acceptance.call(operation, payload, identity)
+        if operation in ('read_ui_incidents','read_ui_decisions','record_ui_decision','correct_ui_decision','resume_ui_redo'):
+            return self.flags.call(operation,payload,identity)
+        if operation.startswith('delivery.'):
+            return self.delivery.call(operation,payload,identity)
         revision, tasks, attempts, events, results = self._read(identity)
         observed_at = time.time()
         rows = []
@@ -400,7 +410,7 @@ class NativeOrganization:
                     registry_version=registry['version'], seats=registry['seats'], history=history, proposals=[], decisions=[])
 
 
-def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_dir, execution_profiles, acceptance=None):
+def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_dir, execution_profiles, acceptance=None, delivery=None, delivery_materials=None, delivery_github=None):
     """Return (application_options, cleanup); profiles are trusted declarations.
 
     Use after C1 host exists. For an existing app, install returned services into
@@ -439,6 +449,12 @@ def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_d
                     registry_readers=[scope[0]])
     services = {'workshop_control':workshop, 'workshop_redo_repo_id':repo_id,
                 'org_actual':NativeOrganization(workshop, path, profile_seats)}
+    from deploy.mimi_cli.mimi_workshop_flags import NativeFlags
+    workshop.flags = NativeFlags(workshop)
+    services['workshop_flags_repo_id'] = repo_id
+    from deploy.mimi_cli.mimi_workshop_delivery import NativeDelivery
+    workshop.delivery = NativeDelivery(workshop, delivery, delivery_materials, delivery_github)
+    services['workshop_deliver_repo_id'] = repo_id
     if acceptance is not None:
         from deploy.mimi_cli.mimi_workshop_acceptance import NativeAcceptance
         workshop.acceptance = NativeAcceptance(workshop, state_dir=root, **acceptance)
