@@ -123,6 +123,36 @@ def hit_diagnostic(path):
     return None
 
 
+def join_diagnostic(path):
+    """Accept only fixed join phases and codes; never forward exception contents."""
+    phases = set('bootstrap home chat watch finance receipts chat_away export_away scope_switch revoke subject_switch narrow result'.split())
+    codes = {f'ASSERT_{n:02d}' for n in range(1, 32)} | set('TARGET_MISSING TARGET_OBSCURED WAIT_TIMEOUT CDP_ERROR RUNTIME_ERROR TYPE_ERROR SYNTAX_ERROR REFERENCE_ERROR OTHER_ERROR UNCAUGHT_ERROR'.split())
+    python_codes = {'CalledProcessError': 'PROCESS_EXIT', 'TimeoutExpired': 'PYTHON_TIMEOUT',
+                    'ModuleNotFoundError': 'PYTHON_MODULE_MISSING', 'FileNotFoundError': 'PYTHON_FILE_MISSING',
+                    'PermissionError': 'PYTHON_PERMISSION', 'AssertionError': 'PYTHON_ASSERTION'}
+    fallback = None
+    with path.open('r', encoding='utf-8', errors='replace') as stream:
+        for line in stream:
+            match = re.match(r'^(?:subprocess\.)?(CalledProcessError|TimeoutExpired|ModuleNotFoundError|FileNotFoundError|PermissionError|AssertionError)(?::|\s*$)', line)
+            if match:
+                fallback = {'phase': 'fixture', 'code': python_codes[match.group(1)], 'step': 0}
+            prefix = 'MCP_JOIN_DIAGNOSTIC '
+            if not line.startswith(prefix) or len(line) > 512:
+                continue
+            try:
+                data = json.loads(line[len(prefix):])
+                if not isinstance(data, dict) or set(data) != {'phase', 'code', 'step'}:
+                    continue
+                if type(data['phase']) is not str or data['phase'] not in phases or type(data['code']) is not str or data['code'] not in codes:
+                    continue
+                if type(data['step']) is not int or not 0 <= data['step'] <= 1000:
+                    continue
+                return json.dumps({k: data[k] for k in ('phase', 'code', 'step')}, separators=(',', ':'))
+            except (ValueError, TypeError):
+                continue
+    return json.dumps(fallback, separators=(',', ':')) if fallback else None
+
+
 def run_stage(name, command, timeout, *, root, env, output):
     log = output / (name + '.log')
     code = 1
@@ -158,6 +188,9 @@ def run_stage(name, command, timeout, *, root, env, output):
         print('  first meaningful: ' + (first or 'unclassified failure; inspect private local log'), flush=True)
         hit = hit_diagnostic(log)
         if hit: print('  hit diagnostic: ' + hit, flush=True)
+        if name == 'join':
+            join = join_diagnostic(log)
+            if join: print('  join diagnostic: ' + join, flush=True)
         print('  last context: ' + ('; '.join(recent) or 'no recognized diagnostic markers'), flush=True)
     else:
         print(f'PASS MCP {name}', flush=True)
