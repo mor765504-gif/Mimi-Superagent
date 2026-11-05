@@ -57,7 +57,7 @@ def _secret(path, minimum):
     return data
 
 
-def build(core_host, root, state_root, *, config=None, application_options=None):
+def build(core_host, root, state_root, *, config=None, application_options=None, application_options_factory=None, current_identity=None):
     from server.features.target_role.hermes import HermesClient
     from server.shared.ui26_host import create_application
     from deploy.mimi_cli.ui26_profile_transport import ProfileTransport
@@ -94,7 +94,21 @@ def build(core_host, root, state_root, *, config=None, application_options=None)
         except (ValueError, TypeError):
             return None
     def identity_for(candidate):
-        return dict(identity) if candidate == selector else None
+        if candidate != selector:
+            return None
+        facts = dict(identity) if current_identity is None else current_identity(candidate)
+        if not isinstance(facts, dict) or facts.get('authenticated') is not True or (facts.get('principal'), facts.get('profile')) != scope:
+            return None
+        return {**facts, 'allowed_seats': list(cfg['bindings'])}
+    app_holder = {}
+    def shared_current(candidate):
+        app = app_holder.get('app')
+        return app.services['ui26.identity_for'](candidate) if app is not None else identity_for(candidate)
+    if application_options_factory is not None:
+        extra = application_options_factory(shared_current)
+        if not isinstance(extra, dict) or reserved.intersection(extra) or set(extra) & set(options):
+            raise ValueError('live_factory_duplicate_or_reserved_option')
+        options.update(extra)
     port = object()
     from deploy.hermes.ui26_connections_bridge import socket_path, BridgeError
     try:
@@ -119,6 +133,7 @@ def build(core_host, root, state_root, *, config=None, application_options=None)
         profile_config={'scopes': {scope: {'bindings': cfg['bindings'], 'config_revision': cfg['config_revision'],
              'native_port': port, 'clients': clients, 'issuer_id': cfg['issuer_id'], 'issuer_key': issuer_key}},
              'admission_transport': transport, 'lineage_verifier': verifier}, **options)
+    app_holder['app'] = app
     def local_login(password):
         return isinstance(password, str) and secrets.compare_digest(password.encode('utf-8'), token)
     app.services['local_login'] = local_login

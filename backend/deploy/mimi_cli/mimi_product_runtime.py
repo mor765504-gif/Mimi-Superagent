@@ -127,6 +127,9 @@ class ProductRuntime:
             self.core = CoreServer(root/'core.db', root/'blobs', root/'core.sock',
                 host_socket_path=root/'host.sock', tool_owner_ref='owner', tool_scope='shared',
                 memory_bindings={'owner-memory':grant}, material_turn_verifier=self.enterprise.material_turn_verifier)
+            from assisthub_core.ui26_owned_socket_recovery import OwnedSocketRecovery
+            recovery = OwnedSocketRecovery(self.core, root)
+            self.core.services.mimi_socket_recovery = recovery
             self.enterprise.bind_core(self.core)
             self.core.start()
             stage = root/'staging'; stage.mkdir(mode=0o700, exist_ok=True)
@@ -170,7 +173,7 @@ class ProductRuntime:
             with socket.socket() as probe:
                 probe.bind(('127.0.0.1',0)); port = probe.getsockname()[1]
             self.kernel = MimiKernel(host='127.0.0.1', port=port, api_key=bearer, owner='owner',
-                core_socket=root/'turn.sock', lineage_socket=root/'lineage.sock')
+                core_socket=root/'turn.sock', lineage_socket=root/'lineage.sock', socket_recovery=recovery)
             self._async(self.kernel.start())
             from server.live_factory import build
             origin = 'http://127.0.0.1:'+str(port)
@@ -209,7 +212,26 @@ class ProductRuntime:
                 raise ValueError('duplicate_enterprise_options')
             options.setdefault('services', {}).update(services)
             options.update(extra)
-            app, self.ui_cleanup = build(self.core.services, self.frontend, root, config=cfg, application_options=options)
+            from .mimi_personal_features import build as personal_build
+            personal_cleanup = None
+            def personal_options(current):
+                nonlocal personal_cleanup
+                personal_path = root/'personal-sources.json'
+                sources = json.loads(self._private(personal_path)) if personal_path.exists() else {}
+                extra_options, personal_cleanup = personal_build(current, profile={}, sources=sources, kernel_config=config_file)
+                return extra_options
+            def live_identity(selector):
+                if selector != 'live-owner' or not self.alive:
+                    return None
+                return dict(authenticated=True, principal='owner', profile='default')
+            app, self.ui_cleanup = build(self.core.services, self.frontend, root, config=cfg,
+                application_options=options, application_options_factory=personal_options, current_identity=live_identity)
+            if personal_cleanup is not None:
+                prior_cleanup = self.ui_cleanup
+                def cleanup_personal():
+                    try: personal_cleanup()
+                    finally: prior_cleanup()
+                self.ui_cleanup = cleanup_personal
             self.enterprise.bind_application(app)
             from deploy.mimi_cli.mimi_progress import install_managed_progress
             progress_cleanup = install_managed_progress(
@@ -224,6 +246,24 @@ class ProductRuntime:
                         old_cleanup()
             self.ui_cleanup = cleanup_ui
             app_holder['app'] = app
+            from .mimi_collaboration_features import OwnedBrowser
+            def authorize_browser(*, principal, profile, session_id):
+                current = app.services['ui26.identity_for']('live-owner')
+                if not current or current.get('authenticated') is not True or (principal, profile) != (current.get('principal'), current.get('profile')):
+                    return False
+                try:
+                    app.services['mimi_profiles'].call(current, 'resolve', session_id)
+                    return True
+                except Exception:
+                    return False
+            chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
+            browser = OwnedBrowser(authorize_browser, executable=str(chrome) if chrome.is_file() else None)
+            app.services['browser_runtime'] = browser
+            browser_prior_cleanup = self.ui_cleanup
+            def cleanup_browser():
+                browser.close()
+                browser_prior_cleanup()
+            self.ui_cleanup = cleanup_browser
             return app
         except BaseException:
             try: self.close()

@@ -257,7 +257,6 @@ KNOWN_UI26_SOURCE_FILES = (
     'core/assisthub_core/ui26_schema_workshop_hold_stop.sql',
     # Enterprise source siblings are recognized but are not part of the
     # installed Student/lifecycle closure. Pending fragments are not migrations.
-    'core/assisthub_core/enterprise_contracts.py',
     'core/assisthub_core/enterprise_meetings/actions.py',
     'core/assisthub_core/enterprise_meetings/action_repository.py',
     'core/assisthub_core/enterprise_meetings/actions.pending.sql',
@@ -330,6 +329,14 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'deploy/mimi_cli/mimi_product_runtime.py',
     'deploy/mimi_cli/mimi_setup_web.py',
     'deploy/mimi_cli/mimi_progress.py',
+    'deploy/mimi_cli/mimi_maintenance.py',
+    'deploy/mimi_cli/mimi_personal_features.py',
+    'deploy/mimi_cli/mimi_collaboration_features.py',
+    'core/assisthub_core/ui26_owned_socket_recovery.py',
+    'core/assisthub_core/enterprise_contracts.py',
+    'adapters/browser_runtime/engine.py',
+    'adapters/browser_runtime/host.py',
+    'adapters/browser_runtime/takeover.py',
     'core/assisthub_core/ui26_native_turn_transport.py',
     'deploy/mimi_cli/ui26_profile_transport.py',
     'deploy/hermes/ui26_native_turn.py',
