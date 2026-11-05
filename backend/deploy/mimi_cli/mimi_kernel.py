@@ -9,7 +9,7 @@ import asyncio
 
 
 class MimiKernel:
-    def __init__(self, *, host, port, api_key, owner, core_socket, lineage_socket):
+    def __init__(self, *, host, port, api_key, owner, core_socket, lineage_socket, socket_recovery=None):
         if host != '127.0.0.1' or type(port) is not int or not 1 <= port <= 65535:
             raise ValueError('kernel_loopback_listener_required')
         if not isinstance(api_key, str) or len(api_key) < 32 or not owner:
@@ -17,6 +17,7 @@ class MimiKernel:
         self.host, self.port, self.api_key, self.owner = host, port, api_key, owner
         self.core_socket, self.lineage_socket = core_socket, lineage_socket
         self.runner = self.adapter = self.lineage = None
+        self.socket_recovery = socket_recovery
 
     async def start(self):
         from gateway.config import GatewayConfig, PlatformConfig
@@ -44,7 +45,7 @@ class MimiKernel:
             configure(self.adapter, client=NativeTurnClient(path=self.core_socket,
                 core_uid=os.getuid()), owner=self.owner)
             self.lineage = await NativeLineageServer(session_dbs={'default': db},
-                path=self.lineage_socket, core_uid=os.getuid()).start()
+                path=self.lineage_socket, core_uid=os.getuid(), socket_recovery=self.socket_recovery).start()
             if not await self.adapter.connect():
                 raise RuntimeError('kernel_api_start_failed')
             return self

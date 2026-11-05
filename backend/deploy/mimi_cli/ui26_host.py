@@ -725,7 +725,8 @@ async def start_native_turn_bridge(core_host, *, services, ports, path, gateway_
     bridge = NativeTurnServer(core_host.store,
         {scope: (service, ports[scope]) for scope, service in services.items()},
         path=path, gateway_uid=gateway_uid, group_gid=group_gid,
-        lineage_verifier=lineage_verifier)
+        lineage_verifier=lineage_verifier,
+        socket_recovery=getattr(core_host, 'mimi_socket_recovery', None))
     return await bridge.start()
 
 

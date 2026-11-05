@@ -208,14 +208,19 @@ async def release_run(adapter, request):
 
 class NativeLineageServer:
     """Peer-owned, read-only SessionDB verifier. No caller-provided truth flags."""
-    def __init__(self, *, session_dbs, path, core_uid, group_gid=None):
+    def __init__(self, *, session_dbs, path, core_uid, group_gid=None, socket_recovery=None):
         from assisthub_core.ui26_native_turn_transport import NativeTurnServer
+        if socket_recovery is not None:
+            from assisthub_core.ui26_owned_socket_recovery import OwnedSocketRecovery
+            if type(socket_recovery) is not OwnedSocketRecovery:
+                raise ValueError('owned_socket_recovery_required')
         dbs = dict(session_dbs)
         if not dbs or any(not isinstance(k, str) or not callable(getattr(db, 'get_compression_chain', None)) for k, db in dbs.items()):
             raise ValueError('actual_profile_session_dbs_required')
         class ReadOnlyServer(NativeTurnServer):
             def __init__(self):
                 self._configure_endpoint(path=path, gateway_uid=core_uid, group_gid=group_gid)
+                self.socket_recovery = socket_recovery
 
             def dispatch(self, req):
                 if (not isinstance(req, dict) or set(req) != {'scope','operation','args'} or

@@ -18,7 +18,7 @@ def encode(value):
 
 
 class NativeTurnServer:
-    def __init__(self, store, bindings, *, path, gateway_uid, group_gid=None, lineage_verifier=None):
+    def __init__(self, store, bindings, *, path, gateway_uid, group_gid=None, lineage_verifier=None, socket_recovery=None):
         if type(gateway_uid) is not int or gateway_uid < 0 or not bindings:
             raise ValueError('explicit_gateway_uid_and_bindings_required')
         for scope, (service, port) in bindings.items():
@@ -28,6 +28,11 @@ class NativeTurnServer:
         self.bindings = dict(bindings)
         self._configure_endpoint(path=path, gateway_uid=gateway_uid, group_gid=group_gid)
         self.lineage_verifier = lineage_verifier
+        self.socket_recovery = socket_recovery
+        if socket_recovery is not None:
+            from .ui26_owned_socket_recovery import OwnedSocketRecovery
+            if type(socket_recovery) is not OwnedSocketRecovery or socket_recovery.store is not store:
+                raise ValueError('owned_socket_store_mismatch')
 
     def _configure_endpoint(self, *, path, gateway_uid, group_gid):
         if type(gateway_uid) is not int or gateway_uid < 0:
@@ -44,7 +49,9 @@ class NativeTurnServer:
         socket_path(self.path, owner_uids={os.getuid()}, group_gid=self.group_gid)
         # Even stale sockets require explicit host cleanup: never steal a namespace.
         if self.path.exists() or self.path.is_symlink():
-            raise ValueError('native_turn_endpoint_exists')
+            if getattr(self, 'socket_recovery', None) is None:
+                raise ValueError('native_turn_endpoint_exists')
+            self.socket_recovery.reclaim(self.path)
         self._closing = False
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
@@ -52,12 +59,17 @@ class NativeTurnServer:
             self.inode = self.path.lstat().st_ino
             os.chmod(self.path, 0o660 if self.group_gid is not None else 0o600)
             listener.listen(16)
+            if getattr(self, 'socket_recovery', None) is not None:
+                self.socket_recovery.record(self.path)
             listener.setblocking(False)
             self.server = await asyncio.start_unix_server(self._receive, sock=listener, limit=LIMIT + 1)
         except BaseException:
             listener.close()
-            if self.inode is not None and self.path.lstat().st_ino == self.inode:
-                self.path.unlink()
+            try:
+                if self.inode is not None and self.path.lstat().st_ino == self.inode:
+                    self.path.unlink()
+            except FileNotFoundError:
+                pass
             self.inode = None
             raise
         return self
