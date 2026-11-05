@@ -10,7 +10,7 @@ export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, x =>
 
 export function projectWorkers(snapshot) {
   return (snapshot.workers || []).map(w => ({...w, id: w.attempt_id, pkg: w.task_id,
-    model: w.model ?? '模型未知', t: new Date(w.observed_at * 1000).toLocaleString(),
+    model: w.model ?? '模型未知', model_missing: w.model == null, t: new Date(w.observed_at * 1000).toLocaleString(),
     st: w.state === 'UNKNOWN' ? 'unknown' : w.state === 'CANCEL_REQUESTED' ? 'cancel' :
       TERMINAL.has(w.state) ? 'done' : 'run', what: LABELS[w.state] ?? w.state}));
 }
@@ -22,15 +22,15 @@ export function workerDetail(worker, snapshot, pending, events = []) {
     pending?.state === 'CANCEL_REQUESTED' && !TERMINAL.has(worker.state) ? LABELS.CANCEL_REQUESTED :
     LABELS[worker.state] ?? worker.state;
   const button = (act, text, english) => `<button data-act="${act}" data-id="${id}" data-task-id="${task}"${busy ? ' disabled' : ''}>${ui(text,english)}</button>`;
-  return `<div class="d-meta">${e(worker.model)} · ${e(worker.t)}</div>
-    <div class="d-title" role="status">${label==='请求中…'?ui(label,'Requesting…'):Object.values(LABELS).includes(label)?ui(label,LABEL_EN[Object.keys(LABELS).find(k=>LABELS[k]===label)]):e(label)}</div>${pending?.error ? `<p class="ro" role="alert">${e(pending.error)}</p>` : ''}<p class="d-p">${e(worker.goal)}</p>
+  return `<div class="d-meta">${worker.model_missing ? ui('模型未知','Model unknown') : e(worker.model)} · ${e(worker.t)}</div>
+    <div class="d-title" role="status">${label==='请求中…'?ui(label,'Requesting…'):Object.values(LABELS).includes(label)?ui(label,LABEL_EN[Object.keys(LABELS).find(k=>LABELS[k]===label)]):e(label)}</div>${pending?.error ? `<p class="ro" role="alert">${e(pending.error.replace(/；请继续查询确认$/, ''))}${pending.error.endsWith('；请继续查询确认')?ui('；请继续查询确认','; continue checking to confirm'):''}</p>` : ''}<p class="d-p">${e(worker.goal)}</p>
     <p class="ro">${task} / ${id} · generation ${e(worker.generation)}${worker.current ? '' : ui(' · 历史 attempt',' · historical attempt')}</p>
     <div class="three two">${button('workshop:inspect', '继续查询','Continue checking')}${button('wstop', '停止 Worker','Stop worker')}</div>
     <p class="ro">${worker.claims.length ? ui(`仍占用 ${worker.claims.length} 项资源`,`${worker.claims.length} resources still claimed`) : ui('当前资源声明为空','No resources currently claimed')}${ui('；仅可信退出回执可确认停止。','; only a trusted exit receipt confirms that it stopped.')}</p>
     ${TERMINAL.has(worker.state) && worker.claims.length ? button('workshop:release', '释放已退出资源','Release exited resources') : ''}
     <div class="d-h">${ui('输入','Input')}</div><div class="code">${e(JSON.stringify(worker.input, null, 2))}</div>
-    <div class="d-h">${ui('交回的东西','Outputs')}</div><div class="code">${e(worker.output_refs.join('\n') || '尚无输出引用')}</div>
+    <div class="d-h">${ui('交回的东西','Outputs')}</div><div class="code">${worker.output_refs.length?e(worker.output_refs.join('\n')):ui('尚无输出引用','No output references yet')}</div>
     <div class="d-h">${ui('运行历史','Run history')}</div><ul class="log">${events.filter(x => x.attempt_id === worker.attempt_id || x.task_id === worker.task_id)
-      .map(x => `<li><time>${e(new Date(x.observed_at * 1000).toLocaleString())}</time><span>${e(x.event_type)} · #${e(x.seq)}</span></li>`).join('') || '<li>当前查询范围没有关联事件</li>'}</ul>
-    <p class="ro">来源 ${e(snapshot.source)} · 观察于 ${e(new Date(snapshot.observed_at * 1000).toLocaleString())}</p>`;
+      .map(x => `<li><time>${e(new Date(x.observed_at * 1000).toLocaleString())}</time><span>${e(x.event_type)} · #${e(x.seq)}</span></li>`).join('') || `<li>${ui('当前查询范围没有关联事件','No related events in the current query')}</li>`}</ul>
+    <p class="ro">${ui('来源','Source')} ${e(snapshot.source)} · ${ui('观察于','Observed at')} ${e(new Date(snapshot.observed_at * 1000).toLocaleString() )}</p>`;
 }

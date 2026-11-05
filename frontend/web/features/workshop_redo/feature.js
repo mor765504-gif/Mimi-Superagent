@@ -1,19 +1,26 @@
+import {language} from '../../shared/i18n.js';
 import {mountCopy, copy as ui} from '../../shared/workshop/copy.js';
 import { projectTasks, tasksHTML, taskSummary, taskSummaryEnglish, taskDetail as renderTaskDetail, taskHTML, escapeHTML } from '../../shared/workshop/tasks.js';
 import { createWorkshopActions } from '../../shared/workshop/collect.js';
 import { beam } from '../../shared/workshop/beam.js';
 
+const say=(zh,en)=>language()==='en'?en:zh;
 const mounted = new WeakMap();
 const POLL_MS = 4000;
 async function action(kind, payload, ctx) {
   const state = mounted.get(ctx);
-  if (!state) throw new Error('工坊任务模块尚未挂载');
+  if (!state) throw new Error(say('工坊任务模块尚未挂载','Workshop task module is not mounted'));
   let result;
   try { result = await state.actions.run(kind, payload); }
-  catch (error) { await state.refresh(); throw error; }
-  ctx.ui.toast(result.status === 'started' ? `已启动 ${result.linked ? `关联任务 ${result.task_id} · ` : ''}${result.attempt_id}` :
-    result.status === 'collected' ? `结果已收集 · ${result.task_state}` :
-    result.status === 'unknown' ? '启动回执未确认，续查同一次尝试' : '等待旧尝试退出核验，可继续查询');
+  catch (error) {
+    await state.refresh();
+    // Translate only locally constructed control errors. Host diagnostics can
+    // contain arbitrary text and remain unchanged, even if they match a label.
+    const labels={'可信工坊身份尚未连接':'Trusted workshop identity is not connected','找不到对应的权威 task_id，请刷新任务记录':'Authoritative task not found; refresh tasks','上一次重派尚未确认，请先继续查询该次重派':'Previous redo is unconfirmed; continue checking it first','无效的控制回执':'Invalid control receipt'};
+    if(language()==='en' && !state.hostErrors.has(error) && labels[error.message]) error.message=labels[error.message];
+    throw error;
+  }
+  ctx.ui.toast(result.status==='started'?say(`已启动 ${result.linked?`关联任务 ${result.task_id} · `:''}${result.attempt_id}`,`Started ${result.linked?`linked task ${result.task_id} · `:''}${result.attempt_id}`):result.status==='collected'?say(`结果已收集 · ${result.task_state}`,`Result collected · ${result.task_state}`):result.status==='unknown'?say('启动回执未确认，续查同一次尝试','Start receipt unconfirmed; continue checking the same attempt'):say('等待旧尝试退出核验，可继续查询','Awaiting confirmation of the previous exit; continue checking'));
   await state.refresh();
   return result;
 }
@@ -23,7 +30,7 @@ function revisedEditor(payload, ctx) {
   const task = state?.tasks.find(t => t.id === payload.id);
   const editor = payload.element?.closest('[data-redo-editor]');
   const field = editor?.querySelector('[data-redo-goal]');
-  if (!task || !field) throw new Error('请在任务详情中编辑新思路');
+  if (!task || !field) throw new Error(say('请在任务详情中编辑新思路','Edit the new approach in task details'));
   return {task, editor, field};
 }
 
@@ -31,10 +38,14 @@ export default {
   id: 'workshop_redo',
   async mount(ctx) {
     const stopCopy = mountCopy(ctx);
-    const state = {tasks:[], error:null, actions:createWorkshopActions(ctx)};
+    const docForTitle=ctx.root?.ownerDocument;const updateTitle=()=>{const title=ctx.slots['p-title'];if(!ctx.prototype.get('panelSub')&&ctx.prototype.get('view')==='c0' && ['任务','Tasks'].includes(title?.textContent))title.textContent=say('任务','Tasks');};docForTitle?.addEventListener('mimi:language',updateTitle);
+    const hostErrors=new WeakSet();
+    const actionsCtx={...ctx,http:async(...args)=>{try{return await ctx.http(...args)}catch(error){if(error && typeof error==='object')hostErrors.add(error);throw error;}}};
+    const state = {tasks:[], error:null, hostErrors, actions:createWorkshopActions(actionsCtx)};
     mounted.set(ctx, state);
     const taskDetail = task => renderTaskDetail(task, state.actions.pendingRedo(task.id));
-    const renderers = {tasksHTML, taskSummary, taskDetail, taskHTML};
+    const localizedTasksHTML = tasks => tasksHTML(tasks,{localizeEmpty:true});
+    const renderers = {tasksHTML:localizedTasksHTML, taskSummary:tasks=>ui(taskSummary(tasks),taskSummaryEnglish(tasks)), taskDetail, taskHTML};
     const previous = new Map(Object.keys(renderers).map(k => [k, ctx.prototype.get(k)]));
     Object.entries(renderers).forEach(([k,v]) => ctx.prototype.set(k,v));
     function renderPanel(detail) {
@@ -47,8 +58,8 @@ export default {
         if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = task.name;
         body.innerHTML = taskDetail(task);
       } else if (!sub && view === 'c0') {
-        if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = '任务';
-        body.innerHTML = state.error ? `<p class="ro" role="alert">${escapeHTML(state.error.message)}</p><button data-act="workshop:refresh">${ui('重新连接任务','Reconnect tasks')}</button>` : `<p class="wlead">${ui(taskSummary(state.tasks),taskSummaryEnglish(state.tasks))}</p>${tasksHTML(state.tasks)}`;
+        if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = say('任务','Tasks');
+        body.innerHTML = state.error ? `<p class="ro" role="alert">${escapeHTML(state.error.message)}</p><button data-act="workshop:refresh">${ui('重新连接任务','Reconnect tasks')}</button>` : `<p class="wlead">${ui(taskSummary(state.tasks),taskSummaryEnglish(state.tasks))}</p>${localizedTasksHTML(state.tasks)}`;
       }
     }
     let disposed = false;
@@ -103,7 +114,7 @@ export default {
       } catch { /* the next explicit refresh reports the error */ } finally { polling = false; }
     }, POLL_MS);
     return () => {
-      disposed = true; stopCopy(); beamLifetime.abort(); clearInterval(timer); unsubscribers.forEach(fn => fn());
+      disposed = true; docForTitle?.removeEventListener('mimi:language',updateTitle); stopCopy(); beamLifetime.abort(); clearInterval(timer); unsubscribers.forEach(fn => fn());
       previous.forEach((value,key) => ctx.prototype.set(key,value));
       mounted.delete(ctx);
     };
@@ -115,7 +126,7 @@ export default {
       const {task, field} = revisedEditor(payload,ctx);
       const goal = field.value.trim();
       if (!goal || goal === task.spec.goal.trim()) {
-        ctx.ui.toast(!goal ? '请填写新的任务目标与思路' : '请修改思路，或选择按原任务重派');
+        ctx.ui.toast(!goal ? say('请填写新的任务目标与思路','Enter a new goal and approach') : say('请修改思路，或选择按原任务重派','Change the approach or redo the original task'));
         field.focus();
         return;
       }
