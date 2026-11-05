@@ -457,6 +457,7 @@
         "task:deliver",
         "delivery-load",
         "delivery-query",
+        "delivery-preview",
         "delivery-artifacts",
         "delivery-github",
         "art"
