@@ -2,6 +2,7 @@
 """Mandatory portable MCP checks for the existing paired-source check entry."""
 import argparse
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -79,6 +80,49 @@ def failure_context(path):
     return first or location, recent
 
 
+
+def hit_diagnostic(path):
+    """Forward only bounded, validated structural hit facts, never arbitrary DOM data."""
+    tags = set('HTML BODY DIV SECTION DIALOG BUTTON INPUT TEXTAREA SPAN P FORM LABEL HEADER FOOTER NAV MAIN ASIDE ARTICLE A IMG UL LI H1 H2 H3 OTHER'.split())
+    ids = set('app overview-enter overview-entry overview-close mimi-overview pbtn workspace-recovery input thread'.split())
+    classes = set('app enterprise-nav overview-entry mimi-overview workspace-recovery toast on meeting-transcripts meeting-actions enterprise-panel enterprise-surface modal backdrop'.split())
+    def number(value):
+        if type(value) not in (int, float) or not math.isfinite(value) or abs(value) > 1000000:
+            raise ValueError('invalid number')
+        return round(value, 2)
+    def shape(value, keys):
+        if not isinstance(value, dict) or set(value) != set(keys): raise ValueError('invalid shape')
+        return {key: number(value[key]) for key in keys}
+    def node(value):
+        if value is None: return None
+        if not isinstance(value, dict) or set(value) != {'tag','id','classes','path','rect'}: raise ValueError('invalid node')
+        if value['tag'] not in tags or (value['id'] is not None and value['id'] not in ids): raise ValueError('invalid node label')
+        cs=value['classes']
+        if not isinstance(cs,list) or len(cs)>6 or any(type(c) is not str or c not in classes for c in cs): raise ValueError('invalid classes')
+        parts=value['path'].split('/') if isinstance(value['path'],str) else []
+        if not 1<=len(parts)<=8: raise ValueError('invalid path')
+        for part in parts:
+            match=re.fullmatch(r'([A-Z0-9]+):(\d{1,5})',part)
+            if not match or match.group(1) not in tags or int(match.group(2))<1: raise ValueError('invalid path')
+        return {'tag':value['tag'],'id':value['id'],'classes':cs,'path':'/'.join(parts),'rect':shape(value['rect'],('x','y','width','height'))}
+    with path.open('r',encoding='utf-8',errors='replace') as stream:
+        for line in stream:
+            prefix='MCP_HIT_DIAGNOSTIC '
+            if not line.startswith(prefix) or len(line)>2048: continue
+            try:
+                data=json.loads(line[len(prefix):])
+                if not isinstance(data,dict) or set(data)!={'step','target','hit','point','viewport','dialogs'}: continue
+                if type(data['step']) is not int or not 1<=data['step']<=1000: continue
+                dialogs=shape(data['dialogs'],('total','open'))
+                if any(type(data['dialogs'][k]) is not int or not 0<=data['dialogs'][k]<=1000 for k in dialogs) or dialogs['open']>dialogs['total']: continue
+                safe={'step':data['step'],'target':node(data['target']),'hit':node(data['hit']),'point':shape(data['point'],('x','y')),'viewport':shape(data['viewport'],('width','height')),'dialogs':dialogs}
+                if safe['target'] is None: continue
+                return json.dumps(safe,ensure_ascii=True,separators=(',',':'))
+            except (ValueError,TypeError,KeyError):
+                continue
+    return None
+
+
 def run_stage(name, command, timeout, *, root, env, output):
     log = output / (name + '.log')
     code = 1
@@ -112,6 +156,8 @@ def run_stage(name, command, timeout, *, root, env, output):
         print(f'FAIL MCP {name} (exit {code}); local log: {log}', flush=True)
         first, recent = failure_context(log)
         print('  first meaningful: ' + (first or 'unclassified failure; inspect private local log'), flush=True)
+        hit = hit_diagnostic(log)
+        if hit: print('  hit diagnostic: ' + hit, flush=True)
         print('  last context: ' + ('; '.join(recent) or 'no recognized diagnostic markers'), flush=True)
     else:
         print(f'PASS MCP {name}', flush=True)
