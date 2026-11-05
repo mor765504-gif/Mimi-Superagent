@@ -19,7 +19,9 @@ class MimiMemoryProvider(MemoryProvider):
     def __init__(self, port_factory: Callable[[dict, str], CoreContextPort] | None = None):
         self._factory = socket_port_factory if port_factory is None else port_factory
         self._binding = None
-        self._home = os.environ.get('HERMES_HOME', '')
+        # Multiplexed Hermes uses a context-local home, not process environment.
+        from hermes_constants import get_hermes_home
+        self._home = str(get_hermes_home())
         self._reason = 'not_initialized'
         self._ready = False
         self._ports = {}
