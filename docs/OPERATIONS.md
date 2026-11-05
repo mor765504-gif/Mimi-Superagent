@@ -94,3 +94,65 @@ Restore validates the private archive, path types and per-file hashes before rep
 Cross-home and cross-user restore are unsupported. `portable-preflight` only inspects an archive; it does not restore or activate data.
 
 The installer restores the old app on a caught replacement error. An interrupted process or power loss between directory renames has no automatic transaction journal; retain and inspect `Mimi.previous-…` and the data directory before manual recovery. Exception rollback is not proof of power-loss recovery.
+
+## Command-line Web entry
+
+Use an absolute path to a reviewed paired source export and an **unused** private home. Python 3.11–3.13 with venv and pip, plus network for Python dependencies and the pinned kernel, are required. Replace both `/absolute/...` arguments below. `setup_runtime.sh` creates the private runtime, downloads and verifies the fixed kernel, and invokes Mimi's own harness setup; it refuses existing state. The selected source must match the installed runtime and remain at that location. The shell stays in the foreground while Mimi runs.
+
+```sh
+export MIMI_SOURCE="/absolute/path/to/reviewed-export"
+export MIMI_HOME="$HOME/Mimi-Web"
+export MIMI_STATE_ROOT="$MIMI_HOME/state"
+"$MIMI_SOURCE/mac/setup_runtime.sh" "$MIMI_SOURCE" "" /absolute/path/to/python3.13
+export PYTHONPATH="$MIMI_SOURCE/backend:$MIMI_SOURCE/backend/core"
+"$MIMI_HOME/runtime/bin/python3" -m deploy.mimi_cli.mimi_harness status --state-root "$MIMI_STATE_ROOT" --frontend-root "$MIMI_SOURCE/frontend" --config "$MIMI_HOME/config.json"
+"$MIMI_HOME/runtime/bin/python3" -m deploy.mimi_cli.mimi_harness start --state-root "$MIMI_STATE_ROOT" --frontend-root "$MIMI_SOURCE/frontend" --config "$MIMI_HOME/config.json" --port 18260
+```
+
+Open the printed loopback setup URL. Display the generated password **privately** with `cat "$MIMI_STATE_ROOT/authority/local-password"`, enter it in the setup page, then enter provider (`openai`, `openrouter`, `anthropic`, `deepseek`, or `google`), model, API key and an existing workspace's absolute path. Save, press **Ctrl+C** in the running terminal, and repeat the `start` command. Open the printed runtime URL followed by `/login` and sign in with the same local password; the application establishes its session. Use **Ctrl+C** in that terminal to stop. Do not share the password or paste it into browser developer tools. `status` reports configuration, not runtime or provider health. For a Mac app installation use its menus and maintenance instructions below; avoid starting a second instance against the same home.
+
+The current source candidate includes an unpinned runtime dependency that the Mac package installer's strict compatibility check rejects; this packaging issue remains open for the final package. Command-line and final packaged journeys require acceptance on the final source.
+
+## Optional local speech transcription
+
+The candidate can use a local Whisper model when configured. It loads lazily on first transcription, on CPU with int8 and local files only; it does not download the model during inference. The supported executor currently accepts complete WAV input. Without the model, the four files, or the required runtime dependencies (`faster-whisper==1.1.1`, `av==14.2.0` and `lxml`), local ASR is unavailable. It is separate from the configured online chat provider.
+
+With Mimi stopped, the following downloads the [official Systran model at the tested revision](https://huggingface.co/Systran/faster-whisper-small/tree/536b0662742c02347bc0e980a01041f333bce120) using the [Hugging Face download API](https://huggingface.co/docs/huggingface_hub/en/guides/download). Network and disk space are required for the separate model download. Replace the Mac comment with the actual export command for a Mac installation, or retain the Web home set above. The downloader has its own environment and does not alter Mimi's runtime dependencies.
+
+```sh
+# Mac: export MIMI_HOME="$HOME/Library/Application Support/Mimi"
+# Web: use the MIMI_HOME chosen for the command-line setup above.
+export MIMI_STATE_ROOT="$MIMI_HOME/state"
+export MIMI_ASR_MODEL="$MIMI_HOME/models/faster-whisper-small-536b"
+python3 -m venv "$MIMI_HOME/model-downloader"
+"$MIMI_HOME/model-downloader/bin/python" -m pip install huggingface-hub==0.36.2
+"$MIMI_HOME/model-downloader/bin/python" - <<'PYMODEL'
+import hashlib, json, os
+from pathlib import Path
+from huggingface_hub import snapshot_download
+
+model = Path(os.environ['MIMI_ASR_MODEL']).resolve()
+snapshot_download('Systran/faster-whisper-small',
+    revision='536b0662742c02347bc0e980a01041f333bce120',
+    local_dir=str(model), token=False,
+    allow_patterns=['model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt'])
+for name in ('model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt'):
+    if not (model / name).is_file():
+        raise SystemExit('Missing model file: ' + name)
+h = hashlib.sha256()
+with (model / 'model.bin').open('rb') as f:
+    for chunk in iter(lambda: f.read(1024 * 1024), b''):
+        h.update(chunk)
+if h.hexdigest() != '3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671':
+    raise SystemExit('model.bin SHA-256 mismatch; configuration not written')
+config = Path(os.environ['MIMI_STATE_ROOT']) / 'asr-config.json'
+fd = os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, 'w') as f:
+    json.dump({'version': 1, 'model_path': str(model)}, f)
+    f.write('\n')
+print('Model verified and ASR configuration created.')
+PYMODEL
+```
+
+The script checks `model.bin` SHA-256 and the presence of `config.json`, `tokenizer.json` and `vocabulary.txt`, then creates a private `state/asr-config.json` with exactly version 1 and the absolute model directory. It refuses to overwrite an existing configuration; inspect and preserve it before changing it. Restart Mimi to detect the model. If unavailable, check the four files, the private config's ownership and `0600` permissions, the runtime dependencies and logs. The model and downloader are outside `state` and are not included in state backup; back up or redownload the model separately. Final packaged ASR acceptance remains pending.
+

@@ -94,3 +94,65 @@ mkdir -m 700 "$HOME/Mimi Private Backups"
 跨目录及跨用户恢复不受支持。`portable-preflight` 只检查归档，不会恢复或激活数据。
 
 安装器对可捕获的替换失败会恢复旧应用；若进程或机器恰好在目录重命名之间中断，尚无自动事务日志，应保留并检查 `Mimi.previous-…` 和数据目录后手动恢复。恢复状态的异常回滚不等于断电恢复已验证。
+
+## 命令行 Web 入口
+
+使用已审查的配套源码导出绝对路径和**未使用**的私有目录。需要 Python 3.11–3.13、venv、pip，以及下载 Python 依赖与固定内核的网络。将下方两个 `/absolute/...` 参数换成实际路径。`setup_runtime.sh` 创建私有运行时、下载并校验固定内核，再调用秘秘自有 harness 的 setup；它拒绝覆盖已有状态。所选源码须与运行时匹配并保持在原位置。运行期间终端保持前台。
+
+```sh
+export MIMI_SOURCE="/absolute/path/to/reviewed-export"
+export MIMI_HOME="$HOME/Mimi-Web"
+export MIMI_STATE_ROOT="$MIMI_HOME/state"
+"$MIMI_SOURCE/mac/setup_runtime.sh" "$MIMI_SOURCE" "" /absolute/path/to/python3.13
+export PYTHONPATH="$MIMI_SOURCE/backend:$MIMI_SOURCE/backend/core"
+"$MIMI_HOME/runtime/bin/python3" -m deploy.mimi_cli.mimi_harness status --state-root "$MIMI_STATE_ROOT" --frontend-root "$MIMI_SOURCE/frontend" --config "$MIMI_HOME/config.json"
+"$MIMI_HOME/runtime/bin/python3" -m deploy.mimi_cli.mimi_harness start --state-root "$MIMI_STATE_ROOT" --frontend-root "$MIMI_SOURCE/frontend" --config "$MIMI_HOME/config.json" --port 18260
+```
+
+打开终端打印的 loopback 设置地址。用 `cat "$MIMI_STATE_ROOT/authority/local-password"` **私下**查看生成的密码，在设置页面输入，再填写服务商（`openai`、`openrouter`、`anthropic`、`deepseek` 或 `google`）、模型、API 密钥及已存在工作目录的绝对路径。保存后在运行终端按 **Ctrl+C**，再次执行上面的 `start` 命令。在打印的运行地址后加 `/login`，使用同一本地密码登录，应用会建立会话。停止时在该终端按 **Ctrl+C**。不要分享密码或将密码输入浏览器开发者工具。`status` 只报告配置，不代表运行时或 provider 健康。Mac 应用安装使用其菜单和下方维护说明；不要在同一目录启动第二个实例。
+
+当前源码候选包含一个未固定版本的运行依赖，Mac 包安装器的严格兼容性检查会拒绝它；此打包问题仍待最终包修复。命令行和最终软件包流程均须在最终源码上验收。
+
+## 可选本地语音转录
+
+当前候选在配置后可使用本地 Whisper 模型：首次转录时延迟加载，以 CPU int8 和 local-only 模式运行，推理时不会下载模型。目前执行器接受完整 WAV 输入。缺少模型、四个文件或运行依赖（`faster-whisper==1.1.1`、`av==14.2.0`、`lxml`）时，本地 ASR 不可用。它与在线对话服务商配置分开。
+
+停止秘秘后，以下命令使用 [Hugging Face 下载 API](https://huggingface.co/docs/huggingface_hub/en/guides/download) 获取[已测试版本的 Systran 官方模型](https://huggingface.co/Systran/faster-whisper-small/tree/536b0662742c02347bc0e980a01041f333bce120)。单独下载模型需要网络和磁盘空间。Mac 安装须先执行注释中的 `export` 命令；Web 安装沿用上面设置的目录。下载器使用独立环境，不修改秘秘运行时依赖。
+
+```sh
+# Mac: export MIMI_HOME="$HOME/Library/Application Support/Mimi"
+# Web: use the MIMI_HOME chosen for the command-line setup above.
+export MIMI_STATE_ROOT="$MIMI_HOME/state"
+export MIMI_ASR_MODEL="$MIMI_HOME/models/faster-whisper-small-536b"
+python3 -m venv "$MIMI_HOME/model-downloader"
+"$MIMI_HOME/model-downloader/bin/python" -m pip install huggingface-hub==0.36.2
+"$MIMI_HOME/model-downloader/bin/python" - <<'PYMODEL'
+import hashlib, json, os
+from pathlib import Path
+from huggingface_hub import snapshot_download
+
+model = Path(os.environ['MIMI_ASR_MODEL']).resolve()
+snapshot_download('Systran/faster-whisper-small',
+    revision='536b0662742c02347bc0e980a01041f333bce120',
+    local_dir=str(model), token=False,
+    allow_patterns=['model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt'])
+for name in ('model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt'):
+    if not (model / name).is_file():
+        raise SystemExit('Missing model file: ' + name)
+h = hashlib.sha256()
+with (model / 'model.bin').open('rb') as f:
+    for chunk in iter(lambda: f.read(1024 * 1024), b''):
+        h.update(chunk)
+if h.hexdigest() != '3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671':
+    raise SystemExit('model.bin SHA-256 mismatch; configuration not written')
+config = Path(os.environ['MIMI_STATE_ROOT']) / 'asr-config.json'
+fd = os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, 'w') as f:
+    json.dump({'version': 1, 'model_path': str(model)}, f)
+    f.write('\n')
+print('Model verified and ASR configuration created.')
+PYMODEL
+```
+
+脚本校验 `model.bin` 的 SHA-256 和 `config.json`、`tokenizer.json`、`vocabulary.txt` 是否存在，然后创建私有 `state/asr-config.json`，内容仅含版本 1 和模型目录绝对路径。已有配置时脚本拒绝覆盖；修改前先检查并保留原配置。重启秘秘以发现模型。如不可用，检查四个文件、私有配置的所有权和 `0600` 权限、运行时依赖及日志。模型和下载器不在 `state` 中，不包含在状态备份内；请单独备份或重新下载模型。最终软件包的 ASR 验收仍待完成。
+
