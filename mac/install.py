@@ -34,6 +34,14 @@ def install(source, destination):
             raise
         return target, previous
     finally:
+        # The signed source tree is intentionally read-only. Only make our own
+        # staging directories writable; never follow links or touch the app/state.
+        for directory, dirs, _ in os.walk(stage, topdown=True, followlinks=False):
+            os.chmod(directory, 0o700, follow_symlinks=False)
+            for name in dirs:
+                child = Path(directory) / name
+                if not child.is_symlink():
+                    os.chmod(child, 0o700, follow_symlinks=False)
         shutil.rmtree(stage)
 
 

@@ -251,6 +251,7 @@ def restore(home, archive_path, replace=False):
             expected = manifest.get('files')
             if not isinstance(expected, dict) or 'config.json' not in expected: raise ValueError('invalid_manifest')
             seen = set()
+            directory_modes = []
             for member in members:
                 if member.name == 'manifest.json': continue
                 parts = Path(member.name).parts
@@ -258,7 +259,11 @@ def restore(home, archive_path, replace=False):
                 if not (member.isfile() or member.isdir()): raise ValueError('archive_special_file')
                 target = stage.joinpath(*parts)
                 if member.isdir():
-                    target.mkdir(parents=True,exist_ok=True,mode=0o700); target.chmod(member.mode & 0o700); continue
+                    # Keep only our private staging directories writable until
+                    # all descendants and integrity checks are complete.
+                    target.mkdir(parents=True,exist_ok=True,mode=0o700)
+                    directory_modes.append((target, member.mode & 0o700))
+                    continue
                 if member.name not in expected or member.size > 20*1024**3: raise ValueError('archive_file_not_manifested')
                 target.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
                 digest=hashlib.sha256(); size=0
@@ -289,6 +294,10 @@ def restore(home, archive_path, replace=False):
                 except sqlite3.DatabaseError as error: raise ValueError('archive_database_corrupt') from error
         if (home/'state').exists(): _assert_offline(home)
         elif identity(home) is not None or listeners(): raise ValueError('stop_mimi_before_restore')
+        # Apply the archived private modes only after successful extraction and
+        # validation, children before parents so read-only parents do not block.
+        for directory, mode in sorted(directory_modes, key=lambda item: len(item[0].parts), reverse=True):
+            directory.chmod(mode)
         suffix=uuid.uuid4().hex
         old_state=home/('state.pre-restore-'+suffix); old_config=home/('config.pre-restore-'+suffix+'.json')
         moved_state=moved_config=published_state=published_config=False
@@ -306,8 +315,21 @@ def restore(home, archive_path, replace=False):
         return {'restored':True,'previous_state':str(old_state) if moved_state else None,
                 'previous_config':str(old_config) if moved_config else None}
     finally:
-        if stage is not None: shutil.rmtree(stage,ignore_errors=True)
-        os.close(lock)
+        try:
+            if stage is not None:
+                # Only our private staging directories are adjusted. Cleanup
+                # remains best effort and never masks the restore outcome.
+                for directory, dirs, _ in os.walk(stage, topdown=True, followlinks=False):
+                    try: os.chmod(directory, 0o700, follow_symlinks=False)
+                    except OSError: pass
+                    for name in dirs:
+                        child = Path(directory) / name
+                        if not child.is_symlink():
+                            try: os.chmod(child, 0o700, follow_symlinks=False)
+                            except OSError: pass
+                shutil.rmtree(stage,ignore_errors=True)
+        finally:
+            os.close(lock)
 
 
 def main():

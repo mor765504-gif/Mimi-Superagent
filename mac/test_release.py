@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+import os
 
 ROOT=Path(__file__).resolve().parent
 
@@ -24,6 +26,24 @@ class PackageTests(unittest.TestCase):
             self.assertEqual((target/'Contents/MacOS/Mimi').read_text(),'old')
             self.assertEqual((previous/'marker').read_text(),'current')
             self.assertEqual(state.read_text(),'keep')
+    def test_readonly_signed_tree_failed_install_cleans_staging(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);apps=root/'apps';apps.mkdir();app=root/'Mimi.app'
+            (app/'Contents/MacOS').mkdir(parents=True)
+            (app/'Contents/MacOS/Mimi').write_text('new');(app/'Contents/Info.plist').write_text('plist')
+            locked=app/'Contents/Resources/source/locked';locked.mkdir(parents=True);(locked/'file').write_text('content');locked.chmod(0o500)
+            old=apps/'Mimi.app';old.mkdir();(old/'marker').write_text('old')
+            rename=os.rename
+            def fail(src,dst):
+                if Path(src).name=='Mimi.app' and '.mimi-install-' in str(src):raise OSError('injected')
+                return rename(src,dst)
+            try:
+                with patch.object(installer.os,'rename',side_effect=fail):
+                    with self.assertRaisesRegex(OSError,'injected'):installer.install(app,apps)
+                self.assertEqual((old/'marker').read_text(),'old')
+                self.assertEqual(list(apps.glob('.mimi-install-*')),[])
+            finally:locked.chmod(0o700)
+
     def test_mismatched_kernel_blocks_upgrade_without_changing_state(self):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t);(root/'runtime/bin').mkdir(parents=True);(root/'state/kernel').mkdir(parents=True)

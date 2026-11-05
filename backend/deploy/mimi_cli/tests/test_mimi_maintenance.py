@@ -101,3 +101,39 @@ def test_portable_preflight_rejects_hash_mismatch(home,tmp_path):
     target=tmp_path/'target';target.mkdir(mode=0o700)
     with pytest.raises(ValueError,match='archive_hash_mismatch'): m.portable_preflight(target,altered)
     assert list(target.iterdir())==[]
+
+
+def test_restore_readonly_nested_directory_and_preserve_modes(home,tmp_path):
+    locked=home/'state'/'plugin'; nested=locked/'tests';nested.mkdir(parents=True)
+    (nested/'fixture.txt').write_text('kept');nested.chmod(0o555);locked.chmod(0o555)
+    archive=tmp_path/'readonly.tgz'; result=None
+    try:
+        m.backup(home,archive)
+        result=m.restore(home,archive,True)
+        restored=home/'state'/'plugin'
+        assert (restored/'tests'/'fixture.txt').read_text()=='kept'
+        assert restored.stat().st_mode & 0o777 == 0o500
+        assert (restored/'tests').stat().st_mode & 0o777 == 0o500
+    finally:
+        for p in [home/'state'/'plugin', Path(result['previous_state'])/'plugin' if result else locked]:
+            if p.exists():
+                p.chmod(0o700)
+                if (p/'tests').exists(): (p/'tests').chmod(0o700)
+
+
+def test_mode_application_failure_keeps_previous_state_and_cleans_stage(home,tmp_path,monkeypatch):
+    locked=home/'state'/'plugin';locked.mkdir();(locked/'fixture').write_text('old');locked.chmod(0o500)
+    archive=tmp_path/'readonly-fail.tgz';m.backup(home,archive)
+    original=Path.chmod
+    def fail(self, mode, *args, **kwargs):
+        if '.mimi-restore-' in str(self) and self.name=='plugin' and mode==0o500:
+            raise OSError('injected mode failure')
+        return original(self,mode,*args,**kwargs)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path,'chmod',fail)
+            with pytest.raises(OSError,match='injected mode failure'):m.restore(home,archive,True)
+        assert (home/'state'/'plugin'/'fixture').read_text()=='old'
+        assert (home/'state'/'data').read_text()=='original'
+        assert not list(home.glob('.mimi-restore-*'))
+    finally:locked.chmod(0o700)
