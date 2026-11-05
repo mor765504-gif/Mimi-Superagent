@@ -86,7 +86,13 @@ class NativeImportApprovalPort:
                 row = self.materials._row((binding.principal, profile, binding.session), upload_key)
             except MaterialsError as exc:
                 raise PermissionError('current_original_unavailable') from exc
-            if row['status'] not in ('registered', 'bound') or not row['material_ref']:
+            if row['status'] == 'cancelled':
+                from adapters.multimodal.ui26_materials import accepted_finance_metadata
+                try:
+                    row=accepted_finance_metadata(self.materials,(binding.principal,profile,binding.session),upload_key,binding.customer)
+                except (ValueError,PermissionError,OSError) as exc:
+                    raise PermissionError('current_original_unavailable') from exc
+            elif row['status'] not in ('registered', 'bound') or not row['material_ref']:
                 raise PermissionError('current_original_unavailable')
             ref = json.loads(row['material_ref'])
             from adapters.capability_contracts import MaterialRef
@@ -177,6 +183,11 @@ class NativeImportApprovalPort:
             raise ValueError('invalid_import_request')
         with self._lock, self._current(selector,upload_key) as current:
             _,binding,_,_,ref,size,_,identity=current
+            from adapters.multimodal.ui26_materials import accepted_finance_metadata
+            row = self.materials._row((binding.principal,identity[2],binding.session),upload_key)
+            if row['status']=='cancelled':
+                accepted_finance_metadata(self.materials,(binding.principal,identity[2],binding.session),
+                    upload_key,binding.customer,request_key=request_key,pages=pages)
             self._validate_rebound_original(binding,identity,ref,size,upload_key,request_key,pages)
             for existing in self._requests.values():
                 if existing['identity'][:3]==identity[:3] and existing['request_key']==request_key:

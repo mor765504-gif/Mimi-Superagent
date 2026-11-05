@@ -21,7 +21,7 @@ from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
 
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'reddit'
-SCRATCH = Path('/private/tmp/ah-qle-resem9/tmp')
+SCRATCH = Path(tempfile.gettempdir())
 URL = 'https://www.reddit.com/r/synthetic/comments/abc123/a_title/'
 COMMENT_URL = URL + 'def456/'
 NOW = datetime(2026, 10, 7, tzinfo=timezone.utc)

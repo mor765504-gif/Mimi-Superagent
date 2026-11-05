@@ -167,8 +167,10 @@ def ydl_options(task, source, max_bytes, ffmpeg):
 
 
 def worker_command(url, source, task, backend, deadline=None):
-    return [sys.executable, '-m', 'adapters.link_intake.media_backend', '--worker',
+    command = [sys.executable, '-m', 'adapters.link_intake.media_backend', '--worker',
             url, source, str(task), str(backend.max_bytes), str(deadline if deadline is not None else time.monotonic()+backend.timeout), backend.ffmpeg, backend.ffprobe]
+    if backend.fake_ip_range is not None: command.append(str(backend.fake_ip_range))
+    return command
 
 
 @dataclass
@@ -178,6 +180,7 @@ class MediaBackend:
     max_bytes: int = MAX_BYTES
     ffmpeg: str = '/usr/bin/ffmpeg'
     ffprobe: str = '/usr/bin/ffprobe'
+    fake_ip_range: str | None = None
 
     def __post_init__(self):
         self.root = Path(self.root)
@@ -190,7 +193,8 @@ class MediaBackend:
         if not name or name=='off':return None
         if name!='ytdlp':raise ValueError('media_backend_invalid')
         return cls(root, timeout=float(env.get('SHARE_INTAKE_MEDIA_TIMEOUT_SECONDS','120')),
-                   max_bytes=int(env.get('SHARE_INTAKE_MEDIA_MAX_BYTES',str(MAX_BYTES))))
+                   max_bytes=int(env.get('SHARE_INTAKE_MEDIA_MAX_BYTES',str(MAX_BYTES))),
+                   fake_ip_range=env.get('SHARE_INTAKE_FAKE_IP_RANGE') or None)
 
     @contextmanager
     def task(self):
@@ -289,7 +293,7 @@ class MediaBackend:
 class MediaStageFetcher(SecureFetcher):
     """Use the frozen fetch/adopt contract for already-acquired host-owned bytes."""
     def __init__(self, fetcher):
-        super().__init__(fetcher.root,resolver=fetcher.resolver,transport=fetcher.transport,
+        super().__init__(fetcher.root,resolver=fetcher.resolver, fake_ip_range=getattr(fetcher, 'fake_ip_range', None),transport=fetcher.transport,
             clock=fetcher.clock,max_bytes=fetcher.max_bytes,max_redirects=fetcher.max_redirects,deadline=fetcher.deadline)
         self.root_identity=fetcher.root_identity
         self._captures=fetcher._captures
@@ -795,7 +799,7 @@ def secure_ydl_class(fetcher):
     return RestrictedYDL
 
 
-def _video_worker(url,source,task,max_bytes,deadline,ffmpeg,ffprobe):
+def _video_worker(url,source,task,max_bytes,deadline,ffmpeg,ffprobe,fake_ip_range=None):
     phases=[]
     def phase(name,status,**fields):
         phases.append(dict(backend='ytdlp',phase=name,status=status,**fields))
@@ -805,7 +809,7 @@ def _video_worker(url,source,task,max_bytes,deadline,ffmpeg,ffprobe):
         os.umask(0o077)
         phase('extract','running')
         if not Path(ffmpeg).is_file() or not Path(ffprobe).is_file():raise MediaError('media_tools_missing')
-        policy=SecureFetcher(task,max_bytes=max_bytes,deadline=deadline)
+        policy=SecureFetcher(task,max_bytes=max_bytes,deadline=deadline,fake_ip_range=fake_ip_range)
         policy.media_events=[]
         policy.aux_catalogs=[]
         YDL=secure_ydl_class(policy)
@@ -871,11 +875,11 @@ def _video_worker(url,source,task,max_bytes,deadline,ffmpeg,ffprobe):
         return dict(status='failed',reason=reason,detail=exc.detail if isinstance(exc,MediaError) else redact(exc),phases=phases)
 
 
-def worker(url,source,task,max_bytes,deadline,ffmpeg,ffprobe):
-    if source!='tiktok':return _video_worker(url,source,task,max_bytes,deadline,ffmpeg,ffprobe)
+def worker(url,source,task,max_bytes,deadline,ffmpeg,ffprobe,fake_ip_range=None):
+    if source!='tiktok':return _video_worker(url,source,task,max_bytes,deadline,ffmpeg,ffprobe,fake_ip_range)
     try:
         from .tiktok_media import acquire
-        policy=SecureFetcher(task,max_bytes=max_bytes,deadline=deadline)
+        policy=SecureFetcher(task,max_bytes=max_bytes,deadline=deadline,fake_ip_range=fake_ip_range)
         return acquire(url,task,policy,ffmpeg=ffmpeg,ffprobe=ffprobe)
     except Exception as exc:
         reason=exc.reason if isinstance(exc,MediaError) else failure_reason(exc)
@@ -887,7 +891,8 @@ if __name__=='__main__':
     # -m executes as __main__; the TikTok companion must share these exception types.
     sys.modules['adapters.link_intake.media_backend']=sys.modules[__name__]
     if len(sys.argv)!=9 or sys.argv[1]!='--worker':raise SystemExit(2)
-    _,_,url,source,task,limit,deadline,ffmpeg,ffprobe=sys.argv
-    result=worker(url,source,Path(task),int(limit),float(deadline),ffmpeg,ffprobe)
+    _,_,url,source,task,limit,deadline,ffmpeg,ffprobe,*extra=sys.argv
+    if len(extra)>1: raise ValueError('worker_arguments_invalid')
+    result=worker(url,source,Path(task),int(limit),float(deadline),ffmpeg,ffprobe,extra[0] if extra else None)
     print(json.dumps(result,allow_nan=False))
     raise SystemExit(0 if result['status'] in ('ok','partial') else 1)

@@ -143,7 +143,7 @@ class TikTokProvider:
     def _page(self, url, start):
         # Reuse the existing implementation and host ports with a smaller page
         # byte cap. Never change the injected candidate fetcher or its policy.
-        fetcher = SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver,
+        fetcher = SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver, fake_ip_range=getattr(self.fetcher, 'fake_ip_range', None),
                                 transport=self.fetcher.transport, clock=self.clock,
                                 max_bytes=min(_PAGE_LIMIT, self.fetcher.max_bytes),
                                 max_redirects=self.fetcher.max_redirects,deadline=self.fetcher.deadline)

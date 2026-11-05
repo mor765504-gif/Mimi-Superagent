@@ -921,7 +921,7 @@ class ChatGPTProvider:
             # Same actual SecureFetcher and host DNS/transport, only tighter page
             # limits. Never mutate host dependencies or their shared transport.
             page_fetcher = SecureFetcher(
-                fetcher.root, resolver=fetcher.resolver, transport=guard, clock=clock,
+                fetcher.root, resolver=fetcher.resolver, fake_ip_range=getattr(fetcher, 'fake_ip_range', None), transport=guard, clock=clock,
                 max_bytes=min(fetcher.max_bytes, MAX_PAGE_BYTES),
                 max_redirects=min(fetcher.max_redirects, 3),
                 deadline=fetcher.deadline,

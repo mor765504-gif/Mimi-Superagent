@@ -83,3 +83,44 @@ for(const operation of ['apply','dismiss']) {
   } finally {runtime.dispose();}
  });
 }
+
+test('local preview applies real receipt to originating session exactly once',async()=>{
+ const ref={source_ref:{surface:'ui26-attachments',session_id:'session-a',request_key:'link-key'},revision:'link-key',sha256:'a'.repeat(64),mime:'text/html',original_name:'page.html',blob_ref:'blob:sample',fetched_at:'2026-11-05T00:00:00Z',locators:[],kind:'original'};
+ const receipt={session_id:'session-a',request_key:'request-key',status:'preview',delivery:'local',source_url:'https://example.org/',preview:'Local text',material_ref:ref,upload_request_key:'link-key',filename:'page.html'};
+ const {runtime,menus,requests}=app((path)=>path.endsWith('/create')?receipt:{...receipt,status:'applied'});
+ try {
+  await runtime.mount(feature,'attachments');
+  await runtime.ctx.dispatch('attachment-link',{value:'https://example.org/'});
+  assert.match(menus[0],/Local text/);assert.match(menus[0],/https:\/\/example.org\//);
+  await runtime.ctx.dispatch('attachments:set-session',{session_id:'session-b'});
+  const data={dataset:{session:'session-a',linkKey:'request-key'}};
+  await runtime.ctx.dispatch('attachment-link-apply',data);
+  await runtime.ctx.dispatch('attachment-link-apply',data);
+  assert.equal(requests.at(-1).body.session_id,'session-a');
+  await runtime.ctx.dispatch('attachments:set-session',{session_id:'session-a'});
+  const prepared=await runtime.ctx.dispatch('attachments:prepare-send');
+  assert.equal(prepared.attachments.length,1);assert.deepEqual(prepared.attachments[0].material_ref,ref);
+ } finally {runtime.dispose();}
+});
+
+test('reload looks up the persisted key without creating another link',async()=>{
+ const values=new Map();const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)}});
+ const ref={source_ref:{surface:'ui26-attachments',session_id:'session-a',request_key:'link-key'},revision:'link-key',sha256:'a'.repeat(64),mime:'text/html',original_name:'page.html',blob_ref:'blob:sample',fetched_at:'2026-11-05T00:00:00Z',locators:[],kind:'original'};
+ let record;const responder=(path,body)=>{
+  if(path.endsWith('/create'))return record={session_id:'session-a',request_key:body.request_key,status:'preview',delivery:'local',source_url:'https://example.org/',preview:'Retained preview',material_ref:ref,upload_request_key:'link-key',filename:'page.html'};
+  if(path.endsWith('/lookup'))return record;
+  return {...record,status:'applied'};
+ };
+ try {
+  const first=app(responder);await first.runtime.mount(feature,'attachments');
+  await first.runtime.ctx.dispatch('attachment-link',{value:'https://example.org/'});
+  first.runtime.dispose();
+  const second=app(responder);await second.runtime.mount(feature,'attachments');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(second.requests.some(r=>r.path.endsWith('/lookup')));
+  assert.ok(!second.requests.some(r=>r.path.endsWith('/create')));
+  assert.match(second.menus.at(-1),/Retained preview/);
+  second.runtime.dispose();
+ } finally {if(previous)Object.defineProperty(globalThis,'localStorage',previous);else delete globalThis.localStorage;}
+});

@@ -19,6 +19,7 @@ import uuid
 import zipfile
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import contracts as c
@@ -440,6 +441,25 @@ def open_reader(path):
     return conn
 
 
+@dataclass(frozen=True)
+class PreparedOriginal:
+    """Private, single-use validated staging copy belonging to one Store."""
+    store: object
+    path: str
+    sha256: str
+    media_type: str
+    size: int
+    staging_dir: str
+    staged_name: str
+    fingerprint: tuple
+    used: bool = False
+
+    def close(self):
+        if self.path:
+            Path(self.path).unlink(missing_ok=True)
+            object.__setattr__(self, 'path', None)
+
+
 class Store:
     """The single writer for one Core SQLite database.
 
@@ -551,7 +571,7 @@ class Store:
                 raise
         return ref
 
-    def adopt_original(self, staging_dir, *, staged_name, declared_mime, original_name,
+    def prepare_original(self, staging_dir, *, staged_name, declared_mime, original_name,
                        source_ref, max_bytes=100*1024*1024):
         """Host-owned private staging, streamed immutable bytes, short DB write.
 
@@ -642,41 +662,10 @@ class Store:
                             fetched_at=_now_iso(), locators=(), kind='original')
             except CapabilityContractError as exc:
                 raise MaterialAdoptError('invalid_material_metadata') from exc
-            dest = Path(self.blob_dir) / sha256
-            # Serialize publish + DB bookkeeping. Filesystem I/O precedes BEGIN.
-            with self._lock:
-                if not dest.exists():
-                    os.rename(tmp_path, dest)
-                    tmp_path = None
-                    published = True
-                    directory_fd = os.open(self.blob_dir, os.O_RDONLY | os.O_DIRECTORY)
-                    try:
-                        os.fsync(directory_fd)
-                    finally:
-                        os.close(directory_fd)
-                self.conn.execute('BEGIN IMMEDIATE')
-                try:
-                    self.conn.execute(
-                        'INSERT OR IGNORE INTO blobs (sha256, media_type, bytes, created_at) VALUES (?, ?, ?, ?)',
-                        (sha256, media_type, total, _now_iso()))
-                    self.conn.execute('COMMIT')
-                except BaseException:
-                    self.conn.execute('ROLLBACK')
-                    if published:
-                        dest.unlink()
-                        published = False
-                    raise
-            current = os.stat(staged_name, dir_fd=root_fd, follow_symlinks=False)
-            if fingerprint(current) != fingerprint(after):
-                raise MaterialAdoptError('staged_file_changed')
-            os.unlink(staged_name, dir_fd=root_fd)
-            return {'sha256':sha256, 'media_type':media_type, 'bytes':total, 'blob_ref':sha256}
+            result = PreparedOriginal(self, tmp_path, sha256, media_type, total, staging_dir, staged_name, fingerprint(after))
+            tmp_path = None
+            return result
         except (sqlite3.Error, OSError) as exc:
-            # A BEGIN/directory-fsync failure must not publish an unregistered blob.
-            if published and dest is not None:
-                with self._lock:
-                    if self.conn.execute('SELECT 1 FROM blobs WHERE sha256=?', (dest.name,)).fetchone() is None:
-                        dest.unlink(missing_ok=True)
             code = 'material_persistence_error' if isinstance(exc, sqlite3.Error) else 'material_io_error'
             raise MaterialAdoptError(code) from exc
         finally:
@@ -686,6 +675,91 @@ class Store:
                 os.close(file_fd)
             if root_fd is not None:
                 os.close(root_fd)
+
+    def _publish_prepared_locked(self, prepared):
+        if type(prepared) is not PreparedOriginal or prepared.store is not self or prepared.used or not prepared.path:
+            raise MaterialAdoptError('invalid_prepared_original')
+        object.__setattr__(prepared, 'used', True)
+        dest = Path(self.blob_dir) / prepared.sha256
+        published = False
+        verified_copy = None
+        source_fd = None
+        try:
+            # The prepared descriptor and metadata are host capabilities, but
+            # the staged pathname may be replaced after validation. Copy and
+            # hash from an open no-symlink descriptor before publication.
+            if Path(prepared.path).parent != Path(self.blob_dir).absolute():
+                raise MaterialAdoptError('prepared_original_changed')
+            source_fd = os.open(prepared.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            before = os.fstat(source_fd)
+            if not stat.S_ISREG(before.st_mode) or before.st_size != prepared.size:
+                raise MaterialAdoptError('prepared_original_changed')
+            fd, verified_copy = tempfile.mkstemp(dir=self.blob_dir, prefix='.verified-')
+            digest = hashlib.sha256()
+            count = 0
+            with os.fdopen(fd, 'wb') as out:
+                while True:
+                    chunk = os.read(source_fd, 1024*1024)
+                    if not chunk: break
+                    count += len(chunk)
+                    if count > prepared.size:
+                        raise MaterialAdoptError('prepared_original_changed')
+                    digest.update(chunk); out.write(chunk)
+                out.flush(); os.fsync(out.fileno())
+            after = os.fstat(source_fd)
+            identity = lambda item: (item.st_dev,item.st_ino,item.st_size,item.st_mtime_ns,item.st_ctime_ns)
+            if (identity(before) != identity(after) or count != prepared.size or
+                    digest.hexdigest() != prepared.sha256):
+                raise MaterialAdoptError('prepared_original_changed')
+            if not dest.exists():
+                os.rename(verified_copy, dest)
+                verified_copy = None
+                published = True
+                fd = os.open(self.blob_dir, os.O_RDONLY | os.O_DIRECTORY)
+                try: os.fsync(fd)
+                finally: os.close(fd)
+            self.conn.execute('INSERT OR IGNORE INTO blobs (sha256, media_type, bytes, created_at) VALUES (?, ?, ?, ?)',
+                (prepared.sha256, prepared.media_type, prepared.size, _now_iso()))
+        except BaseException:
+            if published: dest.unlink(missing_ok=True)
+            raise
+        finally:
+            if source_fd is not None: os.close(source_fd)
+            if verified_copy is not None: os.unlink(verified_copy)
+        return dest, published
+
+    def adopt_original(self, staging_dir, *, staged_name, declared_mime, original_name,
+                       source_ref, max_bytes=100*1024*1024):
+        prepared = self.prepare_original(staging_dir, staged_name=staged_name, declared_mime=declared_mime,
+            original_name=original_name, source_ref=source_ref, max_bytes=max_bytes)
+        dest = None
+        published = False
+        try:
+            with self._lock:
+                self.conn.execute('BEGIN IMMEDIATE')
+                try:
+                    dest, published = self._publish_prepared_locked(prepared)
+                    self.conn.execute('COMMIT')
+                except BaseException:
+                    self.conn.execute('ROLLBACK')
+                    if published:
+                        dest.unlink(missing_ok=True)
+                    raise
+            root_fd = os.open(staging_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                current = os.stat(staged_name, dir_fd=root_fd, follow_symlinks=False)
+                fingerprint = (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns, current.st_ctime_ns)
+                if fingerprint != prepared.fingerprint:
+                    raise MaterialAdoptError('staged_file_changed')
+                os.unlink(staged_name, dir_fd=root_fd)
+            finally:
+                os.close(root_fd)
+            return dict(sha256=prepared.sha256, media_type=prepared.media_type,
+                        bytes=prepared.size, blob_ref=prepared.sha256)
+        except (sqlite3.Error, OSError) as exc:
+            raise MaterialAdoptError('material_persistence_error' if isinstance(exc, sqlite3.Error) else 'material_io_error') from exc
+        finally:
+            prepared.close()
 
     # ---- usage ledger -----------------------------------------------------
     def record_usage(self, usage):

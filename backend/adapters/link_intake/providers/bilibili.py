@@ -223,7 +223,7 @@ class BilibiliProvider:
         return fetcher, locators, clock
     def _read(self, url, fetcher, now, *, api=False, capture=False):
         wrapper = _ResolutionTransport(fetcher.transport, api_url=url if api else None)
-        reader = SecureFetcher(fetcher.root, resolver=fetcher.resolver, transport=wrapper,
+        reader = SecureFetcher(fetcher.root, resolver=fetcher.resolver, fake_ip_range=getattr(fetcher, 'fake_ip_range', None), transport=wrapper,
                                clock=fetcher.clock, max_bytes=min(fetcher.max_bytes, PAGE_LIMIT),
                                max_redirects=min(fetcher.max_redirects, 5),deadline=fetcher.deadline)
         if reader.root_identity != fetcher.root_identity:

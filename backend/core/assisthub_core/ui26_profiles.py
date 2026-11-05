@@ -85,21 +85,66 @@ class _RouteFence:
             self._used = True
             _require(store is self._store, 'FENCE_STORE_MISMATCH', 403)
             with store._lock:
-                _require(isinstance(identity, dict) and identity.get('authenticated') is True
-                         and (identity.get('principal'), identity.get('profile')) == self._scope
-                         and session_id == self._sid
-                         and isinstance(identity.get('allowed_sessions'), (list, tuple))
-                         and session_id in identity['allowed_sessions'], 'FENCE_SCOPE_MISMATCH', 403)
-                service = self._service
-                _require(service.store is store and service.conn is self._conn and store.conn is self._conn,
-                         'FENCE_STORE_MISMATCH', 403)
-                _require((service.principal, service.core_profile) == self._scope, 'FENCE_SCOPE_MISMATCH', 403)
-                _require(service.config_revision == self._config
-                         and tuple(sorted(service._bindings.items())) == self._bindings, 'CONFIG_CHANGED', 403)
-                route = service._resolve(self._sid)
-                _require(tuple(route[k] for k in ('route_id', 'revision', 'authorization_generation', 'hermes_profile'))
-                         == self._route, 'ROUTE_FENCE_CHANGED', 409)
+                self._validate_locked(store, identity, session_id)
                 yield
+        finally:
+            self._use.release()
+
+    def _validate_locked(self, store, identity, session_id):
+        _require(isinstance(identity, dict) and identity.get('authenticated') is True
+                 and (identity.get('principal'), identity.get('profile')) == self._scope
+                 and session_id == self._sid
+                 and isinstance(identity.get('allowed_sessions'), (list, tuple))
+                 and session_id in identity['allowed_sessions'], 'FENCE_SCOPE_MISMATCH', 403)
+        service = self._service
+        _require(service.store is store and service.conn is self._conn and store.conn is self._conn,
+                 'FENCE_STORE_MISMATCH', 403)
+        _require((service.principal, service.core_profile) == self._scope, 'FENCE_SCOPE_MISMATCH', 403)
+        _require(service.config_revision == self._config
+                 and tuple(sorted(service._bindings.items())) == self._bindings, 'CONFIG_CHANGED', 403)
+        route = service._resolve(self._sid)
+        _require(tuple(route[k] for k in ('route_id', 'revision', 'authorization_generation', 'hermes_profile'))
+                 == self._route, 'ROUTE_FENCE_CHANGED', 409)
+
+    def commit_attachment(self, store, identity, session_id, prepared, submission):
+        """Consume this fence for the one fixed host attachment transaction."""
+        from adapters.multimodal.ui26_materials import AttachmentCommit, commit_attachment_locked
+        from .store import PreparedOriginal
+        _require(type(prepared) is PreparedOriginal and type(submission) is AttachmentCommit,
+                 'INVALID_ATTACHMENT_COMMIT', 400)
+        _require(self._use.acquire(blocking=False), 'FENCE_ALREADY_USED', 409)
+        try:
+            _require(not self._used, 'FENCE_ALREADY_USED', 409)
+            self._used = True
+            _require(store is self._store, 'FENCE_STORE_MISMATCH', 403)
+            with store._lock:
+                self._validate_locked(store, identity, session_id)
+                current = self._service._resolve(session_id)
+                _require(current['effective_native_sid'] == session_id and current['hermes_profile'] == 'default',
+                         'FENCE_SCOPE_MISMATCH', 403)
+                _require(submission.binding == (identity['principal'], identity['profile'], session_id),
+                         'FENCE_SCOPE_MISMATCH', 403)
+                return commit_attachment_locked(store, prepared, submission)
+        finally:
+            self._use.release()
+
+    def commit_materials_effect(self, store, identity, session_id, effect):
+        """One fixed attachment effect at the current C1 linearization point."""
+        from adapters.multimodal.ui26_materials import MaterialsEffect, materials_effect_locked
+        _require(type(effect) is MaterialsEffect, 'INVALID_MATERIAL_EFFECT', 400)
+        _require(self._use.acquire(blocking=False), 'FENCE_ALREADY_USED', 409)
+        try:
+            _require(not self._used, 'FENCE_ALREADY_USED', 409)
+            self._used = True
+            _require(store is self._store, 'FENCE_STORE_MISMATCH', 403)
+            with store._lock:
+                self._validate_locked(store, identity, session_id)
+                current = self._service._resolve(session_id)
+                _require(current['effective_native_sid'] == session_id and current['hermes_profile'] == 'default',
+                         'FENCE_SCOPE_MISMATCH', 403)
+                _require(effect.binding == (identity['principal'], identity['profile'], session_id),
+                         'FENCE_SCOPE_MISMATCH', 403)
+                return materials_effect_locked(store, effect)
         finally:
             self._use.release()
 

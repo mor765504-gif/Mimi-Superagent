@@ -71,7 +71,15 @@ def execute(service, port, selector, request_id, operation):
             raise PermissionError('current_pdf_original_required')
         native=context.native_binding; binding=context.binding
         profile=native['profile']
-        registry=port.materials._registry(binding.principal,profile,ref.mime)
+        source_binding=(binding.principal,profile,binding.session)
+        source_row=port.materials._row(source_binding,row['upload_key'])
+        retained=source_row['status']=='cancelled'
+        if retained:
+            from adapters.multimodal.ui26_materials import accepted_finance_source
+            _,registry,_=accepted_finance_source(port.materials,source_binding,row['upload_key'],binding.customer,
+                request_key=row['request_key'],pages=context.pages)
+        else:
+            registry=port.materials._registry(binding.principal,profile,ref.mime)
         projected=dict(customer=binding.customer,principal=binding.principal,profile=profile,
                        session=binding.session,generation=binding.generation)
         intent=dict(upload_key=row['upload_key'],material=ref.to_dict(),pages=list(context.pages))
@@ -87,7 +95,7 @@ def execute(service, port, selector, request_id, operation):
                 source_row=port.materials._row((binding.principal,profile,binding.session),row['upload_key'])
                 entry=port.bindings._entries.get(selector)
                 a=port.bindings.material_authority
-                if source_row['status'] not in ('registered','bound') or json.loads(source_row['material_ref'])!=context.material_ref or entry is None or entry[0]!=native or entry[2]!=binding:
+                if (source_row['status'] not in (('registered','bound','cancelled') if retained else ('registered','bound')) or json.loads(source_row['material_ref'])!=context.material_ref or entry is None or entry[0]!=native or entry[2]!=binding):
                     return False
                 grant=a._grant(native)
                 ticket=a.processing._ticket(context.processing_query['ticket'],context.processing_query['binding'])

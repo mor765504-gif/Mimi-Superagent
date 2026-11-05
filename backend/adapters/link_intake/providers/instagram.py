@@ -149,7 +149,7 @@ class InstagramProvider:
         self.clock = clock or fetcher.clock
         # Reuse the host's exact DNS/transport/hop policy, with a smaller page
         # staging limit. Media byte acquisition remains the service's fetcher.
-        self.page_fetcher = SecureFetcher(fetcher.root, resolver=fetcher.resolver,
+        self.page_fetcher = SecureFetcher(fetcher.root, resolver=fetcher.resolver, fake_ip_range=getattr(fetcher, 'fake_ip_range', None),
                                          transport=fetcher.transport, clock=self.clock,
                                          max_bytes=min(_PAGE_LIMIT, fetcher.max_bytes),
                                          max_redirects=fetcher.max_redirects,deadline=fetcher.deadline)

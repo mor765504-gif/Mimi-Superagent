@@ -23,7 +23,8 @@ const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&
 export function createAttachmentController(ctx,{client=createMaterialsClient(ctx.http),url=globalThis.URL}={}) {
   const drafts=new Map(), tokens=new Map(), originalURLs=new Set();
   const historyRequests=new Map(), historyErrors=new Set();
-  let active=null, disposed=false, historyEpoch=0, projection=null;
+  let active=null, disposed=false, historyEpoch=0, projection=null, linkEpoch=0;
+  const links=createLinks(client,id=>session(id));
   const historyKey=(session_id,message_id)=>JSON.stringify([session_id,String(message_id)]);
   function historyError(error) {
     if(disposed||historyErrors.has(error))return;
@@ -84,7 +85,19 @@ export function createAttachmentController(ctx,{client=createMaterialsClient(ctx
   function setSession(session_id) {
     const id=session(session_id);
     if(active!==id){historyEpoch++;historyRequests.clear();historyErrors.clear();projection=null;}
-    active=id;render();return active;
+    active=id;render();
+    const epoch=++linkEpoch;
+    void links.restore(id).then(async receipts=>{
+      if(disposed||active!==id||linkEpoch!==epoch)return;
+      for(const receipt of receipts) {
+        if(receipt.status==='applied'&&receipt.material_ref) {
+          const upload=await client.lookup({session_id:id,request_key:receipt.upload_request_key});
+          if(disposed||active!==id||linkEpoch!==epoch)return;
+          if(upload.status==='registered'&&JSON.stringify(upload.material_ref)===JSON.stringify(receipt.material_ref))attachLink(receipt);
+        } else if(receipt.status==='preview'&&receipt.delivery==='local')renderLinkReceipt(ctx,receipt);
+      }
+    }).catch(error=>ctx.emit('shell:error',{action:'attachments:link-restore',error}));
+    return active;
   }
   function find(key,id=active) {
     const item=list(id).find(x=>x.request_key===key);
@@ -256,13 +269,21 @@ export function createAttachmentController(ctx,{client=createMaterialsClient(ctx
       if(!disposed&&epoch===historyEpoch&&active===event.session_id)throw error;
     }
   }
-  return {client,setSession,select,retry,cancel,find,render,localize,quote,prepareSend,commitSend,releaseSend,renderHistory,projectHistory,historyError,
+  function attachLink(receipt) {
+    const id=session(receipt.session_id), ref=assertMaterialRef(receipt.material_ref), key=receipt.upload_request_key;
+    if(typeof key!=='string'||ref.source_ref?.session_id!==id||ref.source_ref?.request_key!==key) throw new Error(errors('原件引用不匹配'));
+    if(!drafts.has(id))drafts.set(id,[]);
+    if(!list(id).some(item=>item.request_key===key))list(id).push({session_id:id,request_key:key,
+      file:{name:receipt.filename||ref.original_name||'link'},status:'registered',material_ref:ref,receipt:{status:'registered'}});
+    render();return ref;
+  }
+  return {attachLink,client,setSession,select,retry,cancel,find,render,localize,quote,prepareSend,commitSend,releaseSend,renderHistory,projectHistory,historyError,
     openOriginal:(session_id,request_key)=>preview({session_id:session(session_id),request_key}),
     remove: index=>cancel(list().filter(x=>!['cancelled','bound'].includes(x.status))[index]),
     preview: key=>preview(find(key)),history:(session_id,message_id)=>client.history({session_id:session(session_id),message_id}),
     original:(session_id,request_key)=>client.original({session_id:session(session_id),request_key}),
-    links:createLinks(client,id=>session(id)),items:()=>list(),
-    dispose(){disposed=true;historyEpoch++;projection=null;historyRequests.clear();historyErrors.clear();
+    links,items:()=>list(),
+    dispose(){disposed=true;historyEpoch++;linkEpoch++;projection=null;historyRequests.clear();historyErrors.clear();
       for(const values of drafts.values())values.forEach(revoke);originalURLs.forEach(x=>url.revokeObjectURL(x));},
   };
 }
@@ -317,9 +338,14 @@ export default {
       const receipt=await linkCall(()=>control(c).links.create(text,p.requested_outputs||[]));
       renderLinkReceipt(c,receipt);return receipt;
     },
-    'attachment-link-apply':async(p,c)=>{const receipt=await linkCall(()=>control(c).links.apply(p.dataset.snapshot,p.dataset.hash,p.dataset.session));
+    'attachment-link-apply':async(p,c)=>{const receipt=await linkCall(()=>p.dataset.linkKey
+      ?control(c).links.localAction('apply',p.dataset.linkKey,p.dataset.session)
+      :control(c).links.apply(p.dataset.snapshot,p.dataset.hash,p.dataset.session));
+      if(receipt.status==='applied'&&receipt.material_ref)control(c).attachLink(receipt);
       c.ui.toast(`${label(receipt.status||'')} ${JSON.stringify(receipt)}`.trim());return receipt;},
-    'attachment-link-dismiss':async(p,c)=>{const receipt=await linkCall(()=>control(c).links.dismiss(p.dataset.snapshot,p.dataset.hash,p.dataset.session));
+    'attachment-link-dismiss':async(p,c)=>{const receipt=await linkCall(()=>p.dataset.linkKey
+      ?control(c).links.localAction('dismiss',p.dataset.linkKey,p.dataset.session)
+      :control(c).links.dismiss(p.dataset.snapshot,p.dataset.hash,p.dataset.session));
       c.ui.toast(`${label(receipt.status||'')} ${JSON.stringify(receipt)}`.trim());return receipt;},
   },
 };
@@ -330,7 +356,12 @@ export function renderLinkReceipt(ctx,receipt) {
   const hash=receipt.analysis?.proposal_set_hash||receipt.proposal_set_hash;
   const links=files.map(file=>{try{return `<a href="${escape(signedPreview(file))}" target="_blank" rel="noopener noreferrer" ${file.filename?'':'data-attachment-copy="original"'}>${escape(file.filename||t('original'))}</a>`;}
     catch(error){return `<span>${escape(file.filename)}：<span data-link-error="${escape(error.message)}">${escape(diagnostic(error.message))}</span></span>`;}}).join(' · ');
-  const controls=snapshot&&hash?`<button data-attachment-copy="apply" data-act="attachment-link-apply" data-session="${escape(receipt.session_id)}" data-snapshot="${escape(snapshot)}" data-hash="${escape(hash)}">${t('apply')}</button><button data-attachment-copy="dismiss" data-act="attachment-link-dismiss" data-session="${escape(receipt.session_id)}" data-snapshot="${escape(snapshot)}" data-hash="${escape(hash)}">${t('dismiss')}</button>`:'';
-  const body=`<div style="width:min(560px,calc(100vw - 44px));overflow-wrap:anywhere"><h6 data-attachment-copy="linkTitle">${t('linkTitle')}</h6><p><span data-attachment-copy="session">${t('session')}</span>: ${escape(receipt.session_id)}</p><p data-link-status="${escape(receipt.status||'')}">${escape(label(receipt.status||''))}</p>${links}<p>${receipt.cards_delivered?`<span data-attachment-copy="delivered">${t('delivered')}</span>`:''}</p><details><summary data-attachment-copy="receipt">${t('receipt')}</summary><div style="max-height:40vh;overflow:auto"><pre style="white-space:pre-wrap">${escape(JSON.stringify(receipt,null,2))}</pre></div></details>${controls}</div>`;
+  const local=receipt.delivery==='local'&&receipt.request_key;
+  const controls=local?`<button data-attachment-copy="apply" data-act="attachment-link-apply" data-session="${escape(receipt.session_id)}" data-link-key="${escape(receipt.request_key)}">${t('apply')}</button><button data-attachment-copy="dismiss" data-act="attachment-link-dismiss" data-session="${escape(receipt.session_id)}" data-link-key="${escape(receipt.request_key)}">${t('dismiss')}</button>`:snapshot&&hash?`<button data-attachment-copy="apply" data-act="attachment-link-apply" data-session="${escape(receipt.session_id)}" data-snapshot="${escape(snapshot)}" data-hash="${escape(hash)}">${t('apply')}</button><button data-attachment-copy="dismiss" data-act="attachment-link-dismiss" data-session="${escape(receipt.session_id)}" data-snapshot="${escape(snapshot)}" data-hash="${escape(hash)}">${t('dismiss')}</button>`:'';
+  const details=`<details><summary data-attachment-copy="receipt">${t('receipt')}</summary><div style="max-height:40vh;overflow:auto"><pre style="white-space:pre-wrap">${escape(JSON.stringify(receipt,null,2))}</pre></div></details>`;
+  const content=`<p><span data-attachment-copy="session">${t('session')}</span>: ${escape(receipt.session_id)}</p><p data-link-status="${escape(receipt.status||'')}">${escape(label(receipt.status||''))}</p>${links}${local?`<p>${escape(receipt.source_url)}</p><p>${escape(receipt.preview)}</p>`:""}<p>${receipt.cards_delivered?`<span data-attachment-copy="delivered">${t('delivered')}</span>`:''}</p>${details}`;
+  const body=local
+    ? `<div style="width:min(560px,calc(100vw - 44px));max-height:min(65vh,600px);display:flex;flex-direction:column;overflow-wrap:anywhere"><h6 data-attachment-copy="linkTitle" style="flex-shrink:0">${t('linkTitle')}</h6><div data-link-preview-scroll style="min-height:0;overflow:auto;overscroll-behavior:contain">${content}</div><div style="flex-shrink:0">${controls}</div></div>`
+    : `<div style="width:min(560px,calc(100vw - 44px));overflow-wrap:anywhere"><h6 data-attachment-copy="linkTitle">${t('linkTitle')}</h6>${content}${controls}</div>`;
   ctx.prototype.call('openMenu',ctx.root.querySelector('.comp .add'),body);
 }

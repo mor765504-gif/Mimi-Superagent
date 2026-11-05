@@ -23,7 +23,7 @@ from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
 from assisthub_core.core_protocol import CoreClient
 from assisthub_core.server import CoreServer
 
-SCRATCH = Path('/tmp/assisthub-qle-20261007/resume-20261008/L-tiktok/resume-note/tmp')
+SCRATCH = Path(tempfile.gettempdir())
 FIXTURE = Path(__file__).parent / 'fixtures/tiktok/public.html'
 URL = 'https://www.tiktok.com/@synthetic_creator/video/6718335390845095173'
 SHORT = 'https://vm.tiktok.com/Synthetic/'
@@ -387,7 +387,8 @@ class TikTokTests(unittest.TestCase):
         resolution = self.resolve()
         self.routes[('media.example.org', '/video.mp4')] = (403, {}, b'blocked')
         video, cover = self.service.fetch(resolution, ['video', 'cover'])
-        self.assertEqual(video.status, 'failed')
+        self.assertEqual(video.status, 'needs_authorization')
+        self.assertEqual(video.reason, 'http_access_denied')
         self.assertIsNone(video.original)
         self.assertEqual(cover.status, 'ok')
         self.assertIsNone(cover.original)
