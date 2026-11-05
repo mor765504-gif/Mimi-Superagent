@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
-@unittest.skipUnless(os.environ.get('MIMI_TEST_NATIVE_SOURCE') and os.environ.get('MIMI_REAL_MODEL_TEST'), 'requires pinned Hermes and real model')
+@unittest.skipUnless(os.environ.get('MIMI_TEST_NATIVE_SOURCE') and (os.environ.get('MIMI_REAL_MODEL_TEST') or os.environ.get('MIMI_CONTROLLED_MEETING_TEST')), 'requires pinned Hermes and an explicit model test mode')
 class ServedMeetingRuntime(unittest.TestCase):
  def test_real_api_adapter_c1_and_model(self):
   sys.path.insert(0,os.environ['MIMI_TEST_NATIVE_SOURCE']); self.addCleanup(lambda:sys.path.remove(os.environ['MIMI_TEST_NATIVE_SOURCE']))
@@ -24,8 +24,26 @@ class ServedMeetingRuntime(unittest.TestCase):
   def verify(request):
    cookie=SimpleCookie();cookie.load(request.headers.get('Cookie',''));item=cookie.get('ui26_session')
    return 'live-owner' if item and secrets.compare_digest(item.value,token) else None
-  cfg=json.loads(Path('/tmp/mimi-real-provider-20261105/config.json').read_text())
-  os.environ['DEEPSEEK_API_KEY']=Path(cfg['provider_key_file']).expanduser().read_text().strip()
+  controlled=os.environ.get('MIMI_CONTROLLED_MEETING_TEST')=='1'
+  model_calls=[]
+  if controlled:
+   from unittest.mock import patch
+   from run_agent import AIAgent
+   from openai.types.chat import ChatCompletion
+   import httpx
+   def answer(agent,kwargs,**extra):
+    self.assertEqual(agent.model,'deepseek-flash')
+    self.assertEqual(agent.tools,[]);self.assertEqual(agent.valid_tool_names,set())
+    model_calls.append(agent.model)
+    text=json.dumps({'decisions':[],'disagreements':[],'unresolved':[],'actions':[{'text':'Send the synthetic notes','segment_indices':[0]}]})
+    return ChatCompletion(id='controlled',created=1,model=agent.model,object='chat.completion',choices=[{'index':0,'finish_reason':'stop','message':{'role':'assistant','content':text}}])
+   for name in ('_interruptible_api_call','_interruptible_streaming_api_call'):
+    p=patch.object(AIAgent,name,answer);p.start();self.addCleanup(p.stop)
+   p=patch.object(httpx.Client,'send',side_effect=AssertionError('external provider forbidden'));p.start();self.addCleanup(p.stop)
+   cfg={'model':'deepseek-flash'}
+  else:
+   cfg=json.loads(Path('/tmp/mimi-real-provider-20261105/config.json').read_text())
+   os.environ['DEEPSEEK_API_KEY']=Path(cfg['provider_key_file']).expanduser().read_text().strip()
   with tempfile.TemporaryDirectory(prefix='meeting-app-',dir='/private/tmp') as td:
    root=Path(td); account=str(uuid.uuid4()); owner=MimiEnterprise(root,'owner','default',account)
    core=CoreServer(root/'core.db',root/'blobs',root/'core.sock',host_socket_path=root/'host.sock',material_turn_verifier=owner.material_turn_verifier)
@@ -42,9 +60,10 @@ class ServedMeetingRuntime(unittest.TestCase):
    reservation=service.reserve('mimi','test');attempt=service.mark_native_attempt(port,reservation['route_id'],reservation['revision'])
    route=service.complete_native(port,NativeReadback(attempt['route_id'],attempt['attempt_id'],attempt['native_sid'],'default','created'),attempt['revision'])
    # Real API-created C1 sessions do not require gateway identity fields.
-   sid=route['native_sid'];native.create_session(sid,'api_server',profile_name='default')
+   sid=route['native_sid'];native.create_session(sid,'api_server',**({} if controlled else {'profile_name':'default'}))
    row=native.get_session(sid)
    self.assertFalse(row.get('session_key'));self.assertIsNone(row.get('user_id'))
+   if controlled:self.assertIsNone(row.get('profile_name'))
    native.append_message(sid,'user','Please create a meeting transcript.')
    cleanup=mount(app,owner,kernel);http=create_server(app,0)
    base=http.RequestHandlerClass
@@ -70,12 +89,27 @@ startEnterpriseProducer({root,auth:{principal:'owner',profile:'default'},http,on
     self.assertEqual(post('load',{'transcript_id':'meeting-1'})['payload']['segments'],[seg])
     original_get=native.get_session
     try:
-     for field,value in (('user_id','foreign'),('profile_name','foreign'),('id','foreign'),('source','foreign')):
+     for field,value in (('user_id','foreign'),('profile_name','foreign'),('profile_name',''),('id','foreign'),('source','foreign')):
       native.get_session=lambda key,field=field,value=value:{**original_get(key),field:value}
       with self.assertRaises(HTTPError) as denied:post('minutes',{'transcript_id':'meeting-1','revision':1})
       self.assertEqual(denied.exception.code,403)
     finally:native.get_session=original_get
+    if controlled:
+     other=SessionDB(root/'other-native.db');adapter._session_db=other
+     try:
+      with self.assertRaises(HTTPError) as wrong_store:post('minutes',{'transcript_id':'meeting-1','revision':1})
+      self.assertEqual(wrong_store.exception.code,403)
+     finally:adapter._session_db=native;other.close()
+     generation=owner._native['generation'];owner._native['generation']=generation+1
+     try:
+      with self.assertRaises(HTTPError) as stale:post('minutes',{'transcript_id':'meeting-1','revision':1})
+      self.assertEqual(stale.exception.code,403)
+     finally:owner._native['generation']=generation
+     self.assertEqual(model_calls,[])
     view=post('minutes',{'transcript_id':'meeting-1','revision':1})['payload']; action=view['sections']['actions'][0]
+    if controlled:
+     self.assertEqual(model_calls,['deepseek-flash'])
+     self.assertIsNone(original_get(sid).get('profile_name'))
     self.assertEqual(action['segmentIndexes'],[0]); minute={'text':action['text'].strip(),'sources':[{'transcript_id':'meeting-1','revision':1,**seg}]}
     draft={'idempotency_key':'meeting-key','minute':minute,'assignee':'owner','deadline':'2026-11-30'}
     post('confirm',draft)  # Simulate a response lost after the Core commit.
@@ -134,5 +168,12 @@ startEnterpriseProducer({root,auth:{principal:'owner',profile:'default'},http,on
     with self.assertRaises(HTTPError) as revoked:post('confirm',draft)
     self.assertEqual(revoked.exception.code,403)
     self.assertEqual(core.store.conn.execute('SELECT count(*) FROM tasks').fetchone()[0],2 if os.environ.get('MIMI_MEETING_BROWSER') else 1)
+    if controlled:
+     current_service=app.services['mimi_profiles'].services[('owner','default')]
+     current_route=current_service._public(current_service._resolve(sid))
+     current_service.revoke(port,current_route['route_id'],current_route['revision'])
+     with self.assertRaises(HTTPError) as revoked_c1:post('minutes',{'transcript_id':'meeting-1','revision':1})
+     self.assertEqual(revoked_c1.exception.code,403)
+     self.assertEqual(model_calls,['deepseek-flash'])
    finally:
     cleanup();http.shutdown();http.server_close();thread.join();owner.close();native.close();core.stop()

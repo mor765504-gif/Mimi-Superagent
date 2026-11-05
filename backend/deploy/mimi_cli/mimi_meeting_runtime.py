@@ -93,7 +93,7 @@ class MeetingRuntime:
                 raise PermissionError('meeting_native_store_mismatch')
             row = db.get_session(sid) if db is not None else None
             if (not isinstance(row,dict) or row.get('id') != sid or row.get('source') != 'api_server'
-                    or row.get('profile_name') != owner.profile
+                    or row.get('profile_name') not in (None, owner.profile)
                     or row.get('user_id') not in (None, owner.principal)):
                 raise PermissionError('meeting_native_runtime_unavailable')
             session_key = row.get('session_key') or None
