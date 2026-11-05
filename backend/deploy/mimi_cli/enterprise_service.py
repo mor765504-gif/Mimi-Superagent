@@ -205,7 +205,7 @@ class EnterpriseService:
             enabled = finance and self._native_originals is not None and callable(self.finance_revision_selector) and recovery_storage_ready
             configured.update({'revision_status':enabled,'revision_resume':enabled})
         if self._native_originals is not None:
-            configured.update({name:any(key[0]==selector for key in self._original_mappings) for name in
+            configured.update({name:(any(key[0]==selector for key in self._original_mappings) or any(key[0]==selector for key in self._revision_sources)) for name in
                                ('original_open','original_read','original_release')})
         result = {}
         for operation, available in configured.items():
@@ -835,6 +835,20 @@ class EnterpriseService:
                 raise PermissionError('current_finance_citation_required')
             return saved['digest']
 
+    def _original_cell_evidence(self, selector, source, binding, check, document, revision, citation):
+        if not check('financial_document', document, 'read'):
+            raise PermissionError('enterprise_authorization_denied')
+        with _transaction(self.store) as conn:
+            key = self.finance_key(binding.customer, document)
+            current = conn.execute('SELECT current_revision FROM finance_documents WHERE document_id=?', (key,)).fetchone()
+            if current is None or current[0] != revision or not self._revision_authorized(conn, selector, source, binding, check, document, revision):
+                raise PermissionError('current_finance_revision_required')
+            cells = SQLiteRepository(self.store, caller_owned=True).read_revision(key, revision)
+            matches = [cell for cell in cells if tuple(cell[k] for k in ('page','table','row','column')) == citation]
+            if len(matches) != 1 or matches[0].get('document_id') != key or matches[0].get('revision') != revision:
+                raise PermissionError('current_finance_cell_required')
+            return hashlib.sha256(json.dumps(matches[0], ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+
     def _original_current(self, selector, source, binding, check, record):
         a=self._native_originals.material_authority
         if source.current() is None or source.current().binding != binding or record['binding'] != binding:
@@ -853,7 +867,10 @@ class EnterpriseService:
         if (a.call('check',record['read'],None) != {'allowed':True} or
                 a.call('processing_release',record['processing'],None) != {'allowed':True}):
             raise PermissionError('current_original_approval_required')
-        if self._original_evidence(binding,check,record['document'],record['revision'],record['citation'],record['digest']) != record['digest']:
+        evidence = (self._original_cell_evidence(selector,source,binding,check,record['document'],record['revision'],record['citation'])
+                    if record.get('evidence_kind') == 'cell' else
+                    self._original_evidence(binding,check,record['document'],record['revision'],record['citation'],record['digest']))
+        if evidence != record['digest']:
             raise PermissionError('current_finance_evidence_required')
         with self.store._lock:
             blob=self.store.conn.execute('SELECT media_type,bytes FROM blobs WHERE sha256=?',
@@ -938,14 +955,22 @@ class EnterpriseService:
         if type(args) is not dict: raise ContractError('invalid_original_arguments')
         a=self._native_originals.material_authority
         if op=='original_open':
-            _fields(args,('document_id','revision','citation'))
+            cell_mode = set(args) == {'document_id','revision','citation','evidence_kind'} and args['evidence_kind'] == 'cell'
+            if not cell_mode: _fields(args,('document_id','revision','citation'))
             point=self._original_citation(args['citation'])
             if not self._original_identifier(args['document_id']) or not self._original_identifier(args['revision']):raise ContractError('invalid_original_arguments')
-            record=self._original_mappings.get((selector,args['document_id'],args['revision'],point))
+            if cell_mode:
+                record=self._revision_sources.get((selector,args['document_id'],args['revision']))
+                if record is not None:
+                    record=dict(record,revision=args['revision'],citation=point,evidence_kind='cell')
+                    record['digest']=self._original_cell_evidence(selector,source,binding,check,args['document_id'],args['revision'],point)
+            else:
+                record=self._original_mappings.get((selector,args['document_id'],args['revision'],point))
             if record is None: raise ServiceUnavailable('enterprise_original_material_unconfigured')
             if len(self._original_handles)>=128: raise ServiceUnavailable('enterprise_original_handles_full')
             try:
-                self._original_current(selector,source,binding,check,record)
+                size = self._original_current(selector,source,binding,check,record)
+                if cell_mode: record['size'] = size
                 query=record['processing']; ticket=a.processing._ticket(query['ticket'],query['binding'])
                 if ticket is None:raise PermissionError('current_original_approval_required')
                 current=source.current()

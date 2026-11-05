@@ -9,12 +9,12 @@ export function createOriginalViewer(root, port) {
   const released=new Set();
   const release = id => { if (id && !released.has(id)) { released.add(id); void Promise.resolve().then(()=>port.close(id)).catch(()=>{}); } };
   function clear() { generation++;viewCopy=null; if (objectURL) { win.URL.revokeObjectURL(objectURL); objectURL=null; } root.replaceChildren(); const id=active; active=null; release(id); }
-  async function open(cell) {
+  async function open(cell, evidenceKind) {
     if (disposed) throw Error('原文查看器已关闭');
     clear(); const token=generation; let id;
     try {
       const {document_id,revision,page,table,row,column}=cell;
-      const info=await port.open({document_id,revision,citation:{page,table,row,column}}); id=info?.viewer_id;
+      const info=await port.open({document_id,revision,citation:{page,table,row,column},...(evidenceKind==='cell'?{evidence_kind:'cell'}:{})}); id=info?.viewer_id;
       if (disposed || token!==generation) { release(id); throw Error('原文请求已失效'); }
       if (!info || !/^[0-9a-f]{32}$/.test(id || '') || info.document_id!==document_id || info.revision!==revision || info.mime!=='application/pdf' || info.locator?.kind!=='page' || info.locator.page!==page || !Number.isSafeInteger(info.size) || info.size<1 || !/^[0-9a-f]{64}$/.test(info.sha256 || '')) throw Error('原文元数据无效');
       active=id; const chunks=[];
@@ -85,14 +85,14 @@ export function mountEnterprise(ctx, id, config = {}) {
     let selectedRevision = config.revision || null, answerController, answerGate;
     let viewer, materialRoot, materialController, importController, answerRoot;
     if (config.original) { viewer=createOriginalViewer(area(),config.original); cleanups.push(()=>viewer.dispose()); }
-    const sourcePort = port => {
+    const sourcePort = (port, evidenceKind) => {
       if (!port || !viewer) return port;
       const wrapped = {...port};
       Object.defineProperty(wrapped, 'sourceConfigured', {get: () => true});
-      Object.defineProperty(wrapped, 'openSource', {get: () => config.original.available === false ? undefined : cell => viewer.open(cell)});
+      Object.defineProperty(wrapped, 'openSource', {get: () => config.original.available === false ? undefined : cell => viewer.open(cell,evidenceKind)});
       return wrapped;
     };
-    const materialPort = sourcePort(config.materials), answerPort = sourcePort(config.answers);
+    const materialPort = sourcePort(config.materials,'cell'), answerPort = sourcePort(config.answers);
     if (config.original?.subscribe) {
       const unsubscribe = config.original.subscribe(available => {
         if (!available) viewer.reset();
@@ -508,7 +508,7 @@ function startLegacyEnterpriseProducer(ctx, {domains = ['enterprise_finance']} =
           if(disposed || invalidated || !watch || watch!==originalWatch) return;
         }
         emit('enterprise_finance', {permissions:finance || {},mode:ctx.fixture?'fixture':'live', operationStore, operationScope, recoveryScope, intentScope, followSelection:true, uploadImport,
-          onSelection: () => { selectionGeneration++; }, original,
+          onSelection: () => { selectionGeneration++; void refreshOriginal(selectionGeneration); }, original,
           materials:{list:invoke('list_materials',()=>ctx.http('/api/features/enterprise_finance/materials',{signal:controller.signal})),read:invoke('get_revision',r=>post('enterprise_finance','revision',r)),revise:invoke('revise',r=>post('enterprise_finance','revise',r)),...(recoveryAvailable ? {revisionStatus:invoke('revision_status',r=>post('enterprise_finance','revision/status',r)),revisionResume:invoke('revision_resume',r=>post('enterprise_finance','revision/resume',r))}:{})},
           answers:{ask:async r=>{
             const token=selectionGeneration;

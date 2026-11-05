@@ -222,7 +222,7 @@ class ViewerBridge:
                 if row['until']<=now:expired.append(self.entries.pop(key))
         for row in expired:self.release(row)
     def open(self, auth, body):
-        if type(body) is not dict or set(body)!={'document_id','revision','citation'} or any(type(body.get(k)) is not str or not body[k] or body[k]!=body[k].strip() for k in ('document_id','revision')): raise ApiError(400,'INVALID_VIEWER_REQUEST','原文请求无效')
+        if type(body) is not dict or not (set(body)=={'document_id','revision','citation'} or (set(body)=={'document_id','revision','citation','evidence_kind'} and body['evidence_kind']=='cell')) or any(type(body.get(k)) is not str or not body[k] or body[k]!=body[k].strip() for k in ('document_id','revision')): raise ApiError(400,'INVALID_VIEWER_REQUEST','原文请求无效')
         citation=body['citation']
         if type(citation) is not dict or set(citation)!={'page','table','row','column'} or any(type(v) is not int or v<1 or v>9007199254740991 for v in citation.values()): raise ApiError(400,'INVALID_VIEWER_REQUEST','原文位置无效')
         self.prune();scope=self.scope(auth)
