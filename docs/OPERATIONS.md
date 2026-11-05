@@ -156,3 +156,11 @@ PYMODEL
 
 The script checks `model.bin` SHA-256 and the presence of `config.json`, `tokenizer.json` and `vocabulary.txt`, then creates a private `state/asr-config.json` with exactly version 1 and the absolute model directory. It refuses to overwrite an existing configuration; inspect and preserve it before changing it. Restart Mimi to detect the model. If unavailable, check the four files, the private config's ownership and `0600` permissions, the runtime dependencies and logs. The model and downloader are outside `state` and are not included in state backup; back up or redownload the model separately. Final packaged ASR acceptance remains pending.
 
+
+### Optional local execution and pull-request monitor
+
+The workshop's **Quota and usage** control opens native execution observations and scoped Core usage. Provider allowance and cost remain unknown; held resources and configured capacity are observations, not an admission guarantee. Configure only when this host should expose its aggregate execution counts to the selected current Mimi principal/profile.
+
+In the private Mimi home's `state/monitor-config.json`, use exactly `{"version":1,"scope":["PRINCIPAL","PROFILE"],"repo":"OWNER/REPOSITORY","pull":12}`, replacing the scope and target with the intended current values. Set the existing private `state/workshop-config.json` `repo_id` to the same `OWNER/REPOSITORY`, preserving its other settings. Both files must belong to the runtime user with mode `0600`. Missing monitor configuration leaves monitoring unconfigured; mismatched scope/project prevents startup. Preserve prior files and restart explicitly after changes. Remove the monitor configuration and restart to disable this optional binding.
+
+GitHub refresh requires an already authenticated `gh` executable on the trusted host. It reads only the configured pull request. The existing current task/session and accepted Git candidate checks still apply; a delivery target is not required for status/refresh. No merge, push or external delivery occurs. An observation has a timestamp and requires explicit refresh; it does not attest CI success. Credentials stay in the host's existing authentication store.
