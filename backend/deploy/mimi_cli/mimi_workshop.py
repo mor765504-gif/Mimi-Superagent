@@ -1,0 +1,266 @@
+"""Read-only workshop projection over the owned Hermes orchestration store.
+
+Collection is a receipt-backed read, never an acceptance or delivery operation.
+The caller supplies the already-running Core, C1 profile host and native runtime.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import time
+from datetime import datetime, timedelta, timezone
+from contextlib import closing
+
+from assisthub_core.ui26_profiles import ProfileError
+from server.shared.workshop_control import WorkshopError
+from mimi_orchestration.contracts import stable_id
+
+
+class NativeWorkshop:
+    def __init__(self, *, core_host, profile_host, native, scope, workspace, repo_id, journal_path):
+        self.core, self.profiles, self.native = core_host, profile_host, native
+        self.scope, self.repo_id = tuple(scope), repo_id
+        if len(self.scope) != 2 or not all(isinstance(x, str) and x for x in (*self.scope, repo_id)):
+            raise ValueError('trusted_scope_and_repo_required')
+        path = Path(workspace).expanduser()
+        if not path.is_absolute() or not path.is_dir():
+            raise ValueError('configure_existing_workspace')
+        self.workspace = path.resolve(strict=True)
+        if self.workspace.stat().st_uid != os.getuid():
+            raise ValueError('workspace_owner_required')
+        probe = subprocess.run(['git', '-C', str(self.workspace), 'rev-parse', '--show-toplevel'],
+                               capture_output=True, text=True, timeout=5)
+        if probe.returncode or Path(probe.stdout.strip()).resolve() != self.workspace:
+            raise ValueError('configure_workspace_git_root')
+        if profile_host.services[self.scope].store is not core_host.store:
+            raise ValueError('workshop_core_store_mismatch')
+        self.journal_path = journal_path
+        if journal_path.is_symlink():
+            raise ValueError('journal_symlink_forbidden')
+        fd = os.open(journal_path, os.O_CREAT | os.O_APPEND | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        os.close(fd)
+        if journal_path.stat().st_uid != os.getuid() or journal_path.stat().st_mode & 0o077:
+            raise ValueError('private_owned_journal_required')
+        with closing(sqlite3.connect(journal_path)) as db, db:
+            db.execute('CREATE TABLE IF NOT EXISTS collections (id TEXT PRIMARY KEY, request TEXT NOT NULL, response TEXT NOT NULL)')
+
+    def _auth(self, identity):
+        if self.profiles.scope(identity) != self.scope:
+            raise WorkshopError(403, 'WORKSHOP_FORBIDDEN', 'Scope is not authorized')
+
+    def _read(self, identity):
+        self._auth(identity)
+        store = self.native.store
+        with store.lock:
+            version = store.version
+            raw = {k: store.all(k) for k in ('tasks', 'attempts', 'results', 'events')}
+        service, port = self.profiles.services[self.scope], self.profiles.ports[self.scope]
+        visible = {}
+        for task in raw['tasks']:
+            ref = task.get('ui26_turn_ref')
+            if not isinstance(ref, dict) or set(ref) != {'scope', 'operation_id'} or ref['scope'] != list(self.scope):
+                continue
+            oid = ref['operation_id']
+            if not isinstance(oid, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', oid):
+                continue
+            try:
+                descriptor = service.validate_operation(port, oid)
+                # Re-resolve current C1 route; validate_operation fences rotations.
+                if service.resolve(descriptor['native_sid'])['route_id'] != descriptor['route_id']:
+                    continue
+            except ProfileError:
+                continue
+            visible[task['task_id']] = task
+        self._auth(identity)
+        # Revalidate after reading native state, as in mimi_progress.
+        for tid, task in list(visible.items()):
+            try:
+                service.validate_operation(port, task['ui26_turn_ref']['operation_id'])
+            except ProfileError:
+                del visible[tid]
+        attempts = {a['attempt_id']: a for a in raw['attempts'] if a.get('task_id') in visible}
+        events = [e for e in raw['events'] if e.get('attempt_id') in attempts]
+        results = [r for r in raw['results'] if r.get('task_id') in visible and r.get('attempt_id') in attempts]
+        return version, visible, attempts, events, results
+
+    @staticmethod
+    def _result(task, attempt, results, events):
+        result = next((r for r in results if r.get('result_id') == task.get('result_id')
+                       and r.get('attempt_id') == attempt.get('attempt_id')), None)
+        if not result or not result.get('receipt_id') or not result.get('result_ref'):
+            return None
+        matches = [e for e in events if e.get('kind') == 'execution_finished'
+                   and e.get('attempt_id') == attempt['attempt_id']
+                   and e.get('native_ref') == attempt.get('native_ref') and attempt.get('native_ref') is not None
+                   and e.get('receipt_id') == result['receipt_id'] and e.get('result_ref') == result['result_ref']
+                   and e.get('basis') == result.get('basis')
+                   and (e.get('result_id') or stable_id(attempt['attempt_id'], result['receipt_id'])) == result['result_id']]
+        receipts = [e.get('receipt') for e in matches]
+        if not receipts or not all(isinstance(x, dict) and isinstance(x.get('results'), list)
+                                   and x['results'] and all(isinstance(v, dict) and isinstance(v.get('summary'), str) for v in x['results']) for x in receipts):
+            return None
+        if any(x != receipts[0] for x in receipts):
+            return None
+        return dict(result_id=result['result_id'], result_ref=result['result_ref'], receipt_id=result['receipt_id'],
+                    summaries=[x['summary'] for x in receipts[0]['results']],
+                    verification='verified' if result.get('valid') is True and result.get('verified') is True else
+                    'unverified' if result.get('valid') is True and result.get('verified') is False else 'invalid')
+
+    def call(self, operation, payload, identity):
+        self._auth(identity)
+        if not isinstance(payload, dict) or payload.get('repo_id') != self.repo_id:
+            raise WorkshopError(403, 'WORKSHOP_FORBIDDEN', 'Repository is not authorized')
+        allowed = {'snapshot': {'repo_id'}, 'events': {'repo_id', 'after_seq', 'limit'},
+                   'workshop_redo.tasks': {'repo_id'},
+                   'workshop_redo.collect': {'repo_id', 'task_id', 'attempt_id', 'expected_version', 'request_key'}}
+        if operation not in allowed:
+            raise WorkshopError(503, 'NATIVE_OPERATION_UNAVAILABLE', 'Operation is not bound in this slice')
+        if set(payload) - allowed[operation]:
+            raise WorkshopError(400, 'HOST_FIELDS_FORBIDDEN', 'Unexpected host or browser fields')
+        revision, tasks, attempts, events, results = self._read(identity)
+        observed_at = time.time()
+        rows = []
+        for t in tasks.values():
+            rows.append({'spec': {'task_id': t['task_id'], 'repo_id': self.repo_id, 'goal': t.get('goal'),
+                                  'dependencies': [d.get('task_id') for d in t.get('dependencies', [])]},
+                         'current_attempt_id': t.get('current_attempt'),
+                         'state': 'NATIVE_' + str(t.get('disposition', 'UNKNOWN')), 'native_disposition': t.get('disposition'),
+                         'waiting_reason': t.get('waiting_reason'), 'operation_id': t['ui26_turn_ref']['operation_id']})
+        projected_attempts = [dict(attempt_id=a['attempt_id'], task_id=a['task_id'], generation=a.get('generation'),
+            runner_ref=tasks[a['task_id']].get('execution_profile_ref'), state=a.get('phase', 'UNKNOWN'),
+            process_ref=None, quiet=a.get('quiet'), result_refs=[r['result_ref'] for r in results if r.get('attempt_id') == a['attempt_id'] and r.get('result_ref')]) for a in attempts.values()]
+        projected_events = [dict(seq=i, event_id=e.get('event_id'), event_type=e.get('kind'),
+            attempt_id=e.get('attempt_id'), task_id=attempts[e['attempt_id']]['task_id'],
+            occurred_at=None, observed_at=observed_at) for i, e in enumerate(events, 1)]
+        claims = [dict(owner_ref=a['attempt_id'], resource=k, units=v)
+                  for a in attempts.values() if not a.get('quiet') for k, v in a.get('claims', {}).items()]
+        snapshot = dict(repo_id=self.repo_id, revision=revision, tasks=rows, attempts=projected_attempts,
+                        claims=claims, events=projected_events, links=[], source='mimi_orchestration.store', observed_at=observed_at)
+        snapshot['workers'] = [dict(attempt_id=a['attempt_id'], task_id=a['task_id'], repo_id=self.repo_id,
+            generation=a['generation'], current=tasks[a['task_id']].get('current_attempt') == a['attempt_id'],
+            executor=a['runner_ref'], model=None, state=a['state'], goal=tasks[a['task_id']].get('goal'),
+            input=None, output_refs=a['result_refs'], claims=[c for c in claims if c['owner_ref'] == a['attempt_id']], observed_at=observed_at)
+            for a in projected_attempts]
+        if operation == 'events':
+            start, limit = payload.get('after_seq', 0), payload.get('limit', 100)
+            if type(start) is not int or type(limit) is not int or start < 0 or not 1 <= limit <= 1000:
+                raise WorkshopError(400, 'INVALID_QUERY', 'Invalid event page')
+            return {'events': projected_events[start:start + limit], 'source': snapshot['source']}
+        if operation != 'workshop_redo.collect':
+            return snapshot
+        task = tasks.get(payload.get('task_id'))
+        if task is None:
+            raise WorkshopError(404, 'TASK_NOT_FOUND', 'Task is unavailable')
+        if task.get('current_attempt') != payload.get('attempt_id') or not task.get('current_attempt'):
+            raise WorkshopError(409, 'STALE_ATTEMPT', 'Current attempt changed')
+        key = payload.get('request_key')
+        if not isinstance(key, str) or not 1 <= len(key) <= 200:
+            raise WorkshopError(400, 'REQUEST_KEY_REQUIRED', 'Stable request key required')
+        result = self._result(task, attempts[task['current_attempt']], results, events)
+        operation_id = stable_id('native-collect', list(self.scope), self.repo_id, key)
+        request = json.dumps(payload, sort_keys=True, separators=(',', ':'))
+        with closing(sqlite3.connect(self.journal_path, timeout=10)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            self._auth(identity)
+            try:
+                self.profiles.services[self.scope].validate_operation(self.profiles.ports[self.scope],
+                    task['ui26_turn_ref']['operation_id'])
+            except ProfileError as exc:
+                raise WorkshopError(403, 'WORKSHOP_FORBIDDEN', 'Task authority was revoked') from exc
+            old = db.execute('SELECT request,response FROM collections WHERE id=?', (operation_id,)).fetchone()
+            if old:
+                if old[0] != request:
+                    raise WorkshopError(409, 'REQUEST_CONFLICT', 'Request key already used')
+                saved = json.loads(old[1])
+                if saved['status'] == 'collected':
+                    if not result or result != saved['result']:
+                        raise WorkshopError(409, 'CURRENT_RESULT_CHANGED', 'Current receipt changed')
+                    return saved
+            if not old and (type(payload.get('expected_version')) is not int or payload['expected_version'] != revision):
+                raise WorkshopError(409, 'STALE_STATE', 'Refresh the authoritative revision')
+            response = dict(status='collected' if result else 'pending', operation_id=operation_id,
+                            task_id=task['task_id'], attempt_id=task['current_attempt'], revision=revision,
+                            result=result, source='mimi_orchestration.store')
+            db.execute('INSERT INTO collections VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET response=excluded.response',
+                       (operation_id, request, json.dumps(response, sort_keys=True)))
+            return response
+
+
+class NativeOrganization:
+    """Observed relations only; profile declarations do not imply call edges."""
+    kind = 'registry'
+
+    def __init__(self, workshop, registry_path, profile_seats):
+        self.workshop, self.path, self.profile_seats = workshop, registry_path, profile_seats
+
+    def call(self, operation, payload, identity):
+        from engineering.parallel_control.ui26_org_actual import DomainError, iso
+        from server.features.org_formal.registry import RegistryReader
+        if operation != 'snapshot' or payload:
+            raise DomainError(503, 'ORG_DECISIONS_UNAVAILABLE', 'Organization decisions are not bound')
+        try:
+            _, tasks, attempts, events, _ = self.workshop._read(identity)
+        except WorkshopError as exc:
+            raise DomainError(exc.status, exc.code, str(exc)) from exc
+        registry = RegistryReader(self.path, source_kind='registry', source_id='native-profile-declarations').read()
+        now = datetime.now(timezone.utc)
+        runs = []
+        for a in attempts.values():
+            started = next((e for e in events if e.get('attempt_id') == a['attempt_id'] and e.get('kind') == 'execution_started'), None)
+            seat = self.profile_seats.get(tasks[a['task_id']].get('execution_profile_ref'))
+            if started and seat and a.get('phase') in ('RUNNING', 'STOPPING') and not a.get('quiet'):
+                runs.append(dict(run_id=a['attempt_id'], seat_id=seat, spawned_by=None, kind='temporary',
+                                 started=None, evidence_ref=started.get('evidence_ref')))
+        history = dict(window_start=iso(now-timedelta(days=30)), window_end=iso(now), as_of=iso(now), timezone='UTC',
+            source={'id':'native-task-events', 'kind':'registry', 'file_updated_at':None},
+            coverage={'status':'unknown','complete':False,'ratio':None,'intervals':[],'synced_at':None},
+            calls=[], counts=[], seat_totals=[], unassigned=[], excluded=[], diagnostics=[],
+            current={'source':'native-task-events','as_of':iso(now),'file_updated_at':None,'window_start':None,
+                     'window_end':iso(now),'coverage':'observed_running_records_only','runs':runs})
+        return dict(contract_version='org_actual.v1', source={'id':'native-task-events','kind':'registry'},
+                    registry_version=registry['version'], seats=registry['seats'], history=history, proposals=[], decisions=[])
+
+
+def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_dir, execution_profiles):
+    """Return (application_options, cleanup); profiles are trusted declarations.
+
+    Use after C1 host exists. For an existing app, install returned services into
+    app.services and pass registry to the host's normal org_formal configuration.
+    """
+    if not isinstance(execution_profiles, dict) or not execution_profiles:
+        raise ValueError('configured_execution_profiles_required')
+    root = Path(state_dir).expanduser()
+    if not root.is_absolute() or not root.is_dir() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
+        raise ValueError('private_owned_state_dir_required')
+    workshop = NativeWorkshop(core_host=core_host, profile_host=profile_host, native=native,
+                              scope=scope, workspace=workspace, repo_id=repo_id,
+                              journal_path=root/'native-workshop-collections.sqlite')
+    profile_seats, seats = {}, []
+    for name, declaration in sorted(execution_profiles.items()):
+        if not isinstance(name, str) or not name or not isinstance(declaration, dict):
+            raise ValueError('invalid_profile_declaration')
+        sid = 'profile-' + hashlib.sha256(name.encode()).hexdigest()[:24]
+        profile_seats[name] = sid
+        seats.append(dict(id=sid, name=name, layer='core', parent=None, status='active',
+                          entry='declared native execution profile', profile_ref=name,
+                          declaration_source='mimi_orchestration.execution_profiles'))
+    content = json.dumps({'metadata': {'source':'declared execution profiles'}, 'seats':seats}, ensure_ascii=False, sort_keys=True)
+    path = root / ('native-profile-registry-' + hashlib.sha256(content.encode()).hexdigest() + '.json')
+    if path.is_symlink():
+        raise ValueError('registry_symlink_forbidden')
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        if path.read_text() != content or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
+            raise ValueError('registry_content_or_owner_mismatch')
+    else:
+        with os.fdopen(fd, 'w') as out:
+            out.write(content)
+    registry = dict(registry_path=path, source_kind='registry', source_id='native-profile-declarations',
+                    registry_readers=[scope[0]])
+    services = {'workshop_control':workshop, 'workshop_redo_repo_id':repo_id,
+                'org_actual':NativeOrganization(workshop, path, profile_seats)}
+    return {'registry':registry, 'services':services}, lambda: None
