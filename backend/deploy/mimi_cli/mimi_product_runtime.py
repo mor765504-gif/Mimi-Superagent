@@ -20,7 +20,9 @@ class ProductRuntime:
         self.frontend = Path(frontend_root).expanduser().resolve()
         self.config_path = Path(config_path).expanduser().resolve()
         self.core = self.invocation = self.attached = self.kernel = self.enterprise = None
-        self.loop = self.thread = self.ui_cleanup = self.routines = self.meeting_cleanup = self.connection_cleanup = self.workshop_cleanup = self.native_browser_bridge = self.inbox_cleanup = self.asr_ordinary = self.asr_meeting = self.ingress_drain = None
+        self.loop = self.thread = self.ui_cleanup = self.routines = self.meeting_cleanup = self.connection_cleanup = self.workshop_cleanup = self.native_browser_bridge = self.inbox_cleanup = self.asr_ordinary = self.asr_meeting = self.ingress_drain = self.link_mount = self.org_cleanup = None
+        self.materials_mount = None
+        self.routine_close_result = None
         self.alive = False
         self.mcp_started = False
         self.environment = {}
@@ -297,7 +299,7 @@ class ProductRuntime:
                 memory_grants=[dict(principal='owner',profile='default',selector='owner-memory',**grant)],
                 target_role={'native_invocation_audience':'mimi-ui'},
                 genui_capability_provider=lambda auth,sid:dict(channel='ui26', supports_ui=True, supports_app=True),
-                materials=dict(registry_root=root/'materials', allowed_mimes=['application/pdf','image/png','audio/wav','audio/webm','text/plain'],
+                materials=dict(registry_root=root/'materials', allowed_mimes=['application/pdf','image/png','audio/wav','audio/webm','text/plain','text/html'],
                                message_reader=HermesMessageReader(lambda method,path:client.open(method,path))),
                 approval=dict(transport=NativeTransport(client), action_bindings={},
                               native_adapter=self.kernel.adapter, identity_for_run=run_identity),
@@ -362,12 +364,15 @@ class ProductRuntime:
                         if path != managed_mm.guard.root: raise ValueError('asr_mm_root_mismatch')
                         return managed_mm
                     app.services['attachments']._registry_type = recovery_registry_factory(store_for_root)
+            raw_materials = app.services['attachments']
+            from adapters.multimodal.ui26_materials import mount_c1_materials
+            self.materials_mount = mount_c1_materials(app, ownership=self.enterprise.ownership, materials=raw_materials)
             if asr_model is not None:
                 from .mimi_asr_features import C1ASRActionJournal, C1LocalASRMount, LocalWhisperEngine, mount_meeting_asr
                 from .ui26_asr_authority import NativeASRAuthority
                 from adapters.multimodal.production import ProcessingHostContext
                 from adapters.secretary_school.turn_auth import TurnSigner
-                materials = app.services['attachments']
+                materials = raw_materials
                 journal = C1ASRActionJournal(self.enterprise.ownership)
                 journal.install(app.services['ui26.identity_for']('live-owner'))
                 def native_context(identity, row):
@@ -382,6 +387,13 @@ class ProductRuntime:
                     signer_for_scope=signer_for_scope, action_journal=journal, c1_asr_host_socket=root/'host.sock')
                 self.asr_ordinary = C1LocalASRMount(app, self.core.store, materials, authority, journal, LocalWhisperEngine(asr_model))
                 self.asr_meeting = mount_meeting_asr(app, self.enterprise, self.asr_ordinary)
+            from .mimi_link_features import mount_local_links
+            link_path = root/'link-config.json'
+            link_config = json.loads(self._private(link_path)) if link_path.exists() else {}
+            if not isinstance(link_config,dict) or set(link_config)-{'version','fake_ip_range'} or (link_config and link_config.get('version') != 1):
+                raise ValueError('link_config_invalid')
+            self.link_mount = mount_local_links(app, ownership=self.enterprise.ownership, materials=raw_materials,
+                stage_root=root/'link-stage', retention_root=root/'link-retention', fake_ip_range=link_config.get('fake_ip_range'))
             from .mimi_inbox_features import mount_c1 as mount_inbox
             self.inbox_cleanup = mount_inbox(app, ownership=self.enterprise.ownership, selector='live-owner')
             from .mimi_workshop import build as build_workshop
@@ -491,10 +503,75 @@ class ProductRuntime:
                         for name, value in workshop_options['services'].items():
                             if app.services.get(name) is value: app.services.pop(name, None)
                 self.workshop_cleanup = cleanup_workshop
+            from .mimi_org_native_observations import install as install_org
+            # The mutable host target is the very file read by U15 and U01.
+            # Initialize from real C1/native declarations only, never synthetic observations.
+            source_registry = app.services['org_formal']
+            source_doc = json.loads(self._private(Path(source_registry['registry_path'])))
+            declared = native_gateway.policy.config.get('execution_profiles', {})
+            rows = list(source_doc['seats'])
+            known = {row['id'] for row in rows}
+            for profile_name in sorted(declared):
+                seat = 'profile-' + hashlib.sha256(profile_name.encode()).hexdigest()[:24]
+                if seat not in known:
+                    rows.append(dict(id=seat, name=profile_name, layer='core', parent=None, status='active',
+                        entry='declared native execution profile', profile_ref=profile_name,
+                        declaration_source='mimi_orchestration.execution_profiles'))
+                    known.add(seat)
+            target = root/'org-seats.v1.json'
+            if not target.exists():
+                data = json.dumps({'metadata':{'source':'C1 bindings and native execution profiles'},'seats':rows},ensure_ascii=False,sort_keys=True).encode()
+                try:
+                    fd = os.open(target, os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_NOFOLLOW',0), 0o600)
+                except FileExistsError: pass
+                else:
+                    with os.fdopen(fd,'wb') as stream: stream.write(data); stream.flush(); os.fsync(stream.fileno())
+            if target.is_symlink(): raise ValueError('organization_target_symlink')
+            target_doc = json.loads(self._private(target))
+            configured = root/'organization-config.json'
+            org_cfg = json.loads(self._private(configured)) if configured.exists() else {}
+            if not isinstance(org_cfg,dict) or set(org_cfg)-{'version','profile_seats'} or (org_cfg and org_cfg.get('version') != 1):
+                raise ValueError('organization_config_invalid')
+            mapping = org_cfg.get('profile_seats', {name:'profile-' + hashlib.sha256(name.encode()).hexdigest()[:24] for name in declared})
+            target_ids = {row['id'] for row in target_doc['seats']}
+            if not set(cfg['bindings']).issubset(target_ids):
+                raise ValueError('organization_target_missing_current_c1_seat')
+            if not isinstance(mapping,dict) or set(mapping)-set(declared) or any(v not in target_ids for v in mapping.values()):
+                raise ValueError('organization_profile_mapping_invalid')
+            self.org_cleanup = install_org(app=app, native=native_gateway.runtime, profile_host=app.services['mimi_profiles'],
+                core_host=self.core.services, scope=scope, config=dict(registry_path=str(target),
+                registry_source_id='mimi-owned-organization', observation_source_id='native-task-events',
+                write_enabled=True, source_kind='registry', profile_seats=mapping))
+            old_formal, old_target = app.services['org_formal'], app.services['target_role']['registry']
+            actual_formal = dict(registry_path=target, source_kind='registry', source_id='mimi-owned-organization', registry_readers=[scope[0]])
+            from server.features.org_formal.registry import RegistryReader
+            def actual_registry(): return RegistryReader(target, source_kind='registry', source_id='mimi-owned-organization').read()
+            app.services['org_formal'] = actual_formal
+            app.services['target_role']['registry'] = actual_registry
+            org_stop = self.org_cleanup
+            def cleanup_org():
+                try: org_stop()
+                finally:
+                    if app.services.get('org_formal') is actual_formal: app.services['org_formal'] = old_formal
+                    if app.services['target_role'].get('registry') is actual_registry: app.services['target_role']['registry'] = old_target
+            self.org_cleanup = cleanup_org
             from .mimi_meeting_runtime import mount as mount_meetings
             self.meeting_cleanup = mount_meetings(app, self.enterprise, self.kernel)
             from .mimi_finance_language import FinanceLanguage, HermesSelectionModel, LanguageCoordinator, NeedsInput, format_answer
             enterprise_service = app.services['enterprise']
+            # The C1 document registry adds current attachment fencing, while
+            # the existing original viewer accepts the exact base registry type.
+            # Forward every read/resolve to the fenced object; never widen it.
+            from adapters.multimodal.ui26_materials import AttachmentDocumentRegistry, DocumentRegistry
+            original_register = enterprise_service.register_original
+            def register_c1_original(selector, **kwargs):
+                registry = kwargs.get('registry')
+                if type(registry) is AttachmentDocumentRegistry:
+                    view = DocumentRegistry(registry.root, registry.owner)
+                    view.row, view.resolve, view._lookup_row = registry.row, registry.resolve, registry._lookup_row
+                    kwargs['registry'] = view
+                return original_register(selector, **kwargs)
+            enterprise_service.register_original = register_c1_original
             language = FinanceLanguage(store=self.core.store, session_context=self.enterprise.bindings.session_context,
                 finance_key=enterprise_service.finance_key, revision_authorized=enterprise_service._revision_authorized,
                 model=HermesSelectionModel())
@@ -512,7 +589,10 @@ class ProductRuntime:
             enterprise_service.finance_answerer = finance_answerer
             original_finance = app.services['enterprise_finance']
             owner = self.enterprise
-            class FinanceRouting:
+            from server.features.enterprise_finance.feature import HostFinance
+            class FinanceRouting(HostFinance):
+                def __init__(self):
+                    super().__init__(original_finance.host_call, original_finance.selector_for_auth, approval_actions=original_finance.approval_actions)
                 def __getattr__(self, name): return getattr(original_finance, name)
                 def call(self, operation, args, auth):
                     if operation != 'answer': return original_finance.call(operation, args, auth)
@@ -649,13 +729,19 @@ class ProductRuntime:
             self.ingress_drain(); self.ingress_drain = None
         # Finish accepted jobs before releasing meeting, UI, kernel or Core ownership.
         if self.routines is not None:
-            self._async(self.routines.close()); self.routines = None
+            self.routine_close_result = self._async(self.routines.close()); self.routines = None
         if self.asr_meeting is not None:
             self.asr_meeting.close(); self.asr_meeting = None
         if self.asr_ordinary is not None:
             self.asr_ordinary.close(); self.asr_ordinary = None
+        if self.link_mount is not None:
+            self.link_mount.close(); self.link_mount = None
+        if self.materials_mount is not None:
+            self.materials_mount.close(); self.materials_mount = None
         if self.inbox_cleanup is not None:
             self.inbox_cleanup(); self.inbox_cleanup = None
+        if self.org_cleanup is not None:
+            self.org_cleanup(); self.org_cleanup = None
         if self.workshop_cleanup is not None:
             self.workshop_cleanup(); self.workshop_cleanup = None
         if self.meeting_cleanup is not None:

@@ -416,11 +416,12 @@ class EnterpriseService:
                 except (ValueError,KeyError,TypeError) as exc: raise ContractError('invalid_export') from exc
             if domain == 'finance' and op in ('answer', 'export') and 'document_id' not in args:
                 try:
+                    answer_binding = {}
                     with _transaction(self.store) as conn:
-                        result = self._finance_question(conn, selector, source, binding, check, op, args)
+                        result = self._finance_question(conn, selector, source, binding, check, op, args, answer_binding=answer_binding)
                         self._enforce_lifecycle(domain, op)
                     if op == 'answer' and self.finance_revision_selector is not None:
-                        self._revision_original_after_answer(selector, binding, result['payload'])
+                        self._revision_original_after_answer(selector, binding, result['payload'], answer_binding['digest'])
                     return result
                 except PermissionError as exc:
                     raise ServiceRejected('enterprise_authorization_denied') from exc
@@ -768,7 +769,7 @@ class EnterpriseService:
         if lifecycle_op is not None:self._enforce_lifecycle('finance',lifecycle_op)
         self._enforce_lifecycle('finance', 'revise')
 
-    def _revision_original_after_answer(self, selector, binding, payload):
+    def _revision_original_after_answer(self, selector, binding, payload, evidence_digest):
         revision = payload['revision']
         for citation in payload['citations']:
             document = citation['document_id']
@@ -789,7 +790,8 @@ class EnterpriseService:
                 continue
             self.register_original(selector,document_id=document,revision=revision,
                 citation={k:citation[k] for k in ('page','table','row','column')},material=record['material'].to_dict(),
-                read_query=record['read'],processing_query=record['processing'],registry=record['registry'])
+                read_query=record['read'],processing_query=record['processing'],registry=record['registry'],
+                evidence_digest=evidence_digest)
 
     @staticmethod
     def _original_citation(value):
@@ -806,7 +808,7 @@ class EnterpriseService:
     def _original_token(value):
         return type(value) is str and len(value)==32 and all(c in '0123456789abcdef' for c in value)
 
-    def _original_evidence(self, binding, check, document, revision, citation):
+    def _original_evidence(self, binding, check, document, revision, citation, expected_digest=None):
         from assisthub_core.enterprise_finance.answers import SQLiteRevisionReader, answer, evidence_digest
         if not callable(self.finance_key) or not check('financial_document',document,'read'):
             raise PermissionError('enterprise_authorization_denied')
@@ -814,10 +816,13 @@ class EnterpriseService:
             allowed = check('financial_document',request['object']['id'],request['action'])
             return dict(version='c-a/1.0',request=request,outcome='allow' if allowed else 'deny',reason=None if allowed else 'denied')
         with _transaction(self.store) as conn:
-            rows=conn.execute('SELECT binding_json FROM finance_answer_bindings WHERE customer=? AND principal=? AND session=? AND generation=? AND revision=?',
+            rows=conn.execute('SELECT digest,binding_json FROM finance_answer_bindings WHERE customer=? AND principal=? AND session=? AND generation=? AND revision=?',
                 (binding.customer,binding.principal,binding.session,binding.generation,revision)).fetchall()
+            if expected_digest is not None:
+                rows=[row for row in rows if row[0] == expected_digest]
             if len(rows)!=1: raise PermissionError('current_finance_evidence_required')
-            saved=json.loads(rows[0][0])
+            saved=json.loads(rows[0][1])
+            if saved.get('digest') != rows[0][0]: raise PermissionError('current_finance_evidence_required')
             if saved.get('document_id') != document or saved.get('revision') != revision:
                 raise PermissionError('current_finance_evidence_required')
             reader=SQLiteRevisionReader(SQLiteRepository(self.store,caller_owned=True),self.finance_key)
@@ -848,7 +853,7 @@ class EnterpriseService:
         if (a.call('check',record['read'],None) != {'allowed':True} or
                 a.call('processing_release',record['processing'],None) != {'allowed':True}):
             raise PermissionError('current_original_approval_required')
-        if self._original_evidence(binding,check,record['document'],record['revision'],record['citation']) != record['digest']:
+        if self._original_evidence(binding,check,record['document'],record['revision'],record['citation'],record['digest']) != record['digest']:
             raise PermissionError('current_finance_evidence_required')
         with self.store._lock:
             blob=self.store.conn.execute('SELECT media_type,bytes FROM blobs WHERE sha256=?',
@@ -858,7 +863,7 @@ class EnterpriseService:
             raise PermissionError('current_original_adoption_required')
         return blob[1]
 
-    def register_original(self, selector, *, document_id, revision, citation, material, read_query, processing_query, registry):
+    def register_original(self, selector, *, document_id, revision, citation, material, read_query, processing_query, registry, evidence_digest=None):
         """Trusted host registration; never dispatched by the socket handler."""
         from adapters.capability_contracts import MaterialRef
         from adapters.multimodal.ui26_materials import DocumentRegistry
@@ -895,7 +900,7 @@ class EnterpriseService:
             record={'binding':binding,'native':dict(native),'read':json.loads(json.dumps(read_query)),
                     'processing':json.loads(json.dumps(processing_query)), 'document':document_id,
                     'revision':revision,'citation':point,'material':ref,'registry':registry}
-            record['digest']=self._original_evidence(binding,check,document_id,revision,point)
+            record['digest']=self._original_evidence(binding,check,document_id,revision,point,evidence_digest)
             record['size']=self._original_current(selector,source,binding,check,record)
             def changed(): self._original_invalidate(selector,'authority_changed')
             record['provider']=entry[4]; record['callback']=changed
@@ -1039,7 +1044,7 @@ class EnterpriseService:
             self._original_drop(token)
             raise ServiceRejected('current_original_authority_required') from exc
 
-    def _finance_question(self, conn, selector, source, binding, check, op, args):
+    def _finance_question(self, conn, selector, source, binding, check, op, args, *, answer_binding=None):
         from assisthub_core.enterprise_finance.answers import SQLiteRevisionReader, AnswerProvider, answer, evidence_digest
         from assisthub_core.enterprise_finance.exports import ExportProvider, export
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -1085,6 +1090,8 @@ class EnterpriseService:
                               revision=args['revision'], fact_ids=selection['fact_ids'])
             if len(saved) != 1 or evidence_digest(evidence) != saved[0]['digest']:
                 raise ValueError('answer_evidence_changed')
+            if answer_binding is not None:
+                answer_binding.update(saved[0])
             result = dict(revision=args['revision'], answer=selection['answer'],
                           citations=[source for fact in evidence['facts'] for source in fact['sources']])
             action = 'read'

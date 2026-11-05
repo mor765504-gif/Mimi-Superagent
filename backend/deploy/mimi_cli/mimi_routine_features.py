@@ -48,6 +48,33 @@ class RoutineFeatures:
                         'routine_producer_selectors': {producer_selector: browser_selector}}
         self._lifecycle = None
         self._hook = None
+        self._services = None
+        self.close_result = None
+
+    def _reconcile_authorized(self):
+        from assisthub_core.ui26_routines import RoutineError
+        hook = self._hook
+        original = hook.job_ids
+        deferred = []
+        try:
+            for job_id in sorted(original):
+                hook.job_ids = {job_id}
+                try:
+                    hook.tick()
+                except (PermissionError, RoutineError) as error:
+                    identity = self._services['ui26.routine_identity'](self.producer_selector)
+                    binding = self._services['routines_guard'].bindings.get(('hermes', job_id))
+                    revoked = (not isinstance(identity, dict) or identity.get('authenticated') is not True or
+                        (binding is not None and (identity.get('principal') not in binding.get('principals', ()) or
+                         (binding.get('profile') and binding['profile'] != identity.get('profile')) or
+                         (binding.get('seat_id') and binding['seat_id'] not in (identity.get('allowed_seats') or ())) or
+                         (binding.get('session_id') and binding['session_id'] not in (identity.get('allowed_sessions') or ())))))
+                    if binding is None or not revoked or (isinstance(error, RoutineError) and error.code not in ('AUTH_REQUIRED','ROUTINE_FORBIDDEN')):
+                        raise
+                    deferred.append(job_id)
+        finally:
+            hook.job_ids = original
+        return deferred
 
     async def start(self, runner, services):
         if self._lifecycle is not None:
@@ -67,14 +94,15 @@ class RoutineFeatures:
         hook = await _reconcile(native_routine_hook, services, producer_selector=self.producer_selector, home=self.home, job_ids=self.job_ids)
         hooks.configure(hook)
         self._hook = hook
+        self._services = services
         try:
-            await _reconcile(hook.tick)
+            await _reconcile(self._reconcile_authorized)
             self._lifecycle = _start_gateway_start_cron_and_housekeeping(runner)
         except BaseException:
             with hooks._FACTORY_LOCK:
                 if hooks._HOOK is hook:
                     hooks._HOOK = None
-            self._hook = None
+            self._hook = self._services = None
             raise
         return self
 
@@ -90,9 +118,11 @@ class RoutineFeatures:
         # Keep the event loop, Core and hook alive while accepted jobs finish.
         while ticker.is_alive() or housekeeping.is_alive() or get_running_job_ids():
             await asyncio.sleep(0.1)
-        await _reconcile(self._hook.tick)
+        deferred = await _reconcile(self._reconcile_authorized)
         with hooks._FACTORY_LOCK:
             if hooks._HOOK is not self._hook:
                 raise RuntimeError('native_routine_hook_ownership_lost')
             hooks._HOOK = None
-        self._hook = self._lifecycle = None
+        self.close_result = {'state':'closed_with_deferred_reconciliation' if deferred else 'closed', 'deferred_job_ids':deferred}
+        self._hook = self._lifecycle = self._services = None
+        return self.close_result

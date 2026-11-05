@@ -29,6 +29,58 @@ class ReconciliationThreadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await task, 'default')
 
 
+class RevokedLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_revoked_session_drains_without_minting_authority(self):
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from assisthub_core.ui26_routines import RoutineError
+        from deploy.mimi_cli.mimi_routine_features import RoutineFeatures
+        from deploy.hermes import ui26_routines_hook as hooks
+        from gateway import run
+        from cron import scheduler
+        with tempfile.TemporaryDirectory() as directory:
+            feature=RoutineFeatures(home=directory,request=lambda *a,**k:None,
+                bindings=[dict(provider='hermes',job_id='job',principals=['owner'],profile='default',session_id='revoked')],producer_selector='producer')
+            pending=['durable-terminal']
+            class Hook:
+                job_ids={'job'}
+                def tick(self): raise RoutineError('ROUTINE_FORBIDDEN','revoked',403)
+            hook=Hook(); stop=threading.Event(); worker=SimpleNamespace(is_alive=lambda:False)
+            feature._hook=hook; feature._lifecycle=(stop,object(),worker,worker)
+            feature._services={'ui26.routine_identity':lambda _:dict(authenticated=True,principal='owner',profile='default',allowed_sessions=[]),
+                'routines_guard':SimpleNamespace(bindings={('hermes','job'):feature.bindings[0]})}
+            with patch.object(hooks,'_HOOK',hook), patch.object(run,'_stop_cron_provider'), patch.object(scheduler,'get_running_job_ids',return_value=[]):
+                result=await feature.close()
+                self.assertIsNone(hooks._HOOK)
+            self.assertTrue(stop.is_set());self.assertEqual(result,{'state':'closed_with_deferred_reconciliation','deferred_job_ids':['job']})
+            self.assertEqual(pending,['durable-terminal'])
+            self.assertIsNone(feature._lifecycle)
+
+    async def test_unrelated_forbidden_is_not_suppressed(self):
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from assisthub_core.ui26_routines import RoutineError
+        from deploy.mimi_cli.mimi_routine_features import RoutineFeatures
+        from deploy.hermes import ui26_routines_hook as hooks
+        from gateway import run
+        from cron import scheduler
+        with tempfile.TemporaryDirectory() as directory:
+            feature=RoutineFeatures(home=directory,request=lambda *a,**k:None,
+                bindings=[dict(provider='hermes',job_id='job',principals=['owner'],profile='default',session_id='live')],producer_selector='producer')
+            class Hook:
+                job_ids={'job'}
+                def tick(self): raise RoutineError('ROUTINE_FORBIDDEN','unexplained',403)
+            hook=Hook();worker=SimpleNamespace(is_alive=lambda:False)
+            feature._hook=hook;feature._lifecycle=(threading.Event(),object(),worker,worker)
+            feature._services={'ui26.routine_identity':lambda _:dict(authenticated=True,principal='owner',profile='default',allowed_sessions=['live']),
+                'routines_guard':SimpleNamespace(bindings={('hermes','job'):feature.bindings[0]})}
+            with patch.object(hooks,'_HOOK',hook), patch.object(run,'_stop_cron_provider'), patch.object(scheduler,'get_running_job_ids',return_value=[]):
+                with self.assertRaises(RoutineError): await feature.close()
+                self.assertIs(hooks._HOOK,hook)
+
+
 class NativeRoutineLifecycle(unittest.IsolatedAsyncioTestCase):
     async def test_native_job_and_core(self):
         from cron import jobs

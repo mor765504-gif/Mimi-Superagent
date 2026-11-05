@@ -122,7 +122,23 @@ class FinanceSourceRetentionTest(unittest.TestCase):
                 fbase='/api/features/enterprise_finance/import'
                 code,prepared=request(fbase+'/prepare',dict(upload_key='upload1',request_key='import1',pages=[1]));self.assertEqual(code,200,prepared)
                 rid=prepared['payload']['request_id']
-                for op in ('approve_read','approve_processing'):
+                before=enterprise._authority.current()
+                code,pending=request(fbase+'/status',dict(upload_key='upload1',request_key='import1',pages=[1]))
+                self.assertEqual(code,200,pending); self.assertEqual(pending['payload']['request_id'],rid)
+                self.assertEqual(pending['payload']['state'],'AWAITING_READ')
+                self.assertEqual(before,enterprise._authority.current())
+                for bad in (dict(upload_key='upload1',request_key='not-prepared',pages=[1]),
+                            dict(upload_key='upload1',request_key='import1',pages=[2])):
+                    self.assertGreaterEqual(request(fbase+'/status',bad)[0],400)
+                    self.assertEqual(before,enterprise._authority.current())
+                with core.store._lock:
+                    self.assertEqual(core.store.conn.execute("SELECT count(*) FROM source_events WHERE kind='finance_import_intent'").fetchone()[0],1)
+                code,read_approved=request(fbase+'/approve_read',dict(request_id=rid));self.assertEqual(code,200,read_approved)
+                before=enterprise._authority.current()
+                code,pending=request(fbase+'/status',dict(upload_key='upload1',request_key='import1',pages=[1]))
+                self.assertEqual(code,200,pending);self.assertEqual(pending['payload']['state'],'AWAITING_PROCESSING')
+                self.assertEqual(before,enterprise._authority.current())
+                for op in ('approve_processing',):
                     code,result=request(fbase+'/'+op,dict(request_id=rid));self.assertEqual(code,200,(op,result))
                 code,result=request(fbase+'/commit',dict(request_id=rid));self.assertEqual(code,200,('commit',result))
                 self.assertEqual(result['payload']['state'],'COMPLETE',result)
@@ -194,8 +210,10 @@ class FinanceSourceRetentionTest(unittest.TestCase):
                         self.assertEqual(before,enterprise._authority.current())
                         self.assertEqual([],opened)
                         enterprise._authority.replace(full)
+                    before=enterprise._authority.current()
                     code,rebound=request(fbase+'/status',dict(upload_key='upload1',request_key='import1',pages=[1]))
                     self.assertEqual(code,200,rebound); new_rid=rebound['payload']['request_id']
+                    self.assertEqual(before,enterprise._authority.current(), 'status must not create document grants')
                     self.assertEqual(rebound['payload']['state'],'UNKNOWN')
                     self.assertEqual([],opened,'metadata preflight must not open original bytes')
                     code,recovered=request(fbase+'/approve_read',dict(request_id=new_rid))

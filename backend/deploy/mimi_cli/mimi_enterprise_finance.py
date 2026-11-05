@@ -31,6 +31,22 @@ class LocalFinance(HostFinance):
                 if ref is not None and ref.get('revision') != args.get('upload_key'):
                     self.owner.activate(auth,native['chat'],native['event_id'])
                 self.owner.grant_import(auth,args,require_existing=operation == 'import_status')
+            elif operation in ('import_approve_read', 'import_approve_processing') and type(args) is dict and set(args) == {'request_id'}:
+                # Recovery only establishes document grants on an explicit
+                # approval, after validating the current operation policy.
+                selector = self.owner._select(auth)
+                port = self.owner.app.services['enterprise.finance_import_port']
+                with port._lock:
+                    row = port._record(selector,args['request_id'])
+                    recovered = bool(row.get('status_rebound'))
+                    intent = dict(upload_key=row['upload_key'],request_key=row['request_key'],pages=list(row['pages']))
+                if recovered:
+                    from deploy.mimi_cli.enterprise_binding import CurrentPolicyProjection
+                    from assisthub_core.enterprise_auth.policy import Policy
+                    with self.owner.bindings.session_context(selector) as context:
+                        if context is None or not CurrentPolicyProjection(context[0],context[1],Policy,self.owner.app.services['enterprise'].clock)('enterprise_finance',operation,'execute'):
+                            raise PermissionError('current_finance_operation_denied')
+                    admit_import(self.owner,auth,intent,require_existing=True,issue_grants=True)
             elif operation == 'import_commit':
                 preflight_metadata(self.owner,auth,args)
             result = super().call(operation,args,auth)
@@ -206,12 +222,12 @@ def preflight_metadata(owner, auth, args):
             raise ApiError(422,'FINANCE_METADATA_NEEDS_INPUT',
                            '请确认财报中明确标明币种、单位和会计期间后重试。') from exc
 
-def admit_import(owner, auth, args, *, require_existing=False):
+def admit_import(owner, auth, args, *, require_existing=False, issue_grants=None):
     with owner._lock, owner.core.notification_fence.hold():
-        return _admit_import_fenced(owner,auth,args,require_existing=require_existing)
+        return _admit_import_fenced(owner,auth,args,require_existing=require_existing,issue_grants=issue_grants)
 
 
-def _admit_import_fenced(owner, auth, args, *, require_existing=False):
+def _admit_import_fenced(owner, auth, args, *, require_existing=False, issue_grants=None):
     from adapters.capability_contracts import MaterialRef
     from assisthub_core.enterprise_auth.grants import Grant, AuthoritySnapshot
     if (type(args) is not dict or set(args) != {'upload_key','request_key','pages'} or
@@ -226,7 +242,7 @@ def _admit_import_fenced(owner, auth, args, *, require_existing=False):
     # Exact immutable receipt is provenance only. No read/processing grant is
     # reissued here; those still require separate native user actions.
     preverified = None
-    if require_existing:
+    if require_existing and owner.app.services['attachments']._row((owner.principal,owner.profile,owner._native['chat']),args['upload_key'])['status'] == 'cancelled':
         from adapters.multimodal.ui26_materials import accepted_finance_metadata
         preverified=accepted_finance_metadata(owner.app.services['attachments'],
             (owner.principal,owner.profile,owner._native['chat']),args['upload_key'],owner.account,
@@ -280,12 +296,16 @@ def _admit_import_fenced(owner, auth, args, *, require_existing=False):
                         (owner.account,owner.principal,owner.profile,args['request_key'])).fetchone()
                     if saved is None or json.loads(saved[0]) != dict(upload_key=args['upload_key'],material=ref,pages=args['pages']) or saved[1] != owner.account+':'+document:
                         raise PermissionError('finance_intent_unavailable')
-                if not previous:
+                if not previous and not require_existing:
                     envelope=make_envelope('hermes',event_id,'finance_import_intent',journal,
                                            datetime.now(timezone.utc).isoformat())
                     receipt=owner.core.store.ingest(envelope)
                     if receipt['status'] not in ('accepted','duplicate'):
                         raise ValueError('finance_intent_conflict')
+                if issue_grants is None:
+                    issue_grants = not require_existing
+                if not issue_grants:
+                    return
                 snapshot=owner._authority.current()
                 if snapshot is None or not snapshot.active: raise PermissionError('enterprise_authority_revoked')
                 now=datetime.now(timezone.utc); expiry=now+timedelta(minutes=5)

@@ -14,4 +14,4 @@ playwright==1.64.1
 # Offline local ASR, tested with the private Mimi runtime.
 faster-whisper==1.1.1
 av==14.2.0
-lxml
+lxml==6.1.3
