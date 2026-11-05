@@ -1,9 +1,11 @@
-"""Read-only workshop projection over the owned Hermes orchestration store.
+"""Workshop projection and bounded controls over the owned Hermes runtime.
 
 Collection is a receipt-backed read, never an acceptance or delivery operation.
 The caller supplies the already-running Core, C1 profile host and native runtime.
 """
 import hashlib
+import asyncio
+import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -46,6 +48,7 @@ class NativeWorkshop:
             raise ValueError('private_owned_journal_required')
         with closing(sqlite3.connect(journal_path)) as db, db:
             db.execute('CREATE TABLE IF NOT EXISTS collections (id TEXT PRIMARY KEY, request TEXT NOT NULL, response TEXT NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS controls (id TEXT PRIMARY KEY, request TEXT NOT NULL, plan TEXT NOT NULL)')
 
     def _auth(self, identity):
         if self.profiles.scope(identity) != self.scope:
@@ -115,12 +118,23 @@ class NativeWorkshop:
             raise WorkshopError(403, 'WORKSHOP_FORBIDDEN', 'Repository is not authorized')
         allowed = {'snapshot': {'repo_id'}, 'events': {'repo_id', 'after_seq', 'limit'},
                    'workshop_redo.tasks': {'repo_id'},
-                   'workshop_redo.collect': {'repo_id', 'task_id', 'attempt_id', 'expected_version', 'request_key'}}
+                   'workshop_redo.collect': {'repo_id', 'task_id', 'attempt_id', 'expected_version', 'request_key'},
+                   'workshop_redo.redo': {'repo_id', 'task_id', 'attempt_id', 'expected_version', 'request_key', 'runner_ref', 'task_spec'},
+                   'stop': {'repo_id', 'task_id', 'attempt_id', 'expected_revision', 'request_key'},
+                   'hold': {'repo_id', 'task_id', 'expected_revision', 'request_key', 'reason', 'resume_rule'},
+                   'resume': {'repo_id', 'task_id', 'expected_revision', 'request_key'},
+                   'inspect': {'repo_id', 'task_id', 'attempt_id', 'expected_revision', 'request_key'},
+                   'release': {'repo_id', 'task_id', 'attempt_id', 'expected_revision', 'request_key'}}
         if operation not in allowed:
             raise WorkshopError(503, 'NATIVE_OPERATION_UNAVAILABLE', 'Operation is not bound in this slice')
         if set(payload) - allowed[operation]:
             raise WorkshopError(400, 'HOST_FIELDS_FORBIDDEN', 'Unexpected host or browser fields')
         revision, tasks, attempts, events, results = self._read(identity)
+        if operation == 'hold':
+            if payload.get('task_id') not in tasks:
+                raise WorkshopError(404, 'TASK_NOT_FOUND', 'Task is unavailable')
+            raise WorkshopError(503, 'HOLD_ADMISSION_HOOK_UNAVAILABLE',
+                'Native scheduler needs a durable task hold checked atomically before start admission')
         observed_at = time.time()
         rows = []
         for t in tasks.values():
@@ -149,6 +163,8 @@ class NativeWorkshop:
             if type(start) is not int or type(limit) is not int or start < 0 or not 1 <= limit <= 1000:
                 raise WorkshopError(400, 'INVALID_QUERY', 'Invalid event page')
             return {'events': projected_events[start:start + limit], 'source': snapshot['source']}
+        if operation in ('stop', 'resume', 'inspect', 'release', 'workshop_redo.redo'):
+            return self._control(operation, payload, identity, revision, tasks, attempts, snapshot)
         if operation != 'workshop_redo.collect':
             return snapshot
         task = tasks.get(payload.get('task_id'))
@@ -187,6 +203,142 @@ class NativeWorkshop:
             db.execute('INSERT INTO collections VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET response=excluded.response',
                        (operation_id, request, json.dumps(response, sort_keys=True)))
             return response
+
+    def _on_native_loop(self, fn):
+        loop = self.native._loop
+        if loop is None or not loop.is_running():
+            raise WorkshopError(503, 'NATIVE_LOOP_UNAVAILABLE', 'Native host loop is not running')
+        async def invoke():
+            return fn()
+        try:
+            if asyncio.get_running_loop() is loop:
+                raise WorkshopError(503, 'NATIVE_LOOP_REENTRANT', 'Control call must not block the native loop')
+        except RuntimeError:
+            pass
+        future = asyncio.run_coroutine_threadsafe(invoke(), loop)
+        try:
+            return future.result(timeout=10)
+        except concurrent.futures.TimeoutError as exc:
+            # Do not cancel: the command may have crossed its commit boundary.
+            raise WorkshopError(503, 'NATIVE_OUTCOME_UNKNOWN', 'Retry the same request key') from exc
+
+    def _control(self, operation, payload, identity, revision, tasks, attempts, snapshot):
+        task = tasks.get(payload.get('task_id'))
+        if task is None:
+            raise WorkshopError(404, 'TASK_NOT_FOUND', 'Task is unavailable')
+        aid = task.get('current_attempt')
+        if operation not in ('resume', 'workshop_redo.redo') and (not aid or payload.get('attempt_id') != aid):
+            raise WorkshopError(409, 'STALE_ATTEMPT', 'Current attempt changed')
+        attempt = attempts.get(aid)
+        if operation == 'inspect':
+            return snapshot
+        if operation == 'release':
+            if payload.get('expected_revision') != revision:
+                raise WorkshopError(409, 'STALE_STATE', 'Refresh the authoritative revision')
+            if not attempt or not attempt.get('quiet'):
+                raise WorkshopError(409, 'NATIVE_NOT_QUIET', 'Native claims remain held until quiet evidence')
+            return dict(state='QUIET', attempt_id=aid, claims_released=True, source='mimi_orchestration.store')
+        key = payload.get('request_key')
+        if not isinstance(key, str) or not 1 <= len(key) <= 200:
+            raise WorkshopError(400, 'REQUEST_KEY_REQUIRED', 'Stable request key required')
+        expected = payload.get('expected_version' if operation == 'workshop_redo.redo' else 'expected_revision')
+        if type(expected) is not int:
+            raise WorkshopError(400, 'INVALID_REVISION', 'Revision required')
+        opid = stable_id('native-control', list(self.scope), self.repo_id, operation, key)
+        request = json.dumps(payload, sort_keys=True, separators=(',', ':'))
+        with closing(sqlite3.connect(self.journal_path, timeout=10)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            old = db.execute('SELECT request,plan FROM controls WHERE id=?', (opid,)).fetchone()
+            if old and old[0] != request:
+                raise WorkshopError(409, 'REQUEST_CONFLICT', 'Request key already used')
+            if old:
+                plan = json.loads(old[1])
+            else:
+                if operation == 'workshop_redo.redo' and (not aid or payload.get('attempt_id') != aid):
+                    raise WorkshopError(409, 'STALE_ATTEMPT', 'Current attempt changed')
+                if expected != revision:
+                    raise WorkshopError(409, 'STALE_STATE', 'Refresh the authoritative revision')
+                if operation == 'workshop_redo.redo':
+                    runner = payload.get('runner_ref')
+                    if runner is not None and runner != task.get('execution_profile_ref'):
+                        raise WorkshopError(400, 'RUNNER_UNAVAILABLE', 'Runner must match the native binding')
+                    spec = payload.get('task_spec')
+                    current_spec = next(t['spec'] for t in snapshot['tasks'] if t['spec']['task_id'] == task['task_id'])
+                    if spec is not None and (not isinstance(spec, dict) or set(spec) != set(current_spec)
+                            or any(spec[k] != current_spec[k] for k in current_spec if k != 'goal')
+                            or not isinstance(spec['goal'], str) or not spec['goal'].strip()):
+                        raise WorkshopError(400, 'TASK_SPEC_INVALID', 'Only the goal may be changed')
+                    goal = spec['goal'] if spec else task['goal']
+                else:
+                    goal = None
+                plan = dict(task_id=task['task_id'], attempt_id=aid, generation=task['generation'],
+                            task_revision=task['revision'], principal_ref=task['principal_ref'],
+                            scope_ref=task['scope_ref'], origin_event_id='workshop:'+opid, goal=goal)
+                db.execute('INSERT INTO controls VALUES (?,?,?)', (opid, request, json.dumps(plan, sort_keys=True)))
+                db.commit()  # intent survives a lost native acknowledgement
+            self._auth(identity)
+            try:
+                self.profiles.services[self.scope].validate_operation(self.profiles.ports[self.scope], task['ui26_turn_ref']['operation_id'])
+            except ProfileError as exc:
+                raise WorkshopError(403, 'WORKSHOP_FORBIDDEN', 'Task authority was revoked') from exc
+            old_attempt = attempts.get(plan['attempt_id'])
+            if operation == 'workshop_redo.redo' and (old_attempt is None or not old_attempt.get('quiet')):
+                return dict(status='pending', reason='native_quiet_unconfirmed', task_id=task['task_id'],
+                            old_attempt_id=plan['attempt_id'], operation_id=opid)
+            def command(method, step, *args, on_loop=False):
+                request_id = 'workshop:' + opid + ':' + step
+                ctx = dict(principal_ref=plan['principal_ref'], scope_ref=plan['scope_ref'],
+                           origin_event_id=plan['origin_event_id'], writer_epoch=self.native.writer_epoch)
+                def run():
+                    self._auth(identity)
+                    try:
+                        self.profiles.services[self.scope].validate_operation(self.profiles.ports[self.scope],
+                            task['ui26_turn_ref']['operation_id'])
+                    except ProfileError as exc:
+                        raise WorkshopError(403, 'WORKSHOP_FORBIDDEN', 'Task authority was revoked') from exc
+                    with self.native.store.lock:
+                        decision = self.native.store.get('decisions', stable_id(ctx['scope_ref'], ctx['principal_ref'], request_id))
+                        current = self.native.store.get('tasks', plan['task_id'])
+                        if decision is None and (not current or current.get('current_attempt') != plan['attempt_id']
+                                or current.get('generation') != plan['generation']):
+                            raise WorkshopError(409, 'STALE_ATTEMPT', 'Native attempt changed')
+                        expected_task_revision = plan['task_revision'] + (1 if operation == 'workshop_redo.redo' and step == 'resume' else 0)
+                        if decision is None and current.get('revision') != expected_task_revision:
+                            raise WorkshopError(409, 'STALE_STATE', 'Native task revision changed')
+                        return getattr(self.native, method)(ctx, request_id, *args)
+                result = run() if on_loop else self._on_native_loop(run)
+                if result['outcome'] not in ('ACCEPTED', 'REPLAYED'):
+                    raise WorkshopError(409, 'NATIVE_COMMAND_REJECTED', result.get('waiting_reason') or result['outcome'])
+                return result
+            if operation == 'stop':
+                command('stop_task', 'stop', task['task_id'], plan['generation'], 'workshop user request')
+                return dict(state='STOP_REQUESTED', confirmed=False, attempt_id=aid, operation_id=opid,
+                            claims_released=False, source='mimi_orchestration.runtime')
+            if operation == 'resume':
+                command('resume_task', 'resume', task['task_id'], plan['task_revision'])
+                return dict(state='RESUME_REQUESTED', operation_id=opid, confirmed=False, source='mimi_orchestration.runtime')
+            def redo_on_loop():
+                amend_key = stable_id(plan['scope_ref'], plan['principal_ref'], 'workshop:'+opid+':amend')
+                with self.native.store.lock:
+                    current = self.native.store.get('tasks', plan['task_id'])
+                    applied = self.native.store.get('decisions', amend_key)
+                    if applied and current and current.get('current_attempt') != plan['attempt_id']:
+                        if current.get('generation') != plan['generation']+1 or current.get('revision') != plan['task_revision']+1:
+                            raise WorkshopError(409, 'STALE_ATTEMPT', 'Native task advanced beyond this redo')
+                        return
+                command('amend_task', 'amend', task['task_id'], plan['task_revision'],
+                        'workshop:'+opid, {'goal':plan['goal']}, on_loop=True)
+                command('resume_task', 'resume', task['task_id'], plan['task_revision']+1, on_loop=True)
+            self._on_native_loop(redo_on_loop)
+            _, fresh_tasks, fresh_attempts, fresh_events, _ = self._read(identity)
+            fresh = fresh_tasks.get(task['task_id'])
+            new = fresh_attempts.get(fresh.get('current_attempt')) if fresh else None
+            started = bool(new and new['attempt_id'] != plan['attempt_id'] and new.get('native_ref') and
+                           any(e.get('attempt_id') == new['attempt_id'] and e.get('kind') == 'execution_started'
+                               and e.get('native_ref') == new['native_ref'] for e in fresh_events))
+            return dict(status='started' if started else 'pending', task_id=task['task_id'],
+                        source_task_id=task['task_id'], old_attempt_id=plan['attempt_id'],
+                        attempt_id=new['attempt_id'] if started else None, linked=False, operation_id=opid)
 
 
 class NativeOrganization:
