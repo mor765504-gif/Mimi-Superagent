@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -45,15 +46,53 @@ def tail(path):
         return stream.read().decode('utf-8', errors='replace').splitlines()[-20:]
 
 
+def failure_context(path):
+    # Do not forward fixture content, URLs, credentials, or arbitrary exception text.
+    # The full log remains local; CI receives only known failure classes and test locations.
+    markers = (('missing target', 'JavaScript: missing target'),
+               ('target obscured', 'JavaScript: target obscured'),
+               ('timeout ', 'timeout waiting for test condition'),
+               ('AssertionError', 'assertion failure'),
+               ('TypeError:', 'JavaScript or Python TypeError'),
+               ('SyntaxError:', 'syntax error'),
+               ('ReferenceError:', 'JavaScript ReferenceError'),
+               ('BrokenPipeError', 'BrokenPipeError during cleanup or transport'),
+               ('CalledProcessError', 'child process failed'),
+               ('ModuleNotFoundError', 'Python module not found'),
+               ('Traceback (most recent call last)', 'Python traceback'),
+               ('Error:', 'error; inspect private local log'))
+    first = None
+    location = None
+    recent = []
+    with path.open('r', encoding='utf-8', errors='replace') as stream:
+        for line in stream:
+            found = next((safe for needle, safe in markers if needle in line), None)
+            match = re.search(r'\b(join-browser\.mjs):(\d+):(\d+)', line)
+            if match:
+                location = f'test location: {match.group(1)}:{match.group(2)}:{match.group(3)}'
+                if not found: found = location
+            if found:
+                if first is None and not found.startswith('test location:') and found not in ('Python traceback', 'BrokenPipeError during cleanup or transport', 'child process failed'):
+                    first = found
+                recent.append(found)
+                recent = recent[-8:]
+    return first or location, recent
+
+
 def run_stage(name, command, timeout, *, root, env, output):
     log = output / (name + '.log')
     code = 1
     with log.open('xb') as stream:
         os.chmod(log, 0o600)
-        process = subprocess.Popen(command, cwd=root, env=env, stdout=stream,
-                                   stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            code = process.wait(timeout=timeout)
+            process = subprocess.Popen(command, cwd=root, env=env, stdout=stream,
+                                       stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError:
+            process = None
+            code = 127
+        try:
+            if process is not None:
+                code = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(process.pid, signal.SIGTERM)
@@ -71,8 +110,9 @@ def run_stage(name, command, timeout, *, root, env, output):
             code = 124
     if code:
         print(f'FAIL MCP {name} (exit {code}); local log: {log}', flush=True)
-        for line in tail(log):
-            print('  ' + line, flush=True)
+        first, recent = failure_context(log)
+        print('  first meaningful: ' + (first or 'unclassified failure; inspect private local log'), flush=True)
+        print('  last context: ' + ('; '.join(recent) or 'no recognized diagnostic markers'), flush=True)
     else:
         print(f'PASS MCP {name}', flush=True)
     return code if code >= 0 else 1
@@ -104,8 +144,7 @@ def check(root, output):
             if name in ('join', 'conversation', 'meetings'):
                 (output / (name + '-exit.json')).write_text(json.dumps({'exit_code': code}))
             if code:
-                failure = code
-                break
+                failure = failure or code
     finally:
         # Export only the existing bounded synthetic collector's allowlist.
         code = run_stage('collect', [sys.executable, '-B', str(fixture / 'collect_ci_artifacts.py'),

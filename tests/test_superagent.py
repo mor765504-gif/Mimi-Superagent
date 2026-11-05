@@ -200,6 +200,41 @@ class MCPGateRunner(unittest.TestCase):
         self.assertLessEqual(len(self.runner.tail(self.root / "fail.log")), 20)
         self.assertIn(str(self.root / "fail.log"), console.getvalue())
 
+    def test_first_failure_and_tail_context_are_bounded_and_redacted(self):
+        import contextlib, io
+        console = io.StringIO()
+        script = "print('at join-browser.mjs:9:146'); print('Error: missing target SECRET_TOKEN'); print('at join-browser.mjs:25:85'); print('BrokenPipeError: private'); print('CalledProcessError: private'); raise SystemExit(7)"
+        with contextlib.redirect_stdout(console):
+            code = self.runner.run_stage('meetings', [sys.executable, '-c', script], 5,
+                root=self.root, env=dict(os.environ), output=self.root)
+        output = console.getvalue()
+        self.assertEqual(code, 7)
+        self.assertIn('first meaningful: JavaScript: missing target', output)
+        self.assertIn('test location: join-browser.mjs:25:85', output)
+        self.assertIn('BrokenPipeError during cleanup or transport', output)
+        self.assertNotIn('SECRET_TOKEN', output)
+        self.assertNotIn('private', output)
+
+    def test_independent_failures_do_not_skip_later_stages(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        stages = [(name, ['fixture'], 1) for name in ('node', 'join', 'conversation', 'meetings')]
+        seen = []
+        def run(name, *args, **kwargs):
+            seen.append(name)
+            return {'node': 9, 'conversation': 7}.get(name, 0)
+        with patch.dict(sys.modules, {'fixture_support': SimpleNamespace(chrome_binary=lambda: '/fixture/chrome')}), \
+             patch.object(self.runner, 'stages', return_value=stages), \
+             patch.object(self.runner, 'run_stage', side_effect=run):
+            code = self.runner.check(self.root, self.root)
+        checks = json.loads((self.root / 'checks.json').read_text())
+        self.assertEqual(code, 9)
+        self.assertEqual(seen, ['node', 'join', 'conversation', 'meetings', 'collect'])
+        self.assertEqual(checks['status'], 'FAIL')
+        self.assertEqual([(x['stage'],x['exit_code']) for x in checks['checks']],
+                         [('node',9),('join',0),('conversation',7),('meetings',0),('collect',0)])
+        self.assertEqual(json.loads((self.root / 'conversation-exit.json').read_text())['exit_code'], 7)
+
     def test_timeout_is_nonzero_and_terminates_owned_process(self):
         import contextlib, io
         with contextlib.redirect_stdout(io.StringIO()):
