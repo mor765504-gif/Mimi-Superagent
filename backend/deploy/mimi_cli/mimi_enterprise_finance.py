@@ -16,15 +16,18 @@ class LocalFinance(HostFinance):
         # is using it. No Core socket call occurs while holding the Core fence.
         with self.owner._lock:
             if operation in ('import_prepare','import_status') and type(args) is dict and 'upload_key' in args:
-                self.owner._select(auth)
-                native = self.owner._native
-                with self.owner.bindings.session_context(native['selector']) as context:
-                    if context is None:
-                        raise PermissionError('current_enterprise_source_required')
-                authority = self.owner.core.services.material_authority
-                with authority.lock:
-                    source = authority.grants.get(native['selector'])
-                    ref = source.get('ui26_native',{}).get('ref') if source else None
+                with self.owner.core.notification_fence.hold():
+                    precheck_import_policy(self.owner,auth,operation,args)
+                    require_coarse_import(self.owner,auth,operation)
+                    self.owner._select(auth)
+                    native = self.owner._native
+                    with self.owner.bindings.session_context(native['selector']) as context:
+                        if context is None:
+                            raise PermissionError('current_enterprise_source_required')
+                    authority = self.owner.core.services.material_authority
+                    with authority.lock:
+                        source = authority.grants.get(native['selector'])
+                        ref = source.get('ui26_native',{}).get('ref') if source else None
                 if ref is not None and ref.get('revision') != args.get('upload_key'):
                     self.owner.activate(auth,native['chat'],native['event_id'])
                 self.owner.grant_import(auth,args,require_existing=operation == 'import_status')
@@ -34,6 +37,64 @@ class LocalFinance(HostFinance):
             if operation == 'list_materials' and result.get('outcome') == 'success':
                 return catalog(self.owner,auth,result)
             return result
+
+
+def precheck_import_policy(owner, auth, operation, args):
+    """Deny current coarse and explicit document revocations before source reads.
+
+    This first local snapshot check is not a grant; admission subsequently
+    revalidates the live bound source and C1 at the effect boundary.
+    """
+    from assisthub_core.enterprise_auth.policy import Policy
+    if operation not in ('import_prepare','import_status'):
+        raise PermissionError('current_finance_operation_denied')
+    with owner._lock:
+        owner._select(auth)
+        authority=owner._authority
+        snapshot=authority.current() if authority is not None else None
+        if snapshot is None or not snapshot.active:
+            raise PermissionError('enterprise_authority_revoked')
+        policy=Policy(authority); now=owner.app.services['enterprise'].clock()
+        for kind,key,action in (('enterprise','context','read'),('enterprise_finance',operation,'execute')):
+            if not policy.authorize(domain=owner.account,role='owner',object_kind=kind,object_id=key,action=action,now=now).allowed:
+                raise PermissionError('current_finance_operation_denied')
+        if type(args) is not dict or not isinstance(args.get('upload_key'),str): return
+        try:
+            row=owner.app.services['attachments']._row((owner.principal,owner.profile,owner._native['chat']),args['upload_key'])
+            ref=json.loads(row['material_ref'])
+        except (KeyError,TypeError,ValueError):
+            return
+        if (ref.get('source_ref') != dict(surface='ui26-attachments',session_id=owner._native['chat'],request_key=args['upload_key'])
+                or ref.get('sha256') != row['content_sha256']):
+            return
+        stable=json.dumps([owner.account,owner.principal,owner.profile,ref],sort_keys=True,separators=(',',':'))
+        document='upload-'+hashlib.sha256(stable.encode()).hexdigest()[:32]
+        for action in ('read','write','export'):
+            if any(g.revoked and (g.domain,g.principal,g.role,g.object_kind,g.object_id,g.action)==
+                    (owner.account,owner.principal,'owner','financial_document',document,action) for g in snapshot.grants):
+                raise PermissionError('enterprise_document_revoked')
+            if is_revoked(owner,document,action):
+                raise PermissionError('enterprise_document_revoked')
+
+
+def require_coarse_import(owner, auth, operation):
+    """Current C1 and enterprise operation policy, before any admission effect."""
+    from deploy.mimi_cli.enterprise_binding import CurrentPolicyProjection
+    from assisthub_core.enterprise_auth.policy import Policy
+    if operation not in ('import_prepare','import_status'):
+        raise PermissionError('current_finance_operation_denied')
+    selector=owner._select(auth)
+    with owner.bindings.session_context(selector) as context:
+        if context is None: raise PermissionError('current_enterprise_source_required')
+        source,binding=context
+        facts=owner._identity()
+        if (binding.customer != owner.account or binding.principal != owner.principal or
+                binding.session != owner._native['chat'] or binding.generation != owner._native['generation'] or
+                owner.ownership.generation(facts,binding.session) != binding.generation):
+            raise PermissionError('current_enterprise_source_required')
+        check=CurrentPolicyProjection(source,binding,Policy,owner.app.services['enterprise'].clock)
+        if not check('enterprise','context','read') or not check('enterprise_finance',operation,'execute'):
+            raise PermissionError('current_finance_operation_denied')
 
 
 def _revocation_event(owner, document, action):
@@ -146,6 +207,11 @@ def preflight_metadata(owner, auth, args):
                            '请确认财报中明确标明币种、单位和会计期间后重试。') from exc
 
 def admit_import(owner, auth, args, *, require_existing=False):
+    with owner._lock, owner.core.notification_fence.hold():
+        return _admit_import_fenced(owner,auth,args,require_existing=require_existing)
+
+
+def _admit_import_fenced(owner, auth, args, *, require_existing=False):
     from adapters.capability_contracts import MaterialRef
     from assisthub_core.enterprise_auth.grants import Grant, AuthoritySnapshot
     if (type(args) is not dict or set(args) != {'upload_key','request_key','pages'} or
@@ -154,8 +220,17 @@ def admit_import(owner, auth, args, *, require_existing=False):
             not 1 <= len(args['pages']) <= 10 or any(type(p) is not int or p < 1 for p in args['pages']) or
             args['pages'] != sorted(set(args['pages']))):
         raise ValueError('invalid_import_request')
-    owner._select(auth)
+    precheck_import_policy(owner,auth,'import_status' if require_existing else 'import_prepare',args)
+    require_coarse_import(owner,auth,'import_status' if require_existing else 'import_prepare')
     facts = owner._identity()
+    # Exact immutable receipt is provenance only. No read/processing grant is
+    # reissued here; those still require separate native user actions.
+    preverified = None
+    if require_existing:
+        from adapters.multimodal.ui26_materials import accepted_finance_metadata
+        preverified=accepted_finance_metadata(owner.app.services['attachments'],
+            (owner.principal,owner.profile,owner._native['chat']),args['upload_key'],owner.account,
+            request_key=args['request_key'],pages=args['pages'])
     with owner._lock:
         native = owner._native
         with owner.bindings.session_context(native['selector']) as context:
@@ -165,8 +240,18 @@ def admit_import(owner, auth, args, *, require_existing=False):
                 raise PermissionError('current_enterprise_source_required')
             with owner.ownership.hold(facts,native['chat'],native['generation']):
                 if owner._identity() != facts: raise PermissionError('enterprise_identity_changed')
-                row = owner.app.services['attachments']._row((owner.principal,owner.profile,native['chat']),args['upload_key'])
-                if row['status'] not in ('registered','bound') or not row['material_ref']:
+                from deploy.mimi_cli.enterprise_binding import CurrentPolicyProjection
+                from assisthub_core.enterprise_auth.policy import Policy
+                coarse=CurrentPolicyProjection(context[0],context[1],Policy,owner.app.services['enterprise'].clock)
+                operation='import_status' if require_existing else 'import_prepare'
+                if not coarse('enterprise','context','read') or not coarse('enterprise_finance',operation,'execute'):
+                    raise PermissionError('current_finance_operation_denied')
+                found=owner.core.store.conn.execute('SELECT * FROM ui26_attachment_uploads WHERE principal=? AND profile=? AND session_id=? AND request_key=?',
+                    (owner.principal,owner.profile,native['chat'],args['upload_key'])).fetchone()
+                if found is None: raise PermissionError('current_original_unavailable')
+                row=dict(found)
+                if (row['status'] not in ('registered','bound') and not (require_existing and row['status']=='cancelled' and
+                        preverified is not None and row['material_ref']==preverified['material_ref'])) or not row['material_ref']:
                     raise PermissionError('current_original_unavailable')
                 ref = json.loads(row['material_ref']); material = MaterialRef.from_dict(ref); material.validate()
                 if (material.kind != 'original' or material.mime != 'application/pdf' or
