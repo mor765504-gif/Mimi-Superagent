@@ -204,6 +204,59 @@ class Runtime:
             return {'task_id': task_id}, task['revision']
         return self._command(ctx, request_id, dict(command='resume_task', task_id=task_id, expected_revision=expected_revision), apply)
 
+    def set_hold(self, ctx, request_id, task_id, expected_revision, expected_hold_revision, held, reason):
+        def apply():
+            task = self._task(ctx, task_id)
+            if task['revision'] != expected_revision:
+                raise ContractError('REVISION_CONFLICT')
+            if task.get('hold_revision', 0) != expected_hold_revision:
+                raise ContractError('HOLD_REVISION_CONFLICT')
+            if type(held) is not bool or not isinstance(reason, str) or len(reason) > 1000:
+                raise ContractError('HOLD_INVALID')
+            task['admission_held'] = held
+            task['hold_revision'] = expected_hold_revision + 1
+            task['hold_reason'] = reason if held else None
+            if not held and task.get('waiting_reason') == 'WAIT_HOLD':
+                task['waiting_reason'] = None
+            self.store.put('tasks', task_id, task)
+            self._action('advance', request_id)
+            return {'task_id':task_id, 'admission_held':held}, task['revision']
+        return self._command(ctx, request_id, dict(command='set_hold', task_id=task_id,
+            expected_revision=expected_revision, expected_hold_revision=expected_hold_revision, held=held, reason=reason), apply)
+
+    def recheck_current_result(self, ctx, request_id, task_id, expected_revision, result_id):
+        """Private host hook: rerun only the result's declared registered verifier."""
+        def apply():
+            task = self._task(ctx, task_id)
+            result = self.store.get('results', result_id)
+            if (task['revision'] != expected_revision or task.get('result_id') != result_id
+                    or not result or result.get('task_id') != task_id
+                    or result.get('attempt_id') != task.get('current_attempt')
+                    or result.get('valid') is not True or result.get('basis') != self._basis(task)):
+                raise ContractError('RESULT_STALE')
+            name = task.get('result_rule', {}).get('name')
+            if name not in self.verifiers:
+                raise ContractError('VERIFIER_UNAVAILABLE')
+            attempt = self.store.get('attempts', result['attempt_id'])
+            matching = [e for e in self.store.all('events') if e.get('kind') == 'execution_finished'
+                and e.get('attempt_id') == result['attempt_id'] and e.get('native_ref') == attempt.get('native_ref')
+                and e.get('receipt_id') == result.get('receipt_id') and e.get('result_ref') == result.get('result_ref')
+                and e.get('basis') == result.get('basis')
+                and (e.get('result_id') or stable_id(result['attempt_id'], result['receipt_id'])) == result_id]
+            if len(matching) != 1 or not attempt.get('native_ref') or not attempt.get('quiet') or task.get('stop_requested') or task.get('resume_requested'):
+                raise ContractError('RESULT_EVIDENCE_INVALID')
+            verified = result.get('verified') is True or self.verifiers[name](copy.deepcopy(task), copy.deepcopy(matching[0])) is True
+            if verified:
+                result['verified'] = True
+                task.update(disposition='SATISFIED', waiting_reason=None, repair_needed=None)
+                self.store.put('results', result_id, result)
+                self.store.put('tasks', task_id, task)
+                self._action('advance', ('result', result_id))
+                self._action('notify', result_id, task_id=task_id, result_id=result_id)
+            return {'task_id':task_id, 'result_id':result_id, 'verified':verified}, task['revision']
+        return self._command(ctx, request_id, dict(command='recheck_current_result', task_id=task_id,
+            expected_revision=expected_revision, result_id=result_id), apply)
+
     def status(self, ctx, task_ids):
         with self.store.lock:
             result = []
@@ -438,6 +491,10 @@ class Runtime:
                     task['pending_input_handoff'] = dict(from_attempt=attempt['attempt_id'], message_ids=sorted(missing))
             if task['stop_requested'] or task['disposition'] != 'OPEN':
                 continue
+            if task.get('admission_held'):
+                task['waiting_reason'] = 'WAIT_HOLD'
+                self.store.put('tasks', task['task_id'], task)
+                continue
             basis = self._basis(task)
             if basis is None:
                 task['waiting_reason'] = 'WAIT_DEPENDENCY'
@@ -514,6 +571,10 @@ class Runtime:
             with self.store.lock:
                 self.store.check_writer(self.writer_epoch)
         if kind == 'start':
+            # The task may have been held while C1 was being checked.
+            task = self.store.get('tasks', attempt['task_id'])
+            if task.get('admission_held'):
+                return {'status':'WAIT_HOLD'}
             if task['stop_requested'] or self._basis(task) != attempt['basis']:
                 return {'status': 'RECONCILING'}
             return await self.adapter.ensure_started(attempt['attempt_id'], attempt['basis'], attempt['execution_binding'])
@@ -573,7 +634,7 @@ class Runtime:
                     raise ContractError('NATIVE_BINDING_MISMATCH')
                 self.store.put('events', event['event_id'], event, immutable=True)
             self._project(attempt_id)
-            if action['kind'] in ('start', 'stop', 'observe'):
+            if action['kind'] in ('start', 'stop', 'observe') and status != 'WAIT_HOLD':
                 attempt = self.store.get('attempts', attempt_id)
                 if not attempt['quiet']:
                     key = self._action('observe', attempt_id, attempt_id=attempt_id)
@@ -589,6 +650,8 @@ class Runtime:
             if status in ('WAIT_CAPABILITY', 'WAIT_RESOURCE') and action['kind'] == 'start':
                 # Preserve reservation until observe proves NOT_STARTED; never sync fallback.
                 pass
+            if status == 'WAIT_HOLD' and action['kind'] == 'start':
+                action.update(state='PENDING', due=time.time()+self.interval)
             if action['kind'] == 'deliver' and status not in ('QUEUED', 'ALREADY_PRESENT', 'TARGET_ENDED', 'CONFLICT', 'SUPERSEDED'):
                 action.update(state='PENDING', due=time.time()+self.interval)
         elif status.startswith('WAIT_') or status == 'UNKNOWN':

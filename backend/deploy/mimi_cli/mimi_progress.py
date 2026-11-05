@@ -6,7 +6,7 @@ from mimi_orchestration.contracts import stable_id
 
 _NATIVE_RESULT = re.compile(r'^mimi-[0-9a-f]{32}:result$')
 _ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
-_REASONS = {'WAIT_INPUT', 'WAIT_DEPENDENCY', 'WAIT_PROVIDER', 'WAIT_CAPABILITY',
+_REASONS = {'WAIT_INPUT', 'WAIT_DEPENDENCY', 'WAIT_PROVIDER', 'WAIT_CAPABILITY', 'WAIT_HOLD',
             'WAIT_RESOURCE', 'WAIT_ENVIRONMENT', 'RECONCILING', 'RECEIPT_CONFLICT'}
 _DISPOSITIONS = {'OPEN', 'SATISFIED', 'CANCELLED'}
 
@@ -94,7 +94,7 @@ def install_managed_progress(app, *, core_host, profile_host, kernel, loop, prin
             verified = bool(current and current['verification'] == 'verified' and task.get('disposition') == 'SATISFIED')
             rows.append({'task_id': tid, 'goal': task.get('goal') if isinstance(task.get('goal'), str) else None, 'operation_id': oid,
                          'state': 'verified' if verified else task.get('disposition') if task.get('disposition') in _DISPOSITIONS - {'SATISFIED'} else 'unknown',
-                         'phase': phase,
+                         'phase': phase, 'admission_held': task.get('admission_held') is True,
                          'waiting_reason': task.get('waiting_reason') if task.get('waiting_reason') in _REASONS or task.get('waiting_reason') is None else 'UNKNOWN',
                          'approval': 'unknown', 'results': projected})
         # Resolve again after native reads/operation validation, rejecting rotation or revocation races.

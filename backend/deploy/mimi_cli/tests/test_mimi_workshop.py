@@ -22,12 +22,15 @@ from server.features.workshop_redo.feature import register as redo_routes
 from server.features.workshop_hold_stop.feature import register as hold_routes
 from server.features.org_formal.feature import register as formal_routes
 from server.features.org_actual.feature import register as actual_routes
+from server.features.workshop_accept.feature import register as acceptance_routes
 from deploy.mimi_cli.mimi_workshop import build
 from server.shared.workshop_control import WorkshopError
 
 
 class Executor:
+    def __init__(self): self.starts=[]
     async def ensure_started(self, attempt_id, basis, execution_binding):
+        self.starts.append(attempt_id)
         return {'status':'BOUND', 'native_ref':{'delegation_id':attempt_id}}
 
 
@@ -69,6 +72,97 @@ class ProcessExecutor:
 
 
 class BridgeTest(unittest.TestCase):
+    def test_recheck_does_not_override_exact_summary(self):
+        from mimi_orchestration.gateway import HostPolicy
+        conn=sqlite3.connect(':memory:'); migrate(conn); conn.commit(); store=Store(conn); epoch=store.acquire_writer('test')
+        runtime=Runtime(store,Executor(),writer_epoch=epoch,resolve_binding=lambda _: {'resource_capacities':{'cpu':1}},verifiers={'native_summary_equals':HostPolicy._summary_equals})
+        ctx=dict(principal_ref='p',scope_ref='s',origin_event_id='o',writer_epoch=epoch)
+        node=dict(node_key='n',goal='read',context_refs=[],result_rule={'kind':'native_check','name':'native_summary_equals','expected':'marker'},execution_profile_ref='inherit',environment_ref='work',resource_claims={'cpu':1})
+        tid=runtime.submit_plan(ctx,'submit',1,[node],[])['refs']['n']
+        async def pump():
+            for _ in range(4): await runtime.pump()
+        asyncio.run(pump()); task=store.get('tasks',tid); a=store.get('attempts',task['current_attempt'])
+        runtime.record_native_event(dict(event_id='e',attempt_id=a['attempt_id'],native_ref=a['native_ref'],native_seq=1,kind='execution_finished',evidence_ref='controlled',receipt_id='r',result_ref='ref',basis=a['basis'],receipt={'results':[{'status':'completed','summary':'different'}]}))
+        runtime.record_native_event(dict(event_id='quiet',attempt_id=a['attempt_id'],native_ref=a['native_ref'],native_seq=2,kind='execution_quiet',evidence_ref='controlled'))
+        result_id=store.get('tasks',tid)['result_id']
+        outcome=runtime.recheck_current_result(ctx,'recheck',tid,1,result_id)
+        self.assertFalse(outcome['refs']['verified']); self.assertFalse(store.get('results',result_id)['verified'])
+        self.assertEqual(store.get('tasks',tid)['waiting_reason'],'WAIT_INPUT'); conn.close()
+
+    def test_hold_fences_reserved_start_and_releases_same_attempt(self):
+        conn=sqlite3.connect(':memory:'); migrate(conn); conn.commit(); store=Store(conn); epoch=store.acquire_writer('test')
+        executor=Executor(); runtime=Runtime(store,executor,writer_epoch=epoch,resolve_binding=lambda _: {'resource_capacities':{'cpu':1}},interval=.001)
+        ctx=dict(principal_ref='p',scope_ref='s',origin_event_id='o',writer_epoch=epoch)
+        node=dict(node_key='n',goal='read',context_refs=[],result_rule={'kind':'native_check','name':'check'},execution_profile_ref='inherit',environment_ref='work',resource_claims={'cpu':1})
+        tid=runtime.submit_plan(ctx,'submit',1,[node],[])['refs']['n']
+        with store.atomic(epoch): runtime._advance()
+        aid=store.get('tasks',tid)['current_attempt']
+        runtime.set_hold(ctx,'hold',tid,1,0,True,'pause')
+        asyncio.run(runtime.pump()); self.assertEqual(executor.starts,[])
+        self.assertEqual(store.get('tasks',tid)['waiting_reason'],'WAIT_HOLD')
+        self.assertEqual(runtime.set_hold(ctx,'stale',tid,1,0,False,'')['outcome'],'CONFLICT')
+        runtime.set_hold(ctx,'release',tid,1,1,False,''); time.sleep(.01)
+        asyncio.run(runtime.pump()); self.assertEqual(executor.starts,[aid])
+        self.assertEqual(store.get('tasks',tid)['current_attempt'],aid)
+        conn.close()
+
+    def test_host_checks_reverify_only_declared_current_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); repo=root/'repo'; repo.mkdir(); (repo/'input.txt').write_text('ok')
+            subprocess.run(['git','init','-q',str(repo)],check=True)
+            core=CoreStore(root/'core.db',root/'blobs'); conn=sqlite3.connect(root/'native.db',check_same_thread=False)
+            migrate(conn); conn.commit(); store=Store(conn); epoch=store.acquire_writer('test')
+            scope=('owner','default'); port=object(); identity={'authenticated':True,'principal':'owner','profile':'default'}
+            host=ProfilesHost(SimpleNamespace(store=core),selectors={scope:'x'},identity_for=lambda _:identity,
+                scopes={scope:dict(bindings={'mimi':'default'},config_revision='1',native_port=port,clients={'default':object()},issuer_id='test',issuer_key=b'x'*32)})
+            c1=host.services[scope]; r=c1.reserve('mimi','create'); a=c1.mark_native_attempt(port,r['route_id'],r['revision'])
+            route=c1.complete_native(port,NativeReadback(a['route_id'],a['attempt_id'],a['native_sid'],'default','created'),a['revision'])
+            sid=route['native_sid']; path='/api/sessions/'+sid+'/chat'; env=c1.issue_turn(port,'turn',sid,'POST',path,b'{}')
+            admitted=c1.admit_turn(port,env,native_sid=sid,hermes_profile='default',method='POST',path=path,body=b'{}')
+            runtime=Runtime(store,Executor(),writer_epoch=epoch,resolve_binding=lambda _: {'resource_capacities':{'cpu':1}})
+            ctx=dict(principal_ref='p',scope_ref='s',origin_event_id='o',writer_epoch=epoch)
+            node=dict(node_key='n',goal='check',context_refs=[],result_rule={'kind':'native_check','name':'workshop_host_checks'},execution_profile_ref='inherit',environment_ref='work',resource_claims={'cpu':1})
+            tid=runtime.submit_plan(ctx,'submit',1,[node],[])['refs']['n']
+            async def pump():
+                for _ in range(4): await runtime.pump()
+            asyncio.run(pump()); task=store.get('tasks',tid); attempt=store.get('attempts',task['current_attempt'])
+            with store.atomic(epoch):
+                task['ui26_turn_ref']={'scope':list(scope),'operation_id':admitted['operation_id']}; store.put('tasks',tid,task)
+            runtime.record_native_event(dict(event_id='finish',attempt_id=attempt['attempt_id'],native_ref=attempt['native_ref'],native_seq=1,kind='execution_finished',evidence_ref='controlled',receipt_id='r',result_ref='result',basis=attempt['basis'],receipt={'results':[{'status':'completed','summary':'controlled'}]}))
+            runtime.record_native_event(dict(event_id='quiet',attempt_id=attempt['attempt_id'],native_ref=attempt['native_ref'],native_seq=2,kind='execution_quiet',evidence_ref='controlled'))
+            self.assertFalse(store.get('results',store.get('tasks',tid)['result_id'])['verified'])
+            options,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}},acceptance={'inputs':['input.txt'],'checks':{'real-check':[sys.executable,'-c',"from pathlib import Path; assert Path('input.txt').read_text() == 'ok'"]}})
+            control=options['services']['workshop_control']; loop=asyncio.new_event_loop(); thread=threading.Thread(target=loop.run_forever,daemon=True); thread.start(); runtime._loop=loop
+            try:
+                view=control.call('workshop_accept.current',{'repo_id':'local','task_id':tid},identity)
+                payload=dict(repo_id='local',task_id=tid,attempt_id=attempt['attempt_id'],request_key='accept',expected_revision=view['expected_revision'],base_sha=view['base_sha'],candidate_sha=view['candidate_sha'],acceptance_refs=view['acceptance_refs'])
+                result=control.call('workshop_accept.dispatch',payload,identity)
+                self.assertTrue(result['accepted']); self.assertTrue(store.get('results',store.get('tasks',tid)['result_id'])['verified'])
+                self.assertNotIn('workshop_host_checks',runtime.verifiers)
+                self.assertTrue(control.call('workshop_accept.dispatch',payload,identity)['accepted'])
+            finally:
+                loop.call_soon_threadsafe(loop.stop); thread.join(5); loop.close(); conn.close(); core.close()
+
+    def test_native_hold_survives_restart_before_admission(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'native.db'; conn=sqlite3.connect(path); migrate(conn); conn.commit()
+            store=Store(conn); epoch=store.acquire_writer('one')
+            runtime=Runtime(store,Executor(),writer_epoch=epoch,resolve_binding=lambda _: {'resource_capacities':{'cpu':1}})
+            ctx=dict(principal_ref='p',scope_ref='s',origin_event_id='o',writer_epoch=epoch)
+            node=dict(node_key='n',goal='read',context_refs=[],result_rule={'kind':'native_check','name':'check'},execution_profile_ref='inherit',environment_ref='work',resource_claims={'cpu':1})
+            tid=runtime.submit_plan(ctx,'submit',1,[node],[])['refs']['n']
+            self.assertEqual(runtime.set_hold(ctx,'hold',tid,1,0,True,'manual')['outcome'],'ACCEPTED')
+            self.assertEqual(runtime.set_hold(ctx,'hold',tid,1,0,True,'manual')['outcome'],'REPLAYED')
+            asyncio.run(runtime.pump()); self.assertIsNone(store.get('tasks',tid)['current_attempt'])
+            self.assertEqual(store.get('tasks',tid)['waiting_reason'],'WAIT_HOLD')
+            conn.close(); conn=sqlite3.connect(path); store=Store(conn); epoch=store.acquire_writer('two')
+            runtime=Runtime(store,Executor(),writer_epoch=epoch,resolve_binding=lambda _: {'resource_capacities':{'cpu':1}})
+            ctx['writer_epoch']=epoch; asyncio.run(runtime.pump())
+            self.assertIsNone(store.get('tasks',tid)['current_attempt'])
+            self.assertEqual(runtime.set_hold(ctx,'release',tid,1,1,False,'')['outcome'],'ACCEPTED')
+            asyncio.run(runtime.pump()); self.assertIsNotNone(store.get('tasks',tid)['current_attempt'])
+            conn.close()
+
     def test_owned_process_stop_quiet_redo_and_c1(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); repo=root/'repo'; repo.mkdir(); (repo/'data.txt').write_text('read-only')
@@ -116,9 +210,14 @@ class BridgeTest(unittest.TestCase):
                 app=App(services=options['services']); app.set_auth_provider(lambda _:auth); hold_routes(app); redo_routes(app)
                 snapshot=control.call('snapshot',{'repo_id':'local'},auth)
                 body=dict(repo_id='local',task_id=tid,attempt_id=current,expected_revision=snapshot['revision'],request_key='stop')
-                with self.assertRaises(WorkshopError) as held:
-                    control.call('hold',dict(repo_id='local',task_id=tid,expected_revision=snapshot['revision'],request_key='hold',reason='test'),auth)
-                self.assertEqual(held.exception.code,'HOLD_ADMISSION_HOOK_UNAVAILABLE')
+                hold=dict(repo_id='local',task_id=tid,expected_revision=snapshot['revision'],request_key='hold',reason='test')
+                self.assertTrue(control.call('hold',hold,auth)['admission_held'])
+                self.assertTrue(control.call('hold',hold,auth)['admission_held'])
+                snapshot=control.call('snapshot',{'repo_id':'local'},auth)
+                self.assertTrue(snapshot['tasks'][0]['admission_held'])
+                resume_hold=dict(repo_id='local',task_id=tid,expected_revision=snapshot['revision'],request_key='release-hold')
+                self.assertEqual(control.call('resume',resume_hold,auth)['state'],'WAIT_QUIET')
+                body['expected_revision']=control.call('snapshot',{'repo_id':'local'},auth)['revision']
                 with self.assertRaises(Exception): control.call('stop',body,dict(auth,profile='other'))
                 with self.assertRaises(WorkshopError): control.call('stop',dict(body,pid=123),auth)
                 actual_send=control._on_native_loop
@@ -151,6 +250,8 @@ class BridgeTest(unittest.TestCase):
                 until(lambda: store.get('attempts',current)['quiet'])
                 self.assertIsNotNone(executor.processes[current].returncode)
                 self.assertEqual(executor.outputs[current][0].strip(),b'read-only')
+                self.assertEqual(control.call('resume',resume_hold,auth)['state'],'ADMISSION_RELEASED')
+                self.assertEqual(control.call('resume',resume_hold,auth)['state'],'ADMISSION_RELEASED')
                 def release():
                     snap=control.call('snapshot',{'repo_id':'local'},auth)
                     try: return control.call('release',dict(body,expected_revision=snap['revision']),auth)
@@ -200,6 +301,7 @@ class BridgeTest(unittest.TestCase):
     def test_core_c1_native_routes_and_revocation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); repo = root/'repo'; repo.mkdir()
+            (repo/'check.txt').write_text('expected')
             subprocess.run(['git', 'init', '-q', str(repo)], check=True)
             core = CoreStore(root/'core.db', root/'blobs')
             conn = sqlite3.connect(root/'native.db'); migrate(conn); conn.commit()
@@ -218,9 +320,9 @@ class BridgeTest(unittest.TestCase):
             sid = route['native_sid']; body=b'{}'; path='/api/sessions/'+sid+'/chat'
             issued = c1.issue_turn(port,'turn',sid,'POST',path,body)
             admitted = c1.admit_turn(port,issued,native_sid=sid,hermes_profile='default',method='POST',path=path,body=body)
-            runtime = Runtime(store, Executor(),writer_epoch=epoch,resolve_binding=lambda _: {'resource_capacities':{'cpu':1}},verifiers={'check':lambda t,e:True})
+            runtime = Runtime(store, Executor(),writer_epoch=epoch,resolve_binding=lambda _: {'resource_capacities':{'cpu':1}},verifiers={'native_summary_equals':lambda t,e:True})
             ctx=dict(principal_ref='p',scope_ref='s',origin_event_id='test',writer_epoch=epoch)
-            node=dict(node_key='one',goal='read-only controlled task',context_refs=[],result_rule={'kind':'native_check','name':'check'},execution_profile_ref='inherit',environment_ref='work',resource_claims={'cpu':1})
+            node=dict(node_key='one',goal='read-only controlled task',context_refs=[],result_rule={'kind':'native_check','name':'native_summary_equals','expected':'marker'},execution_profile_ref='inherit',environment_ref='work',resource_claims={'cpu':1})
             submitted=runtime.submit_plan(ctx,'request',1,[node],[])
             self.assertEqual(submitted['outcome'],'ACCEPTED'); tid=submitted['refs']['one']
             async def pump():
@@ -234,14 +336,15 @@ class BridgeTest(unittest.TestCase):
                 store.put('tasks',tid,task)
             base=dict(attempt_id=a['attempt_id'],native_ref=a['native_ref'],native_seq=1,evidence_ref='controlled-evidence')
             runtime.record_native_event(dict(base,event_id='start',kind='execution_started'))
-            options,cleanup=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{'source_profile':'default'}})
+            check_config=dict(inputs=['check.txt'],checks={'read-check':[sys.executable,'-c',"from pathlib import Path; assert Path('check.txt').read_text() == 'expected'"]})
+            options,cleanup=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{'source_profile':'default'}},acceptance=check_config)
             absent = root/'not-a-repo'; absent.mkdir()
             with self.assertRaisesRegex(ValueError,'configure_workspace_git_root'):
                 build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=absent,repo_id='local',state_dir=root,execution_profiles={'inherit':{}})
             self.assertFalse((absent/'.git').exists())
             app=App(services={**options['services'],'org_formal':options['registry']})
             app.set_auth_provider(lambda request: auth if active[0] else None)
-            for register in (redo_routes,hold_routes,formal_routes,actual_routes): register(app)
+            for register in (redo_routes,hold_routes,formal_routes,actual_routes,acceptance_routes): register(app)
             def request(method,path,data=None,query=None): return app.handle(Request(method,path,query or {},{},json=data))[1]
             snap=request('GET','/api/features/workshop_redo/tasks')
             self.assertEqual(snap['tasks'][0]['spec']['task_id'],tid)
@@ -257,7 +360,35 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(result['operation_id'],pending['operation_id'])
             self.assertEqual(result['result']['verification'],'verified')
             self.assertEqual(result,request('POST','/api/features/workshop_redo/collect',body))
-            self.assertEqual(len(request('GET','/api/features/workshop_hold_stop/events',query={'repo_id':['local']})['events']),2)
+            runtime.record_native_event(dict(base,event_id='quiet',kind='execution_quiet'))
+            view=request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})
+            accept=dict(task_id=tid,attempt_id=a['attempt_id'],request_key='accept',expected_revision=view['expected_revision'],
+                        base_sha=view['base_sha'],candidate_sha=view['candidate_sha'],acceptance_refs=view['acceptance_refs'])
+            accepted=request('POST','/api/features/workshop_accept/dispatch',accept)
+            self.assertTrue(accepted['accepted']); self.assertEqual(accepted['checks'][0]['status'],'PASS')
+            self.assertTrue(request('POST','/api/features/workshop_accept/dispatch',accept)['accepted'])
+            reopened,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}},acceptance=check_config)
+            app.services.update(reopened['services'])
+            self.assertTrue(request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})['accepted'])
+            (repo/'check.txt').write_text('changed')
+            self.assertEqual(request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})['state'],'STALE')
+            (repo/'check.txt').write_text('expected')
+            fail_config=dict(inputs=['check.txt'],checks={'fails':[sys.executable,'-c','raise SystemExit(3)'],
+                                                       'passes':[sys.executable,'-c','pass'], 'unrun':['/no-such-check-executable']})
+            failed_options,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{'source_profile':'default'}},acceptance=fail_config)
+            app.services.update(failed_options['services'])
+            self.assertEqual(request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})['state'],'STALE')
+            view=request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})
+            failed=request('POST','/api/features/workshop_accept/dispatch',dict(accept,request_key='failure',expected_revision=view['expected_revision'],base_sha=view['base_sha'],candidate_sha=view['candidate_sha'],acceptance_refs=view['acceptance_refs']))
+            self.assertFalse(failed['accepted']); self.assertEqual([c['status'] for c in failed['checks']],['FAIL','PASS','UNKNOWN'])
+            change_config=dict(inputs=['check.txt'],checks={'source-change':[sys.executable,'-c',"from pathlib import Path; import sys; Path(sys.argv[1]).write_text('changed during check')",str(repo/'check.txt')]})
+            changing,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}},acceptance=change_config)
+            app.services.update(changing['services']); view=request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})
+            changed=request('POST','/api/features/workshop_accept/dispatch',dict(accept,request_key='source-change',expected_revision=view['expected_revision'],base_sha=view['base_sha'],candidate_sha=view['candidate_sha'],acceptance_refs=view['acceptance_refs']))
+            self.assertFalse(changed['accepted']); self.assertEqual(changed['state'],'FAILED')
+            (repo/'check.txt').write_text('expected')
+            app.services.update(options['services'])
+            self.assertEqual(len(request('GET','/api/features/workshop_hold_stop/events',query={'repo_id':['local']})['events']),3)
             control=options['services']['workshop_control']
             with self.assertRaises(WorkshopError):
                 control.call('snapshot',{'repo_id':'local','pid':1},auth)
@@ -284,6 +415,12 @@ class BridgeTest(unittest.TestCase):
             new_version=request('GET','/api/features/workshop_redo/tasks')['revision']
             unverified=request('POST','/api/features/workshop_redo/collect',dict(body,request_key='unverified',expected_version=new_version))
             self.assertEqual(unverified['result']['verification'],'unverified')
+            restored_checks,_=build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}},acceptance=check_config)
+            app.services.update(restored_checks['services'])
+            view=request('GET','/api/features/workshop_accept/current',query={'task_id':[tid]})
+            with self.assertRaises(Exception):
+                request('POST','/api/features/workshop_accept/dispatch',dict(accept,request_key='unverified-rule',expected_revision=view['expected_revision'],base_sha=view['base_sha'],candidate_sha=view['candidate_sha'],acceptance_refs=view['acceptance_refs']))
+            self.assertFalse(runtime.store.get('results',native_result['result_id'])['verified'])
             with self.assertRaises(Exception): request('POST','/api/features/workshop_redo/collect',body)
             c1.revoke(port,route['route_id'],route['revision'])
             self.assertEqual(request('GET','/api/features/workshop_redo/tasks')['tasks'],[])

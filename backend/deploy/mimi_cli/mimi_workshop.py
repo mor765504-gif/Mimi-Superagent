@@ -124,17 +124,18 @@ class NativeWorkshop:
                    'hold': {'repo_id', 'task_id', 'expected_revision', 'request_key', 'reason', 'resume_rule'},
                    'resume': {'repo_id', 'task_id', 'expected_revision', 'request_key'},
                    'inspect': {'repo_id', 'task_id', 'attempt_id', 'expected_revision', 'request_key'},
-                   'release': {'repo_id', 'task_id', 'attempt_id', 'expected_revision', 'request_key'}}
+                   'release': {'repo_id', 'task_id', 'attempt_id', 'expected_revision', 'request_key'},
+                   'workshop_accept.current': {'repo_id', 'task_id', 'attempt_id'},
+                   'workshop_accept.dispatch': {'repo_id', 'task_id', 'attempt_id', 'request_key', 'expected_revision', 'base_sha', 'candidate_sha', 'acceptance_refs'}}
         if operation not in allowed:
             raise WorkshopError(503, 'NATIVE_OPERATION_UNAVAILABLE', 'Operation is not bound in this slice')
         if set(payload) - allowed[operation]:
             raise WorkshopError(400, 'HOST_FIELDS_FORBIDDEN', 'Unexpected host or browser fields')
+        if operation.startswith('workshop_accept.'):
+            if getattr(self, 'acceptance', None) is None:
+                raise WorkshopError(503, 'ACCEPTANCE_UNCONFIGURED', 'Trusted project checks are not configured')
+            return self.acceptance.call(operation, payload, identity)
         revision, tasks, attempts, events, results = self._read(identity)
-        if operation == 'hold':
-            if payload.get('task_id') not in tasks:
-                raise WorkshopError(404, 'TASK_NOT_FOUND', 'Task is unavailable')
-            raise WorkshopError(503, 'HOLD_ADMISSION_HOOK_UNAVAILABLE',
-                'Native scheduler needs a durable task hold checked atomically before start admission')
         observed_at = time.time()
         rows = []
         for t in tasks.values():
@@ -142,7 +143,8 @@ class NativeWorkshop:
                                   'dependencies': [d.get('task_id') for d in t.get('dependencies', [])]},
                          'current_attempt_id': t.get('current_attempt'),
                          'state': 'NATIVE_' + str(t.get('disposition', 'UNKNOWN')), 'native_disposition': t.get('disposition'),
-                         'waiting_reason': t.get('waiting_reason'), 'operation_id': t['ui26_turn_ref']['operation_id']})
+                         'waiting_reason': t.get('waiting_reason'), 'admission_held': bool(t.get('admission_held')),
+                         'operation_id': t['ui26_turn_ref']['operation_id']})
         projected_attempts = [dict(attempt_id=a['attempt_id'], task_id=a['task_id'], generation=a.get('generation'),
             runner_ref=tasks[a['task_id']].get('execution_profile_ref'), state=a.get('phase', 'UNKNOWN'),
             process_ref=None, quiet=a.get('quiet'), result_refs=[r['result_ref'] for r in results if r.get('attempt_id') == a['attempt_id'] and r.get('result_ref')]) for a in attempts.values()]
@@ -163,7 +165,7 @@ class NativeWorkshop:
             if type(start) is not int or type(limit) is not int or start < 0 or not 1 <= limit <= 1000:
                 raise WorkshopError(400, 'INVALID_QUERY', 'Invalid event page')
             return {'events': projected_events[start:start + limit], 'source': snapshot['source']}
-        if operation in ('stop', 'resume', 'inspect', 'release', 'workshop_redo.redo'):
+        if operation in ('stop', 'hold', 'resume', 'inspect', 'release', 'workshop_redo.redo'):
             return self._control(operation, payload, identity, revision, tasks, attempts, snapshot)
         if operation != 'workshop_redo.collect':
             return snapshot
@@ -227,7 +229,7 @@ class NativeWorkshop:
         if task is None:
             raise WorkshopError(404, 'TASK_NOT_FOUND', 'Task is unavailable')
         aid = task.get('current_attempt')
-        if operation not in ('resume', 'workshop_redo.redo') and (not aid or payload.get('attempt_id') != aid):
+        if operation not in ('hold', 'resume', 'workshop_redo.redo') and (not aid or payload.get('attempt_id') != aid):
             raise WorkshopError(409, 'STALE_ATTEMPT', 'Current attempt changed')
         attempt = attempts.get(aid)
         if operation == 'inspect':
@@ -271,9 +273,15 @@ class NativeWorkshop:
                     goal = spec['goal'] if spec else task['goal']
                 else:
                     goal = None
+                if operation == 'hold' and (not isinstance(payload.get('reason'), str) or not payload['reason'].strip()
+                        or payload.get('resume_rule', 'manual_after_terminal_and_claims_released') != 'manual_after_terminal_and_claims_released'):
+                    raise WorkshopError(400, 'HOLD_INVALID', 'A reason and the supported resume rule are required')
                 plan = dict(task_id=task['task_id'], attempt_id=aid, generation=task['generation'],
                             task_revision=task['revision'], principal_ref=task['principal_ref'],
-                            scope_ref=task['scope_ref'], origin_event_id='workshop:'+opid, goal=goal)
+                            scope_ref=task['scope_ref'], origin_event_id='workshop:'+opid, goal=goal,
+                            hold_revision=task.get('hold_revision', 0),
+                            hold_mode=(operation == 'hold' or (operation == 'resume' and bool(task.get('admission_held')))),
+                            hold_reason=payload.get('reason', '') if operation == 'hold' else '')
                 db.execute('INSERT INTO controls VALUES (?,?,?)', (opid, request, json.dumps(plan, sort_keys=True)))
                 db.commit()  # intent survives a lost native acknowledgement
             self._auth(identity)
@@ -314,6 +322,22 @@ class NativeWorkshop:
                 command('stop_task', 'stop', task['task_id'], plan['generation'], 'workshop user request')
                 return dict(state='STOP_REQUESTED', confirmed=False, attempt_id=aid, operation_id=opid,
                             claims_released=False, source='mimi_orchestration.runtime')
+            if operation == 'hold' or (operation == 'resume' and plan.get('hold_mode')):
+                held_attempt = attempts.get(plan['attempt_id'])
+                if operation == 'resume' and held_attempt and not held_attempt.get('quiet'):
+                    # A reserved attempt whose start was explicitly fenced by
+                    # WAIT_HOLD has no crossed native launch. Releasing the
+                    # hold resumes that same reservation, never a new attempt.
+                    start_action = self.native.store.get('actions', stable_id('start', plan['attempt_id']))
+                    fenced = (held_attempt.get('native_ref') is None and start_action
+                              and start_action.get('last_status') == 'WAIT_HOLD')
+                    if not fenced:
+                        return dict(state='WAIT_QUIET', admission_held=True, operation_id=opid,
+                                    attempt_id=plan['attempt_id'], source='mimi_orchestration.runtime')
+                command('set_hold', 'hold', task['task_id'], plan['task_revision'], plan['hold_revision'], operation == 'hold', plan['hold_reason'])
+                return dict(state='ADMISSION_HELD' if operation == 'hold' else 'ADMISSION_RELEASED',
+                            admission_held=operation == 'hold', operation_id=opid,
+                            attempt_id=plan['attempt_id'], source='mimi_orchestration.runtime')
             if operation == 'resume':
                 command('resume_task', 'resume', task['task_id'], plan['task_revision'])
                 return dict(state='RESUME_REQUESTED', operation_id=opid, confirmed=False, source='mimi_orchestration.runtime')
@@ -376,7 +400,7 @@ class NativeOrganization:
                     registry_version=registry['version'], seats=registry['seats'], history=history, proposals=[], decisions=[])
 
 
-def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_dir, execution_profiles):
+def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_dir, execution_profiles, acceptance=None):
     """Return (application_options, cleanup); profiles are trusted declarations.
 
     Use after C1 host exists. For an existing app, install returned services into
@@ -415,4 +439,8 @@ def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_d
                     registry_readers=[scope[0]])
     services = {'workshop_control':workshop, 'workshop_redo_repo_id':repo_id,
                 'org_actual':NativeOrganization(workshop, path, profile_seats)}
+    if acceptance is not None:
+        from deploy.mimi_cli.mimi_workshop_acceptance import NativeAcceptance
+        workshop.acceptance = NativeAcceptance(workshop, state_dir=root, **acceptance)
+        services['workshop_accept_repo_id'] = repo_id
     return {'registry':registry, 'services':services}, lambda: None
