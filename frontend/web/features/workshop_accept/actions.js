@@ -1,4 +1,5 @@
 import {readAcceptance, dispatchAcceptance, requestFrom} from './adapter.js';
+import {language} from '../../shared/i18n.js';
 
 // Send receipts only. The backend owns durable identity across tabs/reloads.
 export function createAcceptanceActions(ctx, update) {
@@ -11,7 +12,7 @@ export function createAcceptanceActions(ctx, update) {
   }
   function run(payload) {
     const id = payload.id ?? payload.dataset?.id ?? payload.args?.[0];
-    if (!id) return Promise.reject(new Error('需要原生 task_id'));
+    if (!id) return Promise.reject(new Error(language(ctx.root?.ownerDocument)==='en'?'Native task_id required':'需要原生 task_id'));
     if (inFlight.has(id)) return inFlight.get(id);
     const pending = (async () => {
       try {

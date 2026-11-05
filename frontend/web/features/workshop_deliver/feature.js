@@ -1,11 +1,13 @@
+import {language,updateCopy} from '../../shared/i18n.js';
 import {escapeHTML as e, artifactKey, renderArtifacts, renderRuns, renderGithub, createArtifactPreview} from '../../shared/workshop/artifacts.js';
 
 const PREFIX = '/api/features/workshop_deliver';
 const contexts = new WeakMap();
-const labels = {READY:'已验收，待交付', NOT_READY:'尚未验收', NOT_STARTED:'尚未执行',
-  ACCEPTED:'已受理', RUNNING:'执行中', UNKNOWN:'结果未知，请查询同一操作', SUCCEEDED:'交付成功',
-  FAILED:'交付失败', STALE:'目标版本已变化', DENIED:'权限或绑定拒绝', BLOCKED:'交付条件未满足'};
+const text=(doc,zh,en)=>language(doc)==='en'?en:zh;
+const labels={READY:['已验收，待交付','Accepted; ready to deliver'],NOT_READY:['尚未验收','Not accepted'],NOT_STARTED:['尚未执行','Not started'],ACCEPTED:['已受理','Accepted for processing'],RUNNING:['执行中','Running'],UNKNOWN:['结果未知，请查询同一操作','Outcome unknown; check the same operation'],SUCCEEDED:['交付成功','Delivery succeeded'],FAILED:['交付失败','Delivery failed'],STALE:['目标版本已变化','Target version changed'],DENIED:['权限或绑定拒绝','Permission or binding denied'],BLOCKED:['交付条件未满足','Delivery requirements not met']};
 
+const LOCAL_ERROR=Symbol();
+const known=(ctx,zh,en)=>Object.assign(new Error(text(ctx.root?.ownerDocument,zh,en)),{[LOCAL_ERROR]:[zh,en]});
 export function verifiedDelivery(view) {
   return view?.state === 'SUCCEEDED' && !!view.desired_version &&
     view.observed_version === view.desired_version && Array.isArray(view.result_refs) && view.result_refs.length > 0;
@@ -18,17 +20,19 @@ function requestFor(view) {
 }
 
 export function renderDelivery(view, task, ctx) {
+  const doc=ctx.root?.ownerDocument || ctx.slots?.['p-body']?.ownerDocument,t=(zh,en)=>text(doc,zh,en);
   const success = verifiedDelivery(view);
   const state = view.state === 'SUCCEEDED' && !success ? 'UNKNOWN' : view.state;
   // The fixed prototype has six stages; chainHTML completes at STEPS.length.
   const nativeTask = {...task, at:success ? 6 : Math.min(task?.at ?? 4, 4)};
   const chain = ctx.prototype.call('chainHTML', nativeTask);
-  return `<div class="task" data-delivery-task="${e(view.task_id)}"><div class="top"><b>交付</b>${success?'<span class="tdone">已交付</span>':''}</div>${chain}<p role="status">${e(labels[state] || state)}</p><div class="d-meta">目标 ${e(view.target_ref)} · 动作 ${e(view.action_ref)}</div><div class="code">预期旧版本 ${e(view.expected_version)}\n交付版本 ${e(view.desired_version)}\n权威回读 ${e(view.observed_version ?? 'UNKNOWN')}\n操作 ${e(view.op_id)}</div>${view.reason?`<p class="ro">${e(view.reason)}</p>`:''}<div class="three two"><button data-act="task" data-v="deliver" data-id="${e(view.task_id)}">${state==='READY'?'执行交付':'交付 / 恢复查询'}</button><button data-act="delivery-query" data-id="${e(view.task_id)}">查询同一操作</button></div><div class="d-h">结果引用</div><div class="code">${e((view.result_refs || []).join('\n'))}</div><div class="three two"><button data-act="delivery-artifacts" data-id="${e(view.task_id)}">产物与运行结果</button><button data-act="delivery-github" data-id="${e(view.task_id)}">刷新 GitHub</button></div><div data-delivery-artifacts></div><div data-delivery-runs></div><div data-delivery-github></div><div data-delivery-preview></div></div>`;
+  const issue=contexts.get(ctx)?.issues.get(view.task_id);const reason=issue && issue.raw===view.reason ? (issue.code || t('连接中断','Connection interrupted'))+(issue.query?t('；查询同一操作','; check the same operation'):'') : view.reason;
+  return `<div class="task" data-delivery-task="${e(view.task_id)}"><div class="top"><b>${t('交付','Delivery')}</b>${success?`<span class="tdone">${t('已交付','Delivered')}</span>`:''}</div>${chain}<p role="status">${e(labels[state]?t(...labels[state]):state)}</p><div class="d-meta">${t('目标','Target')} ${e(view.target_ref)} · ${t('动作','Action')} ${e(view.action_ref)}</div><div class="code">${t('预期旧版本','Expected previous version')} ${e(view.expected_version)}\n${t('交付版本','Delivery version')} ${e(view.desired_version)}\n${t('权威回读','Authoritative readback')} ${e(view.observed_version ?? t('未知','Unknown'))}\n${t('操作','Operation')} ${e(view.op_id)}</div>${reason?`<p class="ro">${issue && issue.raw===view.reason?'':t('原因（原文）','Reason (original)')+': '}${e(reason)}</p>`:''}<div class="three two"><button data-act="task" data-v="deliver" data-id="${e(view.task_id)}">${state==='READY'?t('执行交付','Execute delivery'):t('交付 / 恢复查询','Delivery / recover status')}</button><button data-act="delivery-query" data-id="${e(view.task_id)}">${t('查询同一操作','Check same operation')}</button></div><div class="d-h">${t('结果引用','Result references')}</div><div class="code">${e((view.result_refs || []).join('\n'))}</div><div class="three two"><button data-act="delivery-artifacts" data-id="${e(view.task_id)}">${t('产物与运行结果','Artifacts and run results')}</button><button data-act="delivery-github" data-id="${e(view.task_id)}">${t('刷新 GitHub','Refresh GitHub')}</button></div><div data-delivery-artifacts></div><div data-delivery-runs></div><div data-delivery-github></div><div data-delivery-preview></div></div>`;
 }
 
 function state(ctx) {
   const value = contexts.get(ctx);
-  if (!value) throw new Error('交付模块尚未挂载');
+  if (!value) throw known(ctx,'交付模块尚未挂载','Delivery module not mounted');
   return value;
 }
 function task(ctx, id) { return (ctx.prototype.get('TASKS') || []).find(t => t.id === id) || {id, at:4}; }
@@ -37,18 +41,20 @@ function publish(ctx, view) {
   // The browser also gates the presentation, even on an inconsistent upstream.
   const next = view.state === 'SUCCEEDED' && !verifiedDelivery(view) ? {...view, state:'UNKNOWN', delivered:false} : view;
   if (!s) return next;
-  s.views.set(next.task_id, next);
+  s.errors.delete(next.task_id);s.views.set(next.task_id, next);
   ctx.emit('workshop:delivery', next);
   paint(ctx, next.task_id);
   return next;
 }
+function errorHTML(ctx,id,error){const doc=ctx.root?.ownerDocument || ctx.slots?.['p-body']?.ownerDocument,t=(zh,en)=>text(doc,zh,en);return `<div class="task"><div class="top"><b>${t('交付','Delivery')}</b></div><p role="alert">${e(error[LOCAL_ERROR]?t(...error[LOCAL_ERROR]):t('错误详情（原文）','Error detail (original)')+': '+error.message)}</p><button data-act="delivery-load" data-id="${e(id)}">${t('重新读取交付目标','Reload delivery target')}</button></div>`;}
 function paintError(ctx,id,error) {
   if (!contexts.has(ctx) || ctx.prototype.get('panelSub')!==`tk:${id}`) return;
   const parent=ctx.slots['p-body'] || ctx.root.querySelector('#p-body');
   if (!parent) return;
+  contexts.get(ctx).errors.set(id,error);
   let slot=parent.querySelector('[data-u20-delivery]');
   if (!slot) {slot=parent.ownerDocument.createElement('section');slot.dataset.u20Delivery=id;parent.append(slot);}
-  slot.innerHTML=`<div class="task"><div class="top"><b>交付</b></div><p role="alert">${e(error.message)}</p><button data-act="delivery-load" data-id="${e(id)}">重新读取交付目标</button></div>`;
+  slot.innerHTML=errorHTML(ctx,id,error);
 }
 function paint(ctx, id) {
   const s = state(ctx), view = s.views.get(id);
@@ -58,7 +64,7 @@ function paint(ctx, id) {
   let slot = parent.querySelector('[data-u20-delivery]');
   if (!slot) { slot = parent.ownerDocument.createElement('section'); slot.dataset.u20Delivery = id; parent.append(slot); }
   slot.innerHTML = renderDelivery(view, task(ctx,id), ctx);
-  if (s.artifacts.has(id)) slot.querySelector('[data-delivery-artifacts]').innerHTML = renderArtifacts(s.artifacts.get(id), id);
+  if (s.artifacts.has(id)) slot.querySelector('[data-delivery-artifacts]').innerHTML = renderArtifacts(s.artifacts.get(id), id,parent.ownerDocument);
   if (s.runs.has(id)) slot.querySelector('[data-delivery-runs]').innerHTML = renderRuns(s.runs.get(id));
   if (s.github.has(id)) slot.querySelector('[data-delivery-github]').innerHTML = renderGithub(s.github.get(id));
   if (s.previews.has(id)) slot.querySelector('[data-delivery-preview]').innerHTML = s.previews.get(id).html;
@@ -68,7 +74,7 @@ async function load(ctx, id) {
   if (s.loading.has(id)) return s.loading.get(id);
   const request=(async()=>{
     const view = await ctx.http(`${PREFIX}/binding?task_id=${encodeURIComponent(id)}`);
-    if (view.task_id !== id) throw new Error('交付目标返回不一致');
+    if (view.task_id !== id) throw known(ctx,'交付目标返回不一致','Delivery target mismatch');
     return publish(ctx, view);
   })().catch(error=>{paintError(ctx,id,error);throw error;});
   s.loading.set(id,request);
@@ -76,7 +82,7 @@ async function load(ctx, id) {
 }
 async function deliver(payload, ctx, queryOnly=false) {
   const id = payload.id || payload.args?.[0];
-  if (!id) throw new Error('任务标识缺失');
+  if (!id) throw known(ctx,'任务标识缺失','Task ID missing');
   const s = state(ctx);
   if (s.pending.has(id)) return s.pending.get(id);
   const work = (async () => {
@@ -88,13 +94,13 @@ async function deliver(payload, ctx, queryOnly=false) {
     try {
       const response=await ctx.http(`${PREFIX}/${query?'reconcile':'execute'}`, {method:'POST', body:requestFor(view)});
       if (['task_id','session_id','op_id','run_id','request_key','target_ref','action_ref','expected_version','desired_version'].some(key=>response[key]!==view[key])) {
-        throw Object.assign(new Error('交付回执绑定不一致'),{code:'RECEIPT_BINDING_MISMATCH'});
+        throw Object.assign(known(ctx,'交付回执绑定不一致','Delivery receipt binding mismatch'),{code:'RECEIPT_BINDING_MISMATCH'});
       }
       return publish(ctx,response);
     } catch (error) {
       const rejected=[400,401,403,404,409].includes(error.status);
       const failure=error.code==='candidate_not_accepted' ? 'NOT_READY' : error.status===409 ? 'STALE' : rejected ? 'DENIED' : 'UNKNOWN';
-      publish(ctx, {...view, state:failure, delivered:false, reason:`${error.code || '连接中断'}${rejected?'':'；查询同一操作'}`});
+      const raw=`${error.code || '连接中断'}${rejected?'':'；查询同一操作'}`;s.issues.set(id,{raw,code:error.code||null,query:!rejected});publish(ctx, {...view, state:failure, delivered:false, reason:raw});
       throw error;
     }
   })();
@@ -141,10 +147,10 @@ async function preview(payload, ctx) {
     if (!s.artifacts.has(id)) await artifacts({id},ctx);
     item=s.artifacts.get(id).find(x => artifactKey(x)===payload.id || x.output_ref===payload.id);
   }
-  if (!item) throw new Error('产物引用未授权或已失效');
+  if (!item) throw known(ctx,'产物引用未授权或已失效','Artifact reference is unauthorized or expired');
   const data=await ctx.http(`${PREFIX}/preview`, {method:'POST', body:{task_id:id, material_ref:item.material_ref}});
   s.previews.get(id)?.dispose?.();
-  const content=createArtifactPreview(data);
+  const content=createArtifactPreview(data,ctx.root?.ownerDocument);
   s.previews.set(id,content);showArtifact(ctx,id,item,content);return data;
 }
 async function github(payload, ctx) {
@@ -157,7 +163,7 @@ async function github(payload, ctx) {
 export default {
   id:'workshop_deliver',
   async mount(ctx) {
-    const s={views:new Map(), loading:new Map(), pending:new Map(), artifacts:new Map(), runs:new Map(), github:new Map(), previews:new Map()};
+    const s={views:new Map(), loading:new Map(), pending:new Map(), artifacts:new Map(), runs:new Map(), github:new Map(), previews:new Map(),errors:new Map(),issues:new Map()};
     contexts.set(ctx,s);
     let disposed=false;
     const render=({panelSub}={})=>{
@@ -173,6 +179,7 @@ export default {
       if (s.views.has(id)) paint(ctx,id);
       else void load(ctx,id).catch(error => ctx.ui.toast(error.message));
     };
+    const doc=ctx.root?.ownerDocument || ctx.slots?.['p-body']?.ownerDocument;const onLanguage=()=>{const body=ctx.slots['p-body'] || ctx.root?.querySelector('#p-body'),sub=ctx.prototype.get('panelSub');for(const n of body?.querySelectorAll('[data-delivery-source-link]')||[])n.textContent=text(doc,'打开授权原件','Open authorized original');for(const n of body?.querySelectorAll('[data-delivery-empty]')||[])n.textContent=text(doc,'暂无授权产物。','No authorized artifacts.');for(const n of body?.querySelectorAll('[data-delivery-artifact-fallback]')||[])n.textContent=text(doc,'产物','Artifact');if(!sub?.startsWith('tk:'))return;const id=sub.slice(3),slot=body?.querySelector('[data-u20-delivery]'),view=s.views.get(id);if(!slot)return;if(s.errors.has(id)){updateCopy(slot,errorHTML(ctx,id,s.errors.get(id)));return;}if(!view)return;const template=doc.createElement('template');template.innerHTML=renderDelivery(view,task(ctx,id),ctx);const next=template.content.firstElementChild;const old=slot.firstElementChild;if(!next||!old)return;for(const selector of ['[data-delivery-artifacts]','[data-delivery-runs]','[data-delivery-github]','[data-delivery-preview]']){const n=next.querySelector(selector),o=old.querySelector(selector);if(n&&o)n.innerHTML=o.innerHTML;}updateCopy(slot,template.innerHTML);};doc?.addEventListener?.('mimi:language',onLanguage);
     const off=ctx.on('shell:render-panel',render);
     const ready=ctx.on('shell:ready',()=>render());
     // The imported fixture renderer predates shell events. Observe its panel
@@ -183,7 +190,7 @@ export default {
     }) : null;
     observer?.observe(body,{childList:true});
     render();
-    return () => {disposed=true;off();ready();observer?.disconnect();for (const preview of s.previews.values()) preview.dispose?.();contexts.delete(ctx);};
+    return () => {disposed=true;doc?.removeEventListener?.('mimi:language',onLanguage);off();ready();observer?.disconnect();for (const preview of s.previews.values()) preview.dispose?.();contexts.delete(ctx);};
   },
   actions:{'task:deliver':deliver, 'delivery-load':(p,c)=>load(c,p.id), 'delivery-query':(p,c)=>deliver(p,c,true),
     'delivery-artifacts':artifacts, 'delivery-github':github, art:preview}

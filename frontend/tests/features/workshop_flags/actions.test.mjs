@@ -1,10 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-const source = await readFile(new URL('../../../web/features/workshop_flags/feature.js', import.meta.url), 'utf8');
-// Node 24 removed --experimental-default-type=module. Import the actual source
-// as ESM without changing I0's root package or copying implementation logic.
-const {default: feature,flagHTML} = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+import feature, {flagHTML} from '../../../web/features/workshop_flags/feature.js';
 
 const baseItem = () => ({incident_id:'canonical-incident',task_id:'task-real',attempt_id:'attempt-real',kind:'PRODUCT_DEFECT',
  claim:'Source <evidence>',evidence_refs:['e-1'],evidence:[{evidence_id:'e-1',outcome:'FAIL',output_refs:['out']}],
@@ -152,3 +148,4 @@ test('recovery rejects a reference outside this incident without sending it',asy
  assert.equal(h.calls.filter(c=>c.options).length,0);
  h.dispose();
 });
+test('localized redispatch states preserve the original claim and decision reference',()=>{const item=baseItem();item.current={action:'redo',decision_ref:'stable-ref',version:1};item.effects={'stable-ref':{status:'unknown'}};const state={expanded:new Set(),errors:new Map()},en=flagHTML(item,state,{documentElement:{lang:'en'}}),zh=flagHTML(item,state,{documentElement:{lang:'zh'}});assert.match(en,/Redispatch outcome unknown/);assert.match(zh,/重派结果未知/);for(const html of [en,zh]){assert.match(html,/stable-ref/);assert.match(html,/Source &lt;evidence&gt;/)}});

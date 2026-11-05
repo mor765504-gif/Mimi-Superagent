@@ -106,3 +106,4 @@ test('native run artifact action resolves a real output_ref without a task panel
   assert.match(calls[0].path,/artifact\?output_ref=output%3Ar$/);
   assert.equal(calls[1].options.body.task_id,'t1');
 });
+test('English delivery distinguishes accepted, unknown and verified delivery',()=>{const {ctx}=setup();ctx.root.ownerDocument={documentElement:{lang:'en'}};const accepted=renderDelivery({...base,state:'ACCEPTED'},{at:4},ctx),unknown=renderDelivery({...base,state:'UNKNOWN'},{at:4},ctx),success=renderDelivery({...base,state:'SUCCEEDED',observed_version:'new',result_refs:['receipt']},{at:4},ctx);assert.match(accepted,/Accepted for processing/);assert.doesNotMatch(accepted,/Delivered<\/span>/);assert.match(unknown,/Outcome unknown/);assert.match(success,/Delivery succeeded/);assert.match(success,/Delivered<\/span>/);assert.match(success,/receipt/);});
