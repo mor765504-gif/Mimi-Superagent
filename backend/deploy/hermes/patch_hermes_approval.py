@@ -750,13 +750,58 @@ def managed_child_approval_scope():
         _native_call.reset(token)
 
 
+@contextlib.contextmanager
+def managed_child_interactive_scope(bridge, agent, *, attempt_id, session_id, binding, stop, stopped):
+    """Bind a live managed attempt to its parent session's existing Core authority."""
+    from types import SimpleNamespace
+    from tools.approval import register_gateway_notify, unregister_gateway_notify
+    from tools.approval_context import set_current_session_key, reset_current_session_key
+    from gateway.platforms.api_server import _approval_event_choices
+    from gateway.run import _redact_approval_command
+    run_id = 'managed_' + attempt_id
+    run = SimpleNamespace(run_id=run_id, approval_session_key=run_id,
+                          session_id=session_id, agent_kwargs={'room_dispatch':None})
+    proof = binding.validate()
+    facts = bridge.identity_for_run(run)
+    owner = bridge.authority._identity(facts, session_id)
+    if (not isinstance(proof, dict) or (proof.get('principal'), proof.get('core_profile')) != owner or
+            session_id not in (proof.get('native_sid'), proof.get('effective_native_sid'))):
+        raise PermissionError('managed_approval_lineage_mismatch')
+    row = dict(run=run, binding=binding, owner=owner, stop=stop, stopped=stopped)
+    with bridge.managed_lock:
+        if run_id in bridge.managed_runs: raise ValueError('managed_approval_run_already_bound')
+        bridge.managed_runs[run_id] = row
+    old = restore = token = None
+    def notify(data):
+        binding.validate()
+        event = dict(data)
+        if 'command' in event: event['command'] = _redact_approval_command(event['command'])
+        event['choices'] = _approval_event_choices(smart_denied=bool(event.get('smart_denied')),
+            allow_session=event.get('allow_session') is not False,
+            allow_permanent=event.get('allow_permanent') is not False)
+        bridge.pending(run, event)
+    try:
+        old, restore = bridge.bind_agent(agent, run)
+        token = set_current_session_key(run_id)
+        register_gateway_notify(run_id, notify)
+        yield
+    finally:
+        unregister_gateway_notify(run_id)
+        if token is not None: reset_current_session_key(token)
+        if restore is not None: restore(old)
+        with bridge.managed_lock: bridge.managed_runs.pop(run_id, None)
+
+
 def _interactive_session_call(approval, context):
     """Only a live, session-owned UI call with a registered waiter is interactive."""
     call = _native_call.get()
     if not call or not call.get('native') or call.get('effect_started'):
         return False
     run, bridge = call['run'], call['bridge']
-    if (run.run_id not in bridge.session_events or
+    managed = getattr(bridge, 'managed_runs', {}).get(run.run_id)
+    if (run.run_id not in bridge.session_events and (managed is None or managed['run'] is not run)):
+        return False
+    if (
             context._is_cron_approval_context() or context._is_single_query_approval_context() or
             approval.get_current_session_key() != run.run_id or
             approval._gateway_notify_cb(run.run_id) is None):
@@ -875,6 +920,41 @@ def install_native_approval_bridge(adapter, authority, *, identity_for_run=None,
         return existing
     bridge = NativeRunApprovalBridge(authority)
     bridge.session_events = {}
+    bridge.managed_runs = {}
+    bridge.managed_lock = threading.RLock()
+    native_approve, native_stop, native_read = authority.approve, authority.stop, authority.read_run
+    def managed_lookup(run_id):
+        with bridge.managed_lock: return bridge.managed_runs.get(run_id)
+    def validate_managed(row):
+        proof = row['binding'].validate()
+        current = bridge.identity_for_run(row['run'])
+        if (bridge.authority._identity(current, row['run'].session_id) != row['owner'] or
+                not isinstance(proof, dict) or
+                (proof.get('principal'), proof.get('core_profile')) != row['owner'] or
+                row['run'].session_id not in (proof.get('native_sid'), proof.get('effective_native_sid'))):
+            raise PermissionError('managed_approval_identity_changed')
+    def approve(run_id, choice, request_id):
+        row = managed_lookup(run_id)
+        if row is None: return native_approve(run_id, choice, request_id)
+        validate_managed(row)
+        from tools.approval import resolve_gateway_approval
+        count = resolve_gateway_approval(run_id, choice, request_id=request_id)
+        if count != 1: raise ApprovalError(409, 'NATIVE_APPROVAL_NOT_PENDING', 'Native child waiter is no longer pending')
+        return {'run_id':run_id, 'choice':choice, 'request_id':request_id, 'resolved':count}
+    def stop(run_id):
+        row = managed_lookup(run_id)
+        if row is None: return native_stop(run_id)
+        validate_managed(row)
+        row['stop']()
+        return {'run_id':run_id, 'status':'stopping'}
+    def read(run_id):
+        row = managed_lookup(run_id)
+        if row is None:
+            if native_read is None: raise ApprovalError(503,'NATIVE_RUN_UNAVAILABLE','Original native run unavailable')
+            return native_read(run_id)
+        validate_managed(row)
+        return {'run_id':run_id, 'status':'stopping' if row['stopped']() else 'running'}
+    authority.approve, authority.stop, authority.read_run = approve, stop, read
     if authority.read_run is None:
         def read_original_run(run_id):
             current = adapter._run_statuses.get(run_id)
@@ -905,6 +985,8 @@ def install_native_approval_bridge(adapter, authority, *, identity_for_run=None,
     executor = importlib.import_module("agent.tool_executor")
     executor._ui26_outer_effect = _native_guarded_effect
     adapter._ui26_approval_bridge = bridge
+    if getattr(adapter, 'gateway_runner', None) is not None:
+        adapter.gateway_runner._ui26_approval_bridge = bridge
     return bridge
 
 

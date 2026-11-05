@@ -197,7 +197,21 @@ class _Ticket:
                 turn_scope = gateway_turn(None, None, None)
             from deploy.hermes.patch_hermes_approval import managed_child_approval_scope
             with scope, turn_scope, managed_child_approval_scope():
-                result = run_native(unit, honor_parent_interrupt=False)
+                interactive = nullcontext()
+                if ref is not None:
+                    from deploy.hermes.patch_hermes_approval import managed_child_interactive_scope
+                    bridge = getattr(self.resolved['ui26_runner'], '_ui26_approval_bridge', None)
+                    if bridge is not None:
+                        def stop_child():
+                            self.stopped.set()
+                            from tools.delegate_tool_child_run import _signal_child_stop
+                            for child in self.children_snapshot(): _signal_child_stop(child, 'Managed task stopped')
+                        interactive = managed_child_interactive_scope(bridge, unit.children[0][2],
+                            attempt_id=self.attempt_id, session_id=self.resolved['origin_ui_session_id'],
+                            binding=scope.binding if hasattr(scope, 'binding') else ReferenceBinding(self.resolved['ui26_runner'], ref),
+                            stop=stop_child, stopped=self.stopped.is_set)
+                with interactive:
+                    result = run_native(unit, honor_parent_interrupt=False)
             self.result = result  # internal evidence persists independently of release authority
         except Exception as exc:
             self.bridge.on_loop("event", self.attempt_id, "execution_error", {
