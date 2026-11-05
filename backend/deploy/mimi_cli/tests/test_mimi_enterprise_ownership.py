@@ -64,6 +64,39 @@ class C1JournalTests(unittest.TestCase):
         with self.assertRaises((ApiError, PermissionError)): self.owner.message(dict(self.identity,principal='foreign'),self.sid,'1')
         self.host.services[('owner','default')].revoke(self.port,self.route['route_id'],self.route['revision'])
         with self.assertRaises((ProfileError, ApiError, PermissionError)): self.journal.read(self.identity,session_id=self.sid,action_id=action)
+    def test_inbox_locked_message_checks_route_seat_and_current_body(self):
+        identity = dict(self.identity, allowed_sessions=[self.sid], allowed_seats=['mimi'])
+        generation = self.owner.generation(identity, self.sid)
+        with self.owner.hold(identity, self.sid, generation):
+            row = self.owner.inbox_message_locked(identity, self.sid, 'mimi', generation, '1')
+            self.assertEqual(row['content'], 'actual user event')
+            with self.assertRaises(PermissionError):
+                self.owner.inbox_message_locked(identity, self.sid, 'other', generation, '1')
+        self.db._execute_write(lambda c: c.execute("UPDATE messages SET content='updated' WHERE id=1"))
+        with self.owner.hold(identity, self.sid, generation):
+            self.assertEqual(self.owner.inbox_message_locked(identity, self.sid, 'mimi', generation, '1')['content'], 'updated')
+        self.host.services[('owner','default')].revoke(self.port,self.route['route_id'],self.route['revision'])
+        with self.assertRaises((ProfileError, ApiError, PermissionError)):
+            with self.owner.hold(identity, self.sid, generation):
+                self.owner.inbox_message_locked(identity, self.sid, 'mimi', generation, '1')
+
+    def test_inbox_locked_read_with_real_native_session_db(self):
+        from hermes_state import SessionDB
+        native = SessionDB(Path(self.tmp.name) / 'native-real.db')
+        try:
+            native.create_session(self.sid, 'api_server', user_id='owner', profile_name='default')
+            mid = str(native.append_message(self.sid, 'assistant', 'native original'))
+            owner = C1NativeSessionOwnership(self.host, native, 'owner', 'default')
+            identity = dict(self.identity, allowed_sessions=[self.sid], allowed_seats=['mimi'])
+            generation = owner.generation(identity, self.sid)
+            with owner.hold(identity, self.sid, generation):
+                self.assertEqual(owner.inbox_message_locked(identity, self.sid, 'mimi', generation, mid)['content'], 'native original')
+            with self.assertRaises(PermissionError):
+                with owner.hold(identity, self.sid, generation):
+                    owner.inbox_message_locked(dict(identity, allowed_sessions=[]), self.sid, 'mimi', generation, mid)
+        finally:
+            native.close()
+
     def test_revoke_after_capture_before_record_denies(self):
         original=self.host.capture_authority
         def revoke_after_capture(identity,sid):

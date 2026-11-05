@@ -116,3 +116,195 @@ class RemoteCompatibility(unittest.TestCase):
         self.assertFalse(combined.list(identity)['items'][0]['delivered'])
         self.assertEqual(combined.submit(identity,{'channel_id':'wecom'}),{'remote':'wecom'})
         self.assertEqual(combined.mark_read(identity,'remote-1'),{'remote_id':'remote-1'})
+
+
+class C1InboxHTTP(unittest.TestCase):
+    def test_actual_c1_native_http_restart_and_revoke(self):
+        from assisthub_core.ui26_profiles import NativeReadback
+        from deploy.mimi_cli.mimi_enterprise_ownership import C1NativeSessionOwnership
+        from deploy.mimi_cli.mimi_inbox_features import mount_c1
+        with tempfile.TemporaryDirectory(prefix='c1in-',dir='/tmp') as tmp:
+            root=Path(tmp); native=SessionDB(root/'native.db'); port=object()
+            state={'seat':True}
+            def identity(selector):
+                return dict(authenticated=True,principal='owner',profile='default',allowed_seats=['mimi'] if state['seat'] else []) if selector=='live-owner' else None
+            def start(routine_binding=None, routine_provider=None):
+                core=CoreServer(root/'core.db',root/'blobs',root/'core.sock',host_socket_path=root/'host.sock');core.start()
+                profile=dict(bindings={'mimi':'default'},config_revision='1',native_port=port,clients={'default':object()},issuer_id='test',issuer_key=b'x'*32)
+                app=create_application(core.services,root=ROOT,identity_for=identity,verify_session=lambda _: 'live-owner',native_for=lambda _:None,selectors={('owner','default'):'live-owner'},profile_config={'scopes':{('owner','default'):profile}},routine_bindings=[routine_binding] if routine_binding else (),routine_providers={'hermes':routine_provider} if routine_provider else {})
+                app.services['ui26.task_core'].stores[('owner','default')]=core.store
+                from deploy.hermes.patch_hermes_approval import ApprovalAuthority
+                approval=ApprovalAuthority(core.store,approve=lambda *a:{'status':'accepted'},stop=lambda run:{'status':'stopping'})
+                approval.bind_action('write',lambda args:{'receipt_id':'controlled'})
+                app.services['approval']=approval
+                owner=C1NativeSessionOwnership(app.services['mimi_profiles'],native,'owner','default')
+                previous=app.services.get('notifications')
+                cleanup=mount_c1(app,ownership=owner,selector='live-owner')
+                server=create_server(app,port=0); thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+                return core,app,server,thread,cleanup,previous
+            def stop(x):
+                x[2].shutdown();x[2].server_close();x[3].join();x[4]();x[0].stop()
+            def req(x,path,body=None):
+                raw=None if body is None else json.dumps(body).encode()
+                request=Request('http://127.0.0.1:%s%s'%(x[2].server_port,path),data=raw,headers={'Content-Type':'application/json'} if raw is not None else {})
+                try: response=urlopen(request,timeout=5)
+                except HTTPError as error: response=error
+                with response:return response.status,json.load(response)
+            x=start()
+            try:
+                svc=x[1].services['mimi_profiles'].services[('owner','default')]
+                reserved=svc.reserve('mimi','route');attempt=svc.mark_native_attempt(port,reserved['route_id'],reserved['revision'])
+                route=svc.complete_native(port,NativeReadback(attempt['route_id'],attempt['attempt_id'],attempt['native_sid'],'default','created'),attempt['revision'])
+                sid=route['native_sid'];native.create_session(sid,'api_server',user_id='owner',profile_name='default')
+                mid=str(native.append_message(sid,'assistant','Original content'))
+                payload=dict(reference=dict(session_id=sid,message_id=mid),channel_id='mimi-workspace',dedupe_key='r1',action='notify')
+                code,result=req(x,'/api/features/notifications/send',payload);self.assertEqual(code,200,result)
+                nid=result['item']['notification_id'];self.assertFalse(result['item']['delivered']);self.assertIsNone(result['item']['remote_receipt_id'])
+                self.assertTrue(req(x,'/api/features/notifications/send',payload)[1]['replayed'])
+                self.assertTrue(req(x,'/api/features/notifications/send',{**payload,'dedupe_key':'r2'})[1]['replayed'])
+                other=str(native.append_message(sid,'user','Other content'))
+                self.assertEqual(req(x,'/api/features/notifications/send',{**payload,'reference':{'session_id':sid,'message_id':other}})[0],409)
+                self.assertEqual(req(x,'/api/features/notifications/items/'+nid+'/read',{})[0],200)
+                native._execute_write(lambda c:c.execute('UPDATE messages SET content=? WHERE id=?',('Updated content',int(mid))))
+                item=req(x,'/api/features/notifications/items')[1]['items'][0]
+                self.assertEqual(item['content'],'Updated content');self.assertIsNotNone(item['read_at'])
+                state['seat']=False
+                self.assertEqual(req(x,'/api/features/notifications/items')[1]['items'],[])
+                self.assertEqual(req(x,'/api/features/notifications/items/'+nid+'/read',{})[0],403)
+                state['seat']=True
+                self.assertEqual(req(x,'/api/features/notifications/send',{**payload,'reference':{'session_id':'other','message_id':mid}})[0],403)
+                taskpath='/api/features/mimi_tasks/commands/'
+                legacy=x[0].store.command('record_task',{'title':'Unbound old task','request_key':'legacy'})
+                code,_=req(x,taskpath+'complete_task',{'task_id':legacy['task']['task_id'],'request_key':'legacy-done','expected_version':1})
+                self.assertEqual(code,403)
+                code,_=req(x,taskpath+'record_task',{'title':'Wrong session','request_key':'wrong','session_id':'other'})
+                self.assertEqual(code,403)
+                code,task=req(x,taskpath+'record_task',{'title':'Real task','request_key':'task-1','session_id':sid})
+                self.assertEqual(code,200,task);self.assertTrue(task['applied']);tid=task['task']['task_id']
+                code,replay=req(x,taskpath+'record_task',{'title':'Real task','request_key':'task-1','session_id':sid})
+                self.assertEqual(code,200,replay);self.assertFalse(replay['applied'])
+                items=req(x,'/api/features/notifications/items')[1]['items']
+                self.assertEqual(len(items),2);self.assertTrue(any(i['title']=='Real task' for i in items))
+                code,done=req(x,taskpath+'complete_task',{'task_id':tid,'request_key':'task-done','expected_version':task['task']['version']})
+                self.assertEqual(code,200,done);self.assertTrue(done['applied'])
+                items=req(x,'/api/features/notifications/items')[1]['items']
+                self.assertEqual(len(items),3);self.assertEqual(sum('done' in i['content'] for i in items),2)
+                from adapters.notify.ui26_notifications import NotificationError
+                local=x[1].services['notifications'].local;publish=local.publish
+                def fail_delivery(*args): raise NotificationError('source_unavailable',503)
+                local.publish=fail_delivery
+                code,updated=req(x,taskpath+'reopen_task',{'task_id':tid,'request_key':'task-reopen','expected_version':done['task']['version']})
+                self.assertEqual(code,200,updated);self.assertTrue(updated['applied']);local.publish=publish
+                self.assertEqual(len(req(x,'/api/features/notifications/items')[1]['items']),3)
+            finally:stop(x)
+            x=start()
+            try:
+                items=req(x,'/api/features/notifications/items')[1]['items'];self.assertEqual(len(items),4);message=next(i for i in items if i['notification_id']==nid);self.assertEqual(message['content'],'Updated content');self.assertIsNotNone(message['read_at']);self.assertEqual(sum(i['title']=='Real task' and 'open' in i['content'] for i in items),3)
+                self.assertTrue(req(x,'/api/features/notifications/send',payload)[1]['replayed'])
+                changed=x[0].store.command('update_task',{'task_id':tid,'title':'Direct Store update','request_key':'direct','expected_version':updated['task']['version']})
+                self.assertTrue(changed['applied'])
+                items=req(x,'/api/features/notifications/items')[1]['items']
+                self.assertEqual(len(items),5);self.assertEqual(sum(i['title']=='Direct Store update' for i in items),4)
+                approval=x[1].services['approval'];auth=x[1].services['ui26.identity_for']('live-owner')
+                approval.register_pending(auth,approval_id='a1',request_id='q1',session_id=sid,run_id='run1',summary='Real approval',allowed_choices=['once','deny'],deadline=2000000000,action_kind='write',action_args={})
+                items=req(x,'/api/features/notifications/items')[1]['items']
+                self.assertEqual(sum(i['title']=='Real approval' for i in items),1)
+                code,decision=req(x,'/api/features/approval/items/a1/decision',{'session_id':sid,'run_id':'run1','request_id':'q1','request_key':'decision','expected_version':1,'choice':'deny'})
+                self.assertEqual(code,200,decision)
+                items=req(x,'/api/features/notifications/items')[1]['items']
+                self.assertTrue(all('denied' in i['content'] for i in items if i['title']=='Real approval'))
+                from deploy.hermes.ui26_routines import HermesJobs
+                from deploy.hermes.ui26_routines_hook import NativeResults
+                from datetime import datetime, timezone
+                output=root/'cron'/'output';jobdir=output/'job1';jobdir.mkdir(parents=True,exist_ok=True)
+                artifact=jobdir/'2026-11-05_10-00-00.md';artifact.write_text('Routine actual result')
+                native_results=NativeResults(output.resolve());ref=native_results.reference('job1',artifact.resolve())
+                routines=x[1].services['routines_guard']
+                routines.bindings[('hermes','job1')]=dict(provider='hermes',job_id='job1',principals=['owner'],profile='default',session_id=sid,seat_id='mimi',name='Real routine',timezone='UTC')
+                routines.providers['hermes']=HermesJobs(lambda *a,**k:None,native_results)
+                from unittest.mock import patch
+                stamp=datetime.now(timezone.utc)
+                with patch.object(routines,'_enqueue_terminal_locked',side_effect=RuntimeError('injected pending failure')):
+                    with self.assertRaisesRegex(RuntimeError,'injected pending failure'):
+                        routines.record_terminal('hermes','job1','fault','succeeded',stamp,ref)
+                with x[0].store._lock:
+                    self.assertIsNone(x[0].store.conn.execute("SELECT 1 FROM ui26_routine_runs WHERE run_id='fault'").fetchone())
+                    self.assertIsNone(x[0].store.conn.execute("SELECT 1 FROM mimi_inbox_routine_pending WHERE run_id='fault'").fetchone())
+                    # Reproduce a pre-fix persisted terminal row with no pending.
+                    x[0].store.conn.execute('INSERT INTO ui26_routine_runs VALUES (?,?,?,?,?,?)',('hermes','job1','legacy',stamp.isoformat(),'succeeded',ref))
+                    history_state=routines._load(('hermes','job1'));history_state['native_history']={'complete':True,'native_completed':0};routines._save(('hermes','job1'),history_state)
+                self.assertFalse(routines.record_terminal('hermes','job1','legacy','succeeded',stamp,ref))
+                with x[0].store._lock:
+                    self.assertFalse(routines._load(('hermes','job1'))['native_history']['complete'])
+                    history_state=routines._load(('hermes','job1'));history_state['native_history']['complete']=True;routines._save(('hermes','job1'),history_state)
+                self.assertFalse(routines.record_terminal('hermes','job1','legacy','succeeded',stamp,ref))
+                with x[0].store._lock:
+                    self.assertTrue(routines._load(('hermes','job1'))['native_history']['complete'])
+                self.assertEqual(sum(i['title']=='Real routine' for i in req(x,'/api/features/notifications/items')[1]['items']),1)
+                self.assertTrue(routines.record_terminal('hermes','job1','run1','succeeded',stamp,ref))
+                items=req(x,'/api/features/notifications/items')[1]['items']
+                routine=next(i for i in items if i['title']=='Real routine')
+                self.assertIn('Routine actual result',routine['content'])
+                routines.bindings[('hermes','job1')]['seat_id']='other'
+                self.assertFalse(any(i['title']=='Real routine' for i in req(x,'/api/features/notifications/items')[1]['items']))
+                routines.bindings[('hermes','job1')]['seat_id']='mimi'
+                binding=dict(routines.bindings[('hermes','job1')]); provider=routines.providers['hermes']
+                x[4]()
+                with x[0].store._lock:
+                    before=x[0].store.conn.execute('SELECT COUNT(*) FROM mimi_local_inbox').fetchone()[0]
+                approval.register_pending(auth,approval_id='a2',request_id='q2',session_id=sid,run_id='run2',summary='Offline approval',allowed_choices=['deny'],deadline=2000000000,action_kind='write',action_args={})
+                routines.record_terminal('hermes','job1','run2','succeeded',datetime.now(timezone.utc),ref)
+                with x[0].store._lock:
+                    self.assertEqual(x[0].store.conn.execute('SELECT COUNT(*) FROM mimi_local_inbox').fetchone()[0],before)
+                    self.assertEqual(x[0].store.conn.execute('SELECT COUNT(*) FROM mimi_inbox_approval_pending WHERE delivered=0').fetchone()[0],1)
+                    self.assertEqual(x[0].store.conn.execute('SELECT COUNT(*) FROM mimi_inbox_routine_pending WHERE delivered=0').fetchone()[0],1)
+                stop(x);x=start(binding,provider)
+                items=req(x,'/api/features/notifications/items')[1]['items']
+                self.assertEqual(sum(i['title']=='Offline approval' for i in items),1)
+                self.assertEqual(sum(i['title']=='Real routine' for i in items),3)
+                svc=x[1].services['mimi_profiles'].services[('owner','default')]
+                second=svc.reserve('mimi','route-2');a2=svc.mark_native_attempt(port,second['route_id'],second['revision'])
+                second=svc.complete_native(port,NativeReadback(a2['route_id'],a2['attempt_id'],a2['native_sid'],'default','created'),a2['revision'])
+                code,_=req(x,taskpath+'record_task',{'title':'Ambiguous','request_key':'ambiguous'})
+                self.assertEqual(code,400)
+                svc.revoke(port,second['route_id'],second['revision'])
+                entered=threading.Event(); release=threading.Event(); revoked=threading.Event(); errors=[]
+                native_read=native._read_all
+                def paused_read(sql,args=()):
+                    if 'JOIN sessions' in sql:
+                        entered.set()
+                        if not release.wait(5): raise RuntimeError('test timeout')
+                    return native_read(sql,args)
+                native._read_all=paused_read
+                def read_inbox():
+                    try: req(x,'/api/features/notifications/items')
+                    except BaseException as error: errors.append(error)
+                def revoke():
+                    try:
+                        svc.revoke(port,route['route_id'],route['revision']); revoked.set()
+                    except BaseException as error: errors.append(error)
+                reader=threading.Thread(target=read_inbox); reader.start(); self.assertTrue(entered.wait(3))
+                revoker=threading.Thread(target=revoke); revoker.start()
+                self.assertFalse(revoked.wait(.1)); release.set(); reader.join(5); revoker.join(5)
+                native._read_all=native_read
+                self.assertFalse(reader.is_alive()); self.assertFalse(revoker.is_alive()); self.assertEqual(errors,[]); self.assertTrue(revoked.is_set())
+                self.assertEqual(req(x,'/api/features/notifications/items')[1]['items'],[])
+                # A historical source-only row cannot be re-attributed after C1 revoke.
+                stamp=datetime.now(timezone.utc)
+                with x[0].store._lock:
+                    x[0].store.conn.execute('INSERT INTO ui26_routine_runs VALUES (?,?,?,?,?,?)',('hermes','job1','revoked-legacy',stamp.isoformat(),'succeeded',ref))
+                self.assertFalse(x[1].services['routines_guard'].record_terminal('hermes','job1','revoked-legacy','succeeded',stamp,ref))
+                with x[0].store._lock:
+                    self.assertIsNone(x[0].store.conn.execute("SELECT 1 FROM mimi_inbox_routine_pending WHERE run_id='revoked-legacy'").fetchone())
+                self.assertEqual(req(x,'/api/features/notifications/items')[1]['items'],[])
+                self.assertIn(req(x,'/api/features/notifications/items/'+nid+'/read',{})[0],(403,404))
+                self.assertEqual(req(x,'/api/features/notifications/send',payload)[0],403)
+                x[4]()
+                self.assertIs(x[1].services.get('notifications'),x[5])
+                self.assertFalse(getattr(x[1].services['ui26.task_core'],'_c1_inbox_enabled',False))
+                from assisthub_core.core_protocol import CoreClient
+                from server.features.mimi_tasks.adapter import TasksAdapter, SocketCoreTasks
+                x[1].services['mimi_tasks']=TasksAdapter(SocketCoreTasks({('owner','default'):CoreClient(x[0].socket_path)}))
+                with self.assertRaisesRegex(ValueError,'c1_task_same_store_provenance_required'):
+                    mount_c1(x[1],ownership=C1NativeSessionOwnership(x[1].services['mimi_profiles'],native,'owner','default'),selector='live-owner')
+            finally:stop(x);native.close()

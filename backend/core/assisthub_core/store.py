@@ -455,6 +455,8 @@ class Store:
         Path(self.blob_dir).mkdir(parents=True, exist_ok=True)
 
         self._lock = threading.Lock()
+        self._inbox_task_listeners = set()
+        self._inbox_task_listener_lock = threading.RLock()  # lifecycle only; not authorization
         self._lock_path = self.db_path + ".lock"
         self._lock_fd = os.open(self._lock_path, os.O_CREAT | os.O_RDWR, 0o644)
         try:
@@ -694,6 +696,17 @@ class Store:
         with self._lock:
             return _ledger.record(self.conn, usage)
 
+    def subscribe_inbox_task(self, callback):
+        if not callable(callback): raise ValueError('task_callback_required')
+        with self._inbox_task_listener_lock: self._inbox_task_listeners.add(callback)
+        def unsubscribe():
+            with self._inbox_task_listener_lock: self._inbox_task_listeners.discard(callback)
+        return unsubscribe
+
+    def _publish_inbox_task(self, event_id):
+        with self._inbox_task_listener_lock:
+            for callback in tuple(self._inbox_task_listeners): callback(str(event_id))
+
     # ---- task and waiting commands ---------------------------------------
     def command(self, name, args, now=None, *, owner_ref="legacy", scope="shared",
                 school_selector=None, student_pack=None, moodle_identity=None):
@@ -727,6 +740,7 @@ class Store:
                     self.conn.execute("ROLLBACK")
                     raise
             prepared = _events.compute_plan_schedule(snapshot)
+        inbox_event = None
         with (self.notification_fence.mutation() if name in EVENT_MUTATING_COMMANDS else nullcontext()), self._lock:
             self.conn.execute("BEGIN IMMEDIATE")
             try:
@@ -740,6 +754,10 @@ class Store:
                     receipt = command(self.conn, args, now, owner_ref=owner_ref, scope=scope)
                 else:
                     receipt = command(self.conn, args, now)
+                if name in ('complete_task','reopen_task','snooze','reschedule_task','update_task') and receipt.get('applied') and self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mimi_inbox_task_pending'").fetchone():
+                    task = receipt['task']
+                    found = self.conn.execute('SELECT e.id FROM task_events e JOIN mimi_inbox_task_pending p ON p.event_id=e.id WHERE e.task_id=? AND e.version=? ORDER BY e.id DESC LIMIT 1',(task['task_id'],task['version'])).fetchone()
+                    inbox_event = found[0] if found else None
                 self.conn.execute("COMMIT")
             except c.CommandAbort as exc:
                 self.conn.execute("ROLLBACK")
@@ -747,6 +765,7 @@ class Store:
             except BaseException:
                 self.conn.execute("ROLLBACK")
                 raise
+        if inbox_event is not None: self._publish_inbox_task(inbox_event)
         return receipt
 
     def student_admin(self, operation, args, now=None, *, admin_selector, student_pack, verified_event=None):

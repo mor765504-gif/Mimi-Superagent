@@ -74,6 +74,38 @@ class C1NativeSessionOwnership(NativeSessionOwnership):
                 current['authorization_generation'] != generation):
             raise PermissionError('c1_generation_changed')
 
+    def inbox_message_locked(self, identity, sid, seat, generation, message_id):
+        """Read native message while the caller holds this route's C1 fence.
+
+        This method deliberately never acquires the non-reentrant Core Store
+        lock. The caller must have entered ``hold(identity, sid, generation)``
+        and must not call a Core RPC while holding it.
+        """
+        if ((identity.get('principal'), identity.get('profile')) != self.scope or
+                identity.get('authenticated') is not True or
+                sid not in (identity.get('allowed_sessions') or ()) or
+                seat not in (identity.get('allowed_seats') or ()) or
+                not isinstance(message_id, str) or not message_id.isdecimal()):
+            raise PermissionError('inbox_scope_denied')
+        service = self.profiles.services[self.scope]
+        route = service._public(service._resolve(sid))
+        if (route['state'] != 'active' or not route['available'] or
+                route['native_sid'] != sid or route['hermes_profile'] != 'default' or
+                route['bot_id'] != seat or route['authorization_generation'] != generation):
+            raise PermissionError('inbox_route_changed')
+        db, _ = self._store(identity)
+        rows = db._read_all(
+            "SELECT m.id,m.session_id,m.role,m.content FROM messages m "
+            "JOIN sessions s ON s.id=m.session_id WHERE m.id=? AND m.session_id=? "
+            "AND s.source='api_server'", (int(message_id), sid))
+        if (len(rows) != 1 or rows[0]['role'] not in ('user', 'assistant') or
+                not isinstance(rows[0]['content'], str) or not rows[0]['content'].strip()):
+            raise PermissionError('inbox_message_unavailable')
+        return dict(principal=self.scope[0], profile=self.scope[1], seat_id=seat,
+                    session_id=sid, message_id=str(rows[0]['id']),
+                    event_id=str(rows[0]['id']), title=rows[0]['content'],
+                    content=rows[0]['content'])
+
     def message(self, identity, sid, event_id):
         if type(event_id) is not str or not event_id.isdecimal():
             raise PermissionError('native_message_id_required')

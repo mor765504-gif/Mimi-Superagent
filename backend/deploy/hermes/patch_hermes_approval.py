@@ -253,6 +253,15 @@ class ApprovalAuthority:
         self.lock = getattr(store, '_lock', None) or threading.RLock()
         self.approve, self.stop, self.read_run, self.clock = approve, stop, read_run, clock
         self.actions = {}
+        self._inbox_listeners = set()
+        self._inbox_listener_lock = threading.RLock()  # lifecycle only, not authorization
+
+    def subscribe_inbox(self, callback):
+        if not callable(callback): raise ValueError('approval_callback_required')
+        with self._inbox_listener_lock: self._inbox_listeners.add(callback)
+        def unsubscribe():
+            with self._inbox_listener_lock: self._inbox_listeners.discard(callback)
+        return unsubscribe
 
     @contextlib.contextmanager
     def _transaction(self):
@@ -263,11 +272,18 @@ class ApprovalAuthority:
                 raise ApprovalError(503, 'CORE_TRANSACTION_BUSY', 'Approval needs the Core writer boundary')
             self.conn.execute('BEGIN IMMEDIATE')
             try:
+                enabled = self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mimi_inbox_approval_pending'").fetchone()
+                before = self.conn.execute('SELECT COALESCE(MAX(event_id),0) FROM mimi_inbox_approval_pending').fetchone()[0] if enabled else 0
                 yield
+                events = [str(r[0]) for r in self.conn.execute('SELECT event_id FROM mimi_inbox_approval_pending WHERE event_id>? ORDER BY event_id',(before,))] if enabled else []
                 self.conn.commit()
             except BaseException:
                 self.conn.rollback()
                 raise
+        # Callback is post-commit and outside the Core Store lock.
+        with self._inbox_listener_lock:
+            for event in events:
+                for callback in tuple(self._inbox_listeners): callback(event)
 
     def bind_action(self, kind, execute, compensate=None):
         if not kind or not callable(execute) or (compensate is not None and not callable(compensate)):

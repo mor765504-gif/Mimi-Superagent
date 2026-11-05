@@ -47,7 +47,7 @@ class NativeRoutineLifecycle(unittest.IsolatedAsyncioTestCase):
             deliver='local', script='job.py', no_agent=True)
         jid = job['id']
         active = [True]
-        auth = {'authenticated':True,'principal':'owner','profile':'default','allowed_seats':[],'allowed_sessions':[]}
+        auth = {'authenticated':True,'principal':'owner','profile':'default','allowed_seats':['mimi'],'allowed_sessions':[]}
         def identity(selector): return dict(auth) if active[0] and selector == 'live-owner' else None
         def request(path, method='GET', body=None):
             if path.endswith('/pause'): jobs.pause_job(jid)
@@ -57,9 +57,28 @@ class NativeRoutineLifecycle(unittest.IsolatedAsyncioTestCase):
         binding = dict(provider='hermes',job_id=jid,principals=['owner'],profile='default',timezone='UTC',history_complete=False)
         features = RoutineFeatures(home=home, request=request, bindings=[binding], producer_selector='producer')
         store = Store(root/'core.db',root/'blobs');host = CoreServiceHost(store,scopes={})
+        port=object()
+        profile=dict(bindings={'mimi':'default'},config_revision='1',native_port=port,clients={'default':object()})
         app = create_application(host,root=Path(__file__).resolve().parents[4]/'frontend',
             identity_for=identity,verify_session=lambda _: 'live-owner',native_for=lambda _:None,
-            selectors={('owner','default'):'live-owner'},**features.options)
+            selectors={('owner','default'):'live-owner'},profile_config={'scopes':{('owner','default'):profile}},**features.options)
+        from assisthub_core.ui26_profiles import NativeReadback
+        from hermes_state import SessionDB
+        from deploy.mimi_cli.mimi_enterprise_ownership import C1NativeSessionOwnership
+        from deploy.mimi_cli.mimi_inbox_features import mount_c1
+        from server.app import create_server
+        import threading, json
+        from urllib.request import urlopen
+        route_service=app.services['mimi_profiles'].services[('owner','default')]
+        reserved=route_service.reserve('mimi','cron-route');attempt=route_service.mark_native_attempt(port,reserved['route_id'],reserved['revision'])
+        route=route_service.complete_native(port,NativeReadback(attempt['route_id'],attempt['attempt_id'],attempt['native_sid'],'default','created'),attempt['revision'])
+        sid=route['native_sid'];auth['allowed_sessions']=[sid]
+        app.services['routines_guard'].bindings[('hermes',jid)].update(session_id=sid,seat_id='mimi',name='Native cron')
+        app.services['ui26.task_core'].stores[('owner','default')]=store
+        native=SessionDB(root/'inbox-native.db');native.create_session(sid,'api_server',user_id='owner',profile_name='default')
+        owner=C1NativeSessionOwnership(app.services['mimi_profiles'],native,'owner','default')
+        cleanup=mount_c1(app,ownership=owner,selector='live-owner')
+        http=create_server(app,port=0);thread=threading.Thread(target=http.serve_forever,daemon=True);thread.start()
         runner = GatewayRunner(GatewayConfig()); runner._primary_profile_name = 'default'
         svc = app.services['routines_guard']
         payload = dict(provider='hermes',job_id=jid,expected_version=0,request_key='pause',enabled=False)
@@ -94,6 +113,12 @@ class NativeRoutineLifecycle(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(view['last_result_ref'])
             result = app.services['routines_guard'].call('result',dict(provider='hermes',job_id=jid,run_id=view['runs'][0]['run_id']),auth)
             self.assertIn('controlled native cron result',result['result']['text'])
+            with urlopen('http://127.0.0.1:%s/api/features/notifications/items'%http.server_port,timeout=5) as response:
+                inbox=json.load(response)
+            native_items=[item for item in inbox['items'] if item['title']=='Native cron']
+            self.assertEqual(len(native_items),1,inbox)
+            self.assertIn('controlled native cron result',native_items[0]['content'])
+            self.assertFalse(native_items[0]['delivered'])
             self.assertEqual(svc.call('quota_access',{},auth), {'authorized': True})
             self.assertEqual(svc.usage(auth)['items'], [])
             persisted = svc.call('get',dict(provider='hermes',job_id=jid),auth)
@@ -103,6 +128,7 @@ class NativeRoutineLifecycle(unittest.IsolatedAsyncioTestCase):
             active[0] = True
             await features.close()
             if runner._session_db is not None: await runner._session_db.close()
+            http.shutdown();http.server_close();thread.join();cleanup();native.close()
             host.material_authority.close();store.close()
         reopened = Store(root/'core.db',root/'blobs'); host2 = CoreServiceHost(reopened,scopes={})
         try:
