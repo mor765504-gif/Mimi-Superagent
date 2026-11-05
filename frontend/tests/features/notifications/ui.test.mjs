@@ -35,3 +35,15 @@ test('English notification states preserve delivery evidence requirements',()=>{
   assert.match(statusText({status:'delivery_unknown'}),/unknown/i);
  } finally {if(before===undefined)delete globalThis.document;else globalThis.document=before;}
 });
+
+
+test('loading, error and pending channel copy preserves explicit recipient without implying delivery',()=>{
+ const before=globalThis.document;globalThis.document={documentElement:{lang:'en'}};
+ try{
+  const composition={reference:{message_id:'native:1'}};
+  const base={compose:composition,channels:[{channel_id:'a',label:'通道甲'},{channel_id:'b',label:'通道乙'}],channel:'b',pending:Promise.resolve(),items:[],error:''};
+  const html=centerHTML(base);assert.match(html,/value="b" selected/);assert.match(html,/通道乙/);assert.match(html,/Sending…/);assert.doesNotMatch(html,/Delivered/);
+  const loading=centerHTML({...base,channels:[],channelsLoading:true,pending:null});assert.match(loading,/Loading channels/);assert.doesNotMatch(loading,/No authorized/);
+  const failed=centerHTML({...base,channels:[],pending:null,error:'DIAGNOSTIC',errorContext:'channels'});assert.match(failed,/Could not load channels: DIAGNOSTIC/);assert.doesNotMatch(failed,/No authorized/);
+ }finally{if(before===undefined)delete globalThis.document;else globalThis.document=before;}
+});

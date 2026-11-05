@@ -1,9 +1,9 @@
-import {updateCopy} from '../../shared/i18n.js';
-const say=(zh,en)=>globalThis.document?.documentElement?.lang?.startsWith('en')?en:zh;
+import {language, updateCopy} from '../../shared/i18n.js';
+const say=(zh,en)=>language()==='en'?en:zh;
 const states = new WeakMap();
 const base = '/api/features/notifications';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const state = ctx => { const s = states.get(ctx); if (!s) throw new Error('通知未挂载'); return s; };
+const state = ctx => { const s = states.get(ctx); if (!s) throw new Error(say('通知未挂载','Notifications are not mounted')); return s; };
 
 export function statusText(item) {
   const labels = { queued: 'queued · 排队中', failed: 'failed · 失败', rejected: 'rejected · 被拒绝',
@@ -11,7 +11,7 @@ export function statusText(item) {
   // The adapter alone validates the ACK/alias chain. Never infer it from status.
   const enLabels={queued:'Queued',failed:'Failed',rejected:'Rejected',delivery_unknown:'Delivery outcome unknown',sent:'Sent; delivery not confirmed',deduplicated:'Duplicate request merged'};
   return ['sent', 'deduplicated'].includes(item.status) && item.delivered === true && typeof item.remote_receipt_id === 'string' && item.remote_receipt_id.trim()
-    ? say(`${item.status} · 已送达`,`${item.status} · Delivered`) : (say(labels[item.status],enLabels[item.status]) || say('投递状态未知','Delivery status unknown'));
+    ? say(`${item.status} · 已送达`,`${item.status} · Delivered`) : (say(labels[item.status],enLabels[item.status] ? `${item.status} · ${enLabels[item.status]}` : undefined) || say('投递状态未知','Delivery status unknown'));
 }
 function timeText(value) {
   const date = new Date(value);
@@ -21,11 +21,11 @@ function timeText(value) {
 }
 export function centerHTML(s) {
   return `<div class="d-h">${say('通知中心','Notifications')}</div><button data-act="notifications-refresh">${say('刷新回执','Refresh receipts')}</button>` +
-    (s.error ? `<p class="err" role="alert">${esc(s.error)}</p>` : '') +
+    (s.error ? `<p class="err" role="alert">${esc(s.errorContext === 'channels' ? say('通道读取失败：','Could not load channels: ') : s.errorContext === 'send' ? say('通知操作未确认：','Notification operation unconfirmed: ') : say('通知读取失败：','Could not load notifications: '))}${esc(s.error)}</p>` : '') +
     (s.compose ? `<div class="d-h">${say('发送通知','Send notification')}</div><p class="d-meta">${esc(s.compose.reference.content_id || s.compose.reference.message_id)}</p>` +
-      `<label for="notification-channel">${say('接收通道','Channel')}</label><select id="notification-channel">${s.channels.map(c => `<option value="${esc(c.channel_id)}">${esc(c.label)}</option>`).join('')}</select>` +
-      `<div class="t-foot"><button data-act="notification-cancel">${say('取消','Cancel')}</button><button class="primary" data-act="notification-send" ${s.pending ? 'disabled' : ''}>${say('发送通知','Send notification')}</button></div>` +
-      (!s.channels.length ? `<p class="ro">${say('当前没有已授权的通知通道。','No authorized notification channels.')}</p>` : '') : '') +
+      `<label for="notification-channel">${say('接收通道','Channel')}</label><select id="notification-channel">${s.channels.map(c => `<option value="${esc(c.channel_id)}"${s.channel===c.channel_id?' selected':''}>${esc(c.label)}</option>`).join('')}</select>` +
+      `<div class="t-foot"><button data-act="notification-cancel">${say('取消','Cancel')}</button><button class="primary" data-act="notification-send" ${s.pending ? 'disabled' : ''}>${s.pending ? say('发送中…','Sending…') : say('发送通知','Send notification')}</button></div>` +
+      (s.channelsLoading ? `<p class="ro">${say('正在读取通道…','Loading channels…')}</p>` : !s.channels.length && s.errorContext!=='channels' ? `<p class="ro">${say('当前没有已授权的通知通道。','No authorized notification channels.')}</p>` : '') : '') +
     (s.items.length ? s.items.map(item => `<div class="opt" data-notification-id="${esc(item.notification_id)}"><span class="t"><b>${esc(item.title)}</b>` +
       `<span>${esc(statusText(item))}</span><small title="${esc(item.created_at)}">${esc(timeText(item.created_at))} · ${item.read_at ? say('已读 ','Read ') + esc(timeText(item.read_at)) : say('未读','Unread')}</small></span>` +
       `<button class="mini" data-act="notification-read" data-id="${esc(item.notification_id)}">${item.read_at ? say('查看','View') : say('标为已读','Mark read')}</button></div>`).join('') : `<p class="ro">${say('没有通知。','No notifications.')}</p>`);
@@ -33,12 +33,12 @@ export function centerHTML(s) {
 function referenceFrom(payload) {
   if (payload.reference) return { ...payload.reference };
   if (payload.dataset?.reference) return JSON.parse(payload.dataset.reference);
-  throw new Error('缺少真实消息或内容引用');
+  throw new Error(say('缺少真实消息或内容引用','A native message or content reference is required'));
 }
 function button(ref) {
   return `<button class="mini" data-act="notification-compose" data-reference="${esc(JSON.stringify(ref))}">${say('通知','Notify')}</button>`;
 }
-function renderRegion(ctx, parent, key, html, prepend = false) {
+function renderRegion(ctx, parent, key, html, prepend = false, copyOnly = false) {
   if (!parent) return;
   let region = parent.querySelector(`:scope > [data-notifications-region="${key}"]`);
   if (!region) {
@@ -48,7 +48,7 @@ function renderRegion(ctx, parent, key, html, prepend = false) {
   }
   const s = state(ctx), previous = s.rendered.get(region);
   if (previous?.desired === html && region.innerHTML === previous.actual) return;
-  region.innerHTML = html;
+  if(copyOnly) { if(!updateCopy(region,html)) return; } else region.innerHTML = html;
   s.rendered.set(region, {desired: html, actual: region.innerHTML});
 }
 function paint(ctx, copyOnly=false) {
@@ -63,12 +63,12 @@ function paint(ctx, copyOnly=false) {
     }
     if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = say('通知中心','Notifications');
   } else if (panel) {
-    renderRegion(ctx, panel, 'entry', `<button data-act="notifications-open">${say('通知中心','Notifications')} · ${s.items.filter(i => !i.read_at).length} ${say('未读','unread')}</button>`, true);
+    renderRegion(ctx, panel, 'entry', `<button data-act="notifications-open">${say('通知中心','Notifications')} · ${s.items.filter(i => !i.read_at).length} ${say('未读','unread')}</button>`, true, copyOnly);
     const sub = ctx.prototype.get('panelSub');
     const contentId = typeof sub === 'string' && sub.startsWith('feed-source:') ? sub.slice('feed-source:'.length) : null;
     if (contentId) {
       const items = s.items.filter(i => i.reference.content_id === contentId);
-      renderRegion(ctx, panel, 'feed', button({content_id: contentId}) + items.map(i => `<p class="d-meta">${esc(statusText(i))}</p>`).join(''));
+      renderRegion(ctx, panel, 'feed', button({content_id: contentId}) + items.map(i => `<p class="d-meta">${esc(statusText(i))}</p>`).join(''), false, copyOnly);
     } else panel.querySelector('[data-notifications-region="feed"]')?.remove();
   }
   // U01 assigns canonical identity only to these outer native message nodes.
@@ -81,7 +81,7 @@ function paint(ctx, copyOnly=false) {
     const m = messages.find(m => m.session_id === session && String(m.message_id ?? m.id) === message);
     if (!m || !session || !message || !ctx.auth.allowed_sessions?.includes(session)) continue;
     const items = s.items.filter(i => i.reference.session_id === session && i.reference.message_id === message);
-    renderRegion(ctx, node, 'message', button({session_id: session, message_id: message}) + items.map(i => `<span class="d-meta">${esc(statusText(i))}</span>`).join(''));
+    renderRegion(ctx, node, 'message', button({session_id: session, message_id: message}) + items.map(i => `<span class="d-meta">${esc(statusText(i))}</span>`).join(''), false, copyOnly);
   }
 }
 async function refresh(ctx) {
@@ -89,12 +89,12 @@ async function refresh(ctx) {
   try {
     const result = await ctx.http(base + '/items');
     if (s.disposed || generation !== s.generation) return;
-    s.items = result.items; s.error = '';
+    s.items = result.items; s.error = ''; s.errorContext=null;
     ctx.emit('notifications:items', { items: s.items });
   } catch (error) {
     if (s.disposed || generation !== s.generation) return;
     // Old delivery/read facts must not survive an auth/refresh failure as current.
-    s.items = []; s.error = error.message;
+    s.items = []; s.error = error.message; s.errorContext='refresh';
   }
   paint(ctx);
 }
@@ -106,14 +106,15 @@ function open(_payload, ctx) {
 }
 async function compose(payload, ctx) {
   const s = state(ctx), ref = referenceFrom(payload);
-  if (!ctx.auth.authenticated || !ctx.auth.principal) throw new Error('需要可信宿主身份');
-  s.compose = {reference: ref}; s.channels = []; s.error = '';
+  if (!ctx.auth.authenticated || !ctx.auth.principal) throw new Error(say('需要可信宿主身份','A trusted host identity is required'));
+  s.compose = {reference: ref}; s.channels = []; s.channel=null; s.error = ''; s.errorContext=null; s.channelsLoading=true;
   open(payload, ctx);
   try {
     const response = await ctx.http(base + '/channels');
     if (s.disposed || s.compose?.reference !== ref) return;
-    s.channels = response.channels;
-  } catch (error) { s.error = error.message; }
+    s.channels = response.channels; s.channel=s.channels[0]?.channel_id ?? null;
+  } catch (error) { if(!s.disposed && s.compose?.reference===ref) {s.error = error.message;s.errorContext='channels';} }
+  finally {if(!s.disposed && s.compose?.reference===ref) s.channelsLoading=false;}
   paint(ctx);
 }
 async function requestKey(ctx, ref, channel) {
@@ -124,10 +125,11 @@ async function requestKey(ctx, ref, channel) {
 async function send(payload, ctx) {
   const s = state(ctx);
   if (s.pending) return s.pending;
-  if (!s.compose) throw new Error('先选择真实消息或内容');
+  if (!s.compose) throw new Error(say('先选择真实消息或内容','Select a native message or content first'));
   const composition = s.compose, ref = { ...composition.reference };
   const channel = payload.channel_id || ctx.slots['p-body']?.querySelector('#notification-channel')?.value;
-  if (!s.channels.some(c => c.channel_id === channel)) throw new Error('选择已授权的通知通道');
+  if (!s.channels.some(c => c.channel_id === channel)) throw new Error(say('选择已授权的通知通道','Select an authorized notification channel'));
+  s.channel=channel;
   s.pending = Promise.resolve().then(async () => {
     const dedupe_key = payload.dedupe_key || await requestKey(ctx, ref, channel);
     const response = await ctx.http(base + '/send', {method: 'POST', body: {
@@ -137,7 +139,7 @@ async function send(payload, ctx) {
     if (s.compose === composition) s.compose = null;
     await refresh(ctx);
     return response;
-  }).catch(error => { s.error = error.message; throw error; }).finally(() => {
+  }).catch(error => { s.error = error.message; s.errorContext='send'; throw error; }).finally(() => {
     s.pending = null; if (!s.disposed) paint(ctx);
   });
   paint(ctx);
@@ -154,7 +156,7 @@ async function markRead(payload, ctx) {
 export default {
   id: 'notifications',
   async mount(ctx) {
-    const s = {items: [], channels: [], compose: null, pending: null, error: '', generation: 0, rendered: new WeakMap(), disposed: false};
+    const s = {items: [], channels: [], compose: null, pending: null, channel:null, error: '', errorContext:null, channelsLoading:false, generation: 0, rendered: new WeakMap(), disposed: false};
     states.set(ctx, s);
     const off = ['shell:render-panel', 'shell:render-thread', 'shell:view', 'shell:ready', 'feed:opened'].map(name => ctx.on(name, () => paint(ctx)));
     const Observer = ctx.root.ownerDocument.defaultView?.MutationObserver;
@@ -164,9 +166,11 @@ export default {
     const timer = setInterval(() => {
       if (!s.disposed && ctx.prototype.get('panelSub') === 'notifications') void refresh(ctx);
     }, 15000);
-    const doc=ctx.root.ownerDocument;const languageChanged=()=>paint(ctx,true);doc.addEventListener('mimi:language',languageChanged);
+    const onChange=event=>{if(event.target?.id==='notification-channel')s.channel=event.target.value;};
+    ctx.root.addEventListener?.('change',onChange);
+    const doc=ctx.root.ownerDocument;const languageChanged=()=>paint(ctx,true);doc.addEventListener?.('mimi:language',languageChanged);
     await refresh(ctx);
-    return () => { doc.removeEventListener('mimi:language',languageChanged);s.disposed = true; ++s.generation; clearInterval(timer); observer?.disconnect(); off.forEach(fn => fn()); states.delete(ctx); };
+    return () => { ctx.root.removeEventListener?.('change',onChange);doc.removeEventListener?.('mimi:language',languageChanged);s.disposed = true; ++s.generation; clearInterval(timer); observer?.disconnect(); off.forEach(fn => fn()); states.delete(ctx); };
   },
   actions: {
     'notifications-open': open,
