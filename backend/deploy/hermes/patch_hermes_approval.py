@@ -526,6 +526,7 @@ def create_core_approval_service(store, transport, action_bindings, *, hermes_se
 from contextvars import ContextVar
 
 _native_call = ContextVar('ui26_native_approval_call', default=None)
+_effect_active = ContextVar('ui26_native_effect_active', default=None)
 NATIVE_RUNS_MARK = '# ui26-native-approval-enrollment-v1'
 NATIVE_RUNS_ANCHOR = '        self._set_run_status(run_id, "waiting_for_approval", last_event="approval.request", approval=event)\n'
 
@@ -737,6 +738,58 @@ class NativeRunApprovalBridge:
         return receipt['native_result']
 
 
+@contextlib.contextmanager
+def managed_child_approval_scope():
+    """A delegated child never inherits the parent's claimed effect closure."""
+    token = _native_call.set(None)
+    effect_token = _effect_active.set(None)
+    try:
+        yield
+    finally:
+        _effect_active.reset(effect_token)
+        _native_call.reset(token)
+
+
+def _interactive_session_call(approval, context):
+    """Only a live, session-owned UI call with a registered waiter is interactive."""
+    call = _native_call.get()
+    if not call or not call.get('native') or call.get('effect_started'):
+        return False
+    run, bridge = call['run'], call['bridge']
+    if (run.run_id not in bridge.session_events or
+            context._is_cron_approval_context() or context._is_single_query_approval_context() or
+            approval.get_current_session_key() != run.run_id or
+            approval._gateway_notify_cb(run.run_id) is None):
+        return False
+    from ui26_native_turn import _CURRENT
+    binding = _CURRENT.get()
+    if binding is None:
+        return False
+    binding.validate()
+    bridge.authority._identity(bridge.identity_for_run(run), run.session_id)
+    return True
+
+
+def _install_session_presence(approval, context):
+    if getattr(approval, '_ui26_presence_installed', False):
+        return
+    original_presence = approval._presence
+    original_unattended = approval._unattended_contexts
+    def presence(*args, **kwargs):
+        result = original_presence(*args, **kwargs)
+        if _interactive_session_call(approval, context):
+            return result[0], result[1], True, result[3]
+        return result
+    def unattended():
+        rows = original_unattended()
+        if _interactive_session_call(approval, context):
+            return [row for row in rows if row.name != 'unattended']
+        return rows
+    approval._presence = presence
+    approval._unattended_contexts = unattended
+    approval._ui26_presence_installed = True
+
+
 def _native_bind_wait(notify, entry):
     call=_native_call.get()
     if call is not None and call.get('native'):
@@ -797,7 +850,20 @@ def _native_guarded_effect(execute):
             guard_current()
         return execute()
     call=_native_call.get()
-    return current_effect() if call is None or not call.get('native') else call['bridge'].effect(call,current_effect)
+    active = _effect_active.get()
+    if call is None or not call.get('native'):
+        return current_effect()
+    if active is not None and active[0] is call and active[1]['live']:
+        return current_effect()
+    def execute_claimed():
+        lease = {'live': True}
+        token = _effect_active.set((call, lease))
+        try:
+            return current_effect()
+        finally:
+            lease['live'] = False
+            _effect_active.reset(token)
+    return call['bridge'].effect(call, execute_claimed)
 
 
 def install_native_approval_bridge(adapter, authority, *, identity_for_run=None, compensation_for_call=None):
@@ -833,6 +899,9 @@ def install_native_approval_bridge(adapter, authority, *, identity_for_run=None,
     waiter._ui26_wait_deadline = _native_wait_deadline
     waiter._ui26_wait_result = _native_wait_result
     terminal._ui26_guarded_effect = _native_guarded_effect
+    approval = importlib.import_module("tools.approval")
+    approval_context = importlib.import_module("tools.approval_context")
+    _install_session_presence(approval, approval_context)
     executor = importlib.import_module("agent.tool_executor")
     executor._ui26_outer_effect = _native_guarded_effect
     adapter._ui26_approval_bridge = bridge

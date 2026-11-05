@@ -195,7 +195,8 @@ class _Ticket:
             if ref is not None:
                 from mimi_orchestration.gateway import gateway_turn
                 turn_scope = gateway_turn(None, None, None)
-            with scope, turn_scope:
+            from deploy.hermes.patch_hermes_approval import managed_child_approval_scope
+            with scope, turn_scope, managed_child_approval_scope():
                 result = run_native(unit, honor_parent_interrupt=False)
             self.result = result  # internal evidence persists independently of release authority
         except Exception as exc:
