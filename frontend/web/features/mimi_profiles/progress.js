@@ -19,7 +19,7 @@ export function installManagedProgress(ctx) {
    if(d.contains(doc.activeElement))focusKey=d.dataset.progressKey;
   }
   title.textContent=say('后台任务','Background tasks');button.textContent=say('刷新进度','Refresh progress');body.replaceChildren();
-  if(error){label(body,say('最新进度暂不可用，请重试。离开此页面本身不会取消任务。','Latest progress is unavailable. Retry. Leaving this view does not itself cancel work.'));return;}
+  if(error){label(body,say('最新进度暂不可用，请刷新重试。','Latest progress is unavailable. Refresh to retry.'));const details=doc.createElement('details'), summary=doc.createElement('summary');summary.textContent=say('任务说明','About this task');details.append(summary);label(details,say('离开此页面本身不会取消任务。','Leaving this view does not itself cancel work.'));body.append(details);return;}
   if(!cached?.tasks?.length){label(body,say('此会话暂无可读取的后台任务。','No background tasks available for this session.'));return;}
   for(const task of cached.tasks){
    const row=doc.createElement('div');row.className='mimi-progress-row';

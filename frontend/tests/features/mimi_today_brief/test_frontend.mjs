@@ -32,7 +32,7 @@ test('real renderer keeps dates, native IDs, source times, different schedule se
 });
 test('unknown, stale, missing and explicit empty remain distinct',()=>{
   let m=model();m.feed={status:'unavailable',as_of:time,error:'offline'};m.goals={status:'unknown',as_of:time};m.tasks={status:'unknown',as_of:time};
-  let html=todayHTML(m);assert.ok(html.includes('新内容 unknown'));assert.ok(html.includes('待办 unknown'));assert.ok(html.includes('offline'));assert.ok(!html.includes('没有新内容'));
+  let html=todayHTML(m);assert.ok(html.includes('新内容未知'));assert.ok(html.includes('待办未知'));assert.ok(html.includes('offline'));assert.ok(!html.includes('没有新内容'));
   m.feed={status:'empty',as_of:time,unread_count:0,items:[]};html=todayHTML(m);assert.ok(html.includes('0 条新内容'));assert.ok(html.includes('没有新内容'));
 });
 test('mounted actions navigate stable IDs, retain conflicts, refresh after actual domain receipts, clean up',async()=>{

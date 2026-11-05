@@ -1228,3 +1228,21 @@ b,strong{font-weight:600}
 @media(max-width:760px){.workspace-welcome{margin:32px auto 18px}.authority-stale{top:8px;flex-wrap:wrap}}
 .approval-card{max-width:min(720px,100%);border:1px solid var(--line);border-left:4px solid var(--gold-ink);border-radius:16px;background:var(--sheet);padding:16px;line-height:1.55;overflow-wrap:anywhere}.approval-card [role=status]{display:block;font-weight:600;margin:8px 0}.approval-card button{min-height:38px}.approval-card p{color:var(--ink-2)}
 [data-chat-toolbar][data-status=failed],[data-chat-toolbar][data-status=unknown],[data-chat-toolbar][data-status=rejected]{border-color:var(--gold-ink)}
+
+/* Today source facts remain available without crowding each section heading. */
+#p-body .today-label .label{gap:8px;padding-bottom:2px;color:var(--ink-2);font-size:13px;letter-spacing:0}
+#p-body .today-label .label > span:first-child{min-width:0}
+#p-body .today-status{flex:none;white-space:nowrap;font-size:12px;color:var(--ink-3)}
+#p-body .today-source{margin:0 12px 5px;font-size:12px;color:var(--ink-3)}
+#p-body .today-source summary{cursor:pointer;line-height:1.5}
+#p-body .today-source p{margin:5px 0;overflow-wrap:anywhere;line-height:1.5}
+#p-body .empty-line{line-height:1.5;overflow-wrap:anywhere}
+.app .mimi-progress{margin:4px 14px 6px;padding:14px 16px;border:1px solid var(--line);border-radius:20px;background:var(--sheet);color:var(--ink);gap:8px;line-height:1.5}
+.app .mimi-progress > strong{font-size:14px}
+.app .mimi-progress > div{color:var(--ink-2)}
+.app .mimi-progress button{padding:7px 12px;border-radius:12px;background:var(--mist);color:var(--ink);font-size:12px;font-weight:600}
+.app .mimi-progress button:hover{background:var(--mist-2)}
+.app .mimi-progress details{margin-top:5px;overflow-wrap:anywhere}
+.app .mimi-progress summary{cursor:pointer}
+
+@media (max-width:1180px){.app.today-open .shell-mode{visibility:hidden}}
