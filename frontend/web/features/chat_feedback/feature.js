@@ -1,3 +1,33 @@
+import {translator} from '../../shared/i18n.js';
+
+// Status strings are owned by this controller. Diagnostic suffixes come from
+// Core and are displayed verbatim, never treated as translatable content.
+const copy = {
+  '仅可评价助手消息':['仅可评价助手消息','Only assistant messages can be rated'],
+  '等待原生消息身份':['等待原生消息身份','Waiting for the native message identity'],
+  '回复完成并核验后可评价':['回复完成并核验后可评价','Rate after the reply is complete and verified'],
+  '请先通过宿主身份认证':['请先通过宿主身份认证','Authenticate with the host first'],
+  '当前身份无权评价此会话':['当前身份无权评价此会话','This identity cannot rate this conversation'],
+  '正在读取评价':['正在读取评价','Loading rating'],
+  '有用；再次点击取消':['有用；再次点击取消','Helpful; click again to remove rating'],
+  '没用；再次点击取消':['没用；再次点击取消','Not helpful; click again to remove rating'],
+  '已取消评价':['已取消评价','Rating removed'],
+  '已记录评价':['已记录评价','Rating recorded'],
+  '评价已更新，已读取当前值，请重新选择':['评价已更新，已读取当前值，请重新选择','Rating changed; the current value has been loaded. Please choose again'],
+  '保存结果待确认；再次点击会查询并重试同一请求':['保存结果待确认；再次点击会查询并重试同一请求','Save outcome pending; click again to check and retry the same request'],
+  '保存结果待确认；再次点击会查询同一请求':['保存结果待确认；再次点击会查询同一请求','Save outcome pending; click again to check the same request'],
+  '评价读取失败：':['评价读取失败：','Could not load rating: '],
+  '评价未保存：':['评价未保存：','Rating not saved: '],
+  '保存结果待确认：':['保存结果待确认：','Save outcome pending: '],
+};
+const t = translator(copy);
+function statusText(value) {
+  if (!value) return '';
+  if (Object.hasOwn(copy, value)) return t(value);
+  for (const prefix of ['评价读取失败：','评价未保存：','保存结果待确认：'])
+    if (value.startsWith(prefix)) return t(prefix) + value.slice(prefix.length);
+  return value;
+}
 // U25 owns message-menu feedback only. THREADS/history and message IDs stay U01.
 const instances = new WeakMap();
 const base = '/api/features/chat_feedback';
@@ -43,8 +73,8 @@ export function createFeedbackController(ctx, { requestKey = () => globalThis.cr
       button.setAttribute('aria-pressed', String(Boolean(entry?.loaded && entry.rating === button.dataset.v)));
       button.setAttribute('aria-busy', String(busy));
       button.setAttribute('aria-disabled', String(Boolean(d.reason || busy)));
-      const status = d.reason || entry.status || (entry.loaded ? '' : '正在读取评价');
-      button.title = status || (button.dataset.v === 'up' ? '有用；再次点击取消' : '没用；再次点击取消');
+      const status = statusText(d.reason || entry.status || (entry.loaded ? '' : '正在读取评价'));
+      button.title = status || t(button.dataset.v === 'up' ? '有用；再次点击取消' : '没用；再次点击取消');
       const bubble = button.closest('.bub');
       if (bubble) {
         let note = bubble.querySelector('[data-chat-feedback-status]');
@@ -105,7 +135,7 @@ export function createFeedbackController(ctx, { requestKey = () => globalThis.cr
     entry.command = null;
     entry.status = receipt.applied ? (entry.rating === null ? '已取消评价' : '已记录评价') :
       receipt.reason === 'version_conflict' ? '评价已更新，已读取当前值，请重新选择' : '评价未保存：' + receipt.reason;
-    ctx.ui.toast(entry.status);
+    ctx.ui.toast(statusText(entry.status));
     ctx.emit('chat_feedback:receipt', { ...receipt, current_feedback: current });
   }
   async function query(entry, resend) {
@@ -125,7 +155,7 @@ export function createFeedbackController(ctx, { requestKey = () => globalThis.cr
       if (error.status >= 400 && error.status < 500) {
         entry.command = null;
         entry.status = '评价未保存：' + error.message;
-        ctx.ui.toast(entry.status);
+        ctx.ui.toast(statusText(entry.status));
       } else {
         entry.status = '保存结果待确认；再次点击会查询同一请求';
         if (recover) {
@@ -138,13 +168,13 @@ export function createFeedbackController(ctx, { requestKey = () => globalThis.cr
   async function rate(payload) {
     const message = activeMessages().find(m => String(m.id) === String(payload.id ?? payload.dataset?.id));
     const d = descriptor(message), value = payload.value ?? payload.dataset?.v;
-    if (d.reason) { ctx.ui.toast(d.reason); paint(); return; }
+    if (d.reason) { ctx.ui.toast(statusText(d.reason)); paint(); return; }
     if (!['up', 'down'].includes(value)) throw new Error('评价值无效');
     const entry = entryFor(d);
     if (entry.saving) return;
     if (entry.loading) await entry.loading;
     if (!entry.loaded && !entry.command) await load([entry], true);
-    if (!entry.loaded && !entry.command) { ctx.ui.toast(entry.status); return; }
+    if (!entry.loaded && !entry.command) { ctx.ui.toast(statusText(entry.status)); return; }
     if (entry.saving) return;
     // Lock before awaiting. The captured pair never follows current view changes.
     entry.saving = true; paint();
@@ -177,8 +207,11 @@ export default {
     const thread = ctx.slots?.thread;
     const observer = thread && typeof MutationObserver !== 'undefined' ? new MutationObserver(() => { void controller.sync(); }) : null;
     observer?.observe(thread, { childList: true, subtree: true });
+    const doc = ctx.root.ownerDocument;
+    const onLanguage = () => controller.paint();
+    doc?.addEventListener?.('mimi:language', onLanguage);
     await controller.sync();
-    return () => { off.forEach(fn => fn()); observer?.disconnect(); controller.dispose(); instances.delete(ctx); };
+    return () => { doc?.removeEventListener?.('mimi:language', onLanguage); off.forEach(fn => fn()); observer?.disconnect(); controller.dispose(); instances.delete(ctx); };
   },
   actions: { 'm-rate': (payload, ctx) => instances.get(ctx).rate(payload) },
 };

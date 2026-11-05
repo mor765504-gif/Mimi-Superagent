@@ -1,3 +1,6 @@
+import {translator} from '../../shared/i18n.js';
+const t=translator({waiting:['已读与评价状态未知，正在等待 Core 回读','Read and rating status unknown; waiting for Core'],count:['当前内容集合 · ','Current content · '],unread:[' 条未读',' unread'],read:['标为已读','Mark as read'],failed:['Feed 状态操作失败，可重试：','Feed state operation failed; retry: '],invalid:['Core Feed 状态回执无效','Invalid Core feed state receipt'],unconfirmed:['Core 未确认状态写入','Core did not confirm the state update'],invalidRating:['无效的 Feed 评价','Invalid feed rating']});
+const errorText = value => value==='Core Feed 状态回执无效' ? t('invalid') : value==='Core 未确认状态写入' ? t('unconfirmed') : value==='无效的 Feed 评价' ? t('invalidRating') : value;
 const mounted = new WeakMap();
 const base = '/api/features/mimi_feed_state';
 const items = ctx => ctx.prototype.get('FEED') || [];
@@ -22,7 +25,7 @@ function paint(ctx) {
     note.dataset.feedStateStatus = ''; note.className = 'd-meta'; note.setAttribute('role', 'status'); s.region.append(note);
   }
   const ids = idsNow(ctx), known = ids.every(id => s.states.has(id));
-  const text = s.error || (!known ? '已读与评价状态未知，正在等待 Core 回读' : `当前内容集合 · ${ids.filter(id => !s.states.get(id).read_at).length} 条未读`);
+  const text = s.error ? t('failed')+errorText(s.error) : (!known ? t('waiting') : `${t('count')}${ids.filter(id => !s.states.get(id).read_at).length}${t('unread')}`);
   if (note.textContent !== text) note.textContent = text;
   for (const button of body.querySelectorAll('[data-act="rate"]')) {
     const rating = s.states.get(button.dataset.id)?.rating;
@@ -35,7 +38,7 @@ function paint(ctx) {
     if (!retry) {
       retry = body.ownerDocument.createElement('button'); retry.dataset.feedStateRead = ''; retry.dataset.act = 'mark-read'; s.region.append(retry);
     }
-    retry.dataset.id = detailId; if (retry.textContent !== '标为已读') retry.textContent = '标为已读';
+    retry.dataset.id = detailId; if (retry.textContent !== t('read')) retry.textContent = t('read');
   } else retry?.remove();
 }
 function project(ctx) {
@@ -72,7 +75,7 @@ async function hydrate(ctx, ids = idsNow(ctx)) {
 }
 function failed(ctx, error) {
   const s = mounted.get(ctx); if (!s || s.disposed) return;
-  s.error = `Feed 状态操作失败，可重试：${error.message}`; paint(ctx); ctx.ui.toast(s.error);
+  s.error = error.message; paint(ctx); ctx.ui.toast(t('failed')+errorText(s.error));
 }
 function enqueue(ctx, operation) {
   const s = state(ctx);
@@ -108,7 +111,7 @@ function markRead(payload, ctx) {
 }
 function rate(payload, ctx) {
   const id = payload.id, choice = Object.hasOwn(payload, 'value') ? payload.value : payload.dataset?.v ?? payload.args?.[1];
-  if (!['up', 'down', null].includes(choice)) return Promise.reject(new Error('无效的 Feed 评价'));
+  if (!['up', 'down', null].includes(choice)) return Promise.reject(new Error(t('invalidRating')));
   return enqueue(ctx, async () => {
     const s = state(ctx);
     if (!s.states.has(id)) await hydrate(ctx, [id]);
@@ -131,8 +134,10 @@ export default {
     const Observer = window?.MutationObserver;
     const observer = Observer && new Observer(() => { if (!s.disposed) paint(ctx); });
     if (ctx.slots['p-body']) observer?.observe(ctx.slots['p-body'], { childList: true, subtree: true });
+    const doc=ctx.root.ownerDocument, onLanguage=()=>paint(ctx);
+    doc.addEventListener?.('mimi:language',onLanguage);
     project(ctx); await refresh();
-    return () => { s.disposed = true; offs.forEach(off => off()); window?.removeEventListener('focus', refresh); observer?.disconnect(); s.region?.remove(); mounted.delete(ctx); };
+    return () => { doc.removeEventListener?.('mimi:language',onLanguage); s.disposed = true; offs.forEach(off => off()); window?.removeEventListener('focus', refresh); observer?.disconnect(); s.region?.remove(); mounted.delete(ctx); };
   },
   actions: { 'mark-read': markRead, rate, 'feed-state-refresh': (_payload, ctx) => enqueue(ctx, () => hydrate(ctx)) },
 };

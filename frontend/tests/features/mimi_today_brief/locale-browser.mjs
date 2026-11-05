@@ -1,0 +1,41 @@
+import {spawn} from 'node:child_process';import {mkdtemp,writeFile,readFile} from 'node:fs/promises';import assert from 'node:assert/strict';
+const profile=await mkdtemp('/private/tmp/daily-copy-chrome-'),checks=[],errors=[];
+const chrome=spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',['--headless=new','--disable-background-networking','--disable-extensions','--no-first-run','--remote-debugging-port=18383',`--user-data-dir=${profile}`,'about:blank'],{stdio:'ignore'});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));let ws;
+try{
+ let pages;for(let i=0;i<100;i++){try{pages=await(await fetch('http://127.0.0.1:18383/json/list')).json();break}catch{await sleep(100)}}
+ ws=new WebSocket(pages[0].webSocketDebuggerUrl);await new Promise(r=>ws.addEventListener('open',r,{once:true}));let seq=0;const pending=new Map();ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id){let p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result)}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails)});
+ const cdp=(method,params={})=>new Promise((resolve,reject)=>{let id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))});
+ const ev=async expression=>{let r=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value};
+ const until=async expr=>{for(let i=0;i<150;i++){if(await ev(expr))return;await sleep(100)}throw Error('timeout '+expr)};
+ await cdp('Runtime.enable');await cdp('Page.enable');await cdp('Network.enable');await cdp('Network.setBlockedURLs',{urls:['https://*']});await cdp('Network.setCookie',{name:'ui26_test_session',value:(await readFile('/private/tmp/ui26-daily-copy-state/browser-session-token','utf8')).trim(),url:'http://127.0.0.1:18269',httpOnly:true,sameSite:'Strict'});await cdp('Page.navigate',{url:'http://127.0.0.1:18269/'});await until('window.ui26?.ready');await ev("document.querySelector('#overview-enter')?.click();true");await sleep(600);
+ console.log(JSON.stringify(await ev(`({mounted:ui26.mounted,failed:ui26.failed,body:document.querySelector('#p-body')?.innerText?.slice(0,1500)})`)));
+ await ev("Promise.all(['mimi_today_brief','mimi_feed_source','mimi_feed_state'].map(x=>ui26.ensure(x))).then(()=>true)");await sleep(300);
+ await ev("window.posts=[];window.fetch0=fetch;window.fetch=(...a)=>{if(a[1]?.method==='POST')posts.push(String(a[0]));return fetch0(...a)};true");
+ const loc=lang=>ev(`document.documentElement.lang=${JSON.stringify(lang)};document.dispatchEvent(new Event('mimi:language'));true`);
+ await ev("ui26.ctx.dispatch('today-schedule',{}).then(()=>true).catch(()=>true)");await until("document.querySelector('form[data-today-form=record_event]')");
+ await ev("window.f=document.querySelector('form[data-today-form=record_event] input[name=title]');f.value='用户草稿';f.focus();f.setSelectionRange(1,3);window.beforePosts=posts.length;true");
+ await loc('en');await until("document.querySelector('#p-body').textContent.includes('Record commitment')");
+ console.log(JSON.stringify(await ev("({same:document.querySelector('form[data-today-form=record_event] input[name=title]')===f,focus:document.activeElement===f,value:f.value,start:f.selectionStart,end:f.selectionEnd,posts:posts.length,before:beforePosts})")));
+ assert.equal(await ev("document.activeElement===f&&f.value==='用户草稿'&&f.selectionStart===1&&f.selectionEnd===3&&posts.length===beforePosts"),true);checks.push('English schedule labels, same draft node and selection, no POST on switch');
+ await loc('zh-CN');assert.equal(await ev("document.activeElement===f&&f.value==='用户草稿'&&document.querySelector('#p-body').textContent.includes('记录固定日程')&&posts.length===beforePosts"),true);checks.push('Chinese schedule labels preserve draft and no POST');
+ await ev(`window.pendingWrites=0;window.releasePlan=null;window.baseFetch=window.fetch;window.fetch=(...args)=>{if(String(args[0]).includes('/plan_schedule')&&args[1]?.method==='POST'){pendingWrites++;return new Promise(resolve=>{releasePlan=()=>resolve(baseFetch(...args).then(r=>{window.planDone=true;return r}))})}return baseFetch(...args)};document.querySelector('[data-today-form=plan_schedule]').requestSubmit();true`);
+ await until('window.releasePlan!==null');await ev('f.focus();f.setSelectionRange(1,3);true');await loc('en');
+ assert.equal(await ev("document.activeElement===f && f.value==='用户草稿' && f.selectionStart===1 && document.querySelector('[data-today-form=plan_schedule]').dataset.busy==='true' && pendingWrites===1"),true);checks.push('Pending schedule operation and draft survive switch without replay');
+ await ev('releasePlan();true');await until('window.planDone===true');await sleep(500);
+ await ev("ui26.ctx.prototype.set('panelSub',null);ui26.ctx.prototype.call('renderPanel');true");await sleep(500);
+ await loc('en');await sleep(200);console.log(JSON.stringify(await ev("({body:document.querySelector('#p-body')?.innerText?.slice(0,1400),title:document.querySelector('#p-title')?.innerText})")));
+ assert.equal(await ev("document.querySelector('#p-body').textContent.includes('Source content')"),true);checks.push('English source region in actual App');
+ await loc('zh-CN');assert.equal(await ev("document.querySelector('#p-body').textContent.includes('来源内容')"),true);checks.push('Chinese source region in actual App');
+ await loc('en');
+ assert.equal(await ev("document.querySelector('#p-body').textContent.includes('Waiting for replies')"),true);checks.push('English Today waiting section');
+ const feedId=await ev("document.querySelector('[data-feed-source] [data-act=feed]')?.dataset.id");assert(feedId);
+ await ev(`ui26.ctx.dispatch('feed',{id:${JSON.stringify(feedId)}}).then(()=>true)`);await sleep(400);
+ await until("document.querySelector('[data-act=share]')");
+ const original=await ev("document.querySelector('#p-body .d-title').textContent");
+ assert.equal(await ev("document.querySelector('[data-act=share]').textContent==='Send to conversation'"),true);
+ await ev('window.beforePosts=posts.length;true');await loc('zh-CN');
+ assert.equal(await ev(`document.querySelector('#p-body .d-title').textContent===${JSON.stringify(original)} && document.querySelector('[data-act=share]').textContent==='发到对话' && posts.length===beforePosts`),true);checks.push('Feed detail switches language without changing source title or POST');
+ await loc('en');assert.equal(await ev("document.querySelector('[data-act=rate][data-v=up]').textContent==='Helpful' && posts.length===beforePosts"),true);checks.push('English rating controls without replay');
+ await writeFile(process.argv[2],JSON.stringify({status:'PASS',fixture:'actual unified App/Core, synthetic external protocols and disposable state',checks,errors},null,2));console.log(JSON.stringify({status:'PASS',checks,errors}));
+}catch(e){console.error(e.stack);await writeFile(process.argv[2],JSON.stringify({status:'FAIL',checks,error:e.stack,errors},null,2));process.exitCode=1}finally{ws?.close();chrome.kill()}
