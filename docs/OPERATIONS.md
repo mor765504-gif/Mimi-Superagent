@@ -1,131 +1,14 @@
 # Operations guide
 
-**English** · [简体中文](OPERATIONS.zh-CN.md) · [Project overview](../README.md)
+**English** · [简体中文](OPERATIONS.zh-CN.md) · [Overview](guide/OVERVIEW.en.md)
 
-This guide covers the published paired-source repository and its verified local entry points. Existing production service names, absolute paths, systemd units and dated server reports under `backend/` belong to their original environments; review them before adapting them to a new host.
+> Candidate only. [Evidence and known limitations](PUBLICATION.md#current-candidate-and-known-limitations--当前候选与已知限制): final combined source and package are not yet frozen or accepted. Commands below describe the current preparation tools, not an available download or a production deployment.
 
-## Runtime layout
-
-```text
-Browser (loopback HTTP, trusted session)
-  -> frontend/server: UI and feature adapters
-     -> existing CoreServiceHost: permissions, state, jobs, receipts
-        -> SQLite + private blobs (one writer)
-     -> explicitly configured Hermes / external providers
-```
-
-The isolated launcher owns one temporary Core writer. A production host must compose the UI with its existing `CoreServiceHost` using [`create_application`](../frontend/server/shared/ui26_host.py); do not start another writer against the same database.
-
-## Installation and configuration
-
-Follow the [quick start](../README.md#quick-start). Verify the selected interpreter supports Python 3.11+, including when macOS ships an older `python3`. Use `.venv/bin/python` for all commands. `httpx==0.28.1` and `PyYAML==6.0.3` are pinned in `requirements-convergence.txt`; optional subsystems have their own dependencies and setup instructions.
-
-| Input | Meaning |
-|---|---|
-| `--python` / `UI26_PYTHON` | Explicit Python interpreter; defaults to the wrapper's interpreter |
-| `--state-root` | Required isolated state directory; fixture mode requires a new directory under `/tmp` |
-| `--port` | Loopback port in `18260`–`18269`; default `18260` |
-| `--factory` | Required for `live`; absolute path to trusted host-owned Python code exporting `build(core_host, root, state_root)` |
-| `sources.lock.json` | Source baseline and import identity, not a deployed release version |
-
-There is no automatic `.env` loader in the root wrapper. The child launcher deliberately strips inherited credentials, proxies, production profiles and scheduler settings. A trusted factory must explicitly obtain its intended configuration and bind identity, session verification, native services and provider scopes. Credentials belong in the host's private secret store, never in the public checkout.
-
-## Local fixture and test session
-
-```sh
-MIMI_STATE=$(mktemp -d /tmp/mimi-fixture.XXXXXX)
-.venv/bin/python tools/superagent.py fixture --state-root "$MIMI_STATE" --port 18260
-```
-
-The same terminal must stay open. `/tmp` is intentional: the workshop fixture rejects other roots. Empty directories are initialized with `.ui26-isolated.json`; existing directories must carry the exact ownership marker. The state path printed by the launcher can be canonicalized on macOS (`/private/tmp/...`). Use a fresh directory for independent trials.
-
-Open `http://127.0.0.1:18260`. The shell can load without a session, but feature APIs return `401 AUTH_REQUIRED` until authenticated. For a disposable fixture only, open browser developer tools on that origin, read the local file `$MIMI_STATE/browser-session-token` privately, and set:
-
-```js
-document.cookie = 'ui26_test_session=PASTE_LOCAL_FIXTURE_TOKEN; Path=/; SameSite=Strict';
-location.reload();
-```
-
-The file is mode `0600`; do not copy its value into issues, screenshots or logs. This is a synthetic test session, not a production login mechanism. The fixture's outer mode is `EXTERNAL_PROTOCOL_FIXTURES`; the composed App can still report `fixture: false` because it exercises actual authentication. Use the launcher mode to interpret the environment.
-
-Stop with **Ctrl+C** and check that the port is closed. Retain the state directory while diagnosing a failure. The fixture token and sessions are ephemeral and may change on restart. Temporary directories are not durable production storage.
-
-## Health and logs
-
-From another terminal:
-
-```sh
-curl --fail --silent --show-error http://127.0.0.1:18260/api/health
-curl --silent --output /dev/null --write-out '%{http_code}\n' \
-  http://127.0.0.1:18260/api/features/preferences
-```
-
-Expected: health returns `host: ready`, a feature list and `backends: not_probed`; an anonymous feature request returns **401**. A health response proves HTTP readiness only. It does not prove provider health, delivery, job completion or model quality. Use the corresponding service receipt/readback for those claims.
-
-Startup emits JSON including URL, mode, interpreter, schema version and mounted features. HTTP access logs and failures go to the terminal. For a retained local log:
-
-```sh
-mkdir -p .local/logs
-.venv/bin/python tools/superagent.py fixture --state-root "$MIMI_STATE" \
-  > .local/logs/fixture.log 2>&1
-```
-
-Keep this foreground command in its own terminal and stop it with Ctrl+C. Apply host-specific rotation and retention for long-running services. Avoid logging request bodies, cookies, tokens or document contents. Root CI uses GitHub-hosted runners and requires no production secrets.
-
-## Explicit real-service bindings
-
-```sh
-.venv/bin/python tools/superagent.py live \
-  --factory /absolute/path/to/trusted_host.py \
-  --state-root /absolute/path/to/new-isolated-state \
-  --port 18260
-```
-
-The factory is executable trusted code, not a downloaded configuration file. It must return `(app, cleanup)`, supply host-owned identity/session/provider bindings and release resources in `cleanup`. A fixture factory requires the explicit fixture command and cannot silently stand in for a live factory.
-
-This entry still creates isolated Core state; it does not launch the production gateway, consumers or scheduler. For an existing deployment, integrate through the existing host composition boundary. Hermes and optional collectors/providers require their own installed runtime and explicit configuration. Public-domain hosting remains unimplemented in this publication: the current server is loopback-only with Host/Origin checks. Do not disable those checks or treat a generic reverse-proxy snippet as a verified deployment.
-
-## State, backup and recovery
-
-Keep runtime state outside the Git checkout. Relevant state includes Core SQLite, referenced blobs, host-owned memory authority/control files, adapter spools and delivery receipts, Hermes state, and private configuration. A source clone or Git tag is not a business-data backup.
-
-The existing [`backup.snapshot`](../backend/core/assisthub_core/backup.py) uses SQLite's backup API and a blob manifest. An active memory host must invoke it through the currently bound writer/recovery guard so its snapshot fence is respected; a separate ad hoc Python process is not equivalent. Do not copy a live `.db` file as a backup, omit referenced blobs, or remove authority markers to bypass a failed guard.
-
-Store encrypted backups off-host, restrict access and retain versions according to the deployment's recovery objectives. Verify manifest hashes and SQLite integrity in a separate recovery directory. The existing `backup.restore` refuses existing targets and verifies blob hashes, row counts and database integrity. Restoration still requires the host's authority reconciliation; archived authority markers do not establish current authority. Restore testing is deployment-specific and was not performed against production during publication.
-
-## Updates and rollback
-
-1. Record the deployed commit, configuration version, schema, dependency versions and current backup before an update.
-2. Fetch changes into a separate branch/worktree. Review the diff and source/component rules; do not develop on the clean local `main` mirror.
-3. Run `tools/verify_sources.py`, root tool tests, `tools/superagent.py check`, `tools/smoke_fixture.py` and any tests affected by your change. Root CI covers these bounded checks, not all business features.
-4. Use a normal PR to integrate. Source publication and merging do not deploy a server. Select an explicitly approved release for host-specific deployment.
-5. If an update fails, retain logs, state and uncertain receipts. Switch back to the previously verified code/configuration only after checking schema compatibility. Use a new PR/revert for source rollback; do not force-push shared history.
-
-Never discard new business state or replay uncertain external actions as part of a code rollback. A data restore is a separate controlled recovery, not an automatic side effect of `git checkout`.
-
-## Troubleshooting
-
-| Symptom | Action |
-|---|---|
-| Missing `httpx` / `yaml` or old Python | Install the pinned requirements into the selected 3.11+ venv; pass `--python` if needed |
-| `prepare` refuses an existing path | Inspect `frontend/.local/backend`; preserve the existing path and resolve its ownership before changing it |
-| `disposable /tmp root required` | For fixture mode, create a fresh `/tmp/mimi-fixture.*` directory |
-| State-root ownership error | Use a fresh empty directory; do not erase another environment's marker |
-| Address already in use | Stop your previous fixture or choose an unused port in `18260`–`18269` |
-| `401 AUTH_REQUIRED` | Configure the trusted host session; for fixtures only use the local test cookie |
-| `403 INVALID_HOST` / `INVALID_ORIGIN` | Use the exact loopback origin; keep the boundary checks |
-| Health ready, feature unavailable | Inspect that feature's host binding/provider and receipt; readiness does not probe backends |
-| Memory current-authority error | Inspect the host's recovery/authority state; do not delete guard files or bypass the error |
-
-## Further references
-
-- [Core architecture](../backend/docs/architecture/LEAN_CORE.md) and [Core module](../backend/core/README.md)
-- [Original state/evidence index](../backend/docs/program/NEXT.md)
-- [Public import validation](PUBLICATION.md)
+Mimi owns startup of its pinned Hermes kernel, Core and local workspace; a separate Hermes service or host factory is not required. The primary path below is the Mac arm64 preparation package. Use maintenance commands only when needed; no permanent maintenance process is installed.
 
 ## macOS Mimi preparation
 
-Use `mac/release.py` as the common entry point. A package contains the paired source, app, setup scripts and a build manifest; the Python runtime and pinned kernel are installed separately. A shell-only app or ZIP is not a complete installation. The final build must use C0's reviewed, sanitized export, not a private preparation copy.
+Use `mac/release.py` as the common entry point. The current preparation targets macOS arm64; final hardware and OS compatibility remain unaccepted. Preparing from source requires Apple developer command-line tools providing `xcrun swiftc` and `codesign`; the reviewed source export must contain no Git metadata. A package contains the paired source, app, setup scripts and a build manifest; the Python runtime and pinned kernel are installed separately. A shell-only app or ZIP is not a complete installation. The final build must use the reviewed, sanitized export, not a private preparation copy.
 
 ```sh
 python3 mac/release.py prepare --source /absolute/reviewed-export --output /absolute/new-package
@@ -149,6 +32,20 @@ MIMI_SOURCE="$HOME/Applications/Mimi.app/Contents/Resources/source"
 ```
 
 This follows [Playwright's browser instructions](https://playwright.dev/python/docs/browsers); host binding and product integration remain separate and require validation. Optional environments are not part of the Mimi state backup.
+
+### First configuration, login and use
+
+Open the installed `Mimi.app`. On first launch, enter a provider (`openai`, `openrouter`, `anthropic`, `deepseek` or `google`), its model, API key and an **existing** workspace directory in the setup dialog. Save to start Mimi. The app uses its private local identity to log in to its loopback workspace; no browser developer tools or manual token are needed. If disconnected, use **Start Mimi** and **View > Reconnect**. In the workspace start a conversation, attach or select materials as appropriate, and inspect task progress, approval requests, results and receipts. Approval itself does not prove an external action completed. See the [product guide](guide/OVERVIEW.en.md) and [current acceptance](PUBLICATION.md#current-candidate-and-known-limitations--当前候选与已知限制).
+
+Use **Configure Mimi** to change settings; leaving the key blank preserves it. Choose **Restart Mimi** to apply changes; active tasks may be interrupted. Setup needs network access for dependencies; the pinned kernel also needs network access unless the supported local archive option is supplied; provider calls, search and other online services need their respective network and credentials. Offline operation does not establish model or online feature availability. Selected material may be sent to configured services; zero-access inference is not established.
+
+### Troubleshooting
+
+- Setup incomplete: check the selected Python 3.11–3.13, pip, network and package verification; inspect the private log through the app's **Logs** menu. Preserve a partial home before retrying in a fresh directory.
+- Configuration rejected: select a listed provider, enter its actual model and key, and choose an existing workspace directory. A saved configuration takes effect after restart.
+- Workspace disconnected or login fails: use **Start Mimi**, then **View > Reconnect**; run `diagnose` below and inspect logs. Do not remove ownership markers or sockets to force recovery.
+- Missing tool or unavailable feature: check **Tools**, configure the corresponding executable below, restart and check the feature's own result. A ready service or a successful tool probe does not prove a provider or external action succeeded.
+- Restore rejected: stop the owned service, verify the archive and use its original home; cross-home migration is not supported. Preserve existing state and logs for diagnosis.
 
 ### Tool configuration and checks
 
