@@ -122,3 +122,13 @@ Never discard new business state or replay uncertain external actions as part of
 - [Core architecture](../backend/docs/architecture/LEAN_CORE.md) and [Core module](../backend/core/README.md)
 - [Original state/evidence index](../backend/docs/program/NEXT.md)
 - [Public import validation](PUBLICATION.md)
+
+## macOS Mimi candidate
+
+Build the shell with `mac/build.sh "$PWD/.local/mac-install"`. To bundle a reviewed exported paired source, pass its absolute directory as the second argument; it must contain the Mimi harness and UI and must not contain Git metadata. Install with `python3 mac/install.py "$PWD/.local/mac-install/Mimi.app" "$HOME/Applications"` after creating the destination. Previous app versions are retained alongside the new one. Keep the Mimi data directory (`~/Library/Application Support/Mimi`) outside the app bundle.
+
+After obtaining the reviewed export, provision the Python environment and pinned kernel into a new Mimi data directory with `mac/setup_runtime.sh /absolute/path/to/export`. The setup command currently uses the runtime owner's in-progress interface and requires network access for dependencies and the verified kernel archive. Do not run it over existing data; diagnose and preserve a failed setup before retrying.
+
+The bundled shell invokes Mimi's own `deploy.mimi_cli.mimi_harness start` and offers a native provider/model/workspace configuration dialog. Its runtime and pinned kernel are installed separately in Mimi's private data directory; the runtime owner is finalizing setup, first-login and provider integration. The present standalone app is an unsigned, unnotarized shell candidate; it does not include the runtime or kernel. The notification bridge, file selection and download hooks need physical acceptance. A page load does not prove provider readiness.
+
+Before updates, make a verified backup using the host's writer-bound snapshot and authority reconciliation described above. An app-only rollback is performed by restoring the retained previous `.app`; it does not restore application data. Failed installation rolls the previous app back. Full package upgrade, live-state backup and restore have not yet been verified.

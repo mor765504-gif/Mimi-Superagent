@@ -371,6 +371,28 @@
       "obfs-pass-0123456789",
       "postgres://app:Pg-pass-2026@",
       "sk-abcdefghijklmnopqrstuvwx"
+    ],
+    "adapters/multimodal/tests/support/native_pin/gateway/run_inbound.py": [
+      "\"api_key\": \"moa-virtual-provider\""
+    ],
+    "deploy/hermes/plugins/mimi_orchestration/tests/test_gateway.py": [
+      "api_key='isolated-provider-fixture'",
+      "'api_key':'isolated-provider-fixture'"
+    ],
+    "deploy/mimi_cli/tests/test_normal_turn.py": [
+      "'Authorization':'native-token'"
+    ],
+    "deploy/mimi_cli/tests/test_private_native_headers.py": [
+      "'Authorization':'native-token'"
+    ],
+    "deploy/mimi_cli/tests/test_profile_http.py": [
+      "_api_key='default-synthetic-key-12345'",
+      "'Authorization':'Bearer default-synthetic-key-12345'",
+      "Bearer default-synthetic-key-12345",
+      "Bearer maint-synthetic-key-12345"
+    ],
+    "frontend/tests/integration/i0/test_host.py": [
+      "'Authorization': 'Bearer browser-claim'"
     ]
   },
   "source_repository": "mor765504-gif/assisthub",

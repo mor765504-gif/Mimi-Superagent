@@ -122,3 +122,13 @@ factory 是可执行的可信代码，不是随意下载的配置文件。它须
 - [Core 架构](../backend/docs/architecture/LEAN_CORE.md)与 [Core 模块](../backend/core/README.md)
 - [原状态及证据入口](../backend/docs/program/NEXT.md)
 - [公开导入验证](PUBLICATION.md)
+
+## macOS 秘秘候选版
+
+执行 `mac/build.sh "$PWD/.local/mac-install"` 构建外壳。第二个参数可指定经审查的配套源码导出目录：其中必须包含 Mimi harness 和前端，且不得包含 Git 元数据。先创建目标目录，再用 `python3 mac/install.py "$PWD/.local/mac-install/Mimi.app" "$HOME/Applications"` 安装；旧版应用会保留在同一目录。Mimi 数据目录（`~/Library/Application Support/Mimi`）位于应用包外。
+
+取得审查后的导出包后，可用 `mac/setup_runtime.sh /导出包绝对路径` 在新的 Mimi 数据目录准备 Python 环境与固定版本内核。该命令目前依赖运行时 owner 尚在完善的接口，并需联网获取依赖和校验后的内核归档。请勿覆盖已有数据；安装失败后先保留并排查状态。
+
+包含源码的外壳调用 Mimi 自有的 `deploy.mimi_cli.mimi_harness start`，并提供供应商、模型和工作目录配置界面。运行时和固定版本内核安装在 Mimi 私有数据目录；运行时 owner 正在完成安装、首次登录和供应商集成。目前的独立应用只是未签名、未公证的外壳，不含运行时和内核。通知桥、文件选择和下载仍需实机验收；页面加载不代表供应商可用。
+
+升级前按上文使用绑定当前写入器的快照及权限状态协调流程备份并验证。恢复保留的旧版 `.app` 只回滚应用，不恢复业务数据；安装中断时安装脚本会恢复旧版。整包升级、运行中状态备份与恢复仍未验证。
