@@ -24,6 +24,9 @@ class _PreparedObservations:
             path = Path(directory)/'observations.jsonl'
             path.write_text(''.join(json.dumps(row, ensure_ascii=False)+'\n' for row in self.rows))
             result = FileObservations(path, source_id=self.source_id, source_kind=self.kind).read(seats, now)
+        # The ephemeral view's mtime is not a native source update time.
+        result['source']['file_updated_at'] = None
+        result['current']['file_updated_at'] = None
         refs = {self.source_id + ':' + str(i): row.get('_native_proof')
                 for i, row in enumerate(self.rows, 1) if row.get('_native_proof')}
         def restore(value):

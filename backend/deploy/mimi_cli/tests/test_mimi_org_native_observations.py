@@ -90,6 +90,21 @@ class NativeObservationTests(unittest.IsolatedAsyncioTestCase):
             accepted=request('POST',body)
             self.assertEqual(json.loads(registry.read_text())['seats'][1]['called_via'],['mimi'])
             self.assertEqual(request('GET')['decisions'][0]['state'],'committed')
+            # No native event changed between snapshots; temporary projection
+            # file creation is not evidence of a native source update.
+            ids_before = [event['event_id'] for event in store.all('events')]
+            first = request('GET')
+            second = request('GET')
+            self.assertEqual(ids_before, [event['event_id'] for event in store.all('events')])
+            for value in (first, second):
+                self.assertIsNone(value['history']['source']['file_updated_at'])
+                self.assertIsNone(value['history']['current']['file_updated_at'])
+                self.assertEqual(value['history']['coverage']['status'], 'unknown')
+            self.assertEqual(first['history']['counts'], second['history']['counts'])
+            self.assertEqual(first['history']['calls'], second['history']['calls'])
+            self.assertEqual(first['decisions'], second['decisions'])
+            self.assertEqual(first['decisions'], accepted['decisions'])
+            self.assertEqual(first['registry_version'], accepted['registry_version'])
             with self.assertRaises(ApiError) as cm: request('POST',dict(body,request_key='stale'))
             self.assertEqual(cm.exception.code,'VERSION_CONFLICT')
             cleanup()
