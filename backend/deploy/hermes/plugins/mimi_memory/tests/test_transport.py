@@ -14,7 +14,7 @@ from assisthub_core.core_protocol import CoreClient
 from assisthub_core.server import CoreServer
 from fake_core_port import MemoryCase, FakeBoundPort
 
-HERMES_SOURCE = Path('/Users/run176504/.hermes/hermes-agent')
+HERMES_SOURCE = Path(os.environ.get('MIMI_HERMES_SOURCE', '/Users/run176504/.hermes/hermes-agent'))
 PLUGIN = Path(__file__).resolve().parents[1]
 if str(HERMES_SOURCE) not in sys.path:
     sys.path.insert(0, str(HERMES_SOURCE))

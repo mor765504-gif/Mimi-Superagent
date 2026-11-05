@@ -43,3 +43,31 @@ class MemoryBindingTests(unittest.TestCase):
             (home/'mimi_memory.json').write_text(json.dumps(binding))
             with self.assertRaisesRegex(ValueError, 'binding_invalid_scope'):
                 read_binding(home)
+
+class PrepareTests(unittest.TestCase):
+    def test_prepare_keeps_config_plugins_and_feed_role_and_repeats(self):
+        import json
+        import yaml
+        from deploy.mimi_cli.mimi_context_features import prepare_profiles
+        distribution = Path(__file__).resolve().parents[3]
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve(); feed = home/'profiles/ai-daily'; feed.mkdir(parents=True)
+            (home/'config.yaml').write_text('model:\n  default: fixture-model\n  provider: deepseek\nplugins:\n  enabled: [custom_tool]\n')
+            (feed/'config.yaml').write_text('model:\n  default: feed-model\nplugins:\n  enabled: [feed_custom]\n')
+            grant = dict(owner_ref='owner', scope='shared', read=True, write=True)
+            prepare_profiles(home, distribution, home/'host.sock', grant)
+            prepare_profiles(home, distribution, home/'host.sock', grant)
+            primary = yaml.safe_load((home/'config.yaml').read_text())
+            daily = yaml.safe_load((feed/'config.yaml').read_text())
+            self.assertEqual(primary['model']['default'], 'fixture-model')
+            self.assertIn('custom_tool', primary['plugins']['enabled'])
+            self.assertEqual(daily['model']['default'], 'feed-model')
+            self.assertIn('feed_custom', daily['plugins']['enabled'])
+            self.assertNotIn('mimi_tavern', daily['plugins']['enabled'])
+            self.assertEqual(json.loads((feed/'mimi_memory.json').read_text())['read_scopes'], ['shared'])
+            self.assertIn('Mimi', (home/'SOUL.md').read_text())
+            self.assertFalse((feed/'persona/bundle.json').exists())
+            (home/'SOUL.md').write_text('custom persona')
+            with self.assertRaisesRegex(ValueError, 'persona_local_changes'):
+                prepare_profiles(home, distribution, home/'host.sock', grant)
+            self.assertEqual((home/'SOUL.md').read_text(), 'custom persona')

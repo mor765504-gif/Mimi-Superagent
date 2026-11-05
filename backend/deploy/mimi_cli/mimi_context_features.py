@@ -11,7 +11,7 @@ import shutil
 import tempfile
 
 PROFILES = ('default', 'ai-daily')
-PLUGINS = ('mimi_memory', 'mimi_tavern', 'mimi_capabilities')
+PLUGINS = ('mimi_memory', 'mimi_tavern', 'mimi_capabilities', 'mimi_search_strategy', 'mimi_orchestration')
 
 
 def component_hash(directory):
@@ -115,3 +115,131 @@ def session_dbs(runner):
     if result['default'] is result['ai-daily']:
         raise RuntimeError('native_profile_session_dbs_not_distinct')
     return result
+
+
+def _write_private(path, data):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(prefix='.mimi-context-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            out.write(data); out.flush(); os.fsync(out.fileno())
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp): os.unlink(temp)
+
+
+def prepare_profiles(home, distribution, host_socket, grant, owner_user_id='owner'):
+    """Prepare two owned native homes before importing native plugins.
+
+    `grant` must be the exact actual Core owner-memory grant. Existing persona
+    and binding bytes are never silently replaced; config backups are retained.
+    The caller owns Core and must install the same grant in its host socket.
+    """
+    import copy
+    import importlib.util
+    import sys
+    import yaml
+    home = Path(home).resolve(strict=True)
+    distribution = Path(distribution).resolve(strict=True)
+    host_socket = Path(host_socket)
+    if not host_socket.is_absolute() or grant != dict(owner_ref='owner', scope='shared', read=True, write=True):
+        raise ValueError('actual_owner_memory_grant_required')
+    if not owner_user_id or not isinstance(owner_user_id, str):
+        raise ValueError('owner_user_id_required')
+    public = distribution/'deploy/org_sync/templates'
+    builder = distribution/'deploy/hermes/persona/build.py'
+    # Build solely from the public exporter's neutral templates, never card.json.
+    with tempfile.TemporaryDirectory(prefix='mimi-public-persona-') as tmp:
+        tmp = Path(tmp); src = tmp/'src'; src.mkdir()
+        for name in ('card.json', 'profiles.json', 'runtime.yaml'):
+            shutil.copyfile(public/name, src/name)
+        spec = importlib.util.spec_from_file_location('_mimi_public_persona_build', builder)
+        module = importlib.util.module_from_spec(spec)
+        plugin_path = str(distribution/'deploy/hermes/plugins')
+        sys.path.insert(0, plugin_path)
+        try:
+            spec.loader.exec_module(module)
+            module.build(src, ['default'], tmp/'out')
+        finally:
+            sys.path.remove(plugin_path)
+        artifacts = {'SOUL.md': (tmp/'out/default/SOUL.md').read_bytes(),
+                     'persona/bundle.json': (tmp/'out/default/bundle.json').read_bytes(),
+                     'persona_manifest.json': (tmp/'out/default/persona_manifest.json').read_bytes()}
+    homes = {'default': home, 'ai-daily': home/'profiles/ai-daily'}
+    homes['ai-daily'].mkdir(mode=0o700, parents=True, exist_ok=True)
+    configs = {}
+    for name, profile_home in homes.items():
+        config_path = profile_home/'config.yaml'
+        config = yaml.safe_load(config_path.read_text()) if config_path.exists() else None
+        if config is None:
+            if name == 'ai-daily':
+                base = yaml.safe_load((home/'config.yaml').read_text()) if (home/'config.yaml').exists() else {}
+                # Inherit provider and workspace, not unrelated MCP credentials or persona.
+                config = {k: copy.deepcopy(base[k]) for k in ('model', 'terminal') if k in base}
+            else: config = {}
+        if not isinstance(config, dict): raise ValueError('native_config_object_required')
+        configs[name] = config
+        files = {
+            'mimi_memory.json': dict(owner_ref='owner', owner_user_id=owner_user_id, profile=name,
+                home=str(profile_home), read_scopes=['shared'], write_scopes=['shared']),
+            'mimi_memory_transport.json': dict(socket_path=str(host_socket), selectors={
+                'shared': dict(selector='owner-memory', read=True, write=True)})}
+        for filename, data in files.items():
+            path = profile_home/filename
+            raw = (json.dumps(data, sort_keys=True)+'\n').encode()
+            if path.is_symlink(): raise ValueError('context_authority_symlink')
+            if path.exists() and json.loads(path.read_text()) != data:
+                raise ValueError('context_authority_conflict:' + name + ':' + filename)
+            if not path.exists(): _write_private(path, raw)
+    # Authority exists before plugin selection is enabled.
+    for name, profile_home in homes.items():
+        config = configs[name]
+        hashes = install_plugins(profile_home, distribution/'deploy/hermes/plugins')
+        if name == 'default':
+            for filename, data in artifacts.items():
+                path = profile_home/filename
+                if filename == 'SOUL.md' and path.exists() and not path.is_symlink() and path.read_bytes() != data:
+                    from hermes_cli.default_soul import DEFAULT_SOUL_MD
+                    if path.read_text() == DEFAULT_SOUL_MD:
+                        backup = profile_home/'mimi-context-config-backups'/('soul-' + hashlib.sha256(path.read_bytes()).hexdigest())
+                        if not backup.exists(): _write_private(backup, path.read_bytes())
+                        _write_private(path, data)
+                if path.is_symlink() or (path.exists() and path.read_bytes() != data):
+                    raise ValueError('persona_local_changes:' + filename)
+                if not path.exists(): _write_private(path, data)
+            context = config.setdefault('context', {})
+            if context.get('engine', 'mimi_tavern') != 'mimi_tavern':
+                raise ValueError('custom_context_engine_conflict')
+            context['engine'] = 'mimi_tavern'
+        memory = config.setdefault('memory', {})
+        if memory.get('provider', 'mimi_memory') != 'mimi_memory':
+            raise ValueError('custom_memory_provider_conflict')
+        memory['provider'] = 'mimi_memory'
+        plugins = config.setdefault('plugins', {})
+        enabled = plugins.setdefault('enabled', [])
+        disabled = plugins.setdefault('disabled', [])
+        if not isinstance(enabled, list) or not isinstance(disabled, list): raise ValueError('native_plugins_list_required')
+        wanted = [p for p in PLUGINS if name == 'default' or p != 'mimi_tavern']
+        if set(wanted) & set(disabled): raise ValueError('required_plugin_disabled')
+        for plugin in wanted:
+            if plugin not in enabled: enabled.append(plugin)
+        path = profile_home/'config.yaml'
+        rendered = yaml.safe_dump(config, allow_unicode=True, sort_keys=False).encode()
+        if path.exists() and path.read_bytes() != rendered:
+            backup = profile_home/'mimi-context-config-backups'/hashlib.sha256(path.read_bytes()).hexdigest()
+            if not backup.exists(): _write_private(backup, path.read_bytes())
+        _write_private(path, rendered)
+    return homes
+
+
+def close_profile_handles(runner):
+    """Call only after listener, lineage and scheduler have fully stopped."""
+    from gateway.status import flush_runtime_status
+    # Native runner wrappers may borrow handles owned by SessionStore. The
+    # pinned shutdown sweep closes the store cache before the runner cache.
+    store = getattr(runner, 'session_store', None)
+    if store is not None:
+        store.close_all_db_handles()
+    runner.close_all_session_db_handles()
+    if not flush_runtime_status(timeout=5):
+        raise RuntimeError('native_runtime_status_flush_failed')
