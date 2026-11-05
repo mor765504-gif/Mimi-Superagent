@@ -61,10 +61,10 @@ test('English unavailable state hides service detail and is not presented as suc
  const stop=startBrowserProducer(f.ctx);await tick();await tick();assert.equal(f.status(),'Browser unavailable for the current chat');assert.ok(!f.emitted.some(x=>x.browser));
  f.language('zh');assert.equal(f.status(),'当前聊天浏览器不可用');stop();
 });
-test('operation errors retain authorization status while exposing only localized safe copy',async()=>{
- const f=fixture(), original=f.ctx.http, denied=Object.assign(Error('SECRET fixture detail'),{status:503});f.ctx.http=async(path,opts)=>path.endsWith('/open')?Promise.reject(denied):original(path,opts);
+test('operation errors preserve status, reason, details and identity',async()=>{
+ const f=fixture(), original=f.ctx.http, denied=Object.assign(Error('fixture diagnostic detail'),{status:503,code:'FIXTURE_REASON'});f.ctx.http=async(path,opts)=>path.endsWith('/open')?Promise.reject(denied):original(path,opts);
  const stop=startBrowserProducer(f.ctx),port=await current(f);
- await assert.rejects(()=>port.open(),error=>error===denied&&error.status===503&&error.browserCopyKey==='浏览器状态未确认');
+ await assert.rejects(()=>port.open(),error=>error===denied&&error.status===503&&error.code==='FIXTURE_REASON'&&error.message==='fixture diagnostic detail'&&error.browserCopyKey===undefined);
  stop();
 });
 test('changing language during pending open retains the accepted lease',async()=>{
@@ -78,4 +78,80 @@ test('changing language during pending open retains the accepted lease',async()=
 test('unbound selection in English stays unavailable without issuing a request',async()=>{
  const f=fixture();f.language('en');f.missing();const stop=startBrowserProducer(f.ctx);await tick();await tick();
  assert.equal(f.status(),'Browser unavailable for the current chat');assert.equal(f.calls.length,0);stop();
+});
+test('preserves localized protocol error from malformed frame',async()=>{
+ const f=fixture(),original=f.ctx.http;
+ f.ctx.http=async(path,opts)=>path.endsWith('/frame')?{}:original(path,opts);
+ const stop=startBrowserProducer(f.ctx),port=await current(f);
+ try { await assert.rejects(()=>port.frame('a'.repeat(32),1),error=>{assert.equal(error.browserCopyKey,'浏览器帧无效');assert.equal(error.message,'浏览器帧无效');return true}); }
+ finally {stop();}
+});
+function previewRoot(f){
+ const doc=f.ctx.root.ownerDocument;
+ class Element{
+  constructor(){this.ownerDocument=doc;this.children=[];this.listeners={};this.style={};this.disabled=false;this.value=''}
+  append(...x){this.children.push(...x)} replaceChildren(...x){this.children=x} setAttribute(){} removeAttribute(k){delete this[k]}
+  addEventListener(k,fn){this.listeners[k]=fn} click(event={}){if(!this.disabled)this.listeners.click?.(event)}
+ }
+ doc.createElement=()=>new Element();doc.defaultView={Blob,URL:{createObjectURL:()=> 'blob:fixture',revokeObjectURL(){}},setInterval:()=>1,clearInterval(){}};
+ return new Element();
+}
+const rawPng=()=>btoa(String.fromCharCode(137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,100,0,0,0,100));
+const frameResult=(s=state())=>({state:s,frame:{mime:'image/png',data_base64:rawPng(),width:100,height:100}});
+test('protocol errors retain distinct frame, expired-frame and state keys',async()=>{
+ const f=fixture(),original=f.ctx.http;let mode='frame';
+ f.ctx.http=async(path,opts)=>{
+  if(path.endsWith('/open')&&mode==='state')return {};
+  if(path.endsWith('/frame'))return mode==='frame'?{}:frameResult(state('b'.repeat(32)));
+  return original(path,opts);
+ };
+ const stop=startBrowserProducer(f.ctx),port=await current(f);
+ try {
+  await assert.rejects(()=>port.frame('a'.repeat(32),1),e=>e.browserCopyKey==='浏览器帧无效');
+  mode='expired';await assert.rejects(()=>port.frame('a'.repeat(32),1),e=>e.browserCopyKey==='浏览器帧已失效');
+  mode='state';await assert.rejects(()=>port.open(),e=>e.browserCopyKey==='浏览器状态无效');
+ } finally {stop();}
+});
+test('preview displays existing localized protocol reason in English and Chinese',async()=>{
+ const f=fixture(),original=f.ctx.http;
+ f.ctx.http=async(path,opts)=>path.endsWith('/frame')?{}:original(path,opts);
+ f.language('en');const stop=startBrowserProducer(f.ctx);await current(f);
+ const config=f.emitted.at(-1),root=previewRoot(f),dispose=config.mountBrowser(root,{port:config.browser});
+ try {
+  root.children[1].click();await tick();await tick();
+  assert.equal(root.children[0].textContent,'Invalid browser frame');
+  f.language('zh');assert.equal(root.children[0].textContent,'浏览器帧无效');
+ } finally {dispose();stop();}
+});
+test('preview retains unlocalized fallback error detail and original status',async()=>{
+ const f=fixture(),original=f.ctx.http,reason=Object.assign(Error('fixture service diagnostic'),{status:503,code:'fixture_code'});
+ f.ctx.http=async(path,opts)=>path.endsWith('/frame')?frameResult():path.endsWith('/status')?Promise.reject(reason):original(path,opts);
+ f.language('en');const stop=startBrowserProducer(f.ctx);await current(f);
+ const config=f.emitted.at(-1),root=previewRoot(f),dispose=config.mountBrowser(root,{port:config.browser});
+ try {
+  root.children[1].click();await tick();await tick();root.children[6].click();await tick();await tick();
+  assert.match(root.children[0].textContent,/Error detail \(original\): fixture service diagnostic/);
+  f.language('zh');assert.match(root.children[0].textContent,/错误详情（原文）: fixture service diagnostic/);
+  assert.equal(reason.status,503);assert.equal(reason.code,'fixture_code');assert.equal(reason.browserCopyKey,undefined);
+ } finally {dispose();stop();}
+});
+test('explicit denial retains original status and reason while retiring scope',async()=>{
+ const f=fixture(),original=f.ctx.http,denial=Object.assign(Error('access denied'),{status:403,code:'BROWSER_DENIED'});
+ f.ctx.http=async(path,opts)=>path.endsWith('/open')?Promise.reject(denial):original(path,opts);
+ const stop=startBrowserProducer(f.ctx),port=await current(f);
+ try {
+  await assert.rejects(()=>port.open(),e=>e===denial&&e.status===403&&e.code==='BROWSER_DENIED'&&e.message==='access denied'&&e.browserCopyKey===undefined);
+  assert.deepEqual(f.emitted.at(-1),{});assert.equal(f.status(),'当前聊天浏览器不可用');
+ } finally {stop();}
+});
+test('protocol copy keys and causal details pass through unchanged, including frozen errors',async()=>{
+ const f=fixture(),original=f.ctx.http;let returned;
+ f.ctx.http=async(path,opts)=>path.endsWith('/status')?Promise.reject(returned):original(path,opts);
+ const stop=startBrowserProducer(f.ctx),port=await current(f);
+ try {
+  for(const key of ['浏览器帧无效','浏览器状态无效','浏览器上下文无效','浏览器帧已失效','浏览器断开回执无效']){
+   returned=Object.freeze(Object.assign(Error('fixture detail'),{browserCopyKey:key,status:503,code:'FIXTURE_REASON',cause:'fixture cause'}));
+   await assert.rejects(()=>port.status('a'.repeat(32)),e=>e===returned&&e.browserCopyKey===key&&e.status===503&&e.code==='FIXTURE_REASON'&&e.cause==='fixture cause');
+  }
+ } finally {stop();}
 });
