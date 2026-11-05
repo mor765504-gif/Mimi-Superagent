@@ -24,7 +24,9 @@ export function installManagedProgress(ctx) {
   for(const task of cached.tasks){
    const row=doc.createElement('div');row.className='mimi-progress-row';
    const goal=doc.createElement('strong');goal.textContent=task.goal ?? say('任务标题未知','Task title unknown');row.append(goal);
-   const status=task.state==='verified'?say('结果已验证','Result verified'):task.waiting_reason?say('等待处理','Waiting for action'):task.state==='CANCELLED'?say('已取消','Cancelled'):say('状态未确认','Status not confirmed');
+   const phases={RESERVED:['已接收，等待执行','Accepted, queued'],RUNNING:['正在执行','Running'],STOPPING:['正在停止','Stopping'],RECONCILING:['正在核对执行状态','Reconciling'],TERMINAL:['执行结束，结果未验证','Finished, result unverified']};
+   const phase=Object.hasOwn(phases,task.phase)?phases[task.phase]:null;
+   const status=task.state==='verified'?say('结果已验证','Result verified'):task.waiting_reason?say('等待处理','Waiting for action'):task.state==='CANCELLED'?say('已取消','Cancelled'):task.state==='OPEN'&&phase?say(...phase):say('状态未确认','Status not confirmed');
    label(row,`${status} · ${task.task_id}`);
    const messages={WAIT_INPUT:['需要输入或检查结果，请查看会话中的任务要求。','Input or result review required; check the task instructions in this conversation.'],WAIT_DEPENDENCY:['等待依赖任务。','Waiting for a dependency.'],WAIT_ENVIRONMENT:['等待执行环境可用。','Waiting for the execution environment.'],UNKNOWN:['等待原因未知，请稍后刷新。','Waiting reason unknown; refresh later.'],WAIT_PROVIDER:['等待服务恢复，请稍后刷新。','Waiting for the provider; refresh later.'],WAIT_CAPABILITY:['等待所需能力可用。','Waiting for the required capability.'],WAIT_RESOURCE:['等待资源可用。','Waiting for resources.'],RECONCILING:['正在核对执行状态，请稍后刷新。','Reconciling execution; refresh later.'],RECEIPT_CONFLICT:['结果记录冲突，请检查任务。','Result receipt conflict; inspect the task.']};
    if(messages[task.waiting_reason])label(row,say(...messages[task.waiting_reason]));

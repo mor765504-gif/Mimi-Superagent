@@ -24,6 +24,17 @@ const panel=parent.children.find(x=>x.className==='mimi-progress'),button=panel.
 assert.match(parent.textContent,/用户目标 <b>原文<\/b>/);assert.match(parent.textContent,/结果 <script> 原文/);assert.match(parent.textContent,/Historical result · Invalid/);
 let details=panel.querySelectorAll('details[data-progress-key]')[0];details.open=false;details.ontoggle();button.focus();button.onclick();requests[2].resolve(data);await tick();
 assert.equal(doc.activeElement,button);assert.equal(panel.children.find(x=>x.tag==='button'),button);assert.equal(panel.querySelectorAll('details[data-progress-key]')[0],details);assert.equal(details.open,false);
+button.onclick();requests.at(-1).resolve({tasks:[
+ ...['RESERVED','RUNNING','STOPPING','RECONCILING','TERMINAL','unknown'].map((phase,i)=>({task_id:'phase-'+i,state:'OPEN',phase,waiting_reason:null,results:[]})),
+ {task_id:'waiting',state:'OPEN',phase:'RUNNING',waiting_reason:'WAIT_INPUT',results:[]},
+ {task_id:'cancelled',state:'CANCELLED',phase:'RUNNING',waiting_reason:null,results:[]},
+ {task_id:'verified',state:'verified',phase:'TERMINAL',waiting_reason:'WAIT_INPUT',results:[]},
+ {task_id:'untrusted',state:'unknown',phase:'RUNNING',waiting_reason:null,results:[]}
+]});await tick();
+for(const expected of ['Accepted, queued · phase-0','Running · phase-1','Stopping · phase-2','Reconciling · phase-3','Finished, result unverified · phase-4','Status not confirmed · phase-5','Waiting for action · waiting','Cancelled · cancelled','Result verified · verified','Status not confirmed · untrusted'])assert.ok(parent.textContent.includes(expected),expected);
+doc.documentElement.lang='zh';docListeners.get('mimi:language')();
+for(const expected of ['已接收，等待执行 · phase-0','正在执行 · phase-1','正在停止 · phase-2','正在核对执行状态 · phase-3','执行结束，结果未验证 · phase-4','状态未确认 · phase-5','等待处理 · waiting','已取消 · cancelled','结果已验证 · verified'])assert.ok(parent.textContent.includes(expected),expected);
+doc.documentElement.lang='en';button.onclick();requests.at(-1).resolve(data);await tick();details=panel.querySelectorAll('details[data-progress-key]')[0];details.open=false;details.ontoggle();button.focus();
 const n=requests.length;doc.documentElement.lang='zh';docListeners.get('mimi:language')();assert.equal(requests.length,n);assert.equal(doc.activeElement,button);assert.equal(button.textContent,'刷新进度');assert.match(parent.textContent,/用户目标 <b>原文<\/b>/);assert.equal(panel.querySelectorAll('details[data-progress-key]')[0].open,false);
 details=panel.querySelectorAll('details[data-progress-key]')[0];details.children[0].focus();doc.documentElement.lang='en';docListeners.get('mimi:language')();assert.equal(doc.activeElement,panel.querySelectorAll('details[data-progress-key]')[0].children[0]);
 requests[0].resolve({tasks:[{task_id:'first-task',state:'verified',results:[]}]});await tick();assert.doesNotMatch(parent.textContent,/first-task/);
