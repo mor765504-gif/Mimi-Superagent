@@ -217,7 +217,7 @@ class BridgeTest(unittest.TestCase):
                     task=store.get('tasks',tid); task['ui26_turn_ref']={'scope':list(scope),'operation_id':admitted['operation_id']}; store.put('tasks',tid,task)
                 options,_=build(core_host=SimpleNamespace(store=core),profile_host=profiles,native=runtime,scope=scope,workspace=repo,repo_id='local',state_dir=root,execution_profiles={'inherit':{}})
                 control=options['services']['workshop_control']
-                app=App(services=options['services']); app.set_auth_provider(lambda _:auth); hold_routes(app); redo_routes(app)
+                app=App(services={**options['services'],'mimi_profiles':profiles,'workshop_setup':{'configured':True,'repo_id':'local'}}); app.set_auth_provider(lambda _:auth); hold_routes(app); redo_routes(app)
                 snapshot=control.call('snapshot',{'repo_id':'local'},auth)
                 body=dict(repo_id='local',task_id=tid,attempt_id=current,expected_revision=snapshot['revision'],request_key='stop')
                 hold=dict(repo_id='local',task_id=tid,expected_revision=snapshot['revision'],request_key='hold',reason='test')
@@ -245,6 +245,8 @@ class BridgeTest(unittest.TestCase):
                         app.handle(Request('POST','/api/features/workshop_hold_stop/stop',{}, {},json=body))
                 stopped=app.handle(Request('POST','/api/features/workshop_hold_stop/stop',{}, {},json=body))[1]
                 self.assertEqual(stopped['state'],'STOP_REQUESTED'); self.assertFalse(stopped['confirmed'])
+                status=app.handle(Request('GET','/api/features/workshop_hold_stop/request-status',{'operation':['stop'],'task_id':[tid],'request_key':['stop']},{}))[1]
+                self.assertEqual(status['status'],'acknowledged')
                 self.assertEqual(stopped,control.call('stop',body,auth))
                 inspect=control.call('inspect',dict(body,request_key='inspect'),auth)
                 self.assertIn(inspect['attempts'][0]['state'],('RUNNING','STOPPING','TERMINAL'))
@@ -397,9 +399,15 @@ class BridgeTest(unittest.TestCase):
                 build(core_host=SimpleNamespace(store=core),profile_host=host,native=runtime,scope=scope,workspace=absent,repo_id='local',state_dir=root,execution_profiles={'inherit':{}})
             self.assertFalse((absent/'.git').exists())
             app=App(services={**options['services'],'org_formal':options['registry']})
+            app.services['mimi_profiles']=host;app.services['workshop_setup']={'configured':True,'repo_id':'local'}
             app.set_auth_provider(lambda request: auth if active[0] else None)
             for register in (redo_routes,hold_routes,formal_routes,actual_routes,acceptance_routes,delivery_routes,flags_routes): register(app)
             def request(method,path,data=None,query=None): return app.handle(Request(method,path,query or {},{},json=data))[1]
+            self.assertEqual(request('GET','/api/features/workshop_hold_stop/binding')['repo_id'],'local')
+            app.services['workshop_setup']={'configured':False,'reason':'WORKSHOP_WORKSPACE_UNCONFIGURED'}
+            unavailable=request('GET','/api/features/workshop_hold_stop/binding')
+            self.assertFalse(unavailable['configured']);self.assertIsNone(unavailable['repo_id'])
+            app.services['workshop_setup']={'configured':True,'repo_id':'local'}
             snap=request('GET','/api/features/workshop_redo/tasks')
             self.assertEqual(snap['tasks'][0]['spec']['task_id'],tid)
             self.assertEqual(snap['claims'][0]['owner_ref'],a['attempt_id'])
@@ -413,6 +421,8 @@ class BridgeTest(unittest.TestCase):
             result=request('POST','/api/features/workshop_redo/collect',body)
             self.assertEqual(result['operation_id'],pending['operation_id'])
             self.assertEqual(result['result']['verification'],'verified')
+            status=request('GET','/api/features/workshop_redo/request-status',query={'operation':['collect'],'task_id':[tid],'request_key':['collect']})
+            self.assertEqual(status['status'],'collected');self.assertEqual(status['operation_id'],result['operation_id'])
             self.assertEqual(result,request('POST','/api/features/workshop_redo/collect',body))
             runtime.record_native_event(dict(base,event_id='quiet',kind='execution_quiet'))
             from mimi_orchestration.contracts import stable_id
@@ -550,4 +560,5 @@ class BridgeTest(unittest.TestCase):
                 reopened_delivery['services']['workshop_control'].call('delivery.reconcile',dict(operation,repo_id='local'),auth)
             active[0]=False
             with self.assertRaises(Exception): request('GET','/api/features/workshop_redo/tasks')
+            with self.assertRaises(Exception): request('GET','/api/features/workshop_hold_stop/binding')
             cleanup(); conn.close(); core.close()

@@ -23,9 +23,12 @@ export function flagHTML(item, state, doc) {
   const effect = current?.action === 'redo' ? item.effects?.[current.decision_ref] : null;
   const recovery = redoDecisions(item).filter(d=>d.action==='redo' && unresolved(item.effects?.[d.decision_ref]));
   const expanded = state.expanded.has(item.incident_id);
-  const evidence = (item.evidence || []).map(e => `${e.evidence_id} · ${e.outcome} · ${(e.output_refs || []).join(' · ')}`);
-  return `<div class="flag" style="overflow-wrap:anywhere" data-u21-incident="${id}"><span class="k">${escape(item.kind)}</span>`+
-    `<b>${escape(item.task_id || t('未绑定任务','No task bound'))} · ${escape(item.attempt_id || t('未绑定尝试','No attempt bound'))}</b><p>${escape(item.claim)}</p>`+
+  const evidence = (item.evidence || []).length ? item.evidence.map(e => `${e.evidence_id} · ${e.outcome} · ${(e.output_refs || []).join(' · ')}`) : (item.evidence_refs || []).filter(Boolean);
+  const kinds={result_unverified:['结果未验证','Result unverified'],result_invalid:['结果无效','Result invalid'],execution_error:['执行错误','Execution error'],input_missed:['输入未送达','Input missed']};
+  const claims={'Native result remains unverified':['原生结果尚未验证','Native result remains unverified'],'Native result is invalid':['原生结果无效','Native result is invalid']};
+  const kind=kinds[item.kind]?t(...kinds[item.kind]):item.kind, claim=claims[item.claim]?t(...claims[item.claim]):item.claim;
+  return `<div class="flag" style="overflow-wrap:anywhere" data-u21-incident="${id}"><span class="k">${escape(kind)}</span>`+
+    `<b>${escape(item.task_id || t('未绑定任务','No task bound'))} · ${escape(item.attempt_id || t('未绑定尝试','No attempt bound'))}</b><p>${escape(claim)}</p>`+
     (expanded?`<ul>${evidence.map(e=>`<li>${escape(e)}</li>`).join('')}</ul>`:'')+
     `<button class="evbtn" data-act="flag-ev" data-id="${id}" aria-expanded="${expanded}">${expanded?t('收起证据','Hide evidence'):t(`看证据 · ${evidence.length} 条`,`View evidence · ${evidence.length}`)}</button>`+
     (current?`<p>${escape(actionText(current.action,doc))} · <code>${escape(current.decision_ref)}</code> · v${escape(current.version)}</p>`:'')+
@@ -90,17 +93,32 @@ function execute(payload, ctx, action) {
         const ref = payload.decision_ref ?? payload.dataset?.decisionRef ?? item.current?.decision_ref;
         const decision = redoDecisions(item).find(d=>d.decision_ref===ref && d.action==='redo');
         if (!decision || !unresolved(item.effects?.[ref])) throw known(ctx,'没有可恢复的原重做决定，请刷新后重试','No original redo decision to recover; refresh and retry');
+        const effect=item.effects[ref];
+        if(['unknown','dispatching'].includes(effect.status)){
+          const requestKey=effect.request?.request_key || effect.request_key;
+          if(!requestKey)throw known(ctx,'原请求标识不可用，请等待宿主核验','Original request identifier unavailable; await host verification');
+          const query=new URLSearchParams({operation:'redo',task_id:decision.task_id,request_key:requestKey});
+          const observed=await ctx.http(`/api/features/workshop_redo/request-status?${query}`);
+          if(!['started','pending'].includes(observed.status))throw known(ctx,'原重派结果未知，请继续查询','Original redo outcome unknown; continue checking');
+        }
         await ctx.http(PREFIX + '/redo', {method:'POST',body:{decision_ref:ref}});
       } else {
-        const key = `${id}:${item.version}:${action}`;
-        if (!s.requests.has(key)) s.requests.set(key, globalThis.crypto.randomUUID());
+        const key = [...s.uncertain].find(k=>k.startsWith(id+':') && k.endsWith(':'+action)) || `${id}:${item.version}:${action}`;
+        if (!s.requests.has(key)) {s.requests.set(key, globalThis.crypto.randomUUID());s.save();}
+        if(s.uncertain.has(key)){
+          const observed=await ctx.http(PREFIX+'/decisions?incident_id='+encodeURIComponent(id));
+          const found=(observed.history||[]).find(d=>d.request_key===s.requests.get(key));
+          if(!found)throw known(ctx,'原决定结果未知，请继续查询','Original decision outcome unknown; continue checking');
+          s.requests.delete(key);s.uncertain.delete(key);s.save();await refresh(ctx);return observed;
+        }
         const body = {request_key:s.requests.get(key),incident_id:id,expected_version:item.version};
         if (action === 'correct') {
           if (!item.current || item.current.action === 'correct') throw known(ctx,'没有可撤销的当前决定','No current decision to undo');
           Object.assign(body,{supersedes:item.current.decision_ref,reason:'用户撤销决定'});
         } else Object.assign(body,{action});
-        await ctx.http(PREFIX + (action==='correct'?'/corrections':'/decisions'),{method:'POST',body});
-        s.requests.delete(key);
+        try {await ctx.http(PREFIX + (action==='correct'?'/corrections':'/decisions'),{method:'POST',body});}
+        catch(error){if(!error.status || error.status>=500)s.uncertain.add(key);else if(['VERSION_CONFLICT','IDEMPOTENCY_CONFLICT'].includes(error.code)){s.requests.delete(key);s.uncertain.delete(key);}s.save();throw error;}
+        s.requests.delete(key);s.uncertain.delete(key);s.save();
       }
       await refresh(ctx);
     } catch(error) {
@@ -117,9 +135,13 @@ function execute(payload, ctx, action) {
 export default {
   id:'workshop_flags',
   async mount(ctx) {
-    const state = {items:[],expanded:new Set(),errors:new Map(),inflight:new Map(),requests:new Map(),loadError:null,loadEpoch:0,disposed:false};
+    const storage=ctx.auth?.principal && ctx.auth?.profile ? globalThis.sessionStorage : null;
+    const storageKey=`ui26.u21.${ctx.auth?.principal}.${ctx.auth?.profile}`;
+    let persisted={};try{persisted=JSON.parse(storage?.getItem(storageKey)||'{}');}catch{}
+    const state = {items:[],expanded:new Set(),errors:new Map(),inflight:new Map(),requests:new Map(Array.isArray(persisted.requests)?persisted.requests:[]),uncertain:new Set(Array.isArray(persisted.uncertain)?persisted.uncertain:[]),loadError:null,loadEpoch:0,disposed:false};
+    state.save=()=>{try{storage?.setItem(storageKey,JSON.stringify({requests:[...state.requests],uncertain:[...state.uncertain]}));}catch{}};
     states.set(ctx,state);
-    const doc=ctx.root?.ownerDocument;const onLanguage=()=>paint(ctx,true);doc?.addEventListener?.('mimi:language',onLanguage);
+    const doc=ctx.root?.ownerDocument;const onLanguage=()=>queueMicrotask(()=>{if(!state.disposed)paint(ctx);});doc?.addEventListener?.('mimi:language',onLanguage);
     const off = ctx.on('shell:render-panel',()=>paint(ctx));
     const offView = ctx.on('shell:view',()=>{void refresh(ctx);});
     // Fixture shell keeps the imported local navigation without render events.

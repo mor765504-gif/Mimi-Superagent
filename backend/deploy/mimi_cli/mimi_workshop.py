@@ -119,6 +119,7 @@ class NativeWorkshop:
         allowed = {'snapshot': {'repo_id'}, 'events': {'repo_id', 'after_seq', 'limit'},
                    'workshop_redo.tasks': {'repo_id'},
                    'workshop_redo.collect': {'repo_id', 'task_id', 'attempt_id', 'expected_version', 'request_key'},
+                   'workshop_request_status': {'repo_id','task_id','request_key','operation'},
                    'workshop_redo.redo': {'repo_id', 'task_id', 'attempt_id', 'expected_version', 'request_key', 'runner_ref', 'task_spec'},
                    'stop': {'repo_id', 'task_id', 'attempt_id', 'expected_revision', 'request_key'},
                    'hold': {'repo_id', 'task_id', 'expected_revision', 'request_key', 'reason', 'resume_rule'},
@@ -144,8 +145,58 @@ class NativeWorkshop:
         if operation in ('read_ui_incidents','read_ui_decisions','record_ui_decision','correct_ui_decision','resume_ui_redo'):
             return self.flags.call(operation,payload,identity)
         if operation.startswith('delivery.'):
+            if operation == 'delivery.reconcile':
+                _,visible,_,_,_=self._read(identity)
+                if payload.get('task_id') not in visible:
+                    raise WorkshopError(404,'TASK_NOT_FOUND','Task is unavailable')
+            if operation == 'delivery.describe':
+                view=self.delivery.call(operation,payload,identity)
+                if view.get('run_id'):
+                    opid=stable_id('native-delivery',list(self.scope),view['run_id'])
+                    with closing(sqlite3.connect(self.journal_path)) as db:
+                        row=db.execute('SELECT request FROM native_deliveries WHERE id=?',(opid,)).fetchone()
+                    if row:
+                        return self.delivery.call('delivery.reconcile',dict(json.loads(row[0]),repo_id=self.repo_id),identity)
+                return view
             return self.delivery.call(operation,payload,identity)
         revision, tasks, attempts, events, results = self._read(identity)
+        if operation == 'workshop_request_status':
+            task=tasks.get(payload.get('task_id')); key=payload.get('request_key'); kind=payload.get('operation')
+            if task is None: raise WorkshopError(404,'TASK_NOT_FOUND','Task is unavailable')
+            if not isinstance(key,str) or not 1<=len(key)<=200 or kind not in ('hold','resume','stop','redo','collect'):
+                raise WorkshopError(400,'INVALID_REQUEST','Operation and request key required')
+            if kind=='collect':
+                opid=stable_id('native-collect',list(self.scope),self.repo_id,key)
+                with closing(sqlite3.connect(self.journal_path)) as db:
+                    row=db.execute('SELECT request,response FROM collections WHERE id=?',(opid,)).fetchone()
+                if not row:return {'status':'unknown','request_key':key}
+                request=json.loads(row[0]);reply=json.loads(row[1])
+                if request.get('task_id')!=task['task_id']: raise WorkshopError(403,'WORKSHOP_FORBIDDEN','Request scope differs')
+                if reply.get('status')=='collected':
+                    current=attempts.get(task.get('current_attempt'))
+                    if not current or self._result(task,current,results,events)!=reply.get('result'):
+                        raise WorkshopError(409,'CURRENT_RESULT_CHANGED','Current receipt changed')
+                return {**reply,'request_key':key}
+            native_kind='workshop_redo.redo' if kind=='redo' else kind
+            opid=stable_id('native-control',list(self.scope),self.repo_id,native_kind,key)
+            with closing(sqlite3.connect(self.journal_path)) as db:
+                row=db.execute('SELECT plan FROM controls WHERE id=?',(opid,)).fetchone()
+            if not row:return {'status':'unknown','request_key':key}
+            plan=json.loads(row[0])
+            if plan.get('task_id')!=task['task_id']: raise WorkshopError(403,'WORKSHOP_FORBIDDEN','Request scope differs')
+            step='amend' if kind=='redo' else 'hold' if kind=='hold' or (kind=='resume' and plan.get('hold_mode')) else kind
+            decision_id=stable_id(plan['scope_ref'],plan['principal_ref'],'workshop:'+opid+':'+step)
+            with self.native.store.lock: decision=self.native.store.get('decisions',decision_id)
+            if not decision:return {'status':'unknown','request_key':key,'operation_id':opid}
+            if kind=='redo':
+                current=attempts.get(task.get('current_attempt'))
+                changed=bool(current and current['attempt_id']!=plan['attempt_id'])
+                belongs=bool(changed and current.get('generation')==plan['generation']+1 and task.get('revision')==plan['task_revision']+1)
+                started=bool(belongs and current.get('native_ref') and
+                    any(e.get('attempt_id')==current['attempt_id'] and e.get('kind')=='execution_started' and e.get('native_ref')==current['native_ref'] for e in events))
+                return {'status':'started' if started else 'unknown' if changed and not belongs else 'pending','request_key':key,'operation_id':opid,
+                        'task_id':task['task_id'],'attempt_id':current['attempt_id'] if started else None,'linked':False}
+            return {'status':'acknowledged','request_key':key,'operation_id':opid,'task_id':task['task_id']}
         observed_at = time.time()
         rows = []
         for t in tasks.values():
@@ -154,6 +205,7 @@ class NativeWorkshop:
                          'current_attempt_id': t.get('current_attempt'),
                          'state': 'NATIVE_' + str(t.get('disposition', 'UNKNOWN')), 'native_disposition': t.get('disposition'),
                          'waiting_reason': t.get('waiting_reason'), 'admission_held': bool(t.get('admission_held')),
+                         'hold_reason': t.get('hold_reason'), 'stop_requested': t.get('stop_requested') is True,
                          'operation_id': t['ui26_turn_ref']['operation_id']})
         projected_attempts = [dict(attempt_id=a['attempt_id'], task_id=a['task_id'], generation=a.get('generation'),
             runner_ref=tasks[a['task_id']].get('execution_profile_ref'), state=a.get('phase', 'UNKNOWN'),
@@ -168,7 +220,8 @@ class NativeWorkshop:
         snapshot['workers'] = [dict(attempt_id=a['attempt_id'], task_id=a['task_id'], repo_id=self.repo_id,
             generation=a['generation'], current=tasks[a['task_id']].get('current_attempt') == a['attempt_id'],
             executor=a['runner_ref'], model=None, state=a['state'], goal=tasks[a['task_id']].get('goal'),
-            input=None, output_refs=a['result_refs'], claims=[c for c in claims if c['owner_ref'] == a['attempt_id']], observed_at=observed_at)
+            input=None, output_refs=a['result_refs'], quiet=a['quiet'], stop_requested=tasks[a['task_id']].get('stop_requested') is True,
+            claims=[c for c in claims if c['owner_ref'] == a['attempt_id']], observed_at=observed_at)
             for a in projected_attempts]
         if operation == 'events':
             start, limit = payload.get('after_seq', 0), payload.get('limit', 100)

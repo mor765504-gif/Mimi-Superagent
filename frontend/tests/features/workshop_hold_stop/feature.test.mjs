@@ -39,6 +39,17 @@ test('native exports, state and unknown values remain truthful', () => {
   assert.match(workerDetail(workers[0], snap, {error: '查询未获确认'}), /UNKNOWN · 仍占资源/);
 });
 
+test('native terminal, quiet and stop intent remain distinct',()=>{
+  const terminal=snapshot('TERMINAL'); terminal.workers[0].quiet=false;
+  assert.equal(projectWorkers(terminal)[0].st,'wait');
+  terminal.workers[0].stop_requested=true;
+  assert.equal(projectWorkers(terminal)[0].st,'cancel');
+  terminal.workers[0].quiet=true;
+  const worker=projectWorkers(terminal)[0];assert.equal(worker.st,'done');
+  assert.match(workerDetail(worker,terminal),/停止请求已记录 · 静默已确认/);
+  assert.doesNotMatch(workerDetail(worker,terminal),/已停 · 退出已确认/);
+});
+
 test('stop paints request pending then CANCEL_REQUESTED and pins original attempt across navigation', async () => {
   let resolve;
   const gate = new Promise(r => {resolve = r;});
@@ -49,10 +60,11 @@ test('stop paints request pending then CANCEL_REQUESTED and pins original attemp
   });
   await h.controller.refresh();
   const stopping = h.controller.operate('stop', {id: 'attempt-a'});
-  assert.equal(h.draws.at(-1)[0].phase, 'sending');
+  assert.equal(h.draws.at(-1)[0].phase, 'preparing');
   // A read for another UI selection completes before the original mutation.
   await h.controller.refresh();
   resolve(); await stopping;
+  assert.ok(h.draws.some(draw => draw.some(item => item.phase === 'sending')));
   const mutation = h.requests.find(r => r.options);
   assert.equal(mutation.options.body.attempt_id, 'attempt-a');
   assert.equal(mutation.options.body.expected_revision, 4);
@@ -80,6 +92,19 @@ test('failed cancel remains visible, never emits successful receipt', async () =
   assert.equal(h.controller.state().snapshot.workers[0].state, 'RUNNING');
   assert.equal(h.controller.state().pending.get('attempt-a').phase, 'error');
   assert.equal(h.emissions.filter(([name]) => name === 'workshop:receipt').length, 0);
+});
+
+test('unknown stop is resolved by same-key status read, never blind repost',async()=>{
+  let posts=0,statusKey=null;
+  const ctx={auth:{authenticated:true,principal:'p',profile:'default'},http:async(path,options)=>{
+    if(path.includes('/request-status?')){statusKey=new URL('http://local'+path).searchParams.get('request_key');return {status:'acknowledged'};}
+    if(!options)return path.includes('/events?')?{events:[]}:snapshot();
+    posts++;throw Object.assign(new Error('lost'),{status:503});
+  },prototype:{set(){}},emit(){}};
+  const c=createController(ctx,{repoId:'r'});await c.refresh();
+  await assert.rejects(c.operate('stop',{id:'attempt-a'}),/lost/);
+  const recovered=await c.operate('stop',{id:'attempt-a'});
+  assert.equal(recovered.state,'STOP_REQUESTED');assert.ok(statusKey);assert.equal(posts,1);
 });
 
 test('hold sends real task id, reason, resume rule and observed revision', async () => {

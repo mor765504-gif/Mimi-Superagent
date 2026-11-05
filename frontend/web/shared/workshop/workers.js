@@ -11,19 +11,22 @@ export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, x =>
 export function projectWorkers(snapshot) {
   return (snapshot.workers || []).map(w => ({...w, id: w.attempt_id, pkg: w.task_id,
     model: w.model ?? '模型未知', model_missing: w.model == null, t: new Date(w.observed_at * 1000).toLocaleString(),
-    st: w.state === 'UNKNOWN' ? 'unknown' : w.state === 'CANCEL_REQUESTED' ? 'cancel' :
-      TERMINAL.has(w.state) ? 'done' : 'run', what: LABELS[w.state] ?? w.state}));
+    st: w.quiet === true ? 'done' : w.stop_requested || w.state === 'CANCEL_REQUESTED' ? 'cancel' :
+      w.state === 'TERMINAL' ? 'wait' : w.state === 'RUNNING' ? 'run' : TERMINAL.has(w.state) ? 'done' : 'unknown',
+    what: w.stop_requested ? (w.quiet===true?'停止请求已记录 · 静默已确认':'停止请求已记录 · 等待静默确认') : w.state==='TERMINAL' ? (w.quiet===true?'静默已确认':'终止结果已见，等待静默确认') : LABELS[w.state] ?? w.state}));
 }
 export function workerDetail(worker, snapshot, pending, events = []) {
   const e = escapeHTML, id = e(worker.attempt_id), task = e(worker.task_id);
   const busy = ['sending', 'refreshing'].includes(pending?.phase);
   const label = pending?.phase === 'sending' ? '请求中…' :
+    pending?.state==='STOP_REQUESTED' || worker.stop_requested ? (worker.quiet===true?'停止请求已记录 · 静默已确认':'停止请求已记录 · 等待静默确认') :
+    worker.state==='TERMINAL' ? (worker.quiet===true?'静默已确认':'终止结果已见，等待静默确认') :
     worker.state === 'UNKNOWN' || pending?.state === 'UNKNOWN' ? LABELS.UNKNOWN :
     pending?.state === 'CANCEL_REQUESTED' && !TERMINAL.has(worker.state) ? LABELS.CANCEL_REQUESTED :
     LABELS[worker.state] ?? worker.state;
   const button = (act, text, english) => `<button data-act="${act}" data-id="${id}" data-task-id="${task}"${busy ? ' disabled' : ''}>${ui(text,english)}</button>`;
   return `<div class="d-meta">${worker.model_missing ? ui('模型未知','Model unknown') : e(worker.model)} · ${e(worker.t)}</div>
-    <div class="d-title" role="status">${label==='请求中…'?ui(label,'Requesting…'):Object.values(LABELS).includes(label)?ui(label,LABEL_EN[Object.keys(LABELS).find(k=>LABELS[k]===label)]):e(label)}</div>${pending?.error ? `<p class="ro" role="alert">${e(pending.error.replace(/；请继续查询确认$/, ''))}${pending.error.endsWith('；请继续查询确认')?ui('；请继续查询确认','; continue checking to confirm'):''}</p>` : ''}<p class="d-p">${e(worker.goal)}</p>
+    <div class="d-title" role="status">${label==='请求中…'?ui(label,'Requesting…'):label==='静默已确认'?ui(label,'Quiet confirmed'):label==='终止结果已见，等待静默确认'?ui(label,'Terminal result observed; awaiting quiet'):label==='停止请求已记录 · 静默已确认'?ui(label,'Stop requested · quiet confirmed'):label==='停止请求已记录 · 等待静默确认'?ui(label,'Stop requested · awaiting quiet'):Object.values(LABELS).includes(label)?ui(label,LABEL_EN[Object.keys(LABELS).find(k=>LABELS[k]===label)]):e(label)}</div>${pending?.error ? `<p class="ro" role="alert">${e(pending.error.replace(/；请继续查询确认$/, ''))}${pending.error.endsWith('；请继续查询确认')?ui('；请继续查询确认','; continue checking to confirm'):''}</p>` : ''}<p class="d-p">${e(worker.goal)}</p>
     <p class="ro">${task} / ${id} · generation ${e(worker.generation)}${worker.current ? '' : ui(' · 历史 attempt',' · historical attempt')}</p>
     <div class="three two">${button('workshop:inspect', '继续查询','Continue checking')}${button('wstop', '停止 Worker','Stop worker')}</div>
     <p class="ro">${worker.claims.length ? ui(`仍占用 ${worker.claims.length} 项资源`,`${worker.claims.length} resources still claimed`) : ui('当前资源声明为空','No resources currently claimed')}${ui('；仅可信退出回执可确认停止。','; only a trusted exit receipt confirms that it stopped.')}</p>

@@ -50,15 +50,16 @@ test('real owner action uses CAS/idempotency payload and coalesces concurrent cl
  assert.equal(h.flags[0].st,'ok');h.dispose();
 });
 
-test('ambiguous failure retries identical request_key and never optimistically closes',async()=>{
- const h=await harness();const writes=[];
+test('ambiguous failure reads same request before any retry and never optimistically closes',async()=>{
+ const h=await harness();const writes=[],reads=[];
  h.ctx.http=async(path,options)=>{
-  if (!options) return {incidents:h.rows.items};
+  if (!options) {reads.push(path);return path.includes('/decisions?')?{history:[]}:{incidents:h.rows.items};}
   writes.push(options.body);
   throw new Error('reply lost');
  };
- for(let n=0;n<2;n++) await assert.rejects(feature.actions.flag({id:'canonical-incident',dataset:{v:'redo'}},h.ctx),/reply lost/);
- assert.deepEqual(writes[0],writes[1]);
+ await assert.rejects(feature.actions.flag({id:'canonical-incident',dataset:{v:'redo'}},h.ctx),/reply lost/);
+ await assert.rejects(feature.actions.flag({id:'canonical-incident',dataset:{v:'redo'}},h.ctx),/结果未知/);
+ assert.equal(writes.length,1);assert.ok(reads.some(x=>x.includes('/decisions?')));
  assert.equal(h.flags[0].st,null);h.dispose();
 });
 
@@ -115,9 +116,10 @@ test('a synchronous local rejection clears in-flight state for the next real act
 
 test('corrected unresolved history exposes recovery of the original decision',async()=>{
  const h=await harness();
- const redo={action:'redo',decision_ref:'original-ref',version:1};
+ const redo={action:'redo',decision_ref:'original-ref',version:1,task_id:'task-real'};
  const correction={action:'correct',decision_ref:'correction-ref',version:2,supersedes:'original-ref'};
- h.rows.items[0]={...h.rows.items[0],version:2,current:correction,history:[redo,correction],effects:{'original-ref':{status:'unknown'}}};
+ h.rows.items[0]={...h.rows.items[0],version:2,current:correction,history:[redo,correction],effects:{'original-ref':{status:'unknown',request_key:'original-key'}}};
+ const originalHttp=h.ctx.http;h.ctx.http=async(path,options)=>path.includes('/request-status?')?{status:'started'}:originalHttp(path,options);
  await h.events.get('shell:view')();await new Promise(resolve=>setImmediate(resolve));
  const html=flagHTML(h.rows.items[0],{expanded:new Set(),errors:new Map()});
  assert.match(html,/data-act="flag-redo-retry"[^>]*data-decision-ref="original-ref"/);

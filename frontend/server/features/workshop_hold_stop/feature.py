@@ -5,6 +5,31 @@ from server.shared.workshop_control import WorkshopError
 def register(app):
     from server.shared.transport import ApiError
 
+    @app.route('GET', '/api/features/workshop_hold_stop/binding')
+    def binding(request):
+        profiles = app.services.get('mimi_profiles')
+        if profiles is None:
+            raise ApiError(503, 'WORKSHOP_BINDING_UNAVAILABLE', 'Trusted profile host is not configured')
+        profiles.scope(request.auth)
+        setup = app.services.get('workshop_setup')
+        if not isinstance(setup, dict):
+            raise ApiError(503, 'WORKSHOP_BINDING_UNAVAILABLE', 'Trusted workshop setup is not configured')
+        return {'configured': setup.get('configured') is True,
+                'repo_id': setup.get('repo_id') if setup.get('configured') is True else None,
+                'reason': setup.get('reason')}
+
+    @app.route('GET', '/api/features/workshop_hold_stop/request-status')
+    def request_status(request):
+        if set(request.query) != {'operation','task_id','request_key'} or any(len(v)!=1 or not v[0] for v in request.query.values()):
+            raise ApiError(400,'INVALID_REQUEST','Operation, task and request key required')
+        profiles=app.services.get('mimi_profiles')
+        if profiles is None: raise ApiError(503,'WORKSHOP_BINDING_UNAVAILABLE','Trusted profile host is not configured')
+        profiles.scope(request.auth)
+        setup=app.services.get('workshop_setup') or {}
+        if setup.get('configured') is not True or not setup.get('repo_id'):
+            raise ApiError(503,'WORKSHOP_BINDING_UNAVAILABLE','Trusted workspace is not configured')
+        return call(request,'workshop_request_status',{'repo_id':setup['repo_id'],**{k:v[0] for k,v in request.query.items()}})
+
     def call(request, operation, payload):
         port = app.services.get('workshop_control')
         if port is None:
