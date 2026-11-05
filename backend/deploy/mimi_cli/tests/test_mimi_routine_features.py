@@ -1,0 +1,95 @@
+"""Controlled native Hermes cron + real Core; no external service calls."""
+import asyncio
+from datetime import datetime, timedelta, timezone
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+
+class NativeRoutineLifecycle(unittest.IsolatedAsyncioTestCase):
+    async def test_native_job_and_core(self):
+        from cron import jobs
+        from gateway.config import GatewayConfig
+        from gateway.run import GatewayRunner
+        from assisthub_core.store import Store
+        from assisthub_core.service_host import CoreServiceHost
+        from server.shared.ui26_host import create_application
+        from deploy.mimi_cli.mimi_routine_features import RoutineFeatures
+        from deploy.hermes import ui26_routines_hook
+        root = Path(os.environ['ROUTINE_TEST_STATE'])
+        home = root/'home'; home.mkdir(exist_ok=True); (home/'scripts').mkdir(exist_ok=True)
+        (home/'scripts/job.py').write_text("from pathlib import Path\nimport time\nPath(" + repr(str(root/'started')) + ").write_text('started')\ntime.sleep(2)\nprint('controlled native cron result')\n")
+        now = datetime.now(timezone.utc)
+        job = jobs.create_job(prompt='Controlled cron', schedule=(now+timedelta(seconds=2)).isoformat(),
+            deliver='local', script='job.py', no_agent=True)
+        jid = job['id']
+        active = [True]
+        auth = {'authenticated':True,'principal':'owner','profile':'default','allowed_seats':[],'allowed_sessions':[]}
+        def identity(selector): return dict(auth) if active[0] and selector == 'live-owner' else None
+        def request(path, method='GET', body=None):
+            if path.endswith('/pause'): jobs.pause_job(jid)
+            elif path.endswith('/resume'): jobs.resume_job(jid)
+            if path.startswith('/api/jobs?'): return {'jobs':jobs.list_jobs(include_disabled=True)}
+            return {'job':jobs.get_job(jid)}
+        binding = dict(provider='hermes',job_id=jid,principals=['owner'],profile='default',timezone='UTC',history_complete=False)
+        features = RoutineFeatures(home=home, request=request, bindings=[binding], producer_selector='producer')
+        store = Store(root/'core.db',root/'blobs');host = CoreServiceHost(store,scopes={})
+        app = create_application(host,root=Path(__file__).resolve().parents[4]/'frontend',
+            identity_for=identity,verify_session=lambda _: 'live-owner',native_for=lambda _:None,
+            selectors={('owner','default'):'live-owner'},**features.options)
+        runner = GatewayRunner(GatewayConfig()); runner._primary_profile_name = 'default'
+        svc = app.services['routines_guard']
+        payload = dict(provider='hermes',job_id=jid,expected_version=0,request_key='pause',enabled=False)
+        paused = svc.call('set_enabled',payload,auth); self.assertFalse(paused['enabled'])
+        payload.update(expected_version=1,request_key='resume',enabled=True)
+        resumed = svc.call('set_enabled',payload,auth); self.assertTrue(resumed['enabled'])
+        guard = svc.call('set_guard',dict(provider='hermes',job_id=jid,expected_version=2,request_key='guard',mode='snooze'),auth)
+        self.assertEqual(guard['guard']['mode'],'snooze')
+        await asyncio.sleep(3)
+        try:
+            await features.start(runner,app.services)
+            for _ in range(150):
+                if (root/'started').exists(): break
+                await asyncio.sleep(.1)
+            self.assertTrue((root/'started').exists())
+            active[0] = False
+            with self.assertRaises(PermissionError): features._hook.tick()
+            denied = host.call('ui26_routines',dict(selector='producer',operation='list',args={}),privileged=True)
+            self.assertEqual(denied['routine_error']['code'], 'ROUTINE_FORBIDDEN')
+            active[0] = True
+            closing = asyncio.create_task(features.close())
+            await asyncio.sleep(.2)
+            self.assertFalse(closing.done(), 'accepted job must finish before shutdown')
+            await closing
+            for _ in range(300):
+                await asyncio.sleep(.1)
+                view = app.services['routines_guard'].call('get',dict(provider='hermes',job_id=jid),auth)
+                if view['observed_run_count']: break
+            self.assertEqual(view['observed_run_count'],1,view)
+            self.assertIsNone(view['run_count'])
+            self.assertEqual(view['coverage'], 'lower_bound')
+            self.assertTrue(view['last_result_ref'])
+            result = app.services['routines_guard'].call('result',dict(provider='hermes',job_id=jid,run_id=view['runs'][0]['run_id']),auth)
+            self.assertIn('controlled native cron result',result['result']['text'])
+            self.assertEqual(svc.call('quota_access',{},auth), {'authorized': True})
+            self.assertEqual(svc.usage(auth)['items'], [])
+            persisted = svc.call('get',dict(provider='hermes',job_id=jid),auth)
+            self.assertEqual(persisted['guard']['mode'], 'snooze')
+            self.assertFalse(ui26_routines_hook._HOOK)
+        finally:
+            active[0] = True
+            await features.close()
+            if runner._session_db is not None: await runner._session_db.close()
+            host.material_authority.close();store.close()
+        reopened = Store(root/'core.db',root/'blobs'); host2 = CoreServiceHost(reopened,scopes={})
+        try:
+            app2 = create_application(host2,root=Path(__file__).resolve().parents[4]/'frontend',
+                identity_for=identity,verify_session=lambda _: 'live-owner',native_for=lambda _:None,
+                selectors={('owner','default'):'live-owner'},**features.options)
+            reloaded = app2.services['routines_guard'].call('get',dict(provider='hermes',job_id=jid),auth)
+            self.assertEqual(reloaded['observed_run_count'],1)
+            self.assertEqual(reloaded['guard']['mode'],'snooze')
+            self.assertTrue(reloaded['last_result_ref'])
+        finally:
+            host2.material_authority.close();reopened.close()
