@@ -101,6 +101,7 @@ def test_managed_child_approval_on_real_native_http(script, expected, tmp_path):
     with tempfile.TemporaryDirectory(prefix='mca-',dir='/tmp') as directory:
         root=Path(directory).resolve();root.chmod(0o700)
         for name in ('kernel','native-tools'):(root/name).symlink_to(Path(fixture)/name,target_is_directory=True)
+        setup=root/'mimi-setup.json';setup.write_bytes((Path(fixture)/'mimi-setup.json').read_bytes());setup.chmod(0o600)
         auth=root/'authority';auth.mkdir(mode=0o700)
         for name in ('issuer.key','local-password','native-bearer'):
             p=auth/name;p.write_text('test-only-'+name+'-'+'x'*40);p.chmod(0o600)

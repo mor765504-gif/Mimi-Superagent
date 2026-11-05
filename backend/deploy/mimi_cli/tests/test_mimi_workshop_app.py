@@ -16,6 +16,7 @@ class WorkshopAppTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='workshop-product-',dir='/tmp') as name:
             root=Path(name).resolve(); root.chmod(0o700)
             for name in ('kernel','native-tools'): (root/name).symlink_to(source/name,target_is_directory=True)
+            setup=root/'mimi-setup.json'; setup.write_bytes((source/'mimi-setup.json').read_bytes()); setup.chmod(0o600)
             auth=root/'authority'; auth.mkdir(mode=0o700)
             for name in ('issuer.key','local-password','native-bearer'):
                 f=auth/name; f.write_text('controlled-'+name+'-'+'x'*40); f.chmod(0o600)
