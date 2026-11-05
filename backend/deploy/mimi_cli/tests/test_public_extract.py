@@ -217,9 +217,9 @@ print(json.dumps(origins, sort_keys=True))
             for plugin,name in profile_members})
         # B15 + School leaves and current Core lifecycle dependencies.
         # Frozen 173 Student leaves; current invocation dependencies are separate.
-        self.assertEqual(len(PATHS), 396)
+        self.assertEqual(len(PATHS), 417)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 402)
+        self.assertEqual(len(compiled), 423)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],

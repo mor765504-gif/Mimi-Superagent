@@ -7,6 +7,28 @@ import tempfile
 import unittest
 
 
+class ReconciliationThreadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reconcile_preserves_context_and_does_not_block_loop(self):
+        import contextvars
+        import threading
+        from deploy.mimi_cli.mimi_routine_features import _reconcile
+        marker = contextvars.ContextVar('test_profile')
+        marker.set('default')
+        started, release = threading.Event(), threading.Event()
+        def sync_work():
+            started.set()
+            if not release.wait(5): raise RuntimeError('test worker timed out')
+            return marker.get()
+        task = asyncio.create_task(_reconcile(sync_work))
+        try:
+            self.assertTrue(await asyncio.to_thread(started.wait, 2))
+            await asyncio.wait_for(asyncio.sleep(.01), 1)
+            self.assertFalse(task.done())
+        finally:
+            release.set()
+        self.assertEqual(await task, 'default')
+
+
 class NativeRoutineLifecycle(unittest.IsolatedAsyncioTestCase):
     async def test_native_job_and_core(self):
         from cron import jobs

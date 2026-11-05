@@ -28,11 +28,13 @@ class MimiKernel:
         from deploy.hermes.ui26_native_turn import configure, NativeLineageServer
         from assisthub_core.ui26_native_turn_transport import NativeTurnClient
         try:
-            self.runner = GatewayRunner(GatewayConfig())
+            self.runner = GatewayRunner(GatewayConfig(multiplex_profiles=True))
             self.runner._primary_profile_name = 'default'
             if self.runner._session_db is None:
                 raise RuntimeError('kernel_session_database_unavailable')
-            db = getattr(self.runner._session_db, '_db', self.runner._session_db)
+            from .mimi_context_features import session_dbs
+            databases = session_dbs(self.runner)
+            db = databases['default']
             with db._lock:
                 migrate(db._conn)
                 db._conn.commit()
@@ -44,7 +46,7 @@ class MimiKernel:
             self.adapter.gateway_runner = self.runner
             configure(self.adapter, client=NativeTurnClient(path=self.core_socket,
                 core_uid=os.getuid()), owner=self.owner)
-            self.lineage = await NativeLineageServer(session_dbs={'default': db},
+            self.lineage = await NativeLineageServer(session_dbs=databases,
                 path=self.lineage_socket, core_uid=os.getuid(), socket_recovery=self.socket_recovery).start()
             if not await self.adapter.connect():
                 raise RuntimeError('kernel_api_start_failed')
@@ -81,12 +83,12 @@ class MimiKernel:
                 errors.append(error)
             else:
                 self.lineage = None
-        if self.runner is not None and self.lineage is None:
+        if self.runner is not None and self.lineage is None and self.adapter is None:
             from mimi_orchestration.gateway import stop_gateway
             try:
                 await stop_gateway(self.runner)
-                if self.runner._session_db is not None:
-                    await self.runner._session_db.close()
+                from .mimi_context_features import close_profile_handles
+                close_profile_handles(self.runner)
             except Exception as error:
                 errors.append(error)
             else:

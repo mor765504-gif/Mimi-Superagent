@@ -263,6 +263,7 @@ class RealProductRuntime(unittest.TestCase):
                 path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)
             for name in ('kernel','native-tools'):
                 (root/name).symlink_to(fixture/name,target_is_directory=True)
+            setup=root/'mimi-setup.json'; setup.write_text((fixture/'mimi-setup.json').read_text()); setup.chmod(0o600)
             authority=root/'authority';authority.mkdir(mode=0o700)
             for name in ('issuer.key','local-password','native-bearer'):
                 path=authority/name;path.write_text('test-only-'+name+'-'+'x'*40);path.chmod(0o600)

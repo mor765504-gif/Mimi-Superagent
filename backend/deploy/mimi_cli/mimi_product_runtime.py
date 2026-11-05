@@ -17,7 +17,7 @@ class ProductRuntime:
         self.frontend = Path(frontend_root).expanduser().resolve()
         self.config_path = Path(config_path).expanduser().resolve()
         self.core = self.invocation = self.attached = self.kernel = self.enterprise = None
-        self.loop = self.thread = self.ui_cleanup = None
+        self.loop = self.thread = self.ui_cleanup = self.routines = None
         self.alive = False
         self.mcp_started = False
         self.environment = {}
@@ -122,6 +122,36 @@ class ProductRuntime:
             from .native_attach import attach
             from .mimi_kernel import MimiKernel
             grant = dict(owner_ref='owner', scope='shared', read=True, write=True)
+            from .mimi_context_features import prepare_profiles
+            prepare_profiles(home, backend, root/'host.sock', grant)
+            # Later MCP projection must retain the prepared context and memory settings.
+            projection = yaml.safe_load(config_file.read_text())
+            # Multiplexed native requests resolve credentials in the selected
+            # profile's own private dotenv, never from the process environment.
+            from dotenv import dotenv_values
+            for profile_home in (home, home/'profiles/ai-daily'):
+                env_path = profile_home/'.env'
+                if env_path.is_symlink(): raise ValueError('profile_env_symlink_forbidden')
+                if env_path.exists():
+                    prior = self._private(env_path)
+                    values = dotenv_values(env_path)
+                else:
+                    prior, values = '', {}
+                required = {'API_SERVER_KEY': bearer, provider_keys[config['provider']]: key}
+                if any(name in values and values[name] != value for name, value in required.items()):
+                    raise ValueError('profile_env_credential_conflict')
+                missing = {name:value for name,value in required.items() if name not in values}
+                if missing:
+                    fd, temporary = tempfile.mkstemp(prefix='.profile-env-', dir=profile_home)
+                    try:
+                        with os.fdopen(fd, 'w') as out:
+                            out.write(prior + ('\n' if prior else ''))
+                            for name, value in missing.items():
+                                out.write(name + '=' + json.dumps(value) + '\n')
+                            out.flush(); os.fsync(out.fileno())
+                        os.replace(temporary, env_path)
+                    finally:
+                        if os.path.exists(temporary): os.unlink(temporary)
             from .mimi_enterprise import MimiEnterprise
             self.enterprise = MimiEnterprise(root, 'owner', 'default', account)
             self.core = CoreServer(root/'core.db', root/'blobs', root/'core.sock',
@@ -179,14 +209,14 @@ class ProductRuntime:
             origin = 'http://127.0.0.1:'+str(port)
             cfg = dict(principal='owner', core_profile='default', browser_token_file=str(auth/'local-password'),
                 issuer_id='mimi-local', issuer_key_file=str(auth/'issuer.key'), config_revision='1',
-                bindings={'mimi':'default'}, profiles={name:dict(origin=origin, bearer_file=str(auth/'native-bearer')) for name in ('default','ai-daily')},
+                bindings={'mimi':'default'}, profiles={name:dict(origin=origin+'/p/'+name, bearer_file=str(auth/'native-bearer')) for name in ('default','ai-daily')},
                 core_turn_socket=str(root/'turn.sock'), native_lineage_socket=str(root/'lineage.sock'),
                 native_uid=os.getuid(), ai_daily_feed=config.get('ai_daily_feed','network'))
             from server.features.target_role.hermes import HermesClient
             from deploy.mimi_cli.ui26_host import NativeTransport
             from deploy.hermes.ui26_routines import HermesJobs
             from adapters.multimodal.ui26_materials import HermesMessageReader
-            client = HermesClient(origin, {'Authorization':'Bearer '+bearer})
+            client = HermesClient(origin+'/p/default', {'Authorization':'Bearer '+bearer})
             scope=('owner','default')
             app_holder = {}
             def run_identity(run):
@@ -204,8 +234,13 @@ class ProductRuntime:
                                message_reader=HermesMessageReader(lambda method,path:client.open(method,path))),
                 approval=dict(transport=NativeTransport(client), action_bindings={},
                               native_adapter=self.kernel.adapter, identity_for_run=run_identity),
-                notification=dict(spool_dir=root/'outbox', hermes_get=lambda path:client.open('GET',path), channels={}),
-                routine_providers={'hermes':HermesJobs(lambda path,method='GET',body=None:client.open(method,path,body))})
+                notification=dict(spool_dir=root/'outbox', hermes_get=lambda path:client.open('GET',path), channels={}))
+            from .mimi_routine_features import RoutineFeatures
+            self.routines = RoutineFeatures(home=home, request=lambda path,method='GET',body=None:client.open(method,path,body),
+                bindings=config.get('routine_bindings', []), producer_selector='mimi-routine-producer')
+            if set(options) & set(self.routines.options):
+                raise ValueError('duplicate_routine_options')
+            options.update(self.routines.options)
             extra = self.enterprise.application_options(self.kernel, self.invocation, lambda: identity if self.alive else None)
             services = extra.pop('services')
             if set(options) & set(extra) or set(options.get('services', {})) & set(services):
@@ -233,6 +268,7 @@ class ProductRuntime:
                     finally: prior_cleanup()
                 self.ui_cleanup = cleanup_personal
             self.enterprise.bind_application(app)
+            self._async(self.routines.start(self.kernel.runner, app.services))
             from deploy.mimi_cli.mimi_progress import install_managed_progress
             progress_cleanup = install_managed_progress(
                 app, core_host=self.core.services, profile_host=app.services['mimi_profiles'],
@@ -261,7 +297,14 @@ class ProductRuntime:
             app.services['browser_runtime'] = browser
             browser_prior_cleanup = self.ui_cleanup
             def cleanup_browser():
-                browser.close()
+                try:
+                    browser.close()
+                except BaseException as browser_error:
+                    try:
+                        browser_prior_cleanup()
+                    except BaseException as cleanup_error:
+                        raise BaseExceptionGroup('browser and UI cleanup failed', [browser_error, cleanup_error])
+                    raise
                 browser_prior_cleanup()
             self.ui_cleanup = cleanup_browser
             return app
@@ -271,6 +314,9 @@ class ProductRuntime:
             raise
 
     def close(self):
+        # Finish accepted jobs before releasing UI, kernel or Core ownership.
+        if self.routines is not None:
+            self._async(self.routines.close()); self.routines = None
         # Do not close the Store if a bridge or native shutdown reports failure.
         if self.ui_cleanup is not None:
             self.ui_cleanup(); self.ui_cleanup = None

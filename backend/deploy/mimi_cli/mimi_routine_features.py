@@ -12,6 +12,19 @@ import asyncio
 from pathlib import Path
 
 
+async def _reconcile(function, *args, **kwargs):
+    """Run synchronous Core/HTTP work off-loop, retaining profile context.
+
+    A cancelled caller must still join the worker before releasing hook ownership.
+    """
+    worker = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        await worker
+        raise
+
+
 class RoutineFeatures:
     def __init__(self, *, home, request, bindings, producer_selector, browser_selector='live-owner'):
         if not callable(request) or not isinstance(producer_selector, str) or not producer_selector or producer_selector == browser_selector:
@@ -51,11 +64,11 @@ class RoutineFeatures:
                 raise ValueError('patched_native_routine_hooks_required: ' + relative)
         if get_hermes_home().resolve() != self.home or getattr(runner, '_primary_profile_name', None) != 'default':
             raise ValueError('owned_default_native_profile_required')
-        hook = native_routine_hook(services, producer_selector=self.producer_selector, home=self.home, job_ids=self.job_ids)
+        hook = await _reconcile(native_routine_hook, services, producer_selector=self.producer_selector, home=self.home, job_ids=self.job_ids)
         hooks.configure(hook)
         self._hook = hook
         try:
-            hook.tick()
+            await _reconcile(hook.tick)
             self._lifecycle = _start_gateway_start_cron_and_housekeeping(runner)
         except BaseException:
             with hooks._FACTORY_LOCK:
@@ -77,7 +90,7 @@ class RoutineFeatures:
         # Keep the event loop, Core and hook alive while accepted jobs finish.
         while ticker.is_alive() or housekeeping.is_alive() or get_running_job_ids():
             await asyncio.sleep(0.1)
-        self._hook.tick()
+        await _reconcile(self._hook.tick)
         with hooks._FACTORY_LOCK:
             if hooks._HOOK is not self._hook:
                 raise RuntimeError('native_routine_hook_ownership_lost')
