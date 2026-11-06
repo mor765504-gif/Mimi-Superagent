@@ -548,7 +548,7 @@ class Runtime:
             await asyncio.to_thread(validate_ref, getattr(policy, 'runner', None), ref)
 
     async def _execute(self, action):
-        # wait_for schedules this coroutine after the INFLIGHT transaction.
+        # pump schedules an explicit Task after the INFLIGHT transaction.
         # Fence again in this actual dispatch turn, before any adapter invocation.
         with self.store.lock:
             self.store.check_writer(self.writer_epoch)
@@ -692,7 +692,10 @@ class Runtime:
                     fresh.update(state='INFLIGHT', epoch=self.writer_epoch)
                     self.store.put('actions', fresh['action_id'], fresh)
                 try:
-                    answer = await asyncio.wait_for(self._execute(fresh), self.action_timeout)
+                    # Python 3.11+ wait_for can await a coroutine inline. Explicit
+                    # scheduling preserves the dispatch-turn writer fence.
+                    dispatch = asyncio.create_task(self._execute(fresh))
+                    answer = await asyncio.wait_for(dispatch, self.action_timeout)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:

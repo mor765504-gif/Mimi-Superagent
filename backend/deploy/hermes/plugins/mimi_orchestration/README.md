@@ -1,8 +1,10 @@
 # Gateway-owned managed orchestration
 
 Candidate implementation for Hermes `c07501ec411b5364e5b12b7258c25a6a4c758545`.
-Disabled unless the existing profile config enables it. No CLI worker, new service,
-new database, provider default, or permission bypass is introduced.
+Disabled unless the existing profile config enables it. Native Hermes remains the
+unchanged default execution kind. A private host may now explicitly register CLI
+process profiles through ProductRuntime; no extra scheduler/database, provider
+default, automatic approval or permission bypass is introduced.
 
 Keep this package importable as `mimi_orchestration` on the gateway's existing
 PYTHONPATH **before SessionDB opens**. Install the four adjacent version-checked
@@ -74,3 +76,76 @@ without a new user turn, and retention of an unknown prior attempt. It does not
 prove real model planning, real provider success, external message delivery or
 production deployment. Actual provider results and release evidence belong in
 the dated delivery report, not in this configuration guide.
+
+## Opt-in execution gateway (PR #15)
+
+ProductRuntime optionally reads its private `STATE_ROOT/execution-gateway.json`.
+The file must be owned by the current user, regular (not a symlink), mode 0600,
+and contain version 1 plus `processes` and/or `inference`. Missing config retains
+native-only operation. This publication does not create configuration or enable
+any external command on an existing installation.
+
+Each process entry has an explicit fixed absolute `argv`, `env`, `kind`
+(`tool_exec` or `agent_task`), timeout (seconds), output_limit (bytes), codec,
+resource_key and capacity. Its cwd is the configured product workspace, not a
+model argument. `input_mode` is `goal` (UTF-8 stdin) or `json` (goal/context_refs/
+task_id); the executable must consume that protocol. Goal-only executors reject
+context refs; all current process adapters reject recovered/late instructions
+they cannot prove consumed. There is no automatic whole-task retry.
+
+Example for a bounded echo diagnostic, replacing the executable path with a
+trusted installed interpreter, not for an autonomous provider:
+
+```json
+{
+  "version": 1,
+  "processes": {
+    "echo": {
+      "kind": "tool_exec",
+      "argv": ["/absolute/pinned/python3", "-I", "-c", "import sys; print(sys.stdin.read())"],
+      "env": {},
+      "timeout": 10,
+      "output_limit": 4096,
+      "codec": "text",
+      "resource_key": "process-slots",
+      "capacity": 1
+    }
+  }
+}
+```
+
+This projects `exec:echo` into existing execution_profiles. Submit it using the
+unchanged `mimi_submit_plan` with environment_ref `work`, context_refs `[]`, and
+resource_claims including `process-slots: 1`. Existing result_rule validation,
+task IDs, dependencies, stop/status and authorized UI progress readback apply.
+The private argv/env never enters that projection. Config/binary fingerprints
+are pinned per attempt; missing/changed profiles do not fall back to Hermes.
+
+For agent_task, a separate explicit private HOME (not the host user's HOME) and
+structured codec are mandatory. Codecs include `codex_jsonl`, `claude_json`,
+`gemini_json`, and wrapper `json` (`{"ok":true,"summary":"..."}`). These parse
+terminal results; they do not certify a locally installed CLI version. A trusted
+host owns exact CLI flags/model/effort/tier and credential configuration. Nothing
+here chooses a model, suppresses approvals, or grants an external CLI the C0 role.
+
+`inference` entries contain `socket`, `model`, `owner_uid`, `timeout`. The host's
+`runner._mimi_inference_ports[name].infer(trusted_context, prompt, schema)` uses
+the existing AGY infer_once protocol, fresh connections, kernel peer-UID checks
+and the same current Core permission binding. It is a trusted host API, not an
+automatically exposed model tool or replacement for the primary provider. Its
+context must identify an admitted principal/scope/native session/profile. AGY's
+service, account, credentials and restrictions are not changed.
+
+Process groups manage cancellation; they are **not an OS sandbox**. Host wrappers
+must supply any required filesystem/network/descendant isolation and provider
+credential separation. A private HOME reduces accidental config sharing but does
+not prevent reads outside it. A local CLI may send data to its remote provider;
+this feature is not zero-access/private inference. The adapter reports
+sandbox_verified=false and live_input/resume=false. It returns bounded final
+receipts, not a claim of complete inner-tool auditing or full progress streaming.
+
+Cold unknown executions remain UNKNOWN with reservations held; no PID-only
+reattachment or blind replay. Same-host writer takeover retains live handles.
+Host shutdown stops owned subprocesses; mere scheduler takeover does not. Result
+exit status, verifier success and process-group quiet are independent facts.
+Existing short native tool/MCP paths are not intercepted by this delivery.

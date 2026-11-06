@@ -9,7 +9,8 @@ import asyncio
 
 
 class MimiKernel:
-    def __init__(self, *, host, port, api_key, owner, core_socket, lineage_socket, socket_recovery=None):
+    def __init__(self, *, host, port, api_key, owner, core_socket, lineage_socket, socket_recovery=None,
+                 execution_catalog=None, execution_authorize=None):
         if host != '127.0.0.1' or type(port) is not int or not 1 <= port <= 65535:
             raise ValueError('kernel_loopback_listener_required')
         if not isinstance(api_key, str) or len(api_key) < 32 or not owner:
@@ -18,6 +19,9 @@ class MimiKernel:
         self.core_socket, self.lineage_socket = core_socket, lineage_socket
         self.runner = self.adapter = self.lineage = None
         self.socket_recovery = socket_recovery
+        if execution_catalog is not None and not callable(execution_authorize):
+            raise ValueError('execution_catalog_requires_current_authorizer')
+        self.execution_catalog, self.execution_authorize = execution_catalog, execution_authorize
 
     async def start(self):
         from gateway.config import GatewayConfig, PlatformConfig
@@ -30,6 +34,8 @@ class MimiKernel:
         try:
             self.runner = GatewayRunner(GatewayConfig(multiplex_profiles=True))
             self.runner._primary_profile_name = 'default'
+            self.runner._mimi_execution_catalog = self.execution_catalog
+            self.runner._mimi_execution_authorize = self.execution_authorize
             if self.runner._session_db is None:
                 raise RuntimeError('kernel_session_database_unavailable')
             from .mimi_context_features import session_dbs
@@ -86,6 +92,9 @@ class MimiKernel:
         if self.runner is not None and self.lineage is None and self.adapter is None:
             from mimi_orchestration.gateway import stop_gateway
             try:
+                process_bridge = getattr(self.runner, '_mimi_process_bridge', None)
+                if process_bridge is not None:
+                    await process_bridge.close()
                 await stop_gateway(self.runner)
                 from .mimi_context_features import close_profile_handles
                 close_profile_handles(self.runner)

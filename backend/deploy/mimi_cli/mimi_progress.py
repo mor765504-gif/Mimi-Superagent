@@ -4,7 +4,7 @@ from assisthub_core.ui26_profiles import ProfileError
 from server.shared.transport import ApiError
 from mimi_orchestration.contracts import stable_id
 
-_NATIVE_RESULT = re.compile(r'^mimi-[0-9a-f]{32}:result$')
+_NATIVE_RESULT = re.compile(r'^(?:mimi|exec)-[0-9a-f]{32}:result$')
 _ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 _REASONS = {'WAIT_INPUT', 'WAIT_DEPENDENCY', 'WAIT_PROVIDER', 'WAIT_CAPABILITY', 'WAIT_HOLD',
             'WAIT_RESOURCE', 'WAIT_ENVIRONMENT', 'RECONCILING', 'RECEIPT_CONFLICT'}
