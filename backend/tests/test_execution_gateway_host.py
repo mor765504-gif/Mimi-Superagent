@@ -110,7 +110,9 @@ class InstalledClosureTests(unittest.TestCase):
         from deploy.mimi_cli.payload import payload
         import subprocess
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory)/'installed'
+            # Resolve this owned fixture's OS temp alias (Darwin /var -> /private/var).
+            # Product safe_path must continue rejecting user-controlled symlinks.
+            root=Path(directory).resolve()/'installed'
             compiled=payload(root,'synthetic')
             names=['deploy/mimi_cli/mimi_execution.py'] + [
                 'deploy/hermes/plugins/mimi_orchestration/'+name+'.py'
