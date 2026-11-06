@@ -4,11 +4,15 @@ on:
     branches: [feat/unified-execution-gateway-20261107]
     paths:
       - '.github/gateway-change.part*'
+      - '.github/workflows/apply-gateway-once.yml'
 permissions:
   contents: write
 jobs:
   apply:
-    if: github.repository == 'mor765504-gif/Mimi-Superagent' && github.ref == 'refs/heads/feat/unified-execution-gateway-20261107' && startsWith(github.event.head_commit.message, 'transport: checked gateway implementation')
+    if: >-
+      github.repository == 'mor765504-gif/Mimi-Superagent' &&
+      github.ref == 'refs/heads/feat/unified-execution-gateway-20261107' &&
+      startsWith(github.event.head_commit.message, 'transport: checked gateway implementation')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -20,58 +24,47 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Verify exact patch, paths and tested source blobs
+      - name: Verify exact patch and tested source
         shell: bash
         run: |
           set -euo pipefail
           git merge-base --is-ancestor f22a25a69809d8cd0608c38e55e44d110cfef61c HEAD
           python - <<'PY'
-          import base64, hashlib, json, lzma, os, pathlib, subprocess
-          expected = {
-            '.github/workflows/execution-gateway.yml': 'b3f81ce81a1ce657b5c9c156092955bc929af34e',
-            'backend/deploy/hermes/plugins/mimi_orchestration/README.md': 'cd766f145e04d2cfef9175135e4875f412cb0cb9',
-            'backend/deploy/hermes/plugins/mimi_orchestration/execution_port.py': '93e730879bd74aff7f6a62ad7aa1ef6481243e6a',
-            'backend/deploy/hermes/plugins/mimi_orchestration/executor_router.py': 'de08b706aa1e7cd8e2a05dd0dd66f582e373cca9',
-            'backend/deploy/hermes/plugins/mimi_orchestration/gateway.py': '88d3894b99a0c6fe6af0e03af727bf7706f6c7c1',
-            'backend/deploy/hermes/plugins/mimi_orchestration/inference_port.py': '10c4f6e61258470f52156871ed9d623099c28d64',
-            'backend/deploy/hermes/plugins/mimi_orchestration/native_executor.py': '8fc3b33962f28fb04f391af945af39e54c1841a5',
-            'backend/deploy/hermes/plugins/mimi_orchestration/process_bridge.py': '92595b2ea72af35758855b9b34fcab27e1f6fad2',
-            'backend/deploy/hermes/plugins/mimi_orchestration/runtime.py': '0df178b378e36209ab2822cfce294e65ed044dda',
-            'backend/deploy/mimi_cli/mimi_execution.py': '78bddc7819d61696bfd2e8225a0ab1855fd7726f',
-            'backend/deploy/mimi_cli/mimi_kernel.py': '224ea60fb6a84ae9af981fae0caf480de6e8f011',
-            'backend/deploy/mimi_cli/mimi_product_runtime.py': 'c138f101d23b8318616b707db299badb750a4a2c',
-            'backend/deploy/mimi_cli/mimi_progress.py': 'bf02dccd0b53bc5bd96e2d204659ffacdbd4dc50',
-            'backend/deploy/mimi_cli/payload.py': 'b51b0bc2b87bc54f694e638dddd7deb1c9282f6b',
-            'backend/deploy/mimi_cli/tests/test_installed.py': 'a28f214f42120d42253c29cf74cde2f8b0291230',
-            'backend/deploy/mimi_cli/tests/test_public_extract.py': 'bd95a802c27fb42496413b34b8e2b1c216d30abe',
-            'backend/docs/plans/2026-11-07-execution-gateway.md': 'ab0e90774449cf17601d36bb98b60503f759e7f0',
-            'backend/docs/program/NEXT.md': '28ea9ad21dc8dd6af8a81d196dd253feb7f85f92',
-            'backend/tests/test_execution_gateway.py': 'a9460413ceb9e8ad2fa4a6203b30c5d8bde6644e',
-            'backend/tests/test_execution_gateway_host.py': '6f7d2a80db6933bcd44f86f11d4572849d67c9f0'
-          }
+          import base64, hashlib, json, lzma, os, pathlib, re, subprocess
           encoded = ''.join(pathlib.Path(f'.github/gateway-change.part{i}').read_text() for i in (1, 2, 3))
           patch = lzma.decompress(base64.b64decode(encoded, validate=True))
           assert len(patch) == 105112, 'PATCH_LENGTH_MISMATCH'
           assert hashlib.sha256(patch).hexdigest() == '8efecb49026bcf7aa0b513609e799dac7ba0be503de059a5ecf8f0fb9fa79cd8', 'PATCH_DIGEST_MISMATCH'
+          # The digest binds the exact locally reviewed patch, including paths and blobs.
+          expected = {}
+          for block in patch.decode().split('diff --git ')[1:]:
+              first, rest = block.split('\n', 1)
+              a, b = first.split(' ')
+              assert a.startswith('a/') and b == 'b/' + a[2:]
+              name = a[2:]
+              assert '..' not in pathlib.PurePosixPath(name).parts
+              match = re.search(r'^index [0-9a-f]{40}\.\.([0-9a-f]{40})', rest, re.M)
+              assert match, name
+              expected[name] = match[1]
+          assert len(expected) == 20
+          workflow = '.github/workflows/execution-gateway.yml'
+          assert expected[workflow] == 'b3f81ce81a1ce657b5c9c156092955bc929af34e'
           path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'gateway.patch'
           path.write_bytes(patch)
-          # Workflow changes were written by the connected repository owner.
-          # This one-shot token commits product source only, never workflows.
-          args = ['git', 'apply', '--index', '--exclude=.github/workflows/execution-gateway.yml']
+          args = ['git', 'apply', '--index', '--exclude=' + workflow]
           subprocess.run(args + ['--check', str(path)], check=True)
           subprocess.run(args + [str(path)], check=True)
           changed = set(subprocess.check_output(['git','diff','--cached','--name-only'], text=True).splitlines())
-          assert changed == set(expected) - {'.github/workflows/execution-gateway.yml'}, 'PATH_SCOPE_MISMATCH'
+          assert changed == set(expected) - {workflow}, 'PATH_SCOPE_MISMATCH'
           for name, sha in expected.items():
-              observed = subprocess.check_output(['git','hash-object',name], text=True).strip()
-              assert observed == sha, f'TESTED_SOURCE_MISMATCH:{name}'
+              assert subprocess.check_output(['git','hash-object',name], text=True).strip() == sha, name
           (path.parent / 'gateway-source-blobs.json').write_text(json.dumps(expected, indent=2))
           print('VERIFIED: exact patch and all 20 tested file blobs')
           PY
           git diff --cached --check
       - name: Install test dependencies
         run: python -m pip install pytest==9.0.2 pypdf==5.9.0 -r frontend/requirements.txt
-      - name: Run actual affected regression before publishing code
+      - name: Run affected regression before publishing
         shell: bash
         env:
           PYTHONPATH: backend:backend/core:frontend:backend/deploy/hermes/plugins
@@ -87,7 +80,7 @@ jobs:
             backend/deploy/mimi_cli/tests/test_mimi_progress.py \
             backend/deploy/mimi_cli/tests/test_mimi_product_runtime.py \
             backend/deploy/mimi_cli/tests/test_public_extract.py 2>&1 | tee "$RUNNER_TEMP/gateway-tests.log"
-      - name: Publish only to the unchanged feature branch
+      - name: Publish only to unchanged feature branch
         shell: bash
         env:
           GH_WRITE_TOKEN: ${{ github.token }}
