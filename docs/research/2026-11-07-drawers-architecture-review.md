@@ -3,6 +3,8 @@
 日期：2026-11-07。
 状态：研究与改造提案，不是已实施功能，也不替换现有验收账本。
 
+本研究的后继治理方案为 [MGRS 0.1：秘秘原生 Agent 治理标准](../plans/2026-11-07-mgrs-native-governance.md)。按用户最新决定，所有流程标准在秘秘自身的可信宿主、Core、Hermes 和工坊内实现，不引入通用外部工作流框架。
+
 本记录来自用户要求：保留自有 Harness、Hermes MCP 内核、Persona、外置材料/记忆、已调好的滚动压缩、工坊治理与单宿主长时间运行，研究最值得吸收的开源机制，并逐项核查团队回报、上下文成本、人味、Skill、Profile 隔离、复杂度、组件冲突及前后端连接。
 
 ## 0. 核查基线与结论
@@ -192,7 +194,7 @@ Humanizer 属于写作修改，可用于指定文稿、邮件或报告，保留�
 
 - OpenAI 公开的 Skill 是目录化说明、资源和可选脚本，配合 MCP 完成流程，不是模型权重或额外权限。当前读取到的 `openai/skills` 已标记 deprecated，指向 `openai/plugins`；后者公开插件/skills/agents/hooks 等示例。它不是 ChatGPT 全部内部系统提示词的完整公开。[E09]
 - Anthropic `skill-creator` 提供写技能、测试触发、运行基线与评价的公开流程，适合借鉴技能验证方法；不是“复制一句提示词就复制 Claude 能力”。移植脚本前核对其工具和执行器依赖。[E10]
-- Superpowers 是社区项目，不应称为 OpenAI 自研 brainstorming。其固定提交已有 Hermes 插件，注册原生 skill、读取 description，在首轮 `pre_llm_call` 注入 bootstrap，并排除 subagent。对秘秘应限定在工程模式，并检查压缩/恢复后行为，不能全局施加每轮先规划/等批准的流程。[E11]
+- 设计、写作与审核类方法由秘秘自己的 MGRS 工作流合同提供，不安装外部通用工作流插件，不给额外 Supervisor 调度权。具体规则见 [MGRS 原生治理规范](../plans/2026-11-07-mgrs-native-governance.md)。[E11]
 - Supervisor 复用评审方法和结果转发规则，不再带入 LangGraph runtime。最终控制权与 Worker 准入仍归现有 Mimi C0/Orchestration。[E08]
 
 ### 7.3 注入 Hermes 的推荐路径
@@ -344,7 +346,7 @@ Mac 源码已有本地进程启动、PID/启动时间身份校验、手动停止
 - [E08 LangGraph Supervisor](https://github.com/langchain-ai/langgraph-supervisor-py)：官方 README 推荐多数用例直接采用工具式 supervisor pattern。
 - [E09 OpenAI Skill 概念](https://developers.openai.com/plugins/concepts/skills)、[旧 skills 仓库](https://github.com/openai/skills)、[plugins 示例](https://github.com/openai/plugins)。
 - [E10 Anthropic Skill Creator](https://github.com/anthropics/skills/blob/main/skills/skill-creator/SKILL.md) 与 [Context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)：公开流程，不代表闭源产品全部内部实现。
-- [E11 Superpowers Hermes 插件](https://github.com/obra/superpowers/blob/22f0b463e7a5e579904dd6211a520321035526f7/.hermes-plugin/__init__.py)：源码读回，首轮注入和原生注册。
+- [E11 秘秘原生治理规范](../plans/2026-11-07-mgrs-native-governance.md)：MGRS 0.1，覆盖权限、上下文、团队交接、Skill 晋级和运行验收。
 - [E12 OpenAI Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)：缓存前缀原则；其他 provider 以其实际计费与缓存回执为准。
 - [E13 Hermes Skills 文档](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills/)：当前公共参考；落地兼容性仍以固定内核和实际装配为准。
 
