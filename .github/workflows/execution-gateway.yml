@@ -1,0 +1,42 @@
+name: Execution gateway
+on:
+  push:
+    branches: [feat/unified-execution-gateway-20261107]
+  pull_request:
+    paths:
+      - 'backend/deploy/hermes/plugins/mimi_orchestration/**'
+      - 'backend/adapters/execution_gateway/**'
+      - 'backend/tests/**execution_gateway**'
+      - '.github/workflows/execution-gateway.yml'
+permissions:
+  contents: read
+concurrency:
+  group: execution-gateway-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record exact tracked source for isolated development
+        run: |
+          mkdir -p /tmp/mimi-gateway-evidence
+          git rev-parse HEAD > /tmp/mimi-gateway-evidence/source.txt
+          git archive --format=tar HEAD > /tmp/mimi-gateway-evidence/tracked-source.tar
+      - name: Run available gateway contract tests
+        run: |
+          if test -f backend/tests/test_execution_gateway.py; then
+            PYTHONPATH=backend:backend/deploy/hermes/plugins python3 -m unittest discover -s backend/tests -p 'test_execution_gateway*.py' -v
+          else
+            echo 'BASELINE_ONLY: gateway tests not implemented yet'
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gateway-development-source
+          path: /tmp/mimi-gateway-evidence/
+          retention-days: 1
+          if-no-files-found: error
