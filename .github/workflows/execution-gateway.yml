@@ -5,8 +5,8 @@ on:
   pull_request:
     paths:
       - 'backend/deploy/hermes/plugins/mimi_orchestration/**'
-      - 'backend/adapters/execution_gateway/**'
-      - 'backend/tests/**execution_gateway**'
+      - 'backend/deploy/mimi_cli/**'
+      - 'backend/tests/test_execution_gateway*.py'
       - '.github/workflows/execution-gateway.yml'
 permissions:
   contents: read
@@ -15,28 +15,34 @@ concurrency:
   cancel-in-progress: true
 jobs:
   regression:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: '3.11'}
+          - {os: ubuntu-latest, python: '3.13'}
+          - {os: macos-latest, python: '3.13'}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Record exact tracked source for isolated development
-        run: |
-          mkdir -p /tmp/mimi-gateway-evidence
-          git rev-parse HEAD > /tmp/mimi-gateway-evidence/source.txt
-          git archive --format=tar HEAD > /tmp/mimi-gateway-evidence/tracked-source.tar
-      - name: Run available gateway contract tests
-        run: |
-          if test -f backend/tests/test_execution_gateway.py; then
-            PYTHONPATH=backend:backend/deploy/hermes/plugins python3 -m unittest discover -s backend/tests -p 'test_execution_gateway*.py' -v
-          else
-            echo 'BASELINE_ONLY: gateway tests not implemented yet'
-          fi
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - uses: actions/setup-python@v5
         with:
-          name: gateway-development-source
-          path: /tmp/mimi-gateway-evidence/
-          retention-days: 1
-          if-no-files-found: error
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install pytest==9.0.2 pypdf==5.9.0 -r frontend/requirements.txt
+      - name: Execution, authority, recovery and installed-payload regression
+        env:
+          PYTHONPATH: backend:backend/core:frontend:backend/deploy/hermes/plugins
+        run: |
+          python -m pytest -q \
+            backend/tests/test_execution_gateway.py \
+            backend/tests/test_execution_gateway_host.py \
+            backend/deploy/hermes/plugins/mimi_orchestration/tests/test_store.py \
+            backend/deploy/hermes/plugins/mimi_orchestration/tests/test_runtime.py \
+            backend/deploy/hermes/plugins/mimi_orchestration/tests/test_native_executor.py \
+            backend/deploy/hermes/plugins/mimi_orchestration/tests/test_input_adapter.py \
+            backend/deploy/mimi_cli/tests/test_mimi_progress.py \
+            backend/deploy/mimi_cli/tests/test_mimi_product_runtime.py \
+            backend/deploy/mimi_cli/tests/test_public_extract.py
