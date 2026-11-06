@@ -107,20 +107,24 @@ class ProcessBridge:
             return False
 
     async def _terminate(self, proc):
-        # Only a live process handle created in this bridge may be signalled.
+        # A signal denial or exit race is not proof that the process stopped.
+        # Only signal a live handle owned by this bridge; never a recovered PID.
         if proc is None or proc.returncode is not None:
-            return
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        await asyncio.sleep(.1)
-        if proc.returncode is None:
+            return True
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            if proc.returncode is not None:
+                break
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
+                os.killpg(proc.pid, sig)
+            except (ProcessLookupError, PermissionError):
                 pass
-        await proc.wait()
+            if sig == signal.SIGTERM:
+                await asyncio.sleep(.1)
+        try:
+            await asyncio.wait_for(proc.wait(), 1)
+        except TimeoutError:
+            return False
+        return proc.returncode is not None
 
     async def _run(self, attempt_id, t):
         profile = self.profiles[t['binding']['executor_ref']]
@@ -198,12 +202,23 @@ class ProcessBridge:
                     t['reason'] = 'INVALID_RESULT'
             t['finished'] = True
             t['quiet'] = self._quiet(proc)
-            t['receipt'] = dict(results=[dict(status='error' if t['reason'] else 'completed',
-                summary=summary, exit_code=exit_code, error_class=t['reason'])],
+            # No terminal receipt while signalling failed and the owned process is live.
+            t['receipt'] = None if proc is not None and proc.returncode is None else dict(
+                results=[dict(status='error' if t['reason'] else 'completed',
+                    summary=summary, exit_code=exit_code, error_class=t['reason'])],
                 executor=profile.descriptor())
             self._persist(attempt_id, t)
 
     def _persist(self, attempt_id, t):
+        if t['finished'] and t['receipt'] is None:
+            proc = t['process']
+            if proc is not None and proc.returncode is None:
+                self._emit(attempt_id, 'execution_error', dict(
+                    basis=t['basis'], error_class='STOP_UNCONFIRMED'))
+                return
+            t['receipt'] = dict(results=[dict(status='error', summary='',
+                exit_code=proc.returncode if proc is not None else None,
+                error_class=t['reason'] or 'STOP_UNCONFIRMED')])
         if t['receipt'] is not None:
             ref = t['ref']['execution_id'] + ':result'
             self._emit(attempt_id, 'execution_finished', dict(receipt_id=ref,
@@ -226,3 +241,11 @@ class ProcessBridge:
         pending = [t['future'] for t in self.tickets.values() if not t['future'].done()]
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
+        uncertain = False
+        for key, ticket in self.tickets.items():
+            await self._terminate(ticket['process'])
+            ticket['quiet'] = self._quiet(ticket['process'])
+            self._persist(key, ticket)
+            uncertain = uncertain or not ticket['quiet']
+        if uncertain:
+            raise RuntimeError('PROCESS_STOP_UNCONFIRMED')

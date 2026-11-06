@@ -161,4 +161,65 @@ class ProcessProgressTests(unittest.TestCase):
         from server.shared.transport import ApiError
         with self.assertRaises(ApiError):fixture.read(fixture.route1['native_sid'])
 
+
+class TerminationEvidenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_signal_denial_during_exit_does_not_escape(self):
+        from mimi_orchestration.process_bridge import ProcessBridge
+        class Exiting:
+            pid = 123
+            returncode = None
+            async def wait(self):
+                return self.returncode
+        proc = Exiting()
+        def denied(*args):
+            proc.returncode = 0
+            raise PermissionError('signal denied during exit')
+        bridge = ProcessBridge(asyncio.get_running_loop(), {}, lambda *args: True)
+        with patch('mimi_orchestration.process_bridge.os.killpg', side_effect=denied):
+            self.assertTrue(await bridge._terminate(proc))
+
+    async def test_denied_stop_is_bounded_and_never_certifies_quiet(self):
+        from mimi_orchestration.process_bridge import ProcessBridge
+        class Running:
+            pid = 123
+            returncode = None
+            async def wait(self):
+                await asyncio.Event().wait()
+        bridge = ProcessBridge(asyncio.get_running_loop(), {}, lambda *args: True)
+        proc = Running()
+        with patch('mimi_orchestration.process_bridge.os.killpg', side_effect=PermissionError('denied')):
+            self.assertFalse(await asyncio.wait_for(bridge._terminate(proc), 2))
+            self.assertFalse(bridge._quiet(proc))
+
+    async def test_unconfirmed_stop_retains_unknown_until_owned_process_is_reaped(self):
+        from mimi_orchestration.execution_port import ProcessProfile
+        from mimi_orchestration.process_bridge import ProcessBridge
+        from mimi_orchestration.native_executor import NativeExecutor
+        from mimi_orchestration.schema import migrate
+        with tempfile.TemporaryDirectory() as directory:
+            db = sqlite3.connect(':memory:'); migrate(db); db.commit()
+            p = ProcessProfile('test', 'tool_exec', (sys.executable, '-I', '-c',
+                'import time; time.sleep(20)'), directory, {}, .05, 4096, 'text')
+            bridge = ProcessBridge(asyncio.get_running_loop(), {'test': p}, lambda *args: True, interval=.01)
+            events = []
+            adapter = NativeExecutor(db, bridge, events.append, input_adapter=bridge)
+            binding = dict(principal_ref='u', scope_ref='s', task_id='t', goal='bounded', context_refs=[],
+                execution_profile_ref='exec:test', environment_ref='work', **p.descriptor())
+            try:
+                with patch('mimi_orchestration.process_bridge.os.killpg', side_effect=PermissionError('denied')):
+                    await adapter.ensure_started('stop-denied', {}, binding)
+                    await asyncio.wait_for(bridge.wait('stop-denied'), 4)
+                    self.assertEqual((await adapter.observe('stop-denied'))['status'], 'UNKNOWN')
+                    self.assertFalse(bridge.snapshot('stop-denied')['quiet'])
+                    self.assertFalse(any(e['kind'] == 'execution_finished' for e in events))
+                    self.assertFalse(any(e['kind'] == 'execution_quiet' for e in events))
+                await bridge.close()
+                self.assertTrue(bridge.snapshot('stop-denied')['quiet'])
+                final = next(e for e in events if e['kind'] == 'execution_finished')
+                self.assertEqual(final['receipt']['results'][0]['status'], 'error')
+                self.assertEqual(final['receipt']['results'][0]['error_class'], 'TIMEOUT')
+            finally:
+                await bridge.close()
+                db.close()
+
 if __name__=='__main__':unittest.main()
