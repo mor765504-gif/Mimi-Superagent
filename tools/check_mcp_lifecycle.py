@@ -153,6 +153,74 @@ def join_diagnostic(path):
     return json.dumps(fallback, separators=(',', ':')) if fallback else None
 
 
+def python_tracebacks(path):
+    """Report fixed exception names and known stack locations, never log values."""
+    files = (
+        'frontend/tests/features/mcp_lifecycle/join_fixture.py',
+        'frontend/tests/features/mcp_lifecycle/join_core_child.py',
+        'frontend/tests/features/mcp_lifecycle/fixture_support.py',
+        'frontend/tests/integration/fixtures/d03_native_watch_process_fixture.py',
+        'frontend/tests/integration/ui26/isolated_host.py',
+        'frontend/server/app.py',
+        'backend/core/assisthub_core/server.py',
+        'backend/core/assisthub_core/core_protocol.py',
+        'backend/core/assisthub_core/store.py',
+        'backend/deploy/mimi_cli/enterprise_service.py',
+        'backend/deploy/mimi_cli/enterprise_native_context.py',
+        'backend/deploy/hermes/patch_hermes_approval.py',
+        'backend/adapters/notify/ui26_notifications.py',
+        'socket.py', 'socketserver.py', 'subprocess.py', 'threading.py',
+    )
+    types = set(('AssertionError AttributeError BrokenPipeError CalledProcessError '
+                 'ConnectionRefusedError ConnectionResetError EOFError FileNotFoundError '
+                 'ImportError IndexError KeyError ModuleNotFoundError OSError PermissionError '
+                 'RuntimeError TimeoutError TimeoutExpired TypeError ValueError').split())
+    browser_codes = {
+        'Chrome returned an invalid DevTools port': 'CHROME_PORT_INVALID',
+        'Chrome exited before DevTools became ready; inspect local chrome.log': 'CHROME_EXITED',
+        'Chrome DevTools startup timed out; inspect local chrome.log': 'CHROME_STARTUP_TIMEOUT',
+    }
+    try:
+        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+            return None
+        with path.open('rb') as stream:
+            stream.seek(0, 2)
+            size = stream.tell()
+            stream.seek(max(0, size - 65536))
+            lines = stream.read(65536).decode('utf-8', errors='replace').splitlines()
+    except OSError:
+        return None
+    exceptions, frames, active, truncated = [], [], False, size > 65536
+    for line in lines:
+        if line == 'Traceback (most recent call last):':
+            frames, active = [], True
+            continue
+        if not active:
+            continue
+        frame = re.fullmatch(r'  File "([^"\r\n]+)", line ([1-9][0-9]{0,5}), in [^\r\n]+', line)
+        if frame:
+            filename = next((name for name in files if frame[1] == name or frame[1].endswith('/' + name)), None)
+            if filename:
+                frames.append({'file': filename, 'line': int(frame[2])})
+                truncated = truncated or len(frames) > 8
+                frames = frames[-8:]
+            continue
+        error = re.fullmatch(r'(?:(?:builtins|subprocess)\.)?([A-Za-z]+)(?::(.*))?', line)
+        if error and error[1] in types:
+            record = {'type': error[1], 'frames': frames}
+            value = (error[2] or '').strip()
+            errno = re.match(r'^\[Errno ([0-9]{1,3})\](?:\s|$)', value)
+            if errno and int(errno[1]) <= 255:
+                record['errno'] = int(errno[1])
+            if error[1] == 'RuntimeError' and value in browser_codes:
+                record['code'] = browser_codes[value]
+            exceptions.append(record)
+            truncated = truncated or len(exceptions) > 4
+            exceptions = exceptions[:1] + exceptions[-3:] if len(exceptions) > 4 else exceptions
+            active = False
+    return {'truncated': truncated, 'exceptions': exceptions} if exceptions else None
+
+
 def run_stage(name, command, timeout, *, root, env, output):
     log = output / (name + '.log')
     code = 1
@@ -191,6 +259,11 @@ def run_stage(name, command, timeout, *, root, env, output):
         if name == 'join':
             join = join_diagnostic(log)
             if join: print('  join diagnostic: ' + join, flush=True)
+            for source, path in (('fixture', log), ('core', output / 'join' / 'core.log')):
+                trace = python_tracebacks(path)
+                if trace:
+                    print(f'  join Python traceback ({source}): ' +
+                          json.dumps(trace, separators=(',', ':')), flush=True)
         print('  last context: ' + ('; '.join(recent) or 'no recognized diagnostic markers'), flush=True)
     else:
         print(f'PASS MCP {name}', flush=True)
