@@ -558,6 +558,8 @@ class InstalledConsumerTests(unittest.TestCase):
             'core/assisthub_core/schema_v39.sql',
             'core/assisthub_core/schema_v40.sql',
             'core/assisthub_core/schema_v41.sql',
+            'core/assisthub_core/schema_v42.sql',
+            'core/assisthub_core/ui26_profiles.py',
             'deploy/mimi_cli/enterprise_service.py',
             'deploy/mimi_cli/case_host.py',
             'core/assisthub_core/chat_feedback.py',

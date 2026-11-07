@@ -1,0 +1,58 @@
+name: mimi-ui-inspect
+
+on:
+  push:
+    branches: [ops/mimi-ui-readback-20261104]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mimi-ui-inspect
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.event.repository.private == true && github.ref == 'refs/heads/ops/mimi-ui-readback-20261104'
+    runs-on: [self-hosted, Linux, X64, assisthub-ci]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: .ci/mimi-ui-inspect-source
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /deploy/gha/mimi-ui-inspect.py
+            /deploy/gha/mimi-ui-inspect-remote.py
+            /.github/workflows/vps-run.yml
+      - name: Read-only deployment inventory
+        working-directory: .ci/mimi-ui-inspect-source
+        shell: bash
+        env:
+          KEY: ${{ secrets.VPS_SSH_KEY }}
+          HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
+        run: |
+          set +x
+          python3 -B deploy/gha/mimi-ui-inspect.py
+      - name: Remove temporary inspection credentials
+        if: always()
+        shell: bash
+        run: |
+          set +x
+          python3 -B - <<'PY'
+          import os
+          from pathlib import Path
+          failed = False
+          for directory in Path(os.environ['RUNNER_TEMP']).glob('mimi-ui-inspect-*'):
+              if directory.is_dir() and not directory.is_symlink():
+                  for name in ('identity', 'known_hosts'):
+                      try:
+                          (directory / name).unlink(missing_ok=True)
+                      except OSError:
+                          failed = True
+          print('CLEANUP_FAILED' if failed else 'CLEANUP_OK')
+          raise SystemExit(1 if failed else 0)
+          PY

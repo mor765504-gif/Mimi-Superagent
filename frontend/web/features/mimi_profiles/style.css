@@ -1,0 +1,6 @@
+[data-profile-status]{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;max-width:100%;white-space:normal;line-height:1.4;color:inherit}
+[data-profile-status] button{font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:6px;padding:2px 7px;cursor:pointer}
+[data-profile-status] button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+#ident:has([data-profile-status]){min-width:0}
+#ident:has([data-profile-status]) .t{min-width:0}
+#ident:has([data-profile-status]) small{white-space:normal;overflow-wrap:anywhere}

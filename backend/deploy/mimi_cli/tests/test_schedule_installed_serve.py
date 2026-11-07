@@ -37,7 +37,7 @@ print(json.dumps({'origin_count':len(names)}))'''
    p=subprocess.run([sys.executable,'-B',str(child),str(root)],cwd=root,env=runtime,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=40)
    self.assertEqual(p.returncode,0,p.stdout+p.stderr)
    result=json.loads((root/'result.json').read_text());self.assertTrue(result['ok'],result)
-   self.assertEqual((result['schema'],result['normal_fake_acks'],result['unknown_fake_attempts']),('41',2,1))
+   self.assertEqual((result['schema'],result['normal_fake_acks'],result['unknown_fake_attempts']),('42',2,1))
    self.assertEqual(result['cancel_after_fake_effects'],0)
    # Import only test fixture files from source; product modules resolve solely
    # from the installed app, with no source-root PYTHONPATH fallback.

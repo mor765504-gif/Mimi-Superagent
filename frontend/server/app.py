@@ -91,6 +91,11 @@ class App:
             module.register(self)
             self.features.append(name)
 
+        if 'mimi_profiles' in self.services:
+            from server.features.mimi_profiles.feature import register
+            register(self)
+            self.features.append('mimi_profiles')
+
     def handle(self, request):
         request.fixture = self.fixture
         request.auth = normalize(self.auth_provider(request) if self.auth_provider else None)

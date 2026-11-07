@@ -68,7 +68,7 @@ class Composition(unittest.TestCase):
   self.t=tempfile.TemporaryDirectory();self.addCleanup(self.t.cleanup);self.db=Path(self.t.name)/'db';self.blobs=Path(self.t.name)/'blobs'
  def open(self):return Store(self.db,self.blobs)
  def test_00_published_38_sql_baseline(self):
-  self.assertEqual(contracts.SCHEMA_VERSION,41);old_database(self.db,self.blobs)
+  self.assertEqual(contracts.SCHEMA_VERSION,42);old_database(self.db,self.blobs)
   with sqlite3.connect(self.db) as c:
    self.assertEqual(c.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'38')
    self.assertIsNone(c.execute("SELECT name FROM sqlite_master WHERE name='finance_initial_import_receipts'").fetchone())
@@ -80,7 +80,7 @@ class Composition(unittest.TestCase):
      old_database(self.db,self.blobs)
      if ver>38:lift_fixture(self.db,ver)
     s=self.open();c=s.conn
-    self.assertEqual(c.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'41')
+    self.assertEqual(c.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'42')
     if ver:
      self.assertEqual(c.execute("SELECT current_revision FROM finance_documents WHERE document_id='legacy'").fetchone()[0],'r0')
      self.assertEqual(c.execute("SELECT relation FROM derived_materials WHERE task='task'").fetchone()[0],'legacy')
@@ -120,7 +120,7 @@ class Composition(unittest.TestCase):
      self.assertEqual(c.execute("SELECT current_revision FROM finance_documents WHERE document_id='legacy'").fetchone()[0],'r0')
      if absent:self.assertIsNone(c.execute('SELECT name FROM sqlite_master WHERE name=?',(absent,)).fetchone())
      c.execute('DROP TABLE finance_initial_import_receipts')
-    s=self.open();self.assertEqual(s.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'41');s.close()
+    s=self.open();self.assertEqual(s.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'42');s.close()
  def test_kill_before_and_after_commit(self):
   for phase in ('pre','post'):
    with self.subTest(phase=phase), tempfile.TemporaryDirectory() as t:
