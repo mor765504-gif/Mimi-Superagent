@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source_path": "backend/adapters/link_intake/vendor/wechat/html2text/AUTHORS.rst",
+  "notice_path": "backend/adapters/link_intake/vendor/wechat/NOTICE.md",
+  "upstream_repository": "Alir3z4/html2text",
+  "upstream_ref": "92c191e6abac90957cffabcec316915032d22d9f",
+  "upstream_path": "AUTHORS.rst",
+  "upstream_url": "https://github.com/Alir3z4/html2text/blob/92c191e6abac90957cffabcec316915032d22d9f/AUTHORS.rst",
+  "upstream_git_blob_sha": "5b3ac108c065ab0f27a4fbeaa19d3f806a3b50a0",
+  "vendored_git_blob_sha": "5b3ac108c065ab0f27a4fbeaa19d3f806a3b50a0",
+  "exact_content_equal": true,
+  "exact_blob_equal": true,
+  "total_public_upstream_addresses": 18,
+  "new_policy_addresses": 17,
+  "tests": {
+    "source_exporter": {
+      "before_changed_bytes": true,
+      "after_byte_exact": true,
+      "scan_pass": true
+    },
+    "hardened_exporter": {
+      "before_changed_bytes": true,
+      "after_byte_exact": true,
+      "scan_pass": true
+    },
+    "unlisted_address_allowed": false
+  },
+  "scope": "Only the exact public upstream contributor emails present in the fixed upstream AUTHORS.rst; no blanket vendor or file scanner exemption. Merge additions into source-side public_attribution_emails; retain source file bytes unchanged."
+}

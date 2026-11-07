@@ -18,8 +18,25 @@
   "forbidden_values": [],
   "public_attribution_emails": [
     "alireza.savand@gmail.com",
+    "by.zumzoom@gmail.com",
+    "contactme@kurtmckee.org",
+    "edward@skeptric.com",
+    "greg@gpanders.com",
+    "jdelalande@oasiswork.fr",
+    "jon.dufresne@gmail.com",
+    "jonathan@findmeon.com",
+    "kamiya@mbj.nifty.com",
+    "kolodziejj@gmail.com",
+    "matt.dorn@gmail.com",
+    "mattdennewitz@gmail.com",
+    "me@emillon.org",
+    "mgontav@gmail.com",
     "mike@borsetti.com",
-    "noreply@anthropic.com"
+    "noreply@anthropic.com",
+    "peter@lekensteyn.nl",
+    "scott@skipflag.com",
+    "summer.is.gone@gmail.com",
+    "sundqvist.jonathan@gmail.com"
   ],
   "public_binary_fixtures": {
     "adapters/link_intake/tests/fixtures/chatgpt/captured/66e6ce92-d844-8013-ba02-6907eb708caf.html": "437de6ad5d7ca0c151fd66abf0601374e939b158de9ce55398486408d5495d90",
@@ -371,6 +388,13 @@
       "obfs-pass-0123456789",
       "postgres://app:Pg-pass-2026@",
       "sk-abcdefghijklmnopqrstuvwx"
+    ],
+    "adapters/multimodal/tests/support/native_pin/gateway/run_inbound.py": [
+      "\"api_key\": \"moa-virtual-provider\""
+    ],
+    "deploy/hermes/plugins/mimi_orchestration/tests/test_gateway.py": [
+      "api_key='isolated-provider-fixture'",
+      "'api_key':'isolated-provider-fixture'"
     ]
   },
   "source_repository": "mor765504-gif/assisthub",

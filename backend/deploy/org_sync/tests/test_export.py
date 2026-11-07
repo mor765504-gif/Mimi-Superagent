@@ -130,6 +130,18 @@ class ExportTests(FixtureCase):
                 self.put('docs/secret.md', secret)
                 self.assert_refused()
 
+    def test_assignment_scan_handles_long_encoded_assets_within_timeout(self):
+        import subprocess
+        script = ("import importlib.util; "
+                  f"s=importlib.util.spec_from_file_location('ex', {ex.__file__!r}); "
+                  "m=importlib.util.module_from_spec(s);s.loader.exec_module(m); "
+                  "assert m.ASSIGNMENT.search('x'*400000) is None")
+        try:
+            subprocess.run([sys.executable, '-c', script], check=True,
+                           capture_output=True, timeout=5)
+        except subprocess.TimeoutExpired:
+            self.fail('assignment scan exceeded bounded asset deadline')
+
     def test_raw_credential_diagnostic_has_location_without_value(self):
         value = 'Unrecognized-credential-9472'
         self.put('docs/diagnostic.md', 'first line\npassword = "' + value + '"\n')
@@ -156,6 +168,25 @@ class ExportTests(FixtureCase):
         (self.src/'core/fixture.py').write_text('token = "sk-' + 'Q3r4'*10 + '"\n')
         with self.assertRaises(ex.Refusal):
             self.run_export('new-secret', policy=policy)
+
+    def test_invalid_policy_exception_shapes_refused(self):
+        invalid = [
+            {'reviewed_synthetic_literals': {'core/fixture.py': 'password-secret'}},
+            {'public_binary_fixtures': {'tests/logo.png': ''}},
+            {'exclude_patterns': '**'},
+            {'replacements': {1: 'fixture'}},
+            {'forbidden_patterns': ['PRIVATE_INVALID_PATTERN(']},
+            {'replacement_patterns': [{'pattern': 'x', 'replacement': r'\g<PRIVATE_GROUP>'}]},
+            {'replacement_patterns': [{'pattern': 'x', 'replacement': r'\2'}]},
+        ]
+        for extra in invalid:
+            with self.subTest(field=next(iter(extra))):
+                policy = copy.deepcopy(POLICY)
+                policy.update(extra)
+                with self.assertRaises(ex.Refusal) as caught:
+                    ex.Privacy(policy)
+                self.assertNotIn('PRIVATE_INVALID_PATTERN', str(caught.exception))
+                self.assertNotIn('PRIVATE_GROUP', str(caught.exception))
 
     def test_status_map_exception_is_exact_and_file_scoped(self):
         policy = json.loads((Path(ex.__file__).parent / 'private-policy.json').read_text())
@@ -288,6 +319,75 @@ class ExportTests(FixtureCase):
         self.names = []
         self.put('core/broken.sh', 'if then\n')
         self.assert_refused()
+
+    def test_case_variant_git_metadata_path_refused(self):
+        for part in ('.GiT', '.git.', '.git ', 'bad\x7fname', 'bad:name'):
+            with self.subTest(part=part):
+                self.names = []
+                self.put('core/' + part + '/config.md', 'fixture\n')
+                self.assert_refused()
+
+    def test_monorepo_prefixed_inventory_refused(self):
+        self.put('backend/core/code.py', 'value = 1\n')
+        with self.assertRaisesRegex(ex.Refusal, 'component-relative'):
+            self.run_export()
+        self.assertFalse((self.root/'output').exists())
+
+    def test_file_size_limit_refuses_text_and_reviewed_binary(self):
+        p = self.put('tests/large.txt', 'x' * 33)
+        for reviewed in (False, True):
+            policy = copy.deepcopy(POLICY)
+            if reviewed:
+                policy['public_binary_fixtures'] = {'tests/large.txt': ex.digest(p.read_bytes())}
+            with self.subTest(reviewed=reviewed), patch.object(ex, 'MAX_FILE_BYTES', 32, create=True):
+                output = 'reviewed' if reviewed else 'text'
+                with self.assertRaisesRegex(ex.Refusal, 'file size limit'):
+                    self.run_export(output, policy=policy)
+                self.assertFalse((self.root/output).exists())
+                self.assertFalse(list(self.root.glob('.org-sync-*')))
+
+    def test_total_size_limit_refuses_combined_files(self):
+        self.put('docs/one.md', 'x' * 64)
+        self.put('docs/two.md', 'x' * 64)
+        with patch.object(ex, 'MAX_TOTAL_BYTES', 100, create=True):
+            with self.assertRaisesRegex(ex.Refusal, 'total size limit'):
+                self.run_export()
+        self.assertFalse((self.root/'output').exists())
+        self.assertFalse(list(self.root.glob('.org-sync-*')))
+
+    def test_inventory_count_limit_refuses_before_reading(self):
+        self.names = ['core/a.py', 'core/b.py']
+        with patch.object(ex, 'MAX_TRACKED_FILES', 1, create=True):
+            with self.assertRaisesRegex(ex.Refusal, 'inventory count limit'):
+                self.run_export()
+        self.assertFalse((self.root/'output').exists())
+
+    def test_template_symlink_refused(self):
+        tool = self.root/'tool'
+        (tool/'templates').mkdir(parents=True)
+        outside = self.root/'outside.md'
+        outside.write_text('fixture\n')
+        (tool/'templates/README.md').symlink_to(outside)
+        with patch.object(ex, 'HERE', tool), patch.object(ex, 'REPLACED', {'README.md': 'README.md'}):
+            self.assert_refused()
+
+    def test_template_binary_control_bytes_refused(self):
+        tool = self.root/'tool'
+        (tool/'templates').mkdir(parents=True)
+        (tool/'templates/README.md').write_bytes(b'fixture\x00data')
+        with patch.object(ex, 'HERE', tool), patch.object(ex, 'REPLACED', {'README.md': 'README.md'}):
+            self.assert_refused()
+
+    def test_subscription_example_marker_only_exempts_example_host(self):
+        for marker in ('example.', '.invalid', '${TOKEN}'):
+            with self.subTest(marker=marker):
+                with self.assertRaises(ex.Refusal):
+                    ex.Privacy(POLICY).scan('https://provider.vendor.org/sub/?token=UnknownCredential&note=' + marker)
+        self.put('docs/sub.md', 'https://provider.vendor.org/sub/?token=UnknownCredential&note=example.')
+        self.assert_refused()
+        self.names = []
+        self.put('docs/sub.md', 'https://api.example.com/sub/?token=example-token')
+        self.run_export()
 
     def test_progress_states_and_no_acceptance_claims(self):
         self.run_export()

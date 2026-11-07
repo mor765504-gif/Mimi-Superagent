@@ -1,0 +1,177 @@
+{
+  "format_version": 1,
+  "status": "PASS",
+  "scope": "bounded_candidate_smoke",
+  "object": "CANDIDATE",
+  "tested_at": "2026-11-03T02:16:07.933329+00:00",
+  "input_source_revision": "aa965a1e4d26cc2a0547f667b985a1866f02add5",
+  "candidate_root_commit": "5ab81d813dc2a1f3f6aa3a1594d40c171448f23a",
+  "candidate_manifest_sha256": "231df5c0c8ea3bb7b1a53b941bd1791727fc7ddadfb7f19dbbbf9b662d62812b",
+  "candidate_status": "SEALED_UNAPPROVED",
+  "publication_approved": false,
+  "integrity": {
+    "object": "CANDIDATE",
+    "source": "/workspace/scratch/d35b6f827bef/candidate",
+    "target": "/workspace/scratch/d35b6f827bef/candidate-smoke",
+    "root_commit": "5ab81d813dc2a1f3f6aa3a1594d40c171448f23a",
+    "manifest_files": 2280,
+    "manifest_sha256": "231df5c0c8ea3bb7b1a53b941bd1791727fc7ddadfb7f19dbbbf9b662d62812b",
+    "source_before_copy": "PASS",
+    "copy_hashes_and_modes": "PASS",
+    "source_after_copy": "PASS",
+    "copied_git": false,
+    "publication_approved": false
+  },
+  "preservation": {
+    "object": "CANDIDATE",
+    "root_commit": "5ab81d813dc2a1f3f6aa3a1594d40c171448f23a",
+    "source_after_all_tests": "PASS",
+    "source_files_verified": 2280,
+    "copy_generated_changes": [],
+    "copy_extra_files": [],
+    "publication_approved": false
+  },
+  "checks": [
+    {
+      "object": "CANDIDATE",
+      "name": "build",
+      "cwd": "/workspace/scratch/d35b6f827bef/candidate-smoke/frontend",
+      "command": [
+        "npm",
+        "run",
+        "build"
+      ],
+      "exit_code": 0,
+      "log": "/workspace/scratch/d35b6f827bef/candidate-smoke-build.log",
+      "home_assignment": false,
+      "status": "PASS",
+      "scope": "frontend runtime registry build",
+      "test_count": null
+    },
+    {
+      "object": "CANDIDATE",
+      "name": "node",
+      "cwd": "/workspace/scratch/d35b6f827bef/candidate-smoke/frontend",
+      "command": [
+        "npm",
+        "test"
+      ],
+      "exit_code": 0,
+      "log": "/workspace/scratch/d35b6f827bef/candidate-smoke-node.log",
+      "home_assignment": false,
+      "status": "PASS",
+      "scope": "selected frontend behavior tests",
+      "test_count": 96
+    },
+    {
+      "object": "CANDIDATE",
+      "name": "host",
+      "cwd": "/workspace/scratch/d35b6f827bef/candidate-smoke/frontend",
+      "command": [
+        "npm",
+        "run",
+        "test:host"
+      ],
+      "exit_code": 0,
+      "log": "/workspace/scratch/d35b6f827bef/candidate-smoke-host.log",
+      "home_assignment": false,
+      "status": "PASS",
+      "scope": "loopback HTTP shell and registry tests",
+      "test_count": 2
+    },
+    {
+      "object": "CANDIDATE",
+      "name": "genui",
+      "cwd": "/workspace/scratch/d35b6f827bef/candidate-smoke/frontend",
+      "command": [
+        "npm",
+        "run",
+        "export:genui"
+      ],
+      "exit_code": 0,
+      "log": "/workspace/scratch/d35b6f827bef/candidate-smoke-genui.log",
+      "home_assignment": false,
+      "status": "PASS",
+      "scope": "16 component catalog, 3 validated examples",
+      "test_count": null
+    },
+    {
+      "object": "CANDIDATE",
+      "name": "unified",
+      "cwd": "/workspace/scratch/d35b6f827bef/candidate-smoke",
+      "command": [
+        "/workspace/scratch/d35b6f827bef/smoke-venv/bin/python",
+        "-s",
+        "-B",
+        "/workspace/scratch/d35b6f827bef/candidate_unified_smoke.py",
+        "/workspace/scratch/d35b6f827bef/candidate-smoke",
+        "--label",
+        "CANDIDATE"
+      ],
+      "exit_code": 0,
+      "log": "/workspace/scratch/d35b6f827bef/candidate-smoke-unified.log",
+      "home_assignment": false,
+      "status": "PASS",
+      "scope": "7 bounded real unified-app/Core checks",
+      "test_count": null
+    },
+    {
+      "object": "CANDIDATE",
+      "name": "finance",
+      "cwd": "/workspace/scratch/d35b6f827bef/candidate-smoke/frontend",
+      "command": [
+        "/workspace/scratch/d35b6f827bef/smoke-venv/bin/python",
+        "-B",
+        "/workspace/scratch/d35b6f827bef/smoke-test-inputs/tests/integration/d03_finance_backend_contract.py",
+        "-v"
+      ],
+      "exit_code": 0,
+      "log": "/workspace/scratch/d35b6f827bef/candidate-smoke-finance.log",
+      "home_assignment": false,
+      "status": "PASS",
+      "scope": "real SQLite/frontend finance contract tests with synthetic providers",
+      "test_count": 3
+    }
+  ],
+  "unified": {
+    "status": "PASS",
+    "object": "CANDIDATE",
+    "tree": "/workspace/scratch/d35b6f827bef/candidate-smoke",
+    "checks": [
+      "real_unified_host_and_html",
+      "authentication_host_origin_and_bound_preferences",
+      "task_write_idempotency_complete_and_readback",
+      "goal_write_idempotency_and_readback",
+      "current_identity_revocation",
+      "database_close_reopen_and_http_readback",
+      "all_product_imports_from_target_tree_no_native_provider"
+    ],
+    "schema": 41,
+    "features": 30,
+    "verified_product_modules": 115,
+    "real_provider": false,
+    "deployed": false,
+    "browser_visual": false
+  },
+  "environment": {
+    "python": "3.12.14",
+    "node": "24.22.1",
+    "httpx": "0.28.1",
+    "PyYAML": "6.0.3",
+    "home_assignment": false
+  },
+  "isolation": {
+    "explicit_temporary_state": true,
+    "copied_git": false,
+    "real_provider": false,
+    "real_external_send": false,
+    "deployed": false
+  },
+  "unrun": [
+    "browser_visual_and_real_browser_interaction",
+    "native_Hermes_or_real_providers",
+    "AF_UNIX_lifecycle_previous_environment_blocker_not_retried",
+    "installation_or_deployment",
+    "full_product_acceptance"
+  ]
+}
