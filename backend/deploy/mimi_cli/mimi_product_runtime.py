@@ -127,11 +127,14 @@ class ProductRuntime:
             from .invocation_bootstrap import InvocationHost
             from .native_attach import attach
             from .mimi_kernel import MimiKernel
+            from .mimi_execution import load as load_execution, authority_gate
+            execution_catalog = load_execution(root/'execution-gateway.json', workspace)
             grant = dict(owner_ref='owner', scope='shared', read=True, write=True)
             from .mimi_context_features import prepare_profiles
             prepare_profiles(home, backend, root/'host.sock', grant)
             # Later MCP projection must retain the prepared context and memory settings.
             projection = yaml.safe_load(config_file.read_text())
+            execution_catalog.project(projection)
             # Multiplexed native requests resolve credentials in the selected
             # profile's own private dotenv, never from the process environment.
             from dotenv import dotenv_values
@@ -236,10 +239,11 @@ class ProductRuntime:
             self.core.services.material_staging_dir = str(stage)
             identity = HostIdentity('owner','default',account,'shared',1)
             self.alive = True
-            allowed = frozenset(CAPABILITIES[name] for name in IMPLEMENTED_TOOLS if name in CAPABILITIES)
+            allowed = frozenset(CAPABILITIES[name] for name in IMPLEMENTED_TOOLS if name in CAPABILITIES) | execution_catalog.capabilities
             self.invocation = InvocationHost(self.core, current=lambda: identity if self.alive else None,
                 permits=lambda actual, domain, operation: actual == identity and (domain, operation) in allowed,
-                raw_pairs={('assisthub-core', name):CAPABILITIES[name] for name in IMPLEMENTED_TOOLS if name in CAPABILITIES})
+                raw_pairs={**{('assisthub-core', name):CAPABILITIES[name] for name in IMPLEMENTED_TOOLS if name in CAPABILITIES},
+                           **execution_catalog.raw_pairs})
             # The local MCP server is an owned Core proxy, bound to this exact
             # invocation; its private reference never enters browser input.
             projection.setdefault('mcp_servers', {})['assisthub-core'] = {
@@ -273,7 +277,9 @@ class ProductRuntime:
             with socket.socket() as probe:
                 probe.bind(('127.0.0.1',0)); port = probe.getsockname()[1]
             self.kernel = MimiKernel(host='127.0.0.1', port=port, api_key=bearer, owner='owner',
-                core_socket=root/'turn.sock', lineage_socket=root/'lineage.sock', socket_recovery=recovery)
+                core_socket=root/'turn.sock', lineage_socket=root/'lineage.sock', socket_recovery=recovery,
+                execution_catalog=execution_catalog,
+                execution_authorize=authority_gate(self.core.tool_authority, self.invocation.reference))
             self._async(self.kernel.start())
             from server.live_factory import build
             origin = 'http://127.0.0.1:'+str(port)

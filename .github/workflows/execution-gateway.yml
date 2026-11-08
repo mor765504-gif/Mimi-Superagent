@@ -1,0 +1,48 @@
+name: Execution gateway
+on:
+  push:
+    branches: [feat/unified-execution-gateway-20261107]
+  pull_request:
+    paths:
+      - 'backend/deploy/hermes/plugins/mimi_orchestration/**'
+      - 'backend/deploy/mimi_cli/**'
+      - 'backend/tests/test_execution_gateway*.py'
+      - '.github/workflows/execution-gateway.yml'
+permissions:
+  contents: read
+concurrency:
+  group: execution-gateway-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: '3.11'}
+          - {os: ubuntu-latest, python: '3.13'}
+          - {os: macos-latest, python: '3.13'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install pytest==9.0.2 pytest-asyncio==1.3.0 pypdf==5.9.0 -r frontend/requirements.txt
+      - name: Execution, authority, recovery and installed-payload regression
+        env:
+          PYTHONPATH: backend:backend/core:frontend:backend/deploy/hermes/plugins
+        run: |
+          python -m pytest -q \
+            backend/tests/test_execution_gateway.py \
+            backend/tests/test_execution_gateway_host.py \
+            backend/deploy/hermes/plugins/mimi_orchestration/tests/test_store.py \
+            backend/deploy/hermes/plugins/mimi_orchestration/tests/test_runtime.py \
+            backend/deploy/hermes/plugins/mimi_orchestration/tests/test_native_executor.py \
+            backend/deploy/hermes/plugins/mimi_orchestration/tests/test_input_adapter.py \
+            backend/deploy/mimi_cli/tests/test_mimi_progress.py \
+            backend/deploy/mimi_cli/tests/test_mimi_product_runtime.py \
+            backend/deploy/mimi_cli/tests/test_public_extract.py

@@ -59,8 +59,10 @@ class NativeExecutor:
         if capability is not None:
             return capability
         if row is None:
-            native_ref = {"delegation_id": "mimi-" + uuid.uuid4().hex,
-                          "instance_id": self.bridge.instance_id}
+            factory = getattr(self.bridge, "new_reference", None)
+            native_ref = (factory() if factory is not None else
+                          {"delegation_id": "mimi-" + uuid.uuid4().hex,
+                           "instance_id": self.bridge.instance_id})
             self._write("INSERT INTO mimi_native_bindings(attempt_id,content,native_ref,phase) VALUES(?,?,?,?)",
                         (attempt_id, serialized, _json(native_ref), "BOUND"))
         else:
@@ -126,7 +128,8 @@ class NativeExecutor:
 
     def event(self, attempt_id, kind, evidence, fact_id=None):
         row = self._row(attempt_id)
-        event_id = row["native_ref"]["delegation_id"] + ":" + (fact_id or kind)
+        reference = row["native_ref"]
+        event_id = (reference.get("execution_id") or reference["delegation_id"]) + ":" + (fact_id or kind)
         with self.lock:
             existing = self.connection.execute("SELECT payload,applied FROM mimi_native_events WHERE event_id=?", (event_id,)).fetchone()
             if existing:

@@ -235,6 +235,98 @@ class MCPGateRunner(unittest.TestCase):
                          [('node',9),('join',0),('conversation',7),('meetings',0),('collect',0)])
         self.assertEqual(json.loads((self.root / 'conversation-exit.json').read_text())['exit_code'], 7)
 
+    def test_join_python_startup_failure_has_safe_stack_and_original_exit(self):
+        import contextlib, io
+        log = '\n'.join([
+            'Traceback (most recent call last):',
+            '  File "/SECRET_HOME/frontend/tests/features/mcp_lifecycle/join_fixture.py", line 60, in <module>',
+            '    PRIVATE_SOURCE_AND_TOKEN',
+            '  File "/SECRET_HOME/frontend/tests/features/mcp_lifecycle/fixture_support.py", line 58, in wait_devtools',
+            '    PRIVATE_SOURCE_AND_TOKEN',
+            'RuntimeError: Chrome DevTools startup timed out; inspect local chrome.log',
+        ])
+        console = io.StringIO()
+        with contextlib.redirect_stdout(console):
+            code = self.runner.run_stage('join', [sys.executable, '-c',
+                'print(' + repr(log) + '); raise SystemExit(17)'], 5,
+                root=self.root, env=dict(os.environ), output=self.root)
+        output = console.getvalue()
+        self.assertEqual(code, 17)
+        self.assertIn('join Python traceback (fixture):', output)
+        self.assertIn('CHROME_STARTUP_TIMEOUT', output)
+        self.assertIn('"file":"frontend/tests/features/mcp_lifecycle/fixture_support.py","line":58', output)
+        self.assertNotIn('SECRET_HOME', output)
+        self.assertNotIn('PRIVATE_SOURCE_AND_TOKEN', output)
+        self.assertNotIn('PASS MCP join', output)
+        self.assertIn('PRIVATE_SOURCE_AND_TOKEN', (self.root / 'join.log').read_text())
+
+    def test_join_core_traceback_survives_parent_connection_reset(self):
+        import contextlib, io
+        child = self.root / 'join'
+        child.mkdir()
+        (child / 'core.log').write_text('\n'.join([
+            'Traceback (most recent call last):',
+            '  File "/PRIVATE/backend/core/assisthub_core/server.py", line 614, in __init__',
+            '    credential = SECRET_KEY',
+            '  File "/PRIVATE/python3.12/socket.py", line 233, in __init__',
+            'PermissionError: [Errno 1] PRIVATE_EXCEPTION_VALUE',
+        ]))
+        console = io.StringIO()
+        script = "raise ConnectionResetError('PRIVATE_PARENT_VALUE')"
+        with contextlib.redirect_stdout(console):
+            code = self.runner.run_stage('join', [sys.executable, '-c', script], 5,
+                root=self.root, env=dict(os.environ), output=self.root)
+        output = console.getvalue()
+        self.assertEqual(code, 1)
+        self.assertIn('join Python traceback (core):', output)
+        self.assertIn('"type":"PermissionError"', output)
+        self.assertIn('"errno":1', output)
+        self.assertIn('"type":"ConnectionResetError"', output)
+        self.assertNotIn('PRIVATE', output)
+        self.assertNotIn('SECRET_KEY', output)
+
+    def test_join_python_traceback_is_bounded_and_does_not_export_unknown_names(self):
+        path = self.root / 'trace.log'
+        stack = '\n'.join([
+            'Traceback (most recent call last):',
+            *['  File "/SECRET/frontend/tests/features/mcp_lifecycle/join_fixture.py", line 10, in PRIVATE' for _ in range(20)],
+            '  File "/SECRET/PRIVATE.py", line 123, in PRIVATE',
+            '  File "/SECRET/frontend/tests/features/mcp_lifecycle/join_fixture.py", line 9999999, in PRIVATE',
+            'TimeoutError: PRIVATE_ARGUMENT',
+        ])
+        path.write_text('SECRET=' + 'x' * 70000 + '\n' + (stack + '\n') * 6 +
+                        'PRIVATE_EXCEPTION_NAME: SECRET\n')
+        result = self.runner.python_tracebacks(path)
+        self.assertTrue(result['truncated'])
+        self.assertLessEqual(len(result['exceptions']), 4)
+        self.assertTrue(all(len(error['frames']) <= 8 for error in result['exceptions']))
+        encoded = json.dumps(result)
+        self.assertLess(len(encoded), 6000)
+        self.assertNotIn('SECRET', encoded)
+        self.assertNotIn('PRIVATE', encoded)
+        self.assertNotIn('9999999', encoded)
+
+    def test_join_python_traceback_does_not_follow_private_log_symlinks(self):
+        private = self.root / 'private.log'
+        private.write_text('Traceback (most recent call last):\nRuntimeError: PRIVATE\n')
+        link = self.root / 'linked.log'
+        link.symlink_to(private)
+        self.assertIsNone(self.runner.python_tracebacks(link))
+        self.assertIsNone(self.runner.python_tracebacks(self.root / 'missing.log'))
+        self.assertIsNone(self.runner.python_tracebacks(self.root))
+
+    def test_join_python_traceback_keeps_primary_and_cleanup_exceptions(self):
+        path = self.root / 'trace.log'
+        path.write_text('Traceback (most recent call last):\n'
+                        'TimeoutError: PRIMARY_SECRET\n'
+                        'During handling of the above exception, another exception occurred:\n'
+                        'Traceback (most recent call last):\n'
+                        'BrokenPipeError: CLEANUP_SECRET\n')
+        result = self.runner.python_tracebacks(path)
+        self.assertEqual([error['type'] for error in result['exceptions']],
+                         ['TimeoutError', 'BrokenPipeError'])
+        self.assertNotIn('SECRET', json.dumps(result))
+
     def test_timeout_is_nonzero_and_terminates_owned_process(self):
         import contextlib, io
         with contextlib.redirect_stdout(io.StringIO()):
