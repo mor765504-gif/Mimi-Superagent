@@ -1,0 +1,81 @@
+{
+  "reviewed_at": "2026-11-10",
+  "timezone": "Asia/Shanghai",
+  "review_type": "metadata_source_and_existing_ci_read",
+  "product_tests_run_in_this_documentation_task": false,
+  "repositories": {
+    "public_documentation": {
+      "repository": "mor765504-gif/MGRS",
+      "visibility": "public",
+      "ref": "main",
+      "sha": "d51d7933269c56f94957337b4e02aea3611caaa8",
+      "has_pages": false
+    },
+    "product_main": {
+      "repository": "mor765504-gif/Mimi-Superagent",
+      "visibility": "private",
+      "ref": "main",
+      "sha": "98a9891f5f13b29a059440ec1187698775dd95d2"
+    },
+    "release_candidate": {
+      "repository": "mor765504-gif/Mimi-Superagent",
+      "ref": "release/mimi-rc-20261105",
+      "sha": "1dd86db66894ecabcd518be1e5cb1aac8d9fc462",
+      "tree": "b1ac3d615f1d3fe6d7bb2cb226b484ba5ca37f6c",
+      "pr": 12,
+      "state": "open",
+      "draft": true,
+      "merged": false
+    },
+    "successor": {
+      "repository": "mor765504-gif/Mimi-Superagent",
+      "ref": "feat/context-governance-20261110",
+      "sha": "2ef4555d3e28c4c5de454eb3ace7b71c02bec880",
+      "pr": 17,
+      "state": "open",
+      "draft": false,
+      "merged": false,
+      "base": "1dd86db66894ecabcd518be1e5cb1aac8d9fc462",
+      "ci_merge_object": "99a1929ba06ffa88faa4acd13d9aca66ed4d2502"
+    },
+    "mgrs_original": {
+      "repository": "mor765504-gif/Mimi-Superagent",
+      "pr": 14,
+      "sha": "ad62b7f1301fa96474c160a7e58d2188785d7311",
+      "state": "open",
+      "draft": true,
+      "merged": false
+    },
+    "experiment": {
+      "repository": "mor765504-gif/assisthub",
+      "ref": "main",
+      "sha": "e077d0644d9f2799acceea949af7212e897ad87c",
+      "pr": 462,
+      "merged": true,
+      "preserved_snapshot_path": "incoming/mimi-product",
+      "preserved_snapshot_tree": "b1ac3d615f1d3fe6d7bb2cb226b484ba5ca37f6c"
+    }
+  },
+  "historical_execution_gateway": {
+    "pr": 15,
+    "head": "dcda9e111727855f9c5eefec82c3089a03d8217c",
+    "base": "a8c5bd8a860888e3fa082d3178f9c6f9c534716f",
+    "ci_merge_object": "94b26406104fe4f0ab811e096ee6551d2a96fb2f",
+    "actual_merge": "1dd86db66894ecabcd518be1e5cb1aac8d9fc462",
+    "merged_at": "2026-11-08T21:27:11+08:00"
+  },
+  "readme_base_blobs": {
+    "README.md": "963f9c03d979f5ecd7d0408091bb1316db7f5e8a",
+    "README.zh-CN.md": "34cca21acd2d54a3e9a6b04d63b8aa4c3617a578"
+  },
+  "hermes_pin": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+  "public_repository_mutations": false,
+  "source_code_changes": false,
+  "production_deployment": false,
+  "documentation_mutation_scope": [
+    "README.md",
+    "README.zh-CN.md",
+    "docs/knowledge/"
+  ]
+}
+

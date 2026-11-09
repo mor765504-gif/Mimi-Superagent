@@ -2,6 +2,8 @@
 
 [English](README.md) · **简体中文**
 
+[中文产品知识体系（团队审稿）](docs/knowledge/README.md)：截至 2026-11-10（北京时间）的设计与证据说明，包含 PR #17 未合并补充。
+
 > 当前是候选而非完成发布：[已验证范围与已知限制](docs/PUBLICATION.md#current-candidate-and-known-limitations--当前候选与已知限制)。最终组合源码和脱敏 Mac 包尚未冻结及验收，也尚无下载地址或发布哈希。
 
 ![秘秘](frontend/web/assets/mimi/default.png)
