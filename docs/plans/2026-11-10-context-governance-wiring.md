@@ -122,6 +122,17 @@ dependency-input tests on Linux/Python 3.11 and 3.13 and macOS/Python 3.13. Exac
 run results are recorded in the feature PR checks; older candidate CI is not
 reported as evidence for this implementation.
 
+The first remote feature commit `57b91c1876d1b70dd0abe781201ae9f7a0cdfbd2`
+passed the paired-source checks and all three execution matrix jobs: **111 passed,
+4 subtests passed and 5 prepared-kernel-fixture skips per environment**. This
+includes the six socket-dependent cases that the local executor could not run.
+The first Context run found four failures from its test fixture's assumption that
+`/usr/bin/true` satisfies the trusted executable path policy on every host; the
+other 252 cases and 85 subtests passed. The fixture now creates and cleans up an
+owned private executable under the operator's home and still invokes the real
+production path validator. No production permission check or test assertion was
+relaxed. The final rerun and source SHA are recorded in PR #17.
+
 Local executor limitations remain explicit: AF_UNIX creation is prohibited.
 The existing trusted-scenario fixture initially used the source checkout beneath
 the world-writable `/workspace` ancestor and was correctly refused. Its temporary

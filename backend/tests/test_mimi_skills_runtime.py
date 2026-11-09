@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import tempfile
 from types import SimpleNamespace
 
 import pytest
@@ -22,12 +23,23 @@ def runtime_type():
     return feature.SkillRuntime
 
 
-def private_config(root, **changes):
-    # A real installed, immutable executable and real OS identity. This probe
+@pytest.fixture
+def trusted_probe():
+    # System executables can have aliases or untrusted ancestors on CI hosts.
+    # Exercise the real trust check with an owned private executable instead.
+    with tempfile.TemporaryDirectory(prefix='mimi-skill-probe-', dir=Path.home()) as directory:
+        probe = Path(directory).resolve() / 'probe'
+        probe.write_text('#!/bin/sh\nexit 0\n')
+        probe.chmod(0o700)
+        yield probe
+
+
+def private_config(root, trusted_probe, **changes):
+    # A real private executable and real OS identity. This probe
     # returns no scenario evidence, so it cannot authorize a publication.
     user = next(p.pw_name for p in pwd.getpwall() if p.pw_uid not in (0, os.geteuid()))
     data = dict(version=1, school_user=user, profiles=['default', 'ai-daily'],
-                tools=['read_calendar'], scenario_command=['/usr/bin/true'])
+                tools=['read_calendar'], scenario_command=[str(trusted_probe)])
     data.update(changes)
     path = root / 'skills-release.json'
     path.write_text(json.dumps(data)); path.chmod(0o600)
@@ -44,8 +56,8 @@ def test_missing_release_config_is_explicitly_disabled(tmp_path):
     assert not (tmp_path / 'skill-releases').exists()
 
 
-def test_real_config_builds_same_store_service_and_host_ports(tmp_path):
-    Runtime = runtime_type(); path, data = private_config(tmp_path)
+def test_real_config_builds_same_store_service_and_host_ports(tmp_path, trusted_probe):
+    Runtime = runtime_type(); path, data = private_config(tmp_path, trusted_probe)
     runtime = Runtime.load(tmp_path, tmp_path / 'home', tmp_path / 'kernel')
     assert runtime.enabled
     assert all(path.is_dir() for path in runtime.views.values())
@@ -72,14 +84,14 @@ def test_real_config_builds_same_store_service_and_host_ports(tmp_path):
     ({'scenario_command': ['/bin/sh', '-c', 'true']}, 'executable'),
     ({'profiles': ['unknown']}, 'profiles'),
 ])
-def test_release_config_rejects_unreal_or_widened_ports(tmp_path, change, error):
-    Runtime = runtime_type(); private_config(tmp_path, **change)
+def test_release_config_rejects_unreal_or_widened_ports(tmp_path, trusted_probe, change, error):
+    Runtime = runtime_type(); private_config(tmp_path, trusted_probe, **change)
     with pytest.raises((ValueError, PermissionError), match=error):
         Runtime.load(tmp_path, tmp_path / 'home', tmp_path / 'kernel')
 
 
-def test_release_config_requires_private_regular_file(tmp_path):
-    Runtime = runtime_type(); path, _ = private_config(tmp_path)
+def test_release_config_requires_private_regular_file(tmp_path, trusted_probe):
+    Runtime = runtime_type(); path, _ = private_config(tmp_path, trusted_probe)
     path.chmod(0o644)
     with pytest.raises(ValueError, match='private'):
         Runtime.load(tmp_path, tmp_path / 'home', tmp_path / 'kernel')
@@ -88,9 +100,9 @@ def test_release_config_requires_private_regular_file(tmp_path):
         Runtime.load(tmp_path, tmp_path / 'home', tmp_path / 'kernel')
 
 
-def test_profile_views_are_prepared_and_override_consent_is_explicit(tmp_path):
+def test_profile_views_are_prepared_and_override_consent_is_explicit(tmp_path, trusted_probe):
     from deploy.mimi_cli.mimi_context_features import prepare_profiles
-    Runtime = runtime_type(); private_config(tmp_path)
+    Runtime = runtime_type(); private_config(tmp_path, trusted_probe)
     home = tmp_path / 'home'; home.mkdir()
     local = tmp_path / 'ordinary'; local.mkdir()
     (home / 'config.yaml').write_text(yaml.safe_dump({'skills': {'external_dirs': [str(local)]}}))
@@ -112,7 +124,7 @@ def test_profile_views_are_prepared_and_override_consent_is_explicit(tmp_path):
 
 
 @pytest.mark.parametrize('enabled', [False, True])
-def test_existing_native_scalar_external_directory_remains_searchable(tmp_path, enabled):
+def test_existing_native_scalar_external_directory_remains_searchable(tmp_path, trusted_probe, enabled):
     from deploy.mimi_cli.mimi_context_features import prepare_profiles
     from hermes_constants import set_hermes_home_override, reset_hermes_home_override
     from agent.skill_utils import get_external_skills_dirs
@@ -121,7 +133,7 @@ def test_existing_native_scalar_external_directory_remains_searchable(tmp_path, 
     (home / 'config.yaml').write_text(yaml.safe_dump({'skills': {'external_dirs': str(ordinary)}}))
     views = None
     if enabled:
-        private_config(tmp_path)
+        private_config(tmp_path, trusted_probe)
         views = runtime_type().load(tmp_path, home, tmp_path / 'kernel').views
     prepare_profiles(home, BACKEND, tmp_path / 'host.sock', GRANT, skill_views=views)
     token = set_hermes_home_override(home)
@@ -147,7 +159,7 @@ def test_p6_changes_notify_consumer_after_transaction(release):
     assert all(in_tx is False for in_tx, _ in observations)
 
 
-def test_product_start_passes_factory_to_its_core_constructor(tmp_path, monkeypatch):
+def test_product_start_passes_factory_to_its_core_constructor(tmp_path, trusted_probe, monkeypatch):
     """Real pre-listener startup; stop at the Core construction seam, no sockets."""
     from deploy.mimi_cli.mimi_product_runtime import ProductRuntime
     from deploy.mimi_cli.native_prepare import COMMIT
@@ -162,7 +174,7 @@ def test_product_start_passes_factory_to_its_core_constructor(tmp_path, monkeypa
     config = tmp_path / 'product.json'
     config.write_text(json.dumps(dict(version=1, kernel_commit=COMMIT, provider='openai',
         model='fixture-model', provider_key_file=str(key), workspace=str(tmp_path))))
-    config.chmod(0o600); private_config(tmp_path)
+    config.chmod(0o600); private_config(tmp_path, trusted_probe)
     product = ProductRuntime(tmp_path, tmp_path, config)
     class ObservedBeforeListeners(Exception): pass
     seen = []

@@ -20,6 +20,16 @@ blocked by the native policy hook. This is not an OS sandbox against a separate
 terminal or file writer running as the publisher UID. Existing execution
 authorization remains authoritative; approved prose never grants tool rights.
 
+Internal listing, write-guard and source checks use native path selection and
+the current plugin registry without running readiness, secret capture or
+credential registration. An allowed ordinary main-document load retains the
+native setup flow; a reference read skips it as native Hermes does. Ordinary
+preprocessing uses the verified captured text, retaining native banners, template
+semantics (including legacy flat files), dedup and usage helpers. Internal raw
+reads use an isolated native read-mark ContextVar; only the final returned target
+can satisfy a background curator's read-before-write requirement. Existing caller
+marks remain intact.
+
 ## Host configuration
 
 The private, owned regular file `<state>/skills-release.json` must contain exactly:
