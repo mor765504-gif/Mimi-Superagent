@@ -172,10 +172,12 @@ def refresh_visibility(store, service, owner):
         report(row, 'healthy', 'visibility_quarantined' if quarantine else 'visibility_confirmed')
 
 
-def release_factory(*, owner, root, profiles, school_uid, discovery, tools, scenarios, confirmations):
+def release_factory(*, owner, root, profiles, school_uid, discovery, tools, scenarios, confirmations,
+                    consumer_changed=None):
     def factory(store):
         service=SkillReleaseService(store,LearningRecords(store,owner),tools,scenarios,confirmations,
-            LocalPublisher(root,profiles,discovery,school_uid=school_uid),profiles)
+            LocalPublisher(root,profiles,discovery,school_uid=school_uid),profiles,
+            consumer_changed=consumer_changed)
         # LearningService calls this AFTER its own transaction, including retries.
         # No privileged method is added to the public worker dispatcher.
         def before_revoke(enrollment_id):
@@ -186,6 +188,7 @@ def release_factory(*, owner, root, profiles, school_uid, discovery, tools, scen
                 draft=json.loads(row['candidate_json'])
                 if any(source['source_id']==enrollment_id for source in draft.get('sources',{}).values()):
                     service.publisher.quarantine(row['profile'],row['skill_id'])
+            service._notify_consumer()
         store._school_release_before_revoke=before_revoke
         def revoke(enrollment_id, now):
             result=service.revoke_source(enrollment_id,now)
@@ -196,7 +199,12 @@ def release_factory(*, owner, root, profiles, school_uid, discovery, tools, scen
                     service.publisher.quarantine(head['profile'],head['skill_id'])
             return result
         store._school_release_revoke=revoke
-        store._school_release_visibility=lambda:refresh_visibility(store,service,owner)
+        def visibility():
+            try:
+                return refresh_visibility(store,service,owner)
+            finally:
+                service._notify_consumer()
+        store._school_release_visibility=visibility
         store._school_learning_visibility_lock=service._executor_lock
         return service
     return factory

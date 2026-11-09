@@ -25,10 +25,12 @@ class ConfirmationPort(Protocol):
 
 
 class SkillReleaseService:
-    def __init__(self, store, records, tools, scenarios, confirmations, publisher, profiles, *, clock=None):
+    def __init__(self, store, records, tools, scenarios, confirmations, publisher, profiles, *, clock=None,
+                 consumer_changed=None):
         self.store, self.records, self.tools = store, records, frozenset(tools)
         self.scenarios, self.confirmations, self.publisher = scenarios, confirmations, publisher
         self.profiles = frozenset(identifier(p) for p in profiles)
+        self.consumer_changed = consumer_changed
         # Optional clock returns monotonic seconds, not a replacement host datetime.
         self._clock = clock if clock is not None else time.monotonic
         # Shared by all service instances in the one Core writer process. A live
@@ -37,6 +39,17 @@ class SkillReleaseService:
             if not hasattr(store, '_skill_release_executor_lock'):
                 store._skill_release_executor_lock = threading.Lock()
             self._executor_lock = store._skill_release_executor_lock
+
+    def _notify_consumer(self):
+        # Cache invalidation is advisory. Durable publication/revocation never
+        # becomes a retryable side effect because an in-process cache failed.
+        # The read adapter independently verifies current Core state every time.
+        if self.consumer_changed is not None:
+            try:
+                self.consumer_changed()
+            except Exception:
+                import logging
+                logging.getLogger(__name__).warning('skill_consumer_refresh_unavailable')
 
     @contextmanager
     def _tx(self):
@@ -83,6 +96,7 @@ class SkillReleaseService:
             conn.execute('INSERT INTO secretary_skill_candidates VALUES (?,?,?,?,?)',
                          (document['skill_id'], version, draft['content_hash'],
                           json.dumps(draft, ensure_ascii=False), draft['state']))
+        self._notify_consumer()
         return draft
 
     def stage(self, skill, version, profiles, now, *, operation='publish', request_generation=0):
@@ -246,6 +260,7 @@ class SkillReleaseService:
             conn.execute('INSERT INTO secretary_skill_receipts(action_id,receipt_json,recorded_at) VALUES (?,?,?)',
                          (action_id, json.dumps(pending), now.isoformat()))
             conn.execute("UPDATE action_requests SET state='executing',receipt_json=? WHERE id=?", (json.dumps(pending), action_id))
+        self._notify_consumer()
         try:
             result = self.publisher.apply(plan)
         except Exception:
@@ -324,6 +339,7 @@ class SkillReleaseService:
                              (state, plan['skill_id'], plan['version']))
             if status != 'unknown':
                 conn.execute('DELETE FROM secretary_skill_locks WHERE action_id=?', (action_id,))
+        self._notify_consumer()
         return result
 
     @staticmethod
@@ -355,7 +371,9 @@ class SkillReleaseService:
                     conn.execute("INSERT OR IGNORE INTO secretary_skill_reviews VALUES (?,?,'needs_review',?)",
                                  (row[0], source_id, now.isoformat()))
                     releases.append(row[0])
-            return {'status': 'needs_review', 'affected': affected, 'releases': releases}
+            result = {'status': 'needs_review', 'affected': affected, 'releases': releases}
+        self._notify_consumer()
+        return result
 
     def discovery_status(self, profile, skill):
         """Host discovery guard. Never surface a revoked-source skill as ready to use."""
@@ -370,3 +388,63 @@ class SkillReleaseService:
             if not self._sources_active(conn, draft) or draft['state'] == 'needs_review':
                 return {'status': 'needs_review', 'version': head['version']}
             return {'status': 'ok', 'version': head['version'], 'content_hash': head['content_hash']}
+
+    def consumer_snapshot(self, profile):
+        """Current host-only read authority derived from the existing P6 tables.
+
+        All candidate names are reserved across profiles, including unpublished
+        and withdrawn names. This prevents a local same-name copy from becoming
+        an alternative approval authority. Record I/O stays outside Store's
+        transaction; a second snapshot rejects concurrent publication/revocation.
+        Consumers must compare snapshots again after reading native content.
+        No approval, filesystem mutation or new persistent registry is created.
+        """
+        if profile not in self.profiles:
+            raise PermissionError('profile outside release allowlist')
+
+        def captured():
+            result = {}
+            with self._tx() as conn:
+                names = [r[0] for r in conn.execute('SELECT DISTINCT skill_id FROM secretary_skill_candidates')]
+                for name in names:
+                    if conn.execute('SELECT 1 FROM secretary_skill_locks WHERE profile=? AND skill_id=?',
+                                    (profile, name)).fetchone():
+                        result[name] = {'status': 'unknown'}
+                        continue
+                    head = self._head(conn, profile, name)
+                    if head is None:
+                        result[name] = {'status': 'absent'}
+                        continue
+                    draft = self._get(conn, name, head['version'])
+                    if (not self._sources_active(conn, draft) or
+                            draft['state'] not in ('tested', 'awaiting_approval', 'approved', 'published', 'revoked')):
+                        result[name] = {'status': 'needs_review', 'version': head['version']}
+                        continue
+                    result[name] = dict(head, status='ok', artifact_hash=self._artifact_hash(draft),
+                        candidate={key: draft[key] for key in
+                                   ('document', 'version', 'content_hash', 'sources', 'validation')})
+            return result
+
+        before = captured()
+        checked = {}
+        for name, state in before.items():
+            if state['status'] != 'ok':
+                continue
+            draft = state['candidate']
+            try:
+                records = self.records.read(tuple(draft['document']['provenance']))
+                checked[name] = (records == draft['sources'] and bool(records) and
+                                 all(r.get('active') is True and r.get('verified') is True
+                                     for r in records.values()))
+            except Exception:
+                checked[name] = False
+        after = captured()
+        result = {}
+        for name in before.keys() | after.keys():
+            if before.get(name) != after.get(name):
+                result[name] = {'status': 'unknown'}
+            elif before[name]['status'] == 'ok' and not checked.get(name):
+                result[name] = {'status': 'needs_review', 'version': before[name]['version']}
+            else:
+                result[name] = before[name]
+        return result
