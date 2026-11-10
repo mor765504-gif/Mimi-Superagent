@@ -63,5 +63,3 @@ def managed_child_interactive_scope(bridge, agent, *, attempt_id, session_id, bi
         if token is not None: reset_current_session_key(token)
         if restore is not None: restore(old)
         with bridge.managed_lock: bridge.managed_runs.pop(run_id, None)
-
-

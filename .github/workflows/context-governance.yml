@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'backend/core/**'
+      - 'backend/deploy/hermes/plugins/mimi_orchestration/**'
       - 'backend/deploy/hermes/plugins/mimi_memory/**'
       - 'backend/deploy/hermes/plugins/mimi_skills/**'
       - 'backend/deploy/hermes/plugins/mimi_tavern/**'
