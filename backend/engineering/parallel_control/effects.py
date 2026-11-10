@@ -135,6 +135,13 @@ class P1EffectAdapter:
         if op.executor_ref != self.executor_ref:
             raise EffectRejected('operation executor is not this host sink')
 
+    def launch_fence(self, op: Operation, ctx: HostContext):
+        self.fence(op, ctx)
+        try:
+            self.authority.check_launch_authority(ctx)
+        except PermissionError as exc:
+            raise EffectRejected(str(exc)) from exc
+
     def accept(self, op: Operation, ctx: HostContext):
         with self.authority._lock:
             self.fence(op, ctx)
@@ -302,11 +309,11 @@ class EffectPort:
                 action.preflight()
             self._version(item.op, action)
             with self.adapter.authority._lock:
-                self.adapter.fence(item.op, item.ctx)
+                self.adapter.launch_fence(item.op, item.ctx)
             self.adapter.settle(item.op.op_id, 'RUNNING')
             try:
                 with self.adapter.authority._lock:
-                    self.adapter.fence(item.op, item.ctx)
+                    self.adapter.launch_fence(item.op, item.ctx)
                     self._version(item.op, action)
                     self._write_once(self._path(item.op.op_id, 'launch-intent'),
                                      {'op_id': item.op.op_id, 'payload_digest': item.op.payload_digest})
@@ -315,6 +322,7 @@ class EffectPort:
                     output_fd = os.open(self._path(item.op.op_id, 'output'),
                                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
                     try:
+                        self.adapter.launch_fence(item.op, item.ctx)
                         process = subprocess.Popen(
                             action.argv, cwd=action.cwd, env={
                                 'P3_OP_ID': item.op.op_id, 'P3_PAYLOAD_DIGEST': item.op.payload_digest,

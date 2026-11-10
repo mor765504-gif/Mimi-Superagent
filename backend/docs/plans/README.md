@@ -2,6 +2,10 @@
 
 这里只放**还没有落地**的东西：已经提出或批准、但代码还没写完、还没部署或还在等决定的规划。已经生效的内容写在 `docs/architecture/`、`docs/program/NEXT.md` 和各组件 README；被取代或已执行完的方案移到 `docs/history/`。施工中的快照和草稿留在对应板块的 worktree，不放这里。
 
+## GenUI 流式渲染改造（2026-11-07）
+
+[定案 v1.1 与实施契约](2026-11-07-genui-streaming-rendering.md)：`DESIGN_READY`。在实验源仓 `assisthub` 推进低阻塞 SSE、增量解析与局部 patch、本地草稿及 Core 确认、App 生命周期和动效；实施与发布遵守根目录 [源晋级规则](../../AGENTS.md#repository-and-source-promotion)。本次仅收敛方案并发布文档，不表示代码改造、产品测试或部署完成，不建立新运行账本。文内保留与用户 v1 的实质改动对照及固定源码来源。
+
 ## D0.2 disposition correction (2026-10-18; corrected 2026-10-19)
 
 唯一当前入口为 [NEXT](../program/NEXT.md)。用户 2026-10-19 决定：原 D0.2 R1–R7/I0 队列于 2026-10-12 退役；2026-10-18 起，以 vNext18 实质重启并修复尚未完成的 D0.2 能力，仍以 NEXT 链接的固定 34 项原始矩阵验收。vNext18 是新 run，不从旧初始索引机械重启，保留已合入成果。下方旧 audit/not-started、paused/resumed 标签仅保留原日期历史；稳定计划见 [vNext18 CONTROL](2026-10-18-vnext18/CONTROL.md)，运行态只由 C0 的原账本维护。

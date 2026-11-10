@@ -87,6 +87,7 @@ class Store:
             # Fail closed on missing tables/invalid persisted typed bodies. Never clear them.
             for repo in authority.repos: self.snapshot(repo)
             authority.activate(meta['controller_principal'],meta['controller_epoch'])
+            authority._launch_check=self.check_launch_authority
         except Exception:
             self.close()
             raise
@@ -135,6 +136,48 @@ class Store:
         m=self._meta(); p=self.authority.principals.get(principal)
         return (p is not None and p.role=='C0' and p.repo_id==repo_id
             and (m['controller_principal'],m['controller_epoch'])==(principal,epoch))
+    @staticmethod
+    def _lease_reason(lease, row, sample):
+        return (lease.invalid_reason or
+            ('host boot changed' if sample.boot_id!=lease.boot_id else
+             'host clock moved backward' if sample.wall_time<row['last_wall'] or sample.monotonic_time<row['last_monotonic'] else
+             'controller lease expired' if sample.wall_time>=lease.expires_at or sample.monotonic_time>=lease.expires_monotonic else None))
+
+    def check_launch_authority(self, ctx):
+        """Read current durable authority while the sink holds Authority._lock.
+
+        Mutations take Store._lock then Authority._lock. A separate read-only
+        connection avoids taking Store._lock in the reverse order or sharing the
+        writer connection with an executor. Close its snapshot before Popen, but
+        keep the authority lock through Popen so stop/activation cannot overtake.
+        Copied authorities retain the existing ADVISORY cross-process limitation.
+        """
+        if self._closed:
+            raise PermissionError('control store is closed')
+        db=None
+        try:
+            db=sqlite3.connect((self.root/'state.sqlite3').as_uri()+'?mode=ro', uri=True, timeout=2)
+            db.row_factory=sqlite3.Row
+            db.execute('BEGIN')
+            m=db.execute('SELECT * FROM metadata WHERE singleton=1').fetchone()
+            row=db.execute('SELECT body,last_wall,last_monotonic FROM controller_leases WHERE repo_id=?',(ctx.repo_id,)).fetchone()
+            if m is None or (m['controller_principal'],m['controller_epoch'])!=self.authority._bootstrap:
+                raise PermissionError('durable controller authority changed')
+            if m['controller_state']!='ACTIVE' or m['new_writes_stopped']:
+                raise PermissionError('controller new writes are stopped or draining')
+            if row is None:
+                raise PermissionError('no durable controller lease')
+            lease=from_wire(Lease,json.loads(row['body']))
+            if (lease.principal_ref,lease.controller_epoch)!=(m['controller_principal'],m['controller_epoch']):
+                raise PermissionError('durable lease binding mismatch')
+            reason=self._lease_reason(lease,row,self.authority.clock())
+            if reason:
+                raise PermissionError(reason)
+        except (sqlite3.DatabaseError,ValueError,TypeError) as exc:
+            raise PermissionError('durable launch authority unavailable') from exc
+        finally:
+            if db is not None: db.close()
+
     def check_controller_lease(self,repo_id,principal_ref,expected_epoch):
         with self._lock:
             self._alive()
@@ -147,9 +190,7 @@ class Store:
             row=self._db.execute('SELECT last_wall,last_monotonic FROM controller_leases WHERE repo_id=?',(repo_id,)).fetchone()
             try:
                 sample=self.authority.clock()
-                reason=('host boot changed' if sample.boot_id!=lease.boot_id else
-                    'host clock moved backward' if sample.wall_time<row['last_wall'] or sample.monotonic_time<row['last_monotonic'] else
-                    'controller lease expired' if sample.wall_time>=lease.expires_at or sample.monotonic_time>=lease.expires_monotonic else None)
+                reason=self._lease_reason(lease,row,sample)
             except ValueError:
                 reason='invalid host clock sample'; sample=None
             try:

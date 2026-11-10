@@ -351,9 +351,21 @@ def visible_tools(dispatcher):
 
 def handle_message(msg, dispatcher):
     """One JSON-RPC request -> a response dict, or None for a notification (no ``id``)."""
+    if not isinstance(msg, dict):
+        return _error(None, -32600, "invalid request")
     msg_id = msg.get("id")
     method = msg.get("method")
-    params = msg.get("params") or {}
+    if (not isinstance(method, str) or
+            type(msg_id) not in (str, int, float, type(None))):
+        return _error(None, -32600, "invalid request")
+    params = msg.get("params", {})
+    if not isinstance(params, dict):
+        return _error(msg_id, -32602, "params must be an object")
+    if method == "tools/call":
+        if not isinstance(params.get("name"), str):
+            return _error(msg_id, -32602, "tool name must be a string")
+        if "arguments" in params and not isinstance(params["arguments"], dict):
+            return _error(msg_id, -32602, "arguments must be an object")
 
     if method == "initialize":
         return _result(msg_id, {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},

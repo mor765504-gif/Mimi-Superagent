@@ -175,7 +175,8 @@ async function loadState(ref,site,{now=Date.now,maxAgeMs=Infinity,expectedUserid
   let file;
   try {
     if (typeof ref !== 'string' || !ref) fail('login_required','auth_unavailable');
-    file=await open(ref,constants.O_RDONLY | constants.O_NOFOLLOW);
+    // Reject special files via this FD without blocking on a FIFO's writer.
+    file=await open(ref,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat=await file.stat();
     if (!stat.isFile() || stat.size>1024*1024 || (stat.mode & 0o077)!==0 || stat.uid!==process.getuid?.()) fail('login_required','auth_unavailable');
     if (Number.isFinite(maxAgeMs) && (!Number.isFinite(stat.mtimeMs) || now()-stat.mtimeMs>maxAgeMs || now()<stat.mtimeMs-60000)) fail('login_required','session_expired');

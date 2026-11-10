@@ -49,9 +49,12 @@ while IFS=: read -r kind name permissions; do
             ;;
     esac
 done <<< "$acl"
-[ "$has_grant" != yes ] || exit 0
 [ -n "$group_bits" ] || { printf '%s\n' 'Missing group ACL' >&2; exit 65; }
 old_mask=${old_mask:-$group_bits}
+# A raw named-user grant is readable only through the group-class mask.
+if [ "$has_grant" = yes ] && [ "$((old_mask & 4))" -ne 0 ]; then
+    exit 0
+fi
 new_mask=$((old_mask | 4))
 for entry_bits in "${group_class_bits[@]}"; do
     [ "$((entry_bits & new_mask))" -eq "$((entry_bits & old_mask))" ] || {

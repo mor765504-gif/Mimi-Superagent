@@ -47,8 +47,9 @@ class CoreFoundationClosureTests(_PublicExtractFixture, unittest.TestCase):
             STUDENT_FILES, FOUNDATION_CORE_FILES, REGISTERED_CORE_FILES, INVOCATION_FILES,
             KNOWN_UI26_SOURCE_FILES,
         )
-        expected = ('core/assisthub_core/ui26_task_restore.py',) + tuple(
-            'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 43)) + ('core/assisthub_core/ui26_profiles.py',)
+        expected = ('core/assisthub_core/ui26_profiles.py',
+                    'core/assisthub_core/ui26_task_restore.py') + tuple(
+            'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 43))
         self.assertEqual(REGISTERED_CORE_FILES, expected)
         self.assertEqual(len(STUDENT_FILES), 173)
         self.assertEqual(len(INVOCATION_FILES), 8)
@@ -248,6 +249,28 @@ print(json.dumps(origins, sort_keys=True))
         result = check.extract_payload(source, self.destination, profile='synthetic')
         self.assertEqual(result['reason'], 'payload_source_missing')
         self.assertFalse(self.destination.exists())
+
+    def test_payload_missing_canonical_ui26_runtime_refuses(self):
+        source = self.source_fixture()
+        names = (
+            'core/assisthub_core/ui26_profiles.py',
+            'core/assisthub_core/ui26_native_turn_transport.py',
+            'core/assisthub_core/ui26_owned_socket_recovery.py',
+            'core/assisthub_core/ui26_material_authority.py',
+            'core/assisthub_core/ui26_routines.py',
+        )
+        with patch('deploy.mimi_cli.payload.__file__', str(source/'deploy/mimi_cli/payload.py')):
+            for name in names:
+                with self.subTest(missing=name):
+                    leaf = source/name
+                    original = leaf.read_bytes()
+                    leaf.unlink()
+                    try:
+                        with self.assertRaisesRegex(ValueError, '^payload_source_missing$'):
+                            payload(self.base/'refused', 'synthetic')
+                    finally:
+                        leaf.write_bytes(original)
+                    self.assertFalse((self.base/'refused').exists())
 
     def test_source_symlink_leaf_refuses_before_read(self):
         source = self.source_fixture()

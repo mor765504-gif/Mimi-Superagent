@@ -4,7 +4,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-> Current candidate, not a finished release. The merged RC and source-promotion work do not establish installation or production acceptance. See [publication boundaries](docs/PUBLICATION.md) and the authoritative [current project state](https://github.com/mor765504-gif/assisthub/blob/integration/mimi-source-20261111/docs/program/NEXT.md).
+> Current candidate, not a finished release. The merged RC and source-promotion work do not establish installation or production acceptance. See [publication boundaries](docs/PUBLICATION.md) and the authoritative [current project state](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/program/NEXT.md).
 
 ![Mimi](frontend/web/assets/mimi/default.png)
 

@@ -75,8 +75,11 @@ for(const failure of ['put','read','missing','session','message','run','unmount'
   else {if(failure==='session')record.session_id='other';if(failure==='message')record.message_id='other';if(failure==='run')record.run_id='other';if(failure==='unmount')m.runtime.dispose();read.resolve({record})}
  }
  const results=await settled;assert.ok(results.every(r=>r.status==='rejected'),failure);
- const expected=failure==='put'?/PUT denied/:failure==='read'?/canonical read denied/:failure==='unmount'?/unmounted/:/identity mismatch/;
- for(const r of results)assert.match(r.reason.message,expected);
+ const expected=failure==='put'?/PUT denied/:failure==='read'?/canonical read denied/:/identity mismatch/;
+ for(const r of results) {
+  if(failure==='unmount')assert.equal(r.reason.code,'AUTH_RETIRED');
+  else assert.match(r.reason.message,expected);
+ }
  assert.equal(results[0].reason,results[1].reason);assert.equal(results[0].reason,results[2].reason);
  assert.equal(m.calls.puts.length,1);assert.equal(m.calls.turns.length,0);assert.equal(m.calls.copies.length,0);
  assert.equal(m.calls.restores.length,0);assert.equal(m.calls.projections.length,0);

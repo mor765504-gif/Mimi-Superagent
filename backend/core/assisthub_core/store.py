@@ -463,8 +463,9 @@ class PreparedOriginal:
 class Store:
     """The single writer for one Core SQLite database.
 
-    Acquires an exclusive lock file next to the DB on construction; a second
-    writer against the same DB fails fast with WriterLockError.
+    Locks the canonical database path before SQLite opens.
+    Symlink paths are supported; multiply hard-linked databases are refused
+    because SQLite journals and host controls are named by path.
     """
 
     def __init__(self, db_path, blob_dir):
@@ -477,7 +478,8 @@ class Store:
         self._lock = threading.Lock()
         self._inbox_task_listeners = set()
         self._inbox_task_listener_lock = threading.RLock()  # lifecycle only; not authorization
-        self._lock_path = self.db_path + ".lock"
+        self.database_path = os.path.realpath(self.db_path)
+        self._lock_path = self.database_path + ".lock"
         self._lock_fd = os.open(self._lock_path, os.O_CREAT | os.O_RDWR, 0o644)
         try:
             fcntl.flock(self._lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -489,18 +491,21 @@ class Store:
 
         try:
             from .notification_delivery import NotificationFence
-            self.database_path = os.path.realpath(self.db_path)
             self.notification_fence = NotificationFence(self.database_path + '.notification-fence')
             with self.notification_fence.hold():
                 # Retain the pinned descriptor across the SQLite connection lifetime.
                 self._database_fd = os.open(self.database_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
                 try:
                     before = os.fstat(self._database_fd)
+                    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+                        raise WriterLockError('core_database_hardlink_or_nonregular_refused')
                     self.conn = _connect(self.database_path, readonly=False)
                     try:
                         after = os.stat(self.database_path, follow_symlinks=False)
                         if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
                             raise RuntimeError('core_database_identity_changed_during_open')
+                        if after.st_nlink != 1:
+                            raise WriterLockError('core_database_hardlink_or_nonregular_refused')
                         self.database_identity = (before.st_dev, before.st_ino)
                         _check_schema_version(self.conn, readonly=False)
                     except BaseException:
@@ -523,16 +528,23 @@ class Store:
             # Forget ownership before releasing a descriptor that may be reused
             # by a successor host. Captured/repeated close must not unlock it.
             lock_fd, self._lock_fd = self._lock_fd, -1
+            self._close_resources(self.conn, lock_fd)
+
+    def _close_resources(self, connection, lock_fd):
+        """Retire owned resources under the writer mutex, including wrappers."""
+        database_fd, self._database_fd = self._database_fd, -1
+        try:
+            connection.close()
+        finally:
             try:
-                self.conn.close()
+                if database_fd >= 0:
+                    os.close(database_fd)
             finally:
-                if self._database_fd >= 0:
-                    os.close(self._database_fd)
-                    self._database_fd = -1
-                try:
-                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
-                finally:
-                    os.close(lock_fd)
+                if lock_fd >= 0:
+                    try:
+                        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    finally:
+                        os.close(lock_fd)
 
     def __enter__(self):
         return self

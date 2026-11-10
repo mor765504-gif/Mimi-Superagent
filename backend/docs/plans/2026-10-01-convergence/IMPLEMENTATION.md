@@ -44,7 +44,7 @@ C2/C3 的观察与 C4/C5 的本地开发可交错推进。7天基线只约束据
 
 ## C0：当前依据与版本对账
 
-主要路径：README.md、AGENTS.md、docs/architecture/{REPOSITORY.md,LEAN_CORE.md}、docs/program/NEXT.md、docs/plans/README.md、docs/SERVER_STATE.md；旧升级/交接文件按清单迁移。
+主要路径：README.md、AGENTS.md、docs/architecture/LEAN_CORE.md、docs/program/NEXT.md、docs/plans/README.md、docs/SERVER_STATE.md；旧升级/交接文件按清单迁移。
 
 交付：现行入口、有效决定、未验收清单、带日期部署引用、待决表。main、各发布目录、state/vps 只读来源分别记录，不能因主库 HEAD 相同就判断所有组件一致。
 

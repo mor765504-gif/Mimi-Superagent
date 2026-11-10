@@ -32,7 +32,7 @@ mkdir -p "$APP/Contents/Resources"
 cp "$(dirname "$0")/tools.py" "$APP/Contents/Resources/tools.py"
 cp "$(dirname "$0")/tool-help.html" "$APP/Contents/Resources/tool-help.html"
 if [ -n "$SOURCE" ]; then
-  [ -f "$SOURCE/backend/deploy/mimi_cli/mimi_harness.py" ] && [ -f "$SOURCE/frontend/server/app.py" ] || { echo 'Missing Mimi harness or frontend' >&2; exit 1; }
+  { [ -f "$SOURCE/backend/deploy/mimi_cli/mimi_harness.py" ] || [ -f "$SOURCE/deploy/mimi_cli/mimi_harness.py" ]; } && [ -f "$SOURCE/frontend/server/app.py" ] || { echo 'Missing Mimi harness or frontend' >&2; exit 1; }
   if find "$SOURCE" -name .git -print -quit | grep -q .; then echo 'Refusing source with Git metadata' >&2; exit 1; fi
   mkdir -p "$APP/Contents/Resources"
   ditto "$SOURCE" "$APP/Contents/Resources/source"

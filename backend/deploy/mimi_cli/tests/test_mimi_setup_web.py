@@ -11,8 +11,9 @@ import pytest
 
 from deploy.mimi_cli.mimi_onboarding import Onboarding
 
-FRONTEND = Path(__file__).resolve().parents[4] / 'frontend'
-BACKEND = FRONTEND.parent / 'backend'
+BACKEND = Path(__file__).resolve().parents[3]
+PRODUCT = BACKEND.parent if BACKEND.name == 'backend' else BACKEND
+FRONTEND = Path(os.environ.get('MIMI_TEST_FRONTEND_ROOT', str(PRODUCT/'frontend')))
 
 
 def request(port, method, path, body=None, headers=None):

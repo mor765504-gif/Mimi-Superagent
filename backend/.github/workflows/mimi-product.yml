@@ -1,0 +1,40 @@
+name: Mimi canonical product
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mimi-product-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  product:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install local check dependencies
+        run: python -m pip install -r requirements-convergence.txt
+      - name: Check release tooling and contracts
+        run: |
+          for suite in test_superagent.py test_public_release.py test_release_export_closure.py test_release_mac.py; do
+            python -B -m unittest discover -s tests -p "$suite" -v || exit "$?"
+          done
+      - name: Build and check canonical sources
+        run: python -B tools/superagent.py check
+      - name: Check fixture HTTP boundary
+        run: python -B tools/smoke_fixture.py

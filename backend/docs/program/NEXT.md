@@ -1,25 +1,58 @@
+> Private release source snapshot from assisthub `c291b6be25c9e2dadf644ea587efd2a514695669`. Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). Root-owned live-parent/A→C evidence belongs to c3, with report-model stream UNKNOWN, and is not a fresh test of this source.
+
 # Mimi 当前状态与工作入口
 
-## 2026-11-10：上下文、结果证据与已批准 Skill 接线
+核对日期：2026-11-11。此处是唯一动态项目状态入口；稳定工程规则见根 AGENTS。下方旧章节保留各自日期、原验收范围与失败，不把历史记录自动升级为当前实现或部署。当前全量目标仍在执行。
 
-用户本轮已授权实际代码改造。产品基线为 `Mimi-Superagent@1dd86db66894ecabcd518be1e5cb1aac8d9fc462`
-（既有 RC 候选），后续改动见[本轮实施与验证范围](../../../docs/plans/2026-11-10-context-governance-wiring.md)。
-本段是新增源码状态；下面具名历史验收和部署证据继续按原版本保留。
+<a id="current-20261111"></a>
 
-已经实现：现有 Core 记忆投影按本轮任务跨授权 scope 选择并报告来源/省略；P6 工厂接入
-ProductRuntime 的同一个 Core，`default`、`ai-daily` 的原生 Skill 读取实时检查发布头、源授权与文件身份；上游结果
-通过现有 inbox 成为下游必需输入，只有最终请求包含及响应观测后才能确认其消费；
-`mimi_tavern` 报告实际 bundle/profile/session，并保持压缩中未完成轮次的版本与 workspace。
-安装清单和针对这些边界的回归、CI 一并更新。
+## 最新实际施工回读（2026-11-11）
 
-这些是后续候选源码能力。Skill 发布启用仍使用真实私有宿主配置、原有批准和场景验证；
-缺失配置明确 disabled。外部 process 尚不能确认必需依赖输入，现于占用资源前返回
-`WAIT_CAPABILITY`，避免虚报消费并阻塞独立任务。没有部署生产、宣称 RC5 完成或改变旧验收结论。
-RC5 之后再做的工具全面检索、Skill 全面三级披露和人格内容“三步减法”继续保持原顺序。
+| 事项/依据 | 实现和权威位置 | 验证范围及结果 | 部署/剩余/负责人 |
+|---|---|---|---|
+| canonical 回流与指导收敛 | 开发根后端、frontend、mac、发布工具已进入 PR463；旧四份重复指导已物理删除，六份逐字原文归档 | 三方保全、目录映射、源/安装检查已执行；全仓内容审计不因迁入而完成 | assisthub main 尚未合并；发布仓最终晋级与历史消费者继续处理；C0 |
+| 官方默认及迁移 | 55ad58d4→a332f47a→4966d628：新装/默认派生两profile、显式迁移、BYOK例外、原生pool重启/轮换、目录/alias边界 | 原独立审查1个P1和2个P2保留；P1/目录复审通过；最终alias77项+真实native对照通过，C0另验9个名字及3种声明拒绝 | c3新候选在VPS完成实际安装/启动；normal入口检查在模块来源断言处退出，0次模型请求，未获官方接受；原生产A→C仅属原安装模块 |
+| Core CORE01—08 | 8afff3a0、b2d78bc5、ccaa961c：备份/锁/FD/metadata/finance/usage，以及课表身份保留与MCP帧校验 | 分别有源码和安装态回归，原反例保留。结果按静态报告原候选读取，不累加为全产品数 | 源码已推送；CORE07/08源码81项/安装73项及C0公共命令重开复验通过；八项旧片段依赖的安装测试仍未覆盖，全产品另计 |
+| 调度R1—R4 | fa162fe9、2f43328c：非法priority、process输入准入/旧预留对账、first-launch lease fence、根路径证据重验 | orchestration C0实跑80通过/1既有skip；engineering全包232通过，C0定向31通过/29subtests | 同进程库合同已修；当前host dispatch是否采用该库仍按ADVISORY，不报vNext全上线 |
+| 完整安装路径 | 观察器21b86af3与安装marker/独立cwd修复8eb692d9 | 真实prepared kernel四项全部执行并通过；模型transport是受控fixture | 当前最新整合物的官方模型和正常界面路径继续接受 |
+| VPS磁盘/CI长尾 | 7b762aa2：已结束job克隆导致空间耗尽；root清理三个完整克隆，增加有界owned checkout回收 | 原Linux UID探测失败已保留；修复后实机UID988的20项通过。实际Linux extraction12/12和installed5/5通过，两个checkout回读已不存在 | runner已恢复online；Core/gateway保持active；服务UID文件fsync/读回与DBquick_check通过，未称生产业务请求已全部复验 |
+| 真实Git产物 | 固定2f43328c及后续c3e05628各自默认政策导出2686文件，不使用policy覆盖 | c3产物外116模块、schema42/30features、HTTP鉴权/任务目标幂等/撤权/重开通过；旧561文件11步离线CLI仍只属2f候选 | 私有候选SEALED_UNAPPROVED，未部署；VPS c3源文件字节不变，子进程生成11个pycache保留后转为只读安装树验证 |
+| GenUI v1.1已采用四包 | 独立分支02963441及后续closure；A/B/C/D单写，尚未整体接受 | D新固定App负载6组event→DOM p95为14.3–18.1ms、active-job p95为1.1–3.5ms；各102事件齐全，预览键盘/拖动及App持续实例有实际证据 | 6组原生rAF间隔均多次patch；实际main.js→ProductRuntime完成模型fixture回合但Core确认409身份冲突；另队列dispose未结算。A/B/C继续修，M6实测、M2/物理IME触摸仍未验 |
+| 全量审计/提案处置 | [Core](../reports/2026-11-11-audit/core-audit.md)、[runtime](../reports/2026-11-11-audit/runtime-audit.md)、[提案](../reports/2026-11-11-audit/proposals-audit.md) | 固定源码子范围按coverage列明全文/结构/未查；不是对整个仓库或所有当前修复版本的自动验收 | adapters、CLI其余实现/测试、部署/依赖及其他有效方案继续分包；未知部署不补为已上线 |
 
-核对日期：2026-10-28。用途：统一项目状态、版本和证据入口。**先读本页，再读相关源码或报告。**
+独立后续证据（2026-11-11 04:45+08）：CI修复 `a7e65f0b` 已在固定验证分支通过 hosted Linux/macOS extraction各12项和Linux installed5项，零skip，目录回收明确记为供应商VM teardown待执行；自托管清理边界未改。c3产品CI与两平台engineering各231项通过；完整required套件仍在运行，不提前宣布全CI通过。
 
-本页替换旧 NEXT 中混杂的九月状态和阶段性施工描述，仍是唯一默认项目状态与施工队列索引，不另建平行台账。详细运行状态继续由各 run 的原有账本维护。本次只是文档归一，不是重新验收、部署、启动新工程或修改人物。
+实际生产Core数据库的只读SQLite快照在VPS隔离目录由c3迁移18→42通过：64张原表旧列/行内容摘要全部保留，结果120表、quick_check=ok、foreign_key_check=0。生产库和服务未变；这不是service UID、blob恢复或当前所有消费者接受。当前真实生产入口是School Core runtime，不能用普通CoreServer启动成功替代它。
+
+新审计材料继续区分覆盖：适配器1070文件仅64审阅/955扫描/51排除，交付链664文件121新全文+101精确继承，前端固定快照审阅不完整。已复现spool/bridge八项、交付恢复六项及前端队列dispose，按写集分包修复；[后续范围报告](../reports/2026-11-11-audit/README.md)保留旧反例与剩余未查。测试审计执行服务返回内容风控错误并终止，62精确继承/19全文/255未审，该执行路径停止，未冒充审计通过。发布仓从main+RC正常合并到本地5d06e86后按canonical c3映射施工，保留维护测试；尚未推送或接受最终发布树。
+
+生产只读回读（2026-11-11 02:12+08）：旧Core仍schema18；主网关沿原安装模块运行，不能将源码schema42或RC合并当作生产已切换。当前源修复、验收候选、MGRS公开说明和生产分别记账。
+
+## 历史检查点 · 2026-11-11 01:50—02:03
+
+用户本轮明确授权审计、实现、正常合并、测试与部署；旧报告中的本轮“不部署”限制仅属于原历史工作范围。稳定规则留在AGENTS，当前事实与下一步以此入口维护。原证据按原版本保留；本轮完整目标尚未完成。
+
+| 事项与采用依据 | 权威源码/实现状态 | 本轮验证 | 部署状态 | 剩余/依赖/负责人 |
+|---|---|---|---|---|
+| 仓库职责与全量审计：依本轮用户目标及REPOSITORY-MODEL | assisthub为开发源、Mimi为发布仓、MGRS为公开治理说明；vNext原型在research/research-os | [完整Git库存及逐文件覆盖](../reports/2026-11-11-audit/README.md)已生成；大量文件尚未内容审阅 | 不适用；库存不是上线证明 | C0继续分包审阅/方案处置，禁止宣称已完成全量审计 |
+| 记忆/Skill/结果消费及审批安装修复：采用PR17/19既有有效实现 | PR20已合入RC为533c2fc2；canonical后端已回流3ad76227、前端21ec5945；尚未进入发布main | 修复后组合386 passed/89 subtests/4 skipped，安装6通过；canonical后端420 passed/251 subtests/4 skipped；完整内核实际执行2过2失败 | 新组合未部署；现有线上三个模块匹配PR19，整套版本UNKNOWN | observer-repair owner修复真实ExecutorRouter接线；源码fixture安装标记另需修；完整恢复继续 |
+| 单一开发源回流：采用已定两仓方向 | 共同基线90d1adc2；后端270路径已回流提交，前端2124文件按原Git树迁入，源独有差量保留 | 三方冲突已逐项处理；后端组合420通过；前端基础12 Node/10 Python通过，扩展329/333及App/Core33/36，失败保留并修复 | 尚未部署 | 前端owner修复旧schema/重复DDL/权限夹具；release-tooling owner迁移构建导出路径；C0负责Git集成 |
+| 官方API：依据既有官方首版DeepSeek Flash决定 | 候选首次配置仍空，旧derived profile保留；默认VPS主控/Worker现为官方 | [安装模块真实A→C通过](../reports/2026-11-11-audit/installed-official-canary.json)，非mock | 2026-11-11 01:41+08实际读回官方endpoint；其余profile仍第三方 | 新安装默认与派生迁移待施工，保留明确BYOK；C0串行生产变更 |
+| MGRS技术说明：依本轮文档授权 | 002—005及来源索引已更新，MGRS PR1正常合入main 6e9d634 | 实现与目标分层；7图实际渲染，406链接/锚点通过 | 已公开合并文档；不是产品部署 | 本包完成；后续源码/部署变化再同步对应证据 |
+
+当前并行写集：provider-implementation负责canonical配置/迁移与mac导入；observer-repair负责组织观察器及其专项测试；frontend-repair负责前端夹具；guidance-delete负责旧指导归档/引用/物理删除；release-tooling负责原发布工具路径迁移。C0独占Git、NEXT和生产操作。指导首轮只换导航、删除0文件，未达到用户要求，已明确返工；不报“清理完成”。
+
+完整内核独立验收已实际准备固定Hermes，并执行4项：patch漂移与已安装首次setup通过；源码HTTP用例缺安装marker、安装tool-loop复现ExecutorRouter无bridge，均失败。另6项审批原生源码和5项Persona原生压缩在隔离进程通过；不把此前skip自动升级为通过。原失败、配置/fixture边界和源码版本均保留。
+
+完整固定时点证据见[核查报告](../reports/2026-11-11-audit/README.md)。当前没有需要用户补充的全局权限阻塞：直接SSH可用。旧Mac workflow runner离线单列；不因此停止其他工作。
+
+## 私有仓库归并与统一执行网关（2026-11-08）
+
+两个目标为 `assisthub` 实验仓与 `Mimi-Superagent` 发布仓，两个公开仓保持原状。九个私有来源的命名空间目录及非 Git 备份由 [PR462](https://github.com/mor765504-gif/assisthub/pull/462) 集成，合并结果以该 PR 为准。原 434 个归档引用的普通推送被 Actions 令牌缺少 workflow 写权限阻塞，不能据此宣布完整历史发布成功或删除旧仓。完整恢复包和九个来源包均已验证并续存至北京时间 2027-02-06 21:41:32，见 [迁移回执](../../tools/repository_consolidation/receipts/private-only-20261107.json)。
+
+[Mimi PR15](https://github.com/mor765504-gif/Mimi-Superagent/pull/15) 最终 head `dcda9e11` 已合入原 `release/mimi-rc-20261105` 为 `1dd86db6`。当前 paired-source（42416426062）及三平台 execution gateway（42416426070）通过，MCP 九阶段含 join 和 HTTP boundary 均通过；原 join 失败根因仍未确证。相同最终产品树 `b1ac3d61` 已回收到 `incoming/mimi-product`。这表示候选代码集成，不表示 main 发布、供应商账号验收或生产部署。
+
+非 Git 备份已纳入 [历史目录](../history/private-import-20261108/SUMMARY.md)：187 个 PR、3 个 Issue、31 条评论，保留原文及来源。[补录](../history/private-import-20261108/ACTIONS-SUPPLEMENT.md)覆盖八个拟退役源的全部 273 次 Actions 运行；仅有的八个工件均为已续存来源包。全历史扫描未发现标准 LFS pointer，唯一 attendance gitlink 的目标已证明为原 main 祖先。五个源仓 Wiki、历史 job 日志和外部消费者仍有缺口。后端与前端的三方产品对齐是后续独立工作，`incoming/` 目录不自动成为运行入口。原一次性传输工作流已移入历史，权限缺口与恢复证据见 [恢复记录](../history/private-import-20261108/RECOVERY.md)。
 
 ## D0.3 总控执行入口（2026-10-29 指引发布）
 
@@ -39,19 +72,17 @@ D0.3 先前有界进展见 [C0 V55](https://github.com/mor765504-gif/assisthub/b
 
 [Schema41](../reports/d03-20261029/SCHEMA41-363.md)已通过 C0 实际111项 Core、3项完整源码提取/离线生命周期和1项安装清单检查；PR443 六项检查成功，正常合入 de00e8b，当时 Git 主线为41，生产迁移另计。[后续消费证据](../reports/d03-20261029/FINANCE-UID-POST-V33.md)记录财报六个控制场景分别通过（包括同进程重开恢复）及 Linux Core0/School995 八场景通过；全 Gateway、硬进程崩溃和最终版本组合属于后续范围，本轮未继续扩大业务验收。豆包 App 对照由用户暂缓，保持未执行，不宣称胜出；其余原调度、客户、资源与生产边界保留。真实 provider、客户质量和生产边界继续暂缓或另行验收。
 
-## 子任务审批打包修复候选（2026-11-10，未部署）
+[Core18 隔离迁移演练（2026-11-04）](../reports/2026-11-04-core18-migration-rehearsal.md)补齐 populated18→当前41、晚期失败回滚、独立快照恢复及旧18契约拒绝新版库；迁移模块7项通过，包含原5项和新增2项。仅合成临时数据、真实 Store/迁移/备份实现；未读取或升级生产库，旧运行时兼容仍是契约模拟。不得扩为生产迁移验收。
 
-基于 `Mimi-Superagent` 的 `release/mimi-rc-20261105` 固定版本 `1dd86db66894ecabcd518be1e5cb1aac8d9fc462` 修复：`native_bridge.run()` 原先依赖未随插件分发的 `deploy.hermes.patch_hermes_approval`，独立安装后在子任务执行时失败。审批 scope 与两个 ContextVar 现在统一由随插件安装的 `mimi_orchestration.approval_runtime` 提供；完整 CLI 清单同时包含新文件，Hermes approval hooks 的两种旧导入名使用同一份状态。
-
-[官方部署脚本](../../deploy/gha/mimi-vnext-deploy.sh)增加停服前的隔离执行预检；[组件说明](../../deploy/hermes/plugins/mimi_orchestration/README.md#verification)列出实际子任务路径、审批状态恢复和独立分发的回归入口。测试包含原错误导入、缺文件与 `.pth` 污染的失败场景，保留原审批拒绝和部署后真实 DS A→C 金丝雀。本次属于代码修复候选，没有执行生产部署、重启网关或合并 PR #17；本地受控回调通过不等于真实 DS 或现场审批验收。回滚代码时撤销本修复提交；生产部署仍使用原脚本的备份与回滚流程。
-
-## 统一执行网关候选（2026-11-07，未部署）
-
-`Mimi-Superagent` [PR #15](https://github.com/mor765504-gif/Mimi-Superagent/pull/15) 基于整合候选 `a8c5bd8a860888e3fa082d3178f9c6f9c534716f`，复用现有 Runtime/SessionDB、NativeExecutor 回执和 Core 授权，加入 opt-in CLI 进程路由与受限 AGY 推理端口。原生 Hermes 仍为默认；不新增数据库或调度器。私有宿主配置、执行生命周期、包装清单和现有进度读回一同接线；详情与实际测试见[实现记录](../plans/2026-11-07-execution-gateway.md)。这是代码候选，不改下列原有部署事实，不代表所有模型 CLI、全部终端/MCP 路径、OS 沙箱或 24 小时现场验收已经完成。
+[网页路由与受信回合服务（2026-11-04）](../reports/2026-11-04-ui26-core-routes.md)在候选源码 `c619120` 增加 schema42：持久预留、当前会话别名、请求绑定、单次接纳和即时权限复查。总控实际50项服务/迁移/安装检查通过，包括18→42和安装包独立导入；原18→41报告保留原基线。该包尚未接入网页、原生执行器或生产服务，不把源码能力算作网页派工验收。
 
 ## 网关 / Harness 调度 v1（已合入及网关部署）
 
 用户冻结的 v1 架构已进入产品实现候选，见[实现与验收记录](../reports/2026-11-02-mimi-orchestration-v1.md)。接单/状态推进、原生执行、输入版本控制与网关装配在独立 feature 分支交付；原生代码的隔离 provider-fixture 检查与真实模型验收分开。用户已纠正模型范围：Astra 仅用于工程角色，原型沿用现有 DS；Codex/Astra 探测不再作为前置。真实 DS 最小 A→C 链已通过；随后差量实跑观察到并行、排队、修改实际消费、自动续派及在途 writer 接续。B 回执有效收取且无重复，但回复未满足声明的精确条件，原四任务断言仍 FAIL；详见报告及只读回执。**不扩大为全部结果/六场景通过**。该记录不改变上方原 D0.3 的已接受范围。[PR451已合入并部署网关](../reports/mimi-orchestration-v1-deployment.md)，已安装模块真实DS小scope验证通过；生产网页/API真实收单仍未验证。
+
+## 网页接线 S0（2026-11-04 新观察）
+
+[只读现场记录](../reports/2026-11-04-s0-readback.md)固定检查器 `a2b443b` 与 Actions `41754215665`：生产 Core 代码/DB 均为 schema18，Core 与 gateway running，全局 health200；default 搜索/调度插件文件及启用配置存在。候选原生安装树未见 UI26 identity/approval/memory/connections/routine 标记，三个 profile 的现有 bridge key 文件不能由 Core UID 读取。源码/配置证据不等于运行加载或真实请求；网页搜索及 API 收单仍 UNVERIFIED。未执行模型、写请求、生产迁移、配置/权限修改或服务重启。首次检查的 YAML 列表解析缺陷与失效字段保留在报告中；不覆盖此前已接受的工程范围。
 
 ## 当前结论
 
@@ -141,7 +172,7 @@ D0.3 先前有界进展见 [C0 V55](https://github.com/mor765504-gif/assisthub/b
 
 ### vNext18 (2026-10-18 起)
 
-上面的稳定计划与原账本继续承担各自职责。本页不另建运行账本，不启动或停止现有任务。工程模型、推理强度、服务档位与接续按 [PRO_FIRST_ENGINEERING](../architecture/PRO_FIRST_ENGINEERING.md#4-current-orchestration) 的动态指定规则，不沿用历史固定角色型号。
+上面的稳定计划与原账本继续承担各自职责。本页不另建运行账本，不启动或停止现有任务。工程模型、推理强度、服务档位与接续按 [AGENTS 工程路由](../../AGENTS.md#routing-recovery-and-continuity) 的动态指定规则，不沿用历史固定角色型号。
 
 ### 9. Carried over from the 2026-09-29 programme
 
@@ -151,7 +182,7 @@ D0.3 先前有界进展见 [C0 V55](https://github.com/mor765504-gif/assisthub/b
 
 [整理前 NEXT 完整正文][legacy-next] 原样保存在固定 Git 提交中，相对链接仍按原位置解析。旧架构、Lark 卡、日历、Frugal、School、收敛工程等历史细节从这里追溯；不再把混合多个日期的旧正文直接当作当前状态。未列入本页不代表删除产品需求或取消已有授权。
 
-长期约束见 [AGENTS](../../AGENTS.md)、[REPOSITORY](../architecture/REPOSITORY.md)、[LEAN_CORE](../architecture/LEAN_CORE.md)；完整需求仍见 [CAPABILITY_COVERAGE](../architecture/CAPABILITY_COVERAGE.md)。尚未落地方案见 [plans 索引](../plans/README.md)。
+长期约束见 [AGENTS](../../AGENTS.md)、[AGENTS 写集与集成](../../AGENTS.md#ownership-implementation-and-integration)、[LEAN_CORE](../architecture/LEAN_CORE.md)；完整需求仍见 [CAPABILITY_COVERAGE](../architecture/CAPABILITY_COVERAGE.md)。尚未落地方案见 [plans 索引](../plans/README.md)。
 
 方向类研究（工具清单、方向复盘、竞品对照、架构线）归档在 [reports 索引](../reports/README.md)：只放分析，不构成状态结论，与 `docs/architecture/` 冲突时以后者为准。
 

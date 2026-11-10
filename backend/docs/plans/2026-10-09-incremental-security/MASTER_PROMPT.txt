@@ -4,7 +4,7 @@
 docs/plans/2026-10-09-incremental-security/CONTROL.md
 docs/plans/2026-10-09-incremental-security/DESIGN.md
 docs/plans/2026-10-09-incremental-security/IMPLEMENTATION.md
-再读 AGENTS.md、infra/AGENTS.md、docs/architecture/REPOSITORY.md。上述项目文档固定本轮目标和写集；发现与当前仓库事实冲突，记录证据交 C0 裁决，不自己换架构。
+再读 AGENTS.md、infra/AGENTS.md、AGENTS.md。上述项目文档固定本轮目标和写集；发现与当前仓库事实冲突，记录证据交 C0 裁决，不自己换架构。
 
 【本次执行范围】
 我授权按这份方案执行离线代码施工、隔离测试、施工分支提交、独立 RC 集成和待审产品 PR。不要只返回另一份计划。没有生产授权时，做到可验收的代码候选并报告现场剩余项。

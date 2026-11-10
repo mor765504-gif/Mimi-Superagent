@@ -18,5 +18,13 @@ def compute_backoff(attempt, base=1.0, cap=60.0, rng=None):
         rng = random.random
     if attempt < 0:
         raise ValueError("attempt must be >= 0")
-    ceiling = min(cap, base * (2 ** attempt))
+    import math
+    if not math.isfinite(base) or not math.isfinite(cap) or base < 0 or cap < 0:
+        raise ValueError("base and cap must be finite and >= 0")
+    if base == 0 or cap == 0:
+        ceiling = 0.0
+    elif base >= cap or attempt >= math.log2(cap) - math.log2(base):
+        ceiling = cap
+    else:
+        ceiling = min(cap, math.ldexp(base, attempt))
     return rng() * ceiling

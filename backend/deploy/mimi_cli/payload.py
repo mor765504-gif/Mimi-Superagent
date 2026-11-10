@@ -206,6 +206,7 @@ FOUNDATION_CORE_FILES = (
 # Shipping these bytes supplies existing CLI lifecycle imports/migrations only;
 # it neither installs a UI host binding nor expands finite entry capabilities.
 REGISTERED_CORE_FILES = (
+    'core/assisthub_core/ui26_profiles.py',
     'core/assisthub_core/ui26_task_restore.py',
     'core/assisthub_core/schema_v20.sql',
     'core/assisthub_core/schema_v21.sql',
@@ -230,7 +231,6 @@ REGISTERED_CORE_FILES = (
     'core/assisthub_core/schema_v40.sql',
     'core/assisthub_core/schema_v41.sql',
     'core/assisthub_core/schema_v42.sql',
-    'core/assisthub_core/ui26_profiles.py',
 )
 
 # Known UI26 source siblings outside that lifecycle closure. Recognize only these

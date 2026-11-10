@@ -66,6 +66,108 @@ class BackupRestoreTest(unittest.TestCase):
         self.assertIs(b.restore(self.snap_dir, self.restore_db, self.restore_blob_dir), False)
         self.assert_no_restored_targets()
 
+    def test_restore_rejects_db_blob_omitted_from_manifest_without_targets(self):
+        from assisthub_core.memory_service import host_memory_paths
+
+        for retain_other_blob in (False, True):
+            with self.subTest(retain_other_blob=retain_other_blob):
+                if retain_other_blob:
+                    self.st.put_blob(b"second blob", "text/plain")
+                manifest = b.snapshot(self.db_path, self.blob_dir, self.snap_dir)
+                manifest["blobs"].remove(self.blob_sha)
+                (Path(self.snap_dir) / "manifest.json").write_text(json.dumps(manifest))
+                root = Path(self.tmp) / ("omitted-%s" % retain_other_blob)
+                target_db = root / "core.db"
+                target_blobs = root / "blobs"
+
+                self.assertIs(b.restore(self.snap_dir, target_db, target_blobs), False)
+                self.assertFalse(target_db.exists())
+                self.assertFalse(target_blobs.exists())
+                self.assertFalse(host_memory_paths(target_db)[1].exists())
+
+    def test_restore_omitted_db_blob_preserves_existing_target_bytes(self):
+        manifest = b.snapshot(self.db_path, self.blob_dir, self.snap_dir)
+        manifest["blobs"].remove(self.blob_sha)
+        (Path(self.snap_dir) / "manifest.json").write_text(json.dumps(manifest))
+
+        for existing in ("database", "blobs", "both"):
+            with self.subTest(existing=existing):
+                root = Path(self.tmp) / ("existing-%s" % existing)
+                root.mkdir()
+                target_db = root / "core.db"
+                target_blobs = root / "blobs"
+                if existing in ("database", "both"):
+                    target_db.write_bytes(b"keep existing database bytes")
+                if existing in ("blobs", "both"):
+                    target_blobs.mkdir()
+                    (target_blobs / self.blob_sha).write_bytes(b"keep existing blob bytes")
+                original = {p.relative_to(root): p.read_bytes()
+                            for p in root.rglob("*") if p.is_file()}
+
+                self.assertIs(b.restore(self.snap_dir, target_db, target_blobs), False)
+                self.assertEqual({p.relative_to(root): p.read_bytes()
+                                  for p in root.rglob("*") if p.is_file()}, original)
+                self.assertEqual(target_db.exists(), existing in ("database", "both"))
+                self.assertEqual(target_blobs.exists(), existing in ("blobs", "both"))
+
+    def test_restore_rejects_manifest_blob_not_referenced_by_db(self):
+        manifest = b.snapshot(self.db_path, self.blob_dir, self.snap_dir)
+        extra = self.st.put_blob(b"extra blob", "text/plain")["sha256"]
+        shutil.copy2(Path(self.blob_dir) / extra, Path(self.snap_dir) / "blobs" / extra)
+        manifest["blobs"].append(extra)
+        (Path(self.snap_dir) / "manifest.json").write_text(json.dumps(manifest))
+
+        self.assertIs(b.restore(self.snap_dir, self.restore_db, self.restore_blob_dir), False)
+        self.assert_no_restored_targets()
+
+    def test_restore_rejects_malformed_manifests_before_publication(self):
+        from assisthub_core.memory_service import host_memory_paths
+        manifest = b.snapshot(self.db_path, self.blob_dir, self.snap_dir)
+        for malformed in ([], None, {}, dict(manifest, blobs=None),
+                          dict(manifest, blobs=[{}]), dict(manifest, row_counts=[])):
+            with self.subTest(manifest=malformed):
+                (Path(self.snap_dir) / "manifest.json").write_text(json.dumps(malformed))
+                self.assertFalse(b.restore(self.snap_dir, self.restore_db, self.restore_blob_dir))
+                self.assert_no_restored_targets()
+                self.assertFalse(host_memory_paths(self.restore_db)[1].exists())
+        (Path(self.snap_dir) / "manifest.json").write_text("{invalid json")
+        self.assertFalse(b.restore(self.snap_dir, self.restore_db, self.restore_blob_dir))
+        self.assert_no_restored_targets()
+
+    def test_restore_rejects_dangling_source_original_reference(self):
+        for refs in ([{"sha256": "0" * 64}], {}, [None], [{"sha256": []}], "bad-json"):
+            with self.subTest(refs=refs):
+                b.snapshot(self.db_path, self.blob_dir, self.snap_dir)
+                with sqlite3.connect(Path(self.snap_dir) / "core.db") as conn:
+                    conn.execute("UPDATE source_events SET blob_refs_json=?",
+                                 (refs if refs == "bad-json" else json.dumps(refs),))
+                self.assertFalse(b.restore(self.snap_dir, self.restore_db, self.restore_blob_dir))
+                self.assert_no_restored_targets()
+
+    def test_restore_validates_additive_original_dependencies(self):
+        # Exercise real additive tables, including references without SQL FKs.
+        self.st.conn.execute("INSERT INTO travel_materials VALUES ('t', 'owner', 'file', ?, ?)",
+                             (self.blob_sha, NOW))
+        self.st.conn.execute("INSERT INTO school_units VALUES ('owner','book','1','unit',0,'{}',?)",
+                             (self.blob_sha,))
+        self.st.conn.execute("INSERT INTO resource_requests VALUES ('r','owner','profile','key','{}','ready',1,?,?)", (NOW, NOW))
+        self.st.conn.execute("INSERT INTO resource_acquisitions VALUES ('a','r','key','c',1,'{}','ready','artifact')")
+        self.st.conn.execute("INSERT INTO resource_artifacts VALUES ('artifact','r','a',?,'text/plain',15,NULL,'{}','{}',?)",
+                             (self.blob_sha, NOW))
+        self.st.conn.commit()
+        b.snapshot(self.db_path, self.blob_dir, self.snap_dir)
+        self.assertTrue(b.restore(self.snap_dir, self.restore_db, self.restore_blob_dir))
+        for table, column in (("travel_materials", "blob_sha"), ("school_units", "blob_hash"),
+                              ("resource_artifacts", "blob_sha")):
+            with self.subTest(table=table):
+                b.snapshot(self.db_path, self.blob_dir, self.snap_dir)
+                with sqlite3.connect(Path(self.snap_dir) / "core.db") as conn:
+                    conn.execute("UPDATE %s SET %s=?" % (table, column), ("0" * 64,))
+                target = Path(self.tmp) / table
+                self.assertFalse(b.restore(self.snap_dir, target / "db", target / "blobs"))
+                self.assertFalse((target / "db").exists())
+                self.assertFalse((target / "blobs").exists())
+
     def test_restore_rejects_corrupt_manifest_blob(self):
         b.snapshot(self.db_path, self.blob_dir, self.snap_dir)
         blob_path = Path(self.snap_dir) / "blobs" / self.blob_sha

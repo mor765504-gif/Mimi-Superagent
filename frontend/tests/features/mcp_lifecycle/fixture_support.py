@@ -26,8 +26,10 @@ def fixture_roots(script, *, baseline=False):
     configured = os.environ.get('MCP_BACKEND_ROOT')
     if phase == 'baseline' and not configured:
         raise ValueError('Baseline requires explicit MCP_BACKEND_ROOT; no sibling checkout is inferred')
-    backend = Path(configured or repo/'backend').resolve()
-    if phase == 'candidate' and backend != (repo/'backend').resolve():
+    # Canonical source keeps Core at repository root. Paired exports keep backend/.
+    candidate_backend = repo if (repo/'core/assisthub_core/server.py').is_file() else repo/'backend'
+    backend = Path(configured or candidate_backend).resolve()
+    if phase == 'candidate' and backend != candidate_backend.resolve():
         raise ValueError('Candidate fixture must use this repository backend')
     for source in (ui/'index.html', ui/'server/app.py', backend/'core/assisthub_core/server.py'):
         if not source.is_file():

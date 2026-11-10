@@ -13,6 +13,17 @@ from engineering.parallel_control.ui26_org_actual import DomainError, FileObserv
 from deploy.mimi_cli.mimi_org_actual_features import build
 
 
+def _native_executor(adapter):
+    # The gateway routes both Hermes and process attempts. Only its native
+    # branch supplies this observer, including when mounted without a router.
+    from mimi_orchestration.executor_router import ExecutorRouter
+    from mimi_orchestration.native_executor import NativeExecutor
+    executor = adapter.native if isinstance(adapter, ExecutorRouter) else adapter
+    if not isinstance(executor, NativeExecutor):
+        raise ValueError('attached_unhooked_native_executor_required')
+    return executor
+
+
 class _PreparedObservations:
     def __init__(self, source_id, kind):
         self.source_id, self.kind, self.rows, self.proofs = source_id, kind, [], {}
@@ -53,7 +64,8 @@ class _NativePort:
 
     def call(self, operation, payload, identity):
         with self.lock:
-            if (self.native.adapter is not self.executor or
+            if (self.native.adapter is not self.adapter or
+                    (self.adapter is not self.executor and self.adapter.native is not self.executor) or
                     self.executor.bridge.executor is not self.executor or
                     self.executor.event is not self.hook):
                 raise DomainError(503, 'ORG_NATIVE_SOURCE_CHANGED', 'Native observation hook is no longer attached')
@@ -70,6 +82,10 @@ class _NativePort:
                 if event.get('kind') != 'execution_started':
                     continue
                 attempt = attempts.get(event.get('attempt_id'))
+                # ProcessExecutor uses the same journal and event kinds. Its
+                # events must never become native organization observations.
+                if attempt and attempt.get('execution_binding', {}).get('backend_kind', 'hermes') != 'hermes':
+                    continue
                 task = tasks.get(attempt.get('task_id')) if attempt else None
                 ref = task.get('ui26_turn_ref') if task else None
                 if not isinstance(ref, dict) or ref.get('scope') != list(self.scope):
@@ -133,14 +149,16 @@ def install(*, app, native, profile_host, core_host, scope, config, clock=None):
     port = build(core_host=core_host, profile_host=profile_host, scope=scope, config=core_config, clock=clock)['services']['org_actual']
     if port.service is None:
         raise ValueError('native_writer_must_be_explicitly_enabled')
-    executor = native.adapter
-    if executor is None or executor.bridge.executor is not executor or hasattr(executor, '_org_native_hook_owner'):
+    adapter = native.adapter
+    executor = _native_executor(adapter)
+    if executor.bridge.executor is not executor or hasattr(executor, '_org_native_hook_owner'):
         raise ValueError('attached_unhooked_native_executor_required')
     source = _PreparedObservations(core_config['observation_source_id'], port.kind)
     port.service.observations = source
     mounted = _NativePort(port, native, profile_host, scope, mapping, source)
     original = executor.event
     guard = threading.RLock()
+    mounted.lock = guard
     def hook(attempt_id, kind, evidence, fact_id=None):
         with guard:
             if 'org_observed_at' in evidence or 'org_capture' in evidence:
@@ -150,7 +168,7 @@ def install(*, app, native, profile_host, core_host, scope, config, clock=None):
             enriched = dict(evidence, org_observed_at=datetime.now(timezone.utc).isoformat(), org_capture='native-event-hook-v1')
             return original(attempt_id, kind, enriched, fact_id)
     absent = object()
-    mounted.executor, mounted.hook = executor, hook
+    mounted.adapter, mounted.executor, mounted.hook = adapter, executor, hook
     previous = app.services.get('org_actual', absent)
     executor._org_native_hook_owner = hook
     executor.event = hook

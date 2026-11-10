@@ -6,7 +6,7 @@
 
 ## 1. 读什么
 
-先遵守根 [AGENTS.md](../../../AGENTS.md) 以及 [REPOSITORY](../../architecture/REPOSITORY.md)、[LEAN_CORE](../../architecture/LEAN_CORE.md)。本轮从 [DESIGN.md](DESIGN.md) 读取决定，再按 [IMPLEMENTATION.md](IMPLEMENTATION.md) 当前包读取相关源码。当前队列仍是 [NEXT](../../program/NEXT.md)，本文件不创建第二套全仓队列。
+先遵守根 [AGENTS.md](../../../AGENTS.md) 以及 [LEAN_CORE](../../architecture/LEAN_CORE.md)。本轮从 [DESIGN.md](DESIGN.md) 读取决定，再按 [IMPLEMENTATION.md](IMPLEMENTATION.md) 当前包读取相关源码。当前队列仍是 [NEXT](../../program/NEXT.md)，本文件不创建第二套全仓队列。
 
 只给worker当前包、对应设计段和必要源码。不重喂全部讨论，不重扫全仓，不再组织第三轮方案辩论。现行文档有冲突时由C0按代码和带日期事实对账；不能按“哪篇更长”选权威。
 

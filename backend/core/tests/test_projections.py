@@ -1,6 +1,7 @@
 """Moodle assignments -> tasks: idempotent, follows the source, never resurrects."""
 import json
 import shutil
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -172,6 +173,98 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(self.sync_timetable(rebuild=True)["created"], len(ids))
         self.assertEqual(self.store.conn.execute(
             "SELECT COUNT(*) FROM events WHERE status = 'confirmed'").fetchone()[0], len(ids))
+
+    def prepare_tracked_timetable(self):
+        self.weekly_history(["2026-08-26", "2026-09-02", "2026-09-09", "2026-09-16"])
+        self.sync_timetable()
+        event = dict(self.store.conn.execute("SELECT * FROM events ORDER BY starts_at").fetchone())
+        args = {"event_id": event["event_id"], "handled": True, "expected_version": event["version"],
+                "expected_revision": 0, "request_key": "synthetic-tracking-request"}
+        self.assertTrue(self.store.command("manage_event_tracking", args, NOW)["applied"])
+        return event, args
+
+    def table_rows(self, name):
+        return [tuple(row) for row in self.store.conn.execute("SELECT * FROM " + name + " ORDER BY rowid")]
+
+    def test_rebuild_preserves_identity_tracking_receipts_and_user_work(self):
+        from assisthub_core.ui26_task_restore import read_tracking
+        event, tracking_args = self.prepare_tracked_timetable()
+        self.store.command("record_task", {"title": "manual work", "estimate_minutes": 60}, NOW)
+        self.store.command("plan_schedule", {}, NOW)
+        plan = self.store.conn.execute("SELECT task_id,plan_date FROM day_plans").fetchone()
+        self.assertIsNotNone(plan)
+        moved = self.store.command("move_day_plan", {
+            "task_id": plan["task_id"], "from_date": plan["plan_date"], "to_date": "2026-09-28"}, NOW)
+        self.assertTrue(moved["applied"])
+        preserved = {table: self.table_rows(table) for table in (
+            "tasks", "task_events", "day_plans", "ui26_event_tracking", "ui26_event_tracking_requests")}
+        self.store.command("cancel_event", {"event_id": event["event_id"]}, NOW)
+        self.assertEqual(self.sync_timetable()["created"], 0)
+        self.assertEqual(self.sync_timetable(rebuild=True)["created"], 1)
+        rebuilt = dict(self.store.conn.execute("SELECT * FROM events WHERE event_id=?", (event["event_id"],)).fetchone())
+        self.assertEqual(rebuilt["version"], event["version"] + 2)
+        self.assertEqual(rebuilt["status"], "confirmed")
+        for field in ("event_id", "request_key", "created_at", "task_id", "plan_run_id"):
+            self.assertEqual(rebuilt[field], event[field])
+        for table, rows in preserved.items():
+            self.assertEqual(self.table_rows(table), rows, table)
+        marker = next(row for row in read_tracking(self.store.conn, NOW)["events"]
+                      if row["event_id"] == event["event_id"])["tracking"]
+        self.assertFalse(marker["handled"])
+        self.assertEqual(marker["state_revision"], 1)
+        replay = self.store.command("manage_event_tracking", tracking_args, NOW)
+        self.assertEqual(replay["reason"], "already_recorded")
+        self.assertFalse(replay["tracking"]["handled"])
+        before = self.table_rows("events")
+        self.assertEqual(self.sync_timetable(rebuild=True)["created"], 0)
+        self.assertEqual(self.table_rows("events"), before)
+        self.assertEqual(list(self.store.conn.execute("PRAGMA foreign_key_check")), [])
+
+    def test_rebuild_refreshes_inferred_time_without_replacing_identity(self):
+        from assisthub_core.contracts import make_envelope
+        days = ("2026-08-26", "2026-09-02", "2026-09-09", "2026-09-16")
+        for hour in ("10:00AM", "11:00AM"):
+            for index, day in enumerate(days):
+                receipt = self.store.ingest(make_envelope(
+                    "attendance", "S2:MGW3681:%d:Tutorial:3" % index, "attendance_code",
+                    {"status": "verified", "class_date": day, "class_time": hour}, NOW.isoformat()))
+                self.assertIn(receipt["status"], ("accepted", "conflict"))
+            if hour == "10:00AM":
+                self.sync_timetable()
+                event = dict(self.store.conn.execute("SELECT * FROM events ORDER BY starts_at").fetchone())
+                self.store.command("cancel_event", {"event_id": event["event_id"]}, NOW)
+        self.assertEqual(self.sync_timetable(rebuild=True)["created"], 1)
+        rebuilt = self.store.conn.execute("SELECT * FROM events WHERE event_id=?", (event["event_id"],)).fetchone()
+        self.assertEqual(datetime.fromisoformat(rebuilt["starts_at"]),
+                         datetime.fromisoformat(event["starts_at"]) + timedelta(hours=1))
+        self.assertEqual(rebuilt["version"], 3)
+        self.assertEqual(rebuilt["created_at"], event["created_at"])
+
+    def test_rebuild_does_not_reactivate_manual_event_with_colliding_key(self):
+        self.weekly_history(["2026-08-26", "2026-09-02", "2026-09-09", "2026-09-16"])
+        self.sync_timetable()
+        self.store.conn.execute("UPDATE events SET source='manual',status='cancelled'")
+        self.store.conn.commit()
+        before = self.table_rows("events")
+        self.assertEqual(self.sync_timetable(rebuild=True)["created"], 0)
+        self.assertEqual(self.table_rows("events"), before)
+
+    def test_rebuild_failure_rolls_back_all_reactivations(self):
+        self.prepare_tracked_timetable()
+        ids = [row[0] for row in self.store.conn.execute("SELECT event_id FROM events ORDER BY starts_at")]
+        for eid in ids:
+            self.store.command("cancel_event", {"event_id": eid}, NOW)
+        tables = ("events", "ui26_event_tracking", "ui26_event_tracking_requests")
+        before = {table: self.table_rows(table) for table in tables}
+        self.store.conn.execute("CREATE TEMP TRIGGER synthetic_rebuild_failure BEFORE UPDATE ON events "
+                                "WHEN NEW.event_id='" + ids[1] + "' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "synthetic failure"):
+            self.sync_timetable(rebuild=True)
+        for table, rows in before.items():
+            self.assertEqual(self.table_rows(table), rows, table)
+        self.store.conn.execute("DROP TRIGGER synthetic_rebuild_failure")
+        self.assertEqual(self.sync_timetable(rebuild=True)["created"], 2)
+        self.assertEqual(list(self.store.conn.execute("PRAGMA foreign_key_check")), [])
 
     def test_a_scattered_history_is_not_turned_into_a_timetable(self):
         self.weekly_history(["2026-08-25", "2026-09-02", "2026-09-10", "2026-09-17"])  # Tue/Wed/Thu/Thu

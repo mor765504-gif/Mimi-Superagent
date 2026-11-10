@@ -80,8 +80,8 @@ def _phase(conn,args,phase,source_ref,now,owner_ref,scope,*,retain_current=False
         item=current['phase_context']
         if current['phase']==phase and item is not None:
             if item['version']!=args['expected_phase_version']: _abort('version_conflict')
-            # Existing Context does not rewrite provenance for an equal summary.
-            # Keep the actual phase row and its original evidence; attach the
+            # This composite deliberately retains the phase's original evidence.
+            # Keep the actual phase row; attach the
             # NEW supplement evidence as a separate typed link, never claim a
             # phase update or invent a Context success/replay receipt.
             relation=_link(conn,args['case_id'],'context',item['context_id'],
@@ -96,10 +96,12 @@ def _phase(conn,args,phase,source_ref,now,owner_ref,scope,*,retain_current=False
               'lifecycle':'active','source':'hermes','source_ref':source_ref,'owner_ref':owner_ref,'scope':scope}
     if not isinstance(item,dict) or any(item.get(k)!=v for k,v in expected.items()):
         _abort('phase_receipt_mismatch')
-    # unchanged omits provenance from Context's equality comparison. Accept it
-    # only when the ACTUAL row has the requested provenance and exact CAS.
+    # Both applied and unchanged receipts must match exact CAS and the actual
+    # persisted identity/evidence before a typed link can acknowledge the phase.
     version=args['expected_phase_version']+(1 if receipt['applied'] else 0)
     if item['version']!=version: _abort('phase_receipt_mismatch')
+    current=context._by_subject(conn,phase_args['subject_key'],owner_ref,scope)
+    if current!=item: _abort('phase_receipt_mismatch')
     relation=_link(conn,args['case_id'],'context',item['context_id'],'admin_phase',source_ref,now,owner_ref,scope)
     return item,relation
 

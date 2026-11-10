@@ -5,7 +5,8 @@
     "import_commit": "83989e3798333d7afe18d7c3253abbcabbc0053e",
     "repository": "mor765504-gif/Mimi-Superagent",
     "tooling_source_commit": "b2d614e7f2120359d9be310d7e5228ec10de6e9e",
-    "visibility": "public"
+    "historical_visibility_claim": "public",
+    "visibility_note": "Unverified historical metadata, superseded by private release repository decision."
   },
   "sources": {
     "backend": {
@@ -18,5 +19,22 @@
       "repo": "git@github.com:mor765504-gif/mimi-ui-integration-lab.git",
       "tree": "b7f7c80aeb2a34ba05b326610fa49882b07a4e81"
     }
+  },
+  "release_mapping": {
+    "repository": "mor765504-gif/assisthub",
+    "source_commit": "c291b6be25c9e2dadf644ea587efd2a514695669",
+    "layout": "paired",
+    "visibility": "private",
+    "path_mapping": {
+      "backend": ".",
+      "frontend": "frontend",
+      "mac": "mac",
+      "tools": "tools"
+    },
+    "scope": "private rebuild, tests, deploy, migrate and maintenance source; unrelated consolidated projects excluded",
+    "integration_baseline": "5d06e86955171b6d4254a4aa046f183281f73ace",
+    "production": "UNVERIFIED; source mapping is not deployment",
+    "previous_source_commit": "c3e056288c7093af8f883533dcc2184ef86a90c0",
+    "promotion": "fixed delta from prior c3 mapping; no independent release implementation"
   }
 }

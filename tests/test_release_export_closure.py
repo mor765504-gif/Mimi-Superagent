@@ -5,13 +5,14 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+BACKEND = ROOT / 'backend' if (ROOT / 'backend').is_dir() else ROOT
 def load(name, path):
     spec=importlib.util.spec_from_file_location(name,path)
     mod=importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); return mod
 builder=load('release_export',ROOT/'tools/public_release/export_candidate.py')
 rules=load('release_rules',ROOT/'tools/public_release/frontend_rules.py')
-backend=load('release_backend',ROOT/'backend/deploy/org_sync/export.py')
-privacy=backend.Privacy(json.loads((ROOT/'backend/deploy/org_sync/private-policy.json').read_text()))
+backend=load('release_backend',BACKEND/'deploy/org_sync/export.py')
+privacy=backend.Privacy(json.loads((BACKEND/'deploy/org_sync/private-policy.json').read_text()))
 
 class ExportClosureTests(unittest.TestCase):
     def test_runtime_and_portable_tests_selected_but_evidence_omitted(self):
@@ -23,7 +24,7 @@ class ExportClosureTests(unittest.TestCase):
         self.assertFalse(builder.included_backend('vps/opt-assisthub/intelligence-production/first-production-result.json',backend,privacy.policy))
 
     def test_public_attribution_remains_byte_identical_and_secret_scan_active(self):
-        name=next(iter(builder.REVIEWED_ATTRIBUTION));p=ROOT/name;data=p.read_bytes()
+        name=next(iter(builder.REVIEWED_ATTRIBUTION));p=BACKEND/name.removeprefix('backend/');data=p.read_bytes()
         self.assertEqual(hashlib.sha256(data).hexdigest(),builder.REVIEWED_ATTRIBUTION[name])
         actual=builder.inspect_text(p,name,privacy,backend,rules,[],[],{})
         self.assertEqual(data,actual)
@@ -31,7 +32,7 @@ class ExportClosureTests(unittest.TestCase):
 
     def test_attendance_openapi_keeps_contract_but_not_personal_class_mapping(self):
         import ast
-        name='backend/attendance/api/attendance_api.py'; p=ROOT/name
+        name='backend/attendance/api/attendance_api.py'; p=BACKEND/name.removeprefix('backend/')
         result=builder.inspect_text(p,name,privacy,backend,rules,[],[],{}).decode()
         ast.parse(result)
         self.assertNotIn('student_class_map:', result)
@@ -79,7 +80,7 @@ class ExportClosureTests(unittest.TestCase):
         self.assertEqual(blocked.exception.category,'source_body_test_shape_changed')
 
     def test_reviewed_fixture_cannot_authorize_new_secret(self):
-        name='deploy/mimi_cli/tests/test_private_native_headers.py'; text=(ROOT/'backend'/name).read_text()
+        name='deploy/mimi_cli/tests/test_private_native_headers.py'; text=(BACKEND/name).read_text()
         builder.raw_credentials(text,name,privacy,backend)
         with self.assertRaises(builder.Blocked): builder.raw_credentials(text+"\napi_key='sk-"+'Z'*32+"'\n",name,privacy,backend)
 
@@ -93,7 +94,7 @@ class ExportClosureTests(unittest.TestCase):
         ]
         for name in names:
             with self.subTest(name=name):
-                text=(ROOT/'backend'/name).read_text()
+                text=(BACKEND/name).read_text()
                 builder.raw_credentials(text,name,privacy,backend)
                 with self.assertRaises(builder.Blocked):
                     builder.raw_credentials(text,'different/path.py',privacy,backend)

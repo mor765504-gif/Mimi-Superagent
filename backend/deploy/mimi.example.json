@@ -3,8 +3,8 @@
   "profile": "synthetic",
   "timezone": "Asia/Kuala_Lumpur",
   "model": {
-    "provider": "configure-provider",
-    "model": "configure-model",
+    "provider": "deepseek",
+    "model": "deepseek-flash",
     "credential_ref": {"file": "/configure/secrets/provider.json", "key": "api_key"}
   },
   "lark": {"enabled": false},

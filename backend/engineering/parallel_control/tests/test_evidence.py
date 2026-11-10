@@ -20,6 +20,36 @@ class EvidenceTests(unittest.TestCase):
         self.env = EnvironmentRef(environment_ref='python-3.11')
         self.now = ClockSample(wall_time=20.)
 
+    def test_root_scope_invalidates_reuse_in_both_directions(self):
+        for changed, dependency in (('src/runtime.py', '.'), ('.', 'src'), ('.', '.')):
+            with self.subTest(changed=changed, dependency=dependency):
+                result = can_reuse(self.record, replace(self.change,
+                    changed_paths=(changed,), dependency_paths=(dependency,)), self.env, self.now)
+                self.assertFalse(result.reusable)
+                self.assertTrue(result.required_validation)
+                self.assertEqual(result.evidence_refs, ())
+        self.assertEqual(self.record.evidence_id, 'e1')
+        self.assertEqual(self.record.candidate_sha, 'old-candidate')
+
+    def test_root_shared_and_interface_scopes_require_registration_and_counterpart(self):
+        from engineering.parallel_control.contracts import CheckSpec, ImpactSpec
+        from engineering.parallel_control.integration import Integration
+        import sys
+        checks = (CheckSpec(command_ref='unit', argv=(sys.executable, '-c', 'pass'), assertion_digest='a'),
+                  CheckSpec(command_ref='smoke', argv=(sys.executable, '-c', 'pass'), assertion_digest='b', kind='smoke'))
+        impact = ImpactSpec(write_set=('.',), checks=checks, environment_ref='fixture',
+                            dependency_digest='d', fixture_digest='f', shared_paths=('.',), interface_paths=('.',))
+        manager = object.__new__(Integration)
+        self.assertEqual(manager._scope_reason(('src/runtime.py',), impact),
+                         'shared schema/configuration change unregistered')
+        registered = replace(impact, registered_shared_paths=('.',))
+        self.assertEqual(manager._scope_reason(('src/runtime.py',), registered),
+                         'interface counterpart smoke missing')
+        self.assertIsNone(manager._scope_reason(('src/runtime.py',),
+                          replace(registered, counterpart_smoke_refs=('smoke',))))
+        self.assertIsNone(manager._scope_reason(('src-other/runtime.py',),
+                          replace(impact, shared_paths=('src',), interface_paths=('src',))))
+
     def test_evidence_invalidation(self):
         decision = can_reuse(self.record, self.change, self.env, self.now)
         self.assertTrue(decision.reusable)

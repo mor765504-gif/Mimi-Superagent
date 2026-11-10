@@ -88,6 +88,7 @@ class Authority:
         self._clock=clock
         self._contexts=[]
         self._channels={}
+        self._launch_check=None
         self._bootstrap=None
         self._successors={}
         self._exits={}
@@ -161,6 +162,11 @@ class Authority:
         try: self.grant(ctx.grant_ref,ctx.principal_ref,ctx.repo_id,request.action)
         except PermissionError as exc: return ('denied',str(exc))
         return None
+    def check_launch_authority(self, ctx):
+        """Called under _lock through the first physical launch, never settlement."""
+        if self._launch_check is None:
+            raise PermissionError('durable launch authority is not bound')
+        self._launch_check(ctx)
     def check_scope(self,ctx,action,*,task_id=None,attempt_id=None,op_id=None,resource_ids=()):
         if ctx.role=='C0': return
         g=self.grant(ctx.grant_ref,ctx.principal_ref,ctx.repo_id,action)

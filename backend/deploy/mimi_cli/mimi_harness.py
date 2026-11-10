@@ -96,7 +96,8 @@ def setup(state_root, frontend_root, config_path, kernel_source):
         for name in ('issuer.key', 'local-password', 'native-bearer'):
             _write_private(authority/name, secrets.token_urlsafe(48))
         config_path.parent.mkdir(parents=True, exist_ok=True)
-        config = {'version': 1, 'model': '', 'provider': '', 'provider_key_file': '',
+        config = {'version': 1, 'model': 'deepseek-flash', 'provider': 'deepseek', 'provider_key_file': '',
+                  'provider_route': {'kind': 'official', 'profiles': ['default', 'ai-daily']},
                   'workspace': '', 'ai_daily_feed': 'network', 'kernel_commit': COMMIT}
         _write_private(config_path, json.dumps(config, indent=2)+'\n'); config_created = True
         for name in ('kernel', 'native-tools', 'authority'):
@@ -201,9 +202,32 @@ def main():
         sub.add_argument('--state-root', required=True); sub.add_argument('--frontend-root', required=True); sub.add_argument('--config', required=True)
         if name=='setup': sub.add_argument('--kernel-source')
         if name=='start': sub.add_argument('--port', type=int, default=18260)
+    migration = commands.add_parser('migrate-official')
+    migration.add_argument('--state-root', required=True)
+    migration.add_argument('--config', required=True)
+    migration.add_argument('--credential-file', required=True)
+    migration.add_argument('--expected-provider', required=True)
+    migration.add_argument('--expected-model', required=True)
+    migration.add_argument('--profiles', nargs='+', required=True, choices=['default', 'ai-daily'])
     args=parser.parse_args()
     try:
-        if args.command=='setup':
+        if args.command=='migrate-official':
+            from .mimi_onboarding import Onboarding
+            service = Onboarding(args.state_root, args.config)
+            out=service.migrate_official(args.credential_file, args.expected_provider, args.expected_model, args.profiles)
+            # The same projection used by start applies the selected profiles now.
+            # A preflight failure leaves durable intent and private recovery files
+            # for explicit rollback, and returns failure rather than success.
+            data = service._read()
+            if (data.get('provider'), data.get('model')) != ('deepseek', 'deepseek-flash') or data.get('provider_route', {}).get('profiles') != args.profiles:
+                raise ValueError('provider_configuration_changed_retry')
+            from .mimi_product_runtime import ProductRuntime
+            runtime = ProductRuntime(service.root, service.root, service.path)
+            key = runtime._private(Path(data['provider_key_file']))
+            bearer = runtime._private(service.root/'authority/native-bearer')
+            service.project_provider(data, key, bearer)
+            out['projected_profiles'] = data['provider_route']['profiles']
+        elif args.command=='setup':
             out=setup(args.state_root,args.frontend_root,args.config,args.kernel_source)
         elif args.command=='start':
             return start(args.state_root,args.frontend_root,args.config,args.port)

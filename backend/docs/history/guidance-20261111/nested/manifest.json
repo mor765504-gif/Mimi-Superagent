@@ -1,0 +1,126 @@
+{
+  "date": "2026-11-11",
+  "audit_baseline": "c3e056288c7093af8f883533dcc2184ef86a90c0",
+  "capture": "pre-edit working-tree bytes; no Git or remote operation",
+  "files": [
+    {
+      "source": "research/research-os/docs/guides/codex-runtime-orchestration.md",
+      "archive": "docs/history/guidance-20261111/nested/original/research/research-os/docs/guides/codex-runtime-orchestration.md",
+      "sha256": "a3e2f42a50693916f47e9a967774d18e4fcfb639826918c0ee1263d494524844",
+      "bytes": 5712,
+      "disposition": "removed"
+    },
+    {
+      "source": "projects/asli-video-pipeline/workflows/ENGINEERING.md",
+      "archive": "docs/history/guidance-20261111/nested/original/projects/asli-video-pipeline/workflows/ENGINEERING.md",
+      "sha256": "a07a76751adc032c368ef131ba4e5f5c38a3f3d61c100ee0d0868a0611230dd0",
+      "bytes": 8120,
+      "disposition": "removed"
+    },
+    {
+      "source": "research/jeon/CONTROL.md",
+      "archive": "docs/history/guidance-20261111/nested/original/research/jeon/CONTROL.md",
+      "sha256": "5f1957a980a04d1c66e213156799036ba7aadb68936b283c8314d641e369516a",
+      "bytes": 4997,
+      "disposition": "removed"
+    },
+    {
+      "source": "research/jeon/MASTER_PROMPT.md",
+      "archive": "docs/history/guidance-20261111/nested/original/research/jeon/MASTER_PROMPT.md",
+      "sha256": "fb3fe8f12a1f711dab7500856f418a64ef1f8a89694d6e841c890cb3800e834b",
+      "bytes": 7113,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/attendance.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/attendance.md",
+      "sha256": "6d45edc0056029f91256ac981a43693e82176cb3198961e8fc3fe00c8297c43d",
+      "bytes": 3972,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/core.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/core.md",
+      "sha256": "9c0997b45ddb878639f6b458bd632f67c08071d59020f6bfb6c946072ae459f1",
+      "bytes": 4460,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/finance.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/finance.md",
+      "sha256": "946160558d1fc40ff670f1e1e80c58e203edd35cf5ec2b49c7fb8b2c809efe8c",
+      "bytes": 2563,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/google.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/google.md",
+      "sha256": "9f312de90e24368005b1ddb54bbd62b74f6aa98b3369ad89651290b7af964ea3",
+      "bytes": 7822,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/infra.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/infra.md",
+      "sha256": "f85186a79eec200adc10306dddfa329d298e4d13d13b54093121d5ff551ace6f",
+      "bytes": 3982,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/ingest.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/ingest.md",
+      "sha256": "52048d91860341849924af607e06dc623a647362281420e991a6753634f7ad61",
+      "bytes": 2949,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/legacy.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/legacy.md",
+      "sha256": "31bfbc48053e80e3224a70b7656242f400d5189206b0209d047a45d56858292d",
+      "bytes": 3067,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/secretary.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/secretary.md",
+      "sha256": "106a0828083d93fba9de6b1aee9b0fbe480fdb1eca98c227e1d36cdf5bfe8903",
+      "bytes": 8893,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/sre.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/sre.md",
+      "sha256": "256bb8416c698770b6ecb187f84e5b3ef173a49ef7c8c733641fd80f85460066",
+      "bytes": 5504,
+      "disposition": "removed"
+    },
+    {
+      "source": "research/research-os/CLAUDE.md",
+      "archive": "docs/history/guidance-20261111/nested/original/research/research-os/CLAUDE.md",
+      "sha256": "0d484ce20ad60fa71dc5b3f6888417de5f51ccaef91da714034878c1c78be2a3",
+      "bytes": 8407,
+      "disposition": "replaced"
+    },
+    {
+      "source": "projects/asli-video-pipeline/workflows/ROUTER.md",
+      "archive": "docs/history/guidance-20261111/nested/original/projects/asli-video-pipeline/workflows/ROUTER.md",
+      "sha256": "010b3adf6a9753dfcb3eb69a0f1af1fd66d764c214d3369d047ee9f6e8d34d27",
+      "bytes": 3793,
+      "disposition": "replaced"
+    },
+    {
+      "source": "research/jeon/AGENTS.md",
+      "archive": "docs/history/guidance-20261111/nested/original/research/jeon/AGENTS.md",
+      "sha256": "c572c281ce0bfbed473f60071dc3dc7a188fc30aadb3aa987cac3a9a3b0f9622",
+      "bytes": 3821,
+      "disposition": "replaced"
+    },
+    {
+      "source": "research/jeon/README.md",
+      "archive": "docs/history/guidance-20261111/nested/original/research/jeon/README.md",
+      "sha256": "1643c41b91aea79336def44d11588b1123608fd986e5921be19a2fd36df98ea9",
+      "bytes": 5918,
+      "disposition": "replaced"
+    }
+  ]
+}

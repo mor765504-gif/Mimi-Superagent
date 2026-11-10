@@ -53,9 +53,14 @@ def main(argv=None) -> int:
         return 2
 
     with connect(url) as conn:
-        conn.execute(LEDGER)
-        applied = {r['filename']: r['checksum']
-                   for r in conn.execute('SELECT filename, checksum FROM schema_migrations').fetchall()}
+        if dry_run:
+            ledger_exists = conn.execute("SELECT to_regclass('schema_migrations') AS ledger").fetchone()['ledger']
+        else:
+            conn.execute(LEDGER)
+            ledger_exists = True
+        applied = ({r['filename']: r['checksum']
+                    for r in conn.execute('SELECT filename, checksum FROM schema_migrations').fetchall()}
+                   if ledger_exists else {})
 
         pending, changed = [], []
         for f in files:

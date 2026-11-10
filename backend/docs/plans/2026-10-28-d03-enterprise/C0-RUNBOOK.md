@@ -23,8 +23,8 @@
 | [CONTROL][control] | 企业闭环、既有业务修复、A00 至 A14 和发布边界 |
 | [PARALLEL][parallel] | 36 个唯一 ID、候选产品写集、接口解耦与 P00 证据 |
 | [RUNTIME][runtime] | MLRA v0.1.0、浏览器 BR01 至 BR04、R-* 验收 |
-| [工程路由](../../architecture/PRO_FIRST_ENGINEERING.md) | 动态模型参数、原 run 连续性、权限与冷交接 |
-| [仓库控制](../../architecture/REPOSITORY.md) | 单写 owner、隔离工作树、独立验收和 PR 集成 |
+| [原工程路由（2026-10-27）](../../history/guidance-20261111/original/docs/architecture/PRO_FIRST_ENGINEERING.md) | 动态模型参数、原 run 连续性、权限与冷交接 |
+| [原仓库控制（收敛前原文）](../../history/guidance-20261111/original/docs/architecture/REPOSITORY.md) | 单写 owner、隔离工作树、独立验收和 PR 集成 |
 
 原计划固定在 `mor765504-gif/assisthub@31faf9811b587fe1fd071bf1ed585d097fb32fa6`，来自 [PR #416](https://github.com/mor765504-gif/assisthub/pull/416)。这份指南独立发布到主线以解决发现入口问题，不表示 #416 全部内容已合并或已执行。其产品基线不是当前部署身份。
 

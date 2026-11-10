@@ -82,6 +82,8 @@ class Runtime:
                 for field in ('goal', 'context_refs', 'result_rule', 'execution_profile_ref', 'environment_ref', 'resource_claims'):
                     if field not in node:
                         raise ContractError('MISSING_' + field)
+                if type(node.get('priority', 0)) is not int:
+                    raise ContractError('PRIORITY_INVALID')
                 rule = node['result_rule']
                 if not isinstance(rule, dict) or rule.get('kind') not in ('artifact_contract', 'native_check', 'core_readback', 'c0_judgement') or not rule.get('name'):
                     raise ContractError('RESULT_RULE_INVALID')
@@ -525,6 +527,14 @@ class Runtime:
                     task_id=task['task_id'], attempt_id=attempt['attempt_id'], native_ref=attempt['native_ref'], phase='PENDING', rank=0))
             self._action('deliver', (key, basis), attempt_id=attempt['attempt_id'], delivery_id=key, input=item, basis=basis)
 
+    def _process_preflight(self, binding):
+        # Router selects the process port by the same pinned backend kind.
+        port = getattr(self.adapter, 'process', self.adapter)
+        preflight = getattr(port, 'preflight', None)
+        if preflight is None:
+            return dict(status='WAIT_CAPABILITY', error='executor_preflight_unavailable')
+        return preflight(binding)
+
     def _advance(self):
         # First project retained out-of-order facts and create durable deliveries.
         for attempt in self.store.all('attempts'):
@@ -546,7 +556,15 @@ class Runtime:
                 for resource, units in attempt['claims'].items():
                     held[resource] = held.get(resource, 0) + units
         now = time.time()
-        tasks = sorted(self.store.all('tasks'), key=lambda t: (-(t.get('priority', 0) + int((now-t['created'])/60)), t['created'], t['task_id']))
+        eligible = []
+        for task in self.store.all('tasks'):
+            if type(task.get('priority', 0)) is not int:
+                task['waiting_reason'] = 'WAIT_CAPABILITY'
+                task['repair_needed'] = dict(kind='invalid_priority')
+                self.store.put('tasks', task['task_id'], task)
+                continue
+            eligible.append(task)
+        tasks = sorted(eligible, key=lambda t: (-(t.get('priority', 0) + int((now-t['created'])/60)), t['created'], t['task_id']))
         protected = set()
         admitted = 0
         for task in tasks:
@@ -600,6 +618,21 @@ class Runtime:
                     message_ids=list(basis['required_input_ids']))
                 self.store.put('tasks', task['task_id'], task)
                 continue
+            if binding:
+                binding = dict(binding, task_id=task['task_id'], scope_ref=task['scope_ref'],
+                    principal_ref=task['principal_ref'], goal=task['goal'], context_refs=task['context_refs'],
+                    execution_profile_ref=task['execution_profile_ref'], environment_ref=task['environment_ref'],
+                    retry_policy_ref=task.get('retry_policy_ref'),
+                    recovery_context={'previous_attempt': ({k: attempt[k] for k in ('attempt_id', 'generation', 'native_ref', 'phase', 'quiet', 'basis')} if attempt else None),
+                        'inputs': [i for i in self.store.all('inputs') if i['task_id'] == task['task_id']],
+                        'results': [r for r in self.store.all('results') if r['task_id'] == task['task_id']]})
+            if binding and binding.get('backend_kind') == 'process':
+                failure = self._process_preflight(binding)
+                if failure is not None:
+                    task['waiting_reason'] = failure['status']
+                    task['repair_needed'] = dict(kind='executor_preflight_failed', error=failure.get('error'))
+                    self.store.put('tasks', task['task_id'], task)
+                    continue
             capacities = binding.get('resource_capacities', {}) if binding else {}
             needed = task['resource_claims']
             if binding and binding.get('status') in ('WAIT_CAPABILITY', 'WAIT_ENVIRONMENT', 'WAIT_RESOURCE', 'WAIT_PROVIDER'):
@@ -611,13 +644,6 @@ class Runtime:
                 # Prevent younger single-resource jobs starving a multi-resource waiter.
                 protected.update(needed)
             elif admitted < self.batch_size:
-                binding = dict(binding, task_id=task['task_id'], scope_ref=task['scope_ref'],
-                    principal_ref=task['principal_ref'], goal=task['goal'], context_refs=task['context_refs'],
-                    execution_profile_ref=task['execution_profile_ref'], environment_ref=task['environment_ref'],
-                    retry_policy_ref=task.get('retry_policy_ref'),
-                    recovery_context={'previous_attempt': ({k: attempt[k] for k in ('attempt_id', 'generation', 'native_ref', 'phase', 'quiet', 'basis')} if attempt else None),
-                        'inputs': [i for i in self.store.all('inputs') if i['task_id'] == task['task_id']],
-                        'results': [r for r in self.store.all('results') if r['task_id'] == task['task_id']]})
                 attempt_id = uuid.uuid4().hex
                 handoff = task.pop('pending_input_handoff', None)
                 if handoff:
@@ -666,10 +692,14 @@ class Runtime:
             with self.store.lock:
                 self.store.check_writer(self.writer_epoch)
         if kind == 'start':
+            if attempt['quiet']:
+                return {'status': 'SUPERSEDED'}
             # The task may have been held while C1 was being checked.
             task = self.store.get('tasks', attempt['task_id'])
             if task.get('admission_held'):
                 return {'status':'WAIT_HOLD'}
+            if type(task.get('priority', 0)) is not int:
+                return {'status': 'WAIT_CAPABILITY', 'error': 'PRIORITY_INVALID'}
             if task['stop_requested'] or self._basis(task) != attempt['basis']:
                 return {'status': 'RECONCILING'}
             return await self.adapter.ensure_started(attempt['attempt_id'], attempt['basis'], attempt['execution_binding'])
@@ -708,8 +738,22 @@ class Runtime:
                 if task.get('waiting_reason') == 'RECONCILING':
                     task['waiting_reason'] = None
             if status == 'NOT_STARTED' and answer.get('evidence_ref'):
-                # This is proof of no crossed start boundary; retry SAME attempt.
-                if task['stop_requested'] or self._basis(task) != attempt['basis']:
+                # A current no-start observation permits a bounded settlement of
+                # a legacy reservation. UNKNOWN never takes this branch.
+                binding = attempt['execution_binding']
+                failure = (self._process_preflight(binding)
+                           if binding.get('backend_kind') == 'process' else None)
+                invalid_priority = type(task.get('priority', 0)) is not int
+                if failure is not None or invalid_priority:
+                    attempt.update(quiet=True, phase='TERMINAL', no_start_evidence=answer['evidence_ref'])
+                    task['waiting_reason'] = 'WAIT_CAPABILITY'
+                    task['repair_needed'] = dict(kind='invalid_priority' if invalid_priority else 'executor_preflight_failed',
+                                                 evidence_ref=answer['evidence_ref'])
+                    start_key = self._action('start', attempt_id, attempt_id=attempt_id)
+                    start = self.store.get('actions', start_key)
+                    start.update(state='DONE', last_status='NOT_STARTED')
+                    self.store.put('actions', start_key, start)
+                elif task['stop_requested'] or self._basis(task) != attempt['basis']:
                     attempt.update(quiet=True, phase='TERMINAL')
                 else:
                     start_key = self._action('start', attempt_id, attempt_id=attempt_id)

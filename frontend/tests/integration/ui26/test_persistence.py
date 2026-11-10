@@ -1,4 +1,5 @@
 """Synthetic schema20 -> actual registered migrations -> reopen and IPC checks."""
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
@@ -6,7 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[3]
-sys.path[:0]=[str(ROOT),str(ROOT/'.local/backend'),str(ROOT/'.local/backend/core')]
+BACKEND=Path(os.environ.get('UI26_BACKEND', ROOT.parent/'backend')).resolve()
+sys.path[:0]=[str(ROOT),str(BACKEND),str(BACKEND/'core')]
 from assisthub_core import store,contracts
 from assisthub_core.memory_service import bind_host_memory,MemoryService
 from assisthub_core.core_protocol import CoreClient,CoreError
@@ -31,7 +33,7 @@ class PersistenceChecks(unittest.TestCase):
                 self.assertEqual(previous.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'20')
                 guard.retire();previous.close()
             upgraded=store.Store(db,blobs)
-            self.assertEqual(upgraded.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'35')
+            self.assertEqual(upgraded.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],str(contracts.SCHEMA_VERSION))
             self.assertEqual(upgraded.conn.execute('SELECT title FROM tasks WHERE task_id=?',(task['task_id'],)).fetchone()[0],'Schema20 retained row')
             guard=bind_host_memory(upgraded)
             memory=MemoryService(upgraded,{'old':dict(owner_ref='owner',scope='shared:preferences',read=True,write=True)},lambda:datetime.now(timezone.utc),recovery_guard=guard)

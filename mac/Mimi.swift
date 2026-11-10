@@ -77,6 +77,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Mimi", isDirectory: true)
     }
     var sourceRoot: URL { Bundle.main.resourceURL!.appendingPathComponent("source", isDirectory: true) }
+    var backendRoot: URL {
+        let paired = sourceRoot.appendingPathComponent("backend", isDirectory: true)
+        return FileManager.default.fileExists(atPath: paired.appendingPathComponent("deploy/mimi_cli/mimi_harness.py").path) ? paired : sourceRoot
+    }
     var identityPath: URL { dataRoot.appendingPathComponent("host-identity.json") }
     func command(_ executable: String, _ arguments: [String]) -> String? {
         let p = Process(); p.executableURL = URL(fileURLWithPath: executable); p.arguments = arguments
@@ -172,6 +176,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         let stack = NSStackView(); stack.orientation = .vertical; stack.spacing = 8; stack.frame = NSRect(x: 0, y: 0, width: 440, height: 125)
         func field(_ placeholder: String) -> NSTextField { let f = NSTextField(); f.placeholderString = placeholder; f.widthAnchor.constraint(equalToConstant: 440).isActive = true; stack.addArrangedSubview(f); return f }
         let provider = field("Provider / 服务商"), model = field("Model / 模型"), workspace = field("Workspace path / 工作目录路径")
+        provider.stringValue = "deepseek"; model.stringValue = "deepseek-flash"
         if updating { provider.stringValue = raw["provider"] as? String ?? ""; model.stringValue = raw["model"] as? String ?? ""; workspace.stringValue = raw["workspace"] as? String ?? ""; alert.informativeText += "\nLeave the key blank to keep it. Changes apply after a restart. / 密钥留空则保留，设置在重新启动后生效。" }
         let secret = NSSecureTextField(); secret.placeholderString = "Provider key / 服务商密钥"; secret.widthAnchor.constraint(equalToConstant: 440).isActive = true; stack.addArrangedSubview(secret)
         alert.accessoryView = stack; alert.addButton(withTitle: "Save / 保存"); alert.addButton(withTitle: "Cancel / 取消")
@@ -184,7 +189,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             do {
                 let proc = Process(); proc.executableURL = self.dataRoot.appendingPathComponent("runtime/bin/python3"); proc.currentDirectoryURL = self.sourceRoot
                 proc.arguments = ["-c", "import json,sys; from deploy.mimi_cli.mimi_onboarding import Onboarding; getattr(Onboarding(sys.argv[1],sys.argv[2]),sys.argv[3])(json.load(sys.stdin))", self.dataRoot.appendingPathComponent("state").path, self.dataRoot.appendingPathComponent("config.json").path, updating ? "update" : "configure"]
-                proc.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": self.sourceRoot.path + "/backend:" + self.sourceRoot.path + "/backend/core"]
+                proc.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": self.backendRoot.path + ":" + self.backendRoot.path + "/core"]
                 let input = Pipe(), output = Pipe(); proc.standardInput = input; proc.standardError = output
                 try proc.run(); try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: payload)); try input.fileHandleForWriting.close()
                 let error = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""; proc.waitUntilExit()
@@ -200,7 +205,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     }
     func configurationStatus() -> String? {
         let script = "import sys; from deploy.mimi_cli.mimi_onboarding import Onboarding; print('ready' if Onboarding(sys.argv[1],sys.argv[2]).status()['configured'] else 'setup')"
-        return command(dataRoot.appendingPathComponent("runtime/bin/python3").path, ["-c", "import sys; sys.path[:0]=[sys.argv[3]+'/backend',sys.argv[3]+'/backend/core']; " + script, dataRoot.appendingPathComponent("state").path, dataRoot.appendingPathComponent("config.json").path, sourceRoot.path])
+        return command(dataRoot.appendingPathComponent("runtime/bin/python3").path, ["-c", "import sys; sys.path[:0]=[sys.argv[3],sys.argv[3]+'/core']; " + script, dataRoot.appendingPathComponent("state").path, dataRoot.appendingPathComponent("config.json").path, backendRoot.path])
     }
     @objc func startHarness() {
         let lock = open(dataRoot.appendingPathComponent(".host-launch.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -236,7 +241,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         guard configured == "ready" else { message("Mimi could not read its settings. Open Logs for help. / 秘秘无法读取设置，请打开日志查看。 "); return }
         let source = sourceRoot.path, python = dataRoot.appendingPathComponent("runtime/bin/python3").path
         let state = dataRoot.appendingPathComponent("state").path, config = dataRoot.appendingPathComponent("config.json").path
-        guard FileManager.default.isExecutableFile(atPath: python), FileManager.default.fileExists(atPath: source + "/backend/deploy/mimi_cli/mimi_harness.py") else { message("Mimi setup is incomplete. Complete installation, then try again. / 秘秘安装尚未完成，请完成安装后重试。 "); return }
+        guard FileManager.default.isExecutableFile(atPath: python), FileManager.default.fileExists(atPath: backendRoot.path + "/deploy/mimi_cli/mimi_harness.py") else { message("Mimi setup is incomplete. Complete installation, then try again. / 秘秘安装尚未完成，请完成安装后重试。 "); return }
         do {
             let proc = Process(); proc.executableURL = URL(fileURLWithPath: python); proc.currentDirectoryURL = sourceRoot
             proc.arguments = ["-m", "deploy.mimi_cli.mimi_harness", "start", "--state-root", state, "--frontend-root", source + "/frontend", "--config", config, "--port", "18260"]
@@ -244,7 +249,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             var env: [String: String] = [:]
             for key in ["HOME", "LANG", "LC_ALL", "TZ", "TMPDIR"] { if let value = inherited[key] { env[key] = value } }
             env["PATH"] = toolsStatus()?["path"] as? String ?? "/usr/bin:/bin:/usr/sbin:/sbin"
-            env["PYTHONDONTWRITEBYTECODE"] = "1"; env["PYTHONPATH"] = source + "/backend:" + source + "/backend/core"; proc.environment = env
+            env["PYTHONDONTWRITEBYTECODE"] = "1"; env["PYTHONPATH"] = backendRoot.path + ":" + backendRoot.path + "/core"; proc.environment = env
             let logs = dataRoot.appendingPathComponent("logs", isDirectory: true); try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let log = logs.appendingPathComponent("host.log"); if !FileManager.default.fileExists(atPath: log.path) { _ = FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
             let output = try FileHandle(forWritingTo: log); try output.seekToEnd(); proc.standardOutput = output; proc.standardError = output

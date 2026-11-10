@@ -8,7 +8,7 @@
 
 本轮只保留三份文档：[VISUAL_SPEC.md](VISUAL_SPEC.md) 是用户视觉/交互原稿；[IMPLEMENTATION.md](IMPLEMENTATION.md) 是施工设计、接口和 U0–U5 验收计划；本文件负责入口、授权与启动词。IMPLEMENTATION §3 明示原稿缺口及工程建议，不改原稿。
 
-开工先遵守根 [AGENTS.md](../../../AGENTS.md)、[REPOSITORY.md](../../architecture/REPOSITORY.md)、[LEAN_CORE.md](../../architecture/LEAN_CORE.md)，检查现行 [NEXT.md](../../program/NEXT.md) 和[规划索引](../README.md)，再按包读取相关源码。旧聊天、历史计划和本轮未合并前稿不能替代完整版本。
+开工先遵守根 [AGENTS.md](../../../AGENTS.md)、[LEAN_CORE.md](../../architecture/LEAN_CORE.md)，检查现行 [NEXT.md](../../program/NEXT.md) 和[规划索引](../README.md)，再按包读取相关源码。旧聊天、历史计划和本轮未合并前稿不能替代完整版本。
 
 ## 2. 当前 GitHub 状态与基线
 
@@ -45,7 +45,7 @@
 ```text
 你负责 AssistHub / 秘秘 Lark UI 工程总控。我已审阅本轮工程方案，现在按它施工，不重新设计视觉。
 
-先读 AGENTS.md、docs/architecture/REPOSITORY.md、docs/architecture/LEAN_CORE.md，以及 docs/plans/2026-10-02-lark-ui/ 下的 CONTROL.md、VISUAL_SPEC.md、IMPLEMENTATION.md，并核对 NEXT 的相关在途工作。
+先读 AGENTS.md、docs/architecture/LEAN_CORE.md，以及 docs/plans/2026-10-02-lark-ui/ 下的 CONTROL.md、VISUAL_SPEC.md、IMPLEMENTATION.md，并核对 NEXT 的相关在途工作。
 
 完整修订在文档 PR #141（docs/lark-ui-handoff-20261002）。尚未合并时先核对最新差异、合并 docs-only 指导并更新规划状态，再从最新 main 的隔离 secretary 工作区开工；不要直接使用 main 上旧稿，不 reset 或覆盖新工作。
 

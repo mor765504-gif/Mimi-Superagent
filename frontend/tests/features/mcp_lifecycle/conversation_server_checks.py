@@ -1,7 +1,7 @@
 """Existing U01/U02 admission assertions with current auto-migrated Core Store."""
-import sys,tempfile,unittest
+import os,sys,tempfile,unittest
 from pathlib import Path
-ui=Path(__file__).resolve().parents[3];backend=ui.parent/'backend';sys.path[:0]=[str(ui/'tests/features/groups'),str(ui),str(backend),str(backend/'core')]
+ui=Path(__file__).resolve().parents[3];backend=Path(os.environ.get('UI26_BACKEND',ui.parent/'backend')).resolve();sys.path[:0]=[str(ui/'tests/features/groups'),str(ui),str(backend),str(backend/'core')]
 import test_adapter as support
 from test_u01_consumer import ConsumerTests
 class CurrentConsumerTests(ConsumerTests):

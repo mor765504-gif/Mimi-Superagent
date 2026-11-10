@@ -7,7 +7,8 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[3]
-sys.path[:0]=[str(ROOT),str(ROOT/'.local/backend'),str(ROOT/'.local/backend/core'),str(ROOT/'.local/backend/deploy/mimi-bili')]
+BACKEND=Path(os.environ.get('UI26_BACKEND', ROOT.parent/'backend')).resolve()
+sys.path[:0]=[str(ROOT),str(BACKEND),str(BACKEND/'core'),str(BACKEND/'deploy/mimi-bili')]
 
 
 class SourceFactory(unittest.TestCase):
@@ -37,7 +38,14 @@ class SourceFactory(unittest.TestCase):
                 with self.assertRaises(ConnectionError):service.read_binding(identity,'bilibili',permission='collect')
                 factory=bili_job_factory({'connections':service},preferences=object(),identity_provider=lambda:identity,account_mid='123',round_path=round_path)
                 self.assertTrue(factory['authorized'](scope[0],'browse'))
-                with self.assertRaises(ConnectionError):factory['authorized'](scope[0],'follow')
+                # The job adapter translates this specific 403 into its typed
+                # pre-write denial. It retains the original U07 error as cause.
+                from ui26_bili_preferences import _SourceWriteDenied
+                with self.assertRaises(_SourceWriteDenied) as denied:
+                    factory['authorized'](scope[0],'follow')
+                self.assertEqual(denied.exception.code,'source_permission_denied')
+                self.assertIsInstance(denied.exception.__cause__,ConnectionError)
+                self.assertEqual(denied.exception.__cause__.status,403)
                 self.assertEqual(factory['round_path'],round_path)
                 self.assertEqual(round_path.read_text(),"raise RuntimeError('must not run external job')")
             finally:store.close()

@@ -162,6 +162,19 @@ Path('launch.json').write_text(json.dumps(sys.argv[1:]))
         self.assertIn("a" * 40, result.stdout)
         self.assertIn("c" * 40, result.stdout)
 
+    def test_release_sources_uses_explicit_marker_without_private_lock(self):
+        (self.root / "sources.lock.json").unlink()
+        marker = {"format_version": 1, "layout": "paired", "path_mapping": {
+            "backend": "backend", "frontend": "frontend", "mac": "mac"}}
+        self.write("release-layout.json", json.dumps(marker))
+        result = self.call("sources")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Paired release distribution", result.stdout)
+        marker["path_mapping"]["backend"] = "."
+        self.write("release-layout.json", json.dumps(marker))
+        self.assertNotEqual(self.call("sources").returncode, 0)
+        self.assertFalse((self.root / "sources.lock.json").exists())
+
 
 class MCPGateRunner(unittest.TestCase):
     def setUp(self):
@@ -365,6 +378,48 @@ class MCPGateRunner(unittest.TestCase):
         self.assertIn("Chrome is required", result.stderr)
         self.assertEqual(json.loads((self.root / "missing/checks.json").read_text())["status"], "FAIL")
         self.assertNotIn("PASS MCP mandatory", result.stdout)
+
+
+
+
+class CanonicalScaffoldCLI(unittest.TestCase):
+    setUp = ScaffoldCLI.setUp
+    write = ScaffoldCLI.write
+    call = ScaffoldCLI.call
+
+    def canonicalize(self):
+        (self.root / 'backend/core').rename(self.root / 'core')
+        (self.root / 'backend').rmdir()
+        lock = json.loads((self.root / 'sources.lock.json').read_text())
+        lock['canonical'] = dict(layout='canonical', path_mapping={
+            'backend': '.', 'frontend': 'frontend', 'mac': 'mac'})
+        self.write('sources.lock.json', json.dumps(lock))
+
+    def test_canonical_prepare_never_creates_backend_link(self):
+        self.canonicalize()
+        for _ in range(2):
+            result = self.call('prepare')
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / 'frontend/.local/backend').exists())
+        self.assertFalse((self.root / 'frontend/.local/backend').is_symlink())
+        self.assertFalse((self.root / 'backend').exists())
+
+    def test_canonical_launch_passes_root_explicitly(self):
+        self.canonicalize()
+        result = self.call('fixture', '--state-root', str(self.root / 'state'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = json.loads((self.root / 'frontend/launch.json').read_text())
+        self.assertEqual(args[args.index('--backend') + 1], str(self.root))
+
+    def test_canonical_duplicate_and_missing_marker_rejected(self):
+        self.canonicalize()
+        (self.root / 'backend').mkdir()
+        self.assertNotEqual(self.call('prepare').returncode, 0)
+        (self.root / 'backend').rmdir()
+        lock = json.loads((self.root / 'sources.lock.json').read_text())
+        del lock['canonical']
+        self.write('sources.lock.json', json.dumps(lock))
+        self.assertNotEqual(self.call('prepare').returncode, 0)
 
 
 if __name__ == "__main__":

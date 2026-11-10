@@ -1,15 +1,48 @@
 #!/bin/sh
 # Prepare Mimi's own runtime in a user-owned directory. SOURCE is a reviewed export.
 set -eu
+# A hard interruption may leave an uncommitted venv. Discard only the named
+# attempt, then rerun the original setup command. Never adopt an existing venv.
+DISCARD=
+if [ "${1:-}" = --discard-uncommitted ]; then
+  DISCARD=${2:?Expected the attempt token printed by setup}
+  shift 2
+fi
 SOURCE=${1:?Usage: setup_runtime.sh EXPORTED_SOURCE [KERNEL_SOURCE] [PYTHON]}
 KERNEL=${2:-}
 PYTHON=${3:-python3}
 MIMI_ROOT=${MIMI_HOME:-"$HOME/Library/Application Support/Mimi"}
 case "$MIMI_ROOT" in /*) ;; *) echo "MIMI_HOME must be an absolute path." >&2; exit 2;; esac
 case "$SOURCE" in /*) ;; *) echo 'Use an absolute source path.' >&2; exit 2;; esac
-[ -f "$SOURCE/backend/deploy/mimi_cli/mimi_harness.py" ] && [ -f "$SOURCE/frontend/server/app.py" ] || { echo 'Mimi harness or frontend missing from export.' >&2; exit 1; }
+BACKEND="$SOURCE"
+[ ! -f "$SOURCE/backend/deploy/mimi_cli/mimi_harness.py" ] || BACKEND="$SOURCE/backend"
+[ -f "$BACKEND/deploy/mimi_cli/mimi_harness.py" ] && [ -f "$SOURCE/frontend/server/app.py" ] || { echo 'Mimi harness or frontend missing from export.' >&2; exit 1; }
 [ -z "$KERNEL" ] || [ -d "$KERNEL" ] || { echo 'Specified kernel source is missing.' >&2; exit 1; }
-[ ! -e "$MIMI_ROOT/runtime" ] && [ ! -e "$MIMI_ROOT/config.json" ] && [ ! -e "$MIMI_ROOT/state" ] || { echo 'Existing Mimi data detected; preserve it and use status/update.' >&2; exit 1; }
+# The token is created exclusively inside a newly reserved runtime. It is not
+# authority to remove config/state, a replaced runtime, or any other HOME data.
+if [ -n "$DISCARD" ]; then
+  case "$DISCARD" in *[!a-zA-Z0-9]*|'') echo 'Invalid attempt token.' >&2; exit 2;; esac
+  [ ! -e "$MIMI_ROOT/config.json" ] && [ ! -L "$MIMI_ROOT/config.json" ] &&
+  [ ! -e "$MIMI_ROOT/state" ] && [ ! -L "$MIMI_ROOT/state" ] &&
+  [ ! -L "$MIMI_ROOT/runtime" ] &&
+  [ -f "$MIMI_ROOT/runtime/.setup-owner.$DISCARD" ] &&
+  [ ! -L "$MIMI_ROOT/runtime/.setup-owner.$DISCARD" ] &&
+  [ ! -L "$MIMI_ROOT/runtime/.setup-uncommitted" ] &&
+  [ -f "$MIMI_ROOT/runtime/.setup-uncommitted" ] &&
+  [ "$(cat "$MIMI_ROOT/runtime/.setup-uncommitted")" = "$DISCARD" ] || {
+    echo 'Uncommitted attempt does not match or user data exists; preserve it and use status/update.' >&2; exit 1;
+  }
+  rm -rf -- "$MIMI_ROOT/runtime"
+  echo 'Uncommitted runtime discarded. Rerun the original setup command.'
+  exit 0
+fi
+for name in runtime config.json state; do
+  if [ -e "$MIMI_ROOT/$name" ] || [ -L "$MIMI_ROOT/$name" ]; then
+    echo 'Existing Mimi data detected; preserve it and use status/update.' >&2
+    echo 'For an interrupted uncommitted setup, use --discard-uncommitted with its printed attempt token and original source arguments, then rerun setup.' >&2
+    exit 1
+  fi
+done
 umask 077
 mkdir -p "$MIMI_ROOT"
 if ! command -v "$PYTHON" >/dev/null 2>&1; then
@@ -18,16 +51,46 @@ fi
 if ! "$PYTHON" -c 'import sys; assert (3,11) <= sys.version_info[:2] < (3,14)' 2>/dev/null; then
   echo "Python 3.11-3.13 is required; pass a compatible interpreter as the third argument." >&2; exit 1
 fi
+# mkdir is the exclusive reservation. Register cleanup before creating the
+# venv so ordinary errors/signals leave the same setup command retryable.
+mkdir "$MIMI_ROOT/runtime"
+OWNER_FILE=$(mktemp "$MIMI_ROOT/runtime/.setup-owner.XXXXXXXX")
+ATTEMPT=${OWNER_FILE##*.setup-owner.}
+printf '%s\n' "$ATTEMPT" > "$MIMI_ROOT/runtime/.setup-uncommitted"
+cleanup_uncommitted() {
+  code=$?
+  trap - EXIT HUP INT TERM
+  if [ -n "$OWNER_FILE" ] && [ ! -L "$MIMI_ROOT/runtime" ] &&
+     [ -f "$OWNER_FILE" ] && [ ! -L "$OWNER_FILE" ] &&
+     [ ! -L "$MIMI_ROOT/runtime/.setup-uncommitted" ] &&
+     [ "$(cat "$MIMI_ROOT/runtime/.setup-uncommitted" 2>/dev/null)" = "$ATTEMPT" ] &&
+     [ ! -e "$MIMI_ROOT/config.json" ] && [ ! -L "$MIMI_ROOT/config.json" ] &&
+     [ ! -e "$MIMI_ROOT/state" ] && [ ! -L "$MIMI_ROOT/state" ]; then
+    rm -rf -- "$MIMI_ROOT/runtime"
+    echo 'Uncommitted runtime removed. Fix the dependency error and rerun the original setup command.' >&2
+  fi
+  exit "$code"
+}
+trap cleanup_uncommitted EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+printf '%s\n' "Uncommitted setup attempt $ATTEMPT. After a hard interruption, use --discard-uncommitted $ATTEMPT with the original source arguments, then rerun setup." >&2
 "$PYTHON" -m venv "$MIMI_ROOT/runtime" || { echo 'Could not create Mimi private venv; install Python venv support.' >&2; exit 1; }
 "$MIMI_ROOT/runtime/bin/python3" -m pip install -r "$SOURCE/requirements-convergence.txt"
+# Commit ownership before the harness can write persistent config/state. Later
+# dependency failures retain that data and have the pip-only retry below.
+rm -- "$OWNER_FILE" "$MIMI_ROOT/runtime/.setup-uncommitted"
+OWNER_FILE=
+trap - EXIT HUP INT TERM
 set -- setup --state-root "$MIMI_ROOT/state" --frontend-root "$SOURCE/frontend" --config "$MIMI_ROOT/config.json"
 if [ -n "$KERNEL" ]; then set -- "$@" --kernel-source "$KERNEL"; fi
 if [ -n "${MIMI_KERNEL_ARCHIVE:-}" ]; then
   case "$MIMI_KERNEL_ARCHIVE" in /*) ;; *) echo 'MIMI_KERNEL_ARCHIVE must be an absolute path.' >&2; exit 2;; esac
   [ -f "$MIMI_KERNEL_ARCHIVE" ] || { echo 'Local kernel archive not found.' >&2; exit 1; }
-  PYTHONPATH="$SOURCE/backend:$SOURCE/backend/core" "$MIMI_ROOT/runtime/bin/python3" -c 'import os,sys; from pathlib import Path; from deploy.mimi_cli import mimi_harness as h; h.ARCHIVE_URL=Path(os.environ["MIMI_KERNEL_ARCHIVE"]).resolve(strict=True).as_uri(); sys.argv=["mimi_harness",*sys.argv[1:]]; sys.exit(h.main())' "$@"
+  PYTHONPATH="$BACKEND:$BACKEND/core" "$MIMI_ROOT/runtime/bin/python3" -c 'import os,sys; from pathlib import Path; from deploy.mimi_cli import mimi_harness as h; h.ARCHIVE_URL=Path(os.environ["MIMI_KERNEL_ARCHIVE"]).resolve(strict=True).as_uri(); sys.argv=["mimi_harness",*sys.argv[1:]]; sys.exit(h.main())' "$@"
 else
-  PYTHONPATH="$SOURCE/backend:$SOURCE/backend/core" "$MIMI_ROOT/runtime/bin/python3" -m deploy.mimi_cli.mimi_harness "$@"
+  PYTHONPATH="$BACKEND:$BACKEND/core" "$MIMI_ROOT/runtime/bin/python3" -m deploy.mimi_cli.mimi_harness "$@"
 fi
 # Read the required dependency list from the digest-verified kernel itself.
 "$MIMI_ROOT/runtime/bin/python3" - "$MIMI_ROOT/state/kernel/pyproject.toml" "$MIMI_ROOT/runtime/hermes-requirements.txt" <<'PYDEPS'
@@ -41,6 +104,12 @@ if len(aiohttp) != 1:
 pathlib.Path(sys.argv[2]).write_text('\n'.join(project['dependencies'] + aiohttp) + '\n')
 PYDEPS
 if ! "$MIMI_ROOT/runtime/bin/python3" -m pip install -r "$MIMI_ROOT/runtime/hermes-requirements.txt" -r "$SOURCE/requirements-convergence.txt"; then
-  echo "Dependency installation failed. Check network and Python version, then rerun: $MIMI_ROOT/runtime/bin/python3 -m pip install -r $MIMI_ROOT/runtime/hermes-requirements.txt -r $SOURCE/requirements-convergence.txt" >&2; exit 1
+  echo "Dependency installation failed. Check network and Python version, then rerun the dependency command printed below." >&2
+  # Shell-safe quoting also covers apostrophes in the user-owned source path.
+  "$MIMI_ROOT/runtime/bin/python3" - "$MIMI_ROOT/runtime/bin/python3" "$MIMI_ROOT/runtime/hermes-requirements.txt" "$SOURCE/requirements-convergence.txt" <<'PYRETRY' >&2
+import shlex, sys
+print(shlex.join([sys.argv[1], '-m', 'pip', 'install', '-r', sys.argv[2], '-r', sys.argv[3]]))
+PYRETRY
+  exit 1
 fi
 printf '%s\n' 'Mimi setup complete. Open Mimi and configure your provider and model.'

@@ -13,6 +13,10 @@ from assisthub_core.server import CoreServer
 from server.app import create_server
 from server.live_factory import build
 
+BACKEND_ROOT = Path(__file__).resolve().parents[3]
+PRODUCT_ROOT = BACKEND_ROOT.parent if BACKEND_ROOT.name == 'backend' else BACKEND_ROOT
+FRONTEND = Path(os.environ.get('MIMI_TEST_FRONTEND_ROOT', str(PRODUCT_ROOT/'frontend')))
+
 
 class ProductFactoryComposition(unittest.TestCase):
     def test_explicit_configuration_uses_existing_core_and_http_auth(self):
@@ -36,7 +40,7 @@ class ProductFactoryComposition(unittest.TestCase):
                           for name in ('default','ai-daily')},
                 core_turn_socket=str(state/'turn'), native_lineage_socket=str(state/'lineage'),
                 native_uid=os.getuid())
-            frontend = Path(__file__).resolve().parents[4] / 'frontend'
+            frontend = FRONTEND
             with CoreServer(state/'db', state/'blobs', state/'core', host_socket_path=state/'host') as core:
                 app, cleanup = build(core.services, frontend, state, config=config,
                     application_options={'preference_profiles': {'live-owner': {
@@ -79,7 +83,7 @@ from server.app import create_server
 root=pathlib.Path(os.environ['MIMI_PROBE_ROOT'])
 key=root/'test-provider-key'; key.write_text('test-only-provider-key'); key.chmod(0o600)
 config=root/'test-product-config.json';config.write_text(json.dumps(dict(version=1,model='test-model',provider='openai',provider_key_file=str(key),workspace=str(root),kernel_commit='c07501ec411b5364e5b12b7258c25a6a4c758545',ai_daily_feed='network')));config.chmod(0o600)
-r=ProductRuntime(root,pathlib.Path(os.getcwd())/'frontend',config)
+r=ProductRuntime(root,pathlib.Path(os.environ.get('MIMI_TEST_FRONTEND_ROOT', str(pathlib.Path(os.getcwd())/'frontend'))),config)
 try:
  app=r.start();print('STARTED',flush=True)
  server=create_server(app,port=0);t=threading.Thread(target=server.serve_forever,daemon=True);t.start()
@@ -185,10 +189,9 @@ from server.app import create_server
 root=pathlib.Path(os.environ['MIMI_PROBE_ROOT'])
 key=root/'test-provider-key'; key.write_text('test-only-provider-key'); key.chmod(0o600)
 config=root/'test-product-config.json';config.write_text(json.dumps(dict(version=1,model='test-model',provider='openai',provider_key_file=str(key),workspace=str(root),kernel_commit='c07501ec411b5364e5b12b7258c25a6a4c758545',ai_daily_feed='network')));config.chmod(0o600)
-r=ProductRuntime(root,pathlib.Path(os.getcwd())/'frontend',config)
+r=ProductRuntime(root,pathlib.Path(os.environ.get('MIMI_TEST_FRONTEND_ROOT', str(pathlib.Path(os.getcwd())/'frontend'))),config)
 try:
  app=r.start();print('STARTED',flush=True)
- pathlib.Path('.local/kernel-join-startup-checkpoint.md').write_text('ProductRuntime.start returned App with native kernel, Core and bridge running; HTTP verification follows.\n')
  server=create_server(app,port=0);t=threading.Thread(target=server.serve_forever,daemon=True);t.start()
  try:
   url='http://127.0.0.1:'+str(server.server_port)
@@ -244,7 +247,7 @@ class RealProductRuntime(unittest.TestCase):
             base = Path(directory).resolve(); app = base/'installed'/'app'
             for path, data in payload(base/'installed', 'synthetic').items():
                 path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(data)
-            frontend = Path(__file__).resolve().parents[4]/'frontend'
+            frontend = FRONTEND
             state = base/'state'; config = base/'config.json'
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONPATH=os.pathsep.join((str(frontend), str(app), str(app/'core'))))
             args = ['--state-root', str(state), '--frontend-root', str(frontend), '--config', str(config)]
@@ -252,12 +255,19 @@ class RealProductRuntime(unittest.TestCase):
             setup = subprocess.run(cli+['setup']+args, env=env, text=True, capture_output=True, timeout=180, cwd=base)
             self.assertEqual(setup.returncode, 0, setup.stderr)
             self.assertEqual(json.loads(setup.stdout)['setup'], 'complete')
+            saved = json.loads(config.read_text())
+            self.assertEqual((saved['provider'], saved['model']), ('deepseek', 'deepseek-flash'))
+            self.assertEqual(saved['provider_key_file'], '')
+            self.assertEqual(saved['provider_route']['kind'], 'official')
             proc = subprocess.Popen(cli+['start']+args+['--port','0'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=base)
             try:
                 line = proc.stdout.readline().strip()
                 self.assertTrue(line.startswith('Mimi setup: http://127.0.0.1:'), line)
                 with urlopen(line.removeprefix('Mimi setup: '), timeout=10) as response:
-                    self.assertIn(b'First-time setup', response.read())
+                    page = response.read()
+                    self.assertIn(b'First-time setup', page)
+                    self.assertIn(b'name="provider" value="deepseek"', page)
+                    self.assertIn(b'name="model" value="deepseek-flash"', page)
             finally:
                 proc.terminate(); proc.communicate(timeout=30)
             self.assertEqual(proc.returncode, 0)
@@ -277,13 +287,13 @@ class RealProductRuntime(unittest.TestCase):
             authority=root/'authority';authority.mkdir(mode=0o700)
             for name in ('issuer.key','local-password','native-bearer'):
                 path=authority/name;path.write_text('test-only-'+name+'-'+'x'*40);path.chmod(0o600)
-            frontend=Path(__file__).resolve().parents[4]/'frontend'
+            frontend=FRONTEND
             env=dict(os.environ, MIMI_PROBE_ROOT=str(root), PYTHONDONTWRITEBYTECODE='1',
                      TIRITH_ENABLED='false', PYTHONPATH=os.pathsep.join((str(frontend),str(app),str(app/'core'))),
-                     INSTALLED_PRODUCT_ROOT=str(app), MIMI_ASSERT_NO_GIT='1')
+                     INSTALLED_PRODUCT_ROOT=str(app), MIMI_ASSERT_NO_GIT='1', MIMI_TEST_FRONTEND_ROOT=str(frontend))
             check="import os,pathlib,deploy.mimi_cli.mimi_product_runtime as m; assert pathlib.Path(m.__file__).resolve().is_relative_to(pathlib.Path(os.environ['INSTALLED_PRODUCT_ROOT']).resolve())\n"
             for script,required in ((_FIRST_PROBE,'DURABLE RESULT 1'),(_REENTRY_PROBE,'RESTART TASK READBACK 1')):
-                result=subprocess.run([sys.executable,'-c',check+script],env=env,text=True,capture_output=True,timeout=120)
+                result=subprocess.run([sys.executable,'-c',check+script],env=env,text=True,capture_output=True,timeout=120,cwd=base)
                 self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
                 self.assertIn(required,result.stdout)
                 if script is _FIRST_PROBE:
@@ -298,6 +308,7 @@ class RealProductRuntime(unittest.TestCase):
             root = Path(directory).resolve(); root.chmod(0o700)
             (root/'kernel').symlink_to(fixture/'kernel', target_is_directory=True)
             (root/'native-tools').symlink_to(fixture/'native-tools', target_is_directory=True)
+            setup=root/'mimi-setup.json'; setup.write_text((fixture/'mimi-setup.json').read_text()); setup.chmod(0o600)
             authority=root/'authority'; authority.mkdir(mode=0o700)
             for name in ('issuer.key','local-password','native-bearer'):
                 path=authority/name; path.write_text('test-only-'+name+'-'+'x'*40); path.chmod(0o600)

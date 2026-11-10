@@ -467,8 +467,11 @@ def inspect_text(path, name, privacy, exporter, rules, repos, commits, approvals
         result = rules.transform(name.removeprefix("frontend/"), result)
     if name == "tools/superagent.py":
         anchor = '    path = root / "sources.lock.json"\n    try:'
-        if result.count(anchor) != 1: raise Blocked("source_wrapper_shape_changed")
-        result = result.replace(anchor, '    path = root / "sources.lock.json"\n    if not path.exists():\n        print("Sanitized release snapshot: source history and private provenance omitted.")\n        return None\n    try:')
+        release_anchor = '    path = root / "sources.lock.json"\n    if not path.exists():\n        marker = root / "release-layout.json"'
+        if result.count(anchor) == 1:
+            result = result.replace(anchor, '    path = root / "sources.lock.json"\n    if not path.exists():\n        print("Sanitized release snapshot: source history and private provenance omitted.")\n        return None\n    try:')
+        elif result.count(release_anchor) != 1:
+            raise Blocked("source_wrapper_shape_changed")
     if legal_file(name) and result.encode() != raw:
         raise Blocked("attribution_requires_review")
     # A runtime constructor such as "data:image/png;base64," has no media
@@ -670,13 +673,162 @@ def release_body_baseline(source_html, public_html, manifest_bytes, test_bytes):
     return (json.dumps(manifest_data, ensure_ascii=False, indent=2) + "\n").encode(), test_text.encode()
 
 
+def build_canonical(source, destination, revision, *, inventory, report,
+                    policy_path, source_date, rules):
+    """Project verified canonical inputs into the inherited paired exporter.
+
+    This disposable input projection is neither a second active backend nor an
+    export of the private repository. Every admitted byte is inventory-bound.
+    """
+    source, destination = Path(source).absolute(), Path(destination).absolute()
+    result = {"format_version": 1, "status": "BLOCKED", "publication_approved": False,
+              "scan_passed": False, "blockers": [], "counts": {}}
+    safe_report = None
+    try:
+        if has_symlink(source) or not source.is_dir():
+            raise Blocked("invalid_source_root")
+        if has_symlink(destination.parent) or not destination.parent.is_dir() or inside(destination.resolve(), source) or inside(source, destination.resolve()):
+            raise Blocked("invalid_destination_location")
+        if destination.exists() or destination.is_symlink():
+            raise Blocked("destination_exists")
+        if report is not None:
+            report = Path(report).absolute()
+            if has_symlink(report) or (report.exists() and not report.is_file()) or not report.parent.is_dir() or inside(report.resolve(), source) or inside(report.resolve(), destination):
+                raise Blocked("invalid_report_location")
+            safe_report = report
+        if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            raise Blocked("full_revision_required")
+        if inventory is None:
+            raise Blocked("authenticated_inventory_required")
+        if not isinstance(inventory, dict):
+            inventory = json.loads(Path(inventory).read_text())
+        files = parse_inventory(inventory, revision)
+        controls = {n for n in files if n.startswith("deploy/org_sync/") and
+                    (n.endswith("export.py") or "/templates/" in n or n.endswith("private-policy.json"))}
+        controls.update({"deploy/org_sync/export.py", "sources.lock.json"})
+        if policy_path is None:
+            controls.add("deploy/org_sync/private-policy.json")
+            policy_path = source / "deploy/org_sync/private-policy.json"
+        else:
+            policy_path = Path(policy_path).absolute()
+            if has_symlink(policy_path) or not policy_path.is_file():
+                raise Blocked("invalid_policy_path")
+            if inside(policy_path, source):
+                controls.add(policy_path.relative_to(source).as_posix())
+        _, errors = verify_sources(source, controls, files)
+        if errors:
+            raise Blocked("source_verification_failed")
+        marker = json.loads(regular_file(source, "sources.lock.json").read_text()).get("canonical", {})
+        if marker.get("layout") != "canonical" or marker.get("path_mapping") != {
+                "backend": ".", "frontend": "frontend", "mac": "mac"}:
+            raise Blocked("canonical_layout_marker_invalid")
+        if any(n == "backend" or n.startswith("backend/") for n in files) or (source / "backend").exists() or (source / "backend").is_symlink():
+            raise Blocked("duplicate_backend_source")
+        exporter = load_module(source / "deploy/org_sync/export.py", "_canonical_backend_policy")
+        policy = json.loads(policy_path.read_text())
+        if rules is None:
+            rules = load_module(HERE / "frontend_rules.py", "_canonical_frontend_rules")
+        metadata = {"frontend/" + n for n in rules.audit_metadata().get("input_paths", [])}
+        mapping = {}
+        def admit(target, origin):
+            safe_name(target)
+            if target in mapping:
+                raise Blocked("duplicate_release_destination")
+            mapping[target] = origin
+        guides = {"tools/public_release/guides/" + n: n for n in PUBLIC_GUIDE_FILES}
+        maintenance_tests = {"tests/test_public_release.py", "tests/test_superagent.py",
+                             "tests/test_release_export_closure.py", "tests/test_release_mac.py"}
+        for name in files:
+            prefix = "tools/public_release/guides/"
+            if name.startswith(prefix):
+                relative = name.removeprefix(prefix)
+                if relative in ROOT_FILES and legal_file(relative) and relative not in files:
+                    guides[name] = relative
+        for name in sorted(files):
+            if name in maintenance_tests:
+                continue  # Paired product root tests were never backend runtime inputs.
+            if name in guides:
+                admit(guides[name], name)
+            elif name in controls or included_backend(name, exporter, policy):
+                # Top-level private development guides are replaced by the
+                # inherited, separately maintained product guides below.
+                if name not in {"README.md", "AGENTS.md", "sources.lock.json"}:
+                    admit("backend/" + name, name)
+            elif name.startswith("frontend/") and (rules.include(name[9:]) or name in metadata):
+                admit(name, name)
+            elif name.startswith("mac/") or name in ROOT_FILES or name in {
+                    "sources.lock.json", "tools/superagent.py", "tools/check_mcp_lifecycle.py", "tools/smoke_fixture.py"}:
+                admit(name, name)
+        # The lock is private provenance, never an exported runtime file.
+        if "sources.lock.json" not in mapping:
+            admit("sources.lock.json", "sources.lock.json")
+        # Shared licenses and convergence requirements belong at artifact root.
+        for name in files:
+            if name in ROOT_FILES and name not in mapping:
+                admit(name, name)
+        if not PUBLIC_GUIDE_FILES.issubset(mapping):
+            raise Blocked("public_guide_source_missing")
+        used = set(mapping.values()) | controls
+        snapshots, errors = verify_sources(source, used, files)
+        if errors:
+            result["counts"] = dict(errors)
+            raise Blocked("source_verification_failed")
+        with tempfile.TemporaryDirectory(prefix=".canonical-release-", dir=destination.parent) as temporary:
+            workspace = Path(temporary)
+            paired = workspace / "source"
+            paired.mkdir()
+            entries = []
+            for target, origin in sorted(mapping.items()):
+                path = paired / target
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(regular_file(source, origin).read_bytes())
+                path.chmod(0o755 if files[origin]["mode"] == "100755" else 0o644)
+                entries.append(dict(files[origin], path=target))
+            projected = dict(inventory, tree=entries)
+            candidate = workspace / "candidate"
+            result = build(paired, candidate, revision, inventory=projected,
+                           policy_path=policy_path, source_date=source_date, rules=rules)
+            result["release_source_provenance"] = {
+                "repository": marker.get("repository"), "source_sha": revision,
+                "layout": "canonical", "path_mapping": marker["path_mapping"],
+                "source_paths": mapping,
+                "historical_import_pins": "sources.lock.json:sources"}
+            result["excluded_canonical_source_paths"] = sorted(set(files) - used)
+            if result["status"] == "SEALED_UNAPPROVED":
+                current, errors = verify_sources(source, used, files)
+                if errors or current != snapshots:
+                    raise Blocked("source_changed_during_export")
+                if destination.exists() or destination.is_symlink():
+                    raise Blocked("destination_appeared")
+                write_report(report, result)
+                candidate.rename(destination)
+    except Blocked as error:
+        result.update(status="BLOCKED", scan_passed=False)
+        result["blockers"] = sorted(set(result["blockers"] + [error.category]))
+        result.pop("files", None)
+    except Exception:
+        result.update(status="BLOCKED", scan_passed=False)
+        result["blockers"] = sorted(set(result["blockers"] + ["invalid_input_or_export_failure"]))
+        result.pop("files", None)
+    try:
+        write_report(safe_report, result)
+    except OSError:
+        result["blockers"] = sorted(set(result["blockers"] + ["external_report_write_failed"]))
+    return result
+
+
 def build(source, destination, revision, *, inventory=None, report=None,
-          policy_path=None, source_date=None, rules=None):
+          policy_path=None, source_date=None, rules=None, layout="paired"):
     """Return a value-free review report; every candidate is unapproved.
 
     BLOCKED never creates destination. A fully scanned SEALED_UNAPPROVED tree
     contains no Git metadata and remains ineligible for publication.
     """
+    if layout == "canonical":
+        return build_canonical(source, destination, revision, inventory=inventory, report=report,
+                               policy_path=policy_path, source_date=source_date, rules=rules)
+    if layout != "paired":
+        raise ValueError("Unsupported source layout")
     result = {"format_version": 1, "status": "BLOCKED", "publication_approved": False,
               "scan_passed": False, "blockers": [], "counts": {}}
     safe_report = None
@@ -862,6 +1014,9 @@ CMD ["node", "collector.mjs"]
             if all(name in transformed for name in portable_inputs):
                 write_candidate_file(stage, "backend/vps/opt-assisthub/collector/Dockerfile.portable", portable_dockerfile.encode())
             write_candidate_file(stage, "backend/README.md", BACKEND_README.encode())
+            write_candidate_file(stage, "release-layout.json", canonical({
+                "format_version": 1, "layout": "paired", "path_mapping": {
+                    "backend": "backend", "frontend": "frontend", "mac": "mac"}}))
             guide_findings = guide_link_findings(stage)
             if guide_findings:
                 result['guide_findings'] = guide_findings
@@ -926,6 +1081,7 @@ CMD ["node", "collector.mjs"]
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--layout", choices=("paired", "canonical"), default="paired")
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--revision", required=True)
@@ -935,7 +1091,7 @@ def main(argv=None):
     parser.add_argument("--report", type=Path, required=True, help="Review report outside source and candidate")
     args = parser.parse_args(argv)
     result = build(args.source, args.destination, args.revision, inventory=args.inventory,
-                   source_date=args.source_date, policy_path=args.policy, report=args.report)
+                   source_date=args.source_date, policy_path=args.policy, report=args.report, layout=args.layout)
     print(json.dumps({"status": result["status"], "blockers": result["blockers"], "counts": result["counts"]}, sort_keys=True))
     return 2 if result["status"] == "SEALED_UNAPPROVED" else 1
 

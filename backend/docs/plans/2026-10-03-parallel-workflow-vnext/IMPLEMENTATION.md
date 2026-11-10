@@ -1,6 +1,6 @@
 # 并行工程控制层 Implementation Plan
 
-2026-10-27 路由更正：总控、施工、审查、验收、杂务和接续的模型、推理强度、服务档位均由总控按任务动态指定，无角色默认值。现行规则见 [工程执行原则](../../architecture/PRO_FIRST_ENGINEERING.md#4-current-orchestration)。下文原实验规模、阈值与已发生的结果不因此改写；它们不构成当前模型分配。
+2026-10-27 路由更正：总控、施工、审查、验收、杂务和接续的模型、推理强度、服务档位均由总控按任务动态指定，无角色默认值。现行规则见 [工程执行原则](../../../AGENTS.md#routing-recovery-and-continuity)。下文原实验规模、阈值与已发生的结果不因此改写；它们不构成当前模型分配。
 
 > **For agentic workers:** 使用 superpowers:subagent-driven-development 或在无子代理能力时使用 superpowers:executing-plans。保持用户确定的 C0/C1、动态选型的施工与独立验收分工；不要假装派工。下列步骤和命令均为待执行项，不是本次测试结果。
 

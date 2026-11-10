@@ -45,6 +45,9 @@ class NativeExecutor:
             with self.connection:
                 self.connection.execute(sql, args)
 
+    def preflight(self, execution_binding):
+        return self.bridge.preflight(execution_binding)
+
     async def ensure_started(self, attempt_id, basis, execution_binding):
         content = dict(basis=basis, execution_binding=execution_binding)
         serialized = _json(content)  # reject non-public values before crossing boundary

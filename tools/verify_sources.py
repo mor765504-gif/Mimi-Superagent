@@ -17,6 +17,22 @@ def main():
     parser.add_argument("--exact", action="store_true", help="Also require current subtrees to match the initial import")
     args = parser.parse_args()
     lock = json.loads((ROOT / "sources.lock.json").read_text())
+    if "canonical" in lock:
+        import runpy
+        backend = runpy.run_path(str(ROOT / "tools/superagent.py"))["backend_root"](ROOT)
+        if not (backend / "core/assisthub_core").is_dir() or not (ROOT / "frontend/package.json").is_file():
+            raise SystemExit("FAIL: canonical product inputs missing")
+        if args.exact:
+            raise SystemExit("FAIL: --exact compares the historical paired import only")
+        for source in lock["sources"].values():
+            if git("rev-parse", source["ref"] + "^{tree}") != source["tree"]:
+                raise SystemExit("FAIL: historical source tree mismatch")
+        print(json.dumps({"status": "PASS", "scope": "canonical_layout_and_historical_objects",
+                          "source_sha": git("rev-parse", "HEAD"),
+                          "path_mapping": lock["canonical"]["path_mapping"],
+                          "historical_import_pins": lock["sources"],
+                          "working_tree_acceptance": False}, indent=2))
+        return
     imported = lock["migration"]["import_commit"]
     parents = git("show", "-s", "--format=%P", imported).split()
     expected = [lock["sources"][name]["ref"] for name in ("backend", "frontend")]

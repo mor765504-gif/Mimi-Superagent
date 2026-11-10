@@ -6,7 +6,7 @@
 
 延续三步：设计施工方案 → 提前发布 GitHub 指导 → 把 MASTER_PROMPT 交给施工总控。当前只授权文档发布；用户审阅后将总控提示词交给执行端，才启动仓库实现、隔离测试与 PR 集成。新密钥、付费测试、私人资料外送、共享记忆迁移、真实外发和部署分别过授权门，不由文档发布代替。
 
-必读：根 `AGENTS.md` → `docs/architecture/REPOSITORY.md` → `docs/architecture/LEAN_CORE.md` → 本文 → [设计](DESIGN.md)、[施工](IMPLEMENTATION.md)、[API与授权](PROVIDERS_AUTH.md)、[验收](ACCEPTANCE.md)。[来源](SOURCES.md)说明核查范围。[MASTER_PROMPT](MASTER_PROMPT.txt)仅用于进入本方案，不重复全部设计。
+必读：[根 AGENTS](../../../AGENTS.md#ownership-implementation-and-integration) → `docs/architecture/LEAN_CORE.md` → 本文 → [设计](DESIGN.md)、[施工](IMPLEMENTATION.md)、[API与授权](PROVIDERS_AUTH.md)、[验收](ACCEPTANCE.md)。[来源](SOURCES.md)说明核查范围。[MASTER_PROMPT](MASTER_PROMPT.txt)仅用于进入本方案，不重复全部设计。
 
 这是一个有界的大工程：**七个交付面、25 个调度节点**，含九个继承的 Moodle 节点与预检/集成/验收节点；不是25个同时运行的worker，不是25个新微服务。
 

@@ -5,7 +5,7 @@ or a skip that is not an allow-listed OPTIONAL test. Stdlib only.
     python .github/scripts/run_required_tests.py core/tests # selected suites
 
 Each suite runs in its own interpreter (as `python -m unittest discover -s <suite>` would),
-with PYTHONPATH=.:core from the repository root.
+with backend paths on PYTHONPATH and the canonical frontend pair for Core suites.
 """
 import json
 import os
@@ -36,7 +36,6 @@ REQUIRED += ['deploy/gha/tests/test_wecom_finalize.py',
 # (test id prefix, reason substring)
 _HERMES = 'HERMES_SOURCE_ROOT not provided'
 OPTIONAL = [
-    ('core.tests.test_authority_closure.ClosureTests.test_real_connections_a_b_and_external', _HERMES),
     ('adapters.secretary_school.tests.test_runtime.NativeSessionTests.', _HERMES),
     ('adapters.secretary_school.tests.test_runtime.LayoutTests.test_native_register_owner_chat_and_current_message_upload', _HERMES),
     ('adapters.secretary_school.tests.test_runtime.AdmissionOrderingTests.test_release_command_is_deferred_until_authenticated_llm_hook', _HERMES),
@@ -51,9 +50,26 @@ OPTIONAL = [
 ]
 
 
-def required_environment():
-    return dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), str(ROOT / 'core')]),
-                PYTHONDONTWRITEBYTECODE='1', LINK12_NATIVE_CORE='1')
+def required_environment(suite=None):
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), str(ROOT / 'core')]),
+               PYTHONDONTWRITEBYTECODE='1', LINK12_NATIVE_CORE='1')
+    # Core owns the UI-dependent tests. Independent suites, including their
+    # temporary runner fixtures, must work without a frontend checkout or link.
+    if suite is not None and not (ROOT / suite).resolve().is_relative_to(ROOT / 'core'):
+        return env
+    frontend = ROOT / 'frontend'
+    for name in ('server/shared/profiles_host.py', 'server/app.py',
+                 'web/shared/genui/validate.mjs'):
+        if not (frontend / name).is_file():
+            raise FileNotFoundError(f'Canonical frontend is incomplete: {frontend / name}')
+    if (frontend / '.local/backend').resolve() != ROOT.resolve():
+        raise ValueError('Canonical frontend .local/backend must resolve to this source tree')
+    # These inputs are read at import time and inherited by Core subprocesses.
+    # Replace ambient legacy UI roots as a group so one run cannot mix pairs.
+    env['PYTHONPATH'] = os.pathsep.join([str(ROOT), str(ROOT / 'core'), str(frontend)])
+    for name in ('CI_UI26_ROOT', 'UI26_LAB_ROOT', 'UI26_U13_ROOT', 'UI26_I0_ROOT'):
+        env[name] = str(frontend)
+    return env
 
 
 def discover_suite(suite):
@@ -68,6 +84,16 @@ def discover_suite(suite):
 
 def _run_one(suite, out):
     """Child mode: discover and run one suite, write counts and skips as JSON."""
+    env = required_environment(suite)
+    os.environ.update(env)
+    sys.path[:0] = env['PYTHONPATH'].split(os.pathsep)
+    # Core's authority closure requires the exact native MCP handler. Keep the
+    # fixture scoped to Core so unrelated optional native suites retain their
+    # existing environment and acceptance scope.
+    if (ROOT / suite).resolve().is_relative_to(ROOT / 'core/tests') and os.environ.get('CI_CORE_HERMES_SOURCE_ROOT'):
+        source = os.environ['CI_CORE_HERMES_SOURCE_ROOT']
+        os.environ['HERMES_SOURCE_ROOT'] = source
+        sys.path.insert(0, source)
     tests = discover_suite(suite)
     result = unittest.TextTestRunner(stream=sys.stderr, verbosity=1).run(tests)
     Path(out).write_text(json.dumps({
@@ -81,9 +107,9 @@ def _allowed(test_id, reason):
 
 
 def main(suites):
-    env = required_environment()
     rows, bad = [], []
     for suite in suites:
+        env = required_environment(suite)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / 'result.json'
             proc = subprocess.run([sys.executable, __file__, '--child', suite, str(out)], cwd=ROOT, env=env)

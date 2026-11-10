@@ -257,20 +257,16 @@ class _WriterLifetime:
                 if self.resources_released:
                     return
                 same_fd = self._same_lock_fd(store)
+                if store._lock_fd == self.lock_fd:
+                    store._lock_fd = -1
                 try:
-                    self.connection.close()
+                    store._close_resources(self.connection, self.lock_fd if same_fd else -1)
                 finally:
                     try:
                         fcntl.flock(self._owned_fd, fcntl.LOCK_UN)
                     finally:
-                        try:
-                            if same_fd:
-                                os.close(self.lock_fd)
-                        finally:
-                            os.close(self._owned_fd)
-                            self.resources_released = True
-                            if store._lock_fd == self.lock_fd:
-                                store._lock_fd = -1
+                        os.close(self._owned_fd)
+                        self.resources_released = True
 
         store.close = retire
 
@@ -917,7 +913,7 @@ def preflight_host_memory(db_path, blob_dir, *, adopt=False, authority_path=None
         _safe_control_path(path)
         if path.resolve() in reserved or Path(blob_dir).resolve() in (path.resolve(), *path.resolve().parents):
             raise ValueError('memory_control_inside_snapshot_target')
-    if db.is_symlink():
+    if db.is_symlink() or (db.exists() and db.stat().st_nlink != 1):
         raise ValueError('memory_database_alias_refused')
     present = [path.exists() for path in (authority_path, control_path)]
     if not any(present):

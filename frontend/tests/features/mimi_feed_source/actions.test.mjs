@@ -102,9 +102,11 @@ test('detail result does not hijack navigation after switching views', async () 
 });
 
 test('actual producer-shaped projection keeps Bilibili provenance through detail and U01 share boundary', async () => {
-  const result = spawnSync('python3', ['-c', `
-import json, sys, tempfile
-sys.path[:0] = ['.local/backend', '.local/backend/tests/ui26/mimi_feed_source']
+  const result = spawnSync(process.env.UI26_PYTHON || 'python3', ['-c', `
+import json, os, sys, tempfile
+from pathlib import Path
+backend = Path(os.environ.get('UI26_BACKEND', '../backend')).resolve()
+sys.path[:0] = [str(backend), str(backend/'tests/ui26/mimi_feed_source')]
 from producer_artifacts import VERSION, write_artifacts
 from adapters.ai_daily.ui26_feed import configured_service
 with tempfile.TemporaryDirectory() as root:

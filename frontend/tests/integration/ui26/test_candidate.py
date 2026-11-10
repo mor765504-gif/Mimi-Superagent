@@ -1,5 +1,6 @@
 """Bounded unified-candidate checks via real app HTTP and Core/P5 authorities."""
 import base64
+import os
 from datetime import datetime, timezone
 import json
 import shutil
@@ -12,7 +13,9 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 ROOT=Path(__file__).resolve().parents[3]
-sys.path[:0]=[str(ROOT),str(ROOT/'.local/backend'),str(ROOT/'.local/backend/core')]
+BACKEND=Path(os.environ.get('UI26_BACKEND', ROOT.parent/'backend')).resolve()
+sys.path[:0]=[str(ROOT),str(BACKEND),str(BACKEND/'core')]
+from assisthub_core.contracts import SCHEMA_VERSION
 from assisthub_core.store import Store
 from assisthub_core.service_host import CoreServiceHost, ServiceRejected
 from server.app import create_server
@@ -70,7 +73,7 @@ class CandidateJourneys(CandidateCase):
         health=self.ok('/api/health')
         self.assertEqual(sorted(health['features']), ['approval', 'asr', 'attachments', 'browser_runtime', 'chat_feedback', 'connections', 'enterprise_access', 'enterprise_finance', 'enterprise_meetings', 'groups', 'gu_actions', 'gu_injection', 'gu_renderer', 'mimi_feed_source', 'mimi_feed_state', 'mimi_goals', 'mimi_memory', 'mimi_tasks', 'mimi_today_brief', 'notifications', 'org_actual', 'org_formal', 'preferences', 'routines_guard', 'target_role', 'workshop_accept', 'workshop_deliver', 'workshop_flags', 'workshop_hold_stop', 'workshop_redo'])
         self.assertFalse(health['fixture'])
-        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],'41')
+        self.assertEqual(self.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],str(SCHEMA_VERSION))
         for name in ('mimi_goals','mimi_feed_state','chat_feedback','gu_renderer','gu_actions','connections','routines_guard','attachments'):
             self.assertIs(self.app.services[name].store if hasattr(self.app.services[name],'store') else self.app.services[name].service.store,self.store)
         before=self.store.conn.execute('SELECT count(*) FROM mimi_goals').fetchone()[0]

@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+BACKEND = ROOT / 'backend' if (ROOT / 'backend').is_dir() else ROOT
 def module(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     result = importlib.util.module_from_spec(spec); spec.loader.exec_module(result)
@@ -38,7 +39,7 @@ class ReleaseMacTests(unittest.TestCase):
             self.assertEqual((state/'data').read_text(), 'keep')
 
     def test_first_run_validation_and_recovery_preserve_old_values(self):
-        onboarding = module('mimi_onboarding_test', ROOT/'backend/deploy/mimi_cli/mimi_onboarding.py')
+        onboarding = module('mimi_onboarding_test', BACKEND/'deploy/mimi_cli/mimi_onboarding.py')
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); root.chmod(0o700)
             (root/'mimi-setup.json').write_text('{}')

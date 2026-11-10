@@ -311,9 +311,93 @@ class AdminTests(unittest.TestCase):
         case=self.create();r=self.phase(case,'submitted')
         args=dict(case_id=case['case_id'],phase='submitted',expected_case_version=1,expected_phase_version=1,
             observation_ref=self.evidence(case,'submitted'),request_key='same-phase-new-source')
-        r2=self.command('set_admin_phase',args)
-        self.assertFalse(r2['applied']);self.assertEqual(r2['reason'],'phase_receipt_mismatch')
+        before=self.business_rows()
+        # TEST-ONLY Context boundary receipts. Normal Core now repairs metadata,
+        # so an unchanged row with old evidence must be injected explicitly.
+        for reason,expected in (('version_conflict','version_conflict'),
+                                ('idempotency_conflict','idempotency_conflict'),
+                                ('unchanged','phase_receipt_mismatch')):
+            with self.subTest(reason=reason), patch.object(context,'upsert_context',return_value={
+                    'applied':False,'reason':reason,'context':r['phase_context']}) as upsert:
+                r2=self.command('set_admin_phase',args)
+                upsert.assert_called_once()
+                self.assertFalse(r2['applied']);self.assertEqual(r2['reason'],expected)
+                self.assertEqual(self.business_rows(),before)
         self.assertEqual(self.read(case)['phase_context'],r['phase_context'])
+
+    def test_same_phase_metadata_repair_repeat_and_conflict(self):
+        case=self.create();first=self.phase(case,'submitted')['phase_context']
+        ref=self.evidence(case,'submitted')
+        source_ref=ref['idempotency_key']+'@'+str(ref['version'])+'#'+ref['content_hash']
+        args=dict(case_id=case['case_id'],phase='submitted',expected_case_version=1,
+            expected_phase_version=first['version'],observation_ref=ref,request_key='metadata-repair')
+        repaired=self.command('set_admin_phase',args)
+        self.assertTrue(repaired['applied'],repaired)
+        current=repaired['phase_context']
+        self.assertEqual(current['context_id'],first['context_id'])
+        self.assertEqual(current['version'],first['version']+1)
+        self.assertEqual(current['summary'],first['summary'])
+        self.assertEqual(current['source_ref'],source_ref)
+        self.assertNotEqual(current['source_ref'],first['source_ref'])
+        self.assertEqual(self.read(case)['phase_context'],current)
+        self.assertEqual(repaired['relations'][0]['source_ref'],source_ref)
+        self.assertEqual([tuple(row) for row in self.store.conn.execute(
+            'SELECT command,version FROM context_events ORDER BY id')],[('create',1),('update',2)])
+        before=self.business_rows()
+        for retry,reason in ((args,'already_recorded'),
+                (dict(args,observation_ref=self.evidence(case,'submitted')),'idempotency_conflict'),
+                (dict(args,request_key='stale-metadata'),'version_conflict')):
+            result=self.command('set_admin_phase',retry)
+            self.assertFalse(result['applied']);self.assertEqual(result['reason'],reason)
+            self.assertEqual(self.business_rows(),before)
+        # A fresh command with current CAS and identical evidence is unchanged
+        # in Context. The composite may acknowledge it without duplicating rows.
+        same=self.command('set_admin_phase',dict(args,expected_phase_version=current['version'],
+                                               request_key='same-current-evidence'))
+        self.assertTrue(same['applied'],same)
+        self.assertEqual(same['phase_context'],current)
+        self.assertEqual(self.business_rows(),before)
+
+    def test_wrong_returned_context_evidence_rolls_back_real_metadata_write(self):
+        case=self.create();self.phase(case,'submitted')
+        args=dict(case_id=case['case_id'],phase='submitted',expected_case_version=1,
+            expected_phase_version=1,observation_ref=self.evidence(case,'submitted'),request_key='wrong-return')
+        before=self.business_rows();actual=context.upsert_context
+        for field,value in (('source_ref','wrong-evidence'),('source','wrong-source'),
+                            ('version',99),('context_id','wrong-context')):
+            def wrong_return(conn,args,now,**binding):
+                receipt=actual(conn,args,now,**binding)
+                self.assertTrue(receipt['applied'])
+                return dict(receipt,context=dict(receipt['context'],**{field:value}))
+            with self.subTest(field=field), patch.object(context,'upsert_context',wrong_return):
+                result=self.command('set_admin_phase',args)
+                self.assertFalse(result['applied']);self.assertEqual(result['reason'],'phase_receipt_mismatch')
+                self.assertEqual(self.business_rows(),before)
+
+    def test_correct_returned_evidence_cannot_hide_wrong_current_evidence(self):
+        case=self.create();self.phase(case,'submitted')
+        args=dict(case_id=case['case_id'],phase='submitted',expected_case_version=1,
+            expected_phase_version=1,observation_ref=self.evidence(case,'submitted'),request_key='wrong-current')
+        before=self.business_rows();actual=context.upsert_context
+        for applied in (True,False):
+            def wrong_current(conn,args,now,**binding):
+                if not applied:
+                    # TEST-ONLY invented unchanged receipt with requested
+                    # evidence while the current row retains its old evidence.
+                    item=context._by_subject(conn,args['subject_key'],binding['owner_ref'],binding['scope'])
+                    return {'applied':False,'reason':'unchanged',
+                            'context':dict(item,source_ref=args['source_ref'])}
+                receipt=actual(conn,args,now,**binding)
+                self.assertTrue(receipt['applied'])
+                # TEST-ONLY corruption inside the same transaction after the
+                # real write. The receipt still has the requested evidence.
+                conn.execute('UPDATE context_items SET source_ref=? WHERE context_id=?',
+                             ('wrong-current-evidence',receipt['context']['context_id']))
+                return receipt
+            with self.subTest(applied=applied), patch.object(context,'upsert_context',wrong_current):
+                result=self.command('set_admin_phase',args)
+                self.assertFalse(result['applied']);self.assertEqual(result['reason'],'phase_receipt_mismatch')
+                self.assertEqual(self.business_rows(),before)
 
     def test_source_case_phase_and_stale_revision_do_not_grant_permission(self):
         case=self.create();other=self.create('other')

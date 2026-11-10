@@ -34,3 +34,18 @@ class PortableFixtures(unittest.TestCase):
    self.assertEqual(wait_devtools(SimpleNamespace(poll=lambda:None),path),'12345')
    path.unlink()
    with self.assertRaisesRegex(RuntimeError,'Chrome exited'):wait_devtools(SimpleNamespace(poll=lambda:1),path)
+
+ def test_candidate_source_and_export_layouts_require_real_core(self):
+  for canonical in (True, False):
+   with self.subTest(canonical=canonical), tempfile.TemporaryDirectory() as tmp:
+    repo=Path(tmp).resolve(); ui=repo/'frontend'; backend=repo if canonical else repo/'backend'
+    for path in (ui/'index.html',ui/'server/app.py',backend/'core/assisthub_core/server.py'):
+     path.parent.mkdir(parents=True,exist_ok=True);path.touch()
+    script=ui/'tests/features/mcp_lifecycle/probe.py'
+    with patch.dict(os.environ,{},clear=True):
+     self.assertEqual(fixture_roots(script)[2],backend)
+    with patch.dict(os.environ,{'MCP_BACKEND_ROOT':str(backend)},clear=True):
+     self.assertEqual(fixture_roots(script)[2],backend)
+    (backend/'core/assisthub_core/server.py').unlink()
+    with patch.dict(os.environ,{'MCP_BACKEND_ROOT':str(backend)},clear=True):
+     with self.assertRaises(ValueError):fixture_roots(script)

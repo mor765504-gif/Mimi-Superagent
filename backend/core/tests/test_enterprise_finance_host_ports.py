@@ -56,7 +56,7 @@ class FinancePorts(base.EnterpriseSocketTests):
         complete_sourced_processing(repo, 'job', job['attempt'], 'customer-a:doc', 'r1', [fact])
 
     def install_schema(self):
-        self.assertEqual(self.server.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '41')
+        self.assertEqual(self.server.store.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '42')
 
     def question(self):
         return self.call('finance', 'answer', dict(question='Revenue?', revision='r1'))['payload']

@@ -72,10 +72,8 @@ class ProductRuntime:
         if not workspace.is_dir(): raise ValueError('workspace_directory_required')
         key = self._private(Path(config['provider_key_file']).expanduser().resolve(strict=True))
         if not key: raise ValueError('provider_key_empty')
-        provider_keys = {'openrouter':'OPENROUTER_API_KEY', 'openai':'OPENAI_API_KEY',
-                         'anthropic':'ANTHROPIC_API_KEY', 'deepseek':'DEEPSEEK_API_KEY',
-                         'google':'GEMINI_API_KEY'}
-        if config['provider'] not in provider_keys: raise ValueError('unsupported_provider')
+        from .mimi_onboarding import Onboarding, PROVIDER_KEYS
+        if config['provider'] not in PROVIDER_KEYS: raise ValueError('unsupported_provider')
         kernel, tools = (root/'kernel').resolve(), (root/'native-tools').resolve()
         if not (kernel/'run_agent.py').is_file() or not (tools/'native-prepared.json').is_file():
             raise ValueError('prepared_kernel_required')
@@ -90,12 +88,12 @@ class ProductRuntime:
             except FileExistsError: pass
         account = str(uuid.UUID(self._private(installation)))
         home = root/'hermes-home'; home.mkdir(mode=0o700, exist_ok=True)
+        Onboarding(root, self.config_path).project_provider(config, key, bearer)
         # Preserve existing profile settings while projecting the product choices.
         import yaml
         config_file = home/'config.yaml'
         projection = yaml.safe_load(config_file.read_text()) if config_file.exists() else {}
         if not isinstance(projection, dict): raise ValueError('native_config_object_required')
-        projection['model'] = {'default': config['model'], 'provider': config['provider']}
         projection.setdefault('terminal', {})['cwd'] = str(workspace)
         orchestration = projection.setdefault('mimi_orchestration', {})
         orchestration['enabled'] = True
@@ -120,7 +118,11 @@ class ProductRuntime:
         self._setenv('PYTHONPATH', os.pathsep.join(paths + [str(backend), str(backend/'core'), os.environ.get('PYTHONPATH','')]))
         self._setenv('HERMES_HOME', home)
         self._setenv('TERMINAL_CWD', workspace)
-        self._setenv(provider_keys[config['provider']], key)
+        self._setenv(PROVIDER_KEYS[config['provider']], key)
+        if config.get('provider_route', {}).get('kind') == 'official':
+            from .mimi_onboarding import OFFICIAL_ENDPOINT
+            self._setenv('DEEPSEEK_BASE_URL', OFFICIAL_ENDPOINT)
+            self._setenv('HERMES_INFERENCE_PROVIDER', 'deepseek')
         try:
             from assisthub_core.server import CoreServer
             from assisthub_core.tools.authority import HostIdentity, CAPABILITIES
@@ -138,32 +140,6 @@ class ProductRuntime:
             # Later MCP projection must retain the prepared context and memory settings.
             projection = yaml.safe_load(config_file.read_text())
             execution_catalog.project(projection)
-            # Multiplexed native requests resolve credentials in the selected
-            # profile's own private dotenv, never from the process environment.
-            from dotenv import dotenv_values
-            for profile_home in (home, home/'profiles/ai-daily'):
-                env_path = profile_home/'.env'
-                if env_path.is_symlink(): raise ValueError('profile_env_symlink_forbidden')
-                if env_path.exists():
-                    prior = self._private(env_path)
-                    values = dotenv_values(env_path)
-                else:
-                    prior, values = '', {}
-                required = {'API_SERVER_KEY': bearer, provider_keys[config['provider']]: key}
-                if any(name in values and values[name] != value for name, value in required.items()):
-                    raise ValueError('profile_env_credential_conflict')
-                missing = {name:value for name,value in required.items() if name not in values}
-                if missing:
-                    fd, temporary = tempfile.mkstemp(prefix='.profile-env-', dir=profile_home)
-                    try:
-                        with os.fdopen(fd, 'w') as out:
-                            out.write(prior + ('\n' if prior else ''))
-                            for name, value in missing.items():
-                                out.write(name + '=' + json.dumps(value) + '\n')
-                            out.flush(); os.fsync(out.fileno())
-                        os.replace(temporary, env_path)
-                    finally:
-                        if os.path.exists(temporary): os.unlink(temporary)
             from .mimi_enterprise import MimiEnterprise
             self.enterprise = MimiEnterprise(root, 'owner', 'default', account)
             asr_path = root/'asr-config.json'

@@ -75,14 +75,24 @@ def _snapshot_core(root, destination):
         blob = safe_path(blobs/sha)
         if not blob.is_file() or revision(blob) != sha:
             raise ValueError('core_backup_blob_missing_or_modified')
-    destination.mkdir(mode=0o700)  # Exclusive, validated external destination.
     # Reuse actual accepted SQLite backup and verification helpers, not .db copy.
     result = _run_installed(root, '''
 import json,sqlite3,sys
 from pathlib import Path
 from assisthub_core.backup import snapshot,row_counts,integrity_check,_verify_manifest_blobs
-dest=Path(sys.argv[3])
-manifest=snapshot(sys.argv[1],sys.argv[2],dest)
+from assisthub_core.memory_service import preflight_host_memory,bind_host_memory
+from assisthub_core.server import _RecoveryTargetStore
+db,blobs,dest=map(Path,sys.argv[1:])
+# Reopen the trusted installed host without migration or journal conversion.
+# Continuity must already exist. Never provision/adopt authority for an update.
+if preflight_host_memory(db,blobs):
+    raise ValueError('memory_continuity_missing')
+with _RecoveryTargetStore(db,blobs) as store:
+    if preflight_host_memory(db,blobs):
+        raise ValueError('memory_continuity_missing')
+    guard=bind_host_memory(store,provision=False)
+    dest.mkdir(mode=0o700)
+    manifest=snapshot(db,blobs,dest,recovery_guard=guard)
 with sqlite3.connect((dest/'core.db').as_uri()+'?mode=ro',uri=True) as conn:
     integrity=integrity_check(conn)
     counts=row_counts(conn)==manifest['row_counts']
@@ -405,14 +415,32 @@ def update(root, config_path, backup_dir, *, synthetic_core=False,
                         report.update(state='blocked', reason=full_snapshot.get('reason',
                                       'full_recovery_closure_unverified'))
                         return report
+                if synthetic_core:
+                    # Check compatibility before opening the no-migration recovery
+                    # writer. The child acquires Core's lifetime flock itself.
+                    with _lock(root/'data/core.sqlite3.lock',0o644):
+                        versions = _versions(root,stage.source_root)
+                        with sqlite3.connect((root/'data/core.sqlite3').as_uri()+'?mode=ro',uri=True) as conn:
+                            schema = int(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0])
+                        report['compatibility'] = dict(database_schema=schema,
+                            distribution_schema=versions['schema'],contract_version=versions['contract'])
+                        if schema != versions['schema']:
+                            report['phase'] = 'compatibility'
+                            if schema < versions['schema']:
+                                report.update(state='recovery_required',reason='forward_migration_requires_owned_recovery_gate')
+                                return report
+                            raise ValueError('schema_newer_than_distribution')
+                    report['backup'] = dict(state='incomplete',kind='core_snapshot_only',path=str(destination))
+                    snapshot = _snapshot_core(root,destination)
+                else:
+                    snapshot = full_snapshot
                 with _lock(root/'data/core.sqlite3.lock',0o644):
-                    if synthetic_core:
-                        report['backup'] = dict(state='incomplete',kind='core_snapshot_only',path=str(destination))
-                        snapshot = _snapshot_core(root,destination)
-                    else:
-                        # No switch yet: the declared product health/authority
-                        # port must also be integrated before enabling this path.
-                        snapshot = full_snapshot
+                    # Recheck after the snapshot writer releases its lifetime lock.
+                    _runtime_inactive(root)
+                    with sqlite3.connect((root/'data/core.sqlite3').as_uri()+'?mode=ro',uri=True) as conn:
+                        current_schema = int(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0])
+                    if current_schema != snapshot['schema']:
+                        raise ValueError('core_source_schema_changed')
                     report['backup'].update(state='verified',blob_count=snapshot['blob_count'],
                                             schema_version=snapshot['schema'],recorded_schema_version=snapshot['manifest_schema'])
                     report['phase'] = 'compatibility'

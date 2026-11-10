@@ -184,15 +184,19 @@ def upsert_context(conn, args, now, *, owner_ref="legacy", scope="shared"):
         return {"applied": False, "reason": "version_conflict", "context": item}
     if item["lifecycle"] == "historical" and expected is None:
         return {"applied": False, "reason": "closed", "context": item}
-    if (item["summary"], item["lifecycle"], item["importance"], item["valid_until"]) == \
-            (summary, lifecycle, importance, valid_until):
+    domain = args.get("domain") or item["domain"]
+    source = args.get("source") or "hermes"
+    source_ref = args.get("source_ref") or None
+    if (item["summary"], item["lifecycle"], item["importance"], item["valid_until"],
+            item["domain"], item["source"], item["source_ref"]) == \
+            (summary, lifecycle, importance, valid_until, domain, source, source_ref):
         return {"applied": False, "reason": "unchanged", "context": item}
     conn.execute(
         "UPDATE context_items SET domain = COALESCE(?, domain), summary = ?, lifecycle = ?, importance = ?, "
         "valid_until = ?, source = ?, source_ref = ?, version = ?, updated_at = ? "
         "WHERE context_id = ? AND version = ?",
-        (args.get("domain") or None, summary, lifecycle, importance, valid_until, args.get("source") or "hermes",
-         args.get("source_ref") or None, item["version"] + 1, stamp, item["context_id"], item["version"]))
+        (domain, summary, lifecycle, importance, valid_until, source,
+         source_ref, item["version"] + 1, stamp, item["context_id"], item["version"]))
     item = _row(conn, item["context_id"])
     _log(conn, item, "update", args, now, "upsert_context")
     return {"applied": True, "reason": None, "context": item}

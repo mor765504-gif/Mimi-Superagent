@@ -1,0 +1,58 @@
+{
+  "date": "2026-11-11",
+  "candidate": "c3e056288c7093af8f883533dcc2184ef86a90c0",
+  "installed_artifact_runtime": {
+    "status": "PASS",
+    "schema": 42,
+    "modules": 116,
+    "features": 30,
+    "real_provider": false,
+    "deployed": false
+  },
+  "production_database_snapshot_migration": {
+    "status": "PASS",
+    "candidate": "c3e056288c7093af8f883533dcc2184ef86a90c0",
+    "stage": "isolated_actual_database_migration",
+    "from_schema": 18,
+    "to_schema": 42,
+    "original_tables": 64,
+    "result_tables": 120,
+    "preserved_old_table_rows_and_columns": true,
+    "changed_tables": [],
+    "quick_check": "ok",
+    "foreign_key_errors": 0,
+    "production_mutated": false,
+    "service_uid_tested": false,
+    "blobs_recovery_tested": false
+  },
+  "hosted_ci": {
+    "candidate": "a7e65f0bf45375d70fd54b07cfd8400baf85e7af",
+    "public_extract": {
+      "run": 42897826376,
+      "linux_tests": 12,
+      "macos_tests": 12,
+      "status": "PASS",
+      "skips": 0
+    },
+    "installed_student": {
+      "run": 42897834754,
+      "tests": 5,
+      "status": "PASS",
+      "skips": 0
+    },
+    "cleanup": "deferred_provider_teardown_owned_source"
+  },
+  "normal_official_canary": {
+    "candidate": "c3e056288c7093af8f883533dcc2184ef86a90c0",
+    "setup": "PASS",
+    "runtime_start": "PASS",
+    "normal_acceptance": "FAIL",
+    "failure": "module_root_mismatch",
+    "requests": 0,
+    "source_bytes_changed": false,
+    "generated_pyc": 11,
+    "provider_identity": "UNVERIFIED",
+    "production_mutated": false
+  },
+  "full_audit_complete": false
+}

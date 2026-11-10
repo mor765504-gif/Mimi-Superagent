@@ -240,7 +240,7 @@ export function canonicalJson(value) {
     return "[" + value.map(canonicalJson).join(",") + "]";
   }
   if (typeof value === "object") {
-    const keys = Object.keys(value).sort();
+    const keys = Object.keys(value).sort((a, b) => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8")));
     return "{" + keys.map((k) => canonicalJson(k) + ":" + canonicalJson(value[k])).join(",") + "}";
   }
   throw new TypeError("canonicalJson: unsupported value type " + typeof value);
@@ -415,7 +415,41 @@ export async function appendEnvelope(spoolDir, source, envelope, {token} = {}) {
   validateEnvelope(envelope);
   validateSource(source, envelope);
   const manager = spoolManager(spoolDir);
-  return manager.operation(() => appendAdmitted(manager, source, envelope), {token});
+  return manager.operation(async () => {
+    const lock = path.join(manager.root, `.spool-append-${source}.lock`);
+    const nofollow = syncFs.constants.O_NOFOLLOW || 0;
+    let fh, created = false;
+    try {
+      fh = await fs.open(lock, syncFs.constants.O_CREAT | syncFs.constants.O_EXCL
+        | syncFs.constants.O_RDWR | nofollow, 0o660);
+      created = true;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      fh = await fs.open(lock, syncFs.constants.O_RDONLY | nofollow);
+    }
+    try {
+      if (created) await fh.chmod(0o660);
+      const info = await fh.stat();
+      if (!info.isFile()) throw new InvalidLockToken("spool_publication_lock_not_regular");
+      while (true) {
+        manager._check();
+        try { backend().flockSync(fh.fd, "exnb"); break; }
+        catch (error) {
+          if (error.code !== "EAGAIN" && error.code !== "EWOULDBLOCK") throw error;
+          // Never occupy libuv workers waiting for a lock whose owner needs
+          // that same pool to fsync/close and release its publication lease.
+          await new Promise(resolve => setTimeout(resolve, 5));
+        }
+      }
+      const current = await fs.lstat(lock);
+      if (info.dev !== current.dev || info.ino !== current.ino) {
+        throw new InvalidLockToken("spool_publication_lock_inode_changed");
+      }
+      return await appendAdmitted(manager, source, envelope);
+    } finally {
+      await manager.closeHandle(fh);
+    }
+  }, {token});
 }
 
 async function appendAdmitted(manager, source, envelope) {

@@ -230,6 +230,9 @@ class StudentDeadlineEntryCompositionTest(unittest.TestCase):
         for name,file in (('native_entry','wire_cli.mjs'),('native_assignment','assignment.mjs'),('native_content','content.mjs')):
             self.assertEqual(Path(native[name]).resolve(),repository/'attendance/moodle/gateway'/file)
         bundle=native['response']['data']['content']
+        self.assertEqual(native['response']['coverage_gaps'],[])
+        self.assertIs(bundle['coverage']['complete_within_scope'],True)
+        self.assertEqual(bundle['missing_items'],[])
         self.assertEqual(bundle['assignment_ref'],dict(ref,kind='assignment',object_id=101))
         date=next(part for part in bundle['components'] if part['name']=='dates')
         self.assertEqual(date['status'],'fetched')
@@ -308,5 +311,22 @@ class StudentDeadlineEntryCompositionTest(unittest.TestCase):
                     result=self.deadline(runtime,event_id=mode)
                     self.assertFalse(result['applied'],result)
                     self.assertEqual(result['reason'],'source_coverage_incomplete')
+                    # Verify the intended native source was actually read.
+                    # A missing parser must not satisfy these denial cases.
+                    records=runtime.native_records()
+                    self.assertEqual(len(records),1 if mode=='partial' else 2)
+                    response=records[-1]['response']
+                    bundle=response['data']['content']
+                    dates=next(part for part in bundle['components'] if part['name']=='dates')
+                    self.assertEqual(dates['status'],'fetched')
+                    if mode=='partial':
+                        self.assertEqual(response['outcome'],'partial')
+                        self.assertIs(bundle['coverage']['complete_within_scope'],False)
+                        self.assertIn(dict(name='introattachment:asset:1',status='inaccessible'),bundle['missing_items'])
+                    else:
+                        self.assertEqual(response['outcome'],'ok')
+                        self.assertIs(bundle['coverage']['complete_within_scope'],True)
+                        self.assertEqual(bundle['missing_items'],[])
+                        self.assertIsNone(dates['data']['due']['value'])
                     self.assertEqual(runtime.rows('SELECT due_at,version FROM tasks WHERE task_id=?',(self.task['task_id'],))[0],dict(due_at='2026-10-10',version=1))
                     self.assertEqual(runtime.count('interpretation_receipts'),0)

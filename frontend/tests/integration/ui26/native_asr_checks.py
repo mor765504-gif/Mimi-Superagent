@@ -11,7 +11,8 @@ import unittest
 import wave
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT), str(ROOT/'.local/backend'), str(ROOT/'.local/backend/core'), os.environ['UI26_NATIVE_ROOT']]
+BACKEND=Path(os.environ.get('UI26_BACKEND', ROOT.parent/'backend')).resolve()
+sys.path[:0] = [str(ROOT), str(BACKEND), str(BACKEND/'core'), os.environ['UI26_NATIVE_ROOT']]
 from asr_candidate import ASRCandidate, SCOPE, SELECTOR
 from assisthub_core.store import Store
 from assisthub_core.service_host import CoreServiceHost

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import types
 import unittest
@@ -13,6 +14,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
+BACKEND = ROOT / 'backend' if (ROOT / 'backend').is_dir() else ROOT
 TOOL = ROOT / "tools/public_release/export_candidate.py"
 
 
@@ -39,8 +41,8 @@ class CandidateBoundaryTests(unittest.TestCase):
         self.revision = "a" * 40
         private = self.source / "backend/deploy/org_sync"
         private.mkdir(parents=True)
-        shutil.copyfile(ROOT / "backend/deploy/org_sync/export.py", private / "export.py")
-        shutil.copytree(ROOT / "backend/deploy/org_sync/templates", private / "templates")
+        shutil.copyfile(BACKEND / "deploy/org_sync/export.py", private / "export.py")
+        shutil.copytree(BACKEND / "deploy/org_sync/templates", private / "templates")
         self.put("backend/core/app.py", "print('example')\n")
         self.put("backend/ops/service.py", "ENABLED = True\n")
         self.put("frontend/server/app.py", "ENABLED = True\n")
@@ -487,6 +489,145 @@ class CandidateBoundaryTests(unittest.TestCase):
         self.assertNotIn("Private Name", git("show", "-s", "--format=fuller"))
         self.assertFalse((self.destination / ".git/objects/info/alternates").exists())
         self.assertFalse((self.destination / ".git/logs").exists())
+
+
+
+
+class ReviewedOnboardingLiteralTests(unittest.TestCase):
+    def test_only_exact_reviewed_assignment_in_its_source_file_is_accepted(self):
+        builder = load_tool()
+        exporter = builder.load_module(BACKEND / 'deploy/org_sync/export.py', '_onboarding_privacy')
+        policy = json.loads((BACKEND / 'deploy/org_sync/private-policy.json').read_text())
+        name = 'deploy/mimi_cli/tests/test_mimi_harness_onboarding.py'
+        literals = policy['reviewed_synthetic_literals'][name]
+        self.assertEqual(len(literals), 1)
+        literal = literals[0]
+        self.assertEqual(hashlib.sha256(literal.encode()).hexdigest(),
+                         '8f2dacac153dd625dad4727c36bb072bc533bc193dc0c708bff315daf5b573a1')
+        privacy = exporter.Privacy(policy)
+        builder.raw_credentials(literal, name, privacy, exporter)
+        privacy.scan(literal, name)
+        for unreviewed in (literal.replace('explicit', 'unreviewed-784239'),
+                           literal + "\napi_key='unreviewed-784239'",
+                           literal + "\napi_key='sk-" + 'Z' * 32 + "'"):
+            with self.subTest(digest=hashlib.sha256(unreviewed.encode()).hexdigest()):
+                with self.assertRaises(builder.Blocked):
+                    builder.raw_credentials(unreviewed, name, privacy, exporter)
+                with self.assertRaises(exporter.Refusal):
+                    privacy.scan(unreviewed, name)
+        with self.assertRaises(builder.Blocked):
+            builder.raw_credentials(literal, 'deploy/mimi_cli/tests/other.py', privacy, exporter)
+        with self.assertRaises(exporter.Refusal):
+            privacy.scan(literal, 'deploy/mimi_cli/tests/other.py')
+
+
+class CanonicalBoundaryTests(unittest.TestCase):
+    save_policy = CandidateBoundaryTests.save_policy
+    setUp = CandidateBoundaryTests.setUp
+    put = CandidateBoundaryTests.put
+    inventory = CandidateBoundaryTests.inventory
+
+    def canonicalize(self):
+        for name in self.mod.PUBLIC_GUIDE_FILES:
+            original = self.source / name
+            target = self.source / 'tools/public_release/guides' / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            original.rename(target)
+        shutil.rmtree(self.source / 'docs')
+        backend = self.source / 'backend'
+        for path in backend.iterdir():
+            path.rename(self.source / path.name)
+        backend.rmdir()
+        self.put('sources.lock.json', json.dumps({'canonical': {
+            'repository': 'example/canonical', 'layout': 'canonical',
+            'path_mapping': {'backend': '.', 'frontend': 'frontend', 'mac': 'mac'}}}))
+        self.put('incoming/private.txt', 'DO NOT EXPORT')
+        self.put('research/private.txt', 'DO NOT EXPORT')
+        self.put('materials/private.txt', 'DO NOT EXPORT')
+        self.put('core/__main__.py', "print('canonical-cli-executed')\n")
+
+    def build(self, inventory=None):
+        return self.mod.build(self.source, self.destination, self.revision,
+            inventory=self.inventory() if inventory is None else inventory,
+            report=self.report, rules=self.rules, layout='canonical')
+
+    def test_mapping_and_actual_artifact_cli_outside_checkout(self):
+        self.canonicalize()
+        result = self.build()
+        self.assertEqual(result['status'], 'SEALED_UNAPPROVED', result)
+        self.assertEqual(result['release_source_provenance']['source_sha'], self.revision)
+        mapping = result['release_source_provenance']['source_paths']
+        self.assertEqual(mapping['backend/core/app.py'], 'core/app.py')
+        self.assertEqual(mapping['README.md'], 'tools/public_release/guides/README.md')
+        self.assertFalse((self.destination / 'incoming').exists())
+        self.assertFalse((self.destination / 'research').exists())
+        self.assertFalse((self.destination / 'materials').exists())
+        self.assertFalse((self.destination / 'sources.lock.json').exists())
+        result = subprocess.run([sys.executable, '-I', '-B', '-c',
+            'import runpy,sys;sys.path.insert(0,sys.argv[1]);runpy.run_module("core",run_name="__main__")',
+            str(self.destination / 'backend')], cwd=self.base, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'canonical-cli-executed')
+
+    def test_current_release_wrapper_preserves_strict_marker_validation(self):
+        self.canonicalize()
+        self.put('tools/superagent.py', (ROOT / 'tools/superagent.py').read_text())
+        result = self.build()
+        self.assertEqual(result['status'], 'SEALED_UNAPPROVED', result)
+        text = (self.destination / 'tools/superagent.py').read_text()
+        self.assertIn('Missing source lock or validated release-layout.json', text)
+        self.assertEqual(json.loads((self.destination / 'release-layout.json').read_text())[
+            'path_mapping']['backend'], 'backend')
+        result = subprocess.run([sys.executable, '-B',
+            str(self.destination / 'tools/superagent.py'), 'sources'],
+            cwd=self.base, capture_output=True, text=True)
+        # This deliberately tiny fixture lacks the real core package marker.
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Missing paired source', result.stderr)
+
+    def test_inherited_license_maps_byte_identically(self):
+        self.canonicalize()
+        original = (self.source / 'LICENSE').read_bytes()
+        (self.source / 'LICENSE').unlink()
+        target = self.source / 'tools/public_release/guides/LICENSE'
+        target.write_bytes(original)
+        result = self.build()
+        self.assertEqual(result['status'], 'SEALED_UNAPPROVED', result)
+        self.assertEqual((self.destination / 'LICENSE').read_bytes(), original)
+        self.assertEqual(result['release_source_provenance']['source_paths']['LICENSE'],
+                         'tools/public_release/guides/LICENSE')
+
+    def test_duplicate_backend_is_blocked(self):
+        self.canonicalize()
+        self.put('backend/core/duplicate.py', '# duplicate')
+        self.assertIn('duplicate_backend_source', self.build()['blockers'])
+        self.assertFalse(self.destination.exists())
+
+    def test_missing_source_and_symlink_are_blocked(self):
+        self.canonicalize()
+        inventory = self.inventory()
+        source = self.source / 'core/app.py'
+        source.unlink()
+        self.assertIn('source_verification_failed', self.build(inventory)['blockers'])
+        source.symlink_to(self.source / 'ops/service.py')
+        self.assertIn('source_verification_failed', self.build(inventory)['blockers'])
+        self.assertFalse(self.destination.exists())
+
+    def test_missing_marker_and_duplicate_inventory_are_blocked(self):
+        self.canonicalize()
+        self.put('sources.lock.json', '{}')
+        self.assertIn('canonical_layout_marker_invalid', self.build()['blockers'])
+        inventory = self.inventory()
+        inventory['tree'].append(inventory['tree'][0])
+        self.assertIn('duplicate_inventory_path', self.build(inventory)['blockers'])
+
+    def test_privacy_policy_remains_active_on_canonical_sources(self):
+        self.canonicalize()
+        self.put('core/secret.py', "api_key='sk-" + 'Q' * 32 + "'\n")
+        result = self.build()
+        self.assertEqual(result['status'], 'BLOCKED')
+        self.assertIn('credential_signature', result['blockers'])
+        self.assertFalse(self.destination.exists())
 
 
 if __name__ == "__main__":

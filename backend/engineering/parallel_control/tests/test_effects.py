@@ -102,6 +102,161 @@ class EffectTests(unittest.TestCase):
         return client.dispatch(ControlRequest(request_id=os.urandom(12).hex(),
                               expected_revision=client.snapshot('r').revision,action=action,payload=payload))
 
+    def expire_lease(self):
+        from engineering.parallel_control.contracts import HostClockSample
+        lease = self.store.lease('r')
+        self.auth._clock = lambda: HostClockSample(
+            wall_time=lease.expires_at + 1, monotonic_time=lease.expires_monotonic + 1,
+            boot_id=lease.boot_id)
+
+    def assert_no_launch(self):
+        self.assertFalse((self.target/'count').exists())
+        self.assertFalse(self.port._path('op1', 'launch-intent').exists())
+        self.assertFalse(self.port._path('op1', 'readback').exists())
+        self.assert_claim('op1')
+        with self.assertRaises(TargetBusy):
+            with TargetGuard(self.root/'locks', 'target:synthetic'):
+                pass
+
+    def test_first_launch_rejects_expired_lease_without_prior_observation(self):
+        prepared = self.port.prepare(self.op(), self.ctx)
+        lease = self.store.lease('r')
+        self.expire_lease()
+        with self.assertRaisesRegex(EffectRejected, 'lease expired'):
+            self.port.execute(prepared.prepared_ref)
+        self.assertEqual(self.adapter.operation('op1').state, 'ACCEPTED')
+        self.assertEqual(self.store.lease('r'), lease)
+        self.assert_no_launch()
+
+    def test_first_launch_rejects_durably_invalidated_lease(self):
+        prepared = self.port.prepare(self.op(), self.ctx)
+        self.expire_lease()
+        self.assertEqual(self.store.check_controller_lease('r', 'c0', 1).status, 'stale')
+        with self.assertRaises(EffectRejected):
+            self.port.execute(prepared.prepared_ref)
+        self.assert_no_launch()
+
+    def test_first_launch_rejects_stopped_new_writes(self):
+        prepared = self.port.prepare(self.op(), self.ctx)
+        lease = self.store.lease('r')
+        self.assertEqual(self.store.stop_controller_writes(
+            'r', 'c0', 1, host_authority=self.auth).status, 'ok')
+        self.assertFalse(self.store.handoff_state('r').new_writes_allowed)
+        with self.assertRaisesRegex(EffectRejected, 'stopped'):
+            self.port.execute(prepared.prepared_ref)
+        self.assertEqual(self.adapter.operation('op1').state, 'ACCEPTED')
+        self.assertEqual(self.store.lease('r'), lease)
+        self.assert_no_launch()
+
+    def test_first_launch_checks_durable_epoch_not_only_memory(self):
+        prepared = self.port.prepare(self.op(), self.ctx)
+        # A mismatched durable generation must fail closed, even if the host
+        # object has not yet observed it. This is a disposable fault fixture.
+        with self.store._lock, self.auth._lock:
+            self.store._db.execute('UPDATE metadata SET controller_epoch=2 WHERE singleton=1')
+        with self.assertRaisesRegex(EffectRejected, 'authority changed'):
+            self.port.execute(prepared.prepared_ref)
+        self.assert_no_launch()
+
+    def test_final_launch_fence_rechecks_expiry_after_running_settlement(self):
+        prepared = self.port.prepare(self.op(), self.ctx)
+        settle = self.adapter.settle
+        def expire_after_running(op_id, state, refs=()):
+            result = settle(op_id, state, refs)
+            if state == 'RUNNING': self.expire_lease()
+            return result
+        with patch.object(self.adapter, 'settle', side_effect=expire_after_running):
+            self.assertEqual(self.port.execute(prepared.prepared_ref).state, 'UNKNOWN')
+        self.assertEqual(self.adapter.operation('op1').state, 'UNKNOWN')
+        self.assert_no_launch()
+
+    def test_expiry_at_last_sink_check_preserves_intent_without_receipt(self):
+        prepared = self.port.prepare(self.op(), self.ctx)
+        write_once = self.port._write_once
+        def expire_after_intent(path, data):
+            write_once(path, data)
+            if path == self.port._path('op1', 'launch-intent'):
+                self.expire_lease()
+        with patch.object(self.port, '_write_once', side_effect=expire_after_intent):
+            self.assertEqual(self.port.execute(prepared.prepared_ref).state, 'UNKNOWN')
+        self.assertFalse((self.target/'count').exists())
+        self.assertFalse(self.port._path('op1', 'readback').exists())
+        self.assertTrue(self.port._path('op1', 'launch-intent').exists())
+        self.assert_claim('op1')
+        with self.assertRaises(EffectRejected):
+            self.port.execute(prepared.prepared_ref)
+
+    def test_stop_wins_between_running_and_physical_launch(self):
+        prepared = self.port.prepare(self.op(), self.ctx)
+        ready, resume = threading.Event(), threading.Event()
+        settle = self.adapter.settle
+        def pause_after_running(op_id, state, refs=()):
+            result = settle(op_id, state, refs)
+            if state == 'RUNNING':
+                ready.set()
+                if not resume.wait(4): raise RuntimeError('stop fixture timed out')
+            return result
+        outcomes = []
+        with patch.object(self.adapter, 'settle', side_effect=pause_after_running):
+            thread = threading.Thread(target=lambda: outcomes.append(self.port.execute(prepared.prepared_ref)))
+            thread.start()
+            try:
+                self.assertTrue(ready.wait(4))
+                self.assertEqual(self.store.stop_controller_writes(
+                    'r', 'c0', 1, host_authority=self.auth).status, 'ok')
+            finally:
+                resume.set()
+                thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(outcomes[0].state, 'UNKNOWN')
+        self.assert_no_launch()
+
+    def test_launch_wins_and_stop_waits_for_physical_dispatch_only(self):
+        action = self.make_action('wait')
+        port = self.make_port(action)
+        self.addCleanup(port.close)
+        prepared = port.prepare(self.op(action=action), self.ctx)
+        at_popen, allow_popen, stopping, stopped = (threading.Event() for _ in range(4))
+        popen = __import__('subprocess').Popen
+        def paused_popen(*args, **kwargs):
+            if args[0] != action.argv:
+                return popen(*args, **kwargs)
+            at_popen.set()
+            if not allow_popen.wait(4): raise RuntimeError('launch fixture timed out')
+            return popen(*args, **kwargs)
+        outcomes, stop_results = [], []
+        def stop():
+            stopping.set()
+            stop_results.append(self.store.stop_controller_writes('r', 'c0', 1, host_authority=self.auth))
+            stopped.set()
+        with patch('engineering.parallel_control.effects.subprocess.Popen', side_effect=paused_popen):
+            launch_thread = threading.Thread(target=lambda: outcomes.append(port.execute(prepared.prepared_ref)))
+            stop_thread = threading.Thread(target=stop)
+            launch_thread.start()
+            try:
+                self.assertTrue(at_popen.wait(4))
+                stop_thread.start()
+                self.assertTrue(stopping.wait(4))
+                self.assertFalse(stopped.wait(.05))
+                allow_popen.set()
+                self.wait_started()
+                self.assertTrue(stopped.wait(4))
+                self.assertEqual(stop_results[0].status, 'ok')
+                self.assertTrue(launch_thread.is_alive())
+                self.assert_claim('op1')
+                self.assertEqual(port.reconcile('op1').state, 'UNKNOWN')
+                self.expire_lease()
+            finally:
+                allow_popen.set()
+                (self.target/'finish').touch()
+                launch_thread.join(5)
+                if stop_thread.ident is not None: stop_thread.join(5)
+        self.assertFalse(launch_thread.is_alive())
+        self.assertEqual(outcomes[0].state, 'SUCCEEDED')
+        self.assertEqual(port.reconcile('op1').state, 'SUCCEEDED')
+        self.assertEqual((self.target/'count').read_text().splitlines(), ['op1'])
+        self.assertFalse(self.client.snapshot('r').claims)
+
     def test_F02_different_entrypoints_same_target(self):
         prepared = self.port.prepare(self.op(),self.ctx)
         second = self.make_port()

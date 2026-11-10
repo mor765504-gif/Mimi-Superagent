@@ -1,0 +1,3383 @@
+{
+  "observed_at": "2026-11-10T17:38:43.324463+00:00",
+  "repositories": {
+    "assisthub": {
+      "head": "e077d0644d9f2799acceea949af7212e897ad87c",
+      "origin_main": "e077d0644d9f2799acceea949af7212e897ad87c",
+      "worktrees": [
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-02/v1-c0-harness-harness-hermes-dsh-2/work/repos/assisthub",
+          "HEAD": "b3ff7cc5f97f98a70e373658525dacb25686ce7a",
+          "branch": "refs/heads/main",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-02/v1-c0-harness-harness-hermes-dsh-2/work/a",
+          "HEAD": "52cc5cdc331c1d64bf7a500d9e6f1d2bba93ecd2",
+          "branch": "refs/heads/codex/mimi-orchestration-v1-a",
+          "exists": true,
+          "status": [
+            "A  deploy/hermes/patch_hermes_orchestration_schema.py",
+            "A  deploy/hermes/plugins/mimi_orchestration/contracts.py",
+            "AM deploy/hermes/plugins/mimi_orchestration/runtime.py",
+            "A  deploy/hermes/plugins/mimi_orchestration/schema.py",
+            "AM deploy/hermes/plugins/mimi_orchestration/store.py",
+            "AM deploy/hermes/plugins/mimi_orchestration/tests/test_runtime.py",
+            "AM deploy/hermes/plugins/mimi_orchestration/tests/test_store.py",
+            "AM deploy/hermes/test_patch_hermes_orchestration_schema.py"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-02/v1-c0-harness-harness-hermes-dsh-2/work/b",
+          "HEAD": "52cc5cdc331c1d64bf7a500d9e6f1d2bba93ecd2",
+          "branch": "refs/heads/codex/mimi-orchestration-v1-b",
+          "exists": true,
+          "status": [
+            "?? deploy/hermes/patch_hermes_orchestration_native.py",
+            "?? deploy/hermes/plugins/mimi_orchestration/",
+            "?? deploy/hermes/test_patch_hermes_orchestration_native.py"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-02/v1-c0-harness-harness-hermes-dsh-2/work/c",
+          "HEAD": "52cc5cdc331c1d64bf7a500d9e6f1d2bba93ecd2",
+          "branch": "refs/heads/codex/mimi-orchestration-v1-c",
+          "exists": true,
+          "status": [
+            "?? deploy/hermes/patch_hermes_orchestration_input.py",
+            "?? deploy/hermes/plugins/mimi_orchestration/",
+            "?? deploy/hermes/test_patch_hermes_orchestration_input.py"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-02/v1-c0-harness-harness-hermes-dsh-2/work/deploy-ops",
+          "HEAD": "557cf952002c725468e858ebc607cb15a2978b92",
+          "branch": "refs/heads/codex/mimi-v1-production",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-02/v1-c0-harness-harness-hermes-dsh-2/work/ds-ops",
+          "HEAD": "db9946d60c89710b32766180b9d5ceb5ccbfde4a",
+          "branch": "refs/heads/codex/mimi-v1-ds-live",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-02/v1-c0-harness-harness-hermes-dsh-2/work/integration",
+          "HEAD": "2bd6b13c405547c4b930e14a79848f56ad1f26f0",
+          "branch": "refs/heads/codex/mimi-v1-release-record",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-02/v1-c0-harness-harness-hermes-dsh-2/work/ops-probe",
+          "HEAD": "9ac9ef651594d9575fda1baf365190eef30cdfc6",
+          "branch": "refs/heads/codex/mimi-v1-actual-channel",
+          "exists": true,
+          "status": [
+            " M deploy/gha/mimi-vnext-ds-prototype.sh",
+            "?? deploy/gha/mimi-vnext-codex-network-diag.sh"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-11/wu/work/assisthub",
+          "HEAD": "e077d0644d9f2799acceea949af7212e897ad87c",
+          "branch": "refs/heads/integration/mimi-source-20261111",
+          "exists": true,
+          "status": [
+            "?? .local/"
+          ],
+          "status_exit": 0
+        }
+      ],
+      "refs": [
+        {
+          "ref": "refs/heads/codex/mimi-orchestration-v1",
+          "sha": "8006087102f5c39b6859b237cfa947ec3a78a6a4",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/codex/mimi-orchestration-v1-a",
+          "sha": "52cc5cdc331c1d64bf7a500d9e6f1d2bba93ecd2",
+          "upstream": "refs/remotes/origin/main"
+        },
+        {
+          "ref": "refs/heads/codex/mimi-orchestration-v1-b",
+          "sha": "52cc5cdc331c1d64bf7a500d9e6f1d2bba93ecd2",
+          "upstream": "refs/remotes/origin/main"
+        },
+        {
+          "ref": "refs/heads/codex/mimi-orchestration-v1-c",
+          "sha": "52cc5cdc331c1d64bf7a500d9e6f1d2bba93ecd2",
+          "upstream": "refs/remotes/origin/main"
+        },
+        {
+          "ref": "refs/heads/codex/mimi-v1-actual-channel",
+          "sha": "9ac9ef651594d9575fda1baf365190eef30cdfc6",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/codex/mimi-v1-ds-live",
+          "sha": "db9946d60c89710b32766180b9d5ceb5ccbfde4a",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/codex/mimi-v1-production",
+          "sha": "557cf952002c725468e858ebc607cb15a2978b92",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/codex/mimi-v1-release-record",
+          "sha": "2bd6b13c405547c4b930e14a79848f56ad1f26f0",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/integration/mimi-source-20261111",
+          "sha": "e077d0644d9f2799acceea949af7212e897ad87c",
+          "upstream": "refs/remotes/origin/main"
+        },
+        {
+          "ref": "refs/heads/main",
+          "sha": "b3ff7cc5f97f98a70e373658525dacb25686ce7a",
+          "upstream": "refs/remotes/origin/main"
+        },
+        {
+          "ref": "refs/remotes/origin/HEAD",
+          "sha": "e077d0644d9f2799acceea949af7212e897ad87c",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/main",
+          "sha": "e077d0644d9f2799acceea949af7212e897ad87c",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/ops/mimi-deploy",
+          "sha": "3fce73c1ae3b2a73ee920402b5f4a8511a5c84ff",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/tags/freeze/2026-09-23",
+          "sha": "95c097bde8e5c01c9636e29ab0f8a48ff512e758"
+        }
+      ],
+      "open_prs": [
+        {
+          "baseRefName": "main",
+          "headRefName": "feat/mcp-invocation-boundary-20261105",
+          "headRefOid": "065d6562492ccc41d06d8ef068cb7c8f9c545a8e",
+          "isDraft": true,
+          "number": 460,
+          "title": "Port MCP invocation isolation and finance operation authority",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/460"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "fix/org-sync-reviewed-fixtures-20261105",
+          "headRefOid": "c4e6371af5296a5bdfe9ea57af3bf1be6b79f0c2",
+          "isDraft": true,
+          "number": 459,
+          "title": "fix(sync): repair exact fixture exceptions and bound attachment export",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/459"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "fix/ui26-routed-message-authority-20261104",
+          "headRefOid": "c6964a416c91db7b112ceb0f8062b5f07ef8731f",
+          "isDraft": false,
+          "number": 457,
+          "title": "Fence routed GenUI authority without holding Store across native I/O",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/457"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "fix/claude-com-ai-domain",
+          "headRefOid": "b24186dad434cc505b0f52a359485d27529ce6f3",
+          "isDraft": false,
+          "number": 450,
+          "title": "fix(infra): route claude.com to the AI group",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/450"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "docs/research-history-navigation-20261030",
+          "headRefOid": "a8856f528ba9dc02e3b920a5bcfbb0ebc80b7b77",
+          "isDraft": false,
+          "number": 432,
+          "title": "docs: 统一历史研究入口与版本关系（13仓库盘点）",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/432"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "docs/workshop-cc-next-round-20261029",
+          "headRefOid": "d9f5fba032781e2c30039a36bb65d5614219ca6b",
+          "isDraft": false,
+          "number": 428,
+          "title": "docs: 记录下一轮工坊改进候选（CC 式调度与任务中注入）",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/428"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/ci-dependencies-20261028",
+          "headRefOid": "0cef9552217eef3d4bfd613757a02da5e8625480",
+          "isDraft": false,
+          "number": 417,
+          "title": "ci: show public extract dependency installation progress",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/417"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/enterprise-finance-meetings-20261028",
+          "headRefOid": "31faf9811b587fe1fd071bf1ed585d097fb32fa6",
+          "isDraft": true,
+          "number": 416,
+          "title": "docs: D0.3 企业闭环、业务修复与 MLRA/轻量浏览器并行规划",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/416"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/merge-task-snooze-20261028",
+          "headRefOid": "6c8bde66a1066077762ee72b3cef949d76b012b2",
+          "isDraft": false,
+          "number": 410,
+          "title": "refactor(core): consolidate task snoozing into update_task",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/410"
+        },
+        {
+          "baseRefName": "feat/bili-comment-persona-20261025",
+          "headRefName": "fix/bili-tmp-scripts-20261025",
+          "headRefOid": "5f0b9d676ebf8abd7ae17e44768580fe20a6948c",
+          "isDraft": false,
+          "number": 381,
+          "title": "fix(mimi-bili): stop running the browsing round from /tmp",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/381"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "feat/mimi-persona-v2-20261025",
+          "headRefOid": "dfc23130694e13ba531989583f3205d4a564e94e",
+          "isDraft": false,
+          "number": 380,
+          "title": "persona: v2 voice rules from blind-tested practice",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/380"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/mimi-card-cultivation-20261025",
+          "headRefOid": "69a01005c1e95c80794f62b479674c215c3e6b14",
+          "isDraft": false,
+          "number": 379,
+          "title": "Tune Mimi voice from approved conversation practice",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/379"
+        },
+        {
+          "baseRefName": "codex/infra-subscription-extract-20261021",
+          "headRefName": "codex/vpn-all-users-reviewed-20261024",
+          "headRefOid": "9f8e4cfaf5505a2275acdbc7e8d5a9528ed5920f",
+          "isDraft": true,
+          "number": 376,
+          "title": "Roll accepted regional subscriptions out to all existing users",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/376"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/ci-boundary-rules-20261024",
+          "headRefOid": "9590c0299c8340009d6057ba49d2c3d0c00e71d1",
+          "isDraft": false,
+          "number": 375,
+          "title": "docs: keep independent work moving during CI outages",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/375"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "area/retire-moodle-attendance-20261024",
+          "headRefOid": "b3cf0b6f4968a3965933b536a1b36d4b7fe37c36",
+          "isDraft": false,
+          "number": 374,
+          "title": "fix(brief): drop retired attendance and Moodle from the morning brief",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/374"
+        },
+        {
+          "baseRefName": "codex/assets-hub-20261023",
+          "headRefName": "claude/asset-hub-frontend-polish",
+          "headRefOid": "d9b1ead8d01918b7f9cdaceb2255ebac8ee3167e",
+          "isDraft": false,
+          "number": 373,
+          "title": "Asset hub: global search, dark mode, reader navigation and house icon set",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/373"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/assets-hub-20261023",
+          "headRefOid": "8cae9c9516c5d9bd8c81646be10bd8bb6cdbf1b2",
+          "isDraft": true,
+          "number": 372,
+          "title": "feat: add RuncaiHub asset reports and shared task workbench",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/372"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vpn-repair-plan-20261023",
+          "headRefOid": "6b18bfe0b65a9dd2e363df97cea7dfa64bbb2d6e",
+          "isDraft": true,
+          "number": 371,
+          "title": "docs(infra): VPN routing diagnosis and staged repair plan",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/371"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-qsch-20261023",
+          "headRefOid": "71623bd19f22db59b2e1a891cce9e3df6fb5df90",
+          "isDraft": false,
+          "number": 370,
+          "title": "test(school): real PDF/OCR partial evidence through document ports to Core (T09 School)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/370"
+        },
+        {
+          "baseRefName": "codex/vn18-r3a-20261023",
+          "headRefName": "codex/vn18-r3b-20261023",
+          "headRefOid": "7d00409af372d72d84f847e8b65a3c150202171c",
+          "isDraft": false,
+          "number": 368,
+          "title": "fix(memory): forgotten facts leave older sessions next turn; provider replays via Core (T22, T05 client)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/368"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-q1-20261023",
+          "headRefOid": "fc3f791dfe241b0b15e72b1c9ab57784399e3f0c",
+          "isDraft": false,
+          "number": 367,
+          "title": "test(mail): atomic interpretation, account/thread isolation and identity chain (T04/T08/T10)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/367"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-q2-20261023",
+          "headRefOid": "06eed41cbaa7fec2a83bf98c3103cbc758ec12e0",
+          "isDraft": false,
+          "number": 366,
+          "title": "test(cases/school): full-chain cold rebuild and A/B isolation combinations (T12/T38/T40/T42)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/366"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-q8-20261023",
+          "headRefOid": "f3a447f199a75c04c5b14cb98435b2f4451a75f4",
+          "isDraft": false,
+          "number": 365,
+          "title": "test(link-intake): Case/Export/ASR domain records join GC, reuse and rebuild interleavings (T34)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/365"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-r2-20261023",
+          "headRefOid": "f1b382f41644ed7080a0c21a5fa9e45b3698bc50",
+          "isDraft": false,
+          "number": 364,
+          "title": "fix(config): compiler and Hermes writers share one sidecar lock over read-merge-replace (T43)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/364"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-r5b-20261023",
+          "headRefOid": "78b3d8c50522049a838bf7b1ad736ecf465a0f05",
+          "isDraft": false,
+          "number": 363,
+          "title": "fix(recovery): durable Full consumption gate stays closed until every finalization step succeeds (T48 coordinator)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/363"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-r5a-20261023",
+          "headRefOid": "bf45920e7034f60ecb3adb7ade4fa37e3951ea0a",
+          "isDraft": false,
+          "number": 362,
+          "title": "fix(backup): restore refuses when DB blob references differ from the manifest (T46)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/362"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-qcal-20261023",
+          "headRefOid": "45f7cc339f66debca1f6f90f008f6cac455bbb40",
+          "isDraft": false,
+          "number": 360,
+          "title": "test(gcal): 412 on update and delete persists drift across CLI process restart (T17 offline)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/360"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-r4-20261023",
+          "headRefOid": "a233b49f51e32abd0d99ecd42be6d5f5620d6eab",
+          "isDraft": false,
+          "number": 359,
+          "title": "fix(mail): host completeness caps semantic coverage; deferred fetch stays visible (T07/T09)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/359"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-q5-20261023",
+          "headRefOid": "b3b97ccb5e42d9d788883d863f1233bc08545049",
+          "isDraft": false,
+          "number": 358,
+          "title": "test(search): ordered 429/cancel and cross-query save combinations (T25-T27)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/358"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-q7-20261023",
+          "headRefOid": "3649bb0088f0492dd75505c256f048019344a34f",
+          "isDraft": false,
+          "number": 357,
+          "title": "test(link-intake): MCP error projection and logs never leak secret sentinels (T33)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/357"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-q6-20261023",
+          "headRefOid": "50124eb2f9b2ac154e59e0e5ad957501928a47f0",
+          "isDraft": false,
+          "number": 356,
+          "title": "test(multimodal): cancelled and UNKNOWN jobs never resend or re-charge (T32)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/356"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-q3-20261023",
+          "headRefOid": "b51dd224db153437a852b98b5ff038f82d637aad",
+          "isDraft": false,
+          "number": 355,
+          "title": "test(planner): pin deadline-shortfall tool projection across store reopen (T15/T16)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/355"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vn18-q4-20261023",
+          "headRefOid": "ff4e05038cc72f730049e0f3b1cd7997982ebe39",
+          "isDraft": false,
+          "number": 354,
+          "title": "test(memory): cover low-version withdraw and stale CAS snapshots (T19/T20)",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/354"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "chore/wecom-mcp-convergence-20261021-chat",
+          "headRefOid": "7b9fddd16813adc9bcfdd035cac8f5510cde3380",
+          "isDraft": false,
+          "number": 350,
+          "title": "chore: 收敛企业微信现行架构、五态 MCP 清单与迁移验收标记",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/350"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/infra-subscription-extract-20261021",
+          "headRefOid": "304f4874a906e15e57d9b9c666a8468711209b0e",
+          "isDraft": true,
+          "number": 349,
+          "title": "infra: allocate users through one batch claim link",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/349"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/vnext18-native-recovery-i0-20261020",
+          "headRefOid": "d8d28926968f43fa8afc2c25aaf54fcb1c7af510",
+          "isDraft": true,
+          "number": 348,
+          "title": "feat(recovery): compose native domains and verified memory request caches",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/348"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/memory-research-record-20261019",
+          "headRefOid": "63867601c983ae4225a29b7a79be961ed0aa7164",
+          "isDraft": false,
+          "number": 345,
+          "title": "docs(memory): 记录 Graphiti / Letta / Mem0 调查与秘秘接入建议",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/345"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/infra-subscription-repair-20261018",
+          "headRefOid": "5b9c212068644cf2e91b6253f717d5656b91864c",
+          "isDraft": true,
+          "number": 315,
+          "title": "fix(infra): route WorkBuddy international through HK",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/315"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "claude/trunc-sandbox-20261017",
+          "headRefOid": "c0ff7507da4422955b4c7b6aa4a609defe169059",
+          "isDraft": false,
+          "number": 312,
+          "title": "fix(sandbox): 沙箱只读挂载 Hermes spillover 与 web 缓存",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/312"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "claude/trunc-ebook-20261017",
+          "headRefOid": "314217604e26d0786f767b1013435c4220282be0",
+          "isDraft": false,
+          "number": 311,
+          "title": "fix(ebook): find_ebooks 候选分页，避免 Hermes 落盘截断",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/311"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "claude/trunc-moodle-20261017",
+          "headRefOid": "bb85c7916fd20124b577d870df05f1356ddb72d2",
+          "isDraft": false,
+          "number": 310,
+          "title": "fix(moodle): MCP 结果有界化与分页，避免 Hermes 落盘截断",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/310"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/mimi-model-router-20261015",
+          "headRefOid": "9dc2218470306d325456ad88f7837e28d5ff33e9",
+          "isDraft": false,
+          "number": 300,
+          "title": "Add free-first DeepSeek routing for Mimi with Korea egress and fallback",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/300"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/infra-u4-clash-20261013",
+          "headRefOid": "b9ad47adc074683fd4dd910d1a174a7d7007b4c5",
+          "isDraft": true,
+          "number": 299,
+          "title": "docs(infra): record fourth proxy account and Clash verification",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/299"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/google-oauth-agentic-audit-20261013",
+          "headRefOid": "a9168068a431aef1f4a156915f71ad3bfb67d149",
+          "isDraft": true,
+          "number": 297,
+          "title": "docs(google): audit OAuth agentic classification and deployed REST paths",
+          "url": "https://github.com/mor765504-gif/assisthub/pull/297"
+        }
+      ],
+      "remote_branches": [
+        {
+          "name": "archive/moodle-retirement-20261020",
+          "protected": false,
+          "sha": "6c23fc02910272371bd4b0d673fa1324b7bf4d2d"
+        },
+        {
+          "name": "area/group-claim",
+          "protected": false,
+          "sha": "23772354abf6ec7d443cd44f052de41503ef9126"
+        },
+        {
+          "name": "area/retire-moodle-attendance-20261024",
+          "protected": false,
+          "sha": "b3cf0b6f4968a3965933b536a1b36d4b7fe37c36"
+        },
+        {
+          "name": "area/secretary",
+          "protected": false,
+          "sha": "e147bb7da18ab22c8740c25f4a5def8d4d007588"
+        },
+        {
+          "name": "area/self-hosted-runners-20261004",
+          "protected": false,
+          "sha": "c6d8438c66f596a4a9cd6675a90124137365b270"
+        },
+        {
+          "name": "area/semantic-dispatcher",
+          "protected": false,
+          "sha": "00e58e78fb76d06e70fa9148ab30fc101914d0e1"
+        },
+        {
+          "name": "audit/d02-disposition-20261018",
+          "protected": false,
+          "sha": "f3c4bfbfd1e81e2731d9885d800276cc0d576ed4"
+        },
+        {
+          "name": "audit/rc-f01-contracts",
+          "protected": false,
+          "sha": "62b0062d0fbe81c92d140ec21e59db373b719605"
+        },
+        {
+          "name": "audit/rc-f02-mail-state",
+          "protected": false,
+          "sha": "26ef2ffcbe8b4a81de89da7e31ff2bad4846400b"
+        },
+        {
+          "name": "audit/rc-f03-scheduler",
+          "protected": false,
+          "sha": "72daea532fc96db51c87e7f758f4e5363bb0e745"
+        },
+        {
+          "name": "audit/rc-f04-memory",
+          "protected": false,
+          "sha": "0e6116e7c08495cced3ca976c110e6d4a5b61bb7"
+        },
+        {
+          "name": "audit/rc-f05-search",
+          "protected": false,
+          "sha": "f6b6f7f230a9c75ef72e9e51c5497b4e25e973f5"
+        },
+        {
+          "name": "audit/rc-f06-intake",
+          "protected": false,
+          "sha": "e39204c04a995f6ae297c5c565f8eae5a5179278"
+        },
+        {
+          "name": "audit/rc-f07-student",
+          "protected": false,
+          "sha": "13d9fdc63791b6cbe9e1026e77fb6b2f07dd2a8d"
+        },
+        {
+          "name": "audit/rc-f08-release",
+          "protected": false,
+          "sha": "330394230b65a48a9ec65e3de445403921a051db"
+        },
+        {
+          "name": "audit/vnext18-reconciliation-20261019-chat-1406",
+          "protected": false,
+          "sha": "5a5947b7afea9f58464426caa8792fdbac768f4d"
+        },
+        {
+          "name": "audit/wecom-acceptance-20261018",
+          "protected": false,
+          "sha": "d041dd447fdc4e7f0f05ed2de514fdaf1e2cf10a"
+        },
+        {
+          "name": "checkpoint/vnext18-i0-enospc-01a1555c",
+          "protected": false,
+          "sha": "e5be2d5837a7cc1f802f39e9c3c7c7f00b498de7"
+        },
+        {
+          "name": "chore/wecom-mcp-convergence-20261021-chat",
+          "protected": false,
+          "sha": "7b9fddd16813adc9bcfdd035cac8f5510cde3380"
+        },
+        {
+          "name": "claude/agy-mail",
+          "protected": false,
+          "sha": "9eeececdd28458e3f9fa301978551d055bd5f772"
+        },
+        {
+          "name": "claude/agy-mail-review",
+          "protected": false,
+          "sha": "f17af9db6969c99b17beb29e3b82807e55c9186a"
+        },
+        {
+          "name": "claude/asset-hub-frontend-polish",
+          "protected": false,
+          "sha": "d9b1ead8d01918b7f9cdaceb2255ebac8ee3167e"
+        },
+        {
+          "name": "claude/ci-optional-skip-gateway-snapshot",
+          "protected": false,
+          "sha": "29999992f3769d4ed6efe99a5c92775b3147fe4f"
+        },
+        {
+          "name": "claude/trunc-ebook-20261017",
+          "protected": false,
+          "sha": "314217604e26d0786f767b1013435c4220282be0"
+        },
+        {
+          "name": "claude/trunc-moodle-20261017",
+          "protected": false,
+          "sha": "bb85c7916fd20124b577d870df05f1356ddb72d2"
+        },
+        {
+          "name": "claude/trunc-sandbox-20261017",
+          "protected": false,
+          "sha": "c0ff7507da4422955b4c7b6aa4a609defe169059"
+        },
+        {
+          "name": "claude/wecom-b1-outbox",
+          "protected": false,
+          "sha": "b8be99f99ff36cad926b664c7ae4c24a0b9b448c"
+        },
+        {
+          "name": "claude/wecom-b2-group-isolation",
+          "protected": false,
+          "sha": "57cf1da7d80bfbf1a45eec43bbd90a75e9139f5d"
+        },
+        {
+          "name": "claude/wecom-b3-cards",
+          "protected": false,
+          "sha": "151fca9795fa7da4d4f167fbf948f6b1a6c74a43"
+        },
+        {
+          "name": "claude/wecom-b4-desk",
+          "protected": false,
+          "sha": "b1852453347bf225f1b7ef5da1e0a0f59c76d6f2"
+        },
+        {
+          "name": "claude/wecom-b5a-senders",
+          "protected": false,
+          "sha": "195ad1b7abb943fe2360dd0211d5530f06d6f3b6"
+        },
+        {
+          "name": "claude/wecom-b5b-share-intake",
+          "protected": false,
+          "sha": "aece38fae0b416e6cd77707f3eb1ea08c9429dc8"
+        },
+        {
+          "name": "claude/wecom-b6-identity",
+          "protected": false,
+          "sha": "232d83142a8747b214a01ee1b609e2db05f7b48c"
+        },
+        {
+          "name": "claude/wecom-b9-aidaily-webhook",
+          "protected": false,
+          "sha": "d04cddabaaf401c3d999174ff72960176c6cd6a4"
+        },
+        {
+          "name": "claude/wecom-gap-g1-sre",
+          "protected": false,
+          "sha": "ca14779fa9618119038155b365e0be5baa4087ca"
+        },
+        {
+          "name": "claude/wecom-gap-g2-p34",
+          "protected": false,
+          "sha": "627004b7f81f73b23843bf205ff56cb4bd8edebe"
+        },
+        {
+          "name": "claude/wecom-gap-g3-desk",
+          "protected": false,
+          "sha": "3258530d0525f91838e5d86db1e069904e5eff6b"
+        },
+        {
+          "name": "claude/wecom-integration",
+          "protected": false,
+          "sha": "c3e6c3f7f087dac52891402321ae566aff246c8d"
+        },
+        {
+          "name": "claude/wecom-live-rollout",
+          "protected": false,
+          "sha": "408dcffd70cd100ff5fb3a2353ca4909f0202b52"
+        },
+        {
+          "name": "claude/wecom-migration-plan",
+          "protected": false,
+          "sha": "6fe8db1d4e73c8696ea08df72d2bd174edaff9a5"
+        },
+        {
+          "name": "claude/wecom-trusted-ingress-fix",
+          "protected": false,
+          "sha": "b81e57a91694e3895446f234fdf720f4d6cfb8cd"
+        },
+        {
+          "name": "codex/agy-pr-triage-20261009",
+          "protected": false,
+          "sha": "995aef5a12cc163cbb02d41bc5455bf8ce533bf4"
+        },
+        {
+          "name": "codex/assets-hub-20261023",
+          "protected": false,
+          "sha": "8cae9c9516c5d9bd8c81646be10bd8bb6cdbf1b2"
+        },
+        {
+          "name": "codex/ci-boundary-rules-20261024",
+          "protected": false,
+          "sha": "9590c0299c8340009d6057ba49d2c3d0c00e71d1"
+        },
+        {
+          "name": "codex/ci-cache-20261028",
+          "protected": false,
+          "sha": "0dc09215903a5f538027a58279c9110595b22503"
+        },
+        {
+          "name": "codex/ci-dependencies-20261028",
+          "protected": false,
+          "sha": "0cef9552217eef3d4bfd613757a02da5e8625480"
+        },
+        {
+          "name": "codex/ci-doc-routing-20261028",
+          "protected": false,
+          "sha": "7199c85a37a06db80d9b30291bfc427977b37846"
+        },
+        {
+          "name": "codex/d02-mm1-jobstore-guard-20261010",
+          "protected": false,
+          "sha": "3cce4767d31c74f0fbc5154448284f0c8538988d"
+        },
+        {
+          "name": "codex/d02-mm-wire-p01-20261010",
+          "protected": false,
+          "sha": "da3881a04dd678bb8454ce27d067d19ad3ba7d18"
+        },
+        {
+          "name": "codex/d02-share-derive-jobs-20261009",
+          "protected": false,
+          "sha": "359a549b1115a5a1bf93a66454e3224980d13835"
+        },
+        {
+          "name": "codex/d03-backend-integration-20261029",
+          "protected": false,
+          "sha": "25a2ab757929a0853264009086af18f1e96cac9b"
+        },
+        {
+          "name": "codex/d03-br04-build-20261029",
+          "protected": false,
+          "sha": "d0390d49d92330a11dfe8f3c4c97aae12ed01533"
+        },
+        {
+          "name": "codex/d03-c0-runbook-20261029",
+          "protected": false,
+          "sha": "a1aef83a6592c8267db1ecc8b763f84ef4ebe6dd"
+        },
+        {
+          "name": "codex/d03-current-status-pointer-20261101",
+          "protected": false,
+          "sha": "f65d46e0fe349e52c9a5c792c55a33c436aea8cf"
+        },
+        {
+          "name": "codex/d03-dd01-startup-signal-20261030",
+          "protected": false,
+          "sha": "a78d65e788c63fbdfeb40d95916d41d99d07d764"
+        },
+        {
+          "name": "codex/d03-f01-20261029",
+          "protected": false,
+          "sha": "89b82c70d8f77056a22d5c631a4ec6296c7a2c34"
+        },
+        {
+          "name": "codex/d03-f02-p-20261029",
+          "protected": false,
+          "sha": "97f1e8dda56c74018fe41dc109e13692f7bd4cdc"
+        },
+        {
+          "name": "codex/d03-i-d-20261029",
+          "protected": false,
+          "sha": "d64f38d29340a8dc5d740ef75a786bbe09da117b"
+        },
+        {
+          "name": "codex/d03-m01e-20261029",
+          "protected": false,
+          "sha": "06b40fb1e2bed04cfe3b7fefd842b60a0834d074"
+        },
+        {
+          "name": "codex/d03-native-asr-20261101",
+          "protected": false,
+          "sha": "6021c905f4feeba62118815e1cb246d2b2c5fdbf"
+        },
+        {
+          "name": "codex/d03-native-enterprise-20261101",
+          "protected": false,
+          "sha": "1c6f0679b824ad54973b80a9c958e2465aeb0238"
+        },
+        {
+          "name": "codex/d03-sch01-20261029",
+          "protected": false,
+          "sha": "beb8af3184a1a1f69a7605ac31985eb00603a409"
+        },
+        {
+          "name": "codex/d03-schema41-20261101",
+          "protected": false,
+          "sha": "692bac00fe0849f11bcb900df0b0a52a1adb2049"
+        },
+        {
+          "name": "codex/d03-sol-br01-20261029",
+          "protected": false,
+          "sha": "605ab4415ece3fbb95734bdb58a10828b642ad0e"
+        },
+        {
+          "name": "codex/d03-sol-br02-20261029",
+          "protected": false,
+          "sha": "f214c27d16addc4b65928a4bb5cd29bda1e546f9"
+        },
+        {
+          "name": "codex/d03-sol-br03-20261029",
+          "protected": false,
+          "sha": "387b61f00188b76d08d28811c8722ff6497a37bf"
+        },
+        {
+          "name": "codex/d03-sol-d-d01-20261029",
+          "protected": false,
+          "sha": "c5c01cd2efd82628a5b8eea1cb5fe35d547e3ee4"
+        },
+        {
+          "name": "codex/d03-sol-l1-20261029",
+          "protected": false,
+          "sha": "b39e72d5342fea1c93509d326834879edbf28062"
+        },
+        {
+          "name": "codex/d03-sol-l2-20261029",
+          "protected": false,
+          "sha": "83892794c8ac371c2f6b8aa87d5a7a43adecef74"
+        },
+        {
+          "name": "codex/d03-sol-m01-d-20261029",
+          "protected": false,
+          "sha": "809a94788b1b37c148bfa3b44c9aa677d47e7871"
+        },
+        {
+          "name": "codex/d03-sol-p00-20261029",
+          "protected": false,
+          "sha": "c4b945d3bb8d8feaeadc05a2bfbb9c8c5b6ffebe"
+        },
+        {
+          "name": "codex/d03-t01p-20261029",
+          "protected": false,
+          "sha": "f4cd45ebb69286f701f19215df8aff2cbaee2285"
+        },
+        {
+          "name": "codex/d03-v33-post-443-20261101",
+          "protected": false,
+          "sha": "e11188e5b51edcf7818089d68cb0b692cde85dcb"
+        },
+        {
+          "name": "codex/dualhost-access-20261103",
+          "protected": false,
+          "sha": "17eaa8c93c72bc108b4319cac452dcec4c37b023"
+        },
+        {
+          "name": "codex/dualhost-runtime-20261103",
+          "protected": false,
+          "sha": "2217a004733c76bc51956b3bc9ff9655474d8401"
+        },
+        {
+          "name": "codex/enterprise-confidential-inference-20261102",
+          "protected": false,
+          "sha": "e31a1936390ae16b57d1943a2364bd1cc7475025"
+        },
+        {
+          "name": "codex/enterprise-finance-meetings-20261028",
+          "protected": false,
+          "sha": "31faf9811b587fe1fd071bf1ed585d097fb32fa6"
+        },
+        {
+          "name": "codex/google-oauth-agentic-audit-20261013",
+          "protected": false,
+          "sha": "a9168068a431aef1f4a156915f71ad3bfb67d149"
+        },
+        {
+          "name": "codex/hermes-search-strategy-20261102",
+          "protected": false,
+          "sha": "5184fb502a962c74e0c12ee0a7a266b3aaf7f007"
+        },
+        {
+          "name": "codex/hosthatch-migration-20260926",
+          "protected": false,
+          "sha": "355f9684e70980087d87781308ff554e5c0f2b34"
+        },
+        {
+          "name": "codex/infra-subscription-extract-20261021",
+          "protected": false,
+          "sha": "304f4874a906e15e57d9b9c666a8468711209b0e"
+        },
+        {
+          "name": "codex/infra-subscription-repair-20261018",
+          "protected": false,
+          "sha": "5b9c212068644cf2e91b6253f717d5656b91864c"
+        },
+        {
+          "name": "codex/infra-u4-clash-20261013",
+          "protected": false,
+          "sha": "b9ad47adc074683fd4dd910d1a174a7d7007b4c5"
+        },
+        {
+          "name": "codex/infra-u4-clash-recheck-20261020",
+          "protected": false,
+          "sha": "ab890ad8fbbdd616d543339fbeb7afeb09936652"
+        },
+        {
+          "name": "codex/link12-ai-20261013",
+          "protected": false,
+          "sha": "67ffeb38bb799fa76f55d3e31992b84ccae9f0dd"
+        },
+        {
+          "name": "codex/link12-ai-rich-20261013",
+          "protected": false,
+          "sha": "8faed56ace9703b676608cf3b9ddd3dea6a65232"
+        },
+        {
+          "name": "codex/link12-core-20261013",
+          "protected": false,
+          "sha": "0ecf40efa284b28819a8e17f0b56c8ec02ff550f"
+        },
+        {
+          "name": "codex/link12-recovery-20261013",
+          "protected": false,
+          "sha": "a6a4d7d6c60a3dcf4738f8c21270e0d63db8101d"
+        },
+        {
+          "name": "codex/link12-retrospective-20261013",
+          "protected": false,
+          "sha": "440fa4db919cbafe94e92bdc63dc9a1a4a4a1046"
+        },
+        {
+          "name": "codex/link12-x-opt-20261013",
+          "protected": false,
+          "sha": "7a8ffc55a66dd63e80fa29a3680ce66475fc6419"
+        },
+        {
+          "name": "codex/link12-ytdlp-20261012",
+          "protected": false,
+          "sha": "f60b33722422af67caa7af2a35851ff6e9d84d5e"
+        },
+        {
+          "name": "codex/memory-research-record-20261019",
+          "protected": false,
+          "sha": "63867601c983ae4225a29b7a79be961ed0aa7164"
+        },
+        {
+          "name": "codex/merge-task-snooze-20261028",
+          "protected": false,
+          "sha": "6c8bde66a1066077762ee72b3cef949d76b012b2"
+        },
+        {
+          "name": "codex/mimi-authenticated-ingress-20261018",
+          "protected": false,
+          "sha": "d8c280da0c1f316d865e6f86a53f27f42078c149"
+        },
+        {
+          "name": "codex/mimi-card-cultivation-20261025",
+          "protected": false,
+          "sha": "69a01005c1e95c80794f62b479674c215c3e6b14"
+        },
+        {
+          "name": "codex/mimi-media-permission-audit-20261018",
+          "protected": false,
+          "sha": "87cae5f94e861fbdfe7cab8a7f51b7aadf32dd87"
+        },
+        {
+          "name": "codex/mimi-model-router-20261015",
+          "protected": false,
+          "sha": "9dc2218470306d325456ad88f7837e28d5ff33e9"
+        },
+        {
+          "name": "codex/mimi-openrouter-20261019",
+          "protected": false,
+          "sha": "6777ea7b01ff287c120efe18eecac9a446af6f9c"
+        },
+        {
+          "name": "codex/mimi-orchestration-v1",
+          "protected": false,
+          "sha": "8006087102f5c39b6859b237cfa947ec3a78a6a4"
+        },
+        {
+          "name": "codex/mimi-org-sync-20261023",
+          "protected": false,
+          "sha": "ec85054778de2bd2552cde3cd4031571f24695f0"
+        },
+        {
+          "name": "codex/mimi-superagent-convergence-20261103",
+          "protected": false,
+          "sha": "b2d614e7f2120359d9be310d7e5228ec10de6e9e"
+        },
+        {
+          "name": "codex/mimi-sync-policy-20261023",
+          "protected": false,
+          "sha": "0580d36e6d87191b7a6fe61f784dd3a693fd1a8a"
+        },
+        {
+          "name": "codex/mimi-sync-policy-regex-20261023",
+          "protected": false,
+          "sha": "20b949164c36ad7902a59e26a06e5932db6b9836"
+        },
+        {
+          "name": "codex/mimi-v1-release-record",
+          "protected": false,
+          "sha": "2bd6b13c405547c4b930e14a79848f56ad1f26f0"
+        },
+        {
+          "name": "codex/openrouter-final-fallback-20261015",
+          "protected": false,
+          "sha": "a7f9cdcd082c20725e4b53ab9b95cc841b4ccf12"
+        },
+        {
+          "name": "codex/org-sync-diagnostic-20261028",
+          "protected": false,
+          "sha": "91b03d74b5ba9f190026aa7ba170e652610b89fd"
+        },
+        {
+          "name": "codex/org-sync-diagnostic-integrated-20261028",
+          "protected": false,
+          "sha": "8fe4d6f3228c13159491bd00eb689419af6e3705"
+        },
+        {
+          "name": "codex/org-sync-fixtures-20261029",
+          "protected": false,
+          "sha": "04c78e8e17915fd33a7ff72f7812a8edfc623a0c"
+        },
+        {
+          "name": "codex/rt01-integrate-20261101",
+          "protected": false,
+          "sha": "d2fd7c58f759b32afdfd81d66d2aa713e927ef5c"
+        },
+        {
+          "name": "codex/rt01-r1-journal-20261101",
+          "protected": false,
+          "sha": "d2fd7c58f759b32afdfd81d66d2aa713e927ef5c"
+        },
+        {
+          "name": "codex/rt01-r2-dispatch-20261101",
+          "protected": false,
+          "sha": "d2fd7c58f759b32afdfd81d66d2aa713e927ef5c"
+        },
+        {
+          "name": "codex/rt01-r3-hermes-20261101",
+          "protected": false,
+          "sha": "d2fd7c58f759b32afdfd81d66d2aa713e927ef5c"
+        },
+        {
+          "name": "codex/rt01-r4-recovery-20261101",
+          "protected": false,
+          "sha": "d2fd7c58f759b32afdfd81d66d2aa713e927ef5c"
+        },
+        {
+          "name": "codex/tcl-t1-terminal-20261009",
+          "protected": false,
+          "sha": "aa9756aa24989a3fa2eeff136690ebbdabc0b943"
+        },
+        {
+          "name": "codex/tcl-t2-core-20261009",
+          "protected": false,
+          "sha": "d0298ebd8b4d9971ad85f5f38b00f3a45123dfb8"
+        },
+        {
+          "name": "codex/tcl-t3-discovery-20261009",
+          "protected": false,
+          "sha": "97c666c0fcf55b12d4ef21542c5f0445cb3ce66d"
+        },
+        {
+          "name": "codex/tcl-t4-install-20261009",
+          "protected": false,
+          "sha": "39101e105fe0c84131b3582c396f565355996b50"
+        },
+        {
+          "name": "codex/tcl-t5-decisions-20261009",
+          "protected": false,
+          "sha": "1177966c46d0da2ce465e3f2a334a50a58412e4b"
+        },
+        {
+          "name": "codex/ui26-i0-backend",
+          "protected": false,
+          "sha": "12b54a99ec10a4ccd15f0545275ab23cf363b66e"
+        },
+        {
+          "name": "codex/ui26-isolated-composition-20261104",
+          "protected": false,
+          "sha": "94c0ebc387dfff686b79efae47372b465447b07c"
+        },
+        {
+          "name": "codex/ui26-u01",
+          "protected": false,
+          "sha": "679dad33c6dbf9c481f721aef30203584ab2e34f"
+        },
+        {
+          "name": "codex/ui26-u02",
+          "protected": false,
+          "sha": "71a508929e94eaf649b7feb64e579cd94d2a1c2b"
+        },
+        {
+          "name": "codex/ui26-u03",
+          "protected": false,
+          "sha": "29228778ec9a56d65ab446b30df97166ac15d4da"
+        },
+        {
+          "name": "codex/ui26-u04",
+          "protected": false,
+          "sha": "eb31902ff70dcb01e8d39c48436c214667c3aee6"
+        },
+        {
+          "name": "codex/ui26-u05",
+          "protected": false,
+          "sha": "4a15d71d85447d826874b408eeb480e1aa846e37"
+        },
+        {
+          "name": "codex/ui26-u06",
+          "protected": false,
+          "sha": "ed471ba0a4e2466754091b203d9528b3db2d4767"
+        },
+        {
+          "name": "codex/ui26-u07",
+          "protected": false,
+          "sha": "1caa5f2251cbe88cee5d6194fd9d6fa75b2e2444"
+        },
+        {
+          "name": "codex/ui26-u08",
+          "protected": false,
+          "sha": "6fc770bc0e03b89df7ebb73178980faeab876988"
+        },
+        {
+          "name": "codex/ui26-u09",
+          "protected": false,
+          "sha": "d77f3da6a0187a3f7c14cc515b23e3587f74f4ca"
+        },
+        {
+          "name": "codex/ui26-u10",
+          "protected": false,
+          "sha": "1dfdd015e6db92783e90b3bc0b90e01babf54622"
+        },
+        {
+          "name": "codex/ui26-u11",
+          "protected": false,
+          "sha": "4d91031f4c8151fcea4f13ceb8ba2d2053069bae"
+        },
+        {
+          "name": "codex/ui26-u12",
+          "protected": false,
+          "sha": "b417c43ad01cfffed5229d404ce1c5355c87a9b0"
+        },
+        {
+          "name": "codex/ui26-u13",
+          "protected": false,
+          "sha": "f1f577007a972bd27c28b7ad27fe7d3f82cdb042"
+        },
+        {
+          "name": "codex/ui26-u14",
+          "protected": false,
+          "sha": "6460318e14d36c3f15f2b974c871a5080f3dc955"
+        },
+        {
+          "name": "codex/ui26-u15",
+          "protected": false,
+          "sha": "e42b527934ecdf7548ba4a0cde56e50a47466d04"
+        },
+        {
+          "name": "codex/ui26-u16",
+          "protected": false,
+          "sha": "88ae2090e2f487218a361c7158b05a0dce371360"
+        },
+        {
+          "name": "codex/ui26-u17",
+          "protected": false,
+          "sha": "a792bf0c858619a47d514c377f22da65977dc0b2"
+        },
+        {
+          "name": "codex/ui26-u18",
+          "protected": false,
+          "sha": "75492eeecb7d2a85dfe061968f5cbb42f66c138c"
+        },
+        {
+          "name": "codex/ui26-u19",
+          "protected": false,
+          "sha": "64e5ed536a0656a45d8a50dc57b71cf5cc468857"
+        },
+        {
+          "name": "codex/ui26-u20",
+          "protected": false,
+          "sha": "fe52d57f622c58a830537baadfdde4bddce0ea97"
+        },
+        {
+          "name": "codex/ui26-u21",
+          "protected": false,
+          "sha": "89090e7cff99044ad1e1a17d5a4c2121194253e8"
+        },
+        {
+          "name": "codex/ui26-u22",
+          "protected": false,
+          "sha": "a10520d6c82e4853e4e08a2ebe3755074a2cb5c5"
+        },
+        {
+          "name": "codex/ui26-u23",
+          "protected": false,
+          "sha": "b139587bcdcef8917e00fb86d1c67ad30d584529"
+        },
+        {
+          "name": "codex/ui26-u24",
+          "protected": false,
+          "sha": "afaf86357053024d6c1dafd4d038a2f2331c3396"
+        },
+        {
+          "name": "codex/ui26-u25",
+          "protected": false,
+          "sha": "487c06c57e6e81a278b096aa293f5fb6d281202d"
+        },
+        {
+          "name": "codex/ui26-u26",
+          "protected": false,
+          "sha": "607e393841a0c95b84774e0b30cfa3dc587c899d"
+        },
+        {
+          "name": "codex/v4-core-contracts",
+          "protected": false,
+          "sha": "144c642aa90214fa1823aad1ab6ab76817ef76c3"
+        },
+        {
+          "name": "codex/v4-migration-readonly",
+          "protected": false,
+          "sha": "5862442811be5670b729d179974de8beca35623f"
+        },
+        {
+          "name": "codex/v4-offhost-watchdog",
+          "protected": false,
+          "sha": "22b72485465d16e687257a7f19c15ea974307155"
+        },
+        {
+          "name": "codex/vn18-q1-20261023",
+          "protected": false,
+          "sha": "fc3f791dfe241b0b15e72b1c9ab57784399e3f0c"
+        },
+        {
+          "name": "codex/vn18-q2-20261023",
+          "protected": false,
+          "sha": "06eed41cbaa7fec2a83bf98c3103cbc758ec12e0"
+        },
+        {
+          "name": "codex/vn18-q3-20261023",
+          "protected": false,
+          "sha": "b51dd224db153437a852b98b5ff038f82d637aad"
+        },
+        {
+          "name": "codex/vn18-q4-20261023",
+          "protected": false,
+          "sha": "ff4e05038cc72f730049e0f3b1cd7997982ebe39"
+        },
+        {
+          "name": "codex/vn18-q5-20261023",
+          "protected": false,
+          "sha": "b3b97ccb5e42d9d788883d863f1233bc08545049"
+        },
+        {
+          "name": "codex/vn18-q6-20261023",
+          "protected": false,
+          "sha": "50124eb2f9b2ac154e59e0e5ad957501928a47f0"
+        },
+        {
+          "name": "codex/vn18-q7-20261023",
+          "protected": false,
+          "sha": "3649bb0088f0492dd75505c256f048019344a34f"
+        },
+        {
+          "name": "codex/vn18-q8-20261023",
+          "protected": false,
+          "sha": "f3a447f199a75c04c5b14cb98435b2f4451a75f4"
+        },
+        {
+          "name": "codex/vn18-qcal-20261023",
+          "protected": false,
+          "sha": "45f7cc339f66debca1f6f90f008f6cac455bbb40"
+        },
+        {
+          "name": "codex/vn18-qsch-20261023",
+          "protected": false,
+          "sha": "71623bd19f22db59b2e1a891cce9e3df6fb5df90"
+        },
+        {
+          "name": "codex/vn18-r1-20261023",
+          "protected": false,
+          "sha": "dbb2856a91266847e2d4f10c726ed036f702a28b"
+        },
+        {
+          "name": "codex/vn18-r2-20261023",
+          "protected": false,
+          "sha": "f1b382f41644ed7080a0c21a5fa9e45b3698bc50"
+        },
+        {
+          "name": "codex/vn18-r3a-20261023",
+          "protected": false,
+          "sha": "458faa35c6a2a28f3351794e717675ae30cbc40b"
+        },
+        {
+          "name": "codex/vn18-r3b-20261023",
+          "protected": false,
+          "sha": "7d00409af372d72d84f847e8b65a3c150202171c"
+        },
+        {
+          "name": "codex/vn18-r4-20261023",
+          "protected": false,
+          "sha": "a233b49f51e32abd0d99ecd42be6d5f5620d6eab"
+        },
+        {
+          "name": "codex/vn18-r5a-20261023",
+          "protected": false,
+          "sha": "bf45920e7034f60ecb3adb7ade4fa37e3951ea0a"
+        },
+        {
+          "name": "codex/vn18-r5b-20261023",
+          "protected": false,
+          "sha": "78b3d8c50522049a838bf7b1ad736ecf465a0f05"
+        },
+        {
+          "name": "codex/vnext18-acceptance-gq-20261019-0261",
+          "protected": false,
+          "sha": "0236dad357a72f436611c339ad0887c21fbb3b1e"
+        },
+        {
+          "name": "codex/vnext18-acceptance-t43-20261019-0261",
+          "protected": false,
+          "sha": "b672713d71adff48df4a95e3952c858ed5221875"
+        },
+        {
+          "name": "codex/vnext18-c0-20261018",
+          "protected": false,
+          "sha": "4cf8bd62ab40f16519f948c940e6a4a24b9213a6"
+        },
+        {
+          "name": "codex/vnext18-ingest-checkpoint-20261019",
+          "protected": false,
+          "sha": "a56eeb892dcad9b81356b76bdc7d242aad2a8c69"
+        },
+        {
+          "name": "codex/vnext18-native-recovery-i0-20261020",
+          "protected": false,
+          "sha": "d8d28926968f43fa8afc2c25aaf54fcb1c7af510"
+        },
+        {
+          "name": "codex/vnext18-parallel-audit-20261019-0261",
+          "protected": false,
+          "sha": "5448d3a8f1aae313462bf409b85023fd1b08cd8c"
+        },
+        {
+          "name": "codex/vpn-all-users-20261024",
+          "protected": false,
+          "sha": "82b9166aa653300bb2f1deb0d05008878b45b994"
+        },
+        {
+          "name": "codex/vpn-all-users-reviewed-20261024",
+          "protected": false,
+          "sha": "9f8e4cfaf5505a2275acdbc7e8d5a9528ed5920f"
+        },
+        {
+          "name": "codex/vpn-repair-plan-20261023",
+          "protected": false,
+          "sha": "6b18bfe0b65a9dd2e363df97cea7dfa64bbb2d6e"
+        },
+        {
+          "name": "codex/vpn-repair-plan-20261102",
+          "protected": false,
+          "sha": "e172cc2177bfdb5eaa38b47c88c6c2032de19e88"
+        },
+        {
+          "name": "codex/vps-lean-architecture-20261028",
+          "protected": false,
+          "sha": "df06aeeae400bfebc8461ba20213b94947ea0c51"
+        },
+        {
+          "name": "codex/web-lane-ci-20261009",
+          "protected": false,
+          "sha": "f6fc3165ac090425b0e9af6777dcdaa3ed76962c"
+        },
+        {
+          "name": "codex/web-lane-isolation-20261009",
+          "protected": false,
+          "sha": "6bba7efa28ce2b21f77ffe02b161d2ce2c857abd"
+        },
+        {
+          "name": "codex/web-lane-metrics-20261009",
+          "protected": false,
+          "sha": "496ff9b9876edc6858e8f140a4ce6decc5642bc4"
+        },
+        {
+          "name": "codex/wecom-acceptance-checkpoint-20261019",
+          "protected": false,
+          "sha": "ba30bb7035ee2fd7295592c076f29c6240bd621b"
+        },
+        {
+          "name": "codex/wecom-final-cutover-20261019",
+          "protected": false,
+          "sha": "c8376a0bd0f89922e216b459d548b9efea907507"
+        },
+        {
+          "name": "codex/wecom-maint-approval-20261019",
+          "protected": false,
+          "sha": "139ab66c685ea0c3ac5c0ded548bf39bcd315efd"
+        },
+        {
+          "name": "codex/wecom-moodle-finalize-20261019",
+          "protected": false,
+          "sha": "2a8aa26edbf79a9223ccc37356be3d7ef44ba2db"
+        },
+        {
+          "name": "consolidation/private-canary-20261107",
+          "protected": false,
+          "sha": "556410116b8104336999d32f0ba47b3576e88554"
+        },
+        {
+          "name": "consolidation/private-complete-20261108",
+          "protected": false,
+          "sha": "d31fba57196feed90d240e2ec99d639552bd1d8b"
+        },
+        {
+          "name": "consolidation/private-only-20261107",
+          "protected": false,
+          "sha": "c09f0a9a7f4d0c238aff740e272384240274dfc8"
+        },
+        {
+          "name": "docs/b14-b15-composition-contract-20261019",
+          "protected": false,
+          "sha": "ac0464f930773e5a72f82998e415c030689bf5fb"
+        },
+        {
+          "name": "docs/bili-teardown",
+          "protected": false,
+          "sha": "0cb52c490d37d9296c9c776b295ce76e425bb50d"
+        },
+        {
+          "name": "docs/claude-skill-governance-20261107",
+          "protected": false,
+          "sha": "d9066603a23adb5a502df42fbebe35bbba7cd880"
+        },
+        {
+          "name": "docs/current-state-20261028",
+          "protected": false,
+          "sha": "89174e8f1ea2a05d27017b2fea6237408ee5d547"
+        },
+        {
+          "name": "docs/enterprise-knowledge-history-20261030",
+          "protected": false,
+          "sha": "ab1852797f9951bb8a2481f9cc940a5ee271c7e2"
+        },
+        {
+          "name": "docs/mimi-product-decisions-20261028",
+          "protected": false,
+          "sha": "fba2f2ee5a1ebb89821f632afcd131b265b89afc"
+        },
+        {
+          "name": "docs/release-convergence-d02",
+          "protected": false,
+          "sha": "931e0f9a743658663616b6e1328c85978a8f194c"
+        },
+        {
+          "name": "docs/research-history-navigation-20261030",
+          "protected": false,
+          "sha": "a8856f528ba9dc02e3b920a5bcfbb0ebc80b7b77"
+        },
+        {
+          "name": "docs/vnext18-guidance-alignment-20261019",
+          "protected": false,
+          "sha": "78f45308ec31303c2b6c88480b034b5563f705eb"
+        },
+        {
+          "name": "docs/vps-architecture-audit-20260926",
+          "protected": false,
+          "sha": "ce197780561cf6c7d078d056b1f0d381ab52ec15"
+        },
+        {
+          "name": "docs/workshop-cc-next-round-20261029",
+          "protected": false,
+          "sha": "d9f5fba032781e2c30039a36bb65d5614219ca6b"
+        },
+        {
+          "name": "docs/yongen-business-archive-20261030",
+          "protected": false,
+          "sha": "fb1a1a1f47c6c7a5afc200f01f4bcb6acaafb0c2"
+        },
+        {
+          "name": "docs/zero-access-research-20261028",
+          "protected": false,
+          "sha": "6fde7d3f767c14655530484ad624c835dcecb329"
+        },
+        {
+          "name": "feat/bili-comment-persona-20261025",
+          "protected": false,
+          "sha": "e49f38bce1d83c54bb26716f95f362b343be631a"
+        },
+        {
+          "name": "feat/hermes-team-persona",
+          "protected": false,
+          "sha": "0ba47fe5cb37554876af629b8f29a2f3def1fea9"
+        },
+        {
+          "name": "feat/mcp-invocation-boundary-20261105",
+          "protected": false,
+          "sha": "065d6562492ccc41d06d8ef068cb7c8f9c545a8e"
+        },
+        {
+          "name": "feat/mimi-browser-linux",
+          "protected": false,
+          "sha": "da76590512e0f2c9044f38b0da254081411059e5"
+        },
+        {
+          "name": "feat/mimi-persona-v2-20261025",
+          "protected": false,
+          "sha": "dfc23130694e13ba531989583f3205d4a564e94e"
+        },
+        {
+          "name": "feat/mimi-web-host-20261104",
+          "protected": false,
+          "sha": "e21171ebf7bad21d5818c9306f596a78284ea364"
+        },
+        {
+          "name": "fix/agy-remote-acceptance",
+          "protected": false,
+          "sha": "6bb4d1d7305cad5d47efc524dfbae8e51c90e4a3"
+        },
+        {
+          "name": "fix/assets-route-recovery-20261024",
+          "protected": false,
+          "sha": "d1e01fc65edc93eb49720ec5c5fd4b9df47a0ea4"
+        },
+        {
+          "name": "fix/b13-native-lifecycle-20261019",
+          "protected": false,
+          "sha": "6dac0e70b9c31a974b13796708ee3eed79dfa952"
+        },
+        {
+          "name": "fix/bili-tmp-scripts-20261025",
+          "protected": false,
+          "sha": "5f0b9d676ebf8abd7ae17e44768580fe20a6948c"
+        },
+        {
+          "name": "fix/brief-schedule-fields-20261019",
+          "protected": false,
+          "sha": "f2f4744b8f1eb6285f72ddea145ae56c1abbc2fd"
+        },
+        {
+          "name": "fix/calendar-identity-config-registry-20261018",
+          "protected": false,
+          "sha": "830dbc29c47102894ce6428f0c19c6c3aa2b92d5"
+        },
+        {
+          "name": "fix/calendar-native-lifecycle-20261019",
+          "protected": false,
+          "sha": "632c7ce577c4c14137507521d74832a6c5fa684e"
+        },
+        {
+          "name": "fix/calendar-recovery-identity-20261018",
+          "protected": false,
+          "sha": "f37c4c76a9983c1460cc4751beefba6479362b8c"
+        },
+        {
+          "name": "fix/claude-com-ai-domain",
+          "protected": false,
+          "sha": "b24186dad434cc505b0f52a359485d27529ce6f3"
+        },
+        {
+          "name": "fix/installed-release-lifecycle-20261018",
+          "protected": false,
+          "sha": "bcd7bccc9b69e78d2ab8f33429bbfc5ce0b9960c"
+        },
+        {
+          "name": "fix/link12-ci-registration-20261018",
+          "protected": false,
+          "sha": "5a4ebbcdd1cc2e3aee66d9bc56ebece8fc0f2151"
+        },
+        {
+          "name": "fix/link12-completeness-provenance-20261018",
+          "protected": false,
+          "sha": "0ecf40efa284b28819a8e17f0b56c8ec02ff550f"
+        },
+        {
+          "name": "fix/link12-delivery-callers-20261019",
+          "protected": false,
+          "sha": "02e14fbebc418c130f3f4204f6f0a07b096d70b3"
+        },
+        {
+          "name": "fix/link12-dns-deadline-20261018",
+          "protected": false,
+          "sha": "51e83b0662a82e0cd154cea41e8d8cc9d8fdccf2"
+        },
+        {
+          "name": "fix/mail-writer-fence-20261018",
+          "protected": false,
+          "sha": "94929e825555e86ba3e2eca88be900d81f7aa07e"
+        },
+        {
+          "name": "fix/material-delivery-recovery-20261018",
+          "protected": false,
+          "sha": "0d6d33d4d9b18729368837427abdc01dc1144d78"
+        },
+        {
+          "name": "fix/material-manual-consent-20261018",
+          "protected": false,
+          "sha": "3cc72654d6c795b06a68100dc0c7b0c3bd5107d6"
+        },
+        {
+          "name": "fix/material-manual-consent-b10-isolated-20261018",
+          "protected": false,
+          "sha": "6004442476bc845a5182a1c44bc8708271a21640"
+        },
+        {
+          "name": "fix/memory-recovery-host-20261018",
+          "protected": false,
+          "sha": "ec23118e2249d901bc1065bb6c9e8fbc8c5dd990"
+        },
+        {
+          "name": "fix/mm-recovery-callers-20261018",
+          "protected": false,
+          "sha": "c0e2b81aa50db2fe77b4c0fb1c04f3fd1f5edf0a"
+        },
+        {
+          "name": "fix/org-sync-moa-virtual-provider-20261104",
+          "protected": false,
+          "sha": "337bfb62a81fde38a9c79c4c352858964096eed6"
+        },
+        {
+          "name": "fix/org-sync-reconcile-20261024",
+          "protected": false,
+          "sha": "71b1ae94e61ffb800d4622ed504f325706d8030f"
+        },
+        {
+          "name": "fix/org-sync-reviewed-fixtures-20261105",
+          "protected": false,
+          "sha": "c4e6371af5296a5bdfe9ea57af3bf1be6b79f0c2"
+        },
+        {
+          "name": "fix/org-sync-system-proxy-20261024",
+          "protected": false,
+          "sha": "0aa2af2c596ab3498621373eab7f415ab22d6fe2"
+        },
+        {
+          "name": "fix/persona-ci-baseline-20261018",
+          "protected": false,
+          "sha": "1f5ffacb2fdfb030ea228b8cfe5a51b1d0848bd7"
+        },
+        {
+          "name": "fix/release-domain-recovery-20261018",
+          "protected": false,
+          "sha": "17b94b94a6bfd37324e1424a385359d88809914c"
+        },
+        {
+          "name": "fix/spool-recovery-fence-20261018",
+          "protected": false,
+          "sha": "6bb6c5ef92ded4cd130fc1fb0ba96a1379ad9e34"
+        },
+        {
+          "name": "fix/student-document-consumer-20261018",
+          "protected": false,
+          "sha": "090d2415359c6b7b462c27f7ec4228df5d3adb10"
+        },
+        {
+          "name": "fix/student-ics-consumer-20261018",
+          "protected": false,
+          "sha": "ebbc049879e10ac2288d8b0f10c00a31cf2ddc74"
+        },
+        {
+          "name": "fix/student-input-wiring-20261019",
+          "protected": false,
+          "sha": "22e08ebbe23a3b124dac73a52afb0736e713317e"
+        },
+        {
+          "name": "fix/student-manual-consumer-20261018",
+          "protected": false,
+          "sha": "957f950744c3d3b611ed7c53ff1226320c280a14"
+        },
+        {
+          "name": "fix/t43-compiler-cooperative-write-2304",
+          "protected": false,
+          "sha": "9eda3d763173af3d3003a6a8c431dc86bb525646"
+        },
+        {
+          "name": "fix/ui26-routed-message-authority-20261104",
+          "protected": false,
+          "sha": "c6964a416c91db7b112ceb0f8062b5f07ef8731f"
+        },
+        {
+          "name": "fix/vnext18-core-manual-issuer-2304",
+          "protected": false,
+          "sha": "ed273a9f58a76532277ed7a0c4fb6dd1d448703d"
+        },
+        {
+          "name": "fix/vnext18-mail-target-binding-20261020",
+          "protected": false,
+          "sha": "c6e98e43df1798728c1144ee1939cc5d839ef892"
+        },
+        {
+          "name": "fix/vnext18-memory-replay-prompt-20261020",
+          "protected": false,
+          "sha": "1b16c36994302b3ed60e364afaf8b2d8732ab972"
+        },
+        {
+          "name": "fix/vnext18-native-mail-lifecycle-2304",
+          "protected": false,
+          "sha": "5474a54cc7ba05d68233a2ce838915f4c9f79865"
+        },
+        {
+          "name": "fix/vnext18-native-product-lifecycle-2304",
+          "protected": false,
+          "sha": "f1e34f097a9c54056f25b304acf704190f2f9cf8"
+        },
+        {
+          "name": "fix/vnext18-native-spool-lifecycle-2304",
+          "protected": false,
+          "sha": "3633982d25a78d5d3d0976088f8a0f05bdc4ce0f"
+        },
+        {
+          "name": "fix/vnext-task-routing-20261027-chat",
+          "protected": false,
+          "sha": "5ed8436dc5fda07790cb08450a0352f9ecde3b0d"
+        },
+        {
+          "name": "fix/vps-acl-guard-20261017",
+          "protected": false,
+          "sha": "b41c6bd3856ffc256de4261111ed49a385dff99d"
+        },
+        {
+          "name": "main",
+          "protected": false,
+          "sha": "e077d0644d9f2799acceea949af7212e897ad87c"
+        },
+        {
+          "name": "ops/mimi-deploy",
+          "protected": false,
+          "sha": "557cf952002c725468e858ebc607cb15a2978b92"
+        },
+        {
+          "name": "ops/mimi-ui-readback-20261104",
+          "protected": false,
+          "sha": "a2b443b46ef05e6c8e4bd1d9d845940a253ee53c"
+        },
+        {
+          "name": "ops/mimi-ui-readback-report-20261104",
+          "protected": false,
+          "sha": "d654f6791cbab1425d403fa2941d7cdf57019c34"
+        },
+        {
+          "name": "ops/private-import-20261107",
+          "protected": false,
+          "sha": "11dc4c455e05628737667727cec3e964f1d59498"
+        },
+        {
+          "name": "ops/private-import-recovery-20261108",
+          "protected": false,
+          "sha": "a1d7573858c888b226207c68aa031a888c575a10"
+        },
+        {
+          "name": "ops/private-import-retry-prepared-20261108",
+          "protected": false,
+          "sha": "a1d7573858c888b226207c68aa031a888c575a10"
+        },
+        {
+          "name": "ops/two-repo-consolidation-20261107",
+          "protected": false,
+          "sha": "563575f63910de9ba6a0a57219c777a1d4c00df8"
+        },
+        {
+          "name": "ops/vpn-repair-20261102",
+          "protected": false,
+          "sha": "50e38d51cf7989d60e87c1977e619799985872f1"
+        },
+        {
+          "name": "runcaihub-monitor-cloud",
+          "protected": false,
+          "sha": "fc079e2dbefb78e7f093638be7495c8fc40979f2"
+        },
+        {
+          "name": "state/vps",
+          "protected": false,
+          "sha": "b975c6ece3c3685bb7541766143a3bf816cdc7d9"
+        },
+        {
+          "name": "test/vnext18-native-fetch-hosted-20261020",
+          "protected": false,
+          "sha": "5092dbf18ecfe08f7297ff225e6c828427ca6dbb"
+        }
+      ]
+    },
+    "Mimi-Superagent": {
+      "head": "77c853f1431313cc2ff2ce30682c0c1eb82b896f",
+      "origin_main": "98a9891f5f13b29a059440ec1187698775dd95d2",
+      "worktrees": [
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-03/new-chat/work/Mimi-Superagent",
+          "HEAD": "7ed2a2ecfa87fd874e339b324308dfe3127ca04a",
+          "branch": "refs/heads/main",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-03/new-chat/work/dualhost/coverage",
+          "HEAD": "7ed2a2ecfa87fd874e339b324308dfe3127ca04a",
+          "branch": "refs/heads/codex/dualhost-coverage-20261103",
+          "exists": true,
+          "status": [
+            "?? docs/validation/"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-03/new-chat/work/dualhost/harness",
+          "HEAD": "7ed2a2ecfa87fd874e339b324308dfe3127ca04a",
+          "branch": "refs/heads/codex/dualhost-harness-20261103",
+          "exists": true,
+          "status": [
+            "?? docs/validation/",
+            "?? tools/dualhost/"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-03/new-chat/work/dualhost/integration",
+          "HEAD": "b6687045370f2973e47fb7addbc70af9a8891f85",
+          "branch": "refs/heads/codex/dualhost-stability-20261103",
+          "exists": true,
+          "status": [
+            "?? docs/validation/dualhost-20261103/MAC-BASELINE.md"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-03/new-chat/work/dualhost/mac-tests",
+          "HEAD": "7ed2a2ecfa87fd874e339b324308dfe3127ca04a",
+          "branch": "refs/heads/codex/dualhost-mac-20261103",
+          "exists": true,
+          "status": [
+            "?? docs/validation/"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-03/new-chat/work/Mimi-Superagent-live-host",
+          "HEAD": "7ed2a2ecfa87fd874e339b324308dfe3127ca04a",
+          "branch": "refs/heads/design/mimi-ui-live-host",
+          "exists": true,
+          "status": [
+            " M frontend/contracts/common/action-map.json",
+            " M frontend/docs/ownership.json",
+            " M frontend/index.html",
+            " M frontend/tests/features/chat_feedback/journey.spec.mjs",
+            " M frontend/tests/features/groups/browser-check.mjs",
+            " M frontend/tests/features/notifications/browser.mjs",
+            " M frontend/tests/features/preferences/browser-check.mjs",
+            " M frontend/tests/features/target_role/browser-check.mjs",
+            " M frontend/tests/integration/i0/browser-check.mjs",
+            " M frontend/tests/integration/ui26/browser-check.mjs",
+            " M frontend/web/shell/action-map.js",
+            " M frontend/web/shell/main.js",
+            " M frontend/web/shell/prototype.js",
+            " M frontend/web/styles/base.css",
+            "?? design/",
+            "?? docs/superpowers/",
+            "?? frontend/design/",
+            "?? frontend/web/assets/"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-03/new-chat/work/privacy-review",
+          "HEAD": "15381ee37a345ce86140c1548814c10e085adfda",
+          "branch": "refs/heads/codex/privacy-withdrawal-20261103",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-03/new-chat/work/publication",
+          "HEAD": "8d01555d09334405cdc47b7ecb77ad71d12a35fb",
+          "branch": "refs/heads/codex/publication-20261103",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-04/assisthub-hermes-native-search-strategy-dualhost/work/daily-localization",
+          "HEAD": "dd9ae5c0720f8db78ac953ac99a770295de844d6",
+          "branch": "refs/heads/feat/mimi-daily-localization-20261104",
+          "exists": true,
+          "status": [
+            " M frontend/web/features/mimi_goals/feature.js",
+            " M frontend/web/features/mimi_tasks/client.js",
+            " M frontend/web/features/mimi_tasks/feature.js",
+            " M frontend/web/features/mimi_tasks/view.js",
+            "?? frontend/tests/features/daily_localization/",
+            "?? frontend/web/shared/i18n.js"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-04/assisthub-hermes-native-search-strategy-dualhost/work/mcp-baseline",
+          "HEAD": "dd9ae5c0720f8db78ac953ac99a770295de844d6",
+          "detached": true,
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-04/assisthub-hermes-native-search-strategy-dualhost/work/mcp-delivery",
+          "HEAD": "72f846aaf468fa57d1a68dafe88dcd722fa690d3",
+          "branch": "refs/heads/feat/mimi-mcp-isolation-20261105",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-04/assisthub-hermes-native-search-strategy-dualhost/work/mcp-isolation",
+          "HEAD": "534e120aef9c9a6f32c2f6ce8f1d403414e03303",
+          "branch": "refs/heads/feat/mimi-mcp-lifecycle-20261104",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-04/assisthub-hermes-native-search-strategy-dualhost/work/mcp-meetings",
+          "HEAD": "a4ca6d4b22061a855dc4303f5ad31dcfb7a96ca4",
+          "branch": "refs/heads/feat/mimi-meetings-authority-20261105",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-04/assisthub-hermes-native-search-strategy-dualhost/work/repo",
+          "HEAD": "117c50ea07ea075f9e8a24aea7f14e2838d36dcd",
+          "branch": "refs/heads/feat/mimi-web-host-20261104",
+          "exists": true,
+          "status": [
+            " M frontend/server/shared/profiles_host.py",
+            " M frontend/server/shared/ui26_host.py",
+            "?? frontend/tests/features/mimi_profiles/canonical_browser.mjs",
+            "?? frontend/tests/features/mimi_profiles/canonical_browser_host.py",
+            "?? frontend/tests/features/mimi_profiles/run_canonical_checks.py",
+            "?? frontend/tests/features/mimi_profiles/test_canonical.py"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-04/assisthub-hermes-native-search-strategy-dualhost/work/ui-recovery",
+          "HEAD": "4845aea08e25fd258142426d22e0d4c595bccbe8",
+          "branch": "refs/heads/fix/mimi-ui-abrupt-recovery-20261104",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/accept-agy",
+          "HEAD": "587a7e4f509285a75a445bbb0539fdfef80d6a6c",
+          "detached": true,
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/accept-dsh",
+          "HEAD": "587a7e4f509285a75a445bbb0539fdfef80d6a6c",
+          "detached": true,
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/candidate",
+          "HEAD": "115bde201ba1104d47ea3c88ab4be7a9e0ec5692",
+          "branch": "refs/heads/release/mimi-rc-20261105",
+          "exists": true,
+          "status": [
+            " M backend/core/assisthub_core/groups.py",
+            " M backend/core/assisthub_core/ui26_profiles.py",
+            " M backend/core/tests/test_ui26_profiles.py",
+            " M backend/deploy/mimi_cli/mimi_kernel.py",
+            " M frontend/server/features/groups/adapter.py",
+            " M frontend/server/features/groups/feature.py",
+            " M frontend/server/shared/profiles_host.py",
+            " M frontend/tests/features/groups/test_actions.mjs",
+            " M frontend/web/features/groups/feature.js",
+            " M frontend/web/shared/chat/sides.js",
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/check-finance-current",
+          "HEAD": "f91fcd27517504a28fb4a210be2ec0bd66f284ca",
+          "detached": true,
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/check-workspace-current",
+          "HEAD": "b0d4d76cea9fc16bb33bf28e03ef597cb50341c0",
+          "detached": true,
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/ci-batch",
+          "HEAD": "74374c6da477114155f9301e8aa806d048ae58d4",
+          "branch": "refs/heads/fix/mimi-ci-batch-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/ci-reentry",
+          "HEAD": "ae256846cbce55ffd66ae26c364bb02cef0bc20c",
+          "branch": "refs/heads/fix/mimi-subject-reentry-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/context-profiles",
+          "HEAD": "8e765ec2fe5d289d487693982f75b8a8b0687626",
+          "branch": "refs/heads/feat/mimi-context-profiles-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/export-ci",
+          "HEAD": "f31728e7ae4ab02a6ce60dfdd8ed6ca8fdedd7f0",
+          "branch": "refs/heads/fix/mimi-export-ci-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/export-guides",
+          "HEAD": "ff0e9b2a38de4e185e4bbfcc02003a784b8b0b20",
+          "branch": "refs/heads/feat/mimi-export-guides-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/export-input",
+          "HEAD": "0208bef9974871959e170df916b3a0072e01c108",
+          "detached": true,
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/final-action-contract",
+          "HEAD": "c3c0304e5f6a907026a0a4efe54ecb4fb4bba8ef",
+          "branch": "refs/heads/fix/mimi-final-action-contract-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store",
+            "?? output.local/"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/final-agy",
+          "HEAD": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+          "detached": true,
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/final-ci-workspace",
+          "HEAD": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+          "branch": "refs/heads/fix/mimi-final-ci-workspace-20261106",
+          "exists": true,
+          "status": [
+            " M frontend/tests/features/mcp_lifecycle/join-browser.mjs",
+            " M frontend/tests/features/mcp_lifecycle/join-finance-regressions.test.mjs",
+            " M frontend/tests/features/meeting_authority/join-browser.mjs",
+            " M tools/check_mcp_lifecycle.py",
+            "?? .DS_Store",
+            "?? frontend/tests/features/mcp_lifecycle/test_join_diagnostic.py"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/final-codex",
+          "HEAD": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+          "detached": true,
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/final-dsh",
+          "HEAD": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+          "detached": true,
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/final-fixture-sync",
+          "HEAD": "722511e6ae93778ad13a4330b739271e383ccd4b",
+          "branch": "refs/heads/fix/mimi-final-fixture-sync-20261106",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/final-functional-journeys",
+          "HEAD": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+          "detached": true,
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/final-installed-fixtures",
+          "HEAD": "90845c7fa7b4b80903ab6dd82a15893d6e86d81a",
+          "branch": "refs/heads/fix/mimi-final-installed-fixtures-20261106",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/final-monitor-bindings",
+          "HEAD": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+          "branch": "refs/heads/feat/mimi-final-monitor-bindings-20261106",
+          "exists": true,
+          "status": [
+            "?? .DS_Store",
+            "?? backend/deploy/mimi_cli/mimi_monitor_features.py",
+            "?? backend/deploy/mimi_cli/tests/test_mimi_monitor_features.py"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/finance-cell-viewer",
+          "HEAD": "ed58f2bb6ca44a5dbf7cd2dc77d66b7699c51a89",
+          "branch": "refs/heads/fix/mimi-finance-cell-viewer-20261106",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/finance-host",
+          "HEAD": "a24503ff1a10393a31dfe0299e476d8150f552f7",
+          "branch": "refs/heads/feat/mimi-finance-host-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/finance-workspace",
+          "HEAD": "673e38067abc8d2a5f35c3b55db9511b72316daf",
+          "branch": "refs/heads/feat/mimi-finance-workspace-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/integrated-export",
+          "HEAD": "d0e05814257da28823b266fb32658ada9d08ae61",
+          "branch": "refs/heads/fix/mimi-integrated-export-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/kernel-join",
+          "HEAD": "e354d4c083076f620537dfb533f3c49be3127346",
+          "branch": "refs/heads/feat/mimi-kernel-join-20261105",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/live",
+          "HEAD": "015be3e9a4deefa6420387c77a7cb78876e91041",
+          "branch": "refs/heads/feat/mimi-runtime-rc-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/local-asr",
+          "HEAD": "4239fe6185ab935ad71f4b6cb1dd4b1ca2dc63f5",
+          "branch": "refs/heads/feat/mimi-local-asr-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/mac-complete",
+          "HEAD": "72919c9ba18e23bbdaf357b97e7fd1fab2ed210c",
+          "branch": "refs/heads/feat/mimi-mac-complete-20261105",
+          "exists": true,
+          "status": [
+            "?? outputs/"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/managed-progress",
+          "HEAD": "445082f8fd7e0b75b8a4a0799bb2163b7e5fe644",
+          "branch": "refs/heads/feat/mimi-managed-progress-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store",
+            "?? progress-final.md",
+            "?? worker-progress-final.txt"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/media-host",
+          "HEAD": "405c8805f36a295f7d84f4697b938445168971ee",
+          "branch": "refs/heads/feat/mimi-media-host-20261105",
+          "exists": true,
+          "status": [
+            " M backend/deploy/mimi_cli/mimi_enterprise_finance.py",
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/meeting-browser",
+          "HEAD": "74acdac5908eeb3e06a54b964d3ab0f75a0086f8",
+          "branch": "refs/heads/feat/mimi-meeting-browser-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/meeting-hit-target",
+          "HEAD": "208ddc9bef54254027af176a1445f5f49ede126c",
+          "branch": "refs/heads/fix/mimi-meeting-hit-target-20261105",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/monitor-runtime",
+          "HEAD": "47bd390c7dfad550d15c8aa01b337b2283015c27",
+          "branch": "refs/heads/feat/mimi-monitor-runtime-20261106",
+          "exists": true,
+          "status": [
+            " M backend/deploy/mimi_cli/mimi_product_runtime.py",
+            " M backend/deploy/mimi_cli/payload.py",
+            " M backend/deploy/mimi_cli/tests/test_installed.py",
+            " M backend/deploy/mimi_cli/tests/test_public_extract.py",
+            " M frontend/tests/features/workshop_deliver/actions.test.mjs",
+            " M frontend/web/features/workshop_deliver/feature.js",
+            " M frontend/web/features/workshop_hold_stop/feature.js",
+            "?? backend/deploy/mimi_cli/mimi_monitor_features.py",
+            "?? backend/deploy/mimi_cli/tests/test_mimi_monitor_features.py"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/native-browser",
+          "HEAD": "606e00fc6cc9f636d2d762ea4578205b739d8f75",
+          "branch": "refs/heads/feat/mimi-native-browser-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/native-live-fix",
+          "HEAD": "7921ebed913160b902020c405ce309df3d9f2f9c",
+          "branch": "refs/heads/fix/mimi-native-live-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/personal-host",
+          "HEAD": "ae2c921f477a493821fb14e8f8087f97680635b3",
+          "branch": "refs/heads/feat/mimi-personal-host-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/provider-smoke",
+          "HEAD": "cb994e00b9b3acf92aa12d02bcacec8a2b160b15",
+          "detached": true,
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/public-context-export",
+          "HEAD": "3fc245a4c59121af74ce11ba1a26d7a052652e01",
+          "branch": "refs/heads/fix/mimi-public-context-export-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/real-browser",
+          "HEAD": "289ec558a268e1d0a896ceeb820409c98f001251",
+          "branch": "refs/heads/test/mimi-real-browser-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store",
+            "?? frontend/tests/features/real_runtime/"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/recorded-asr",
+          "HEAD": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+          "branch": "refs/heads/fix/mimi-recorded-asr-20261106",
+          "exists": true,
+          "status": [
+            " M backend/adapters/multimodal/ui26_asr.py",
+            " M backend/deploy/mimi_cli/mimi_asr_features.py",
+            "?? .DS_Store",
+            "?? backend/adapters/multimodal/tests/test_local_asr_diagnostics.py",
+            "?? backend/deploy/mimi_cli/tests/test_local_asr_timestamps.py"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/registry-host",
+          "HEAD": "56308d355cf51cf2ed3feb1c96306d25adc18625",
+          "branch": "refs/heads/feat/mimi-registry-host-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/release",
+          "HEAD": "1104862ea46257fcaeba1154129e57ac23b6225f",
+          "branch": "refs/heads/feat/mimi-release-rc-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/release-guides",
+          "HEAD": "71b9504f1a13743b5c99bd3e5e740b6635a72c98",
+          "branch": "refs/heads/feat/mimi-release-guides-20261105",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/runtime-compose",
+          "HEAD": "09ea8d3b21c9af7296add55b280bc97564c01e86",
+          "branch": "refs/heads/feat/mimi-runtime-composition-20261105",
+          "exists": true,
+          "status": [
+            " M backend/deploy/hermes/plugins/mimi_orchestration/runtime.py",
+            " M backend/deploy/mimi_cli/mimi_workshop.py",
+            " M backend/deploy/mimi_cli/tests/test_mimi_workshop.py",
+            " M frontend/tests/features/enterprise_finance/original_viewer.test.mjs",
+            " M frontend/tests/features/enterprise_finance/server/test_original_viewer.py",
+            " M frontend/tests/features/enterprise_mount.test.mjs",
+            " M frontend/tests/features/mimi_today_brief/locale.test.mjs",
+            " M frontend/tests/features/mimi_today_brief/test_frontend.mjs",
+            " M frontend/tests/features/workspace_profiles/browser.mjs",
+            " M frontend/tests/integration/i0/browser-check.mjs",
+            " M frontend/tests/integration/ui26/browser-check.mjs",
+            " M frontend/web/features/enterprise_finance/materials.js",
+            " M frontend/web/features/mimi_profiles/progress.js",
+            " M frontend/web/features/mimi_today_brief/copy.js",
+            " M frontend/web/features/mimi_today_brief/feature.js",
+            " M frontend/web/features/mimi_today_brief/view.js",
+            " M frontend/web/features/target_role/feature.js",
+            " M frontend/web/shell/enterprise.js",
+            " M frontend/web/shell/main.js",
+            " M frontend/web/shell/prototype.js",
+            " M frontend/web/styles/base.css",
+            "?? .DS_Store",
+            "?? backend/deploy/mimi_cli/mimi_workshop_acceptance.py",
+            "?? backend/deploy/mimi_cli/mimi_workshop_delivery.py",
+            "?? backend/deploy/mimi_cli/mimi_workshop_flags.py",
+            "?? backend/deploy/mimi_cli/native_browser_bridge.py",
+            "?? backend/deploy/mimi_cli/tests/mimi_workshop_real_provider_probe.py",
+            "?? backend/deploy/mimi_cli/tests/native_browser_product_probe.py",
+            "?? backend/deploy/mimi_cli/tests/test_mimi_workshop_app.py",
+            "?? backend/deploy/mimi_cli/tests/test_native_browser_bridge.py",
+            "?? frontend/tests/features/browser_runtime/browser/test_current_chat_producer.mjs",
+            "?? frontend/tests/features/mimi_today_brief/real_fixes_today_browser.mjs",
+            "?? frontend/tests/features/target_role/workspace-finish.test.mjs",
+            "?? frontend/tests/features/workspace_profiles/real_fixes_browser.mjs",
+            "?? frontend/tests/features/workspace_profiles/real_fixes_host.py",
+            "?? frontend/web/shared/browser_runtime/producer.js"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/side-current-session",
+          "HEAD": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+          "branch": "refs/heads/fix/mimi-side-current-session-20261106",
+          "exists": true,
+          "status": [
+            " M backend/core/assisthub_core/groups.py",
+            " M backend/core/assisthub_core/ui26_profiles.py",
+            " M backend/core/tests/test_ui26_profiles.py",
+            " M backend/deploy/mimi_cli/mimi_kernel.py",
+            " M frontend/server/features/groups/adapter.py",
+            " M frontend/server/features/groups/feature.py",
+            " M frontend/server/shared/profiles_host.py",
+            " M frontend/tests/features/groups/test_actions.mjs",
+            " M frontend/web/features/groups/feature.js",
+            " M frontend/web/shared/chat/sides.js"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/stage1-rc",
+          "HEAD": "6b3306c7b1242b273c6777e92af34849a0e11afe",
+          "detached": true,
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/task-form-session",
+          "HEAD": "47bd390c7dfad550d15c8aa01b337b2283015c27",
+          "branch": "refs/heads/fix/mimi-task-form-session-20261106",
+          "exists": true,
+          "status": [
+            " M frontend/web/features/mimi_tasks/feature.js",
+            " M mac/test_tools.py",
+            " M mac/tools.py",
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/ui",
+          "HEAD": "46c17716d8fe5097973280a35059499b7d0a6672",
+          "branch": "refs/heads/feat/mimi-workspace-rc-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/ui-bilingual",
+          "HEAD": "833c7c2e11d522173a4fbffa3c97b5d713b69744",
+          "branch": "refs/heads/feat/mimi-ui-bilingual-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/ui-daily-language",
+          "HEAD": "2fa0553faa92fd066753151fdc7b5a7ebcd40295",
+          "branch": "refs/heads/feat/mimi-daily-language-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/ui-domain-language",
+          "HEAD": "6a2229892112c2dd6727ff50163050a4870c4003",
+          "branch": "refs/heads/feat/mimi-domain-language-20261105",
+          "exists": true,
+          "status": [
+            " M frontend/tests/features/mcp_lifecycle/join-browser.mjs",
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/ui-join",
+          "HEAD": "fe08ebfbe5e19896d13c1ddde7a7c0d1b3481f71",
+          "branch": "refs/heads/fix/mimi-ui-join-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/ui-shell-language",
+          "HEAD": "b08a822f238dd8d58c53d9ec0d5f0f4c191ffe2a",
+          "branch": "refs/heads/feat/mimi-shell-language-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/workshop-host",
+          "HEAD": "c7636f7e784760b2e2b2ecf23fe9af07f7b002c5",
+          "branch": "refs/heads/feat/mimi-workshop-host-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/workspace-finish",
+          "HEAD": "44869e342bb1722eda73195bb747e9a967b1052b",
+          "branch": "refs/heads/feat/mimi-workspace-finish-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/workspace-presentation",
+          "HEAD": "c605af19a489191a0200739621cb70529305d3be",
+          "branch": "refs/heads/feat/mimi-workspace-presentation-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/workspace-rc2",
+          "HEAD": "15dea3d6593b3a9772061454e2b71e0ff1d91647",
+          "detached": true,
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/workspace-rc3",
+          "HEAD": "06f3bf4cec61f090cf7039920bf349ea8336f9cc",
+          "detached": true,
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/workspace-rc4",
+          "HEAD": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+          "detached": true,
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-05/mac-1-2-core-hermes-3/work/workspace-real-fixes",
+          "HEAD": "78c451f567cdb883b841821731fc4a6daf63ba28",
+          "branch": "refs/heads/feat/mimi-workspace-real-fixes-20261105",
+          "exists": true,
+          "status": [
+            "?? .DS_Store"
+          ],
+          "status_exit": 0
+        },
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-11/wu/work/product",
+          "HEAD": "77c853f1431313cc2ff2ce30682c0c1eb82b896f",
+          "branch": "refs/heads/integration/mimi-audit-20261111",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        }
+      ],
+      "refs": [
+        {
+          "ref": "refs/heads/codex/dualhost-coverage-20261103",
+          "sha": "7ed2a2ecfa87fd874e339b324308dfe3127ca04a",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/codex/dualhost-harness-20261103",
+          "sha": "7ed2a2ecfa87fd874e339b324308dfe3127ca04a",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/codex/dualhost-mac-20261103",
+          "sha": "7ed2a2ecfa87fd874e339b324308dfe3127ca04a",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/codex/dualhost-stability-20261103",
+          "sha": "b6687045370f2973e47fb7addbc70af9a8891f85",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/codex/privacy-withdrawal-20261103",
+          "sha": "15381ee37a345ce86140c1548814c10e085adfda",
+          "upstream": "refs/remotes/origin/codex/privacy-withdrawal-20261103"
+        },
+        {
+          "ref": "refs/heads/codex/publication-20261103",
+          "sha": "8d01555d09334405cdc47b7ecb77ad71d12a35fb",
+          "upstream": "refs/remotes/origin/codex/publication-20261103"
+        },
+        {
+          "ref": "refs/heads/design/mimi-ui-live-host",
+          "sha": "7ed2a2ecfa87fd874e339b324308dfe3127ca04a",
+          "upstream": "refs/remotes/origin/main"
+        },
+        {
+          "ref": "refs/heads/docs/mimi-integration-experience-20261104",
+          "sha": "59eb452220ca131a775c1ce1183d16098edb9931",
+          "upstream": "refs/remotes/origin/docs/mimi-integration-experience-20261104"
+        },
+        {
+          "ref": "refs/heads/feat/mimi-context-profiles-20261105",
+          "sha": "8e765ec2fe5d289d487693982f75b8a8b0687626",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-daily-language-20261105",
+          "sha": "2fa0553faa92fd066753151fdc7b5a7ebcd40295",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-daily-localization-20261104",
+          "sha": "dd9ae5c0720f8db78ac953ac99a770295de844d6",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-domain-language-20261105",
+          "sha": "6a2229892112c2dd6727ff50163050a4870c4003",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-export-guides-20261105",
+          "sha": "ff0e9b2a38de4e185e4bbfcc02003a784b8b0b20",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-final-monitor-bindings-20261106",
+          "sha": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-finance-host-20261105",
+          "sha": "a24503ff1a10393a31dfe0299e476d8150f552f7",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-finance-workspace-20261105",
+          "sha": "673e38067abc8d2a5f35c3b55db9511b72316daf",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-kernel-join-20261105",
+          "sha": "e354d4c083076f620537dfb533f3c49be3127346",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-local-asr-20261105",
+          "sha": "4239fe6185ab935ad71f4b6cb1dd4b1ca2dc63f5",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-mac-complete-20261105",
+          "sha": "72919c9ba18e23bbdaf357b97e7fd1fab2ed210c",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-managed-progress-20261105",
+          "sha": "445082f8fd7e0b75b8a4a0799bb2163b7e5fe644",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-mcp-isolation-20261105",
+          "sha": "72f846aaf468fa57d1a68dafe88dcd722fa690d3",
+          "upstream": "refs/remotes/origin/feat/mimi-mcp-isolation-20261105"
+        },
+        {
+          "ref": "refs/heads/feat/mimi-mcp-lifecycle-20261104",
+          "sha": "534e120aef9c9a6f32c2f6ce8f1d403414e03303",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-media-host-20261105",
+          "sha": "405c8805f36a295f7d84f4697b938445168971ee",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-meeting-browser-20261105",
+          "sha": "74acdac5908eeb3e06a54b964d3ab0f75a0086f8",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-meetings-authority-20261105",
+          "sha": "a4ca6d4b22061a855dc4303f5ad31dcfb7a96ca4",
+          "upstream": "refs/remotes/origin/feat/mimi-meetings-authority-20261105"
+        },
+        {
+          "ref": "refs/heads/feat/mimi-monitor-runtime-20261106",
+          "sha": "47bd390c7dfad550d15c8aa01b337b2283015c27",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-motion-20261104",
+          "sha": "afba5323a5876ed5190f2b8a8f7695249df8c1bd",
+          "upstream": "refs/remotes/origin/feat/mimi-motion-20261104"
+        },
+        {
+          "ref": "refs/heads/feat/mimi-native-browser-20261105",
+          "sha": "606e00fc6cc9f636d2d762ea4578205b739d8f75",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-personal-host-20261105",
+          "sha": "ae2c921f477a493821fb14e8f8087f97680635b3",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-registry-host-20261105",
+          "sha": "56308d355cf51cf2ed3feb1c96306d25adc18625",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-release-guides-20261105",
+          "sha": "71b9504f1a13743b5c99bd3e5e740b6635a72c98",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-release-rc-20261105",
+          "sha": "1104862ea46257fcaeba1154129e57ac23b6225f",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-runtime-composition-20261105",
+          "sha": "09ea8d3b21c9af7296add55b280bc97564c01e86",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-runtime-rc-20261105",
+          "sha": "015be3e9a4deefa6420387c77a7cb78876e91041",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-shell-language-20261105",
+          "sha": "b08a822f238dd8d58c53d9ec0d5f0f4c191ffe2a",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-ui-bilingual-20261105",
+          "sha": "833c7c2e11d522173a4fbffa3c97b5d713b69744",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-web-host-20261104",
+          "sha": "117c50ea07ea075f9e8a24aea7f14e2838d36dcd",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-workshop-host-20261105",
+          "sha": "c7636f7e784760b2e2b2ecf23fe9af07f7b002c5",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-workspace-finish-20261105",
+          "sha": "44869e342bb1722eda73195bb747e9a967b1052b",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-workspace-presentation-20261105",
+          "sha": "c605af19a489191a0200739621cb70529305d3be",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/feat/mimi-workspace-rc-20261105",
+          "sha": "46c17716d8fe5097973280a35059499b7d0a6672",
+          "upstream": "refs/remotes/origin/feat/mimi-workspace-rc-20261105"
+        },
+        {
+          "ref": "refs/heads/feat/mimi-workspace-real-fixes-20261105",
+          "sha": "78c451f567cdb883b841821731fc4a6daf63ba28",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-ci-batch-20261105",
+          "sha": "74374c6da477114155f9301e8aa806d048ae58d4",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-export-ci-20261105",
+          "sha": "f31728e7ae4ab02a6ce60dfdd8ed6ca8fdedd7f0",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-final-action-contract-20261105",
+          "sha": "c3c0304e5f6a907026a0a4efe54ecb4fb4bba8ef",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-final-ci-workspace-20261106",
+          "sha": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-final-fixture-sync-20261106",
+          "sha": "722511e6ae93778ad13a4330b739271e383ccd4b",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-final-installed-fixtures-20261106",
+          "sha": "90845c7fa7b4b80903ab6dd82a15893d6e86d81a",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-finance-cell-viewer-20261106",
+          "sha": "ed58f2bb6ca44a5dbf7cd2dc77d66b7699c51a89",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-integrated-export-20261105",
+          "sha": "d0e05814257da28823b266fb32658ada9d08ae61",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-meeting-hit-target-20261105",
+          "sha": "208ddc9bef54254027af176a1445f5f49ede126c",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-native-live-20261105",
+          "sha": "7921ebed913160b902020c405ce309df3d9f2f9c",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-public-context-export-20261105",
+          "sha": "3fc245a4c59121af74ce11ba1a26d7a052652e01",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-recorded-asr-20261106",
+          "sha": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-side-current-session-20261106",
+          "sha": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-subject-reentry-20261105",
+          "sha": "ae256846cbce55ffd66ae26c364bb02cef0bc20c",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-task-form-session-20261106",
+          "sha": "47bd390c7dfad550d15c8aa01b337b2283015c27",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-ui-abrupt-recovery-20261104",
+          "sha": "4845aea08e25fd258142426d22e0d4c595bccbe8",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/fix/mimi-ui-join-20261105",
+          "sha": "fe08ebfbe5e19896d13c1ddde7a7c0d1b3481f71",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/integration/mimi-audit-20261111",
+          "sha": "77c853f1431313cc2ff2ce30682c0c1eb82b896f",
+          "upstream": "refs/remotes/origin/release/mimi-rc-20261105"
+        },
+        {
+          "ref": "refs/heads/main",
+          "sha": "7ed2a2ecfa87fd874e339b324308dfe3127ca04a",
+          "upstream": "refs/remotes/origin/main"
+        },
+        {
+          "ref": "refs/heads/release/mimi-rc-20261105",
+          "sha": "115bde201ba1104d47ea3c88ab4be7a9e0ec5692",
+          "upstream": "refs/remotes/origin/release/mimi-rc-20261105"
+        },
+        {
+          "ref": "refs/heads/test/mimi-real-browser-20261105",
+          "sha": "289ec558a268e1d0a896ceeb820409c98f001251",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/HEAD",
+          "sha": "98a9891f5f13b29a059440ec1187698775dd95d2",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/codex/privacy-withdrawal-20261103",
+          "sha": "15381ee37a345ce86140c1548814c10e085adfda",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/codex/private-public-export-20261103",
+          "sha": "0208bef9974871959e170df916b3a0072e01c108",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/codex/publication-20261103",
+          "sha": "8d01555d09334405cdc47b7ecb77ad71d12a35fb",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/docs/drawers-architecture-review-20261107",
+          "sha": "ad62b7f1301fa96474c160a7e58d2188785d7311",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/docs/mcp-domains-lean-home-20261104",
+          "sha": "e8281d3b6fd90a4ea0da52e5e73b02e8fca282dd",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/docs/mimi-integration-experience-20261104",
+          "sha": "59eb452220ca131a775c1ce1183d16098edb9931",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/docs/mimi-knowledge-20261110",
+          "sha": "365542067ffe48fa2df0aaa1b5a710b30e0fac64",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/docs/repository-state-reconciliation-20261107",
+          "sha": "64175a1f0b83f0f5788068f36f0ae4d3be44ce83",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/feat/context-governance-20261110",
+          "sha": "2ef4555d3e28c4c5de454eb3ace7b71c02bec880",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/feat/mimi-mcp-isolation-20261105",
+          "sha": "72f846aaf468fa57d1a68dafe88dcd722fa690d3",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/feat/mimi-meetings-authority-20261105",
+          "sha": "a4ca6d4b22061a855dc4303f5ad31dcfb7a96ca4",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/feat/mimi-motion-20261104",
+          "sha": "afba5323a5876ed5190f2b8a8f7695249df8c1bd",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/feat/mimi-web-host-20261104",
+          "sha": "3ec493767415407089398f07920453519c657861",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/feat/mimi-workspace-rc-20261105",
+          "sha": "46c17716d8fe5097973280a35059499b7d0a6672",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/feat/unified-execution-gateway-20261107",
+          "sha": "dcda9e111727855f9c5eefec82c3089a03d8217c",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/fix/approval-runtime-packaging-20261110",
+          "sha": "1682f28d6284a4e1ceea9fc087c21d56b82d709e",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/fix/mimi-ui-abrupt-recovery-20261104",
+          "sha": "4845aea08e25fd258142426d22e0d4c595bccbe8",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/main",
+          "sha": "98a9891f5f13b29a059440ec1187698775dd95d2",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/release/mimi-rc-20261105",
+          "sha": "1dd86db66894ecabcd518be1e5cb1aac8d9fc462"
+        }
+      ],
+      "open_prs": [
+        {
+          "baseRefName": "release/mimi-rc-20261105",
+          "headRefName": "fix/approval-runtime-packaging-20261110",
+          "headRefOid": "1682f28d6284a4e1ceea9fc087c21d56b82d709e",
+          "isDraft": false,
+          "number": 19,
+          "title": "fix: package managed approval scopes and preflight before gateway drain",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent/pull/19"
+        },
+        {
+          "baseRefName": "release/mimi-rc-20261105",
+          "headRefName": "docs/mimi-knowledge-20261110",
+          "headRefOid": "365542067ffe48fa2df0aaa1b5a710b30e0fac64",
+          "isDraft": true,
+          "number": 18,
+          "title": "docs: 建立秘秘中文产品知识体系与版本证据导航",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent/pull/18"
+        },
+        {
+          "baseRefName": "release/mimi-rc-20261105",
+          "headRefName": "feat/context-governance-20261110",
+          "headRefOid": "2ef4555d3e28c4c5de454eb3ace7b71c02bec880",
+          "isDraft": false,
+          "number": 17,
+          "title": "接通 Core 记忆选择、P6 Skill 与多 Agent 结果证据",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent/pull/17"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "docs/repository-state-reconciliation-20261107",
+          "headRefOid": "64175a1f0b83f0f5788068f36f0ae4d3be44ce83",
+          "isDraft": true,
+          "number": 16,
+          "title": "docs: 同步秘秘仓库统一认知与七份诊断校正",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent/pull/16"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "docs/drawers-architecture-review-20261107",
+          "headRefOid": "ad62b7f1301fa96474c160a7e58d2188785d7311",
+          "isDraft": true,
+          "number": 14,
+          "title": "docs: MGRS 秘秘原生 Agent 治理标准与抽屉架构研究",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent/pull/14"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "release/mimi-rc-20261105",
+          "headRefOid": "1dd86db66894ecabcd518be1e5cb1aac8d9fc462",
+          "isDraft": true,
+          "number": 12,
+          "title": "组合秘秘工作区、自有 Core／Hermes 运行时与 Mac 候选",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent/pull/12"
+        },
+        {
+          "baseRefName": "feat/mimi-meetings-authority-20261105",
+          "headRefName": "feat/mimi-workspace-rc-20261105",
+          "headRefOid": "46c17716d8fe5097973280a35059499b7d0a6672",
+          "isDraft": true,
+          "number": 11,
+          "title": "完善实际工作区操作引导、双语与身份恢复",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent/pull/11"
+        },
+        {
+          "baseRefName": "feat/mimi-mcp-isolation-20261105",
+          "headRefName": "feat/mimi-meetings-authority-20261105",
+          "headRefOid": "a4ca6d4b22061a855dc4303f5ad31dcfb7a96ca4",
+          "isDraft": true,
+          "number": 10,
+          "title": "会议域调用授权与已接单回执恢复",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent/pull/10"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "feat/mimi-mcp-isolation-20261105",
+          "headRefOid": "72f846aaf468fa57d1a68dafe88dcd722fa690d3",
+          "isDraft": false,
+          "number": 9,
+          "title": "实现 MCP 调用隔离与首页按需加载",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent/pull/9"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "feat/mimi-web-host-20261104",
+          "headRefOid": "3ec493767415407089398f07920453519c657861",
+          "isDraft": true,
+          "number": 8,
+          "title": "Connect Mimi and repair seats to scoped Core sessions",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent/pull/8"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "docs/mcp-domains-lean-home-20261104",
+          "headRefOid": "e8281d3b6fd90a4ea0da52e5e73b02e8fca282dd",
+          "isDraft": true,
+          "number": 5,
+          "title": "docs: 整理 MCP 功能归属与默认页瘦身方案",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent/pull/5"
+        },
+        {
+          "baseRefName": "main",
+          "headRefName": "codex/private-public-export-20261103",
+          "headRefOid": "0208bef9974871959e170df916b3a0072e01c108",
+          "isDraft": true,
+          "number": 3,
+          "title": "Prepare independent sanitized release candidates without publishing",
+          "url": "https://github.com/mor765504-gif/Mimi-Superagent/pull/3"
+        }
+      ],
+      "remote_branches": [
+        {
+          "name": "codex/privacy-withdrawal-20261103",
+          "protected": false,
+          "sha": "15381ee37a345ce86140c1548814c10e085adfda"
+        },
+        {
+          "name": "codex/private-public-export-20261103",
+          "protected": false,
+          "sha": "0208bef9974871959e170df916b3a0072e01c108"
+        },
+        {
+          "name": "codex/publication-20261103",
+          "protected": false,
+          "sha": "8d01555d09334405cdc47b7ecb77ad71d12a35fb"
+        },
+        {
+          "name": "docs/drawers-architecture-review-20261107",
+          "protected": false,
+          "sha": "ad62b7f1301fa96474c160a7e58d2188785d7311"
+        },
+        {
+          "name": "docs/mcp-domains-lean-home-20261104",
+          "protected": false,
+          "sha": "e8281d3b6fd90a4ea0da52e5e73b02e8fca282dd"
+        },
+        {
+          "name": "docs/mimi-integration-experience-20261104",
+          "protected": false,
+          "sha": "59eb452220ca131a775c1ce1183d16098edb9931"
+        },
+        {
+          "name": "docs/mimi-knowledge-20261110",
+          "protected": false,
+          "sha": "365542067ffe48fa2df0aaa1b5a710b30e0fac64"
+        },
+        {
+          "name": "docs/repository-state-reconciliation-20261107",
+          "protected": false,
+          "sha": "64175a1f0b83f0f5788068f36f0ae4d3be44ce83"
+        },
+        {
+          "name": "feat/context-governance-20261110",
+          "protected": false,
+          "sha": "2ef4555d3e28c4c5de454eb3ace7b71c02bec880"
+        },
+        {
+          "name": "feat/mimi-mcp-isolation-20261105",
+          "protected": false,
+          "sha": "72f846aaf468fa57d1a68dafe88dcd722fa690d3"
+        },
+        {
+          "name": "feat/mimi-meetings-authority-20261105",
+          "protected": false,
+          "sha": "a4ca6d4b22061a855dc4303f5ad31dcfb7a96ca4"
+        },
+        {
+          "name": "feat/mimi-motion-20261104",
+          "protected": false,
+          "sha": "afba5323a5876ed5190f2b8a8f7695249df8c1bd"
+        },
+        {
+          "name": "feat/mimi-web-host-20261104",
+          "protected": false,
+          "sha": "3ec493767415407089398f07920453519c657861"
+        },
+        {
+          "name": "feat/mimi-workspace-rc-20261105",
+          "protected": false,
+          "sha": "46c17716d8fe5097973280a35059499b7d0a6672"
+        },
+        {
+          "name": "feat/unified-execution-gateway-20261107",
+          "protected": false,
+          "sha": "dcda9e111727855f9c5eefec82c3089a03d8217c"
+        },
+        {
+          "name": "fix/approval-runtime-packaging-20261110",
+          "protected": false,
+          "sha": "1682f28d6284a4e1ceea9fc087c21d56b82d709e"
+        },
+        {
+          "name": "fix/mimi-ui-abrupt-recovery-20261104",
+          "protected": false,
+          "sha": "4845aea08e25fd258142426d22e0d4c595bccbe8"
+        },
+        {
+          "name": "main",
+          "protected": false,
+          "sha": "98a9891f5f13b29a059440ec1187698775dd95d2"
+        },
+        {
+          "name": "release/mimi-rc-20261105",
+          "protected": false,
+          "sha": "1dd86db66894ecabcd518be1e5cb1aac8d9fc462"
+        }
+      ]
+    },
+    "MGRS": {
+      "head": "d51d7933269c56f94957337b4e02aea3611caaa8",
+      "origin_main": "d51d7933269c56f94957337b4e02aea3611caaa8",
+      "worktrees": [
+        {
+          "worktree": "HOST_WORKSPACES/2026-11-11/wu/work/MGRS",
+          "HEAD": "d51d7933269c56f94957337b4e02aea3611caaa8",
+          "branch": "refs/heads/docs/current-architecture-20261111",
+          "exists": true,
+          "status": [],
+          "status_exit": 0
+        }
+      ],
+      "refs": [
+        {
+          "ref": "refs/heads/docs/current-architecture-20261111",
+          "sha": "d51d7933269c56f94957337b4e02aea3611caaa8",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/heads/main",
+          "sha": "d51d7933269c56f94957337b4e02aea3611caaa8",
+          "upstream": "refs/remotes/origin/main"
+        },
+        {
+          "ref": "refs/remotes/origin/HEAD",
+          "sha": "d51d7933269c56f94957337b4e02aea3611caaa8",
+          "upstream": ""
+        },
+        {
+          "ref": "refs/remotes/origin/main",
+          "sha": "d51d7933269c56f94957337b4e02aea3611caaa8"
+        }
+      ],
+      "open_prs": [],
+      "remote_branches": [
+        {
+          "name": "main",
+          "protected": false,
+          "sha": "d51d7933269c56f94957337b4e02aea3611caaa8"
+        }
+      ]
+    }
+  }
+}

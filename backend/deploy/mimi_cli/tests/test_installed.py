@@ -566,6 +566,8 @@ class InstalledConsumerTests(unittest.TestCase):
             'core/assisthub_core/schema_v39.sql',
             'core/assisthub_core/schema_v40.sql',
             'core/assisthub_core/schema_v41.sql',
+            'core/assisthub_core/schema_v42.sql',
+            'core/assisthub_core/ui26_profiles.py',
             'deploy/mimi_cli/enterprise_service.py',
             'deploy/mimi_cli/case_host.py',
             'core/assisthub_core/chat_feedback.py',
@@ -617,9 +619,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'adapters/ai_daily/feed.py',
             'adapters/ai_daily/mcp_server.py',
             'adapters/ai_daily/ui26_feed.py',
-            'core/assisthub_core/schema_v42.sql',
             'core/assisthub_core/ui26_native_turn_transport.py',
-            'core/assisthub_core/ui26_profiles.py',
             'deploy/hermes/patch_hermes_approval.py',
             'deploy/hermes/patch_hermes_memory_prompt.py',
             'deploy/hermes/patch_hermes_orchestration_input.py',
@@ -703,10 +703,6 @@ class InstalledConsumerTests(unittest.TestCase):
             'engineering/parallel_control/ui26_workshop_deliver.py',
             'engineering/parallel_control/schema.sql',
             'deploy/mimi_cli/mimi_context_features.py',
-            'deploy/mimi_cli/mimi_skill_features.py',
-            'deploy/hermes/plugins/mimi_skills/__init__.py',
-            'deploy/hermes/plugins/mimi_skills/plugin.yaml',
-            'deploy/hermes/plugins/mimi_skills/README.md',
             'deploy/mimi_cli/mimi_routine_features.py',
             'deploy/hermes/persona/build.py',
             'deploy/org_sync/templates/card.json',
@@ -829,6 +825,11 @@ class InstalledConsumerTests(unittest.TestCase):
             'adapters/share_intake/document_deriver.py',
             'adapters/share_intake/link_host.py',
             'deploy/hermes/ui26_rating.py',
+            # Context and approved skill runtime additions.
+            'deploy/mimi_cli/mimi_skill_features.py',
+            'deploy/hermes/plugins/mimi_skills/__init__.py',
+            'deploy/hermes/plugins/mimi_skills/plugin.yaml',
+            'deploy/hermes/plugins/mimi_skills/README.md',
             # CLI_FILES (11)
             'deploy/mimi_cli/__init__.py',
             'deploy/mimi_cli/__main__.py',
@@ -842,19 +843,21 @@ class InstalledConsumerTests(unittest.TestCase):
             'deploy/mimi_cli/recovery.py',
             'deploy/mimi_cli/capabilities.py',
             # PLUGIN_FILES memory source copies (5)
+            'deploy/hermes/plugins/mimi_memory/projection.py',
             'deploy/hermes/plugins/mimi_memory/__init__.py',
             'deploy/hermes/plugins/mimi_memory/core_port.py',
             'deploy/hermes/plugins/mimi_memory/provider.py',
-            'deploy/hermes/plugins/mimi_memory/projection.py',
             'deploy/hermes/plugins/mimi_memory/plugin.yaml',
         )
+        self.assertEqual(len(app_members), 561)
+        self.assertEqual(len(set(app_members)), len(app_members))
         expected={self.root/'app'/name:REPO/name for name in app_members}
         profile_members=(
             ('mimi_memory','__init__.py'),
             ('mimi_memory','core_port.py'),
             ('mimi_memory','provider.py'),
-            ('mimi_memory','projection.py'),
             ('mimi_memory','plugin.yaml'),
+            ('mimi_memory','projection.py'),
             # payload() copies the B07 school_ingress distribution plugin to the profile.
             ('school_ingress','__init__.py'),
             ('school_ingress','plugin.yaml'),

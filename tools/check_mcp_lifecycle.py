@@ -171,6 +171,7 @@ def python_tracebacks(path):
         'backend/adapters/notify/ui26_notifications.py',
         'socket.py', 'socketserver.py', 'subprocess.py', 'threading.py',
     )
+    files += tuple(name.removeprefix('backend/') for name in files if name.startswith('backend/'))
     types = set(('AssertionError AttributeError BrokenPipeError CalledProcessError '
                  'ConnectionRefusedError ConnectionResetError EOFError FileNotFoundError '
                  'ImportError IndexError KeyError ModuleNotFoundError OSError PermissionError '
@@ -271,6 +272,8 @@ def run_stage(name, command, timeout, *, root, env, output):
 
 
 def check(root, output):
+    import runpy
+    backend = runpy.run_path(str(Path(__file__).with_name('superagent.py')))['backend_root'](root)
     fixture = root / 'frontend/tests/features/mcp_lifecycle'
     sys.path.insert(0, str(fixture))
     from fixture_support import chrome_binary
@@ -281,8 +284,8 @@ def check(root, output):
     chrome = chrome_binary()  # Required; never skip browser checks.
     env = dict(os.environ)
     env.update(PYTHONDONTWRITEBYTECODE='1', PYTHONPATH=os.pathsep.join(map(str, (
-        root / 'frontend', root / 'backend', root / 'backend/core'))),
-        D03_BACKEND_ROOT=str(root / 'backend'), MCP_BACKEND_ROOT=str(root / 'backend'),
+        root / 'frontend', backend, backend / 'core'))),
+        D03_BACKEND_ROOT=str(backend), MCP_BACKEND_ROOT=str(backend),
         MCP_UI_ROOT=str(root / 'frontend'), MCP_PHASE='candidate', CHROME_BIN=chrome,
         UI26_PYTHON=sys.executable)
     env['PATH'] = str(Path(sys.executable).parent) + os.pathsep + env.get('PATH', '')

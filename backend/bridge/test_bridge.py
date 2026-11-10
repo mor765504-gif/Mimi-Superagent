@@ -57,7 +57,7 @@ def install(fake):
                        'OPENAI_API_' + 'KEY': 'unused-by-bridge', 'DEEPSEEK_API_KEY': 'k'})
     os.environ.pop('ASSISTHUB_AI_PROXY_URL', None)
     os.environ['ASSISTHUB_AI_PROXY_REQUIRED'] = 'false'
-    deepseek_bridge.bridge_from_env = lambda: deepseek_bridge.DeepSeekBridge(key='k', opener=fake)
+    deepseek_bridge.bridge_from_env = lambda opener=None: deepseek_bridge.DeepSeekBridge(key='k', opener=fake)
     import ai_transport
     ai_transport_bridge = sys.modules['deepseek_bridge']
     ai_transport_bridge.bridge_from_env = deepseek_bridge.bridge_from_env
@@ -106,6 +106,15 @@ class TranslationTests(unittest.TestCase):
 
 @unittest.skipUnless(RELEASE, 'RELEASE_DIR not set (production caller code needed)')
 class ProductionCallerTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        factory = patch.object(deepseek_bridge, 'bridge_from_env', deepseek_bridge.bridge_from_env)
+        factory.start()
+        self.addCleanup(factory.stop)
+
     def test_modelopener_rejects_non_openai_destination_and_unbridged_paths(self):
         ai_transport = install(FakeChat('{}'))
         opener = ai_transport.ModelOpener()

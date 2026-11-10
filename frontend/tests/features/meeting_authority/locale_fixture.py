@@ -2,7 +2,7 @@
 import os,sys,json,tempfile,threading,subprocess,importlib.util,hashlib
 from pathlib import Path
 from datetime import datetime,timedelta,timezone
-here=Path(__file__).resolve();repo=here.parents[4];ui=repo/'frontend';backend=repo/'backend';sys.path[:0]=[str(ui/'tests/features/mcp_lifecycle'),str(ui),str(backend),str(backend/'core')]
+here=Path(__file__).resolve();repo=here.parents[4];ui=repo/'frontend';backend=Path(os.environ.get('MCP_BACKEND_ROOT',repo if (repo/'core/assisthub_core/server.py').is_file() else repo/'backend')).resolve();sys.path[:0]=[str(ui/'tests/features/mcp_lifecycle'),str(ui),str(backend),str(backend/'core')]
 from fixture_support import chrome_binary,output_directory,wait_devtools
 from assisthub_core.server import CoreServer
 from assisthub_core.core_protocol import CoreClient,CoreSession,EnterpriseWatchClient
@@ -24,7 +24,8 @@ class ProfileVerifier:
 out=output_directory();chrome_bin=chrome_binary()
 source_files=['frontend/web/shell/enterprise.js','frontend/server/features/enterprise_access/feature.py','frontend/web/features/enterprise_meetings/actions.js','frontend/web/features/enterprise_meetings/intent_store.js','backend/deploy/mimi_cli/enterprise_service.py','backend/deploy/mimi_cli/invocation_authority.py','backend/core/assisthub_core/core_protocol.py','backend/core/assisthub_core/asr_completion.py']
 source_files += ['backend/core/assisthub_core/server.py','backend/core/assisthub_core/store.py','backend/core/assisthub_core/enterprise_meetings/actions.py','backend/core/assisthub_core/enterprise_meetings/minutes.py','backend/core/assisthub_core/enterprise_meetings/transcript.py','backend/deploy/mimi_cli/enterprise_native_context.py']
-def hashes():return {p:hashlib.sha256((repo/p).read_bytes()).hexdigest() for p in source_files}
+def hashes():
+ return {p:hashlib.sha256((backend/p.removeprefix('backend/') if p.startswith('backend/') else repo/p).read_bytes()).hexdigest() for p in source_files}
 before=hashes();(out/'runtime-identity.json').write_text(json.dumps({'pid':os.getpid(),'core_source':str(backend/'core/assisthub_core/server.py'),'app_source':str(ui/'server/app.py'),'python':sys.executable,'chrome':chrome_bin},indent=2));(out/'sources-before.json').write_text(json.dumps(before,indent=2))
 with tempfile.TemporaryDirectory(prefix='mtg-',dir='/tmp') as temp:
  root=Path(temp);key=b'x'*32;core=CoreServer(root/'db',root/'blobs',root/'public.sock',host_socket_path=root/'host.sock',service_scopes={},material_turn_verifier=ProfileVerifier(key));bindings=core.install_native_enterprise_bindings();deadline=datetime.now(timezone.utc)+timedelta(hours=1)

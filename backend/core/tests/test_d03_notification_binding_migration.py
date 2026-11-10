@@ -34,8 +34,8 @@ class NotificationBindingMigration(unittest.TestCase):
             c.execute("INSERT INTO finance_answer_bindings VALUES ('c','p','s',1,'r','digest','{}')")
 
     def test_fresh_and_upgrades_reopen_constraints(self):
-        self.assertEqual(contracts.SCHEMA_VERSION, 41)
-        self.assertEqual(MIGRATIONS[-1][0], 41)
+        self.assertEqual(contracts.SCHEMA_VERSION, 42)
+        self.assertEqual(MIGRATIONS[-1][0], 42)
         for version in (None, 36, 37):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as root:
                 self.db, self.blobs = Path(root)/'db', Path(root)/'blobs'
@@ -44,7 +44,7 @@ class NotificationBindingMigration(unittest.TestCase):
                     self.assertEqual(old.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], str(version))
                     self.seed(old, version); old.close()
                 s = Store(self.db, self.blobs); c = s.conn
-                self.assertEqual(c.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '41')
+                self.assertEqual(c.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '42')
                 if not version: self.seed(c, 38)
                 self.assertEqual(c.execute('SELECT count(*) FROM ui26_notification_native_bindings').fetchone()[0], 0)
                 self.assertEqual(c.execute('SELECT outbox_id FROM ui26_notifications').fetchone()[0], 'outbox')
@@ -83,6 +83,6 @@ class NotificationBindingMigration(unittest.TestCase):
                         self.assertIsNone(c.execute("SELECT name FROM sqlite_master WHERE name='finance_answer_bindings'").fetchone())
                     c.execute('DROP TABLE ui26_notification_native_bindings')
                 s = Store(self.db, self.blobs)
-                self.assertEqual(s.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '41')
+                self.assertEqual(s.conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0], '42')
                 with self.assertRaises(WriterLockError): Store(self.db, self.blobs)
                 s.close(); s = Store(self.db, self.blobs); s.close()

@@ -2,7 +2,7 @@
 
 用户已批准设计。GitHub前置指导的PR/commit见交付消息。从最新main开始，比对指导发布之后相关变化，不reset、不覆盖活跃分支。本指令由用户交给执行端后，才启动本轮仓库实现与隔离验证。
 
-先读根AGENTS.md、README.md、docs/architecture/REPOSITORY.md、LEAN_CORE.md、docs/program/NEXT.md，再读：
+先读根AGENTS.md、README.md、AGENTS.md、LEAN_CORE.md、docs/program/NEXT.md，再读：
 docs/plans/2026-10-03-parallel-workflow-vnext/CONTROL.md
 按其入口读WORKFLOW、CONTRACTS、IMPLEMENTATION和VALIDATION。不要重新做全社区调研，不把已批准决定再问一遍。
 

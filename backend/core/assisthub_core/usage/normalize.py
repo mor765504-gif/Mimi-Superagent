@@ -9,7 +9,9 @@ contracts.validate_usage() as-is (an unpriced/"unknown" record is valid).
 raw_usage is always kept verbatim (never summarized away) so a human or a
 later re-pricing pass can audit exactly what the provider returned.
 """
-from assisthub_core.contracts import USAGE_FIELDS
+import math
+
+from assisthub_core.contracts import USAGE_FIELDS, validate_usage_tokens
 
 __all__ = ["from_deepseek_usage", "from_generic_usage", "estimate_from_bytes", "openai_compatible_route"]
 
@@ -17,10 +19,19 @@ __all__ = ["from_deepseek_usage", "from_generic_usage", "estimate_from_bytes", "
 def _int_or_none(value):
     if value is None:
         return None
+    # Keep integer strings and integral floats accepted by older clients,
+    # but never truncate fractions or turn malformed measurements into zero.
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError("invalid token count: %r" % (value,))
+    if isinstance(value, float) and (not math.isfinite(value) or not value.is_integer()):
+        raise ValueError("invalid token count: %r" % (value,))
     try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
+        count = int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("invalid token count: %r" % (value,)) from exc
+    if count < 0:
+        raise ValueError("negative token count: %r" % (value,))
+    return count
 
 
 def _record(*, attempt_id, subsystem, provider, requested_model, response_model,
@@ -44,6 +55,7 @@ def _record(*, attempt_id, subsystem, provider, requested_model, response_model,
         pricing_version=None,
         raw_usage=raw_usage,
     )
+    validate_usage_tokens(rec)
     return rec
 
 
@@ -134,8 +146,12 @@ def estimate_from_bytes(byte_count, *, attempt_id, subsystem, provider,
     "known".
     """
     tokens = None
-    if byte_count is not None and bytes_per_token > 0:
-        tokens = max(1, -(-int(byte_count) // int(bytes_per_token)))  # ceil division
+    byte_count_value = _int_or_none(byte_count)
+    divisor = _int_or_none(bytes_per_token)
+    if divisor is None or divisor == 0:
+        raise ValueError("bytes_per_token must be a positive integer")
+    if byte_count_value is not None:
+        tokens = max(1, -(-byte_count_value // divisor))  # ceil division
     return _record(
         attempt_id=attempt_id, subsystem=subsystem, provider=provider,
         requested_model=requested_model, response_model=response_model,

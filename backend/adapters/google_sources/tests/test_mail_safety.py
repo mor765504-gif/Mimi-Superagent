@@ -11,6 +11,7 @@ from unittest.mock import patch
 from adapters.google_sources import gmail, uni_mail, watch
 from adapters.google_sources.llm import DeepSeek, ModelError
 from assisthub_core.store import Store
+from assisthub_core import contracts
 
 NOW = datetime(2026, 9, 30, 5, tzinfo=timezone.utc)
 
@@ -80,7 +81,11 @@ class Core:
         self.envelopes.append(envelope)
         if self.store:
             return self.store.ingest(envelope)
-        return {"status": "accepted"}
+        return contracts.validate_receipt({
+            "status": "accepted", "receipt_id": "fixture-%d" % len(self.envelopes),
+            "idempotency_key": envelope["idempotency_key"],
+            "content_hash": envelope["content_hash"], "recorded_at": NOW.isoformat(), "detail": None,
+        })
 
     def record_usage(self, usage):
         self.usage.append(usage)
