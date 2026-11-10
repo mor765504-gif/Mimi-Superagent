@@ -2,6 +2,8 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
+[中文产品知识体系（团队审稿）](docs/knowledge/README.md)：截至 2026-11-10（北京时间）的设计与证据说明，包含 PR #17 未合并补充。
+
 > Current candidate, not a finished release: see [scoped checks and known limitations](docs/PUBLICATION.md#current-candidate-and-known-limitations--当前候选与已知限制). Final combined source and the sanitized Mac package are not frozen or accepted. No download or release hash is available yet.
 
 ![Mimi](frontend/web/assets/mimi/default.png)
