@@ -441,6 +441,7 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'deploy/hermes/plugins/mimi_orchestration/__init__.py',
     'deploy/hermes/plugins/mimi_orchestration/gateway.py',
     'deploy/hermes/plugins/mimi_orchestration/runtime.py',
+    'deploy/hermes/plugins/mimi_orchestration/approval_runtime.py',
     'deploy/hermes/plugins/mimi_orchestration/native_bridge.py',
     'deploy/hermes/plugins/mimi_orchestration/native_executor.py',
     'deploy/hermes/plugins/mimi_orchestration/execution_port.py',

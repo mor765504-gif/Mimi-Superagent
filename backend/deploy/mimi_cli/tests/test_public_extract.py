@@ -215,10 +215,10 @@ print(json.dumps(origins, sort_keys=True))
                 (self.destination/'deploy/hermes/plugins'/plugin/name).read_bytes()
             for plugin,name in profile_members})
         # B15 + School leaves and current Core lifecycle dependencies.
-        # Frozen 173 Student leaves; context selection and approved-skill leaves are separate.
-        self.assertEqual(len(PATHS), 560)
+        # Frozen Student leaves plus context, approved skills and shared approval runtime.
+        self.assertEqual(len(PATHS), 561)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 567)
+        self.assertEqual(len(compiled), 569)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
