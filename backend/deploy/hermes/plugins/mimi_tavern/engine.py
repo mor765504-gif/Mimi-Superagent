@@ -102,6 +102,7 @@ class MimiContextEngine(ContextCompressor):
         self._persona_home: Optional[Path] = None
         self._bundle: Optional[Bundle] = None
         self._persona: Optional[PersonaSession] = None
+        self.last_report: Optional[Dict[str, Any]] = None
         self._warned: set = set()
 
     @property
@@ -115,32 +116,42 @@ class MimiContextEngine(ContextCompressor):
 
     # ---- lifecycle ----------------------------------------------------------------------
     def on_session_start(self, session_id: str, **kwargs: Any) -> None:
+        self.last_report = None
         super().on_session_start(session_id, **kwargs)
         try:
             self._start_persona(session_id, kwargs)
         except Exception as exc:
             self._persona = None
+            self._bundle = None
             self._warn_once("start", f"mimi_tavern disabled for session: {type(exc).__name__}: {exc}")
 
     def _start_persona(self, session_id: str, kwargs: Dict[str, Any]) -> None:
-        if kwargs.get("boundary_reason") == "compression" and self._persona is not None:
-            # Compression child: same conversation under a new id — carry the side state over.
-            from .state import state_path, save_state
-            self._persona.session_id = session_id
-            if self._persona.home:
-                self._persona.path = state_path(self._persona.home, session_id)
-                save_state(self._persona.path, self._persona.state)
-            return
         home = kwargs.get("hermes_home") or self._persona_home or self._init_home
         if not home:
             self._persona = None
             self._warn_once("home", "mimi_tavern: hermes_home unknown; persona assembly off")
             return
-        home = Path(home)
+        home = Path(home).expanduser().resolve()
         bundle_path = home / "persona" / "bundle.json"
-        if self._bundle is None or self._persona_home != home:
-            self._bundle = Bundle.load(bundle_path)
-            self._persona_home = home
+        # Inspect the target profile at session boundaries. An ordinary session
+        # sees disk updates; compression during a pending turn keeps its bundle.
+        bundle = Bundle.load(bundle_path)
+        previous = self._persona
+        if (kwargs.get("boundary_reason") == "compression" and previous is not None
+                and previous.home == home and previous.bundle.source_kind == "bundle_file"
+                and previous.bundle.profile_id == bundle.profile_id
+                and (previous.ws is not None
+                     or (previous.bundle.source_sha256 == bundle.source_sha256
+                         and previous.bundle.revision == bundle.revision))):
+            # Keep a pending turn's original bundle and workspace together. Never
+            # transplant its side state into a newly loaded bundle or another profile.
+            from .state import state_path, save_state
+            previous.session_id = session_id
+            previous.path = state_path(home, session_id)
+            save_state(previous.path, previous.state)
+            return
+        self._bundle = bundle
+        self._persona_home = home
         rt = self._bundle.runtime.get("planner") or {}
         self._persona = PersonaSession(
             self._bundle, home, session_id, est=_hermes_estimator(),
@@ -150,6 +161,7 @@ class MimiContextEngine(ContextCompressor):
             log=logger.warning)
 
     def on_session_reset(self) -> None:
+        self.last_report = None
         super().on_session_reset()
         if self._persona is not None:
             self._persona.reset()
@@ -157,18 +169,22 @@ class MimiContextEngine(ContextCompressor):
 
     def on_turn_complete(self, messages: List[Dict[str, Any]], usage: Dict[str, Any] = None,
                          **kwargs: Any) -> None:
+        ok = not kwargs.get("interrupted") and not kwargs.get("failed")
+        if not ok or self._persona is None:
+            self.last_report = None
         if self._persona is None:
             return None
-        ok = not kwargs.get("interrupted") and not kwargs.get("failed")
         try:
             self._persona.complete(succeeded=ok, turn_id=kwargs.get("turn_id"))
         except Exception as exc:
+            self.last_report = None
             self._warn_once("complete", f"mimi_tavern on_turn_complete failed: {exc}")
         return None
 
     def select_context(self, request_messages: List[Dict[str, Any]], *,
                        conversation_messages: List[Dict[str, Any]] = None,
                        incoming_message: Dict[str, Any] = None, budget_tokens: int = 0):
+        self.last_report = None
         if self._persona is None:
             return None
         try:
@@ -190,4 +206,5 @@ class MimiContextEngine(ContextCompressor):
         finally:
             self._persona, self._bundle = persona, bundle
         clone._bundle = bundle  # immutable, shared; session state is never shared
+        clone.last_report = None
         return clone

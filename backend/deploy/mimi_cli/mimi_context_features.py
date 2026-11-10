@@ -27,7 +27,7 @@ def component_hash(directory):
     return h.hexdigest()
 
 
-def install_plugins(home, source):
+def install_plugins(home, source, *, names=PLUGINS):
     """Install managed plugins, refusing to overwrite unrecorded user changes.
 
     Existing unmanaged copies are adopted only if identical. Replaced managed
@@ -41,11 +41,13 @@ def install_plugins(home, source):
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     if not isinstance(manifest, dict):
         raise ValueError('plugin_manifest_invalid')
-    if any(not (source / name).is_dir() for name in PLUGINS):
+    if any(name not in (*PLUGINS, 'mimi_skills') for name in names):
+        raise ValueError('unknown_owned_plugin')
+    if any(not (source / name).is_dir() for name in names):
         raise ValueError('plugin_source_missing')
-    desired = {name: component_hash(source / name) for name in PLUGINS}
+    desired = {name: component_hash(source / name) for name in names}
     # Preflight the entire set before modifying any component.
-    for name in PLUGINS:
+    for name in names:
         target = plugins / name
         if target.is_symlink():
             raise ValueError('plugin_symlink_not_allowed')
@@ -55,7 +57,7 @@ def install_plugins(home, source):
                 raise ValueError('plugin_local_changes:' + name)
     backup_root = home / 'mimi-context-plugin-backups'
     backup_root.mkdir(mode=0o700, exist_ok=True)
-    for name in PLUGINS:
+    for name in names:
         target = plugins / name
         if target.exists() and component_hash(target) == desired[name]:
             continue
@@ -82,11 +84,11 @@ def install_plugins(home, source):
                 raise
         finally:
             if stage.exists(): shutil.rmtree(stage)
-    observed = {name: component_hash(plugins / name) for name in PLUGINS}
+    observed = {name: component_hash(plugins / name) for name in names}
     fd, temp = tempfile.mkstemp(prefix='.mimi-context-', dir=home)
     try:
         with os.fdopen(fd, 'w') as out:
-            json.dump(observed, out, sort_keys=True)
+            json.dump({**manifest, **observed}, out, sort_keys=True)
             out.flush(); os.fsync(out.fileno())
         os.replace(temp, manifest_path)
     finally:
@@ -128,7 +130,7 @@ def _write_private(path, data):
         if os.path.exists(temp): os.unlink(temp)
 
 
-def prepare_profiles(home, distribution, host_socket, grant, owner_user_id='owner'):
+def prepare_profiles(home, distribution, host_socket, grant, owner_user_id='owner', *, skill_views=None):
     """Prepare two owned native homes before importing native plugins.
 
     `grant` must be the exact actual Core owner-memory grant. Existing persona
@@ -166,6 +168,14 @@ def prepare_profiles(home, distribution, host_socket, grant, owner_user_id='owne
                      'persona/bundle.json': (tmp/'out/default/bundle.json').read_bytes(),
                      'persona_manifest.json': (tmp/'out/default/persona_manifest.json').read_bytes()}
     homes = {'default': home, 'ai-daily': home/'profiles/ai-daily'}
+    skill_views = {} if skill_views is None else dict(skill_views)
+    if set(skill_views) - set(homes):
+        raise ValueError('managed_skill_profiles_invalid')
+    # A missing external directory is cached as absent by native discovery.
+    # The host prepares the fixed P6 views before any native module is loaded.
+    for view in skill_views.values():
+        if not isinstance(view, Path) or not view.is_absolute() or view.is_symlink() or not view.is_dir():
+            raise ValueError('managed_skill_view_not_prepared')
     homes['ai-daily'].mkdir(mode=0o700, parents=True, exist_ok=True)
     configs = {}
     for name, profile_home in homes.items():
@@ -194,7 +204,8 @@ def prepare_profiles(home, distribution, host_socket, grant, owner_user_id='owne
     # Authority exists before plugin selection is enabled.
     for name, profile_home in homes.items():
         config = configs[name]
-        hashes = install_plugins(profile_home, distribution/'deploy/hermes/plugins')
+        owned_plugins = (*PLUGINS, 'mimi_skills') if name in skill_views else PLUGINS
+        hashes = install_plugins(profile_home, distribution/'deploy/hermes/plugins', names=owned_plugins)
         if name == 'default':
             for filename, data in artifacts.items():
                 path = profile_home/filename
@@ -220,6 +231,34 @@ def prepare_profiles(home, distribution, host_socket, grant, owner_user_id='owne
         disabled = plugins.setdefault('disabled', [])
         if not isinstance(enabled, list) or not isinstance(disabled, list): raise ValueError('native_plugins_list_required')
         wanted = [p for p in PLUGINS if name == 'default' or p != 'mimi_tavern']
+        managed = config.pop('mimi_skills', {})
+        if not isinstance(managed, dict) or set(managed) - {'view'}:
+            raise ValueError('managed_skill_config_conflict')
+        skills = config.setdefault('skills', {})
+        external = skills.get('external_dirs')
+        # Pinned Hermes accepts either one directory string or a list. Keep
+        # that existing search configuration when adding/removing our view.
+        if isinstance(external, str): external = [external]
+        external = [str(p).strip() for p in external if str(p).strip()] if isinstance(external, list) else []
+        skills['external_dirs'] = external
+        previous_view = managed.get('view')
+        if previous_view is not None:
+            external[:] = [path for path in external if path != previous_view]
+        entries = plugins.setdefault('entries', {})
+        if not isinstance(entries, dict):
+            raise ValueError('native_plugin_entries_required')
+        if name in skill_views:
+            view = str(skill_views[name])
+            if view not in external: external.append(view)
+            config['mimi_skills'] = {'view': view}
+            entry = entries.setdefault('mimi_skills', {})
+            if not isinstance(entry, dict) or entry.get('allow_tool_override') is False:
+                raise ValueError('managed_skill_override_conflict')
+            entry['allow_tool_override'] = True
+            wanted.append('mimi_skills')
+        elif previous_view is not None:
+            enabled[:] = [p for p in enabled if p != 'mimi_skills']
+            entries.pop('mimi_skills', None)
         if set(wanted) & set(disabled): raise ValueError('required_plugin_disabled')
         for plugin in wanted:
             if plugin not in enabled: enabled.append(plugin)

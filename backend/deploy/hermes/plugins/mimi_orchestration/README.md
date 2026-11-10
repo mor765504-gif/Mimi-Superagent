@@ -149,3 +149,28 @@ reattachment or blind replay. Same-host writer takeover retains live handles.
 Host shutdown stops owned subprocesses; mere scheduler takeover does not. Result
 exit status, verifier success and process-group quiet are independent facts.
 Existing short native tool/MCP paths are not intercepted by this delivery.
+
+### Required upstream result inputs
+
+Current dependency results now enter the existing immutable task inbox with their
+task/revision/attempt/result identities, receipt and result reference. A summary
+is copied only from the matching native completion event. An artifact reference
+without a summary is explicitly `reference_only`; this does not assert that the
+artifact body was read. The source task must still belong to the same principal
+and scope, and its result must satisfy the dependency's current revision/gate.
+
+These inputs are required in the same InputAdapter request/response evidence as
+an amendment. Scheduling, persistence and a child claiming it read a result are
+insufficient: actual final request inclusion and an observed response are needed
+before tools or a result can acknowledge that basis. This is structural evidence
+of delivery, not a guarantee of semantic understanding or result correctness;
+the declared result verifier remains separate. Upstream amendments invalidate the
+old basis. The internal `dependency:` message namespace cannot be supplied by
+public append/amend commands, and pre-upgrade collisions fail closed.
+
+The current process adapter cannot acknowledge required inputs. A process task
+with required dependencies or amendments therefore waits with `WAIT_CAPABILITY`
+and `executor_required_input_unsupported` **before** reserving resources. It does
+not block independent process jobs. A process result can still supply a native
+Hermes downstream task through the existing InputAdapter. No new process input
+protocol, claimed model consumption, database or scheduler is introduced.

@@ -356,7 +356,7 @@ class RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = ProcessTests.asyncSetUp
     asyncTearDown = ProcessTests.asyncTearDown
     make = ProcessTests.make
-    async def test_real_process_dag_uses_original_runtime_and_result_verifier(self):
+    async def test_process_dependency_refuses_unconsumed_input_without_starving_independent_work(self):
         from mimi_orchestration.runtime import Runtime
         from mimi_orchestration.store import Store
         from mimi_orchestration.executor_router import ExecutorRouter
@@ -373,16 +373,20 @@ class RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         runtime.adapter=ExecutorRouter(store,Native(),a)
         ctx=dict(principal_ref='owner',scope_ref='chat',origin_event_id='m',writer_epoch=epoch)
         nodes=[dict(node_key=x,goal=x,context_refs=[],result_rule={'kind':'native_check','name':'native_summary_equals','expected':x},
-                    execution_profile_ref='exec:test',environment_ref='work',resource_claims={'process-slots':1}) for x in ('A','B')]
+                    execution_profile_ref='exec:test',environment_ref='work',resource_claims={'process-slots':1}) for x in ('A','B','C')]
         reply=runtime.submit_plan(ctx,'request',1,nodes,[dict(upstream='A',downstream='B',required_revision=1)])
         self.assertEqual(reply['outcome'],'ACCEPTED')
         for _ in range(200):
             await runtime.pump()
-            if all(store.get('tasks',tid)['disposition']=='SATISFIED' for tid in reply['refs'].values()):break
+            if all(store.get('tasks',reply['refs'][key])['disposition']=='SATISFIED' for key in ('A','C')):break
             await asyncio.sleep(.01)
-        self.assertTrue(all(store.get('tasks',tid)['disposition']=='SATISFIED' for tid in reply['refs'].values()))
+        self.assertTrue(all(store.get('tasks',reply['refs'][key])['disposition']=='SATISFIED' for key in ('A','C')))
+        downstream=store.get('tasks',reply['refs']['B'])
+        self.assertEqual(downstream['waiting_reason'],'WAIT_CAPABILITY')
+        self.assertIsNone(downstream['current_attempt'])
+        self.assertEqual(downstream['repair_needed']['kind'],'executor_required_input_unsupported')
         self.assertEqual(len(b.tickets),2)
-        for tid in reply['refs'].values():
+        for tid in (reply['refs']['A'],reply['refs']['C']):
             attempt=store.get('attempts',store.get('tasks',tid)['current_attempt'])
             self.assertTrue(attempt['quiet'])
             self.assertEqual(attempt['native_ref']['backend_kind'],'process')
@@ -397,6 +401,47 @@ class RuntimeIntegrationTests(unittest.IsolatedAsyncioTestCase):
             reply=await a.ensure_started(str(change),{},dict(binding,**change))
             self.assertEqual(reply['status'],'WAIT_CAPABILITY')
         self.assertEqual(b.tickets,{})
+
+    async def test_actual_process_result_is_carried_to_native_downstream(self):
+        from mimi_orchestration.runtime import Runtime
+        from mimi_orchestration.store import Store
+        from mimi_orchestration.executor_router import ExecutorRouter
+        from mimi_orchestration.gateway import HostPolicy
+        p,b,a,binding=self.make('import sys; print(sys.stdin.read())')
+        store=Store(self.db);epoch=store.acquire_writer('process-to-native')
+        def resolve(task):
+            return (dict(p.descriptor(),resource_capacities={'process-slots':1})
+                    if task['execution_profile_ref']=='exec:test' else {'resource_capacities':{'cpu':1}})
+        runtime=Runtime(store,None,writer_epoch=epoch,resolve_binding=resolve,
+            verifiers={'native_summary_equals':HostPolicy._summary_equals},interval=.01)
+        a.record_native_event=runtime.record_native_event
+        class Native:
+            async def ensure_started(self,attempt_id,basis,binding):
+                return {'status':'BOUND','native_ref':{'session_id':attempt_id}}
+            async def observe(self,*args):return {'status':'RUNNING'}
+            async def recovery_snapshot(self,*args):return {'events':[]}
+            async def deliver(self,*args):return {'status':'QUEUED'}
+        runtime.adapter=ExecutorRouter(store,Native(),a)
+        ctx=dict(principal_ref='owner',scope_ref='chat',origin_event_id='m',writer_epoch=epoch)
+        nodes=[dict(node_key=key,goal=key,context_refs=[],result_rule={'kind':'native_check',
+            'name':'native_summary_equals','expected':key},execution_profile_ref=profile,
+            environment_ref='work',resource_claims={resource:1})
+            for key,profile,resource in [('process-source','exec:test','process-slots'),('native-reader','inherit','cpu')]]
+        reply=runtime.submit_plan(ctx,'handoff',1,nodes,[dict(upstream='process-source',downstream='native-reader')])
+        for _ in range(200):
+            await runtime.pump()
+            downstream=store.get('tasks',reply['refs']['native-reader'])
+            if downstream['current_attempt']:break
+            await asyncio.sleep(.01)
+        self.assertIsNotNone(downstream['current_attempt'])
+        source=store.get('tasks',reply['refs']['process-source'])
+        self.assertEqual(source['disposition'],'SATISFIED')
+        item=runtime.pending_inputs(downstream['current_attempt'])[0]
+        self.assertEqual(item['kind'],'dependency_result')
+        self.assertEqual(item['content_ref']['summary'],'process-source')
+        self.assertEqual(item['content_ref']['result_id'],source['result_id'])
+        self.assertEqual(len(b.tickets),1)
+        await runtime.close()
 
 
 if __name__ == '__main__':
