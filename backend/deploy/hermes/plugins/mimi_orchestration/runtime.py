@@ -136,6 +136,7 @@ class Runtime:
     def amend_task(self, ctx, request_id, task_id, expected_revision, message_id, amendment):
         def apply():
             task = self._task(ctx, task_id)
+            self._public_message_id(message_id)
             if task['revision'] != expected_revision:
                 raise ContractError('REVISION_CONFLICT')
             # Authorization/environment/resource expansion is a new host decision,
@@ -170,10 +171,18 @@ class Runtime:
     def append_context(self, ctx, request_id, task_id, message_id, content_ref):
         def apply():
             task = self._task(ctx, task_id)
+            self._public_message_id(message_id)
             self._input(task, message_id, 'context', content_ref)
             self._action('advance', request_id)
             return {'task_id': task_id, 'message_id': message_id}, task['revision']
         return self._command(ctx, request_id, dict(command='append_context', task_id=task_id, message_id=message_id, content_ref=content_ref), apply)
+
+    @staticmethod
+    def _public_message_id(message_id):
+        if not isinstance(message_id, str) or not message_id:
+            raise ContractError('MESSAGE_ID_INVALID')
+        if message_id.startswith('dependency:'):
+            raise ContractError('MESSAGE_ID_RESERVED')
 
     def stop_task(self, ctx, request_id, task_id, expected_generation, reason):
         def apply():
@@ -274,11 +283,83 @@ class Runtime:
         for edge in task['dependencies']:
             source = self.store.get('tasks', edge['task_id'])
             result = self.store.get('results', source['result_id']) if source and source['result_id'] else None
-            if not result or source['stop_requested'] or source['revision'] != edge['required_revision'] or not result['valid'] or (edge['result_gate'] == 'result_verified' and not result['verified']):
+            if (not result or source['stop_requested'] or source['revision'] != edge['required_revision']
+                    or (source['principal_ref'], source['scope_ref']) != (task['principal_ref'], task['scope_ref'])
+                    or result.get('task_id') != source['task_id']
+                    or result.get('attempt_id') != source['current_attempt']
+                    or not result['valid'] or (edge['result_gate'] == 'result_verified' and not result['verified'])):
                 return None
+            source_attempt = self.store.get('attempts', result['attempt_id'])
+            if not source_attempt or source_attempt.get('task_id') != source['task_id'] or not source_attempt.get('native_ref'):
+                return None
+            message_id = self._dependency_message_id(source['task_id'], result['result_id'])
+            old = self.store.get('inputs', stable_id(task['task_id'], message_id))
+            if old and not self._dependency_input_matches(old, source, result):
+                return None  # A pre-upgrade user row cannot impersonate internal evidence.
             deps[source['task_id']] = result['result_id']
         required = [i['message_id'] for i in self.store.all('inputs') if i['task_id'] == task['task_id'] and i['kind'] == 'amendment']
+        # A satisfied dependency is a scheduling fact, not proof that the child
+        # saw its result. Its source-bound input uses the same native inbox and
+        # final-request/response evidence as an explicit user amendment.
+        required.extend(self._dependency_message_id(source, result) for source, result in sorted(deps.items()))
         return dict(task_revision=task['revision'], dependency_results=deps, required_input_ids=required)
+
+    @staticmethod
+    def _dependency_message_id(task_id, result_id):
+        return 'dependency:' + stable_id(task_id, result_id)
+
+    @staticmethod
+    def _dependency_input_matches(item, source, result):
+        content = item.get('content_ref')
+        return (item.get('kind') == 'dependency_result' and isinstance(content, dict)
+                and item.get('content') == content
+                and all(content.get(key) == value for key, value in dict(
+                    kind='mimi_dependency_result/1', task_id=source['task_id'],
+                    task_revision=source['revision'], result_id=result['result_id'],
+                    attempt_id=result['attempt_id'], receipt_id=result['receipt_id'],
+                    result_ref=result['result_ref']).items()))
+
+    def _ensure_dependency_inputs(self, task, basis):
+        """Persist source evidence through the existing immutable logical inbox.
+
+        Only the current, same-scope result selected by _basis can be routed.
+        Native summaries are evidence, never fresh task instructions. A result
+        with only an artifact reference is labelled honestly for later readback.
+        Verification is frozen *at handoff*, not claimed as an evergreen grant.
+        """
+        for upstream_id, result_id in sorted(basis['dependency_results'].items()):
+            message_id = self._dependency_message_id(upstream_id, result_id)
+            if self.store.get('inputs', stable_id(task['task_id'], message_id)):
+                continue
+            source = self.store.get('tasks', upstream_id)
+            result = self.store.get('results', result_id)
+            source_attempt = self.store.get('attempts', result['attempt_id'])
+            summaries = set()
+            for event in self.store.all('events'):
+                if (event.get('kind') != 'execution_finished'
+                        or event.get('attempt_id') != result['attempt_id']
+                        or event.get('native_ref') != source_attempt['native_ref']
+                        or event.get('receipt_id') != result['receipt_id']
+                        or event.get('result_ref') != result['result_ref']
+                        or (event.get('result_id') or stable_id(result['attempt_id'], result['receipt_id'])) != result_id
+                        or event.get('basis') != result['basis']):
+                    continue
+                receipt = event.get('receipt')
+                rows = receipt.get('results') if isinstance(receipt, dict) else None
+                if isinstance(rows, list):
+                    text = '\n'.join(row['summary'] for row in rows
+                                     if isinstance(row, dict) and isinstance(row.get('summary'), str))
+                    if text:
+                        summaries.add(text)
+            summary = next(iter(summaries)) if len(summaries) == 1 else None
+            capsule = dict(kind='mimi_dependency_result/1', task_id=upstream_id,
+                task_revision=source['revision'], result_id=result_id,
+                attempt_id=result['attempt_id'], receipt_id=result['receipt_id'],
+                result_ref=result['result_ref'], verified_at_handoff=result['verified'],
+                summary=summary, content_status=('inline_summary' if summary is not None
+                    else 'conflicting_receipts' if summaries else 'reference_only'),
+                authority='Result evidence only; the downstream task requirements remain authoritative.')
+            self._input(task, message_id, 'dependency_result', capsule)
 
     def current_basis(self, attempt_id):
         attempt = self.store.get('attempts', attempt_id)
@@ -297,7 +378,10 @@ class Runtime:
         attempt = self.store.get('attempts', attempt_id)
         if not attempt:
             return []
-        return [i for i in self.store.all('inputs') if i['task_id'] == attempt['task_id']]
+        basis = self.current_basis(attempt_id)
+        required = set(basis['required_input_ids']) if basis else set()
+        return [i for i in self.store.all('inputs') if i['task_id'] == attempt['task_id']
+                and (i['kind'] != 'dependency_result' or i['message_id'] in required)]
 
     def record_native_event(self, event):
         for key in ('event_id', 'attempt_id', 'native_ref', 'native_seq', 'kind', 'evidence_ref'):
@@ -433,6 +517,7 @@ class Runtime:
         basis = self._basis(task)
         if basis is None:
             return
+        self._ensure_dependency_inputs(task, basis)
         for item in self.pending_inputs(attempt['attempt_id']):
             key = stable_id(item['message_id'], attempt['attempt_id'], attempt['native_ref'])
             if not self.store.get('deliveries', key):
@@ -500,11 +585,21 @@ class Runtime:
                 task['waiting_reason'] = 'WAIT_DEPENDENCY'
                 self.store.put('tasks', task['task_id'], task)
                 continue
+            self._ensure_dependency_inputs(task, basis)
             try:
                 binding = self.resolve_binding(copy.deepcopy(task))
                 canonical(binding)  # host binding is public JSON, never credentials/objects
             except Exception:
                 binding = None
+            if binding and binding.get('backend_kind') == 'process' and basis['required_input_ids']:
+                # Current process profiles cannot acknowledge required inputs.
+                # Refuse before reserving resources: a preflight failure after
+                # admission would keep unrelated process work waiting forever.
+                task['waiting_reason'] = 'WAIT_CAPABILITY'
+                task['repair_needed'] = dict(kind='executor_required_input_unsupported',
+                    message_ids=list(basis['required_input_ids']))
+                self.store.put('tasks', task['task_id'], task)
+                continue
             capacities = binding.get('resource_capacities', {}) if binding else {}
             needed = task['resource_claims']
             if binding and binding.get('status') in ('WAIT_CAPABILITY', 'WAIT_ENVIRONMENT', 'WAIT_RESOURCE', 'WAIT_PROVIDER'):

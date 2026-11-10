@@ -14,6 +14,22 @@ The native script's Python entry is `patch(root)`; the other three expose
 `apply_patch(root)`. Every script also accepts the source root on its CLI. This
 repository change does not install/restart a production service.
 
+Managed-child approval scopes and their ContextVars live in the installed
+`mimi_orchestration.approval_runtime` module. Native child execution must not
+import the repository-only `deploy` namespace. The full CLI distribution also
+ships this leaf; both supported import names for `patch_hermes_approval` lazily
+use the same runtime state. The patch script can still transform a source copy
+before the plugin is installed.
+
+The official `deploy/gha/mimi-vnext-deploy.sh` runs its staged-plugin preflight
+before draining or stopping the gateway. A fresh `-I -S -B` interpreter executes
+the ordinary managed-child path from the extracted plugin, with a controlled
+callback and empty process registry. It checks child approval isolation, parent
+state restoration and the finished/quiet receipt without a source checkout,
+site-packages or a provider. The existing real DS A→C canary remains a separate
+post-install check; the offline preflight does not certify live approvals or
+provider success.
+
 Register this directory through Hermes' normal plugin discovery and include
 `mimi_orchestration` in the applicable existing platform tool allowlist. The six
 `mimi_*` tools obtain authority from the native gateway turn, never tool JSON.
@@ -67,6 +83,22 @@ and new patches. Run:
 python -m pytest deploy/hermes/plugins/mimi_orchestration/tests \
   deploy/hermes/test_patch_hermes_orchestration_{schema,native,input,gateway}.py -q
 ```
+
+The packaging regression needs no native checkout. From the repository root:
+
+```sh
+PYTHONPATH=backend:backend/deploy/hermes/plugins python -m pytest -q \
+  backend/deploy/hermes/plugins/mimi_orchestration/tests/test_approval_runtime.py \
+  backend/deploy/gha/tests/test_mimi_vnext_preflight.py
+```
+
+It covers ordinary and interactive child execution from an isolated installation,
+both legacy patch import names, successful and exceptional scope
+cleanup, foreign-lineage rejection, standalone patch idempotency, missing
+runtime files, the original lazy `deploy` import, `.pth` pollution and accidental
+database access. The service-user launcher test forwards the real command under
+the test UID; production PAM configuration and cross-UID access need the actual
+deployment environment.
 
 The gateway integration test uses actual GatewayRunner, SessionDB, AIAgent child
 construction, native async delegation and request/input hooks. Its provider
@@ -149,3 +181,28 @@ reattachment or blind replay. Same-host writer takeover retains live handles.
 Host shutdown stops owned subprocesses; mere scheduler takeover does not. Result
 exit status, verifier success and process-group quiet are independent facts.
 Existing short native tool/MCP paths are not intercepted by this delivery.
+
+### Required upstream result inputs
+
+Current dependency results now enter the existing immutable task inbox with their
+task/revision/attempt/result identities, receipt and result reference. A summary
+is copied only from the matching native completion event. An artifact reference
+without a summary is explicitly `reference_only`; this does not assert that the
+artifact body was read. The source task must still belong to the same principal
+and scope, and its result must satisfy the dependency's current revision/gate.
+
+These inputs are required in the same InputAdapter request/response evidence as
+an amendment. Scheduling, persistence and a child claiming it read a result are
+insufficient: actual final request inclusion and an observed response are needed
+before tools or a result can acknowledge that basis. This is structural evidence
+of delivery, not a guarantee of semantic understanding or result correctness;
+the declared result verifier remains separate. Upstream amendments invalidate the
+old basis. The internal `dependency:` message namespace cannot be supplied by
+public append/amend commands, and pre-upgrade collisions fail closed.
+
+The current process adapter cannot acknowledge required inputs. A process task
+with required dependencies or amendments therefore waits with `WAIT_CAPABILITY`
+and `executor_required_input_unsupported` **before** reserving resources. It does
+not block independent process jobs. A process result can still supply a native
+Hermes downstream task through the existing InputAdapter. No new process input
+protocol, claimed model consumption, database or scheduler is introduced.

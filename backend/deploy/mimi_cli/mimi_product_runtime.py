@@ -20,6 +20,7 @@ class ProductRuntime:
         self.frontend = Path(frontend_root).expanduser().resolve()
         self.config_path = Path(config_path).expanduser().resolve()
         self.core = self.invocation = self.attached = self.kernel = self.enterprise = None
+        self.skills = None
         self.loop = self.thread = self.ui_cleanup = self.routines = self.meeting_cleanup = self.connection_cleanup = self.workshop_cleanup = self.native_browser_bridge = self.inbox_cleanup = self.asr_ordinary = self.asr_meeting = self.ingress_drain = self.link_mount = self.org_cleanup = None
         self.materials_mount = None
         self.monitor_cleanup = None
@@ -131,7 +132,9 @@ class ProductRuntime:
             execution_catalog = load_execution(root/'execution-gateway.json', workspace)
             grant = dict(owner_ref='owner', scope='shared', read=True, write=True)
             from .mimi_context_features import prepare_profiles
-            prepare_profiles(home, backend, root/'host.sock', grant)
+            from .mimi_skill_features import SkillRuntime
+            self.skills = SkillRuntime.load(root, home, kernel)
+            prepare_profiles(home, backend, root/'host.sock', grant, skill_views=self.skills.views)
             # Later MCP projection must retain the prepared context and memory settings.
             projection = yaml.safe_load(config_file.read_text())
             execution_catalog.project(projection)
@@ -211,11 +214,13 @@ class ProductRuntime:
                     verifier_for=verifier_for, clock=clock, is_asr_material=is_asr_material)
             self.core = CoreServer(root/'core.db', root/'blobs', root/'core.sock',
                 host_socket_path=root/'host.sock', tool_owner_ref='owner', tool_scope='shared',
-                memory_bindings={'owner-memory':grant}, material_turn_verifier=router or self.enterprise.material_turn_verifier)
+                memory_bindings={'owner-memory':grant}, material_turn_verifier=router or self.enterprise.material_turn_verifier,
+                release_factory=self.skills.release_factory(self.enterprise.material_turn_verifier))
             from assisthub_core.ui26_owned_socket_recovery import OwnedSocketRecovery
             recovery = OwnedSocketRecovery(self.core, root)
             self.core.services.mimi_socket_recovery = recovery
             self.enterprise.bind_core(self.core, media_verifier=router) if router is not None else self.enterprise.bind_core(self.core)
+            self.skills.bind(self.core)
             if asr_model is not None:
                 from adapters.multimodal.production import MMJobStore
                 materials_root = root/'materials'; materials_root.mkdir(mode=0o700, exist_ok=True)
@@ -787,6 +792,8 @@ class ProductRuntime:
             self.enterprise.close(); self.enterprise = None
         if self.kernel is not None:
             self._async(self.kernel.close()); self.kernel = None
+        if self.skills is not None:
+            self.skills.close(); self.skills = None
         if self.loop is not None:
             self.loop.call_soon_threadsafe(self.loop.stop); self.thread.join(); self.loop.close()
             self.loop = self.thread = None

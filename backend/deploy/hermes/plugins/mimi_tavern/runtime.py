@@ -9,6 +9,7 @@ and each API request is rebuilt from the host's original list (nothing accumulat
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -50,6 +51,8 @@ class Bundle:
     revision: str
     examples_header: str
     raw: Dict[str, Any]
+    source_sha256: str = ""
+    source_kind: str = "in_memory"
 
     @property
     def profile_id(self) -> str:
@@ -61,12 +64,20 @@ class Bundle:
 
     @classmethod
     def from_json(cls, obj: Dict[str, Any]) -> "Bundle":
+        source = json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return cls(card=parse_card(obj["card"]), overlay=obj["overlay"], runtime=obj["runtime"],
-                   revision=obj["persona_revision"], examples_header=obj.get("examples_header", ""), raw=obj)
+                   revision=obj["persona_revision"], examples_header=obj.get("examples_header", ""), raw=obj,
+                   source_sha256=hashlib.sha256(source).hexdigest())
 
     @classmethod
     def load(cls, path: Path) -> "Bundle":
-        return cls.from_json(json.loads(Path(path).read_text(encoding="utf-8")))
+        # Hash the exact bytes parsed, including same-revision edits. A separate
+        # file read for the digest could describe a different deployment.
+        source = Path(path).read_bytes()
+        bundle = cls.from_json(json.loads(source.decode("utf-8")))
+        bundle.source_sha256 = hashlib.sha256(source).hexdigest()
+        bundle.source_kind = "bundle_file"
+        return bundle
 
 
 # ---- tool evidence ----------------------------------------------------------------------
@@ -172,6 +183,12 @@ class PersonaSession:
                                               bundle.revision, bundle.mode_id)
         self.path = state_path(self.home, session_id) if self.home else None
         self.state = load_state(self.path, initial) if self.path else initial
+        # load_state already checks schema, character and profile compatibility.
+        # Revision changes preserve continuity, while making the rebind explicit.
+        self.state_revision = {"previous": self.state.persona_revision, "current": bundle.revision,
+                               "changed": self.state.persona_revision != bundle.revision,
+                               "policy": "preserve_compatible_state"}
+        self.state.persona_revision = bundle.revision
         planner_cfg = bundle.runtime.get("planner") or {}
         self.planner_enabled = bool(planner_cfg.get("enabled")) and bool(bundle.overlay.get("planner_enabled"))
         self.planner = Planner(planner_call, log) if (self.planner_enabled and planner_call) else None
@@ -246,7 +263,14 @@ class PersonaSession:
             window_examples_header=self.bundle.overlay.get("examples_header", ""), est=self.est)
         if compiled is not None:
             compiled.report.update({"turn_number": ws.turn_number, "compile_calls": ws.compile_calls,
-                                    "skipped": sel.skipped, "facts": facts})
+                                    "skipped": sel.skipped, "facts": facts,
+                                    "profile_id": self.bundle.profile_id, "session_id": self.session_id,
+                                    "persona_revision": self.bundle.revision,
+                                    "bundle_sha256": self.bundle.source_sha256,
+                                    "bundle_source": self.bundle.source_kind,
+                                    "state_revision": dict(self.state_revision),
+                                    # The host has not acknowledged inclusion or acceptance.
+                                    "evidence_stage": "compiled"})
         return compiled
 
     # -- lifecycle --

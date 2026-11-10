@@ -1,0 +1,59 @@
+name: Context and approved skills
+on:
+  pull_request:
+    paths:
+      - 'backend/core/**'
+      - 'backend/deploy/hermes/plugins/mimi_orchestration/**'
+      - 'backend/deploy/hermes/plugins/mimi_memory/**'
+      - 'backend/deploy/hermes/plugins/mimi_skills/**'
+      - 'backend/deploy/hermes/plugins/mimi_tavern/**'
+      - 'backend/deploy/hermes/persona/**'
+      - 'backend/deploy/mimi_cli/**'
+      - 'backend/tests/test_mimi_skills*.py'
+      - '.github/workflows/context-governance.yml'
+permissions:
+  contents: read
+concurrency:
+  group: context-governance-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: NousResearch/hermes-agent
+          ref: c07501ec411b5364e5b12b7258c25a6a4c758545
+          path: _hermes
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest==9.0.2 pytest-asyncio==1.3.0 pypdf==5.9.0 python-dotenv==1.2.4 -r frontend/requirements.txt
+      - name: Core authority, selection, P6 consumption, persona lifecycle and installed imports
+        env:
+          PYTHONPATH: _hermes:backend:backend/core:backend/deploy/hermes/plugins:backend/deploy/hermes/plugins/mimi_memory/tests
+        run: |
+          python -m pytest -q -o asyncio_default_fixture_loop_scope=function \
+            backend/core/tests/test_context.py \
+            backend/core/tests/test_context_scope.py \
+            backend/core/tests/test_ui26_mimi_memory.py \
+            backend/core/tests/test_memory_selection.py \
+            backend/deploy/hermes/plugins/mimi_memory/tests/test_provider.py \
+            backend/tests/ui26/mimi_memory/test_native_interface.py \
+            backend/core/tests/test_skill_release.py \
+            backend/core/tests/test_skills_release_runtime.py \
+            backend/core/tests/test_skills_visibility_startup.py \
+            backend/adapters/secretary_school/tests/test_skill_candidates.py \
+            backend/adapters/secretary_school/tests/test_publisher.py \
+            backend/tests/test_mimi_skills.py \
+            backend/tests/test_mimi_skills_native.py \
+            backend/tests/test_mimi_skills_runtime.py \
+            backend/deploy/hermes/persona/tests/test_persona_runtime.py \
+            backend/deploy/hermes/persona/tests/test_persona_observation.py \
+            backend/deploy/mimi_cli/tests/test_mimi_context_features.py \
+            backend/deploy/mimi_cli/tests/test_context_payload.py

@@ -1,5 +1,28 @@
 # 秘秘当前候选与验收 / Mimi candidate and acceptance
 
+## 2026-11-10 successor implementation / 后续接线改造
+
+The user authorized implementation of the context/governance proposals against
+`1dd86db66894ecabcd518be1e5cb1aac8d9fc462`, the current `release/mimi-rc-20261105`
+source candidate. The focused [implementation record](../plans/2026-11-10-context-governance-wiring.md)
+links its scope and verification boundaries. This adds source changes and affected
+regressions; it does not replace the retained acceptance table below or mark RC5,
+physical Mac, final sanitized release or production deployment complete.
+
+Implemented: current-turn memory selection with source/budget reporting, existing
+P6 publication authority mounted in the same product Core and native Skill reads
+for the existing `default` and `ai-daily` profiles,
+source-bound upstream results required in downstream request evidence, and actual
+persona bundle/session observation with in-flight compression continuity. The
+finite installed payload contains the new modules. Memory storage authority,
+sharing policy, persona content, model and compression parameters are retained.
+
+技能发布仍要求真实私有宿主配置、既有确认和场景验证；缺失配置明确 disabled。
+外部 process 对必需依赖输入的消费尚不支持，现于资源预留前明确等待能力，独立任务仍可运行。
+RC5 之后的工具全面按需检索、Skill 全面三级披露和人格内容“三步减法”未提前实施。
+源码测试、固定内核接口测试和未来现场验收继续分别记账；本次没有改写下表中的原始失败、
+未运行或设备受阻记录。
+
 Updated 2026-11-05 (Asia/Shanghai). This is the single current acceptance table. Existing inventory and dated evidence remain linked, not replaced or relabelled as fresh testing.
 
 用户最新目标：在现有成果上完成可实际使用、前后端匹配、完整界面与既有功能、中英文、Mac 候选及脱敏开源发布包。2026-11-05 05:35 +08 开始按 24 小时目标推进，目标截止 2026-11-06 05:35 +08。时间要求不改变通过标准；未运行、失败和受阻保留原状态。

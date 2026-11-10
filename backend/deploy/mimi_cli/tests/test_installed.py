@@ -67,7 +67,7 @@ host = CoreClient(root/'run/host.sock', timeout=2)
 public = CoreClient(root/'run/core.sock', timeout=2)
 from assisthub_core.core_protocol import ENTERPRISE_HOST_OPS, OPS
 from assisthub_core.service_host import HOST_ONLY_OPS, SERVICE_OPS
-assert ENTERPRISE_HOST_OPS == ('enterprise_finance', 'enterprise_meetings', 'enterprise_access')
+assert ENTERPRISE_HOST_OPS == ('enterprise_finance', 'enterprise_meetings', 'enterprise_access', 'enterprise_cases')
 assert set(ENTERPRISE_HOST_OPS) <= set(OPS) & set(HOST_ONLY_OPS) & set(SERVICE_OPS)
 for domain in ENTERPRISE_HOST_OPS:
     for client, expected in ((public, 'SERVICE_REJECTED'), (host, 'SERVICE_UNAVAILABLE')):
@@ -629,6 +629,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'deploy/hermes/plugins/mimi_orchestration/contracts.py',
             'deploy/hermes/plugins/mimi_orchestration/gateway.py',
             'deploy/hermes/plugins/mimi_orchestration/input_adapter.py',
+            'deploy/hermes/plugins/mimi_orchestration/approval_runtime.py',
             'deploy/hermes/plugins/mimi_orchestration/native_bridge.py',
             'deploy/hermes/plugins/mimi_orchestration/native_executor.py',
             'deploy/hermes/plugins/mimi_orchestration/execution_port.py',
@@ -702,6 +703,10 @@ class InstalledConsumerTests(unittest.TestCase):
             'engineering/parallel_control/ui26_workshop_deliver.py',
             'engineering/parallel_control/schema.sql',
             'deploy/mimi_cli/mimi_context_features.py',
+            'deploy/mimi_cli/mimi_skill_features.py',
+            'deploy/hermes/plugins/mimi_skills/__init__.py',
+            'deploy/hermes/plugins/mimi_skills/plugin.yaml',
+            'deploy/hermes/plugins/mimi_skills/README.md',
             'deploy/mimi_cli/mimi_routine_features.py',
             'deploy/hermes/persona/build.py',
             'deploy/org_sync/templates/card.json',
@@ -836,10 +841,11 @@ class InstalledConsumerTests(unittest.TestCase):
             'deploy/mimi_cli/update.py',
             'deploy/mimi_cli/recovery.py',
             'deploy/mimi_cli/capabilities.py',
-            # PLUGIN_FILES memory source copies (4)
+            # PLUGIN_FILES memory source copies (5)
             'deploy/hermes/plugins/mimi_memory/__init__.py',
             'deploy/hermes/plugins/mimi_memory/core_port.py',
             'deploy/hermes/plugins/mimi_memory/provider.py',
+            'deploy/hermes/plugins/mimi_memory/projection.py',
             'deploy/hermes/plugins/mimi_memory/plugin.yaml',
         )
         expected={self.root/'app'/name:REPO/name for name in app_members}
@@ -847,6 +853,7 @@ class InstalledConsumerTests(unittest.TestCase):
             ('mimi_memory','__init__.py'),
             ('mimi_memory','core_port.py'),
             ('mimi_memory','provider.py'),
+            ('mimi_memory','projection.py'),
             ('mimi_memory','plugin.yaml'),
             # payload() copies the B07 school_ingress distribution plugin to the profile.
             ('school_ingress','__init__.py'),

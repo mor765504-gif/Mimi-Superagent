@@ -5,7 +5,7 @@ from .config import safe_path
 
 CLI_FILES = ('__init__.py', '__main__.py', 'config.py', 'doctor.py', 'install.py',
              'status.py', 'payload.py', 'uninstall.py', 'update.py', 'recovery.py', 'capabilities.py')
-PLUGIN_FILES = ('__init__.py', 'core_port.py', 'provider.py', 'plugin.yaml')
+PLUGIN_FILES = ('__init__.py', 'core_port.py', 'provider.py', 'projection.py', 'plugin.yaml')
 CORE_ASSETS = ('travel/airport_timezones.json', 'travel/AIRPORT_DATA_LICENSE.txt')
 CAPABILITY_FILES = ('__init__.py', 'models.py', 'mapping.py')
 
@@ -371,6 +371,7 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'engineering/parallel_control/ui26_workshop_deliver.py',
     'engineering/parallel_control/schema.sql',
     'deploy/mimi_cli/mimi_context_features.py',
+    'deploy/mimi_cli/mimi_skill_features.py',
     'deploy/mimi_cli/mimi_routine_features.py',
     'deploy/hermes/persona/build.py',
     'deploy/org_sync/templates/card.json',
@@ -388,6 +389,9 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'deploy/hermes/plugins/mimi_capabilities/policy.py',
     'deploy/hermes/plugins/mimi_capabilities/__init__.py',
     'deploy/hermes/plugins/mimi_capabilities/README.md',
+    'deploy/hermes/plugins/mimi_skills/__init__.py',
+    'deploy/hermes/plugins/mimi_skills/plugin.yaml',
+    'deploy/hermes/plugins/mimi_skills/README.md',
     'deploy/hermes/plugins/mimi_search_strategy/README.md',
     'deploy/hermes/plugins/mimi_orchestration/README.md',
     'deploy/mimi_cli/mimi_maintenance.py',
@@ -437,6 +441,7 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'deploy/hermes/plugins/mimi_orchestration/__init__.py',
     'deploy/hermes/plugins/mimi_orchestration/gateway.py',
     'deploy/hermes/plugins/mimi_orchestration/runtime.py',
+    'deploy/hermes/plugins/mimi_orchestration/approval_runtime.py',
     'deploy/hermes/plugins/mimi_orchestration/native_bridge.py',
     'deploy/hermes/plugins/mimi_orchestration/native_executor.py',
     'deploy/hermes/plugins/mimi_orchestration/execution_port.py',
