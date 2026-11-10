@@ -4,34 +4,6 @@
   "capture": "pre-edit working-tree bytes; no Git or remote operation",
   "files": [
     {
-      "source": "research/research-os/docs/guides/codex-runtime-orchestration.md",
-      "archive": "docs/history/guidance-20261111/nested/original/research/research-os/docs/guides/codex-runtime-orchestration.md",
-      "sha256": "a3e2f42a50693916f47e9a967774d18e4fcfb639826918c0ee1263d494524844",
-      "bytes": 5712,
-      "disposition": "removed"
-    },
-    {
-      "source": "projects/asli-video-pipeline/workflows/ENGINEERING.md",
-      "archive": "docs/history/guidance-20261111/nested/original/projects/asli-video-pipeline/workflows/ENGINEERING.md",
-      "sha256": "a07a76751adc032c368ef131ba4e5f5c38a3f3d61c100ee0d0868a0611230dd0",
-      "bytes": 8120,
-      "disposition": "removed"
-    },
-    {
-      "source": "research/jeon/CONTROL.md",
-      "archive": "docs/history/guidance-20261111/nested/original/research/jeon/CONTROL.md",
-      "sha256": "5f1957a980a04d1c66e213156799036ba7aadb68936b283c8314d641e369516a",
-      "bytes": 4997,
-      "disposition": "removed"
-    },
-    {
-      "source": "research/jeon/MASTER_PROMPT.md",
-      "archive": "docs/history/guidance-20261111/nested/original/research/jeon/MASTER_PROMPT.md",
-      "sha256": "fb3fe8f12a1f711dab7500856f418a64ef1f8a89694d6e841c890cb3800e834b",
-      "bytes": 7113,
-      "disposition": "removed"
-    },
-    {
       "source": "docs/areas/attendance.md",
       "archive": "docs/history/guidance-20261111/nested/original/docs/areas/attendance.md",
       "sha256": "6d45edc0056029f91256ac981a43693e82176cb3198961e8fc3fe00c8297c43d",
@@ -93,34 +65,9 @@
       "sha256": "256bb8416c698770b6ecb187f84e5b3ef173a49ef7c8c733641fd80f85460066",
       "bytes": 5504,
       "disposition": "removed"
-    },
-    {
-      "source": "research/research-os/CLAUDE.md",
-      "archive": "docs/history/guidance-20261111/nested/original/research/research-os/CLAUDE.md",
-      "sha256": "0d484ce20ad60fa71dc5b3f6888417de5f51ccaef91da714034878c1c78be2a3",
-      "bytes": 8407,
-      "disposition": "replaced"
-    },
-    {
-      "source": "projects/asli-video-pipeline/workflows/ROUTER.md",
-      "archive": "docs/history/guidance-20261111/nested/original/projects/asli-video-pipeline/workflows/ROUTER.md",
-      "sha256": "010b3adf6a9753dfcb3eb69a0f1af1fd66d764c214d3369d047ee9f6e8d34d27",
-      "bytes": 3793,
-      "disposition": "replaced"
-    },
-    {
-      "source": "research/jeon/AGENTS.md",
-      "archive": "docs/history/guidance-20261111/nested/original/research/jeon/AGENTS.md",
-      "sha256": "c572c281ce0bfbed473f60071dc3dc7a188fc30aadb3aa987cac3a9a3b0f9622",
-      "bytes": 3821,
-      "disposition": "replaced"
-    },
-    {
-      "source": "research/jeon/README.md",
-      "archive": "docs/history/guidance-20261111/nested/original/research/jeon/README.md",
-      "sha256": "1643c41b91aea79336def44d11588b1123608fd986e5921be19a2fd36df98ea9",
-      "bytes": 5918,
-      "disposition": "replaced"
     }
-  ]
+  ],
+  "release_scope": "Nine product area originals retained for component maintenance references.",
+  "canonical_manifest": "https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/history/guidance-20261111/nested/manifest.json",
+  "source_commit": "c291b6be25c9e2dadf644ea587efd2a514695669"
 }

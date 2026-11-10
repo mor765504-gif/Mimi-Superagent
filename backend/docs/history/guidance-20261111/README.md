@@ -38,4 +38,4 @@
 - [docs/architecture/PRO_FIRST_ENGINEERING.md · 收敛前固定 Git 页面](https://github.com/mor765504-gif/assisthub/blob/3ad762278e002662c77991df3c0da4df1316bda8/docs/architecture/PRO_FIRST_ENGINEERING.md)
 - [docs/areas/README.md · 收敛前固定 Git 页面](https://github.com/mor765504-gif/assisthub/blob/3ad762278e002662c77991df3c0da4df1316bda8/docs/areas/README.md)
 
-Further nested and area-guide originals and retained constraints: [2026-11-11 nested guidance archive](nested/README.md).
+Product area originals and retained maintenance constraints are in the [release area archive](nested/README.md). The complete nested archive remains at its [fixed canonical source](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/history/guidance-20261111/nested/README.md).
