@@ -14,6 +14,22 @@ The native script's Python entry is `patch(root)`; the other three expose
 `apply_patch(root)`. Every script also accepts the source root on its CLI. This
 repository change does not install/restart a production service.
 
+Managed-child approval scopes and their ContextVars live in the installed
+`mimi_orchestration.approval_runtime` module. Native child execution must not
+import the repository-only `deploy` namespace. The full CLI distribution also
+ships this leaf; both supported import names for `patch_hermes_approval` lazily
+use the same runtime state. The patch script can still transform a source copy
+before the plugin is installed.
+
+The official `deploy/gha/mimi-vnext-deploy.sh` runs its staged-plugin preflight
+before draining or stopping the gateway. A fresh `-I -S -B` interpreter executes
+the ordinary managed-child path from the extracted plugin, with a controlled
+callback and empty process registry. It checks child approval isolation, parent
+state restoration and the finished/quiet receipt without a source checkout,
+site-packages or a provider. The existing real DS A→C canary remains a separate
+post-install check; the offline preflight does not certify live approvals or
+provider success.
+
 Register this directory through Hermes' normal plugin discovery and include
 `mimi_orchestration` in the applicable existing platform tool allowlist. The six
 `mimi_*` tools obtain authority from the native gateway turn, never tool JSON.
@@ -67,6 +83,22 @@ and new patches. Run:
 python -m pytest deploy/hermes/plugins/mimi_orchestration/tests \
   deploy/hermes/test_patch_hermes_orchestration_{schema,native,input,gateway}.py -q
 ```
+
+The packaging regression needs no native checkout. From the repository root:
+
+```sh
+PYTHONPATH=backend:backend/deploy/hermes/plugins python -m pytest -q \
+  backend/deploy/hermes/plugins/mimi_orchestration/tests/test_approval_runtime.py \
+  backend/deploy/gha/tests/test_mimi_vnext_preflight.py
+```
+
+It covers ordinary and interactive child execution from an isolated installation,
+both legacy patch import names, successful and exceptional scope
+cleanup, foreign-lineage rejection, standalone patch idempotency, missing
+runtime files, the original lazy `deploy` import, `.pth` pollution and accidental
+database access. The service-user launcher test forwards the real command under
+the test UID; production PAM configuration and cross-UID access need the actual
+deployment environment.
 
 The gateway integration test uses actual GatewayRunner, SessionDB, AIAgent child
 construction, native async delegation and request/input hooks. Its provider

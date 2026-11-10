@@ -629,6 +629,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'deploy/hermes/plugins/mimi_orchestration/contracts.py',
             'deploy/hermes/plugins/mimi_orchestration/gateway.py',
             'deploy/hermes/plugins/mimi_orchestration/input_adapter.py',
+            'deploy/hermes/plugins/mimi_orchestration/approval_runtime.py',
             'deploy/hermes/plugins/mimi_orchestration/native_bridge.py',
             'deploy/hermes/plugins/mimi_orchestration/native_executor.py',
             'deploy/hermes/plugins/mimi_orchestration/execution_port.py',

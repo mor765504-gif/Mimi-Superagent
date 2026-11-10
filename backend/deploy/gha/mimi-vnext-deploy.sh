@@ -133,7 +133,7 @@ try:
     names=('schema','native','input','gateway');prefix='deploy/hermes/plugins/mimi_orchestration/'
     with tarfile.open(os.environ['MIMI_DEPLOY_ARCHIVE'],'r:gz') as archive:
         for member in archive:
-            wanted=(member.name.startswith(prefix) and member.isfile() and '__pycache__' not in member.name and '/tests/' not in member.name) or member.name in ['deploy/hermes/patch_hermes_orchestration_'+n+'.py' for n in names] or member.name=='deploy/gha/mimi-vnext-deploy-check.sh'
+            wanted=(member.name.startswith(prefix) and member.isfile() and '__pycache__' not in member.name and '/tests/' not in member.name) or member.name in ['deploy/hermes/patch_hermes_orchestration_'+n+'.py' for n in names] or member.name in ('deploy/gha/mimi-vnext-deploy-check.sh','deploy/gha/mimi-vnext-preflight.py')
             if not wanted:continue
             target=payload/member.name
             if member.issym() or member.islnk() or not target.resolve().is_relative_to(payload.resolve()):raise RuntimeError('UnsafePayload')
@@ -151,6 +151,13 @@ try:
         target=preview/rel;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(f,target)
     for name,mod in patches:(mod.patch if name=='native' else mod.apply_patch)(preview)
     emit('all_native_patch_preflights_pass',source_files=len(relative),archive_revision=REV)
+    # Execute the staged child path before drain/stop or replacement of live files.
+    preflight=payload/'deploy/gha/mimi-vnext-preflight.py'
+    if not preflight.is_file():raise RuntimeError('StagedPluginPreflightMissing')
+    spec=importlib.util.spec_from_file_location('deployment_preflight',preflight)
+    checker=importlib.util.module_from_spec(spec);spec.loader.exec_module(checker)
+    report=checker.run_staged_preflight(payload,python=PYTHON,stage=stage,user=USER)
+    emit('staged_plugin_runtime_checked',report=report)
     config=HOME/'config.yaml';remember(config)
     yaml=YAML();yaml.preserve_quotes=True;cfg=yaml.load(config.read_text());old_routes=json.dumps({'model':cfg.get('model'),'delegation':cfg.get('delegation')},sort_keys=True)
     cap=(cfg.get('delegation') or {}).get('max_concurrent_children')

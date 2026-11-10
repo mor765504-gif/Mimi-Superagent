@@ -195,11 +195,11 @@ class _Ticket:
             if ref is not None:
                 from mimi_orchestration.gateway import gateway_turn
                 turn_scope = gateway_turn(None, None, None)
-            from deploy.hermes.patch_hermes_approval import managed_child_approval_scope
+            from mimi_orchestration.approval_runtime import managed_child_approval_scope
             with scope, turn_scope, managed_child_approval_scope():
                 interactive = nullcontext()
                 if ref is not None:
-                    from deploy.hermes.patch_hermes_approval import managed_child_interactive_scope
+                    from mimi_orchestration.approval_runtime import managed_child_interactive_scope
                     bridge = getattr(self.resolved['ui26_runner'], '_ui26_approval_bridge', None)
                     if bridge is not None:
                         def stop_child():

@@ -5,6 +5,10 @@ on:
   pull_request:
     paths:
       - 'backend/deploy/hermes/plugins/mimi_orchestration/**'
+      - 'backend/deploy/hermes/patch_hermes_approval.py'
+      - 'backend/adapters/tests/test_hermes_approval_patch.py'
+      - 'backend/deploy/gha/mimi-vnext*'
+      - 'backend/deploy/gha/tests/test_mimi_vnext_preflight.py'
       - 'backend/deploy/mimi_cli/**'
       - 'backend/tests/test_execution_gateway*.py'
       - '.github/workflows/execution-gateway.yml'
@@ -43,6 +47,9 @@ jobs:
             backend/deploy/hermes/plugins/mimi_orchestration/tests/test_runtime.py \
             backend/deploy/hermes/plugins/mimi_orchestration/tests/test_native_executor.py \
             backend/deploy/hermes/plugins/mimi_orchestration/tests/test_input_adapter.py \
+            backend/deploy/hermes/plugins/mimi_orchestration/tests/test_approval_runtime.py \
+            backend/deploy/gha/tests/test_mimi_vnext_preflight.py \
+            backend/adapters/tests/test_hermes_approval_patch.py \
             backend/deploy/mimi_cli/tests/test_mimi_progress.py \
             backend/deploy/mimi_cli/tests/test_mimi_product_runtime.py \
             backend/deploy/mimi_cli/tests/test_public_extract.py
