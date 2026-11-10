@@ -26,7 +26,7 @@ def probe_image(fetcher,url,expires,*,max_bytes=None):
     MIME is inferred only from source bytes, never a transformed URL suffix.
     SecureFetcher still owns DNS/pinning/redirect/byte/deadline policy.
     """
-    reader=SecureFetcher(fetcher.root,resolver=fetcher.resolver,transport=fetcher.transport,
+    reader=SecureFetcher(fetcher.root,resolver=fetcher.resolver, fake_ip_range=getattr(fetcher, 'fake_ip_range', None),transport=fetcher.transport,
         clock=fetcher.clock,max_bytes=min(fetcher.max_bytes,max_bytes) if max_bytes is not None else fetcher.max_bytes,
         max_redirects=fetcher.max_redirects,deadline=fetcher.deadline)
     if reader.root_identity!=fetcher.root_identity:raise ValueError('staging_changed')

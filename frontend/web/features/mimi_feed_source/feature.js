@@ -1,5 +1,9 @@
-import { feedItem, prototypeItem, listHTML, detailHTML, conversationReference, shareText } from '../../shared/feed/content.js';
+import {translator, updateCopy} from '../../shared/i18n.js';
+import {listHTML, detailHTML} from './view.js';
+import { feedItem, prototypeItem, conversationReference, shareText } from '../../shared/feed/content.js';
 
+const t=translator({unavailable:['内容当前不可用','Content unavailable'],back:['返回','Back'],source:['来源内容','Source content'],failed:['来源读取失败；只保留已标注时间的旧缓存。','Could not load sources; only dated cached content is retained.'],auth:['需要可信会话身份','A trusted session identity is required'],receipt:['发送入口尚未返回真实会话消息回执','The send service has not returned a native session message receipt'],sendFailed:['发送失败：','Send failed: ']});
+const errorText = error => error === '内容当前不可用' ? t('unavailable') : error === '需要可信会话身份' ? t('auth') : error === '发送入口尚未返回真实会话消息回执' ? t('receipt') : error;
 const mounted = new WeakMap();
 const base = '/api/features/mimi_feed_source/items';
 const route = 'feed-source:';
@@ -14,13 +18,13 @@ function activeDetail(ctx) {
   const sub = ctx.prototype.get('panelSub');
   return typeof sub === 'string' && sub.startsWith(route) ? sub.slice(route.length) : null;
 }
-function renderOwned(ctx, node, html) {
+function renderOwned(ctx, node, html, copyOnly=false) {
   const s = state(ctx), previous = s.rendered.get(node);
   if (previous?.desired === html && node.innerHTML === previous.actual) return;
-  node.innerHTML = html;
+  if (copyOnly) { if (!updateCopy(node,html)) return; } else node.innerHTML = html;
   s.rendered.set(node, { desired: html, actual: node.innerHTML });
 }
-function paint(ctx) {
+function paint(ctx, copyOnly=false) {
   const s = state(ctx), body = ctx.slots['p-body'];
   if (!body) return;
   const sub = ctx.prototype.get('panelSub'), id = activeDetail(ctx);
@@ -30,9 +34,17 @@ function paint(ctx) {
   const items = currentItems(ctx);
   if (id) {
     const item = items.find(f => f.content_id === id);
-    const html = item ? detailHTML(item, { pending: s.pending.has(id), error: s.sendError }) : '<p class="ro">内容当前不可用</p><button data-act="feed-back">返回</button>';
-    renderOwned(ctx, body, html);
-    if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = item?.kind || '来源内容';
+    const html = item ? detailHTML(item, { pending: s.pending.has(id), error: s.sendError ? t('sendFailed')+errorText(s.sendError) : '' }) : `<p class="ro">${t('unavailable')}</p><button data-act="feed-back">${t('back')}</button>`;
+    let detail = body.querySelector('[data-feed-detail]');
+    if (!detail) {
+      if (copyOnly) return;
+      body.innerHTML = '';
+      detail = body.ownerDocument.createElement('div');
+      detail.dataset.feedDetail = '';
+      body.append(detail);
+    }
+    renderOwned(ctx, detail, html, copyOnly);
+    if (ctx.slots['p-title']) ctx.slots['p-title'].textContent = item?.kind || t('source');
     return;
   }
   // Own only the feed region; preserve U03 summary, tasks, goals and mascot.
@@ -48,8 +60,8 @@ function paint(ctx) {
     old.forEach(el => el.remove());
     if (label?.classList.contains('label')) label.remove();
   }
-  const html = listHTML(items, s.sources, s.error);
-  renderOwned(ctx, region, html);
+  const html = listHTML(items, s.sources, s.error ? t('failed') : '');
+  renderOwned(ctx, region, html, copyOnly);
   // A lone unavailable-mode navigation button should not claim fresh content.
   s.view = view;
 }
@@ -97,8 +109,8 @@ async function share(payload, ctx) {
   if (s.pending.has(id)) return s.pending.get(id);
   const targetView = ctx.prototype.get('view');
   const item = currentItems(ctx).find(f => f.content_id === id);
-  if (!item) throw new Error('内容当前不可用');
-  if (!ctx.auth.authenticated || !ctx.auth.principal) throw new Error('需要可信会话身份');
+  if (!item) throw new Error(t('unavailable'));
+  if (!ctx.auth.authenticated || !ctx.auth.principal) throw new Error(t('auth'));
   s.sendError = '';
   const operation = Promise.resolve().then(async () => {
     const reference = conversationReference(item);
@@ -130,8 +142,10 @@ export default {
     const Observer = ctx.root.ownerDocument.defaultView?.MutationObserver;
     const observer = Observer && new Observer(() => { if (!s.disposed) paint(ctx); });
     observer?.observe(ctx.slots['p-body'], { childList: true, subtree: true });
+    const doc=ctx.root.ownerDocument, onLanguage=()=>paint(ctx,true);
+    doc.addEventListener?.('mimi:language',onLanguage);
     await refresh(ctx);
-    return () => { s.disposed = true; s.generation++; observer?.disconnect(); offs.forEach(off => off()); mounted.delete(ctx); };
+    return () => { doc.removeEventListener?.('mimi:language',onLanguage); s.disposed = true; s.generation++; observer?.disconnect(); offs.forEach(off => off()); mounted.delete(ctx); };
   },
   actions: {
     feed: open,

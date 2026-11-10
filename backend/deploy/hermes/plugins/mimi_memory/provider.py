@@ -13,19 +13,24 @@ from typing import Callable
 from agent.memory_provider import MemoryProvider
 from adapters.capability_contracts import MemoryProjection, strip_model_supplied_bindings
 from .core_port import CoreContextPort, memory_payload_digest, read_binding, socket_port_factory, validate_socket_binding
+from .projection import rank_facts, select_prompt
 
 
 class MimiMemoryProvider(MemoryProvider):
     def __init__(self, port_factory: Callable[[dict, str], CoreContextPort] | None = None):
         self._factory = socket_port_factory if port_factory is None else port_factory
         self._binding = None
-        self._home = os.environ.get('HERMES_HOME', '')
+        # Multiplexed Hermes uses a context-local home, not process environment.
+        from hermes_constants import get_hermes_home
+        self._home = str(get_hermes_home())
         self._reason = 'not_initialized'
         self._ready = False
         self._ports = {}
         self._known = {}
         self._requests = {}
         self._prompt = ''
+        self._query = ''
+        self._selection_report = {}
         self._session_id = ''
         self._init_kwargs = {}
         self._primary = False
@@ -53,6 +58,8 @@ class MimiMemoryProvider(MemoryProvider):
     def initialize(self, session_id: str, **kwargs) -> None:
         self._ready = False
         self._prompt = ''
+        self._query = ''
+        self._selection_report = {}
         self._ports = {}
         self._known = {}
         self._requests = {}
@@ -110,6 +117,10 @@ class MimiMemoryProvider(MemoryProvider):
                     or row.get('lifecycle') not in ('active', 'stable', 'temporary')
                     or not isinstance(row.get('summary'), str)):
                 raise ValueError('port_fact_mismatch')
+            if (row.get('importance', 'medium') not in ('high', 'medium', 'low')
+                    or any(row.get(key) is not None and not isinstance(row[key], str)
+                           for key in ('source', 'source_ref', 'domain'))):
+                raise ValueError('port_fact_metadata_mismatch')
         for row in snapshot['tombstones']:
             if set(row) != {'subject_key', 'version', 'updated_at'} or not isinstance(row['updated_at'], str):
                 raise ValueError('port_tombstone_mismatch')
@@ -127,7 +138,8 @@ class MimiMemoryProvider(MemoryProvider):
 
     def _projection(self, scope: str, snapshot: dict) -> MemoryProjection:
         # The host-bound snapshot determines current validity, including expiry.
-        active = sorted(snapshot['facts'], key=lambda r: r['subject_key'])
+        active = [row for _, row, _ in rank_facts(
+            [(scope, row) for row in snapshot['facts']], self._query)]
         validity = ('corrected' if any(r['version'] > 1 for r in active) else 'active') if active else (
             'withdrawn' if snapshot['tombstones'] else 'unknown')
         projection = MemoryProjection(owner_ref=self._binding['owner_ref'], scope=scope,
@@ -138,26 +150,11 @@ class MimiMemoryProvider(MemoryProvider):
         return projection
 
     def _rebuild_prompt(self) -> None:
-        projections = [self._projection(scope, self._known[scope]).to_dict()
-                       for scope in self._binding['read_scopes']]
-        header = 'mimi_memory session snapshot\n' + json.dumps({
-            'owner_ref': self._binding['owner_ref'], 'profile': self._binding['profile'],
-            'revision': {p['scope']: p['revision'] for p in projections}},
-            ensure_ascii=False, sort_keys=True) + '\n'
-        if len(header) > 2000:
-            raise ValueError('snapshot_metadata_too_large')
-        records = []
-        size = len(header)
-        for projection in projections:
-            for fact in projection['facts']:
-                record = json.dumps({'scope': projection['scope'], 'subject_key': fact['subject_key'],
-                                     'summary': fact['summary'], 'version': fact['version']},
-                                    ensure_ascii=False, sort_keys=True)
-                added = len(record) + bool(records)
-                if size + added <= 2000:
-                    records.append(record)
-                    size += added
-        self._prompt = header + '\n'.join(records)
+        # Selection shares one budget across scopes; all inputs were freshly
+        # validated by _snapshot. No selection cache can authorize a memory read.
+        for scope in self._binding['read_scopes']:
+            self._projection(scope, self._known[scope])  # Preserve capability/v1 validation.
+        self._prompt, self._selection_report = select_prompt(self._binding, self._known, self._query)
 
     def _refresh_scope(self, scope: str) -> None:
         self._known[scope] = self._snapshot(scope)
@@ -167,6 +164,7 @@ class MimiMemoryProvider(MemoryProvider):
         # Publish only a complete validated read set. Never fall back to a stale
         # prompt when one scope is unavailable or its binding is uncertain.
         self._prompt = ''
+        self._selection_report = {}
         self._known = {}
         if not self._ready:
             return False
@@ -189,6 +187,17 @@ class MimiMemoryProvider(MemoryProvider):
             return ''
         self._refresh_prompt()
         return self._prompt
+
+    def selection_report(self) -> dict:
+        """Current scoped selection metadata, never a stale diagnostic cache.
+
+        This accessor has the same readback quarantine and complete-read-set
+        requirements as the prompt. It does not disclose summaries or queries.
+        """
+        if not self.system_prompt_block():
+            return dict(status='unavailable', partial=True, selected=[], omitted=[],
+                        reason='write_readback_unknown' if self._write_readback_unknown else self._reason)
+        return deepcopy(self._selection_report)
 
     def get_tool_schemas(self) -> list[dict]:
         binding = self._binding or {}
@@ -261,6 +270,7 @@ class MimiMemoryProvider(MemoryProvider):
         except Exception:
             self._known = {}
             self._prompt = ''
+            self._selection_report = {}
             return self._error('unavailable')
 
         subject = args.get('subject_key')
@@ -423,6 +433,7 @@ class MimiMemoryProvider(MemoryProvider):
             # An acknowledged write invalidates the old prompt even if readback fails.
             self._known.pop(scope, None)
             self._prompt = ''
+            self._selection_report = {}
             self._write_readback_unknown = True
         result = deepcopy(receipt)
         result['success'] = result['applied'] or result.get('reason') == 'already_recorded'
@@ -435,6 +446,9 @@ class MimiMemoryProvider(MemoryProvider):
         return result
 
     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
+        # Only the current host turn supplies the query. Prefetch stays inert so
+        # Hermes cannot retain a second fact body in its per-turn injection cache.
+        self._query = message if isinstance(message, str) else ''
         if self._refresh_prompt():
             # An active turn boundary reconciles ALL read scopes before reuse.
             self._write_readback_unknown = False
@@ -445,6 +459,8 @@ class MimiMemoryProvider(MemoryProvider):
     def on_session_switch(self, new_session_id: str, *, parent_session_id: str = '',
                           reset: bool = False, rewound: bool = False, **kwargs) -> None:
         self._session_id = new_session_id
+        self._query = ''
+        self._selection_report = {}
         if reset:
             self.initialize(new_session_id, **self._init_kwargs)
 

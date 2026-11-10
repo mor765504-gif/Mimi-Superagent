@@ -98,3 +98,11 @@ export const actionMap = {
   "task:deliver": "U20",
   "task:nudge": "U18"
 };
+
+// Navigation includes I0 controls that do not themselves have Uxx actions.
+export function navigationOwners(action,payload={}) {
+ const direct={pkg:['workshop_hold_stop','workshop_flags'],tdetail:['workshop_hold_stop','workshop_redo','workshop_accept','workshop_deliver'],pools:['workshop_hold_stop','routines_guard'],find:['groups','org_formal','workshop_hold_stop'],nk:['groups'],settings:['connections','preferences'],memory:['mimi_memory'],feed:['mimi_feed_source'],goal:['mimi_goals'],workers:['workshop_hold_stop','workshop_flags'],worker:['workshop_hold_stop','workshop_flags'],panel:['mimi_today_brief','mimi_tasks','mimi_goals','mimi_feed_source'], 'nav-today':['mimi_today_brief','mimi_tasks'], 'new-group':['groups']};
+ const id=payload.id || payload.dataset?.id;
+ if(action==='view')return id==='org'?['org_formal','org_actual']:id==='c0'?['workshop_hold_stop','workshop_redo']:['groups'];
+ return direct[action] || [];
+}

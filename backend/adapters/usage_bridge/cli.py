@@ -74,7 +74,8 @@ def _labelled(text):
 
 
 def main(argv=None, env=None, client=None, pg_reader=read_pg_rows, hermes_reader=read_hermes_rows,
-         identity=hermes.db_identity):
+         identity=hermes.db_identity, *, binding_ref=None):
+    # Only trusted host assembly supplies binding_ref; Core rechecks it per call.
     env = os.environ if env is None else env
     p = argparse.ArgumentParser(prog="python -m adapters.usage_bridge")
     p.add_argument("--source", choices=("pg", "hermes"), required=True)
@@ -93,7 +94,7 @@ def main(argv=None, env=None, client=None, pg_reader=read_pg_rows, hermes_reader
         if not socket_path:
             print("ASSISTHUB_CORE_SOCKET is not set", file=sys.stderr)
             return 2
-        client = CoreClient(socket_path)
+        client = CoreClient(socket_path, binding_ref=binding_ref)
     try:
         if args.source == "pg":
             dsn = env.get(args.dsn_env)

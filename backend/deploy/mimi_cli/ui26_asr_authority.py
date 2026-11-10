@@ -5,12 +5,14 @@ Only this request scope can supply native envelopes; browser JSON cannot do so.
 I0 owns wiring the existing route, current session resolver and native ports.
 """
 import asyncio
+import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from pathlib import Path
 import socket
 import threading
+import time
 from uuid import uuid4
 
 from adapters.multimodal.service import processing_binding
@@ -53,6 +55,9 @@ class NativeASRScopeVerifier:
                     raise ValueError('current_native_asr_scope_required')
                 from assisthub_core.material_authority import canonical
                 owner, profile = canonical([identity['principal'], identity['profile']]), identity['profile']
+            elif tool == 'native_extraction_prepare':
+                binding = args['source_binding']
+                owner, chat, profile = (binding[k] for k in ('owner', 'chat', 'profile'))
             elif tool in ('material_read', 'material_revoke'):
                 binding = args['binding']
                 if tool == 'material_read' and args['tool'] != 'transcribe_audio':
@@ -81,7 +86,7 @@ class NativeASRAuthority:
     existing native signer matching MaterialAuthority.verifier (no new keys).
     """
     def __init__(self, core_host, materials, *, selector_for, identity_for, native_context,
-                 material_broker, signer_for=None, signer_for_scope=None):
+                 material_broker, signer_for=None, signer_for_scope=None, action_journal=None, c1_asr_host_socket=None):
         if (not Path(material_broker).is_absolute() or
                 not all(callable(port) for port in (selector_for, identity_for, native_context)) or
                 (signer_for is None) == (signer_for_scope is None) or
@@ -89,7 +94,9 @@ class NativeASRAuthority:
             raise ValueError('trusted_native_asr_ports_required')
         self.authority = core_host.material_authority
         self.material_broker = str(material_broker)
-        self.material_host_socket = None  # this composition admits sources ONLY on authenticated submit
+        if c1_asr_host_socket is not None and not Path(c1_asr_host_socket).is_absolute():
+            raise ValueError('absolute_core_host_socket_required')
+        self.material_host_socket = str(c1_asr_host_socket) if c1_asr_host_socket is not None else None
         self.selector_for, self.signer_for = selector_for, signer_for
         self.signer_for_scope = signer_for_scope
         def current_context(identity, row):
@@ -105,6 +112,9 @@ class NativeASRAuthority:
         self.delegate = ASRMaterialAuthority(self.authority, core_host.store, materials,
                                             identity_for=identity_for, native_context=current_context)
         self.authority.register_ui26_asr(self.delegate)
+        self.action_journal = action_journal
+        self.meeting_bind = None
+        self._action = ContextVar('ui26_asr_action', default=None)
         self._scope = ContextVar('ui26_asr_request', default=None)
         self._sources = {}
         self._lock = threading.RLock()
@@ -128,10 +138,29 @@ class NativeASRAuthority:
         return stored, ctx, ref, epoch
 
     @contextmanager
+    def authenticated_action(self, action):
+        if self.action_journal is None or self._action.get() is not None:
+            raise PermissionError('current_asr_action_required')
+        token = self._action.set(deepcopy(action))
+        try:
+            yield
+        finally:
+            self._action.reset(token)
+
+    @contextmanager
     def request(self, operation, row, identity):
         """Pass as ASRService(request_authority=host.request), never a public op."""
         if operation not in ('submit', 'resume') or self._scope.get() is not None:
             raise PermissionError('authenticated_asr_request_required')
+        action = self._action.get()
+        if self.action_journal is not None:
+            if operation == 'submit':
+                if (not isinstance(action, dict) or action.get('action') != 'submit' or
+                        action.get('attempt_id') != row['attempt_id']):
+                    raise PermissionError('current_asr_action_required')
+                self.action_journal.verify(identity, action)
+            elif action is not None:
+                raise PermissionError('unexpected_asr_action')
         selector = self.selector_for(deepcopy(identity))
         with self._lock:
             source = self._sources.get(row['attempt_id'])
@@ -146,26 +175,84 @@ class NativeASRAuthority:
             attempt = stored['attempt_id']
             if operation == 'submit':
                 signer = self._signer(identity, ctx, stored)
-                if 'connection' not in source:
-                    connection, peer = socket.socketpair()
-                    source.update(connection=connection, peer=peer)
-                connection = source['connection']
-                challenge = self.authority.call('challenge', {}, connection)
                 event = dict(sender=ctx['owner_ref'], chat=stored['session_id'], profile=stored['profile'],
-                             event_id='ui26-asr-source:'+attempt, text='Enroll this exact browser original for ASR')
+                             event_id='ui26-asr-source:'+attempt,
+                             text='Authenticated user requested transcription' if action is not None else 'Enroll this exact browser original for ASR')
                 selected = self.delegate.selection(selector, stored, ctx, ref, epoch)
-                payload = dict(challenge=challenge, selection=selected)
-                source['binding'] = self.authority.call('ui26_asr_issue', dict(payload=payload,
-                    credential=signer.issue(event, 'ui26_asr_source_issue', payload)), connection)
+                meeting = '_transcript_target' in json.loads(stored['options'])
+                if meeting:
+                    if action is None or self.material_host_socket is None:
+                        raise PermissionError('current_meeting_source_required')
+                    from adapters.secretary_school.broker import MaterialSourceClient
+                    held = MaterialSourceClient.c1_asr(self.material_broker, signer, event, selected)
+                    previous_held = source.get('held')
+                    try:
+                        with self.authority.lock:
+                            core_source = self.authority._grant(held.binding)
+                            connection = core_source['connection']
+                        if not callable(self.meeting_bind):
+                            raise PermissionError('current_meeting_authority_required')
+                        self.meeting_bind(identity, stored, action, held.binding)
+                        source.update(held=held, connection=connection, binding=held.binding,
+                            approval_expires=held.expires_at,
+                            approval_deadline=time.monotonic()+max(0, held.expires_at-self.authority.verifier.clock()))
+                    except BaseException:
+                        held.close()
+                        raise
+                    if previous_held is not None:
+                        previous_held.close()
+                else:
+                    if 'connection' not in source:
+                        connection, peer = socket.socketpair()
+                        source.update(connection=connection, peer=peer)
+                    connection = source['connection']
+                    challenge = self.authority.call('challenge', {}, connection)
+                    payload = dict(challenge=challenge, selection=selected)
+                    source['binding'] = self.authority.call('ui26_asr_issue', dict(payload=payload,
+                        credential=signer.issue(event, 'ui26_asr_source_issue', payload)), connection)
                 source['event'] = event
                 # Different event and signing purpose from upload/read enrollment.
                 source['consent'] = dict(sender=ctx['owner_ref'], chat=stored['session_id'], profile=stored['profile'],
-                    event_id='ui26-asr-submit:'+uuid4().hex, text='Transcribe this exact prepared recording')
+                    event_id='ui26-asr-submit:'+(action['action_id'] if action is not None else uuid4().hex),
+                    text='Authenticated user requested transcription' if action is not None else 'Transcribe this exact prepared recording')
+                if action is not None:
+                    source['action'] = deepcopy(action)
+                    source['identity'] = deepcopy(identity)
                 # Existing native host admission, after current original/job validation.
                 ctx['job_store'].guard.authorize_attempt(attempt)
+            if operation == 'resume' and '_transcript_target' in json.loads(stored['options']):
+                if 'held' not in source or not callable(self.meeting_bind):
+                    raise PermissionError('explicit_asr_submit_required')
+                # Resume may refresh a live held source, but it cannot renew an
+                # expired or revoked approval without a new explicit submit.
+                self._check_source(source['binding'])
+                self.action_journal.verify(identity, source['action'])
+                if (self.authority.verifier.clock() >= source['approval_expires'] or
+                        time.monotonic() >= source['approval_deadline']):
+                    raise PermissionError('current_asr_consent_required')
+                from adapters.secretary_school.broker import MaterialSourceClient
+                signer = self._signer(identity, ctx, stored)
+                selected = self.delegate.selection(selector, stored, ctx, ref, epoch)
+                held = MaterialSourceClient.c1_asr(self.material_broker, signer, source['event'], selected)
+                old = source['held']
+                try:
+                    with self.authority.lock:
+                        new_source = self.authority._grant(held.binding)
+                        connection = new_source['connection']
+                        saved = new_source['ui26_asr']
+                        saved['expires'] = min(saved['expires'], source['approval_expires'])
+                        saved['deadline'] = min(saved['deadline'], source['approval_deadline'])
+                    self.meeting_bind(identity, stored, source['action'], held.binding)
+                    source.update(held=held, connection=connection, binding=held.binding)
+                except BaseException:
+                    held.close()
+                    raise
+                old.close()
             if 'consent' not in source:
                 raise PermissionError('explicit_asr_submit_required')
             self._check_source(source['binding'])
+            if self.action_journal is not None:
+                self.action_journal.verify(identity, source['action'])
             scope = dict(selector=selector, row=deepcopy(stored), identity=deepcopy(identity), source=source)
             token = self._scope.set(scope)
             try:
@@ -217,6 +304,46 @@ class NativeASRAuthority:
         return dict(_processing_turn=processing,
                     _material_turn=dict(payload=read, credential=signer.issue(source['event'], 'material_read', read)))
 
+    def prepare_meeting_completion(self, arguments, grants, processing, *, resume):
+        """Admit the exact live source and processing ticket to the existing broker."""
+        from adapters.secretary_school.broker import BrokerClient
+        scope = self._scope.get()
+        if scope is None or not isinstance(arguments.get('options', {}).get('_transcript_target'), dict):
+            raise PermissionError('current_meeting_action_required')
+        source = scope['source']
+        held = source.get('held')
+        if held is None or self.material_host_socket is None:
+            raise PermissionError('current_meeting_source_required')
+        self.action_journal.verify(scope['identity'], source['action'])
+        ticket = processing._ticket
+        binding = processing.binding
+        material = arguments['material_ref']
+        handle = held.prepare_extraction(material, ticket, binding, action='resume' if resume else 'dispatch')
+        preparation = dict(source_binding=held.binding, material=material, processing_ticket=ticket,
+                           processing_binding=binding)
+        if resume:
+            preparation['action'] = 'resume'
+        response = BrokerClient(self.material_broker).call_sync('native_extraction_admit',
+            dict(handle=handle, preparation=preparation, arguments=deepcopy(arguments),
+                 read_envelope=grants['_material_turn'], processing_envelope=grants['_processing_turn']), {})
+        if response.get('status') != 'ok' or response.get('data') != {'allowed': True}:
+            raise PermissionError('current_meeting_preparation_required')
+        return handle
+
+    def commit_meeting_completion(self, handle, target):
+        """Commit only after the MM publication scope exits, retaining live grants."""
+        from assisthub_core.core_protocol import CoreClient
+        if self._scope.get() is None or self.material_host_socket is None:
+            raise PermissionError('current_meeting_action_required')
+        request = dict(handle=handle, transcript_id=target['transcript_id'],
+                       expected_revision=target['expected_revision'])
+        receipt = CoreClient(self.material_host_socket).call('asr_archive_commit', request)
+        if (not isinstance(receipt, dict) or receipt.get('outcome') not in ('saved', 'replayed')
+                or receipt.get('transcript_id') != target['transcript_id']
+                or type(receipt.get('revision')) is not int or receipt['revision'] < 1):
+            raise PermissionError('meeting_transcript_completion_required')
+        return receipt
+
     async def call(self, name, args, credential):
         """Existing BrokerServer port; forwards only existing native MM decisions.
 
@@ -239,6 +366,8 @@ class NativeASRAuthority:
                 source = next((s for s in list(self._sources.values()) if s.get('binding') == binding), None)
                 if source is None:
                     raise PermissionError('held_asr_source_required')
+            if self.action_journal is not None:
+                self.action_journal.verify(source['identity'], source['action'])
             result = await asyncio.to_thread(self.authority.call, read_ops.get(name, name), args, source['connection'])
             if result.get('allowed') is False:
                 raise PermissionError('current_native_authority_required')
@@ -253,7 +382,9 @@ class NativeASRAuthority:
     def close(self):
         with self._lock:
             for source in self._sources.values():
-                if 'connection' in source:
+                if 'held' in source:
+                    source['held'].close()
+                elif 'connection' in source:
                     self.authority.disconnect(source['connection'])
                     source['connection'].close()
                     source['peer'].close()

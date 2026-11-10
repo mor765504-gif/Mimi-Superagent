@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LAB = Path(os.environ['UI26_LAB_ROOT'])
 U13 = Path(os.environ['UI26_U13_ROOT'])
 sys.path.insert(0, str(ROOT / 'core'))
+sys.path.insert(0,str(LAB))
 from assisthub_core.store import Store
 from assisthub_core.chat_feedback import HermesMessageAuthorizer
 

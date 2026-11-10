@@ -30,8 +30,12 @@ class PortsTests(unittest.TestCase):
                     'MOODLE_GATEWAY_AUTH_STATE_REF': '/synthetic/auth.json',
                     'MOODLE_GATEWAY_BASE_URL': 'https://example.invalid',
                     'ASSISTHUB_MATERIAL_MAX_BYTES': '1024'}
+        from assisthub_core.tools.authority import HostAuthority, HostIdentity
+        self.authority=HostAuthority()
+        identity=HostIdentity(self.bindings['owner_ref'],'secretary-school',self.bindings['account_ref'],'shared',1)
+        self.client.binding_ref=self.authority.register(current=lambda:identity,permits=lambda *_:True)
         self.port = ports.CorePort(self.client, host_client=self.host_client,
-                                   host_ctx=self.bindings, environ=self.env)
+                                   host_ctx=self.bindings, environ=self.env, authority=self.authority)
 
     def cached(self):
         return dict(status='ok', as_of='2026-10-03T00:00:00Z',
@@ -59,7 +63,7 @@ class PortsTests(unittest.TestCase):
                 self.port.adopt_original(ref, media_type='text/plain', sha256='a'*64, size=5)
         with self.assertRaises(ValueError):
             self.port.adopt_original('staging:a', media_type='text/plain', sha256='a'*64, size=1025)
-        unbound = ports.CorePort(self.client, host_ctx=self.bindings, environ=self.env)
+        unbound = ports.CorePort(self.client, host_ctx=self.bindings, environ=self.env, authority=self.authority)
         with self.assertRaises(CoreUnavailable):
             unbound.adopt_original('staging:a', media_type='text/plain', sha256='a'*64, size=5)
         self.assertEqual(self.host_client.calls, [])

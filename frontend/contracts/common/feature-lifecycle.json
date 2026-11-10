@@ -1,0 +1,632 @@
+{
+  "version": 1,
+  "bootstrap": [
+    "target_role",
+    "groups"
+  ],
+  "features": [
+    {
+      "id": "target_role",
+      "owner": "U01",
+      "aliases": [
+        "mimi_chat"
+      ],
+      "dependencies": [
+        "gu_renderer",
+        "gu_actions",
+        "attachments",
+        "approval",
+        "notifications"
+      ],
+      "actions": [
+        "chat:draft-capture",
+        "chat:draft-insert",
+        "mention-menu",
+        "mention",
+        "chat:clear-target",
+        "chat:open-seat",
+        "chat:send",
+        "chat:recover",
+        "chat:restore-selection",
+        "chat:open",
+        "chat:new",
+        "chat:sessions"
+      ],
+      "views": [
+        "view:mimi",
+        "chat:session"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "groups",
+      "owner": "U02",
+      "aliases": [
+        "mimi_side"
+      ],
+      "dependencies": [],
+      "actions": [
+        "create-group",
+        "create-side",
+        "drop-group",
+        "drop-side",
+        "groups:rename",
+        "rename-group",
+        "rename-side",
+        "manage-members",
+        "member",
+        "fork-side",
+        "groups:retry",
+        "groups:refresh"
+      ],
+      "views": [
+        "view:group",
+        "view:side"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "mimi_today_brief",
+      "owner": "U03",
+      "aliases": [
+        "mimi_schedule"
+      ],
+      "dependencies": [],
+      "actions": [
+        "today-refresh",
+        "today-more-tasks",
+        "today-more-goals",
+        "today-schedule",
+        "today-record",
+        "today-plan",
+        "today-move",
+        "today-confirm",
+        "today-cancel",
+        "today-move-form",
+        "today-calendar-read",
+        "today-calendar-reconcile",
+        "today-open"
+      ],
+      "views": [
+        "nav-today",
+        "panel:today"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "mimi_tasks",
+      "owner": "U04",
+      "aliases": [
+        "mimi_waiting"
+      ],
+      "dependencies": [],
+      "actions": [
+        "track",
+        "more-track",
+        "track-details",
+        "tracking-refresh",
+        "tracking-confirm-read",
+        "task-snooze",
+        "task-reschedule",
+        "waiting-status",
+        "task-new",
+        "waiting-new",
+        "waiting-record"
+      ],
+      "views": [
+        "panel:tracking"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "mimi_memory",
+      "owner": "U05",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [
+        "memory",
+        "add-mem",
+        "del-mem",
+        "memory:refresh",
+        "memory:remember"
+      ],
+      "views": [
+        "panel:memory"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "mimi_feed_source",
+      "owner": "U06",
+      "aliases": [],
+      "dependencies": [
+        "mimi_feed_state"
+      ],
+      "actions": [
+        "feed",
+        "share",
+        "feed-refresh",
+        "feed-back"
+      ],
+      "views": [
+        "panel:feed"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "connections",
+      "owner": "U07",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [
+        "connect",
+        "connections-refresh"
+      ],
+      "views": [
+        "settings:connections"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "preferences",
+      "owner": "U08",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [
+        "pref",
+        "font",
+        "theme",
+        "roster-toggle"
+      ],
+      "views": [
+        "settings:preferences"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "attachments",
+      "owner": "U09",
+      "aliases": [
+        "links_preview"
+      ],
+      "dependencies": [],
+      "actions": [
+        "attachment-original",
+        "attachments:history-render",
+        "attachments:set-session",
+        "attachments:prepare-send",
+        "attachments:commit-send",
+        "attachments:release-send",
+        "pick-file",
+        "pick-img",
+        "attachments:file",
+        "attachments:image",
+        "unattach",
+        "attachment-retry",
+        "attachment-cancel",
+        "attachment-preview",
+        "quote",
+        "quote-one",
+        "m-quote",
+        "attachment-link",
+        "attachment-link-apply",
+        "attachment-link-dismiss"
+      ],
+      "views": [
+        "composer:attachments"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "asr",
+      "owner": "U10",
+      "aliases": [],
+      "dependencies": [
+        "attachments"
+      ],
+      "actions": [
+        "mic",
+        "stop-rec",
+        "asr:cancel",
+        "asr:submit",
+        "asr:recover",
+        "asr:resume",
+        "asr:insert"
+      ],
+      "views": [
+        "composer:recording"
+      ],
+      "lifetime": "background",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "approval",
+      "owner": "U11",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [
+        "decide",
+        "undo",
+        "approval-stop",
+        "approval-refresh"
+      ],
+      "views": [
+        "global:approval"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "notifications",
+      "owner": "U12",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [
+        "notifications-open",
+        "notifications-refresh",
+        "notification-compose",
+        "notification-send",
+        "notification-read",
+        "notification-cancel"
+      ],
+      "views": [
+        "global:notifications"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "gu_renderer",
+      "owner": "U13",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [
+        "genui:restore",
+        "gu-tab"
+      ],
+      "views": [
+        "chat:genui"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "gu_actions",
+      "owner": "U14",
+      "aliases": [],
+      "dependencies": [
+        "gu_renderer"
+      ],
+      "actions": [
+        "gu-btn",
+        "gu-pick",
+        "gu-tick",
+        "gu:slider",
+        "m-copy"
+      ],
+      "views": [
+        "chat:genui-controls"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "org_formal",
+      "owner": "U15",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [
+        "org-refresh",
+        "orgmode",
+        "orgview",
+        "oseat",
+        "org-bg",
+        "oseat-go",
+        "og-collab",
+        "og-zoom"
+      ],
+      "views": [
+        "view:org"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "org_actual",
+      "owner": "U16",
+      "aliases": [],
+      "dependencies": [
+        "org_formal"
+      ],
+      "actions": [
+        "org-actual-refresh",
+        "org-prop",
+        "prop",
+        "prop-undo"
+      ],
+      "views": [
+        "view:org-actual"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "workshop_hold_stop",
+      "owner": "U17",
+      "aliases": [
+        "workshop_overview",
+        "workshop_workers"
+      ],
+      "dependencies": [],
+      "actions": [
+        "hold",
+        "wstop",
+        "workshop:resume",
+        "workshop:inspect",
+        "workshop:release",
+        "workers",
+        "worker",
+        "wfilter",
+        "workshop:refresh"
+      ],
+      "views": [
+        "panel:workers",
+        "view:c0"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "workshop_redo",
+      "owner": "U18",
+      "aliases": [
+        "workshop_tasks",
+        "workshop_collect"
+      ],
+      "dependencies": [
+        "workshop_hold_stop"
+      ],
+      "actions": [
+        "task:redo",
+        "task:collect",
+        "workshop:redo-revised",
+        "workshop:redo-cancel",
+        "workshop:refresh"
+      ],
+      "views": [
+        "panel:task-retry"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "workshop_accept",
+      "owner": "U19",
+      "aliases": [],
+      "dependencies": [
+        "workshop_hold_stop"
+      ],
+      "actions": [
+        "task:accept",
+        "workshop_accept:refresh"
+      ],
+      "views": [
+        "panel:task-accept"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "workshop_deliver",
+      "owner": "U20",
+      "aliases": [
+        "workshop_artifacts"
+      ],
+      "dependencies": [
+        "workshop_hold_stop"
+      ],
+      "actions": [
+        "task:deliver",
+        "delivery-load",
+        "delivery-query",
+        "delivery-preview",
+        "delivery-artifacts",
+        "delivery-github",
+        "art"
+      ],
+      "views": [
+        "panel:artifact"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "workshop_flags",
+      "owner": "U21",
+      "aliases": [],
+      "dependencies": [
+        "workshop_redo"
+      ],
+      "actions": [
+        "flag",
+        "flag-undo",
+        "flag-redo-retry",
+        "flag-ev"
+      ],
+      "views": [
+        "panel:flags"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "routines_guard",
+      "owner": "U22",
+      "aliases": [
+        "workshop_quota"
+      ],
+      "dependencies": [],
+      "actions": [
+        "routine",
+        "guard",
+        "guard-undo",
+        "routine-result"
+      ],
+      "views": [
+        "panel:routine"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "mimi_goals",
+      "owner": "U23",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [
+        "goals:refresh",
+        "goal",
+        "new-goal",
+        "more-goals",
+        "save-goal",
+        "goal:add-step",
+        "step",
+        "del-goal",
+        "restore-goal",
+        "push-goal"
+      ],
+      "views": [
+        "panel:goals"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "mimi_feed_state",
+      "owner": "U24",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [
+        "mark-read",
+        "rate",
+        "feed-state-refresh"
+      ],
+      "views": [
+        "feed:state"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "chat_feedback",
+      "owner": "U25",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [
+        "m-rate"
+      ],
+      "views": [
+        "chat:feedback"
+      ],
+      "lifetime": "session",
+      "retention": "legacy raw prototype wrappers / background continuity; retained after first use",
+      "declaration": "browser"
+    },
+    {
+      "id": "gu_injection",
+      "owner": "U26",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [],
+      "views": [],
+      "lifetime": "session",
+      "retention": null,
+      "declaration": "server-only"
+    },
+    {
+      "id": "enterprise_finance",
+      "owner": "I0",
+      "aliases": [],
+      "dependencies": [
+        "attachments"
+      ],
+      "actions": [],
+      "views": [
+        "enterprise:finance"
+      ],
+      "lifetime": "view",
+      "retention": null,
+      "declaration": "browser"
+    },
+    {
+      "id": "enterprise_meetings",
+      "owner": "I0",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [],
+      "views": [
+        "enterprise:meetings"
+      ],
+      "lifetime": "view",
+      "retention": null,
+      "declaration": "browser"
+    },
+    {
+      "id": "browser_runtime",
+      "owner": "I0",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [],
+      "views": [
+        "enterprise:browser"
+      ],
+      "lifetime": "view",
+      "retention": null,
+      "declaration": "browser"
+    },
+    {
+      "id": "enterprise_access",
+      "owner": "I0",
+      "aliases": [],
+      "dependencies": [],
+      "actions": [],
+      "views": [],
+      "lifetime": "session",
+      "retention": null,
+      "declaration": "server-only"
+    }
+  ]
+}

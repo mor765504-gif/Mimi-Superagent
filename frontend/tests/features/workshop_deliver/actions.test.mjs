@@ -58,6 +58,37 @@ test('reload/unknown/dropped reply only query the same op_id',async()=>{
   assert.equal(events.at(-1).data.delivered,false);
 });
 
+test('lost execute reply persists original target version for explicit same-operation reconciliation',async()=>{
+  const before=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage'), values=new Map();
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)}});
+  try {
+    const calls=[];const first=setup(async(path,options)=>{calls.push({path,options});if(path.includes('/binding?'))return base;throw Object.assign(new Error('lost'),{status:503});});
+    first.ctx.auth.profile='default';await feature.mount(first.ctx);
+    await assert.rejects(feature.actions['task:deliver']({id:'t1'},first.ctx),/lost/);
+    const second=setup(async(path,options)=>{calls.push({path,options});return {...base,state:'SUCCEEDED',observed_version:'new',result_refs:['proof']};});
+    second.ctx.auth.profile='default';await feature.mount(second.ctx);
+    const result=await feature.actions['delivery-query']({id:'t1'},second.ctx);
+    assert.equal(result.state,'SUCCEEDED');assert.ok(calls.at(-1).path.endsWith('/reconcile'));
+    assert.equal(calls.at(-1).options.body.expected_target_version,'old');
+    assert.equal(calls.filter(c=>c.path.endsWith('/execute')).length,1);
+  } finally {if(before)Object.defineProperty(globalThis,'sessionStorage',before);else delete globalThis.sessionStorage;}
+});
+
+test('authoritative not-started clears retained intent without auto-executing',async()=>{
+  const before=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage'), values=new Map();
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)}});
+  try {
+    const calls=[];let fail=true;
+    const {ctx}=setup(async(path,options)=>{calls.push(path);if(path.includes('/binding?'))return base;if(path.endsWith('/execute')&&fail){fail=false;throw Object.assign(new Error('lost'),{status:503});}if(path.endsWith('/reconcile'))return {state:'NOT_STARTED',reason:'no_durable_intent'};return {...base,state:'UNKNOWN'};});
+    ctx.auth.profile='default';await feature.mount(ctx);
+    await assert.rejects(feature.actions['task:deliver']({id:'t1'},ctx),/lost/);
+    assert.equal((await feature.actions['delivery-query']({id:'t1'},ctx)).state,'NOT_STARTED');
+    assert.equal(calls.filter(x=>x.endsWith('/execute')).length,1);
+    await feature.actions['task:deliver']({id:'t1'},ctx);
+    assert.equal(calls.filter(x=>x.endsWith('/execute')).length,2);
+  } finally {if(before)Object.defineProperty(globalThis,'sessionStorage',before);else delete globalThis.sessionStorage;}
+});
+
 test('backend inconsistent success is visibly UNKNOWN',async()=>{
   const {ctx}=setup(async path=>path.includes('binding?')?base:{...base,state:'SUCCEEDED',result_refs:['ref'],observed_version:'other'});
   await feature.mount(ctx);
@@ -105,4 +136,15 @@ test('native run artifact action resolves a real output_ref without a task panel
   await feature.actions.art({id:'output:r'},ctx);
   assert.match(calls[0].path,/artifact\?output_ref=output%3Ar$/);
   assert.equal(calls[1].options.body.task_id,'t1');
+});
+test('English delivery distinguishes accepted, unknown and verified delivery',()=>{const {ctx}=setup();ctx.root.ownerDocument={documentElement:{lang:'en'}};const accepted=renderDelivery({...base,state:'ACCEPTED'},{at:4},ctx),unknown=renderDelivery({...base,state:'UNKNOWN'},{at:4},ctx),success=renderDelivery({...base,state:'SUCCEEDED',observed_version:'new',result_refs:['receipt']},{at:4},ctx);assert.match(accepted,/Accepted for processing/);assert.doesNotMatch(accepted,/Delivered<\/span>/);assert.match(unknown,/Outcome unknown/);assert.match(success,/Delivery succeeded/);assert.match(success,/Delivered<\/span>/);assert.match(success,/receipt/);});
+
+test('GitHub status only reads the existing snapshot; refresh stays explicit',async()=>{
+  const calls=[];const {ctx}=setup(async(path,options)=>{calls.push({path,options});return {status:'unknown',reason:'not_refreshed'};});
+  await feature.mount(ctx);
+  const result=await feature.actions['delivery-github']({id:'t1',dataset:{v:'status'}},ctx);
+  assert.equal(result.reason,'not_refreshed');
+  assert.deepEqual(calls.map(c=>c.path.split('/workshop_deliver/')[1]),['github?task_id=t1']);
+  assert.equal(calls[0].options,undefined);
+  assert.match(renderDelivery(base,{at:4},ctx),/data-v="status"/);
 });

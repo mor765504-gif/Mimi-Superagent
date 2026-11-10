@@ -43,6 +43,7 @@ stdlib only, Python >= 3.9.
 import json
 import array
 import os
+import time
 import socket
 import uuid
 
@@ -50,7 +51,7 @@ from assisthub_core import contracts
 
 PROTOCOL_VERSION = "1"
 MAX_LINE_BYTES = 8 * 1024 * 1024
-OPS = ("p34", "ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions", "research", "resources", "learning", "skills_release", "promotions", "learning_host", "subscription_provider_balance", "materials", "memory", "state_interpretation", "student_admin", "material_authority")
+OPS = ("invocation_authority", "tool_discovery", "p34", "ping", "ingest", "record_usage", "report_health", "tool", "travel", "subscriptions", "research", "resources", "learning", "skills_release", "promotions", "learning_host", "subscription_provider_balance", "materials", "memory", "state_interpretation", "student_admin", "material_authority")
 UI26_HOST_OPS = ('ui26_schedule_worker', 'ui26_schedule_reminders', 'ui26_connections', 'ui26_preferences', 'ui26_routines', 'ui26_notifications', 'ui26_notification_lookup', 'ui26_notification_store_identity', 'ui26_notification_delivery', 'ui26_chat_feedback', 'gu_renderer', 'ui26_groups', 'ui26_goals', 'ui26_feed_state', 'ui26_approval', 'ui26_org_actual', 'ui26_attachments', 'ui26_asr', 'gu_actions')
 ENTERPRISE_HOST_OPS = ('enterprise_finance', 'enterprise_meetings', 'enterprise_access', 'enterprise_cases')
 OPS += UI26_HOST_OPS + ENTERPRISE_HOST_OPS + ('enterprise_watch','asr_archive_commit')
@@ -73,10 +74,12 @@ class EnterpriseWatchClient:
         self._epoch = None
         self._sequence = 0
         self._closed = False
+        self._frame_timeout = timeout
         try:
             self._socket.connect(str(socket_path))
             self._socket.sendall(encode({'v':PROTOCOL_VERSION, 'id':self._id, 'op':'enterprise_watch',
                 'args':{'selector':selector, 'operation':'subscribe', 'args':{}}}))
+            self._socket.settimeout(min(timeout,.2))
         except BaseException:
             self.close()
             raise
@@ -92,13 +95,23 @@ class EnterpriseWatchClient:
         if self._closed:
             raise CoreUnavailable('enterprise_watch_closed')
         try:
+            deadline=time.monotonic()+self._frame_timeout
             while b'\n' not in self._buffer:
-                data = self._socket.recv(65536)
+                if self._closed:raise CoreUnavailable('enterprise_watch_closed')
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise CoreUnavailable('enterprise_watch_timeout')
+                self._socket.settimeout(min(.2,remaining))
+                try:data = self._socket.recv(65536)
+                except socket.timeout:
+                    if time.monotonic()>=deadline:raise CoreUnavailable('enterprise_watch_timeout')
+                    continue
+                if time.monotonic()>=deadline:raise CoreUnavailable('enterprise_watch_timeout')
                 if not data:
                     raise CoreUnavailable('enterprise_watch_eof')
                 self._buffer += data
                 if len(self._buffer) > MAX_LINE_BYTES:
                     raise CoreUnavailable('enterprise_watch_oversized')
+            if time.monotonic()>=deadline:raise CoreUnavailable('enterprise_watch_timeout')
             raw, self._buffer = self._buffer.split(b'\n', 1)
             def unique(pairs):
                 value = {}
@@ -123,7 +136,7 @@ class EnterpriseWatchClient:
                 if set(frame) != {'version','type','stream_epoch','sequence','context'} or frame['type'] != 'snapshot':
                     raise CoreUnavailable('enterprise_watch_snapshot_invalid')
                 context = frame['context']
-                if (type(context) is not dict or set(context) != {'version','session_id','customer_id','principal_id','generation','capabilities','operations'} or
+                if (type(context) is not dict or set(context) - {'permissions'} != {'version','session_id','customer_id','principal_id','generation','capabilities','operations'} or
                         context['version'] != 'enterprise-context/1' or
                         any(type(context[k]) is not str or not context[k].strip() or context[k] != context[k].strip() for k in ('session_id','customer_id','principal_id')) or
                         type(context['generation']) is not int or not 1 <= context['generation'] <= 9007199254740991 or
@@ -139,6 +152,19 @@ class EnterpriseWatchClient:
                         any(type(value) is not str or value not in ('available','unconfigured','failed','paused','retired')
                             for value in (*context['capabilities'].values(), *context['operations'].values()))):
                     raise CoreUnavailable('enterprise_watch_context_invalid')
+                if 'permissions' in context:
+                    permissions = context['permissions']
+                    allowed_operations = {
+                        'finance': {'download','list_materials','get_revision','revise','answer','export',
+                            'original_open','original_read','original_release','revision_status','revision_resume',
+                            'import_prepare','import_action_scope','import_approve_read','import_approve_processing','import_status','import_commit'},
+                        'meetings': {'load_transcript','save_transcript','get_minutes','confirm_action','receipt','receipt_by_key','asr_archive_commit'},
+                    }
+                    if (type(permissions) is not dict or set(permissions)-set(allowed_operations) or
+                            any(type(values) is not dict or set(values)-allowed_operations[domain] or
+                                any(type(k) is not str or not k or type(v) is not bool for k,v in values.items())
+                                for domain,values in permissions.items())):
+                        raise CoreUnavailable('enterprise_watch_permissions_invalid')
                 self._epoch = frame['stream_epoch']
                 self._sequence = 1
             else:
@@ -176,11 +202,14 @@ def make_response(req_id, result=None, error_code=None, message=""):
 
 
 class CoreClient:
-    def __init__(self, socket_path, timeout=10.0):
+    def __init__(self, socket_path, timeout=10.0, *, binding_ref=None):
+        self.binding_ref = binding_ref if binding_ref is not None else os.environ.get("ASSISTHUB_MCP_BINDING_REF")
         self.socket_path = str(socket_path)
         self.timeout = timeout
 
     def call(self, op, args=None):
+        if op == 'tool' and isinstance(args, dict) and 'binding_ref' not in args:
+            args = dict(args, binding_ref=self.binding_ref)
         req_id = uuid.uuid4().hex
         payload = encode({"v": PROTOCOL_VERSION, "id": req_id, "op": op, "args": {} if args is None else args})
         try:
@@ -314,7 +343,10 @@ class CoreClient:
         return self.call("report_health", {"observations": obs})["updated"]
 
     def tool(self, name, args=None):
-        return contracts.validate_tool_response(self.call("tool", {"name": name, "args": args or {}}))
+        return contracts.validate_tool_response(self.call("tool", {"name": name, "args": args or {}, "binding_ref": self.binding_ref}))
+
+    def tool_discovery(self):
+        return self.call("tool_discovery", {"binding_ref": self.binding_ref})
 
     def record_usage(self, usage):
         return self.call("record_usage", {"usage": contracts.validate_usage(usage)})["inserted"]

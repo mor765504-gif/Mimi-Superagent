@@ -301,7 +301,7 @@ class LinkHost:
         deadline=min(time.monotonic()+150,deadline) if deadline is not None else time.monotonic()+150
         authority = _InvocationAuthority(binding, deadline)
         locators = EphemeralLocators(binding, clock=self.clock)
-        fetcher=SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver, transport=self.fetcher.transport,
+        fetcher=SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver, fake_ip_range=getattr(self.fetcher, 'fake_ip_range', None), transport=self.fetcher.transport,
             clock=self.clock,max_bytes=self.fetcher.max_bytes,max_redirects=self.fetcher.max_redirects,deadline=deadline)
         fetcher.cancel_event=getattr(self.fetcher,'cancel_event',None)
         fetcher.root_identity=self.fetcher.root_identity
@@ -699,7 +699,7 @@ def build_link_host(env, store):
     from .article_runtime import configured_node,probe_node
     article_node=configured_node(env.get('SHARE_INTAKE_ARTICLE_NODE'))
     if article_node is not None:probe_node(article_node)
-    return LinkHost(SecureFetcher(stage),
+    return LinkHost(SecureFetcher(stage, fake_ip_range=env.get('SHARE_INTAKE_FAKE_IP_RANGE') or None),
                     AdoptionClient(env['SHARE_INTAKE_ADOPTER_SOCKET'],stage), env['ASSISTHUB_BLOB_DIR'],
                     store.root.parent / 'link-retained',media_backend=MediaBackend.from_env(env,stage),
                     douyin_backend_factory=DouyinBackend if douyin_mode=='public_guest' else None,article_node=article_node,

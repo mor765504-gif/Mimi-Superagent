@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import client_for
 """D18 Core-owned Student wiring; synthetic sources and real AF_UNIX."""
 import copy
 import os
@@ -52,7 +53,7 @@ class StudentDeadlineWiringTest(unittest.TestCase):
             service_scopes={},student_pack=pack or self.pack,
             moodle_gateway_factory=self.gateway_factory(identity) if gateway else None)
         self.server.start()
-        self.public,self.host = CoreClient(self.root/'c.sock'),CoreClient(self.root/'h.sock')
+        self.public,self.host = client_for(self.server),CoreClient(self.root/'h.sock')
     def source(self, *, school=None, data=None):
         ref = dict(school or self.school,cohort_ref=(school or {}).get('cohort_ref',None))
         payload = {'school_observation':dict(ref=ref,category='assignment',source_ref=dict(
@@ -97,7 +98,7 @@ class StudentDeadlineWiringTest(unittest.TestCase):
                     self.server=CoreServer(self.db,self.blobs,self.root/'c.sock',host_socket_path=self.root/'h.sock',
                         service_scopes={},student_pack=self.pack,moodle_gateway_factory=lambda *a,**kw:SimpleNamespace(host={}))
                     self.server.start()
-                    self.public,self.host=CoreClient(self.root/'c.sock'),CoreClient(self.root/'h.sock')
+                    self.public,self.host=client_for(self.server),CoreClient(self.root/'h.sock')
                 else:
                     identity=dict(self.identity)
                     if which in ('site','account'):identity[which+'_ref']='wrong'

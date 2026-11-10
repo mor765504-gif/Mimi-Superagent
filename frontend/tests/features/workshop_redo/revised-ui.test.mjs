@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import feature from '../../../web/features/workshop_redo/feature.js';
 import { projectTasks, taskDetail } from '../../../web/shared/workshop/tasks.js';
+import {panelFixture} from './panel-fixture.mjs';
 
 const spec = {task_id:'t',repo_id:'r',goal:'original goal',base_sha:'fixed',acceptance_refs:['gate'],auth_refs:['host-grant'],write_set:['src/owned'],dependencies:[]};
 const snapshot = {revision:8,tasks:[{spec,state:'RUNNING',current_attempt_id:'a'}],attempts:[{task_id:'t',attempt_id:'a',state:'RUNNING',generation:1,result_refs:['old.log']}],events:[],links:[]};
 function setup() {
-  const posts=[],ports={panelSub:'tk:t',view:'c0'},body={innerHTML:''};
+  const posts=[],ports={panelSub:'tk:t',view:'c0'},body=panelFixture();
   const ctx={auth:{authenticated:true,principal:'operator'},slots:{'p-body':body},
     http:async(_url,options)=>{if(options?.method==='POST'){posts.push(options.body);return {status:'started',linked:true,task_id:'linked',attempt_id:'new'};}return snapshot;},
     prototype:{get:k=>ports[k],set:(k,v)=>ports[k]=v},ui:{toast(){},refresh(){}},on:()=>()=>{},emit(){}};

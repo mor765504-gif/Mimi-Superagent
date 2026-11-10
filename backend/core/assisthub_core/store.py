@@ -19,6 +19,7 @@ import uuid
 import zipfile
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import contracts as c
@@ -101,6 +102,7 @@ MIGRATIONS = [
     (39, SCHEMA_DIR / "schema_v39.sql"),
     (40, SCHEMA_DIR / "schema_v40.sql"),
     (41, SCHEMA_DIR / "schema_v41.sql"),
+    (42, SCHEMA_DIR / "schema_v42.sql"),
 ]
 
 
@@ -149,6 +151,46 @@ def _original_media_type(path, head, declared_mime):
             return 'audio/mp4'
         if brand in (b'isom', b'iso2', b'iso5', b'iso6', b'mp41', b'mp42', b'avc1', b'M4V ', b'dash'):
             return 'video/mp4'
+    if declared_mime == 'audio/webm' and head.startswith(b'\x1aE\xdf\xa3'):
+        # EBML is shared by many containers. Inspect the complete local file
+        # rather than granting an audio type from its magic bytes alone.
+        try:
+            # Parse the bounded EBML header and require its DocType to be webm.
+            with open(path, 'rb') as source:
+                ebml = source.read(4096)
+            def vint(data, offset, *, ident=False):
+                first = data[offset]
+                mask = 0x80
+                width = 1
+                while width <= 8 and not first & mask:
+                    width += 1; mask >>= 1
+                if width > 8 or offset + width > len(data):
+                    raise ValueError('invalid_ebml_header')
+                value = first if ident else first & (mask - 1)
+                for byte in data[offset+1:offset+width]: value = (value << 8) | byte
+                return value, offset + width
+            header_size, start = vint(ebml, 4)
+            end = start + header_size
+            if end > len(ebml): raise ValueError('invalid_ebml_header')
+            found = []
+            while start < end:
+                field, start = vint(ebml, start, ident=True)
+                size, start = vint(ebml, start)
+                if start + size > end: raise ValueError('invalid_ebml_header')
+                if field == 0x4282: found.append(ebml[start:start+size])
+                start += size
+            if found != [b'webm']: raise ValueError('webm_doctype_required')
+            import av
+            with av.open(str(path), mode='r') as container:
+                streams = list(container.streams)
+                if (not {'webm', 'matroska'}.intersection(container.format.name.split(','))
+                        or len(streams) != 1 or streams[0].type != 'audio'
+                        or streams[0].codec_context.name != 'opus'
+                        or next(container.decode(streams[0]), None) is None):
+                    raise ValueError('webm_opus_required')
+            return 'audio/webm'
+        except Exception as exc:
+            raise MaterialAdoptError('material_signature_unsupported') from exc
     if head.startswith(b'PK\x03\x04'):
         try:
             with open(path, 'rb') as stream:
@@ -399,6 +441,25 @@ def open_reader(path):
     return conn
 
 
+@dataclass(frozen=True)
+class PreparedOriginal:
+    """Private, single-use validated staging copy belonging to one Store."""
+    store: object
+    path: str
+    sha256: str
+    media_type: str
+    size: int
+    staging_dir: str
+    staged_name: str
+    fingerprint: tuple
+    used: bool = False
+
+    def close(self):
+        if self.path:
+            Path(self.path).unlink(missing_ok=True)
+            object.__setattr__(self, 'path', None)
+
+
 class Store:
     """The single writer for one Core SQLite database.
 
@@ -414,6 +475,8 @@ class Store:
         Path(self.blob_dir).mkdir(parents=True, exist_ok=True)
 
         self._lock = threading.Lock()
+        self._inbox_task_listeners = set()
+        self._inbox_task_listener_lock = threading.RLock()  # lifecycle only; not authorization
         self._lock_path = self.db_path + ".lock"
         self._lock_fd = os.open(self._lock_path, os.O_CREAT | os.O_RDWR, 0o644)
         try:
@@ -508,7 +571,7 @@ class Store:
                 raise
         return ref
 
-    def adopt_original(self, staging_dir, *, staged_name, declared_mime, original_name,
+    def prepare_original(self, staging_dir, *, staged_name, declared_mime, original_name,
                        source_ref, max_bytes=100*1024*1024):
         """Host-owned private staging, streamed immutable bytes, short DB write.
 
@@ -599,41 +662,10 @@ class Store:
                             fetched_at=_now_iso(), locators=(), kind='original')
             except CapabilityContractError as exc:
                 raise MaterialAdoptError('invalid_material_metadata') from exc
-            dest = Path(self.blob_dir) / sha256
-            # Serialize publish + DB bookkeeping. Filesystem I/O precedes BEGIN.
-            with self._lock:
-                if not dest.exists():
-                    os.rename(tmp_path, dest)
-                    tmp_path = None
-                    published = True
-                    directory_fd = os.open(self.blob_dir, os.O_RDONLY | os.O_DIRECTORY)
-                    try:
-                        os.fsync(directory_fd)
-                    finally:
-                        os.close(directory_fd)
-                self.conn.execute('BEGIN IMMEDIATE')
-                try:
-                    self.conn.execute(
-                        'INSERT OR IGNORE INTO blobs (sha256, media_type, bytes, created_at) VALUES (?, ?, ?, ?)',
-                        (sha256, media_type, total, _now_iso()))
-                    self.conn.execute('COMMIT')
-                except BaseException:
-                    self.conn.execute('ROLLBACK')
-                    if published:
-                        dest.unlink()
-                        published = False
-                    raise
-            current = os.stat(staged_name, dir_fd=root_fd, follow_symlinks=False)
-            if fingerprint(current) != fingerprint(after):
-                raise MaterialAdoptError('staged_file_changed')
-            os.unlink(staged_name, dir_fd=root_fd)
-            return {'sha256':sha256, 'media_type':media_type, 'bytes':total, 'blob_ref':sha256}
+            result = PreparedOriginal(self, tmp_path, sha256, media_type, total, staging_dir, staged_name, fingerprint(after))
+            tmp_path = None
+            return result
         except (sqlite3.Error, OSError) as exc:
-            # A BEGIN/directory-fsync failure must not publish an unregistered blob.
-            if published and dest is not None:
-                with self._lock:
-                    if self.conn.execute('SELECT 1 FROM blobs WHERE sha256=?', (dest.name,)).fetchone() is None:
-                        dest.unlink(missing_ok=True)
             code = 'material_persistence_error' if isinstance(exc, sqlite3.Error) else 'material_io_error'
             raise MaterialAdoptError(code) from exc
         finally:
@@ -644,6 +676,91 @@ class Store:
             if root_fd is not None:
                 os.close(root_fd)
 
+    def _publish_prepared_locked(self, prepared):
+        if type(prepared) is not PreparedOriginal or prepared.store is not self or prepared.used or not prepared.path:
+            raise MaterialAdoptError('invalid_prepared_original')
+        object.__setattr__(prepared, 'used', True)
+        dest = Path(self.blob_dir) / prepared.sha256
+        published = False
+        verified_copy = None
+        source_fd = None
+        try:
+            # The prepared descriptor and metadata are host capabilities, but
+            # the staged pathname may be replaced after validation. Copy and
+            # hash from an open no-symlink descriptor before publication.
+            if Path(prepared.path).parent != Path(self.blob_dir).absolute():
+                raise MaterialAdoptError('prepared_original_changed')
+            source_fd = os.open(prepared.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            before = os.fstat(source_fd)
+            if not stat.S_ISREG(before.st_mode) or before.st_size != prepared.size:
+                raise MaterialAdoptError('prepared_original_changed')
+            fd, verified_copy = tempfile.mkstemp(dir=self.blob_dir, prefix='.verified-')
+            digest = hashlib.sha256()
+            count = 0
+            with os.fdopen(fd, 'wb') as out:
+                while True:
+                    chunk = os.read(source_fd, 1024*1024)
+                    if not chunk: break
+                    count += len(chunk)
+                    if count > prepared.size:
+                        raise MaterialAdoptError('prepared_original_changed')
+                    digest.update(chunk); out.write(chunk)
+                out.flush(); os.fsync(out.fileno())
+            after = os.fstat(source_fd)
+            identity = lambda item: (item.st_dev,item.st_ino,item.st_size,item.st_mtime_ns,item.st_ctime_ns)
+            if (identity(before) != identity(after) or count != prepared.size or
+                    digest.hexdigest() != prepared.sha256):
+                raise MaterialAdoptError('prepared_original_changed')
+            if not dest.exists():
+                os.rename(verified_copy, dest)
+                verified_copy = None
+                published = True
+                fd = os.open(self.blob_dir, os.O_RDONLY | os.O_DIRECTORY)
+                try: os.fsync(fd)
+                finally: os.close(fd)
+            self.conn.execute('INSERT OR IGNORE INTO blobs (sha256, media_type, bytes, created_at) VALUES (?, ?, ?, ?)',
+                (prepared.sha256, prepared.media_type, prepared.size, _now_iso()))
+        except BaseException:
+            if published: dest.unlink(missing_ok=True)
+            raise
+        finally:
+            if source_fd is not None: os.close(source_fd)
+            if verified_copy is not None: os.unlink(verified_copy)
+        return dest, published
+
+    def adopt_original(self, staging_dir, *, staged_name, declared_mime, original_name,
+                       source_ref, max_bytes=100*1024*1024):
+        prepared = self.prepare_original(staging_dir, staged_name=staged_name, declared_mime=declared_mime,
+            original_name=original_name, source_ref=source_ref, max_bytes=max_bytes)
+        dest = None
+        published = False
+        try:
+            with self._lock:
+                self.conn.execute('BEGIN IMMEDIATE')
+                try:
+                    dest, published = self._publish_prepared_locked(prepared)
+                    self.conn.execute('COMMIT')
+                except BaseException:
+                    self.conn.execute('ROLLBACK')
+                    if published:
+                        dest.unlink(missing_ok=True)
+                    raise
+            root_fd = os.open(staging_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                current = os.stat(staged_name, dir_fd=root_fd, follow_symlinks=False)
+                fingerprint = (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns, current.st_ctime_ns)
+                if fingerprint != prepared.fingerprint:
+                    raise MaterialAdoptError('staged_file_changed')
+                os.unlink(staged_name, dir_fd=root_fd)
+            finally:
+                os.close(root_fd)
+            return dict(sha256=prepared.sha256, media_type=prepared.media_type,
+                        bytes=prepared.size, blob_ref=prepared.sha256)
+        except (sqlite3.Error, OSError) as exc:
+            raise MaterialAdoptError('material_persistence_error' if isinstance(exc, sqlite3.Error) else 'material_io_error') from exc
+        finally:
+            prepared.close()
+
     # ---- usage ledger -----------------------------------------------------
     def record_usage(self, usage):
         """Durable, idempotent (by attempt_id) usage-ledger write, serialized
@@ -652,6 +769,17 @@ class Store:
         row, False for a repeat attempt_id (see usage.ledger.record)."""
         with self._lock:
             return _ledger.record(self.conn, usage)
+
+    def subscribe_inbox_task(self, callback):
+        if not callable(callback): raise ValueError('task_callback_required')
+        with self._inbox_task_listener_lock: self._inbox_task_listeners.add(callback)
+        def unsubscribe():
+            with self._inbox_task_listener_lock: self._inbox_task_listeners.discard(callback)
+        return unsubscribe
+
+    def _publish_inbox_task(self, event_id):
+        with self._inbox_task_listener_lock:
+            for callback in tuple(self._inbox_task_listeners): callback(str(event_id))
 
     # ---- task and waiting commands ---------------------------------------
     def command(self, name, args, now=None, *, owner_ref="legacy", scope="shared",
@@ -686,6 +814,7 @@ class Store:
                     self.conn.execute("ROLLBACK")
                     raise
             prepared = _events.compute_plan_schedule(snapshot)
+        inbox_event = None
         with (self.notification_fence.mutation() if name in EVENT_MUTATING_COMMANDS else nullcontext()), self._lock:
             self.conn.execute("BEGIN IMMEDIATE")
             try:
@@ -699,6 +828,10 @@ class Store:
                     receipt = command(self.conn, args, now, owner_ref=owner_ref, scope=scope)
                 else:
                     receipt = command(self.conn, args, now)
+                if name in ('complete_task','reopen_task','snooze','reschedule_task','update_task') and receipt.get('applied') and self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mimi_inbox_task_pending'").fetchone():
+                    task = receipt['task']
+                    found = self.conn.execute('SELECT e.id FROM task_events e JOIN mimi_inbox_task_pending p ON p.event_id=e.id WHERE e.task_id=? AND e.version=? ORDER BY e.id DESC LIMIT 1',(task['task_id'],task['version'])).fetchone()
+                    inbox_event = found[0] if found else None
                 self.conn.execute("COMMIT")
             except c.CommandAbort as exc:
                 self.conn.execute("ROLLBACK")
@@ -706,6 +839,7 @@ class Store:
             except BaseException:
                 self.conn.execute("ROLLBACK")
                 raise
+        if inbox_event is not None: self._publish_inbox_task(inbox_event)
         return receipt
 
     def student_admin(self, operation, args, now=None, *, admin_selector, student_pack, verified_event=None):

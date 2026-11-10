@@ -366,7 +366,7 @@ class WeChatProvider:
     def _page_bytes(self, candidate, url):
         # The same trusted DNS/transport policy, with a lower page byte limit.
         # No mutation of the host fetcher's limits or policy and no unguarded IO.
-        fetcher = SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver,
+        fetcher = SecureFetcher(self.fetcher.root, resolver=self.fetcher.resolver, fake_ip_range=getattr(self.fetcher, 'fake_ip_range', None),
                                 transport=self.fetcher.transport, clock=self.clock,
                                 max_bytes=min(PAGE_LIMIT, self.fetcher.max_bytes),
                                 max_redirects=self.fetcher.max_redirects,deadline=self.fetcher.deadline)
@@ -417,7 +417,7 @@ class WeChatProvider:
                               (now + timedelta(seconds=SHARE_TTL_SECONDS)).isoformat(), tuple(candidates))
 
     def _resolve_content(self,page_request,canonical,source_id,now,expires):
-        reader=SecureFetcher(self.fetcher.root,resolver=self.fetcher.resolver,transport=_ContentTransport(self.fetcher.transport,(canonical,source_id)),
+        reader=SecureFetcher(self.fetcher.root,resolver=self.fetcher.resolver, fake_ip_range=getattr(self.fetcher, 'fake_ip_range', None),transport=_ContentTransport(self.fetcher.transport,(canonical,source_id)),
             clock=self.clock,max_bytes=min(PAGE_LIMIT,self.fetcher.max_bytes),max_redirects=self.fetcher.max_redirects,deadline=self.fetcher.deadline)
         stage=reader.fetch(page_request,canonical)
         try:

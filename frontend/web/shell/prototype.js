@@ -13,6 +13,9 @@ const squircle=(x,y,w,h,r)=>{ const a=Math.min(r*1.5,w/2,h/2), c=a*.36, X=x+w, Y
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 document.body.insertAdjacentHTML('afterbegin',`<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-nav-today" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></symbol><symbol id="i-nav-tasks" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M8.5 12.3l2.4 2.4 4.6-5"/></symbol><symbol id="i-nav-find" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M15.6 8.4l-2 5.2-5.2 2 2-5.2z"/></symbol><symbol id="i-nav-lib" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M5 5.5A1.5 1.5 0 016.5 4H11v16H6.5A1.5 1.5 0 015 18.5zM13 4h4.5A1.5 1.5 0 0119 5.5v13a1.5 1.5 0 01-1.5 1.5H13z"/></symbol><symbol id="mimi-body" viewBox="0 0 640 485"><image href="${MIMI_BODY}" width="640" height="485" preserveAspectRatio="none"/></symbol><radialGradient id="mimi-eye" cx="42%" cy="30%" r="80%"><stop offset="0" stop-color="#4A4240"/><stop offset=".55" stop-color="#2A2322"/><stop offset="1" stop-color="#1C1716"/></radialGradient><radialGradient id="mimi-blush"><stop offset="0" stop-color="#FFB7C4"/><stop offset=".78" stop-color="#FFB7C4" stop-opacity=".95"/><stop offset="1" stop-color="#FFB7C4" stop-opacity="0"/></radialGradient></defs></svg>`);
 const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Explicit copy bindings separate fixed phrasing from names and registry content.
+const L=(zh,en)=>`<span data-shell-copy data-zh="${esc(zh)}" data-en="${esc(en)}">${esc(document.documentElement.lang.startsWith('en')?en:zh)}</span>`;
+const A=(zh,en)=>`data-shell-aria-zh="${esc(zh)}" data-shell-aria-en="${esc(en)}" aria-label="${esc(document.documentElement.lang.startsWith('en')?en:zh)}"`;
 const ic=(id,c='ico')=>`<svg class="${c}"><use href="#i-${id}"/></svg>`;
 const dango=(f,w=48,h=44)=>`<svg class="av mimi" data-mood="${f}" style="width:${w}px;height:${h}px;--beat:-${((mimiSeq++)*1.37%5.4).toFixed(2)}s" viewBox="-20 -60 680 560" aria-hidden="true">${MIMI_FACE}</svg>`;
 const mimiMark=(f,w=48,h=44)=>`<svg class="av mark" data-mood="${f}" style="width:${w}px;height:${h}px" viewBox="110 180 770 680" aria-hidden="true"><path fill="currentColor" d="M212 330C220 328 226 328 234 330C242 332 250 334 257 339C264 344 271 351 276 357C281 363 283 370 285 375C287 380 288 381 288 388C288 395 290 398 288 419C286 440 276 486 274 516C272 546 272 576 273 599C274 622 278 639 281 651C284 663 287 667 290 672C293 677 296 680 300 682C304 684 311 686 317 686C323 686 324 688 336 679C348 670 374 645 387 634C400 623 404 621 413 615C422 609 432 604 441 600C450 596 459 592 470 591C481 590 498 590 508 591C518 592 523 595 529 597C535 599 538 601 545 605C552 609 558 613 568 622C578 631 596 652 606 660C616 668 622 669 629 671C636 673 640 673 647 671C654 669 660 668 671 661C682 654 698 640 710 632C722 624 736 616 746 611C756 606 764 604 772 603C780 602 789 602 796 602C803 602 807 603 814 606C821 609 830 614 836 620C842 626 847 635 850 642C853 649 854 656 853 664C852 672 850 681 846 688C842 695 838 700 832 705C826 710 821 713 813 718C805 723 798 724 782 734C766 744 735 768 719 778C703 788 695 790 684 794C673 798 666 800 655 801C644 802 632 804 619 802C606 800 590 796 578 792C566 788 563 786 550 777C537 768 512 744 502 737C492 730 494 733 489 732C484 731 480 730 474 732C468 734 462 734 451 743C440 752 422 772 409 783C396 794 386 804 375 811C364 818 353 824 345 828C337 832 335 832 328 834C321 836 313 838 304 838C295 838 284 838 274 836C264 834 253 830 245 826C237 822 231 818 225 814C219 810 216 808 210 802C204 796 194 786 188 778C182 770 176 762 172 754C168 746 166 744 161 732C156 720 148 700 144 679C140 658 135 636 134 606C133 576 133 532 136 497C139 462 147 419 151 399C155 379 155 384 158 377C161 370 165 362 170 356C175 350 180 344 187 340C194 336 204 332 212 330Z"/><path class="mark-dot" fill="#3858FF" d="M778 203C786 203 802 202 812 205C822 208 833 214 840 219C847 224 851 229 856 234C861 239 864 241 868 250C872 259 880 273 883 286C886 299 886 316 885 327C884 338 882 343 880 349C878 355 876 358 874 363C872 368 869 372 865 377C861 382 856 387 851 391C846 395 839 399 834 401C829 403 826 404 820 405C814 406 802 407 796 407C790 407 787 406 782 404C777 402 769 399 764 396C759 393 758 394 753 388C748 382 740 376 734 363C728 350 721 321 718 309C715 297 716 300 715 293C714 286 714 275 715 267C716 259 719 251 722 245C725 239 728 235 731 231C734 227 738 223 743 219C748 215 758 210 764 207C770 204 770 203 778 203Z"/></svg>`;
@@ -97,23 +100,15 @@ let showAllTrack=false, showAllGoals=false;
 function setMood(m){ mood=m; if(isMimiView()) renderHead() }
 function ring(g){ const n=g.steps.length, d=g.steps.filter(s=>s[1]).length, C=2*Math.PI*16, p=d/n, left=n-d;
  return `<svg class="ring" viewBox="0 0 40 40" role="img" aria-label="完成 ${d} / ${n}"><circle class="trk" cx="20" cy="20" r="16" fill="none" stroke-width="3.5"/>${p>0?`<circle class="val" cx="20" cy="20" r="16" fill="none" stroke="${p===1?'#24A56C':'var(--steel)'}" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="${(C*p).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 20 20)"/>`:''}${p===1?'<path d="M14.5 20.5l3.8 3.8 7.4-8" fill="none" stroke="#24A56C" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>':`<text x="20" y="24" text-anchor="middle">${left}</text>`}</svg>` }
-function todayHTML(){ const tr=showAllTrack?TRACK:TRACK.slice(0,3), gl=showAllGoals?GOALS:GOALS.slice(0,2);
- const nNew=FEED.filter(f=>f.unread).length, nTodo=TRACK.filter(t=>!t.done).length;
- let h=`<div class="date">10 月 25 日 周六</div><p class="brief">${nNew?nNew+' 条新内容':'没有新内容'} · ${nTodo?nTodo+' 件要盯':'没有待办'}</p>`;
- h+=`<div class="label"><span>昨夜刷到</span>${nNew?'<button data-act="mark-read">全部已读</button>':''}</div>`;
- h+=FEED.map(f=>`<button class="item" data-act="feed" data-id="${f.id}">${f.unread?'<i class="unread" aria-label="未读"></i>':'<i class="unread read"></i>'}<span class="t"><b>${esc(f.title)}</b><span>${esc(f.kind)} · ${esc(f.src)}</span></span><span class="time">${f.time}</span></button>`).join('');
- h+='<div class="label"><span>要盯着的</span></div>'+(TRACK.every(t=>t.done)?'<p class="empty-line">都处理完了。</p>':'');
- h+=tr.map(t=>`<div class="item ${t.done?'done':''}"><button class="chk ${t.done?'on':''}" data-act="track" data-id="${t.id}" role="checkbox" aria-checked="${t.done}" aria-label="完成 ${esc(t.title)}">${t.done?ic('check','ico s'):''}</button><span class="t"><b>${esc(t.title)}</b><span>${esc(t.sub)}</span></span></div>`).join('');
- if(TRACK.length>3) h+=`<button class="linkish" data-act="more-track">${showAllTrack?'收起':'还有 '+(TRACK.length-3)+' 件'}</button>`;
- h+='<div class="label"><span>在推进的</span><button data-act="new-goal">新建</button></div>';
- h+=gl.map(g=>{ const left=g.steps.filter(s=>!s[1]).length; return `<button class="item" data-act="goal" data-id="${g.id}">${ring(g)}<span class="t"><b>${esc(g.title)}</b><span>${left?'还差 '+left+' 步 · ':'已完成 · '}${esc(g.sub)}</span></span></button>` }).join('');
- if(GOALS.length>2) h+=`<button class="linkish" data-act="more-goals">${showAllGoals?'收起':'还有 '+(GOALS.length-2)+' 个'}</button>`;
- if(isSide(view)) h+=`<button class="dropbtn" data-act="drop-side">删掉这个侧聊</button>`;
- return h }
+function todayHTML(){
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ const date=new Intl.DateTimeFormat(en?'en':'zh-CN',{dateStyle:'full'}).format(new Date());
+ return `<div class="date">${esc(en?'Local date: ':'本机日期：')}${esc(date)}</div><p class="brief" role="status">${esc(en?'Today has not been loaded yet.':'今天的数据尚未读取。')}</p>`;
+}
 function mimiPanel(B){
  const k=panelSub||'';
  if(k.startsWith('feed:')){ const f=FEED.find(x=>x.id===k.slice(5)); f.unread=false; $('#p-title').textContent=f.kind;
-  B.innerHTML=`<div class="d-meta">${esc(f.src)} · 昨夜 ${f.time}</div><div class="d-title">${esc(f.title)}</div><p class="d-p">${esc(f.summary)}</p><div class="d-h">要点</div><ul class="d-list">${f.points.map((p,i)=>`<li><em>${i+1}</em><span>${esc(p)}</span></li>`).join('')}</ul><div class="d-h">对你有什么用</div><p class="d-p">${esc(f.use)}</p>${f.url?`<a class="src" href="${f.url}" target="_blank" rel="noopener">在 B 站打开原视频</a>`:''}<div class="t-foot three-foot"><button data-act="rate" data-id="${f.id}" data-v="up" aria-pressed="${f.rate==='up'}">有用</button><button data-act="rate" data-id="${f.id}" data-v="down" aria-pressed="${f.rate==='down'}">没用</button><button class="primary" data-act="share" data-id="${f.id}">发到对话</button></div>`; return }
+  B.innerHTML=`<div class="d-meta">${esc(f.src)} · ${L("昨夜","Last night")} ${f.time}</div><div class="d-title">${esc(f.title)}</div><p class="d-p">${esc(f.summary)}</p><div class="d-h">要点</div><ul class="d-list">${f.points.map((p,i)=>`<li><em>${i+1}</em><span>${esc(p)}</span></li>`).join('')}</ul><div class="d-h">对你有什么用</div><p class="d-p">${esc(f.use)}</p>${f.url?`<a class="src" href="${f.url}" target="_blank" rel="noopener">在 B 站打开原视频</a>`:''}<div class="t-foot three-foot"><button data-act="rate" data-id="${f.id}" data-v="up" aria-pressed="${f.rate==='up'}">有用</button><button data-act="rate" data-id="${f.id}" data-v="down" aria-pressed="${f.rate==='down'}">没用</button><button class="primary" data-act="share" data-id="${f.id}">发到对话</button></div>`; return }
  if(k.startsWith('goal:')){ const g=GOALS.find(x=>x.id===k.slice(5)); $('#p-title').textContent='在推进的'; const left=g.steps.filter(s=>!s[1]).length;
   B.innerHTML=`<div class="g-top">${ring(g)}<div><div class="d-title" style="margin:0">${esc(g.title)}</div><div class="d-meta" style="margin:2px 0 0">${left?'还差 '+left+' 步 · ':'都完成了 · '}${esc(g.sub)}</div></div></div><div class="d-h">步骤</div>${g.steps.map((st,i)=>`<button class="step ${st[1]?'on':''}" data-act="step" data-id="${g.id}" data-i="${i}" role="checkbox" aria-checked="${!!st[1]}"><span class="chk ${st[1]?'on':''}" aria-hidden="true">${st[1]?ic('check','ico s'):''}</span><span>${esc(st[0])}</span></button>`).join('')}<form class="addstep" data-goal="${g.id}"><label class="sr" for="step-in">加一步</label><input id="step-in" placeholder="加一步，回车确认"><button type="submit">加上</button></form><div class="t-foot three-foot"><button data-act="del-goal" data-id="${g.id}">删掉</button><button class="primary" data-act="push-goal" data-id="${g.id}">让秘秘推进</button></div>`; return }
  if(k==='new-goal'){ $('#p-title').textContent='新建';
@@ -124,7 +119,7 @@ function settingsPanel(B){
  if(panelSub==='memory'){ $('#p-title').textContent='秘秘记得的事';
   B.innerHTML=`<p class="d-p" style="margin-top:6px">不对的就删掉，她以后不会再用。</p>${MEMORY.map(m=>`<div class="mem"><span class="t">${esc(m.text)}<small>${m.when} 记下</small></span><button class="ghost" data-act="del-mem" data-id="${m.id}" aria-label="删掉这条">${ic('close','ico s')}</button></div>`).join('')||'<p class="d-p">暂时没有。</p>'}<div class="t-foot"><button class="primary" data-act="add-mem">让秘秘记一条</button></div>`; return }
  $('#p-title').textContent='设置与连接';
- B.innerHTML=`<div class="d-h" style="margin-top:6px">连接</div>${CONNECT.map(c=>`<div class="opt"><span class="t"><b>${esc(c.name)}</b><span>${esc(c.desc)}</span></span><button class="mini ${c.on?'on':''}" data-act="connect" data-id="${c.id}">${c.on?'已连接':'连接'}</button></div>`).join('')}<div class="d-h">字体</div><div class="fonts">${FONTS.map(f=>`<button class="font-opt" data-act="font" data-id="${f.id}" aria-pressed="${FONT===f.id}" style="font-family:${f.css}"><b>${esc(f.name)}</b><span>秘秘在呢 Aa 123</span></button>`).join('')}</div><div class="d-h">秘秘的习惯</div>${PREFS.map(p=>`<div class="opt"><span class="t"><b>${esc(p.name)}</b>${p.desc?`<span>${esc(p.desc)}</span>`:''}</span><button class="switch" role="switch" data-act="pref" data-id="${p.id}" aria-checked="${p.on}" aria-label="${esc(p.name)}"></button></div>`).join('')}<div class="t-foot"><button data-act="memory">秘秘记得的事 · ${MEMORY.length}</button></div>` }
+ B.innerHTML=`<div class="d-h" style="margin-top:6px">连接</div>${CONNECT.map(c=>`<div class="opt"><span class="t"><b>${esc(c.name)}</b><span>${esc(c.desc)}</span></span><button class="mini ${c.on?'on':''}" data-act="connect" data-id="${c.id}">${c.on?'已连接':'连接'}</button></div>`).join('')}<div class="d-h">字体</div><div class="fonts">${FONTS.map(f=>`<button class="font-opt" data-act="font" data-id="${f.id}" aria-pressed="${FONT===f.id}" style="font-family:${f.css}"><b>${esc(f.name)}</b><span>秘秘在呢 Aa 123</span></button>`).join('')}</div><div class="d-h">秘秘的习惯</div>${PREFS.map(p=>`<div class="opt"><span class="t"><b>${esc(p.name)}</b>${p.desc?`<span>${esc(p.desc)}</span>`:''}</span><button class="switch" role="switch" data-act="pref" data-id="${p.id}" aria-checked="${p.on}" aria-label="${esc(p.name)}"></button></div>`).join('')}<div class="t-foot"><button data-act="memory">秘秘记得的事 · ${MEMORY.length}</button></div>`; updateSettingsCopy() }
 /* 宽屏：秘秘默认不开右栏，只留对话 */
 function applyCalm(){ const A=$('#app').classList; A.toggle('calm',isWide()&&isMimiView()&&!mimiOpen); syncPanelBtn() }
 function showPanelWide(){ if(!isWide()) { openPanel(); return } if(isMimiView()) mimiOpen=true; else setLayout('no-panel',false); applyCalm() }
@@ -191,11 +186,12 @@ function orgChart(){ const P=orgPos(); const W=680,H=580, C=[340,290]; const pt=
  const nodes=SEATS.filter(x=>P[x.id]).map(x=>{ const [cx,cy]=P[x.id]; const t=tempsOf(x.id); const near=focus&&(x.id===focus||E.some(e=>(e.a===focus&&e.b===x.id)||(e.b===focus&&e.a===x.id)));
   return `<button class="onode ${x.layer} ${orgSel===x.id?'sel':''} ${focus&&!near?'dim':''}" data-act="oseat" data-id="${x.id}" style="left:${(cx/W*100).toFixed(2)}%;top:${(cy/H*100).toFixed(2)}%" aria-label="${esc(x.name)}"><span class="plate">${seatMark(x)}${t?`<em>${t}</em>`:''}</span><span class="nm">${esc(x.name)}</span></button>` }).join('');
  return `<div class="ochart" data-act="org-bg"><svg viewBox="0 0 ${W} ${H}" aria-hidden="true">${rings}${lines}</svg>${nodes}</div>` }
-function orgList(){ return Object.keys(LAYERS).filter(l=>l!=='apex').map(l=>`<div class="tgrp"><span>${LAYERS[l]}</span><em>${SEATS.filter(x=>x.layer===l).length}</em></div>`+SEATS.filter(x=>x.layer===l).map(x=>{ const t=tempsOf(x.id); return `<button class="trow olrow" data-act="oseat" data-id="${x.id}"><span class="olm">${seatMark(x,20)}</span><span class="t"><b>${esc(x.name)}${t?` <small>· ${t} 个临时在跑</small>`:''}</b><span class="s">${esc(x.sum||x.purpose||'')}</span></span></button>` }).join('')).join('') }
+function orgList(){ return Object.keys(LAYERS).filter(l=>l!=='apex').map(l=>`<div class="tgrp"><span>${L(LAYERS[l],({middle:"Middle line",core:"Delivery",techno:"Standards and review",support:"On-demand departments"})[l]||LAYERS[l])}</span><em>${SEATS.filter(x=>x.layer===l).length}</em></div>`+SEATS.filter(x=>x.layer===l).map(x=>{ const t=tempsOf(x.id); return `<button class="trow olrow" data-act="oseat" data-id="${x.id}"><span class="olm">${seatMark(x,20)}</span><span class="t"><b>${esc(x.name)}${t?` <small>${L(`· ${t} 个临时在跑`,`· ${t} temporary agents running`)}</small>`:''}</b><span class="s">${esc(x.sum||x.purpose||'')}</span></span></button>` }).join('')).join('') }
 
 /* ---------- 组织图谱：分层组织图（真形象、圆角连接线） ---------- */
 let orgView=matchMedia('(max-width:760px)').matches?'list':'graph', orgCollab=false;
 const GR={nodes:new Map(),links:[],k:1,tx:0,ty:0,w:0,h:0,hover:null,pan:null,el:null,bands:[],sup:null};
+const ROLE_EN={run:'All seats report to you',mimi:'Personal affairs',c0:'Concurrent work and delivery',a1:'Browse and screen',a2:'Literature reconciliation',a3:'Proxy and quota checks',build:'Code and tests',w2:'Read-only verification',audit:'Implementation review',w3:'Workflow monitor',fin:'Billing reconciliation',law:'Contracts and terms',sec:'Keys and permissions',research:'English-source research',zhuanxie:'Transcription'};
 const ROLE={run:'所有岗位向你负责',mimi:'个人事务总入口',c0:'并发派工与交付',a1:'刷站粗筛',a2:'文献对账',a3:'代理与额度巡查',build:'写代码、跑测试',w2:'只读验收',audit:'查假施工',w3:'流程看门狗',fin:'账单对账',law:'合同与条款',sec:'密钥与权限',research:'英文信源调研',zhuanxie:'录音转写'};
 function treeLayout(){ GR.caps=[]; GR.boxes=[]; GR.bands=[]; if(GR.vert) vertLayout(); else horzLayout() }
 /* 横排：秘秘、总控在中间线；按需调用的部门挂在你旁边，检查岗位挂在总控旁边（Mintzberg 的支持人员和技术结构） */
@@ -264,8 +260,11 @@ function graphMount(){ const el=$('#ograph'); if(!el) return; GR.el=el; GR.vert=
  flowStart();
  const offLabels='';
  $('#ognodes').innerHTML=N.map(n=>{ const sx=seat(n.id), off=sx?offCalls(n.id):[], idle=sx&&n.id!=='run'&&!calledN(n.id);
-  const sub=GR.vert&&off.length?`<small class="offs">${esc(seat(off[0][0]).name)}常叫 · 没登记</small>`:`<small>${esc(n.temps?n.temps+' 个临时在跑':idle?'30 天没被叫':n.role)}</small>`;
-  return `<div class="gn2 ${n.kind} ${sx?.isNew?'isnew':''} ${idle?'idle':''}" data-id="${n.id}" tabindex="0" role="button" aria-label="${esc(n.label)}${idle?'，30 天没被叫':''}${off.length?'，常叫但没登记':''}" style="left:${n.x}px;top:${n.y}px"><span class="pl">${sx?.isNew?'<i class="newb">新</i>':''}${off.length?'<i class="gbadge"></i>':''}${nodeMark(n)}${n.temps?`<em>${n.temps}</em>`:''}</span><b>${esc(n.label)}</b>${sub}</div>` }).join('')+offLabels;
+  const from=off.length?seat(off[0][0]).name:'';
+  const sub=GR.vert&&off.length?`<small class="offs">${L(`${from}常叫 · 没登记`,`${from} calls frequently · not registered`)}</small>`:n.temps?`<small>${L(`${n.temps} 个临时在跑`,`${n.temps} temporary agents running`)}</small>`:idle?`<small>${L('30 天没被叫','No calls in 30 days')}</small>`:`<small>${n.kind==='group'?L(n.role,`${(grp(n.id)?.members||[]).length} members`):ROLE_EN[n.id]?L(n.role,ROLE_EN[n.id]):esc(n.role)}</small>`;
+  const zhAria=n.label+(idle?'，30 天没被叫':'')+(off.length?'，常叫但没登记':'');
+  const enAria=n.label+(idle?', no calls in 30 days':'')+(off.length?', frequent calls not registered':'');
+  return `<div class="gn2 ${n.kind} ${sx?.isNew?'isnew':''} ${idle?'idle':''}" data-id="${n.id}" tabindex="0" role="button" ${A(zhAria,enAria)} style="left:${n.x}px;top:${n.y}px"><span class="pl">${sx?.isNew?'<i class="newb">新</i>':''}${off.length?'<i class="gbadge"></i>':''}${nodeMark(n)}${n.temps?`<em>${n.temps}</em>`:''}</span><b>${esc(n.label)}</b>${sub}</div>` }).join('')+offLabels;
  el.classList.toggle('collab',orgCollab); graphFit();
  GR.ro&&GR.ro.disconnect(); GR.ro=new ResizeObserver(()=>{ if(!document.body.contains(el)) { GR.ro.disconnect(); return } const w=el.clientWidth; if(Math.abs(w-GR.w)<2) return; if((w<520)!==GR.vert){ requestAnimationFrame(graphMount); return } GR.w=w; GR.h=el.clientHeight; if(GR.vert) el.style.height=Math.ceil(18+36*vertK()+(GR.vh+34)*vertK()+22)+'px'; graphFit() }); GR.ro.observe(el); GR.lastF=GR.lastSel=undefined; graphHL();
  el.onpointercancel=()=>{ GR.pan=null };
@@ -301,7 +300,7 @@ function flowStart(){ stopFlowMotion(); cancelAnimationFrame(flowRAF); flowRAF=0
 
 function graphTip(id){ const tip=$('#ogtip'); if(!tip) return; const x=id&&seat(id); if(!x||isSmall()){ tip.hidden=true; return }
  const n=GR.nodes.get(id); const by=CALLS.filter(c=>c[1]===id).sort((a,b)=>b[2]-a[2]); const tot=by.reduce((a,c)=>a+c[2],0), t=tempsOf(id);
- tip.innerHTML=`<b>${esc(x.name)}</b><span>${esc(x.purpose||ROLE[id]||'')}</span><div class="tk"><i>30 天被叫</i><em>${tot||'没有'}${tot?' 次':''}</em></div>${by.slice(0,2).map(c=>`<div class="tk sub"><i>来自 ${esc(seat(c[0]).name)}</i><em>${c[2]}</em></div>`).join('')}${t?`<div class="tk"><i>临时 agent 在跑</i><em>${t}</em></div>`:''}${offCalls(id).map(c=>`<div class="tk offk"><i>${esc(seat(c[0]).name)}常叫 ${c[2]} 次</i><em>没登记</em></div>`).join('')}<small>点一下看详情 · 双击进对话</small>`;
+ tip.innerHTML=`<b>${esc(x.name)}</b><span>${x.purpose?esc(x.purpose):ROLE_EN[id]?L(ROLE[id],ROLE_EN[id]):''}</span><div class="tk"><i>${L('30 天被叫','Calls in 30 days')}</i><em>${L(tot?`${tot} 次`:'没有',tot?`${tot} calls`:'None')}</em></div>${by.slice(0,2).map(c=>`<div class="tk sub"><i>${L(`来自 ${seat(c[0]).name}`,`From ${seat(c[0]).name}`)}</i><em>${c[2]}</em></div>`).join('')}${t?`<div class="tk"><i>${L('临时 agent 在跑','Temporary agents running')}</i><em>${t}</em></div>`:''}${offCalls(id).map(c=>`<div class="tk offk"><i>${L(`${seat(c[0]).name}常叫 ${c[2]} 次`,`${seat(c[0]).name} called ${c[2]} times`)}</i><em>${L('没登记','Not registered')}</em></div>`).join('')}<small>${L('点一下看详情 · 双击进对话','Click for details · double-click to chat')}</small>`;
  const sx=GR.tx+n.x*GR.k, sy=GR.ty+n.y*GR.k; const W=GR.w; tip.hidden=false; const tw=tip.offsetWidth; let left=sx+40*GR.k+14; if(left+tw>W-10) left=sx-40*GR.k-14-tw; tip.style.left=Math.max(10,left)+'px'; tip.style.top=Math.max(10,sy-36)+'px' }
 function vertK(){ return Math.min(1,(GR.w-28)/(Math.max(...[...GR.nodes.values()].map(n=>n.x))+190)) }
 function graphFit(){ const N=[...GR.nodes.values()]; if(!N.length) return;
@@ -327,27 +326,27 @@ function propsHTML(){ const open=PROPOSALS.filter(p=>!p.st); return `<div class=
 function calledN(id){ return CALLS.filter(c=>c[1]===id).reduce((a,c)=>a+c[2],0) }
 function offCalls(id){ const x=seat(id); const ok=new Set([x.parent,...(x.via||[])]); return CALLS.filter(c=>c[1]===id&&!ok.has(c[0])&&c[2]>=5) }
 function orow(x,head){ const n=calledN(x.id), t=tempsOf(x.id), off=offCalls(x.id); const max=Math.log2(1+300);
- return `<button class="orow ${head?'otop':''} ${orgSel===x.id?'sel':''} ${!n&&x.id!=='run'?'idle':''}" data-act="oseat" data-id="${x.id}"><span class="om">${seatMark(x,head?24:20)}</span><span class="ot"><b>${esc(x.name)}${x.isNew?'<i class="newt">新</i>':''}${t?`<em>· ${t} 个临时</em>`:''}</b>${x.purpose?`<span class="opur">${esc(x.purpose)}</span>`:''}${x.sum?`<span class="orec">${esc(x.sum)}</span>`:''}<span class="ometa">${x.model?`<i>${esc(x.model)}</i>`:''}${x.via?`<i>${x.via.map(v=>esc(seat(v).name)).join('、')}转来</i>`:''}${(x.perm||[]).filter(q=>q[1]!=='允许').map(q=>`<i class="${q[1]==='不允许'?'pno':'pask'}">${esc(q[0])} · ${q[1]}</i>`).join('')}${off.map(c=>`<i class="offtag">${esc(seat(c[0]).name)}常叫 · 未登记</i>`).join('')}</span></span><span class="ou" title="30 天被叫 ${n} 次"><b>${n?n:'—'}${n?'<small>次</small>':''}</b><span class="trk"><i style="width:${n?Math.max(8,Math.log2(1+n)/max*100):0}%"></i></span></span></button>` }
+ return `<button class="orow ${head?'otop':''} ${orgSel===x.id?'sel':''} ${!n&&x.id!=='run'?'idle':''}" data-act="oseat" data-id="${x.id}"><span class="om">${seatMark(x,head?24:20)}</span><span class="ot"><b>${esc(x.name)}${x.isNew?`<i class="newt">${L('新','New')}</i>`:''}${t?`<em>${L(`· ${t} 个临时`,`· ${t} temporary`)}</em>`:''}</b>${x.purpose?`<span class="opur">${esc(x.purpose)}</span>`:''}${x.sum?`<span class="orec">${esc(x.sum)}</span>`:''}<span class="ometa">${x.model?`<i>${esc(x.model)}</i>`:''}${x.via?`<i>${L(`${x.via.map(v=>seat(v).name).join('、')}转来`,`Referred by ${x.via.map(v=>seat(v).name).join(', ')}`)}</i>`:''}${(x.perm||[]).filter(q=>q[1]!=='允许').map(q=>`<i class="${q[1]==='不允许'?'pno':'pask'}">${esc(q[0])} · ${L(q[1],q[1]==='不允许'?'Not allowed':q[1]==='要问你'?'Ask you':q[1])}</i>`).join('')}${off.map(c=>`<i class="offtag">${L(`${seat(c[0]).name}常叫 · 未登记`,`${seat(c[0]).name} calls frequently · not registered`)}</i>`).join('')}</span></span><span class="ou" data-shell-title-zh="30 天被叫 ${n} 次" data-shell-title-en="${n} calls in 30 days" title="30 天被叫 ${n} 次"><b>${n?n:'—'}${n?`<small>${L('次','calls')}</small>`:''}</b><span class="trk"><i style="width:${n?Math.max(8,Math.log2(1+n)/max*100):0}%"></i></span></span></button>` }
 function orgHTML(){ const open=PROPOSALS.filter(p=>!p.st);
  const kids=(pid,filter)=>SEATS.filter(x=>x.parent===pid&&x.layer!=='support'&&(!filter||filter(x)));
  const col=(pid,groups)=>`<div class="ocol">${orow(seat(pid),true)}${groups.map(g=>{ const ks=kids(pid,g[1]); return ks.length?`<div class="osub">${g[0]?`<span class="osl">${g[0]}</span>`:''}<div class="otree">${ks.map(k=>orow(k)).join('')}</div></div>`:'' }).join('')}</div>`;
  const sup=SEATS.filter(x=>x.layer==='support');
  const tog=`<div class="seg oseg2" role="tablist"><button role="tab" data-act="orgview" data-id="graph" aria-selected="${orgView==='graph'}">图谱</button><button role="tab" data-act="orgview" data-id="list" aria-selected="${orgView==='list'}">列表</button></div>`;
  if(orgView==='graph') return `<div class="org">${tog}${graphHTML()}<div class="oglegend"><span><i class="lk p"></i>上下级</span><span><i class="gdot flow"></i>光点越常出现 = 30 天调用越多</span><span class="lgoff"><i class="lk off"></i><i class="gbdg"></i>常叫但没登记</span>${orgCollab?'<span><i class="lk v"></i>平时由谁转来</span><span><i class="lk g"></i>在同一个群</span>':''}<span><i class="gdot"></i>临时 agent</span></div>`+propsHTML()+`</div>`;
- return `<div class="org">${tog}<div class="oroot">${youSvg(30)}<span><b>润</b><small>右边是 30 天被叫的次数</small></span></div>`+
+ return `<div class="org">${tog}<div class="oroot">${youSvg(30)}<span><b>${esc(seat("run")?.name||"")}</b><small>右边是 30 天被叫的次数</small></span></div>`+
   `<div class="ocols">${col('mimi',[['',null]])}${col('c0',[['干活',x=>x.layer==='core'],['检查',x=>x.layer==='techno']])}<div class="ocol"><div class="ohead2"><span class="om"><svg class="ico"><use href="#i-org"/></svg></span><span class="ot"><b>按需调用的部门</b><span>直接向你负责，按需拉进来</span></span></div><div class="otree flat">${sup.map(x=>orow(x)).join('')}</div></div></div>`+
   propsHTML()+
   `<p class="ro" style="margin:18px 8px 8px">结构由脚本读 seats.yaml 生成，次数由脚本统计最近 30 天的运行日志。临时 agent 不单独列，只算在派它的岗位上。</p></div>` }
 function seatDetail(x,inChat){ const by=CALLS.filter(c=>c[1]===x.id), to=CALLS.filter(c=>c[0]===x.id); const n=by.reduce((a,c)=>a+c[2],0); const t=tempsOf(x.id);
- if(x.id==='run') return `<div class="d-title" style="margin-top:6px">你</div><p class="d-p">所有岗位最终向你负责。你只叫岗位名，临时 agent 由岗位自己派。</p><div class="d-h">你最常找</div>${to.map(c=>`<div class="kv"><span>${esc(seat(c[1]).name)}</span><b>${c[2]} 次</b></div>`).join('')}`;
- return `<div class="d-meta" style="margin-top:4px">${esc(LAYERS[x.layer])} · 上级 ${esc(seat(x.parent)?.name||'')}${x.via?` · 平时由 ${x.via.map(v=>esc(seat(v).name)).join('、')} 转来`:''}</div><div class="d-title">${esc(x.purpose||'')}</div>`+
-  (x.sum?`<div class="osum"><small>最近在干什么 · 模型总结</small>${esc(x.sum)}</div>`:'')+
-  offCalls(x.id).map(c=>{ const pr=PROPOSALS.find(q=>q.seat===x.id&&!q.st); return `<div class="odiff"><b>和登记表不一致</b><p>${esc(seat(c[0]).name)} 30 天叫了它 ${c[2]} 次，但登记表里没写${esc(seat(c[0]).name)}能叫它。</p>${pr?`<button data-act="org-prop" data-id="${pr.id}">看调整建议</button>`:''}</div>` }).join('')+
-  `<div class="d-h">怎么找它</div><div class="kv"><span>直接</span><b>@${esc(x.name)}</b></div>${x.via?`<div class="kv"><span>平时转来</span><b>${x.via.map(v=>esc(seat(v).name)).join('、')}</b></div>`:x.parent&&x.parent!=='run'?`<div class="kv"><span>平时转来</span><b>${esc(seat(x.parent).name)}</b></div>`:''}`+
-  `<div class="d-h">最近 30 天</div><div class="kv"><span>被叫</span><b>${n} 次</b></div>${by.map(c=>`<div class="kv sub"><span>来自 ${esc(seat(c[0]).name)}</span><b>${c[2]}</b></div>`).join('')}<div class="kv"><span>临时 agent 在跑</span><b>${t}</b></div>${(()=>{ const sub=SEATS.filter(y=>y.parent===x.id).reduce((a,y)=>a+tempsOf(y.id),0); return sub?`<div class="kv sub"><span>下属岗位名下</span><b>${sub}</b></div>`:'' })()}`+
-  `<div class="d-h">权限</div>${(x.perm||[]).map(p=>`<div class="kv"><span>${esc(p[0])}</span><b class="pv ${p[1]==='不允许'?'no':p[1]==='要问你'?'ask':'yes'}">${p[1]}</b></div>`).join('')}`+
-  `<div class="d-h">配置</div><div class="kv"><span>模型</span><b class="mono">${esc(x.model||'')}</b></div><div class="kv"><span>记忆</span><b>${esc(x.mem||'')}</b></div>`+
-  (x.go&&!inChat?`<div class="t-foot" style="padding:18px 6px 0"><button class="primary" data-act="oseat-go" data-id="${x.id}">${x.go==='@workers'?'看 worker':'去对话'}</button></div>`:'') }
+ if(x.id==='run') return `<div class="d-title" style="margin-top:6px">${L('你','You')}</div><p class="d-p">${L('所有岗位最终向你负责。你只叫岗位名，临时 agent 由岗位自己派。','All seats report to you. Address a seat by name; it assigns temporary agents.')}</p><div class="d-h">${L('你最常找','Most contacted')}</div>${to.map(c=>`<div class="kv"><span>${esc(seat(c[1]).name)}</span><b>${L(`${c[2]} 次`,`${c[2]} calls`)}</b></div>`).join('')}`;
+ return `<div class="d-meta" style="margin-top:4px">${L(`${LAYERS[x.layer]} · 上级 ${seat(x.parent)?.name||''}${x.via?` · 平时由 ${x.via.map(v=>seat(v).name).join('、')} 转来`:''}`,`${({apex:'You',middle:'Middle line',core:'Delivery',techno:'Standards and review',support:'On-demand departments'})[x.layer]||x.layer} · Reports to ${seat(x.parent)?.name||''}${x.via?` · Usually referred by ${x.via.map(v=>seat(v).name).join(', ')}`:''}`)}</div><div class="d-title">${esc(x.purpose||'')}</div>`+
+  (x.sum?`<div class="osum"><small>${L('最近在干什么 · 模型总结','Recent activity · model summary')}</small>${esc(x.sum)}</div>`:'')+
+  offCalls(x.id).map(c=>{ const pr=PROPOSALS.find(q=>q.seat===x.id&&!q.st); return `<div class="odiff"><b>${L('和登记表不一致','Differs from registry')}</b><p>${L(`${seat(c[0]).name} 30 天叫了它 ${c[2]} 次，但登记表里没写${seat(c[0]).name}能叫它。`,`${seat(c[0]).name} called ${c[2]} times in 30 days but is not registered as a caller.`)}</p>${pr?`<button data-act="org-prop" data-id="${pr.id}">${L('看调整建议','View suggested change')}</button>`:''}</div>` }).join('')+
+  `<div class="d-h">${L('怎么找它','How to reach')}</div><div class="kv"><span class="shell-label">${L('直接','Direct')}</span><b>@${esc(x.name)}</b></div>${x.via?`<div class="kv"><span class="shell-label">${L('平时转来','Usually referred by')}</span><b>${x.via.map(v=>esc(seat(v).name)).join('、')}</b></div>`:x.parent&&x.parent!=='run'?`<div class="kv"><span class="shell-label">${L('平时转来','Usually referred by')}</span><b>${esc(seat(x.parent).name)}</b></div>`:''}`+
+  `<div class="d-h">${L('最近 30 天','Last 30 days')}</div><div class="kv"><span class="shell-label">${L('被叫','Calls')}</span><b>${L(`${n} 次`,`${n} calls`)}</b></div>${by.map(c=>`<div class="kv sub"><span>${L(`来自 ${seat(c[0]).name}`,`From ${seat(c[0]).name}`)}</span><b>${c[2]}</b></div>`).join('')}<div class="kv"><span class="shell-label">${L('临时 agent 在跑','Temporary agents running')}</span><b>${t}</b></div>${(()=>{ const sub=SEATS.filter(y=>y.parent===x.id).reduce((a,y)=>a+tempsOf(y.id),0); return sub?`<div class="kv sub"><span class="shell-label">${L('下属岗位名下','Under subordinate seats')}</span><b>${sub}</b></div>`:'' })()}`+
+  `<div class="d-h">${L('权限','Permissions')}</div>${(x.perm||[]).map(p=>`<div class="kv"><span>${esc(p[0])}</span><b class="pv ${p[1]==='不允许'?'no':p[1]==='要问你'?'ask':'yes'}">${L(p[1],p[1]==='允许'?'Allowed':p[1]==='不允许'?'Not allowed':p[1]==='要问你'?'Ask you':p[1])}</b></div>`).join('')}`+
+  `<div class="d-h">${L('配置','Configuration')}</div><div class="kv"><span class="shell-label">${L('模型','Model')}</span><b class="mono">${esc(x.model||'')}</b></div><div class="kv"><span class="shell-label">${L('记忆','Memory')}</span><b>${esc(x.mem||'')}</b></div>`+
+  (x.go&&!inChat?`<div class="t-foot" style="padding:18px 6px 0"><button class="primary" data-act="oseat-go" data-id="${x.id}">${x.go==='@workers'?L('看 worker','View workers'):L('去对话','Open chat')}</button></div>`:'') }
 
 /* ================= 名单 ================= */
 const seatIco=(b,px=22)=>`<svg class="ico dico" style="width:${px}px;height:${px}px"><use href="#d-${b.ico}"/></svg>`;
@@ -376,8 +375,8 @@ function renderList(){
  const chat=(id,name,t)=>`<button class="rs-chat" data-act="view" data-id="${id}" aria-current="${view===id}"><span>${esc(name)}</span><time>${esc(t||'')}</time></button>`;
  if(q){
   const hit=[...SIDES.filter(x=>match(x.name+x.act)).map(x=>chat(x.id,x.name,x.t)),...GROUPS.filter(g=>match(g.name+g.act)).map(g=>chat(g.id,g.name,g.t)),
-   ...BOTS.filter(b=>b.kind!=='w'&&b.id!=='mimi'&&match(b.name+b.act+(b.model||''))).map(b=>chat(b.id,b.name.replace('秘秘 · ',''),b.t))];
-  $('#list').innerHTML=hit.length?hit.join(''):`<div class="rs-none">没找到“${esc(q)}”</div>`;
+   ...BOTS.filter(b=>b.kind!=='w'&&b.id!=='mimi'&&match(b.name+b.act+(b.model||''))).map(b=>chat(b.id,b.name,b.t))];
+  $('#list').innerHTML=hit.length?hit.join(''):`<div class="rs-none">${L(`没找到“${q}”`,`No results for “${q}”`)}</div>`;
   return;
  }
  const tile=(act,id,icon,name,n,hot,current)=>`<button class="rs-tile" data-act="${act}"${id?` data-id="${id}"`:''} aria-current="${current}" aria-label="${name}${n?'，'+n:''}"><svg class="ico"><use href="#${icon}"/></svg><span class="n${hot?' hot':''}">${n||''}</span><span class="l">${name}</span></button>`;
@@ -386,19 +385,20 @@ function renderList(){
  let h=`<div class="rs-tiles">${tile('nav-today','','i-nav-today',shellText('today'),todo.length,true,view==='mimi'&&mimiOpen)}${tile('view',grp('g1')?'g1':'c0','i-nav-tasks',shellText('tasks'),running,false,inTasks)}${tile('view','a1','i-nav-find',shellText('discover'),unread,false,view==='a1')}${tile('view','a2','i-nav-lib',shellText('library'),0,false,view==='a2')}</div>`;
  if(inTasks){
   const run=WORKERS.filter(w=>w.st==='run').length;
-  h+=`<div class="rs-subs">${grp('g1')?`<button class="rs-sub" data-act="view" data-id="c0" aria-current="${view==='c0'&&panelSub!=='workers'}"><b>总控</b></button>`:''}<button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${ctx.fixture?WORKERS.length+' 个 worker':'Worker 尚未连接'}</b><span class="s">${ctx.fixture?run+' 在跑':'状态不可用'}</span></span></button></div>`;
+  h+=`<div class="rs-subs">${grp('g1')?`<button class="rs-sub" data-act="view" data-id="c0" aria-current="${view==='c0'&&panelSub!=='workers'}"><b>${esc(bot("c0").name)}</b></button>`:''}<button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${ctx.fixture?L(`${WORKERS.length} 个 worker`,`${WORKERS.length} workers`):L('Worker 尚未连接','Workers not connected')}</b><span class="s">${ctx.fixture?L(`${run} 在跑`,`${run} running`):L('状态不可用','Status unavailable')}</span></span></button></div>`;
  }
  h+=`<button class="rs-nav" data-act="view" data-id="org" aria-current="${view==='org'}"><svg class="ico"><use href="#i-org"/></svg>${shellText('organization')}</button>`;
+ h+=`<button class="rs-nav" data-act="attachment-link"><svg class="ico"><use href="#i-file"/></svg>${document.documentElement.lang.startsWith('en')?'Collect link':'收取链接'}</button>`;
  const talks=[...SIDES.map(x=>chat(x.id,x.name,x.t)),...GROUPS.filter(g=>g.id!=='g1').map(g=>chat(g.id,g.name,g.t))];
- if(talks.length) h+=`<div class="rs-when">最近对话</div>`+talks.join('');
+ if(talks.length) h+=`<div class="rs-when">${document.documentElement.lang.startsWith('en')?'Recent conversations':'最近对话'}</div>`+talks.join('');
  $('#list').innerHTML=h;
 }
 function renderHead(){
- if(view==='org'){ $('#ident').innerHTML=`<span class="wmark seat"><span class="sp"><svg class="ico"><use href="#i-org"/></svg></span></span><span class="t"><b>组织</b><small>${SEATS.length-1} 个岗位 · ${SEATS.reduce((a,x)=>a+tempsOf(x.id),0)} 个临时 agent 在跑</small></span>`; return }
+ if(view==='org'){ $('#ident').innerHTML=`<span class="wmark seat"><span class="sp"><svg class="ico"><use href="#i-org"/></svg></span></span><span class="t"><b>${L("组织","Organization")}</b><small>${L(`${SEATS.length-1} 个岗位 · ${SEATS.reduce((a,x)=>a+tempsOf(x.id),0)} 个临时 agent 在跑`,`${SEATS.length-1} seats · ${SEATS.reduce((a,x)=>a+tempsOf(x.id),0)} temporary agents running`)}</small></span>`; return }
  const g=grp(view), b=bot(view);
- if(isMimiView()){ const sd=side(view), m=MOOD[mood]; $('#ident').innerHTML=`<span class="live">${mimiMark(mood,46,42)}</span><span class="t"><b>${esc(sd?sd.name:'秘秘')}</b><small><span class="dot" style="background:${m[1]}"></span>${m[0]}</small></span>`; $('#input').placeholder='给秘秘发消息'; return }
- if(g){ $('#ident').innerHTML=`<span class="halo">${stackOf(g,1)}</span><span class="t"><b>${esc(g.name)}</b><small>${g.id==='g1'?esc(g.act):g.members.map(m=>esc(bot(m).name.replace('秘秘 · ',''))).join('、')}</small></span>`; $('#input').placeholder=g.id==='g1'?'交代任务，@ 谁':'在'+g.name+'里派活，@ 谁'; }
- else { $('#ident').innerHTML=`${markOf(b,46)}<span class="t"><b>${esc(b.name)}${b.model?`<span class="model">${esc(b.model)}</span>`:''}</b><small><span class="dot" style="background:${ST[b.st]}"></span>${esc(b.act)}</small></span>`; $('#input').placeholder='给'+b.name+'派活或问进度'; }
+ if(isMimiView()){ const sd=side(view), m=MOOD[mood]; $('#ident').innerHTML=`<span class="live">${mimiMark(mood,46,42)}</span><span class="t"><b>${esc(sd?sd.name:'秘秘')}</b><small><span class="dot" style="background:${m[1]}"></span>${L(m[0],({idle:"Available",thinking:"Thinking",searching:"Searching",listening:"Listening",writing:"Writing",waiting:"Waiting for you",found:"Found",done:"Done",sleeping:"Resting"})[mood]||m[0])}</small></span>`; $('#input').placeholder='给秘秘发消息'; return }
+ if(g){ $('#ident').innerHTML=`<span class="halo">${stackOf(g,1)}</span><span class="t"><b>${esc(g.name)}</b><small>${g.id==='g1'?(g.act==='尚未连接'&&!ctx.fixture?L('尚未连接','Not connected'):esc(g.act)):g.members.map(m=>esc(bot(m).name)).join('、')}</small></span>`; $('#input').placeholder=g.id==='g1'?'交代任务，@ 谁':'在'+g.name+'里派活，@ 谁'; }
+ else { $('#ident').innerHTML=`${markOf(b,46)}<span class="t"><b>${esc(b.name)}${b.model?`<span class="model">${esc(b.model)}</span>`:''}</b><small><span class="dot" style="background:${ST[b.st]}"></span>${b.act==='尚未连接'&&!ctx.fixture?L('尚未连接','Not connected'):esc(b.act)}</small></span>`; $('#input').placeholder='给'+b.name+'派活或问进度'; }
 }
 function renderPools(){}
 
@@ -660,7 +660,7 @@ thread.addEventListener('mouseleave',()=>{ thread.querySelectorAll('.oe').forEac
 const fmt=s=>esc(s).replace(/@([一-龥A-Za-z]+)/g,'<span class="mention">@$1</span>');
 function renderThread(){
  $('#app').classList.toggle('org-mode',view==='org'); if(view==='org'){ thread.innerHTML=orgHTML(); if(orgView==='graph') requestAnimationFrame(graphMount); return }
- const ms=THREADS[view]||[]; let h=view==='mimi'?`<div class="hero">${dango('idle',104,96)}<b>早，润</b><span>10 月 25 日 周六</span></div>`:'', last=null;
+ const ms=THREADS[view]||[]; let h=view==='mimi'?`<div class="hero">${dango('idle',104,96)}<b>${esc(L('秘秘','Mimi'))}</b><span></span></div>`:'', last=null;
  ms.forEach(m=>{
   if(m.stamp){ h+=`<div class="stamp">${esc(m.stamp)}</div>`; last=null; return }
   if(m.me){ h+=m.img?`<div class="mine img"><img src="${m.img}" alt="${esc(m.name||'图片')}"></div>`:`<div class="mine">${m.quote?`<span class="qline">${esc(m.quote)}</span>`:''}${fmt(m.text)}</div>`; last=null; return }
@@ -800,13 +800,14 @@ $('#find-in').addEventListener('input',e=>{ q=e.target.value.trim(); renderList(
 const menu=$('#menu'); let owner=null;
 menu.addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target.id==='mf-name'){ e.preventDefault(); menu.querySelector('.mbtns .primary')?.click() } });
 
-function openMenu(a,html){ menu.innerHTML=html; menu.classList.add('open'); owner=a; const r=a.getBoundingClientRect(), mw=menu.offsetWidth, mh=menu.offsetHeight; let y=r.top-mh-8; if(y<10) y=r.bottom+8; menu.style.left=Math.max(10,Math.min(r.left,innerWidth-mw-10))+'px'; menu.style.top=y+'px'; menu.querySelector('button')?.focus({preventScroll:true}) }
+function openMenu(a,html){ menu.innerHTML=html; localizeShellCopy(); menu.classList.add('open'); owner=a; const r=a.getBoundingClientRect(), mw=menu.offsetWidth, mh=menu.offsetHeight; let y=r.top-mh-8; if(y<10) y=r.bottom+8; menu.style.left=Math.max(10,Math.min(r.left,innerWidth-mw-10))+'px'; menu.style.top=y+'px'; menu.querySelector('button')?.focus({preventScroll:true}) }
 function closeMenu(){ menu.classList.remove('open'); owner=null }
 
 /* ================= 所有按钮 ================= */
 function go(id){ if(!ctx.fixture){ view=id; panelSub=null; if(!isMimiView()) mimiOpen=false; applyCalm(); renderList(); renderHead(); renderThread(); renderPanel(); $('#app').classList.remove('drawer'); ctx.emit('shell:view',{id}); return }  view=id; panelSub=null; if(!(id==='mimi'||isSide(id))) mimiOpen=false; applyCalm(); if(isSide(id)&&!THREADS[id]){ push(id,{stamp:'侧聊 · '+side(id).name}); push(id,{who:'mimi',text:side(id).id==='s1'?'上次说到问卷信度，Cronbach α 和 ω 两种算法我都查好了，要看对比吗？':'好，「'+side(id).name+'」单独在这儿聊。'}) } if(id==='org'){ orgSel=null; renderList(); renderHead(); renderThread(); renderPanel(); const sc=thread.closest('.scroll')||thread; sc.scrollTop=0; $('#app').classList.remove('drawer'); return } renderList(); renderHead(); renderThread(); renderPanel(); $('#app').classList.remove('drawer'); if(!THREADS[id]&&id==='c0'){ push(id,{stamp:'今天'}); const run=WORKERS.filter(w=>w.st==='run').length, wait=WORKERS.filter(w=>w.st==='wait').length, st=TASKS.find(t=>t.stuck); push(id,{who:'c0',text:`现在 ${TASKS.length} 包在推进，${run} 个 worker 在跑，${wait} 个写完了我在收。${needYou()?`督工提了 ${needYou()} 条疑点，在工程组里等你看。`:''}${st?`\n${st.name} 卡住了：同一失败两轮没有新证据，我已经停了重试。`:''}`}); if(st) push(id,{who:'c0',text:'要我换个思路重派它吗？会带上 Luna 的证据。',ask:{no:'先放着',yes:'重派',doneYes:'已重派，从「运行中」重新开始',doneNo:'先放着，不再自动重试'},redo:st.id}) }
  if(!THREADS[id]){ push(id,{stamp:'今天'}); const b=bot(id); push(id,{who:b?id:'c0',text:b?(b.kind==='w'?'在。要派什么活？我只在自己的分支上写，不碰 main。':seat(id)?.purpose?`在。我管${seat(id).purpose.replace(/，.*$/,'')}，要我做什么？`:'在。要我做什么？'):id==='g2'?'今晚 12:00 谷时继续刷 B 站：刷站粗筛，挑中的交文献对一遍 Zotero，维修盯着代理和额度。':'群建好了，@ 谁就派给谁。'}); if(id==='g2'){ push(id,{who:'a1',text:'昨夜扫了 50 条，细看 3 条，已经放进早报。'}) } } }
 async function handleAction(e){
+ if(e.target.closest('#overview-entry, #mimi-overview') || e.composedPath?.().some(node=>node?.id==='mimi-overview')) return;
  const b=e.target.closest('[data-act]'); if(!b){ if(!menu.contains(e.target)) closeMenu(); return }
  const a=b.dataset.act, id=b.dataset.id; if(!['mention-menu','new-group','quote'].includes(a)&&!menu.contains(b)) closeMenu();
  if(await ctx.route(a,{id,value:b.dataset.v,element:b,event:e,dataset:{...b.dataset}})) return;
@@ -878,7 +879,7 @@ async function handleAction(e){
   case 'gu-tick': { const m=guMsg(b.dataset.mid), arr=m.ui.S.__cl[b.dataset.name]; arr[+b.dataset.i]=!arr[+b.dataset.i]; guPaint(m); break }
   case 'gu-btn': { const m=guMsg(b.dataset.mid), x=m&&m.ui.acts[b.dataset.k]; if(!x) break; if(x.copy!=null){ try{ navigator.clipboard.writeText(String(x.copy)) }catch(e){} toast('已复制') } if(x.turn!=null) send(String(x.turn)); break }
   case 'm-rate': { rated[id]=rated[id]===b.dataset.v?null:b.dataset.v; renderThread(); if(rated[id]) toast(rated[id]==='up'?'记下了，这类回答多来点':'记下了，下次换个说法'); break }
-  case 'nk': { menu.querySelectorAll('.mseg button').forEach(x=>x.setAttribute('aria-selected',x===b)); const g=id==='group'; $('#mf-ok').dataset.act=g?'create-group':'create-side'; $('#mf-name').placeholder=g?'群名，比如 R7 修复':'聊什么，比如 公司法作业'; $('#mf-name').focus(); break }
+  case 'nk': { menu.querySelectorAll('.mseg button').forEach(x=>x.setAttribute('aria-selected',x===b)); const g=id==='group'; $('#mf-ok').dataset.act=g?'create-group':'create-side'; localizeShellCopy(); $('#mf-name').focus(); break }
   case 'create-side': { const nm=($('#mf-name')?.value||'').trim(); closeMenu(); const x={id:'s'+Date.now(),name:nm||'新侧聊 '+(SIDES.length+1),act:'刚建好',t:nowT()}; SIDES.push(x); go(x.id); break }
   case 'drop-side': { const i=SIDES.findIndex(x=>x.id===view); if(i>=0){ SIDES.splice(i,1); delete THREADS[view] } go('mimi'); if(!isWide()) closePanel(); break }
   case 'sub-back': if(panelSub&&(panelSub.startsWith('feed:')||panelSub.startsWith('goal:')||panelSub==='new-goal')){ panelSub=null; renderPanel(); break } if(panelSub==='memory'){ panelSub='settings'; renderPanel(); break } panelSub=panelSub&&panelSub.startsWith('art:')&&panelPrev?panelPrev:panelSub&&panelSub.startsWith('wk:')?'workers':null; panelPrev=null; renderPanel(); renderList(); break;
@@ -902,14 +903,176 @@ async function handleAction(e){
   case 'guard': { const m=THREADS[view].find(x=>x.id===id); const r=ROUTINES.find(x=>x.id==='r1'); m.state={pause:'已暂停「谷时刷 B 站」',snooze:'30 天内不再问',keep:'继续跑，下次 20 次后再问'}[b.dataset.v]; if(b.dataset.v==='pause') r.on=false; renderThread(); renderPanel(); break }
   case 'guard-undo': { const m=THREADS[view].find(x=>x.id===id); m.state=null; ROUTINES.find(x=>x.id==='r1').on=true; renderThread(); renderPanel(); break }
   case 'mention-menu': { if(owner===b){ closeMenu(); break } if(isMimiView()){ openMenu(b,`<button role="menuitem" data-act="mic">${ic('mic')}语音输入</button><button role="menuitem" data-act="pick-img">${ic('image')}发图片</button><button role="menuitem" data-act="pick-file">${ic('file')}上传文件</button><button role="menuitem" data-act="quote">${ic('quote')}引用昨夜刷到的</button>`); break } const g=grp(view); const ids=g?g.members:[view]; openMenu(b,'<h6>@ 谁</h6>'+ids.map(m=>{const x=bot(m); const mk=x.kind==='seat'?seatIco(x,18):x.kind==='cond'?conductor(22,false):x.kind==='mimi'?mimiMark(x.face,24,22):`<i class="pip" style="background:${ST[x.st]}"></i>`; return `<button role="menuitem" data-act="mention" data-id="${m}"><span class="mk">${mk}</span>${esc(x.name)}${x.model?`<small>${esc(x.model)}</small>`:''}</button>`}).join('')); break }
-  case 'mention': { closeMenu(); const n=bot(id).name.replace('秘秘 · ',''); input.value='@'+n+' '+input.value; grow(); input.focus(); break }
+  case 'mention': { closeMenu(); const n=bot(id).name; input.value='@'+n+' '+input.value; grow(); input.focus(); break }
  }
 }
 document.addEventListener('click',handleAction);
 const stopMascotMotion=mountMascotMotion($('#app'));
 const stopLoopMotion=mountLoopMotion($('#app'));
-const languageChanged=()=>renderList();
+// Static shell chrome is updated in place so drafts, open controls and focus survive.
+const shellChrome = [
+ ['#roster','aria-label','名单','Roster'],
+ ['[data-act="roster-toggle"]','aria-label','收起名单','Collapse roster'],
+ ['[data-act="roster-toggle"]','title','收起名单','Collapse roster'],
+ ['.show-roster','aria-label','展开名单','Expand roster'],
+ ['.show-roster','title','展开名单','Expand roster'],
+ ['.brand [data-act="find"]','aria-label','搜索','Search'],
+ ['.brand [data-id="org"]','aria-label','组织','Organization'],
+ ['.brand [data-id="org"]','title','组织','Organization'],
+ ['[data-act="new-group"]','aria-label','新建群聊','New group chat'],
+ ['#find .sr','text','搜索','Search'], ['#find-in','placeholder','搜名字、模型、任务','Search names, models, tasks'],
+ ['.mebtn','aria-label','设置与连接','Settings & connections'],
+ ['main.sheet','aria-label','对话','Conversation'], ['[data-act="drawer"]','aria-label','打开名单','Open roster'],
+ ['.solo.r','aria-label','看详情','View details'], ['#pbtn','title','右侧详情','Details'],
+ ['#pbtn span','text','详情','Details'], ['.comp .add','aria-label','添加','Add'],
+ ['label[for="input"]','text','发消息','Message'], ['.send','aria-label','发送','Send'],
+ ['.recb','aria-label','停止录音','Stop recording'], ['#panel','aria-label','运行面板','Activity panel'],
+ ['#sub-back','aria-label','返回','Back'], ['[data-act="panel-close"]','aria-label','关闭','Close'],
+ ['.me-brand','aria-label','和秘秘聊','Chat with Mimi']
+];
+// Only fixed chrome selectors are translated; registry names, messages and
+// model-provided descriptions are deliberately never walked as copy.
+const shellLabels = [
+ ['#menu [data-act="nk"][data-id="side"]','侧聊','Side chat'], ['#menu [data-act="nk"][data-id="group"]','群聊','Group chat'],
+ ['#menu [data-act="menu-cancel"]','取消','Cancel'], ['#menu #mf-ok','建好','Create'],
+ ['#menu [data-act="mic"]','语音输入','Voice input'], ['#menu [data-act="pick-img"]','发图片','Send image'],
+ ['#menu [data-act="pick-file"]','上传文件','Upload file'], ['#menu [data-act="quote"]','引用昨夜刷到的','Quote recent finds'],
+ ['.oseg2 [data-id="graph"]','图谱','Graph'], ['.oseg2 [data-id="list"]','列表','List'],
+ ['.oglegend span','上下级','Reporting line'], ['.oglegend span','光点越常出现 = 30 天调用越多','More pulses = more calls in 30 days'],
+ ['.oglegend span','常叫但没登记','Frequent calls not registered'], ['.oglegend span','平时由谁转来','Usual referral'], ['.oglegend span','在同一个群','Same group'], ['.oglegend span','临时 agent','Temporary agents'],
+ ['.org .d-h','调整建议','Suggested changes'], ['.org .d-h','最忙','Most active'], ['.org .d-h','和登记表不一致','Differs from registry'], ['.org .d-h','30 天没被叫','No calls in 30 days'],
+ ['.org [data-act="prop-undo"]','撤销','Undo'], ['.org [data-act="prop"][data-v="no"]','不采纳','Decline'], ['.org [data-act="prop"][data-v="ok"]','采纳','Accept'], ['.org [data-act="prop"][data-v="ok"]','知道了','Got it'],
+ ['#p-body .d-h','怎么找它','How to reach'], ['#p-body .d-h','最近 30 天','Last 30 days'], ['#p-body .d-h','权限','Permissions'], ['#p-body .d-h','配置','Configuration'], ['#p-body .d-h','你最常找','Most contacted'], ['#p-body .d-h','和登记表不一致','Differs from registry'],
+ ['#p-body [data-act="org-prop"]','看调整建议','View suggested change'], ['#p-body [data-act="oseat-go"]','去对话','Open chat'], ['#p-body [data-act="oseat-go"]','看 worker','View workers'],
+ ['#p-body .kv > .shell-label','直接','Direct'], ['#p-body .kv > .shell-label','平时转来','Usually referred by'], ['#p-body .kv > .shell-label','被叫','Calls'], ['#p-body .kv > .shell-label','临时 agent 在跑','Temporary agents running'], ['#p-body .kv > .shell-label','下属岗位名下','Under subordinate seats'], ['#p-body .kv > .shell-label','模型','Model'], ['#p-body .kv > .shell-label','记忆','Memory'],
+ ['#p-body .label > span','昨夜刷到','Recent finds'], ['#p-body .label > span','要盯着的','To follow'], ['#p-body .label > span','在推进的','In progress'], ['#p-body [data-act="mark-read"]','全部已读','Mark all read'], ['#p-body [data-act="new-goal"]','新建','New'], ['#p-body .empty-line','都处理完了。','All handled.'],
+ ['#p-body [data-act="drop-side"]','删掉这个侧聊','Delete this side chat'], ['#p-body .d-h','要点','Key points'], ['#p-body .d-h','对你有什么用','Why this matters'], ['#p-body [data-act="rate"][data-v="up"]','有用','Useful'], ['#p-body [data-act="rate"][data-v="down"]','没用','Not useful'], ['#p-body [data-act="share"]','发到对话','Send to chat'],
+ ['#p-body .d-h','步骤','Steps'], ['#p-body [data-act="del-goal"]','删掉','Delete'], ['#p-body [data-act="push-goal"]','让秘秘推进','Ask Mimi to advance'], ['#p-body label[for="g-name"]','名字','Name'], ['#p-body label[for="g-step"]','第一步','First step'], ['#p-body [data-act="save-goal"]','建好','Create'], ['#p-body [data-act="sub-back"]','算了','Cancel']
+];
+// Only presentation fragments at known prototype slots are translated. Each
+// text node keeps its original string so switching back never touches data.
+const dynamicCopy = new WeakMap();
+const fixedFragments = [
+ [/^(\d+) 条新内容 · (\d+) 件要盯$/,m=>`${m[1]} new items · ${m[2]} to follow`], [/^没有新内容 · (\d+) 件要盯$/,m=>`No new items · ${m[1]} to follow`], [/^(\d+) 条新内容 · 没有待办$/,m=>`${m[1]} new items · No tasks`], [/^没有新内容 · 没有待办$/,()=>`No new items · No tasks`],
+ [/^ · 昨夜 /,()=>` · Last night `], [/^昨夜 /,()=>`Last night `],
+ [/^完成 (\d+) \/ (\d+)$/,m=>`Completed ${m[1]} / ${m[2]}`],
+
+ [/^(\d+) 条新内容$/,m=>`${m[1]} new items`], [/^没有新内容$/,()=>`No new items`],
+ [/^(\d+) 件要盯$/,m=>`${m[1]} to follow`], [/^没有待办$/,()=>`No tasks`],
+ [/^还差 (\d+) 步 · /,m=>`${m[1]} steps remaining · `], [/^已完成 · /,()=>`Completed · `], [/^都完成了 · /,()=>`All completed · `],
+ [/^还有 (\d+) 件$/,m=>`${m[1]} more`], [/^还有 (\d+) 个$/,m=>`${m[1]} more`], [/^收起$/,()=>`Show less`],
+ [/^30 天调用$/,()=>`Calls in 30 days`], [/^个岗位$/,()=>`Seats`], [/^临时在跑$/,()=>`Temporary agents running`],
+ [/^(\d+) 次$/,m=>`${m[1]} calls`], [/^(\d+) 条建议等你定$/,m=>`${m[1]} suggestions awaiting your decision`],
+ [/^调整建议(.*)$/,m=>`Suggested changes${m[1]}`], [/^模型对照登记表和 30 天调用记录写的，你采纳了才改登记表$/,()=>`Suggestions compare the registry with 30 days of calls; the registry changes only when accepted.`],
+ [/^点任一岗位看职责、权限和找它的方式。$/,()=>`Select a seat to see its responsibilities, permissions and contact options.`],
+ [/^结构由脚本读 seats.yaml 生成，次数由脚本统计最近 30 天的运行日志。临时 agent 不单独列，只算在派它的岗位上。$/,()=>`The structure comes from the registry; counts cover the last 30 days. Temporary agents count under their assigning seat.`],
+ [/^右边是 30 天被叫的次数$/,()=>`Calls in the last 30 days appear on the right`],
+ [/^按需调用的部门$/,()=>`On-demand departments`], [/^直接向你负责，按需拉进来$/,()=>`Report to you and join as needed`], [/^干活$/,()=>`Work`], [/^检查$/,()=>`Review`],
+ [/^你$/,()=>`You`], [/^中间线$/,()=>`Middle line`], [/^下属岗位$/,()=>`Subordinate seats`], [/^群$/,()=>`Groups`],
+ [/^按需调用的部门 · 直接向你负责$/,()=>`On-demand departments · report to you`], [/^检查 · 定标准、做检查$/,()=>`Review · set standards and review`],
+ [/^最近在干什么 · 模型总结$/,()=>`Recent activity · model summary`], [/^所有岗位最终向你负责。你只叫岗位名，临时 agent 由岗位自己派。$/,()=>`All seats report to you. Address a seat by name; it assigns temporary agents.`],
+ [/^和登记表不一致$/,()=>`Differs from registry`], [/^上级 /,()=>`Reports to `], [/^ · 上级 /,()=>` · Reports to `], [/^ · 平时由 /,()=>` · Usually referred by `], [/^ 转来$/,()=>` `],
+ [/^来自 /,()=>`From `], [/^30 天被叫$/,()=>`Calls in 30 days`], [/^没有$/,()=>`None`], [/^没登记$/,()=>`Not registered`],
+ [/^点一下看详情 · 双击进对话$/,()=>`Click for details · double-click to chat`], [/^未登记$/,()=>`Not registered`],
+ [/^允许$/,()=>`Allowed`], [/^不允许$/,()=>`Not allowed`], [/^要问你$/,()=>`Ask you`],
+ [/^已采纳：/,()=>`Accepted: `], [/^知道了：/,()=>`Acknowledged: `], [/^不采纳：/,()=>`Declined: `],
+ [/^没找到“(.*)”$/,m=>`No results for “${m[1]}”`], [/^(\d+) 个 worker$/,m=>`${m[1]} workers`], [/^Worker 尚未连接$/,()=>`Workers not connected`], [/^(\d+) 在跑$/,m=>`${m[1]} running`], [/^状态不可用$/,()=>`Status unavailable`],
+ [/^· (\d+) 个临时$/,m=>`· ${m[1]} temporary`], [/^· (\d+) 个临时在跑$/,m=>`· ${m[1]} temporary running`],
+ [/^(\d+) 个临时在跑$/,m=>`${m[1]} temporary running`], [/^30 天没被叫$/,()=>`No calls in 30 days`], [/^新$/,()=>`New`],
+ [/^(.+)常叫 · 未登记$/,m=>`${m[1]} calls frequently · not registered`], [/^(.+)常叫 · 没登记$/,m=>`${m[1]} calls frequently · not registered`],
+ [/^(.+)常叫$/,m=>`${m[1]} calls frequently`], [/^(.+)常叫 (\d+) 次$/,m=>`${m[1]} called ${m[2]} times`],
+ [/^(.+)转来$/,m=>`Referred by ${m[1]}`], [/^来自 (.+)$/,m=>`From ${m[1]}`],
+ [/^(.+) 30 天叫了它 (\d+) 次，但登记表里没写(.+)能叫它。$/,m=>`${m[1]} called ${m[2]} times in 30 days, but ${m[3]} is not registered as a caller.`],
+ [/^中间线$/,()=>`Middle line`], [/^干活的$/,()=>`Delivery`], [/^定标准、做检查$/,()=>`Standards and review`],
+ [/^转来$/,()=>`Referred`], [/^次$/,()=>`calls`], [/^尚未连接$/,()=>`Not connected`],
+ [/^调整建议( · \d+)?$/,m=>`Suggested changes${m[1]||''}`],
+ [/^在$/,()=>`Available`], [/^在想$/,()=>`Thinking`], [/^在找$/,()=>`Searching`], [/^在听$/,()=>`Listening`], [/^在写$/,()=>`Writing`], [/^等你点头$/,()=>`Waiting for you`], [/^找到了$/,()=>`Found`], [/^好了$/,()=>`Done`], [/^在休息$/,()=>`Resting`],
+ [/^今天$/,()=>`Today`], [/^在推进的$/,()=>`In progress`], [/^新建$/,()=>`New`], [/^组织$/,()=>`Organization`],
+ [/^(\d+) 个岗位 · (\d+) 个临时 agent 在跑$/,m=>`${m[1]} seats · ${m[2]} temporary agents running`],
+ [/^(.+) · 上级 (.+)$/,m=>`${m[1]} · Reports to ${m[2]}`],
+ [/^引用到对话$/,()=>`Quote in chat`], [/^@ 谁$/,()=>`Mention someone`], [/^在 B 站打开原视频$/,()=>`Open original video on Bilibili`],
+ [/^想推进什么$/,()=>`What would you like to advance?`], [/^加一步$/,()=>`Add a step`], [/^加上$/,()=>`Add`],
+];
+function patchFixedText(el,en){
+ for(const node of el.childNodes){if(node.nodeType!==3)continue;let item=dynamicCopy.get(node);
+  if(item && node.data!==item.zh && node.data!==item.en)item=null;
+  if(!item){const zh=node.data;let translated=zh;for(const [re,fn] of fixedFragments){translated=translated.replace(re,(...a)=>fn(a));}if(translated===zh)continue;item={zh,en:translated};dynamicCopy.set(node,item);}
+  const value=en?item.en:item.zh;if(node.data!==value)node.data=value;
+ }
+}
+function sideOfPlaceholder(){
+ if(isMimiView())return {zh:'给秘秘发消息',en:'Message Mimi'};
+ const g=grp(view); if(g)return {zh:g.id==='g1'?'交代任务，@ 谁':`在${g.name}里派活，@ 谁`,en:g.id==='g1'?'Assign a task, @ someone':`Assign a task in ${g.name}`};
+ const b=bot(view);return b?{zh:`给${b.name}派活或问进度`,en:`Message ${b.name}`} : null;
+}
+function localizeShellCopy(){
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ for(const el of document.querySelectorAll('[data-shell-copy]')){const value=en?el.dataset.en:el.dataset.zh;if(el.textContent!==value)el.textContent=value;}
+ for(const el of document.querySelectorAll('[data-shell-title-zh]')){const value=en?el.dataset.shellTitleEn:el.dataset.shellTitleZh;if(el.title!==value)el.title=value;}
+ for(const el of document.querySelectorAll('[data-shell-aria-zh]')){const value=en?el.dataset.shellAriaEn:el.dataset.shellAriaZh;if(el.getAttribute('aria-label')!==value)el.setAttribute('aria-label',value);}
+ for(const [selector,zh,english] of shellLabels) for(const el of document.querySelectorAll(selector)){
+  // Preserve icons and dynamic siblings. Only exact fixed text nodes qualify.
+  for(const node of el.childNodes) if(node.nodeType===3 && (node.data.trim()===zh || node.data.trim()===english)) { const value=en?english:zh; if(node.data!==value)node.data=value; }
+ }
+ const selectors=['#list .rs-none','#list .wsum .t > b','#list .wsum .s','#menu h6',
+  '#p-body .brief','#p-body .brief *','#p-body [data-act=goal] .t > span','#p-body .g-top .d-meta','#p-body [data-act="more-track"]','#p-body [data-act="more-goals"]',
+  '#p-body .ostat span','#p-body .ovl b','#p-body .t-foot [data-act="org-prop"]','#p-body .osum small','#p-body .odiff b','#p-body .kv .shell-label','#p-body .pv','#p-body .ro','#p-body .src','#p-body label[for="step-in"]','#p-body .addstep button',
+  '.org .d-h','.org .d-h small','.org .oroot small','.org .ohead2 b','.org .ohead2 .ot > span','.org .osl','.org > .ro','.org .flagdone > span',
+  '.tgrp > span','#p-title','#oglay span','#ogbands text','#ogtip .tk i','#ogtip .tk em','#ogtip > small','#ognodes .newb','.orow .newt','.orow .ot > b > em','.orow .ou small','#p-body .odiff p'];
+ for(const selector of selectors)for(const el of document.querySelectorAll(selector)){if(el.closest('.kv')?.querySelector('.pv') && !el.classList.contains('pv'))continue;patchFixedText(el,en);}
+ if(panelSub==='new-goal'){const title=document.querySelector('#p-body > .d-title');if(title)patchFixedText(title,en);}
+ if(view==='org'){for(const el of document.querySelectorAll('#ident small, #p-body > .d-meta'))patchFixedText(el,en);}
+ if(view==='org' && orgSel==='run'){for(const el of document.querySelectorAll('#p-body > .d-title, #p-body > .d-p'))patchFixedText(el,en);}
+ for(const el of document.querySelectorAll('#list .rs-tile')){const label=el.querySelector('.l')?.textContent, count=el.querySelector('.n')?.textContent;if(label)el.setAttribute('aria-label',label+(count?`, ${count}`:''));}
+ const placeholders=[['#g-name','比如：写完方法论一章','E.g. finish a methodology chapter'],['#g-step','比如：列出要读的五篇','E.g. list five papers to read'],['#step-in','加一步，回车确认','Add a step and press Enter']];
+ for(const [selector,zh,english] of placeholders){const el=document.querySelector(selector);if(el)el.placeholder=en?english:zh;}
+ const field=menu.querySelector('#mf-name'); if(field) {const group=menu.querySelector('[data-act="nk"][data-id="group"]')?.getAttribute('aria-selected')==='true';field.placeholder=en?(group?'Group name':'What is this chat about?'):(group?'群名，比如 R7 修复':'聊什么，比如 公司法作业');}
+ const input=document.querySelector('#input');
+ if(input){const p=input.placeholder;const side=sideOfPlaceholder();if(side && /^(给秘秘发消息|交代任务，@ 谁|在.*里派活，@ 谁|给.*派活或问进度|Message Mimi|Assign a task.*|Message .*)$/.test(p)) input.placeholder=en?side.en:side.zh;}
+ for(const el of document.querySelectorAll('#ident .t > b'))if(view==='org')patchFixedText(el,en);
+ const attrs=[['#p-body .ring','aria-label'],['#p-body [data-act="track"]','aria-label'],['#p-body .unread','aria-label'],['.orow .ou:not([data-shell-title-zh])','title']];
+ for(const [selector,attr] of attrs)for(const el of document.querySelectorAll(selector)){
+  const v=el.getAttribute(attr);if(v==null)continue;const key='locale'+attr.replace(/[^a-z]/g,'');
+  if(!el.dataset[key])el.dataset[key]=v;const zh=el.dataset[key];let out=zh;
+  if(en){out=out.replace(/^完成 (\d+) \/ (\d+)$/, 'Completed $1 / $2').replace(/^完成 (.+)$/, 'Complete $1').replace(/^未读$/, 'Unread').replace(/^30 天被叫 (\d+) 次$/, '$1 calls in 30 days');}
+  if(v!==out)el.setAttribute(attr,out);
+ }
+ const zoom={in:['放大','Zoom in'],out:['缩小','Zoom out'],fit:['复位','Reset view']};
+ for(const el of document.querySelectorAll('[data-act="og-zoom"]')){const c=zoom[el.dataset.id];if(c)el.setAttribute('aria-label',c[en?1:0]);}
+ const collab=document.querySelector('[data-act="og-collab"]');if(collab){const value=en?(orgCollab?'Hide collaboration':'Show collaboration'):(orgCollab?'隐藏协作关系':'显示协作关系');if(collab.textContent!==value)collab.textContent=value;}
+}
+function updateSettingsCopy(){
+ if(panelSub!=='settings') return;
+ const en=document.documentElement.lang.toLowerCase().startsWith('en'), body=$('#p-body');
+ const set=(el,zh,english)=>{if(el && el.textContent!==(en?english:zh))el.textContent=en?english:zh;};
+ set($('#p-title'),'设置与连接','Settings & connections');
+ const headings=body.querySelectorAll(':scope > .d-h');
+ [['连接','Connections'],['字体','Fonts'],['秘秘的习惯','Mimi’s habits']].forEach(([zh,english],i)=>set(headings[i],zh,english));
+ const fonts=[['系统 · 苹方（默认）','System · PingFang (default)'],['圆润 · Nunito + 思源黑体','Rounded · Nunito + Source Han Sans'],['温和 · 霞鹜文楷','Gentle · LXGW WenKai']];
+ body.querySelectorAll('[data-act="font"]').forEach((el,i)=>{if(fonts[i])set(el.querySelector('b'),...fonts[i]);set(el.querySelector('span'),'秘秘在呢 Aa 123','Mimi is here Aa 123');});
+ const habits={p1:['谷时自动刷站','Browse automatically off peak','12–14 点、18–9 点','12–14, 18–9'],p2:['收藏关注自动允许','Automatically allow saves and follows','评分过线时','When the score meets the threshold'],p3:['主动提议','Proactive suggestions','一天最多两条','Up to two per day']};
+ body.querySelectorAll('[data-act="pref"]').forEach(el=>{const c=habits[el.dataset.id];if(!c)return;const row=el.closest('.opt');set(row?.querySelector('.t b'),c[0],c[1]);set(row?.querySelector('.t span'),c[2],c[3]);el.setAttribute('aria-label',en?c[1]:c[0]);});
+ const mem=body.querySelector('[data-act="memory"]');if(mem)set(mem,`秘秘记得的事 · ${MEMORY.length}`,`Mimi’s memories · ${MEMORY.length}`);
+}
+function updateShellChrome(){
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ for(const [selector,attr,zh,english] of shellChrome) for(const el of document.querySelectorAll(selector)) {
+  if(attr==='text') el.textContent=en?english:zh; else el.setAttribute(attr,en?english:zh);
+ }
+ const who=$('.mebtn .who b');
+ if(who && !ctx.fixture){const profile=ctx.auth?.profile;const name=profile && typeof profile==='object' && typeof profile.display_name==='string' ? profile.display_name.trim() : '';who.textContent=name || (ctx.auth?.authenticated ? (en?'You':'你') : (en?'Guest':'访客'));}
+}
+const languageChanged=()=>{
+ updateShellChrome(); updateSettingsCopy(); localizeShellCopy();
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ for(const [selector,key] of [['[data-act="nav-today"] .l','today'],['.rs-tile[data-id="g1"] .l','tasks'],['.rs-tile[data-id="c0"] .l','tasks'],['.rs-tile[data-id="a1"] .l','discover'],['.rs-tile[data-id="a2"] .l','library']]) {const el=$('#list '+selector);if(el)el.textContent=shellText(key);}
+ const org=$('#list [data-id="org"]');if(org){const node=[...org.childNodes].find(n=>n.nodeType===3);if(node)node.data=shellText('organization');}
+ const link=$('#list [data-act="attachment-link"]');if(link){const node=[...link.childNodes].find(n=>n.nodeType===3);if(node)node.data=en?'Collect link':'收取链接';}
+ const recent=$('#list .rs-when');if(recent)recent.textContent=en?'Recent conversations':'最近对话';
+};
+queueMicrotask(updateShellChrome);
 document.addEventListener('mimi:language',languageChanged);
+const localeObserver=new MutationObserver(localizeShellCopy); for(const node of [menu,$('#thread'),$('#p-body'),$('#list'),$('#ident')]) localeObserver.observe(node,{childList:true,subtree:true});
 document.addEventListener('keydown',e=>{ if($('#mimi-overview')?.open||e.key!=='Escape') return; if(menu.classList.contains('open')){ closeMenu(); return } if(view==='org'&&orgSel){ orgSel=null; if(orgView==='graph'){ graphHL() } else renderThread(); renderPanel(); return } $('#app').classList.remove('drawer'); if(panelSub){ panelSub=null; renderPanel() } else if(!isWide()) closePanel() });
 let lastSize=''; addEventListener('resize',()=>{ closeMenu(); if(view==='org'&&orgView==='graph'){ clearTimeout(GR.rt); GR.rt=setTimeout(()=>{ const el=$('#ograph'); if(!el) return; if((el.clientWidth<520)!==GR.vert) graphMount(); else if(!GR.vert){ GR.w=el.clientWidth; GR.h=el.clientHeight; graphFit() } },160) } const s=isSmall()?'s':isWide()?'w':'m'; if(s!==lastSize){ lastSize=s; renderPanel() } });
 
@@ -941,7 +1104,7 @@ if(!ctx.fixture){
  BOTS.forEach(b=>{ b.act='尚未连接'; b.t=''; b.st='rest'; b.model=''; b.face='idle' });
  GROUPS.forEach(g=>{ g.act='尚未连接'; g.t=''; g.members=[] });
  const originalHead=renderHead;
- renderHead=function(){ if(view==='org'){ $('#ident').innerHTML='<span class="t"><b>组织</b><small>尚未连接</small></span>'; return } originalHead(); if(isMimiView()) $('#ident small').textContent='尚未连接' };
+ renderHead=function(){ if(view==='org'){ $('#ident').innerHTML=`<span class="t"><b>${L('组织','Organization')}</b><small>${L('尚未连接','Not connected')}</small></span>`; return } originalHead(); if(isMimiView()) $('#ident small').innerHTML=L('尚未连接','Not connected') };
  renderThread=function(){
   const projection={view,element:thread,handled:false};
   ctx.emit('shell:before-render-thread',projection);
@@ -1249,6 +1412,6 @@ busy:v=>busy=v,
 openPkg:v=>openPkg=v,
 openFlag:v=>openFlag=v,
 mid:v=>mid=v};
-return Object.freeze({dispose(){stopFlowMotion();stopLoopMotion();stopMascotMotion();document.removeEventListener('mimi:language',languageChanged);document.removeEventListener('click',handleAction);cancelAnimationFrame(flowRAF);},action(name,payload={}){const element=payload.element||document.createElement('button'); if(!payload.element){Object.assign(element.dataset,payload.dataset||{}, {act:name}); if(payload.id!=null)element.dataset.id=payload.id;if(payload.value!=null)element.dataset.v=payload.value}return handleAction(payload.event||{target:element})},get(name){if(name.startsWith("original:")){const fn=originalRenderers[name.slice(9)];if(!fn) throw new Error("Unknown original renderer: "+name);return fn} if(!getters[name]) throw new Error("Unknown prototype port: "+name); return getters[name]()},set(name,value){const old=this.get(name); if(setters[name]) return setters[name](value); if(Array.isArray(old)&&Array.isArray(value)){old.splice(0,old.length,...value);return old} if(old&&typeof old==="object"&&value&&typeof value==="object"){Object.keys(old).forEach(k=>delete old[k]);Object.assign(old,value);return old} throw new Error("Read-only prototype port: "+name)},call(name,...args){const fn=this.get(name); if(typeof fn!=="function") throw new Error("Not callable: "+name); return fn(...args)}});
+return Object.freeze({dispose(){localeObserver.disconnect();stopFlowMotion();stopLoopMotion();stopMascotMotion();document.removeEventListener('mimi:language',languageChanged);document.removeEventListener('click',handleAction);cancelAnimationFrame(flowRAF);},action(name,payload={}){const element=payload.element||document.createElement('button'); if(!payload.element){Object.assign(element.dataset,payload.dataset||{}, {act:name}); if(payload.id!=null)element.dataset.id=payload.id;if(payload.value!=null)element.dataset.v=payload.value}return handleAction(payload.event||{target:element})},get(name){if(name.startsWith("original:")){const fn=originalRenderers[name.slice(9)];if(!fn) throw new Error("Unknown original renderer: "+name);return fn} if(!getters[name]) throw new Error("Unknown prototype port: "+name); return getters[name]()},set(name,value){const old=this.get(name); if(setters[name]) return setters[name](value); if(Array.isArray(old)&&Array.isArray(value)){old.splice(0,old.length,...value);return old} if(old&&typeof old==="object"&&value&&typeof value==="object"){Object.keys(old).forEach(k=>delete old[k]);Object.assign(old,value);return old} throw new Error("Read-only prototype port: "+name)},call(name,...args){const fn=this.get(name); if(typeof fn!=="function") throw new Error("Not callable: "+name); return fn(...args)}});
 
 }

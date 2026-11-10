@@ -10,7 +10,7 @@ class Node {
   addEventListener(k, f) { this.listeners[k] = f; }
   click() { if (!this.disabled) return this.listeners.click?.(); }
 }
-globalThis.document = {createElement: t => new Node(t)};
+globalThis.document = {documentElement:{lang:'zh'},events:new Map(),addEventListener(k,f){this.events.set(k,f)},removeEventListener(k){this.events.delete(k)},createElement: t => new Node(t)};
 const ok = payload => ({version:'c-f/1.0', outcome:'success', payload, reason:null});
 const cell = {document_id:'d',revision:'1',page:1,table:2,row:3,column:4,text:'42',verification_status:'unverified'};
 const tick = () => new Promise(r => setTimeout(r, 0));
@@ -43,7 +43,7 @@ test('unknown survives edits, switching, refresh and remount; retry reuses exact
   const api=apiFor(async r=>{calls.push(structuredClone(r)); return calls.length===1 ? {version:'c-f/1.0',outcome:'unknown',payload:null,reason:'interrupted'} : ok(receipt(r));});
   const {root,unmount}=await setup(api,store(backing));
   tag(root,'textarea').value='43'; await find(root,'提交修订').click();
-  assert.ok(find(root,'修订结果未确认：unknown: interrupted'));
+  assert.ok(find(root,'修订结果未确认：未知 · 后端详情（原文）: interrupted'));
   tag(root,'textarea').value='44'; await find(root,'提交修订').click();
   await find(root,'Other · 1').click(); await find(root,'刷新资料').click(); await find(root,'Report · 1').click();
   await find(root,'提交修订').click(); assert.equal(calls.length,1);
@@ -92,7 +92,7 @@ test('two wrappers for one backend share the pending intent through a host scope
   tag(b,'textarea').value='second'; await find(b,'提交修订').click();
   assert.equal(calls.length,1);
   finish({version:'c-f/1.0',outcome:'unknown',payload:null,reason:'interrupted'}); await pending;
-  assert.ok(find(b,'提交内容：first')); assert.ok(find(b,'修订结果未确认：unknown: interrupted'));
+  assert.ok(find(b,'提交内容：first')); assert.ok(find(b,'修订结果未确认：未知 · 后端详情（原文）: interrupted'));
   assert.equal(JSON.parse([...backing.values()][0]).request.request_key,calls[0].request_key);
   await find(b,'提交修订').click(); assert.equal(calls.length,1);
   await find(b,'恢复未确认修订').click(); assert.deepEqual(calls[1],calls[0]);
@@ -127,7 +127,7 @@ test('storage failure prevents sending and corrupt record blocks new work', asyn
 test('transport failure retains the original request and other mode cannot replay it', async () => {
   const calls=[]; const backing=new Map(); const api=apiFor(async r=>{calls.push(structuredClone(r)); if (calls.length===1) throw Error('disconnected'); return ok(receipt(r));});
   const {root,unmount}=await setup(api,store(backing)); tag(root,'textarea').value='edited'; await find(root,'提交修订').click();
-  assert.ok(find(root,'修订结果未确认：disconnected')); assert.ok(find(root,'提交内容：edited')); unmount();
+  assert.ok(find(root,'修订结果未确认：后端详情（原文）: disconnected')); assert.ok(find(root,'提交内容：edited')); unmount();
   const live=new Node('root'); mountMaterials(live,{mode:'live',api,operationStore:store(backing)}); await tick();
   assert.ok(find(live,'存在另一模式的未完成修订，请回到原模式处理')); assert.equal(find(live,'恢复未确认修订'),undefined);
   await find(live,'Report · 1').click(); await find(live,'提交修订').click(); assert.equal(calls.length,1);
@@ -249,4 +249,20 @@ test('152 COMPLETE acknowledgement allows a fresh current-revision read',async()
  const root=new Node('root'),scope={customer:'c',principal:'p',session:'s',generation:1};let edited=false,reads=[];const api=apiFor(async()=>{edited=true;throw Error('lost')});
  api.list=async()=>ok([{document_id:'d',revision:edited?'2':'1',title:'Report'}]);api.read=async r=>{reads.push(r.revision);return ok({document_id:'d',revision:r.revision,cells:[{...cell,revision:r.revision}]})};api.revisionStatus=async r=>ok({...r,attempt:1,state:'COMPLETE',evidence_digest:'a'.repeat(64)});api.revisionResume=async()=>{throw Error('unexpected')};
  mountMaterials(root,{mode:'live',api,operationStore:store(),intentScope:scope,recoveryScope:scope});await tick();await find(root,'Report · 1').click();await find(root,'提交修订').click();await find(root,'检查修订状态').click();await find(root,'确认并继续').click();await find(root,'刷新资料').click();await find(root,'Report · 2').click();assert.ok(find(root,'原文：42'));assert.deepEqual(reads,['1','2']);
+});
+
+test('locale switch during pending revision preserves selected document, draft and request',async()=>{let resolve,calls=0;const api=apiFor(()=>{calls++;return new Promise(r=>resolve=r)});const {root,unmount}=await setup(api);const input=tag(root,'textarea');input.value='draft unchanged';const pending=find(root,'提交修订').click();assert.equal(calls,1);const retry=find(root,'恢复未确认修订');assert.equal(retry.disabled,true);document.documentElement.lang='en';document.events.get('mimi:language')();assert.equal(tag(root,'textarea'),input);assert.equal(input.value,'draft unchanged');assert.ok(find(root,'Report · 1'));assert.equal(retry.textContent,'Recover unconfirmed revision');assert.equal(calls,1);document.documentElement.lang='zh';document.events.get('mimi:language')();resolve({version:'c-f/1.0',outcome:'unknown',payload:null,reason:'synthetic'});await pending;assert.equal(calls,1);unmount();assert.equal(document.events.has('mimi:language'),false)});
+test('owned selection and unsent text survive remount without writing revision',async()=>{
+  const session=store(), previous=document.defaultView;document.defaultView={sessionStorage:session};
+  try {
+    let writes=0;const api=apiFor(async r=>{writes++;return ok(receipt(r))});
+    const owner={customer:'c',principal:'p',session:'s',generation:1};
+    const first=new Node('root');first.ownerDocument=document;
+    const off=mountMaterials(first,{mode:'live',api,operationStore:store(),intentScope:owner,profile:'default'});
+    await tick();await find(first,'Report · 1').click();
+    const input=tag(first,'textarea');input.value='  Ω preserved\n原文  ';input.listeners.input();
+    off();const second=new Node('root');second.ownerDocument=document;
+    mountMaterials(second,{mode:'live',api,operationStore:store(),intentScope:owner,profile:'default'});
+    await tick();await tick();assert.equal(tag(second,'textarea').value,'  Ω preserved\n原文  ');assert.equal(writes,0);
+  } finally {document.defaultView=previous;}
 });

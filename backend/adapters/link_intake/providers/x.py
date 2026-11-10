@@ -428,7 +428,7 @@ class XProvider:
             if mode=='fxembed' else 'https://cdn.syndication.twimg.com/tweet-result?id='+source_id+'&lang=en&token=0')
         def inspect(target,mode):
             guard=_ContentTransport(self.fetcher.transport,source_id,mode)
-            reader=SecureFetcher(self.fetcher.root,resolver=self.fetcher.resolver,transport=guard,clock=self.clock,
+            reader=SecureFetcher(self.fetcher.root,resolver=self.fetcher.resolver, fake_ip_range=getattr(self.fetcher, 'fake_ip_range', None),transport=guard,clock=self.clock,
                 max_bytes=min(_PAGE_LIMIT,self.fetcher.max_bytes),max_redirects=self.fetcher.max_redirects,deadline=self.fetcher.deadline)
             if reader.root_identity!=self.fetcher.root_identity:raise FetchError('staging_changed')
             stage=reader.fetch(Candidate('inspect_x','web','application/json',None,'locator:inspection',link_end.isoformat()),target)

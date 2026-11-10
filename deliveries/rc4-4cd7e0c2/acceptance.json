@@ -1,0 +1,22 @@
+{
+  "source_sha": "4cd7e0c2eac72d5dc6a2c67e2fba48391a76374c",
+  "kernel_commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+  "status": "CANDIDATE_NOT_FULLY_ACCEPTED",
+  "source_export": "actual Git inventory and commit date, scan passed",
+  "runtime": "actual fresh install/setup/login and old data readback passed on isolated Mac homes; precise finance-cell delta passed",
+  "maintenance": "06f same-home backup/restore and failed-install/rollback evidence reused for unchanged code; current package installed-data readback passed",
+  "notarized": false,
+  "physical_mac": "BLOCKED_DEVICE_LOCKED",
+  "remaining_product_scope": [
+    "actual side creation SESSION_UNAVAILABLE and full side journey",
+    "recorded microphone ASR unknown despite nonempty frames",
+    "final task/waiting memory/org and monitor verification",
+    "final required CI failures being repaired"
+  ],
+  "files": {
+    "Mimi-Mac-4cd7e0c2.tar.gz": "c8250b151b8c1c7b156c17d52126f071851381d3056f41aca726bf2abe3a9acf",
+    "Mimi-Source-4cd7e0c2.tar.gz": "af5aa0e53073cd0b0724ff9de0ca2d784120fa9c3f76fd1c7a5b787e62e3da96",
+    "release-manifest.json": "98ca6e8d81f0e9b5af2cd1d5f5de28a61f62e408381c0e54901ea8d9b2df150b"
+  },
+  "publication_approved": false
+}

@@ -348,6 +348,26 @@ class _RequestHandler(socketserver.StreamRequestHandler):
             service=self.server.owner_server.services.p34
             if service is None:raise ServiceUnavailable("p34_dependencies_unconfigured")
             return service.call(args)
+        if op == 'invocation_authority':
+            from dataclasses import asdict
+            from .tools.authority import AuthorityDenied
+            authority = self.server.owner_server.tool_authority
+            ref = args.get('binding_ref')
+            try:
+                if 'capability' in args:
+                    identity = authority.require(ref, tuple(args['capability']))
+                else:
+                    identity = authority.identity(ref)
+                result = {'identity': asdict(identity)}
+                if 'nonce' in args: result['proof'] = authority.proof(ref, args['nonce'])
+                return result
+            except AuthorityDenied as exc:
+                raise ServiceRejected(str(exc)) from exc
+        if op == "tool_discovery":
+            host = self.server.owner_server
+            names = host.tool_authority.tool_names(args.get("binding_ref"), registry.IMPLEMENTED_TOOLS)
+            from .tools.moodle_gateway import TOOL_NAMES
+            return [n for n in names if n not in TOOL_NAMES or host.moodle_gateway is not None]
         if op == "ping":
             return {
                 "schema_version": contracts.SCHEMA_VERSION,
@@ -416,17 +436,32 @@ class _RequestHandler(socketserver.StreamRequestHandler):
         # Read tools only open readers. State commands write through the Store, the one
         # writer, inside its lock (registry.COMMAND_TOOLS); nothing else gets `command`.
         host = getattr(self.server, 'owner_server', None)
+        from .tools.authority import AuthorityDenied
+        try:
+            identity = host.tool_authority.require_tool(args.get('binding_ref'), name)
+        except AuthorityDenied as exc:
+            raise ServiceRejected(str(exc)) from exc
         from .tools.moodle_gateway import TOOL_NAMES as MOODLE_TOOLS
         # The gateway's host binding must not change legacy task/context owners.
         gateway_owner = getattr(host, 'moodle_gateway_owner_ref', None) if name in MOODLE_TOOLS else None
+        if gateway_owner is not None and gateway_owner != identity.principal:
+            raise ServiceRejected('current_moodle_owner_mismatch')
+        if name in MOODLE_TOOLS:
+            configured = getattr(getattr(host, 'moodle_gateway', None), 'host', None)
+            if (not isinstance(configured, dict) or identity.account != configured.get('account_ref') or
+                    identity.task_scope != configured.get('scope', identity.task_scope)):
+                raise ServiceRejected('current_moodle_account_scope_mismatch')
+        from .tools.authority import GuardedWriter
+        guarded_command = GuardedWriter(st, host.tool_authority, args.get('binding_ref'))
         ctx = registry.ToolContext(
+            authority=host.tool_authority, binding_ref=args.get("binding_ref"),
             reader=lambda: store.open_reader(st.db_path),
             env={k: os.environ[k] for k in contracts.CONFIG_KEYS if k in os.environ},
-            command=st.command,
-            owner_ref=gateway_owner or getattr(host, 'tool_owner_ref', 'legacy'),
-            scope=getattr(host, 'tool_scope', 'shared'),
+            command=guarded_command,
+            owner_ref=gateway_owner or identity.principal,
+            scope=identity.task_scope,
             moodle_gateway=getattr(host, 'moodle_gateway', None),
-            memory=(host.services.memory.bound_port(owner_ref=host.tool_owner_ref, scope=host.tool_scope)
+            memory=(host.services.memory.bound_port(owner_ref=identity.principal, scope=identity.task_scope)
                     if host is not None and hasattr(host, 'services') else None),
         )
         try:
@@ -514,6 +549,8 @@ class CoreServer:
                 raise
             recovery_record = _preflight_recovery_target(db_path, memory_authority_path)
             provision_memory = False
+        from .tools.authority import HostAuthority
+        self.tool_authority = HostAuthority()
         self.store = (_RecoveryTargetStore(db_path, blob_dir) if recovery_record is not None
                       else store.Store(db_path, blob_dir))
         self._host_sock_server = None
@@ -905,7 +942,7 @@ def load_startup_memory_bindings(path):
     return bindings
 
 
-def main():
+def main(*, trusted_host_setup=None):
     try:
         db_path = os.environ["ASSISTHUB_DB_PATH"]
         blob_dir = os.environ["ASSISTHUB_BLOB_DIR"]
@@ -925,7 +962,7 @@ def main():
             bindings = load_startup_memory_bindings(os.environ['ASSISTHUB_CORE_MEMORY_CONFIG'])
         serve(db_path, blob_dir, socket_path,
               host_socket_path=os.environ.get("ASSISTHUB_CORE_HOST_SOCKET"),
-              memory_bindings=bindings, mail_bindings=mail_bindings,
+              memory_bindings=bindings, mail_bindings=mail_bindings, trusted_host_setup=trusted_host_setup,
               memory_authority_path=os.environ.get("ASSISTHUB_MEMORY_AUTHORITY_PATH"))
     except (store.WriterLockError, SocketInUseError) as exc:
         _log("error: %s" % exc)

@@ -253,6 +253,15 @@ class ApprovalAuthority:
         self.lock = getattr(store, '_lock', None) or threading.RLock()
         self.approve, self.stop, self.read_run, self.clock = approve, stop, read_run, clock
         self.actions = {}
+        self._inbox_listeners = set()
+        self._inbox_listener_lock = threading.RLock()  # lifecycle only, not authorization
+
+    def subscribe_inbox(self, callback):
+        if not callable(callback): raise ValueError('approval_callback_required')
+        with self._inbox_listener_lock: self._inbox_listeners.add(callback)
+        def unsubscribe():
+            with self._inbox_listener_lock: self._inbox_listeners.discard(callback)
+        return unsubscribe
 
     @contextlib.contextmanager
     def _transaction(self):
@@ -263,11 +272,18 @@ class ApprovalAuthority:
                 raise ApprovalError(503, 'CORE_TRANSACTION_BUSY', 'Approval needs the Core writer boundary')
             self.conn.execute('BEGIN IMMEDIATE')
             try:
+                enabled = self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mimi_inbox_approval_pending'").fetchone()
+                before = self.conn.execute('SELECT COALESCE(MAX(event_id),0) FROM mimi_inbox_approval_pending').fetchone()[0] if enabled else 0
                 yield
+                events = [str(r[0]) for r in self.conn.execute('SELECT event_id FROM mimi_inbox_approval_pending WHERE event_id>? ORDER BY event_id',(before,))] if enabled else []
                 self.conn.commit()
             except BaseException:
                 self.conn.rollback()
                 raise
+        # Callback is post-commit and outside the Core Store lock.
+        with self._inbox_listener_lock:
+            for event in events:
+                for callback in tuple(self._inbox_listeners): callback(event)
 
     def bind_action(self, kind, execute, compensate=None):
         if not kind or not callable(execute) or (compensate is not None and not callable(compensate)):
@@ -523,9 +539,22 @@ def create_core_approval_service(store, transport, action_bindings, *, hermes_se
 
 # Pinned Runs lifecycle/producer plus executor, native waiter and terminal effect.
 # All edits target a caller-selected checkout; runtime mounting is explicit.
-from contextvars import ContextVar
+def _approval_runtime():
+    # Keep this file usable as a standalone source-patching CLI. Only the
+    # installed runtime needs the plugin; never manufacture fallback state.
+    from mimi_orchestration import approval_runtime
+    return approval_runtime
 
-_native_call = ContextVar('ui26_native_approval_call', default=None)
+
+def __getattr__(name):
+    # Legacy explicit imports resolve to the SAME objects as the plugin.
+    # Unknown attribute probes must not load the runtime during patching.
+    if name in ('_native_call', '_effect_active', 'managed_child_approval_scope',
+                'managed_child_interactive_scope'):
+        return getattr(_approval_runtime(), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 NATIVE_RUNS_MARK = '# ui26-native-approval-enrollment-v1'
 NATIVE_RUNS_ANCHOR = '        self._set_run_status(run_id, "waiting_for_approval", last_event="approval.request", approval=event)\n'
 
@@ -543,7 +572,8 @@ class NativeRunApprovalBridge:
 
     def gated_call(self, run, *, identity, message_id, deadline, action_kind,
                    action_args, guard, room=False):
-        if _native_call.get() is not None:
+        native_call = _approval_runtime()._native_call
+        if native_call.get() is not None:
             raise ApprovalError(503, 'NESTED_APPROVAL_CALL', 'One native approval call per scope')
         if run.approval_session_key != run.run_id:
             raise ApprovalError(503, 'NATIVE_RUN_SCOPE', 'Approval session must be the original run')
@@ -553,7 +583,7 @@ class NativeRunApprovalBridge:
         call = dict(bridge=self, run=run, identity=dict(identity), message_id=message_id,
                     deadline=deadline, action_kind=action_kind, action_args=args,
                     room=room, approval_id=None)
-        token = _native_call.set(call)
+        token = native_call.set(call)
         try:
             permitted = guard()  # Original consent only; may call the native notifier.
             if call['approval_id'] is None:
@@ -566,11 +596,12 @@ class NativeRunApprovalBridge:
             # A direct native answer cannot bypass the persisted Core decision.
             return self.authority.execute(call['approval_id'])
         finally:
-            _native_call.reset(token)
+            native_call.reset(token)
 
     def pending(self, run, event):
         """Called after native redaction/choice construction, before SSE/status."""
-        call = _native_call.get()
+        native_call = _approval_runtime()._native_call
+        call = native_call.get()
         if call is not None and call.get('native'):
             return self.native_pending(run, event, call)
         if call is None or call['bridge'] is not self or call['run'] is not run:
@@ -621,7 +652,8 @@ class NativeRunApprovalBridge:
 
     @contextlib.contextmanager
     def call_scope(self, run, identity, ref):
-        if _native_call.get() is not None:
+        native_call = _approval_runtime()._native_call
+        if native_call.get() is not None:
             raise ApprovalError(503, 'NESTED_APPROVAL_CALL', 'Nested tool approval scope is unsupported')
         if not ref.call_id:
             raise ApprovalError(503, 'NATIVE_CALL_ID_MISSING', 'Original tool_call_id required')
@@ -665,7 +697,7 @@ class NativeRunApprovalBridge:
             if previous is not None:
                 raise ApprovalError(409,'NATIVE_CALL_REPLAY','Native tool call identity already bound')
             self.authority.bind_action(kind,action,compensation)
-        token = _native_call.set(call)
+        token = native_call.set(call)
         try:
             yield call
         finally:
@@ -677,7 +709,7 @@ class NativeRunApprovalBridge:
                             a['status']='denied'
                             a['not_executed_reason']='native_policy_did_not_reach_effect'
                             self.authority._save(a)
-            _native_call.reset(token)
+            native_call.reset(token)
             # No pending request: no durable action needs this transient closure.
             if not call['approval_ids']:
                 with self.authority.lock:
@@ -737,15 +769,61 @@ class NativeRunApprovalBridge:
         return receipt['native_result']
 
 
+def _interactive_session_call(approval, context):
+    """Only a live, session-owned UI call with a registered waiter is interactive."""
+    native_call = _approval_runtime()._native_call
+    call = native_call.get()
+    if not call or not call.get('native') or call.get('effect_started'):
+        return False
+    run, bridge = call['run'], call['bridge']
+    managed = getattr(bridge, 'managed_runs', {}).get(run.run_id)
+    if (run.run_id not in bridge.session_events and (managed is None or managed['run'] is not run)):
+        return False
+    if (
+            context._is_cron_approval_context() or context._is_single_query_approval_context() or
+            approval.get_current_session_key() != run.run_id or
+            approval._gateway_notify_cb(run.run_id) is None):
+        return False
+    from ui26_native_turn import _CURRENT
+    binding = _CURRENT.get()
+    if binding is None:
+        return False
+    binding.validate()
+    bridge.authority._identity(bridge.identity_for_run(run), run.session_id)
+    return True
+
+
+def _install_session_presence(approval, context):
+    if getattr(approval, '_ui26_presence_installed', False):
+        return
+    original_presence = approval._presence
+    original_unattended = approval._unattended_contexts
+    def presence(*args, **kwargs):
+        result = original_presence(*args, **kwargs)
+        if _interactive_session_call(approval, context):
+            return result[0], result[1], True, result[3]
+        return result
+    def unattended():
+        rows = original_unattended()
+        if _interactive_session_call(approval, context):
+            return [row for row in rows if row.name != 'unattended']
+        return rows
+    approval._presence = presence
+    approval._unattended_contexts = unattended
+    approval._ui26_presence_installed = True
+
+
 def _native_bind_wait(notify, entry):
-    call=_native_call.get()
+    native_call = _approval_runtime()._native_call
+    call=native_call.get()
     if call is not None and call.get('native'):
         call['wait_entry']=entry
     return notify
 
 
 def _native_wait_deadline(event, deadline):
-    call=_native_call.get()
+    native_call = _approval_runtime()._native_call
+    call=native_call.get()
     if call is None or not call.get('native') or call.get('wait_entry') is None:
         return
     if event is not call['wait_entry'].event or not call.get('wait_approval_id'):
@@ -759,7 +837,8 @@ def _native_wait_deadline(event, deadline):
 
 
 def _native_wait_result(result):
-    call=_native_call.get()
+    native_call = _approval_runtime()._native_call
+    call=native_call.get()
     if call is None or not call.get('native') or not call.get('wait_approval_id'):
         return result
     authority=call['bridge'].authority
@@ -786,8 +865,33 @@ def _native_wait_result(result):
 
 
 def _native_guarded_effect(execute):
-    call=_native_call.get()
-    return execute() if call is None or not call.get('native') else call['bridge'].effect(call,execute)
+    # Runs at the final closure, AFTER the native approval wait/claim.
+    native_call = _approval_runtime()._native_call
+    effect_active = _approval_runtime()._effect_active
+    def current_effect():
+        try:
+            from ui26_native_turn import guard_current
+        except ModuleNotFoundError as exc:
+            if exc.name != 'ui26_native_turn':
+                raise
+        else:
+            guard_current()
+        return execute()
+    call=native_call.get()
+    active = effect_active.get()
+    if call is None or not call.get('native'):
+        return current_effect()
+    if active is not None and active[0] is call and active[1]['live']:
+        return current_effect()
+    def execute_claimed():
+        lease = {'live': True}
+        token = effect_active.set((call, lease))
+        try:
+            return current_effect()
+        finally:
+            lease['live'] = False
+            effect_active.reset(token)
+    return call['bridge'].effect(call, execute_claimed)
 
 
 def install_native_approval_bridge(adapter, authority, *, identity_for_run=None, compensation_for_call=None):
@@ -799,6 +903,41 @@ def install_native_approval_bridge(adapter, authority, *, identity_for_run=None,
         return existing
     bridge = NativeRunApprovalBridge(authority)
     bridge.session_events = {}
+    bridge.managed_runs = {}
+    bridge.managed_lock = threading.RLock()
+    native_approve, native_stop, native_read = authority.approve, authority.stop, authority.read_run
+    def managed_lookup(run_id):
+        with bridge.managed_lock: return bridge.managed_runs.get(run_id)
+    def validate_managed(row):
+        proof = row['binding'].validate()
+        current = bridge.identity_for_run(row['run'])
+        if (bridge.authority._identity(current, row['run'].session_id) != row['owner'] or
+                not isinstance(proof, dict) or
+                (proof.get('principal'), proof.get('core_profile')) != row['owner'] or
+                row['run'].session_id not in (proof.get('native_sid'), proof.get('effective_native_sid'))):
+            raise PermissionError('managed_approval_identity_changed')
+    def approve(run_id, choice, request_id):
+        row = managed_lookup(run_id)
+        if row is None: return native_approve(run_id, choice, request_id)
+        validate_managed(row)
+        from tools.approval import resolve_gateway_approval
+        count = resolve_gateway_approval(run_id, choice, request_id=request_id)
+        if count != 1: raise ApprovalError(409, 'NATIVE_APPROVAL_NOT_PENDING', 'Native child waiter is no longer pending')
+        return {'run_id':run_id, 'choice':choice, 'request_id':request_id, 'resolved':count}
+    def stop(run_id):
+        row = managed_lookup(run_id)
+        if row is None: return native_stop(run_id)
+        validate_managed(row)
+        row['stop']()
+        return {'run_id':run_id, 'status':'stopping'}
+    def read(run_id):
+        row = managed_lookup(run_id)
+        if row is None:
+            if native_read is None: raise ApprovalError(503,'NATIVE_RUN_UNAVAILABLE','Original native run unavailable')
+            return native_read(run_id)
+        validate_managed(row)
+        return {'run_id':run_id, 'status':'stopping' if row['stopped']() else 'running'}
+    authority.approve, authority.stop, authority.read_run = approve, stop, read
     if authority.read_run is None:
         def read_original_run(run_id):
             current = adapter._run_statuses.get(run_id)
@@ -823,9 +962,14 @@ def install_native_approval_bridge(adapter, authority, *, identity_for_run=None,
     waiter._ui26_wait_deadline = _native_wait_deadline
     waiter._ui26_wait_result = _native_wait_result
     terminal._ui26_guarded_effect = _native_guarded_effect
+    approval = importlib.import_module("tools.approval")
+    approval_context = importlib.import_module("tools.approval_context")
+    _install_session_presence(approval, approval_context)
     executor = importlib.import_module("agent.tool_executor")
     executor._ui26_outer_effect = _native_guarded_effect
     adapter._ui26_approval_bridge = bridge
+    if getattr(adapter, 'gateway_runner', None) is not None:
+        adapter.gateway_runner._ui26_approval_bridge = bridge
     return bridge
 
 
@@ -1017,19 +1161,35 @@ def _scope_terminal_effect(text):
         '\n        return _ui26_guarded_effect(_ui26_terminal_effect)\n')+text[end:]
 
 
+def _default_current_effect(source, name):
+    old = name + ' = lambda execute: execute()\n'
+    new = ("def " + name + "(execute):  # ui26-current-default-effect-v1\n"
+           "    try:\n"
+           "        from ui26_native_turn import guard_current\n"
+           "    except ModuleNotFoundError as exc:\n"
+           "        if exc.name != 'ui26_native_turn':\n"
+           "            raise\n"
+           "    else:\n"
+           "        guard_current()\n"
+           "    return execute()\n")
+    if new in source:
+        if source.count(new) != 1:
+            raise ValueError('changed_current_effect_default')
+        return source
+    if old in source:
+        return source.replace(old, new, 1)
+    return source + '\n' + new
+
+
 def patch_native_executor_source(source):
     source = _patch_native_function(source, '_dispatch_authorized_once', '09b054ebdffabe411d77f2f65ead21b1f46ddaad98d5a4f1c3eabec4bbe7ac7e', '9c45d81dd6b7b785c400baccd1a735531a637067026e543bf8bbec5d3dc7b5b2', _scope_native_dispatch)
-    default = '_ui26_outer_effect = lambda execute: execute()' + "\n"
-    if default not in source:
-        source += "\n" + default
+    source = _default_current_effect(source, '_ui26_outer_effect')
     return source
 
 
 def patch_native_terminal_source(source):
     source = _patch_native_function(source, 'terminal_tool', 'e1e179d760703e4c531df89b1069ad1876581e3bd5ffc27bbf307364ec9cfe1d', '95ea854934fff7e137b019cac04f5cbb1e74d0d18c28007448f971d23afc399e', _scope_terminal_effect)
-    default = '_ui26_guarded_effect = lambda execute: execute()' + "\n"
-    if default not in source:
-        source += "\n" + default
+    source = _default_current_effect(source, '_ui26_guarded_effect')
     return source
 
 

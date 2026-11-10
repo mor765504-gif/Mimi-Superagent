@@ -277,7 +277,7 @@ class SubprocessRoundTripCoreTest(unittest.TestCase):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def _run(self, requests, env_extra=None):
-        env = dict(os.environ, ASSISTHUB_CORE_SOCKET=self.sock_path, PYTHONDONTWRITEBYTECODE="1")
+        env = dict(os.environ, ASSISTHUB_MCP_BINDING_REF="synthetic-private-reference", ASSISTHUB_CORE_SOCKET=self.sock_path, PYTHONDONTWRITEBYTECODE="1")
         env.pop("ASSISTHUB_MCP_FIXTURES", None)
         env.update(env_extra or {})
         stdin_data = "".join(json.dumps(r) + "\n" for r in requests)

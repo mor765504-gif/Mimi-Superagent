@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import feature from '../../../web/features/mimi_feed_state/feature.js';
-import { createEvents } from '../../../../I0/web/shared/ui/events.js';
+import { createEvents } from '../../../web/shared/ui/events.js';
 const A = 'feed:bilibili:BV1ednc6jE3j', B = 'feed:ai_daily:article-42', C = 'feed:ai_daily:article-43';
 const value = (id, version=0, read_at=null, rating=null) => ({ content_id: id, version, read_at, rating, updated_at: null });
 function context(initial, http) {

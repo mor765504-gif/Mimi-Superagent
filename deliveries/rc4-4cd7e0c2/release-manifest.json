@@ -1,0 +1,34 @@
+{
+  "kind": "paired-source-runtime-setup-required",
+  "source_review": "caller_must_confirm",
+  "source_tree_sha256": "ee322c82d391e7dbc33a5ccbf3177531d6af9b6db7b8c9063ee5a51334899126",
+  "source_entries": 3079,
+  "kernel_commit": "c07501ec411b5364e5b12b7258c25a6a4c758545",
+  "source_version": "not_supplied_use_tree_sha256",
+  "app": {
+    "architecture": [
+      "arm64"
+    ],
+    "minimum_macos_binary": "12.0",
+    "binary_sha256": "1bebf643d044e91262ed2b248cc4ac7a4725db92f7d779543eb2fdc53e07adbf",
+    "bundle_version": "0.1",
+    "bundle_identifier": "org.mimi.superagent.local",
+    "test_home": null
+  },
+  "signing": "ad-hoc",
+  "notarized": false,
+  "runtime_included": false,
+  "python_requirement": "3.11 through 3.13; separate setup required",
+  "host_path": "validated private tool paths plus /usr/bin:/bin:/usr/sbin:/sbin",
+  "requirements": "# Same required packages as frontend/requirements.txt; Python 3.11+.\nhttpx==0.28.1\nPyYAML==6.0.3\n# SDK verified with the pinned Hermes kernel.\nmcp==2.3.0\n\n# PDF table extraction for finance imports.\npdfplumber==0.11.10\npypdf==6.21.4\n\n# Owned browser runtime, verified with the collaboration host.\nplaywright==1.64.1\n\n# Offline local ASR, tested with the private Mimi runtime.\nfaster-whisper==1.1.1\nav==14.2.0\nlxml==6.1.3\n",
+  "tools_sha256": {
+    "Mimi.swift": "039eaa355b9ce0afbe657cd90079f8d297949724abb531ebe75d3b956d808ad9",
+    "build.sh": "4911a6ed64d382135e125f193e554d04a972e009c21a520d59e26a06a46cf5f5",
+    "install.py": "d4b70dcdc5e354e2af2439fe199156220e916a7ccd1ab3868c99a0f651d002c2",
+    "setup_runtime.sh": "5f2f1591b72cde64ca51dc85f0fb603a0b0382ee96192e1245bbd105f3189e53",
+    "release.py": "eb48900da44776614c7d72b8ce70034de4dce84164eaf13fe442ddab4af3cb7d",
+    "tools.py": "651828912ac16a9e6356f59fddad2d47d51794b8b7b85140ddb349a3823c5922",
+    "tool-help.html": "17fd17c852d9bde13e1a91bbaf60becff527234baf5167f7b9440956e02f1d97",
+    "verify_tools.py": "7ebf57a86b0b17d4747a25783a5848263986eadbfe5dca39bd9d9d82e2bf957b"
+  }
+}

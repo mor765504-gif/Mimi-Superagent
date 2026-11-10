@@ -78,3 +78,4 @@ test('explicit stale refusal permits a new request after refreshed revision',asy
   await action.run({id:'native-task'});
   assert.equal(sends,2);assert.equal(body.expected_revision,8);
 });
+test('English acceptance preserves separate input and combined hashes and unknown state',()=>{const doc={documentElement:{lang:'en'}},view={state:'UNKNOWN',status:'unknown',accepted:false,candidate_input_sha:'input-sha',combined_sha:'combined-sha',target_sha:'target-sha'};const html=acceptanceHTML(view,'t',doc);assert.match(html,/Acceptance status unknown/);assert.match(html,/Input commit input-sha/);assert.match(html,/Combined commit combined-sha/);assert.doesNotMatch(html,/Acceptance passed/)});

@@ -701,13 +701,31 @@ class _Handler(socketserver.StreamRequestHandler):
                         if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'):raise ValueError('invalid_material_control')
                         packet=json.loads(raw)
                         if (not isinstance(packet,dict) or set(packet)!={'tool','arguments','credential'} or
-                                packet['tool'] not in ('material_issue','material_revoke','manual_issue','native_selection_import','native_processing_resume','native_extraction_prepare','native_transcript_resolve')):
+                                packet['tool'] not in ('material_issue','ui26_asr_issue','material_revoke','manual_issue','native_selection_import','native_processing_resume','native_extraction_prepare','native_transcript_resolve')):
                             raise ValueError('invalid_material_control')
-                        if packet['tool']=='material_issue' and source_event is not None:
+                        if packet['tool'] in ('material_issue','ui26_asr_issue') and source_event is not None:
                             raise PermissionError('native_source_cannot_be_renewed')
                         if suspended is not None and packet['tool'] != 'native_processing_resume':
                             raise PermissionError('native_continuation_only_resume_or_close')
-                        if packet['tool'] == 'native_transcript_resolve':
+                        if packet['tool'] == 'ui26_asr_issue':
+                            # This typed operation exists only when the host has
+                            # explicitly installed the C1 ASR adapter. Core's
+                            # UI26 authority re-reads the journaled job and exact
+                            # original before issuing the held source binding.
+                            if getattr(self.server.broker, 'c1_asr_source_enabled', False) is not True:
+                                raise PermissionError('c1_asr_source_unconfigured')
+                            payload = packet['arguments']
+                            if (not isinstance(payload, dict) or set(payload) != {'challenge', 'selection'}
+                                    or payload['challenge'] != challenge or not isinstance(payload['selection'], dict)):
+                                raise PermissionError('c1_asr_selection_required')
+                            result = source.material_authority('ui26_asr_issue',
+                                dict(payload=payload, credential=packet['credential']))
+                            source_event = packet['credential']['claims']['event']
+                            refs = [payload['selection']['material_ref']]
+                            source_expires = packet['credential']['claims']['expires']
+                            source_deadline = time.monotonic() + max(0, source_expires-self.server.broker.verifier.clock())
+                            source_binding = result
+                        elif packet['tool'] == 'native_transcript_resolve':
                             from assisthub_core.core_protocol import CoreClient
                             args=packet['arguments']
                             if (source_event is None or source_binding is None or not isinstance(args,dict)
@@ -855,6 +873,28 @@ class MaterialSourceClient:
         result=json.loads(raw)
         if not isinstance(result,dict) or result.get('status')!='ok':raise ValueError('material_source_refused')
         return result['data']
+
+    @classmethod
+    def c1_asr(cls, path, signer, event, selection):
+        """Hold a Core-issued C1 ASR source on the real broker connection."""
+        client = cls.__new__(cls)
+        client.path=str(path); client.signer=signer; client.event=event
+        client.lock=threading.Lock(); client.close_lock=threading.Lock()
+        client.connection=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        client.connection.settimeout(2); client.incoming=None
+        try:
+            client.connection.connect(str(path)); client.incoming=client.connection.makefile('rb')
+            client._send('material_source',{}, {})
+            client.challenge=client._receive()
+            payload=dict(challenge=client.challenge,selection=selection)
+            credential=signer.issue(event,'ui26_asr_source_issue',payload)
+            client.expires_at=credential['claims']['expires']
+            client._send('ui26_asr_issue',payload,credential)
+            client.binding=client._receive()
+            return client
+        except BaseException:
+            client.close()
+            raise
 
     def revoke(self,event):
         with self.lock:

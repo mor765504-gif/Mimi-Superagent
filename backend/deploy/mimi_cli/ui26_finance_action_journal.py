@@ -5,6 +5,7 @@ intent from authenticated current UI/source/enterprise scope; browser JSON may
 not supply an identity, action id or signed proof.
 """
 from datetime import datetime, timedelta, timezone
+from contextlib import nullcontext
 import hashlib
 import json
 import re
@@ -33,7 +34,8 @@ def _canonical(value):
 class NativeFinanceActionJournal:
     def __init__(self, ownership):
         from deploy.mimi_cli.ui26_host import NativeSessionOwnership
-        if type(ownership) is not NativeSessionOwnership:
+        from deploy.mimi_cli.mimi_enterprise_ownership import C1NativeSessionOwnership
+        if type(ownership) not in (NativeSessionOwnership, C1NativeSessionOwnership):
             raise ValueError('native_ownership_required')
         self.ownership=ownership
 
@@ -82,6 +84,21 @@ class NativeFinanceActionJournal:
         if row is None or (row['source'],row['user_id'],row['profile_name']) != ('api_server',identity['principal'],identity['profile']):
             raise PermissionError('native_session_owner_changed')
 
+    def _guard(self, identity, session_id, generation=None):
+        from deploy.mimi_cli.mimi_enterprise_ownership import C1NativeSessionOwnership
+        if type(self.ownership) is C1NativeSessionOwnership:
+            return self.ownership.hold(identity, session_id, generation)
+        return nullcontext()
+
+    def _check_owner(self, conn, identity, session_id):
+        from deploy.mimi_cli.mimi_enterprise_ownership import C1NativeSessionOwnership
+        if type(self.ownership) is C1NativeSessionOwnership:
+            row = conn.execute("SELECT source FROM sessions WHERE id=?", (session_id,)).fetchone()
+            if row is None or row['source'] != 'api_server':
+                raise PermissionError('native_session_owner_changed')
+        else:
+            self._owner(conn, identity, session_id)
+
     def record(self, identity, *, session_id, action, request_id, customer, generation, material, pages, document_id, now=None):
         db=self._db(identity)
         intent=self._intent(identity,session_id,action,request_id,customer,generation,material,pages,document_id)
@@ -90,10 +107,11 @@ class NativeFinanceActionJournal:
         if now.tzinfo is None or now.utcoffset() is None: raise ValueError('aware_clock_required')
         issued=now.isoformat();expires=(now+timedelta(minutes=5)).isoformat()
         def write(conn):
-            self._owner(conn,identity,session_id)
+            self._check_owner(conn,identity,session_id)
             conn.execute('INSERT INTO ui26_finance_actions VALUES (?,?,?,?,?,?,?,?,?)',
                 (action_id,session_id,identity['principal'],identity['profile'],action,encoded,digest,issued,expires))
-        db._execute_write(write)
+        with self._guard(identity, session_id, generation):
+            db._execute_write(write)
         return action_id
 
     def read(self, identity, *, session_id, action_id, now=None):
@@ -101,13 +119,21 @@ class NativeFinanceActionJournal:
         if type(action_id) is not str or re.fullmatch('[a-f0-9]{32}',action_id) is None:
             raise PermissionError('finance_action_invalid')
         def get(conn):
-            self._owner(conn,identity,session_id)
+            self._check_owner(conn,identity,session_id)
             row=conn.execute('SELECT * FROM ui26_finance_actions WHERE action_id=? AND session_id=?',
                              (action_id,session_id)).fetchone()
             if row is None:raise PermissionError('finance_action_not_found')
             return dict(row)
         # Owner and action read in same native writer transaction.
-        row=db._execute_write(get)
+        with self._guard(identity, session_id):
+            row=db._execute_write(get)
+            from deploy.mimi_cli.mimi_enterprise_ownership import C1NativeSessionOwnership
+            if type(self.ownership) is C1NativeSessionOwnership:
+                try:
+                    generation = json.loads(row['intent_json'])['generation']
+                    self.ownership.validate_locked(session_id, generation)
+                except (ValueError, TypeError, KeyError) as exc:
+                    raise PermissionError('finance_action_scope_changed') from exc
         now=now or datetime.now(timezone.utc)
         try:
             issued=datetime.fromisoformat(row['issued_at']);expires=datetime.fromisoformat(row['expires_at'])

@@ -94,13 +94,13 @@ test('mounted UI supports real input, click, recovery and identity failure', {ti
   const dir=await mkdtemp(join(tmpdir(),'transcript-ui-'));
   const chrome=process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   const moduleUrl=pathToFileURL(resolve('web/features/enterprise_meetings/transcripts.js')).href;
-  await writeFile(join(dir,'fixture.html'),`<!doctype html><div id="root"></div><script type="module">
+  await writeFile(join(dir,'fixture.html'),`<!doctype html><html lang="en"><div id="root"></div><script type="module">
     import {mountTranscripts} from ${JSON.stringify(moduleUrl)};
     const version='v'; const data={transcript_id:'a',revision:1,segments:[{text:'one',start_ms:1000,end_ms:2000}]};
     window.calls=[]; window.loadCount=0; window.saveOutcome='unknown';
     const envelope=(outcome,payload=null)=>({version,outcome,payload,reason:outcome==='success'?null:'test failure'});
     const port={load:async r=>{calls.push(['load',r]); if(r.transcript_id==='b') return envelope('denial'); if(++loadCount===1) return envelope('failure'); return envelope('success',data);},save:async r=>{calls.push(['save',r]); return envelope(saveOutcome);}};
-    window.mount=mountTranscripts({root:document.querySelector('#root'),audio:{currentTime:0},port,version,mode:'fixture',transcriptId:'a'});
+    window.mount=mountTranscripts({root:document.querySelector('#root'),audio:{currentTime:0},port,version,mode:'fixture',transcriptId:'a',permissions:{load_transcript:true,save_transcript:true}});
   </script>`);
   const child=spawn(chrome,['--headless=new','--no-first-run','--disable-background-networking','--disable-component-update','--disable-sync','--disable-extensions','--host-resolver-rules=MAP * ~NOTFOUND','--allow-file-access-from-files',`--user-data-dir=${join(dir,'profile')}`,'--remote-debugging-pipe','about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});
   let buffer='', seq=0; const pending=new Map(); let stderr=''; child.stderr.on('data',x=>stderr+=x);
@@ -116,22 +116,24 @@ test('mounted UI supports real input, click, recovery and identity failure', {ti
     await cmd('Page.navigate',{url:pathToFileURL(join(dir,'fixture.html')).href});
     const wait=async expression=>{for(let i=0;i<100;i++){if(await evalJS(expression))return;await new Promise(r=>setTimeout(r,30));}throw Error('Timed out: '+expression);};
     const click=async selector=>{const rect=await evalJS(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);assert.ok(rect,selector);await cmd('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...rect});await cmd('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...rect});};
-    await wait("window.mount && document.querySelector('[role=status]')?.textContent.startsWith('failure')");
-    assert.equal(await evalJS("document.querySelector('.meeting-transcripts').textContent.includes('FIXTURE')"),true);
+    await wait("window.mount && document.querySelector('[role=status]')?.textContent.startsWith('Failed')");
+    assert.equal(await evalJS("document.querySelector('.meeting-transcripts').textContent.includes('fixture')"),true);
     await click('button'); await wait("document.querySelector('textarea')?.value==='one'");
     await click('textarea'); await cmd('Input.insertText',{text:' edited'});
-    await click('button:last-child'); await wait("document.querySelector('[role=status]')?.textContent.startsWith('unknown')");
+    assert.equal(await evalJS(`(()=>{const input=document.querySelector('textarea');window.beforeInput=input;window.beforeValue=input.value;window.beforeCount=calls.length;document.documentElement.lang='zh';document.dispatchEvent(new Event('mimi:language'));return document.querySelector('textarea')===input && input.value===window.beforeValue && document.activeElement===input && calls.length===window.beforeCount && input.getAttribute('aria-label')==='片段 1'})()`),true);
+    assert.equal(await evalJS(`(()=>{document.documentElement.lang='en';document.dispatchEvent(new Event('mimi:language'));return document.querySelector('textarea')===window.beforeInput && document.querySelector('textarea').value===window.beforeValue && calls.length===window.beforeCount && document.querySelector('textarea').getAttribute('aria-label')==='Segment 1'})()`),true);
+    await click('button:last-child'); await wait("document.querySelector('[role=status]')?.textContent.startsWith('Status unknown')");
     assert.equal(await evalJS("calls.filter(x=>x[0]==='save').length"),1);
     assert.match(await evalJS("calls.find(x=>x[0]==='save')[1].segments[0].text"),/ edited/);
     assert.equal(await evalJS("document.querySelector('textarea').readOnly && document.querySelector('button:last-child').disabled"),true);
     assert.match(await evalJS("document.querySelector('textarea').value"),/ edited/);
     await click('.meeting-transcripts > button:nth-last-child(2)'); await wait("document.querySelector('textarea')?.value==='one'");
     await evalJS("window.saveOutcome='denial'"); await click('.meeting-transcripts > button:last-child');
-    await wait("document.querySelector('[role=status]')?.textContent.startsWith('denial')");
+    await wait("document.querySelector('[role=status]')?.textContent.startsWith('Denied')");
     assert.equal(await evalJS("document.querySelector('textarea').readOnly && document.querySelector('.meeting-transcripts > button:last-child').disabled"),true);
     await click('.meeting-transcripts > button:nth-last-child(2)'); await wait("document.querySelector('textarea')?.value==='one'");
     await evalJS("mount.api.load('b')");
-    assert.equal(await evalJS("document.querySelector('[role=status]').textContent.startsWith('denial') && !document.querySelector('textarea')"),true);
+    assert.equal(await evalJS("document.querySelector('[role=status]').textContent.startsWith('Denied') && !document.querySelector('textarea')"),true);
     await click('button'); await wait("calls.filter(x=>x[0]==='load' && x[1].transcript_id==='b').length===2");
     assert.equal(await evalJS("calls.filter(x=>x[0]==='save').length"),2);
   } finally { if (child.exitCode === null && child.signalCode === null) { child.kill('SIGTERM'); await new Promise(r=>child.once('exit',r)); } await rm(dir,{recursive:true,force:true}); }

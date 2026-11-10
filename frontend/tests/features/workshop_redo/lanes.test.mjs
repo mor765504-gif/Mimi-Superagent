@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {panelFixture} from './panel-fixture.mjs';
 import assert from 'node:assert/strict';
 import { projectTasks, laneOf, tasksHTML, taskSummary } from '../../../web/shared/workshop/tasks.js';
 
@@ -63,7 +64,7 @@ test('the task list follows the host: polls while shown, redraws only on a new r
   const { default: feature } = await import('../../../web/features/workshop_redo/feature.js');
   let current = snapshot([['p', 'RUNNING', 'RUNNING']]), reads = 0;
   const ports = {TASKS: [], WORKERS: [], panelSub: null, view: 'c0'};
-  const body = {innerHTML: ''}, flush = () => new Promise(r => setImmediate(r));
+  const body = panelFixture(), flush = () => new Promise(r => setImmediate(r));
   const ctx = {auth: {authenticated: true, principal: 'p'}, http: async () => { reads++; return current; },
     prototype: {get: k => ports[k], set: (k, v) => ports[k] = v}, slots: {'p-body': body, 'p-title': {}},
     ui: {toast() {}, refresh() {}}, emit() {}, on: () => () => {}};
@@ -76,9 +77,9 @@ test('the task list follows the host: polls while shown, redraws only on a new r
   assert.match(body.innerHTML, /写完了，等总控收结果/);
   ports.panelSub = 'tk:p';
   t.mock.timers.tick(4000); await flush();
-  assert.equal(reads, 3);
+  assert.equal(reads, 4);
   cleanup();
   ports.panelSub = null;
   t.mock.timers.tick(8000); await flush();
-  assert.equal(reads, 3);
+  assert.equal(reads, 4);
 });

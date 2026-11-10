@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import client_for
 """D18 finite host admin writer, signed creation and actual Watcher source chain."""
 import tempfile
 import unittest
@@ -78,7 +79,7 @@ class StudentAdminWiringTest(unittest.TestCase):
         self.server=CoreServer(self.root/'db',self.root/'blobs',self.root/'c.sock',host_socket_path=self.root/'h.sock',
             service_scopes={},student_pack=pack or self.pack,student_turn_verifier=verifier or self.wrapper)
         self.server.start()
-        self.public,self.host=CoreClient(self.root/'c.sock'),CoreClient(self.root/'h.sock')
+        self.public,self.host=client_for(self.server),CoreClient(self.root/'h.sock')
     def close(self):
         if self.server:
             self.server.stop();self.server=None
@@ -521,7 +522,10 @@ process.stdout.write(JSON.stringify(response)+'\\n');
         self.stack.enter_context(patch.object(broker,'peer_uid',return_value=os.geteuid()+10000))
         self.stack.enter_context(native_runtime_boundary(self.native_entry))
         try:
-            self.core,self.broker=core_runtime.build_runtime(json.loads(self.config_path.read_text()),provider_env={})
+            self.core,self.broker=core_runtime.build_runtime(json.loads(self.config_path.read_text()),provider_env={},trusted_invocation_setup=__import__('core.tests.authority_fixture',fromlist=['setup_school_runtime']).setup_school_runtime)
+            self.public=client_for(self.core)
+            self.environ['ASSISTHUB_MCP_BINDING_REF']=self.public.binding_ref
+            os.environ['ASSISTHUB_MCP_BINDING_REF']=self.public.binding_ref
             self.core.start();self.broker.start()
         except BaseException:
             self.close();raise
@@ -549,9 +553,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from adapters.secretary_school import core_runtime,broker
 from core.tests.test_student_admin_wiring import native_runtime_boundary
+from core.tests.authority_fixture import setup_runtime_with_receipt
 with patch.object(core_runtime.pwd,"getpwnam",return_value=SimpleNamespace(pw_uid=os.geteuid()+10000)), patch.object(broker,"peer_uid",return_value=os.geteuid()+10000), native_runtime_boundary(sys.argv[2] or None):
-    sys.exit(core_runtime.main(["--config",sys.argv[1]]))
+    sys.exit(core_runtime.main(["--config",sys.argv[1]],trusted_invocation_setup=setup_runtime_with_receipt))
 '''
+        self.environ['TEST_INVOCATION_RECEIPT']=str(self.root/'invocation-ref')
         self.process=subprocess.Popen([sys.executable,'-c',script,str(self.config_path),str(self.native_entry or '')],env=self.environ,
             stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         until=time.monotonic()+10
@@ -559,6 +565,8 @@ with patch.object(core_runtime.pwd,"getpwnam",return_value=SimpleNamespace(pw_ui
             if self.process.poll() is not None:
                 out,err=self.process.communicate();raise AssertionError(('runtime startup',self.process.returncode,out,err))
             if Path(self.config['broker_socket']).exists():
+                self.public.binding_ref=(self.root/'invocation-ref').read_text()
+                self.environ['ASSISTHUB_MCP_BINDING_REF']=self.public.binding_ref
                 self.public.tool('get_context');return
             time.sleep(.02)
         raise AssertionError('actual_runtime_startup_timeout')

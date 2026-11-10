@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 """registry.call_tool: dispatch owned by Lane B (interface frozen by the controller).
 
 Builds its own throwaway sqlite DB by applying schema_v1.sql then schema_v2.sql --
@@ -41,7 +42,7 @@ def _insert_health(conn, component_id, health, source=None, observed_at=NOW,
 
 def _ctx(conn, env=None, now=None):
     # a fresh reader per call, matching the production contract: caller closes it
-    return registry.ToolContext(reader=lambda: conn, env=(env or {}), now=(now or (lambda: NOW)))
+    return registry.ToolContext(reader=lambda: conn, env=(env or {}), now=(now or (lambda: NOW)), **trusted_tools())
 
 
 class GetSourceHealthTest(unittest.TestCase):
@@ -98,7 +99,7 @@ class GetSourceHealthTest(unittest.TestCase):
                 self._real.close()
 
         tracked = _TrackingConn(_db())
-        ctx = registry.ToolContext(reader=lambda: tracked, env={}, now=lambda: NOW)
+        ctx = registry.ToolContext(reader=lambda: tracked, env={}, now=lambda: NOW, **trusted_tools())
         registry.call_tool("get_source_health", {}, ctx)
         self.assertTrue(tracked.closed)
 
@@ -219,7 +220,7 @@ class UnimplementedToolsTest(unittest.TestCase):
             r = registry.call_tool(name, {}, _ctx(conn))
             c.validate_tool_response(r)
             self.assertEqual(r["status"], "unavailable")
-            self.assertEqual(r["error"], "not_implemented")
+            self.assertEqual(r["error"], "unmapped_tool")
 
 
 if __name__ == "__main__":

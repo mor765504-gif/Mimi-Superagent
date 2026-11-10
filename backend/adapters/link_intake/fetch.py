@@ -362,11 +362,23 @@ def open_transport(transport,url,addresses,deadline=None,cancel_event=None):
 
 class SecureFetcher:
     def __init__(self,staging_dir,*,resolver=system_resolver,transport=None,clock=None,
-                 max_bytes=100*1024*1024,max_redirects=5,deadline=None,cancel_event=None):
+                 max_bytes=100*1024*1024,max_redirects=5,deadline=None,cancel_event=None,
+                 fake_ip_range=None):
         self.root=Path(staging_dir)
         fd=private_root(self.root); self.root_identity=fingerprint(os.fstat(fd))[:2]; os.close(fd)
         if type(max_bytes) is not int or max_bytes<=0 or type(max_redirects) is not int or not 0<=max_redirects<=10:
             raise ValueError('fetch_limits_invalid')
+        # Explicit host TUN policy only; never admit private networks generally.
+        # A numeric input is never a TUN DNS answer.
+        self.fake_ip_range = None
+        if fake_ip_range is not None:
+            try:
+                network = ipaddress.ip_network(fake_ip_range, strict=True)
+            except ValueError:
+                raise ValueError('fake_ip_range_invalid') from None
+            if not isinstance(network, ipaddress.IPv4Network) or not network.subnet_of(ipaddress.ip_network('198.18.0.0/15')):
+                raise ValueError('fake_ip_range_invalid')
+            self.fake_ip_range = network
         self.resolver=resolver; self.transport=transport or PinnedHTTPTransport()
         self.clock=clock or (lambda:datetime.now(timezone.utc))
         self.max_bytes=max_bytes; self.max_redirects=max_redirects
@@ -445,7 +457,9 @@ class SecureFetcher:
             if not addresses: raise FetchError('unsafe_address')
             for value in addresses:
                 ip=ipaddress.ip_address(value)
-                if not ip.is_global or ip.is_multicast or ip.is_unspecified or ip.is_reserved or '%' in value:
+                tun_answer = (not numeric and self.fake_ip_range is not None
+                              and isinstance(ip, ipaddress.IPv4Address) and ip in self.fake_ip_range)
+                if (not tun_answer and (not ip.is_global or ip.is_multicast or ip.is_unspecified or ip.is_reserved)) or '%' in value:
                     raise FetchError('unsafe_address')
                 if isinstance(ip,ipaddress.IPv6Address) and (ip.ipv4_mapped or ip.sixtofour or ip.teredo):
                     raise FetchError('unsafe_address')

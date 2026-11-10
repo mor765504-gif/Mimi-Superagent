@@ -36,6 +36,7 @@ REQUIRED += ['deploy/gha/tests/test_wecom_finalize.py',
 # (test id prefix, reason substring)
 _HERMES = 'HERMES_SOURCE_ROOT not provided'
 OPTIONAL = [
+    ('core.tests.test_authority_closure.ClosureTests.test_real_connections_a_b_and_external', _HERMES),
     ('adapters.secretary_school.tests.test_runtime.NativeSessionTests.', _HERMES),
     ('adapters.secretary_school.tests.test_runtime.LayoutTests.test_native_register_owner_chat_and_current_message_upload', _HERMES),
     ('adapters.secretary_school.tests.test_runtime.AdmissionOrderingTests.test_release_command_is_deferred_until_authenticated_llm_hook', _HERMES),

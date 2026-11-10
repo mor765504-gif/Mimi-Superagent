@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 """Temporary Core + host-scoped Moodle service + fake provider/publisher."""
 import copy
 import json
@@ -52,7 +53,7 @@ class ExpansionIntegrationTests(unittest.TestCase):
     def ctx(self, owner='alice', scope='working:one', service=None):
         return ToolContext(lambda:open_reader(self.store.db_path), {}, clock, self.store.command,
                            owner_ref=owner, scope=scope, moodle_gateway=service,
-                           memory=self.memory.bound_port(owner_ref=owner, scope=scope))
+                           memory=self.memory.bound_port(owner_ref=owner, scope=scope), **trusted_tools(principal=owner, scope=scope))
 
     def service(self, owner, scope, account, object_id=3001, publisher=None):
         ref = dict(REF, account_ref=account, object_id=object_id)
@@ -162,22 +163,23 @@ class ExpansionIntegrationTests(unittest.TestCase):
         e = gateway.gateway_envelopes(result({'object_ref':ref,'text':'bound-cache'}), observed_at=NOW, attempt_id='1')[0]
         self.store.ingest(e)
         handler = object.__new__(_RequestHandler)
+        auth = trusted_tools(principal='alice', scope='working:one', account='account-a')
         handler.server = SimpleNamespace(owner_server=SimpleNamespace(
-            tool_owner_ref='alice', tool_scope='working:one', moodle_gateway=ctx.moodle_gateway, services=SimpleNamespace(memory=self.memory)))
+            tool_authority=auth['authority'], tool_owner_ref='alice', tool_scope='working:one', moodle_gateway=ctx.moodle_gateway, services=SimpleNamespace(memory=self.memory)))
         with patch.dict('os.environ', {}, clear=True):
-            r = handler._call_tool(self.store, {'name':'read_moodle','args':{'object_ref':ref}})
+            r = handler._call_tool(self.store, {'binding_ref':auth['binding_ref'], 'name':'read_moodle','args':{'object_ref':ref}})
             self.assertEqual(r['data']['text'], 'bound-cache')
-            r = handler._call_tool(self.store, {'name':'upsert_context','args':{'subject_key':'bound','summary':'synthetic'}})
+            r = handler._call_tool(self.store, {'binding_ref':auth['binding_ref'], 'name':'upsert_context','args':{'subject_key':'bound','summary':'synthetic'}})
             self.assertTrue(r['data']['applied'])
             context = r['data']['context']
             self.assertEqual((context['owner_ref'], context['scope']), ('alice', 'working:one'))
-            r = handler._call_tool(self.store, {'name':'withdraw_context','args':{'subject_key':'bound'}})
+            r = handler._call_tool(self.store, {'binding_ref':auth['binding_ref'], 'name':'withdraw_context','args':{'subject_key':'bound'}})
             self.assertEqual(r['status'], 'unavailable')
             self.assertEqual(r['error'], 'bad_request: expected_version_required')
             self.assertIsNone(r['data'])
-            r = handler._call_tool(self.store, {'name':'get_context','args':{}})
+            r = handler._call_tool(self.store, {'binding_ref':auth['binding_ref'], 'name':'get_context','args':{}})
             self.assertEqual(r['data']['items'], [context])
-            r = handler._call_tool(self.store, {'name':'withdraw_context','args':{
+            r = handler._call_tool(self.store, {'binding_ref':auth['binding_ref'], 'name':'withdraw_context','args':{
                 'subject_key':'bound','expected_version':context['version']}})
             self.assertTrue(r['data']['applied'])
             self.assertIsNone(r['data']['context'])

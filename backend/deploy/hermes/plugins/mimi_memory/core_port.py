@@ -56,7 +56,7 @@ def memory_payload_digest(operation: str, payload: dict, *, owner_ref: str, scop
 def validate_scope(scope: str, profile: str) -> None:
     if not isinstance(scope, str) or scope != scope.strip():
         raise ValueError('binding_invalid_scope')
-    if scope == 'work:' + profile:
+    if scope in ('shared', 'work:' + profile):
         return
     if scope.startswith('shared:') and scope[7:].strip() and not any(c.isspace() for c in scope):
         return
@@ -69,9 +69,6 @@ def read_binding(home: str | Path) -> dict:
     if not home.is_absolute() or home.is_symlink() or not home.is_dir():
         raise ValueError('binding_invalid_home')
     resolved = home.resolve()
-    for ancestor in resolved.parents:
-        if (ancestor / 'mimi_memory.json').is_file() or (ancestor / 'config.yaml').is_file():
-            raise ValueError('binding_nested_home')
     path = resolved / 'mimi_memory.json'
     if path.is_symlink():
         raise ValueError('binding_symlink')
@@ -89,6 +86,16 @@ def read_binding(home: str | Path) -> dict:
             raise ValueError('binding_invalid_' + key)
     if any(c.isspace() for c in binding['profile']) or ':' in binding['profile']:
         raise ValueError('binding_invalid_profile')
+    # Hermes multiplexes named profiles under <default-home>/profiles/<name>.
+    # Only this exact native layout may cross a configured parent home.
+    native_parent = (resolved.parent.name == 'profiles'
+                     and resolved.name == binding['profile']
+                     and binding['profile'] != 'default'
+                     and not resolved.parent.is_symlink())
+    for ancestor in resolved.parents:
+        if (ancestor / 'mimi_memory.json').is_file() or (ancestor / 'config.yaml').is_file():
+            if not (native_parent and ancestor == resolved.parent.parent):
+                raise ValueError('binding_nested_home')
     declared = Path(binding['home'])
     if not declared.is_absolute() or declared.is_symlink() or declared.resolve() != resolved:
         raise ValueError('binding_home_mismatch')

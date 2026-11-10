@@ -25,3 +25,36 @@ test('U06/U24 actions have one owner; U12 uses own explicit notification actions
   assert.ok(!Object.hasOwn(feature.actions,'share'));assert.ok(!Object.hasOwn(feature.actions,'mark-read'));
   for(const name of ['notification-compose','notification-send','notification-read','notifications-open'])assert.equal(typeof feature.actions[name],'function');
 });
+
+test('English notification states preserve delivery evidence requirements',()=>{
+ const before=globalThis.document;
+ globalThis.document={documentElement:{lang:'en'}};
+ try {
+  assert.match(statusText({status:'sent',delivered:false}),/not confirmed/i);
+  assert.match(statusText({status:'sent',delivered:true,remote_receipt_id:'receipt'}),/Delivered/);
+  assert.match(statusText({status:'delivery_unknown'}),/unknown/i);
+ } finally {if(before===undefined)delete globalThis.document;else globalThis.document=before;}
+});
+
+
+test('loading, error and pending channel copy preserves explicit recipient without implying delivery',()=>{
+ const before=globalThis.document;globalThis.document={documentElement:{lang:'en'}};
+ try{
+  const composition={reference:{message_id:'native:1'}};
+  const base={compose:composition,channels:[{channel_id:'a',label:'通道甲'},{channel_id:'b',label:'通道乙'}],channel:'b',pending:Promise.resolve(),items:[],error:''};
+  const html=centerHTML(base);assert.match(html,/value="b" selected/);assert.match(html,/通道乙/);assert.match(html,/Sending…/);assert.doesNotMatch(html,/Delivered/);
+  const loading=centerHTML({...base,channels:[],channelsLoading:true,pending:null});assert.match(loading,/Loading channels/);assert.doesNotMatch(loading,/No authorized/);
+  const failed=centerHTML({...base,channels:[],pending:null,error:'DIAGNOSTIC',errorContext:'channels'});assert.match(failed,/Could not load channels: DIAGNOSTIC/);assert.doesNotMatch(failed,/No authorized/);
+ }finally{if(before===undefined)delete globalThis.document;else globalThis.document=before;}
+});
+
+test('local availability is separate from OS display and remote delivery',()=>{
+ const before=globalThis.document;
+ try{
+  globalThis.document={documentElement:{lang:'zh'}};
+  assert.match(statusText({status:'local_available',delivered:false,os_displayed:null}),/工作区可读/);
+  globalThis.document={documentElement:{lang:'en'}};
+  const label=statusText({status:'local_available',delivered:false,os_displayed:null});
+  assert.match(label,/Available in workspace/);assert.doesNotMatch(label,/Delivered/);
+ }finally{if(before===undefined)delete globalThis.document;else globalThis.document=before;}
+});

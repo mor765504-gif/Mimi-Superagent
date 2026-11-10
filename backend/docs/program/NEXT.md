@@ -1,5 +1,22 @@
 # Mimi 当前状态与工作入口
 
+## 2026-11-10：上下文、结果证据与已批准 Skill 接线
+
+用户本轮已授权实际代码改造。产品基线为 `Mimi-Superagent@1dd86db66894ecabcd518be1e5cb1aac8d9fc462`
+（既有 RC 候选），后续改动见[本轮实施与验证范围](../../../docs/plans/2026-11-10-context-governance-wiring.md)。
+本段是新增源码状态；下面具名历史验收和部署证据继续按原版本保留。
+
+已经实现：现有 Core 记忆投影按本轮任务跨授权 scope 选择并报告来源/省略；P6 工厂接入
+ProductRuntime 的同一个 Core，`default`、`ai-daily` 的原生 Skill 读取实时检查发布头、源授权与文件身份；上游结果
+通过现有 inbox 成为下游必需输入，只有最终请求包含及响应观测后才能确认其消费；
+`mimi_tavern` 报告实际 bundle/profile/session，并保持压缩中未完成轮次的版本与 workspace。
+安装清单和针对这些边界的回归、CI 一并更新。
+
+这些是后续候选源码能力。Skill 发布启用仍使用真实私有宿主配置、原有批准和场景验证；
+缺失配置明确 disabled。外部 process 尚不能确认必需依赖输入，现于占用资源前返回
+`WAIT_CAPABILITY`，避免虚报消费并阻塞独立任务。没有部署生产、宣称 RC5 完成或改变旧验收结论。
+RC5 之后再做的工具全面检索、Skill 全面三级披露和人格内容“三步减法”继续保持原顺序。
+
 核对日期：2026-10-28。用途：统一项目状态、版本和证据入口。**先读本页，再读相关源码或报告。**
 
 本页替换旧 NEXT 中混杂的九月状态和阶段性施工描述，仍是唯一默认项目状态与施工队列索引，不另建平行台账。详细运行状态继续由各 run 的原有账本维护。本次只是文档归一，不是重新验收、部署、启动新工程或修改人物。
@@ -21,6 +38,16 @@ D0.3 先前有界进展见 [C0 V55](https://github.com/mor765504-gif/assisthub/b
 历史证据继续有效，旧快照用于追溯，不覆盖上面的当前源码集成状态。Host439、UI35、Mac440 和 Native issuer442 的原有合入范围不变。
 
 [Schema41](../reports/d03-20261029/SCHEMA41-363.md)已通过 C0 实际111项 Core、3项完整源码提取/离线生命周期和1项安装清单检查；PR443 六项检查成功，正常合入 de00e8b，当时 Git 主线为41，生产迁移另计。[后续消费证据](../reports/d03-20261029/FINANCE-UID-POST-V33.md)记录财报六个控制场景分别通过（包括同进程重开恢复）及 Linux Core0/School995 八场景通过；全 Gateway、硬进程崩溃和最终版本组合属于后续范围，本轮未继续扩大业务验收。豆包 App 对照由用户暂缓，保持未执行，不宣称胜出；其余原调度、客户、资源与生产边界保留。真实 provider、客户质量和生产边界继续暂缓或另行验收。
+
+## 子任务审批打包修复候选（2026-11-10，未部署）
+
+基于 `Mimi-Superagent` 的 `release/mimi-rc-20261105` 固定版本 `1dd86db66894ecabcd518be1e5cb1aac8d9fc462` 修复：`native_bridge.run()` 原先依赖未随插件分发的 `deploy.hermes.patch_hermes_approval`，独立安装后在子任务执行时失败。审批 scope 与两个 ContextVar 现在统一由随插件安装的 `mimi_orchestration.approval_runtime` 提供；完整 CLI 清单同时包含新文件，Hermes approval hooks 的两种旧导入名使用同一份状态。
+
+[官方部署脚本](../../deploy/gha/mimi-vnext-deploy.sh)增加停服前的隔离执行预检；[组件说明](../../deploy/hermes/plugins/mimi_orchestration/README.md#verification)列出实际子任务路径、审批状态恢复和独立分发的回归入口。测试包含原错误导入、缺文件与 `.pth` 污染的失败场景，保留原审批拒绝和部署后真实 DS A→C 金丝雀。本次属于代码修复候选，没有执行生产部署、重启网关或合并 PR #17；本地受控回调通过不等于真实 DS 或现场审批验收。回滚代码时撤销本修复提交；生产部署仍使用原脚本的备份与回滚流程。
+
+## 统一执行网关候选（2026-11-07，未部署）
+
+`Mimi-Superagent` [PR #15](https://github.com/mor765504-gif/Mimi-Superagent/pull/15) 基于整合候选 `a8c5bd8a860888e3fa082d3178f9c6f9c534716f`，复用现有 Runtime/SessionDB、NativeExecutor 回执和 Core 授权，加入 opt-in CLI 进程路由与受限 AGY 推理端口。原生 Hermes 仍为默认；不新增数据库或调度器。私有宿主配置、执行生命周期、包装清单和现有进度读回一同接线；详情与实际测试见[实现记录](../plans/2026-11-07-execution-gateway.md)。这是代码候选，不改下列原有部署事实，不代表所有模型 CLI、全部终端/MCP 路径、OS 沙箱或 24 小时现场验收已经完成。
 
 ## 网关 / Harness 调度 v1（已合入及网关部署）
 

@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import client_for
 """Finite host-only memory IPC over genuine temporary AF_UNIX sockets."""
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1040,7 +1041,7 @@ class MemoryTransportTests(unittest.TestCase):
         self.server.start()
         self.addCleanup(self.server.stop)
         self.host = CoreClient(self.root / 'host.sock')
-        self.public = CoreClient(self.root / 'public.sock')
+        self.public = client_for(self.server)
 
     def call(self, operation, args=None, selector='opaque-a', client=None):
         return (client or self.host).memory(operation, args, selector=selector)
@@ -1056,6 +1057,7 @@ class MemoryTransportTests(unittest.TestCase):
     def test_real_socket_named_tools_and_control_refusal_use_same_host_guard(self):
         self.server.tool_owner_ref = 'owner-a'
         self.server.tool_scope = 'shared:preferences'
+        self.public=client_for(self.server)
         first = self.public.tool('upsert_context', dict(subject_key='named',summary='legal named'))
         self.assertTrue(first['data']['applied'])
         self.assertEqual(self.call('get_context')[0]['summary'], 'legal named')

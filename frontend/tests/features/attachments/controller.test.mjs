@@ -77,7 +77,7 @@ test('client emits actual mount routes; expired and unsafe preview URLs reject',
 });
 
 test('mount integrates with actual frozen I0 context and shared actions',async()=>{
- const {createRuntime}=await import('../../../../I0/web/shell/runtime.js');
+ const {createRuntime}=await import('../../../web/shell/runtime.js');
  const {default:feature,getAttachments}=await import('../../../web/features/attachments/feature.js');
  const prototype={attached:[],view:'native-session'};
  const root={id:'app',querySelectorAll:()=>[],querySelector:()=>null};
@@ -93,7 +93,7 @@ test('mount integrates with actual frozen I0 context and shared actions',async()
 });
 
 test('consumer feature contexts share only their own runtime controller and cleanup',async()=>{
- const {createRuntime}=await import('../../../../I0/web/shell/runtime.js');
+ const {createRuntime}=await import('../../../web/shell/runtime.js');
  const {default:feature,getAttachments}=await import('../../../web/features/attachments/feature.js');
  function app(){
   const state={attached:[],view:'native-session'};

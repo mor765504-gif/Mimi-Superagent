@@ -417,7 +417,7 @@ def configure_asr_completion_host(core, config, *, material_enabled):
 def build_runtime(config, *, provider_env, student_selection_loader=None,
         student_selection_authority=None, student_manual_consent=None,
         student_document_consent=None, student_document_context=None,
-        native_source_loader=None, trusted_schedule_setup=None):
+        native_source_loader=None, trusted_schedule_setup=None, trusted_invocation_setup=None):
     """Build the existing privileged writer and private broker.
 
     native_source_loader is a host-only callable resolving CURRENT held native
@@ -486,7 +486,14 @@ def build_runtime(config, *, provider_env, student_selection_loader=None,
         from assisthub_core.skills_release.runtime import refresh_visibility
         refresh_visibility(core.store,core.services.release,config['owner'])
         from .core_port import MoodleCorePort
-        moodle = MoodleCorePort(core, owner=auth.owner) if config.get('moodle_gateway') is not None else None
+        invocation = trusted_invocation_setup(core) if trusted_invocation_setup is not None else None
+        if invocation is not None:
+            original_stop = core.stop
+            def stop_with_invocation():
+                invocation.close()
+                original_stop()
+            core.stop = stop_with_invocation
+        moodle = MoodleCorePort(core, owner=auth.owner, binding_ref=getattr(invocation,'reference',None)) if config.get('moodle_gateway') is not None else None
         student = None
         if student_pack is not None:
             from .service import StudentHostAssembly
@@ -536,7 +543,7 @@ def build_runtime(config, *, provider_env, student_selection_loader=None,
         close_unstarted_core(core);raise
 
 
-def main(argv=None, *, trusted_schedule_setup=None):
+def main(argv=None, *, trusted_schedule_setup=None, trusted_invocation_setup=None):
     parser=argparse.ArgumentParser();parser.add_argument('--config',required=True);args=parser.parse_args(argv)
     try:
         path=Path(args.config)
@@ -555,10 +562,10 @@ def main(argv=None, *, trusted_schedule_setup=None):
             raise ValueError('private_provider_env_required')
         provider,valid=_env(provider_path.read_text())
         if not valid:raise ValueError('provider_env_invalid')
-        if trusted_schedule_setup is None:
+        if trusted_schedule_setup is None and trusted_invocation_setup is None:
             core,ipc=build_runtime(config,provider_env=provider)
         else:
-            core,ipc=build_runtime(config,provider_env=provider,trusted_schedule_setup=trusted_schedule_setup)
+            core,ipc=build_runtime(config,provider_env=provider,trusted_schedule_setup=trusted_schedule_setup,trusted_invocation_setup=trusted_invocation_setup)
     except Exception as exc:
         # Never print arbitrary exception text, provider values or config contents.
         codes = NativeDiscoveryEnvironmentError.CODES | {

@@ -17,6 +17,35 @@ from .enterprise_meetings.asr_bridge import ASRAudioBoundsError, ASRIntentConfli
 from .material_authority import canonical
 from .service_host import ServiceRejected, ServiceUnavailable
 
+def _observe_webm_original(raw, ref):
+    """Independently re-decode the registered original; no provider assertions."""
+    import io
+    import av
+    if ref.kind != 'original' or ref.mime != 'audio/webm' or hashlib.sha256(raw).hexdigest() != ref.sha256:
+        raise PermissionError('webm_original_mismatch')
+    pcm_hash = hashlib.sha256()
+    frames = 0
+    with av.open(io.BytesIO(raw), mode='r') as container:
+        streams = list(container.streams)
+        if (len(streams) != 1 or streams[0].type != 'audio' or streams[0].codec_context.name != 'opus'
+                or not {'matroska', 'webm'}.intersection(container.format.name.split(','))):
+            raise PermissionError('webm_opus_required')
+        convert = av.AudioResampler(format='s16', layout='mono', rate=16000)
+        for frame in container.decode(streams[0]):
+            for output in convert.resample(frame):
+                frames += output.samples
+                pcm_hash.update(output.to_ndarray().tobytes())
+        for output in convert.resample(None):
+            frames += output.samples
+            pcm_hash.update(output.to_ndarray().tobytes())
+    if frames < 1:
+        raise PermissionError('empty_webm')
+    return dict(version='local-decoded-audio/1', original_sha256=ref.sha256,
+        original_mime='audio/webm', decoder='pyav', decoder_version=av.__version__,
+        sample_rate=16000, channels=1, format='s16', samples=frames,
+        decoded_sha256=pcm_hash.hexdigest(), total_frames=frames, source_sha256=ref.sha256)
+
+
 class ASRCompletion:
     def __init__(self, store, bindings, *, broker_socket=None, mm_root=None, mm_control_root=None, delegated_only=False):
         if bindings.fence is not store.notification_fence or bindings.material_authority.effect_fence is not store.notification_fence:
@@ -44,6 +73,7 @@ class ASRCompletion:
         try:
             lookup=self.broker.call_sync('native_extraction_completion_lookup',{'handle':request['handle']},{})
             prep,binding,proc,material,ref,attempt,selector,origin_hash=self._admission(request,lookup['data'])
+            self._preflight(selector,request,binding,material,prep,proc)
             with self.jobs.operation(attempt_id=attempt,kind='resume') as op:
                 if op.store_id!=self.store_id: raise PermissionError('store_identity_changed')
                 saved=self.jobs.load(attempt)
@@ -59,12 +89,14 @@ class ASRCompletion:
                         if entry is None or entry[0]!=binding: raise PermissionError('native_binding_changed')
                         authority=self.bindings.material_authority
                         policy=CurrentPolicyProjection(source,identity,Policy,lambda:datetime.now(timezone.utc))
+                        self._check_authority(authority,policy,request,binding,material,prep,proc)
                         registry=MaterialRegistry(self.jobs.guard.root,binding['owner'],canonical_reads=True,recovery_guard=self.jobs.guard)
                         def check():
                             self.jobs.guard.assert_epoch(op.store_epoch,ready=True)
                             self._check_authority(authority,policy,request,binding,material,prep,proc)
                             current,current_cov=self._archive(registry,ref,op,attempt,archived_task,proc,prep.get('action','dispatch')=='resume',origin_hash)
                             if current.to_dict()!=raw.to_dict() or current_cov!=coverage:raise PermissionError('archive_changed')
+                            self._check_authority(authority,policy,request,binding,material,prep,proc)
                         raw,coverage=self._archive(registry,ref,op,attempt,archived_task,proc,prep.get('action','dispatch')=='resume',origin_hash)
                         input_info=coverage['input'];frames=input_info.get('total_frames',input_info.get('frame_count'));rate=input_info['sample_rate']
                         @contextmanager
@@ -95,6 +127,7 @@ class ASRCompletion:
             if not callable(check) or not callable(completion_lookup):raise PermissionError('host_capability_required')
             lookup=completion_lookup(request['handle'])
             prep,binding,proc,material,ref,attempt,selector,origin_hash=self._admission(request,lookup)
+            self._preflight(selector,request,binding,material,prep,proc)
             keys={'store_id','store_epoch','attempt_id','task_ref','target','original','archived_result','frame_count','sample_rate','provider_job_id','job','metadata','input_coverage'}
             if not isinstance(view,dict) or set(view)!=keys or check()!=view:raise PermissionError('invalid_guard_view')
             initial=deepcopy(view);job=ProviderJob.from_dict(initial['job']);job.validate();meta=initial['metadata'];coverage=initial['input_coverage']
@@ -131,6 +164,7 @@ class ASRCompletion:
                 authority=self.bindings.material_authority
                 policy=CurrentPolicyProjection(source,identity,Policy,lambda:datetime.now(timezone.utc))
                 def current():
+                    self._check_authority(authority,policy,request,binding,material,prep,proc)
                     if check()!=initial:raise PermissionError('archive_changed')
                     self._check_authority(authority,policy,request,binding,material,prep,proc)
                 @contextmanager
@@ -146,6 +180,17 @@ class ASRCompletion:
         except ASRRevisionConflict:return {'outcome':'revision_conflict'}
         except (PermissionError,ValueError,KeyError,TypeError) as exc:raise ServiceRejected('current_asr_authority_required') from exc
         except Exception as exc:raise ServiceUnavailable('asr_completion_unavailable') from exc
+
+    def _preflight(self,selector,request,binding,material,prep,proc):
+        # Opaque handle lookup is needed to resolve the trusted selector. Gate
+        # before archive/job/view reads, without extending a lease across RPC.
+        with self.bindings.session_context(selector) as held:
+            if held is None:raise PermissionError('native_source_unavailable')
+            source,identity=held
+            entry=self.bindings._entries.get(selector)
+            if entry is None or entry[0]!=binding:raise PermissionError('native_binding_changed')
+            policy=CurrentPolicyProjection(source,identity,Policy,lambda:datetime.now(timezone.utc))
+            self._check_authority(self.bindings.material_authority,policy,request,binding,material,prep,proc)
 
     @staticmethod
     def _admission(request, lookup):
@@ -173,6 +218,9 @@ class ASRCompletion:
 
     @staticmethod
     def _check_authority(authority,policy,request,binding,material,prep,proc):
+        from deploy.mimi_cli.invocation_authority import meeting_operation_allowed
+        if not meeting_operation_allowed(policy,'asr_archive_commit'):
+            raise PermissionError('meeting_archive_operation_required')
         if not policy('transcript',request['transcript_id'],'write'):raise PermissionError('transcript_write_required')
         read_ok=False
         for token,row in tuple(authority.tickets.items()):
@@ -214,6 +262,12 @@ class ASRCompletion:
         version=coverage.get('version')
         if version=='host-wav-coverage/1':
             observed=wav_input(data,ref)
+            expected=dict(version=version,store_id=op.store_id,attempt=attempt,task_ref=task,original=original,
+                provider_binding_sha256=meta.get('binding_fingerprint'),input=observed,
+                parts=[dict(start_frame=0,end_frame=observed['total_frames'],input_sha256=observed['source_sha256'])],completion_sha256=digest(content))
+        elif version=='local-webm-opus-coverage/1':
+            if job.provider != 'local-whisper':raise PermissionError('local_provider_required')
+            observed=_observe_webm_original(data,ref)
             expected=dict(version=version,store_id=op.store_id,attempt=attempt,task_ref=task,original=original,
                 provider_binding_sha256=meta.get('binding_fingerprint'),input=observed,
                 parts=[dict(start_frame=0,end_frame=observed['total_frames'],input_sha256=observed['source_sha256'])],completion_sha256=digest(content))

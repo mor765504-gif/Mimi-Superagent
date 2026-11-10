@@ -44,13 +44,15 @@ class CoreFoundationClosureTests(_PublicExtractFixture, unittest.TestCase):
     def test_current_core_foundation_closure_is_finite_without_ui_activation(self):
         from assisthub_core.store import MIGRATIONS
         from deploy.mimi_cli.payload import (
-            STUDENT_FILES, FOUNDATION_CORE_FILES, REGISTERED_CORE_FILES,
+            STUDENT_FILES, FOUNDATION_CORE_FILES, REGISTERED_CORE_FILES, INVOCATION_FILES,
             KNOWN_UI26_SOURCE_FILES,
         )
         expected = ('core/assisthub_core/ui26_task_restore.py',) + tuple(
-            'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 42))
+            'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 43)) + ('core/assisthub_core/ui26_profiles.py',)
         self.assertEqual(REGISTERED_CORE_FILES, expected)
         self.assertEqual(len(STUDENT_FILES), 173)
+        self.assertEqual(len(INVOCATION_FILES), 8)
+        self.assertFalse(set(STUDENT_FILES) & set(INVOCATION_FILES))
         self.assertEqual(len(FOUNDATION_CORE_FILES), 10)
         self.assertFalse(set(REGISTERED_CORE_FILES) & set(STUDENT_FILES + FOUNDATION_CORE_FILES))
         self.assertFalse(set(KNOWN_UI26_SOURCE_FILES) & set(DISTRIBUTION_FILES))
@@ -116,8 +118,6 @@ class PublicExtractTests(_PublicExtractFixture, unittest.TestCase):
         # must compile, while neither they nor arbitrary siblings are shipped.
         host_only = (
             'core/assisthub_core/derived_materials.pending.sql',
-            'core/assisthub_core/enterprise_meetings/actions.py',
-            'core/assisthub_core/enterprise_meetings/action_repository.py',
             'core/assisthub_core/enterprise_meetings/actions.pending.sql',
         )
         source = self.source_fixture()
@@ -203,6 +203,7 @@ print(json.dumps(origins, sort_keys=True))
             ('mimi_memory', '__init__.py'),
             ('mimi_memory', 'core_port.py'),
             ('mimi_memory', 'provider.py'),
+            ('mimi_memory', 'projection.py'),
             ('mimi_memory', 'plugin.yaml'),
             ('school_ingress', '__init__.py'),
             ('school_ingress', 'plugin.yaml'),
@@ -214,10 +215,10 @@ print(json.dumps(origins, sort_keys=True))
                 (self.destination/'deploy/hermes/plugins'/plugin/name).read_bytes()
             for plugin,name in profile_members})
         # B15 + School leaves and current Core lifecycle dependencies.
-        # Student's accepted 173-path baseline remains fixed above.
-        self.assertEqual(len(PATHS), 333)
+        # Frozen Student leaves plus context, approved skills and shared approval runtime.
+        self.assertEqual(len(PATHS), 561)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 339)
+        self.assertEqual(len(compiled), 568)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
@@ -278,6 +279,28 @@ print(json.dumps(origins, sort_keys=True))
         leaf.write_bytes(b'# harmless fixture\n')
         (self.destination/'.env').write_text('private fixture')
         self.assertEqual(check.scan_extracted(self.destination, ('module.py',))['state'], 'failed')
+
+    def test_public_persona_builder_only_and_content_scan(self):
+        self.destination.mkdir(mode=0o700)
+        builder = self.destination/'deploy/hermes/persona/build.py'
+        builder.parent.mkdir(parents=True)
+        builder.write_text('# public builder\n')
+        name = 'deploy/hermes/persona/build.py'
+        self.assertEqual(check.scan_extracted(self.destination, (name,))['state'], 'scanned')
+        builder.write_bytes(b'api_key="'+b'Z'*32+b'"\n')
+        result = check.scan_extracted(self.destination, (name,))
+        self.assertEqual(result['reason'], 'artifact_content_refused')
+        self.assertEqual(result['findings'], [dict(path=name, reason='literal_secret')])
+        builder.write_text('# public builder\n')
+        for suffix in ('card.json', 'profiles.json', 'provenance.json', 'evals/cases.jsonl', 'nested/build.py'):
+            leaf = builder.parent/suffix
+            leaf.parent.mkdir(parents=True, exist_ok=True)
+            leaf.write_text('{}')
+            result = check.scan_extracted(self.destination, (name, leaf.relative_to(self.destination).as_posix()))
+            self.assertEqual(result['reason'], 'private_overlay_path', suffix)
+            leaf.unlink()
+            if leaf.parent != builder.parent:
+                leaf.parent.rmdir()
 
     def test_scan_missing_duplicate_traversal_and_symlink_refuse(self):
         self.destination.mkdir(mode=0o700)
@@ -340,7 +363,7 @@ print(json.dumps(origins, sort_keys=True))
         self.assertEqual(result['gate']['status']['state'], 'degraded')
         self.assertEqual(result['gate']['doctor']['checks']['provider']['state'], 'missing')
         for phase in ('backup', 'verify', 'restore'):
-            self.assertEqual(result['gate'][phase]['schema_version'], 41)
+            self.assertEqual(result['gate'][phase]['schema_version'], 42)
             self.assertEqual(result['gate'][phase]['contract_version'], '1.0')
             self.assertIn('enterprise_transcript_revisions', result['gate'][phase]['row_counts'])
             self.assertIn('finance_documents', result['gate'][phase]['row_counts'])

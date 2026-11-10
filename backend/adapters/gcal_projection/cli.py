@@ -211,7 +211,8 @@ def fetch_wanted(core):
     return projection.desired_events(response["data"] or {})
 
 
-def main(argv=None, env=None, core=None, client=None, now=None, *, identity_provider=None):
+def main(argv=None, env=None, core=None, client=None, now=None, *, identity_provider=None, binding_ref=None):
+    # Only trusted host assembly supplies binding_ref; Core rechecks it per call.
     env = os.environ if env is None else env
     parser = argparse.ArgumentParser(prog="python -m adapters.gcal_projection", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -229,7 +230,7 @@ def main(argv=None, env=None, core=None, client=None, now=None, *, identity_prov
             if not env.get("ASSISTHUB_CORE_SOCKET"):
                 print("ASSISTHUB_CORE_SOCKET is not set", file=sys.stderr)
                 return 2
-            core = CoreClient(env["ASSISTHUB_CORE_SOCKET"])
+            core = CoreClient(env["ASSISTHUB_CORE_SOCKET"], binding_ref=binding_ref)
         try:
             wanted = fetch_wanted(core)
         except (CoreUnavailable, CoreError) as exc:

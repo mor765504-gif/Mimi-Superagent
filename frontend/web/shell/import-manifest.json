@@ -270,6 +270,8 @@
   ],
   "original_css_length": 86998,
   "original_body_sha256": "14411047748058872f23314ec5aafcc5d6ef42c0c6368eec7fce72ccc5449c92",
+  "reviewed_body_sha256": "f946014f588abcc065737eb8106a58ea8c85a79c5a5f8d06dded14f65754f49e",
+  "reviewed_body_reason": "Reviewed workspace change replaces the embedded personal-name fallback with the neutral Chinese label 你; body structure and layout remain unchanged.",
   "local_changes": [
     "Visible non-layout mode label",
     "Clipboard success only after completed write"

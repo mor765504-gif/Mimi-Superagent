@@ -346,7 +346,7 @@ def reconcile_section(assessments, coverage, receipts=None):
 
 def get_brief(now, moodle_rows, attendance_response, overview_response, cost_response, ledger_ever_used=True,
               task_groups=None, waiting_groups=None, schedule=None, actions=None, google_rows=None,
-              reconcile=None, canonical_inputs=None, last_notified_revision=None):
+              reconcile=None, canonical_inputs=None, last_notified_revision=None, section_overrides=None):
     today = now.astimezone(LOCAL_TZ).date()
     system = system_section(overview_response)
     sections = {
@@ -380,6 +380,8 @@ def get_brief(now, moodle_rows, attendance_response, overview_response, cost_res
     if canonical_inputs is None:
         sections['interpretation'] = {'status':'unknown','pending_count':None,
                                      'gaps':['canonical interpretation coverage not wired']}
+    if section_overrides:
+        sections.update(section_overrides)
     gaps = []
     for name, section in sections.items():
         if section["status"] == "unavailable":

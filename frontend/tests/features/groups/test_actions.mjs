@@ -9,7 +9,7 @@ function context(http) {
   const retryElement={hidden:true,innerHTML:'',setAttribute(){},remove(){}};
   const input={value:'Draft name'};
   const ctx={http,auth:{authenticated:true,principal:'alice',allowed_seats:['seat.a','seat.b']},slots:{},
-    root:{ownerDocument:{createElement:()=>retryElement,querySelector:()=>input},append(){},addEventListener(){},removeEventListener(){}},
+    root:{ownerDocument:{createElement:()=>{if(!retryElement.created){retryElement.created=true;return retryElement;}return {hidden:true,innerHTML:'',setAttribute(){},remove(){}};},querySelector:()=>input},append(){},addEventListener(){},removeEventListener(){}},
     on(name,fn){const set=listeners.get(name)||new Set();set.add(fn);listeners.set(name,set);return()=>set.delete(fn);},
     emit(name,payload){for(const fn of listeners.get(name)||[])fn(payload);},
     ui:{refresh(){},toast(){}},

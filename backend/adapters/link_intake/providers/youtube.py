@@ -291,7 +291,7 @@ class YouTubeProvider:
         stage = None
         try:
             bounded = SecureFetcher(
-                fetcher.root, resolver=fetcher.resolver, transport=fetcher.transport,
+                fetcher.root, resolver=fetcher.resolver, fake_ip_range=getattr(fetcher, 'fake_ip_range', None), transport=fetcher.transport,
                 clock=fetcher.clock, max_bytes=min(fetcher.max_bytes, PAGE_MAX_BYTES),
                 max_redirects=fetcher.max_redirects,
                 deadline=fetcher.deadline,

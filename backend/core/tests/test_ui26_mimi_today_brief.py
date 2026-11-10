@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 """U03 additive brief projection regression checks; no store/network."""
 import unittest
 from assisthub_core.tools.brief import tasks_section, waiting_section, schedule_section
@@ -72,7 +73,7 @@ class RetiredOriginTest(unittest.TestCase):
                 self.assertEqual({t['origin'] for t in groups[bucket]},
                                  {'manual', 'gmail', 'hermes', 'moodle'}, bucket)
             before = list(writer.conn.iterdump())
-            ctx = ToolContext(lambda: store.open_reader(writer.db_path), {}, now=lambda: now)
+            ctx = ToolContext(lambda: store.open_reader(writer.db_path), {}, now=lambda: now, **trusted_tools())
             response = call_tool('get_brief', {}, ctx)
             section = response['data']['tasks']
             for bucket in ('overdue', 'today'):

@@ -997,13 +997,22 @@ class MemoryService:
         _validate_arguments(operation, args)
         return self.call_bound(operation, args, owner_ref=grant['owner_ref'], scope=grant['scope'])
 
-    def bound_port(self, *, owner_ref, scope):
+    def bound_port(self, *, owner_ref, scope, invocation_authority=None, binding_ref=None):
         """Host-only closure: operation JSON can never select owner or scope."""
         if not _text(owner_ref) or not _text(scope):
             raise ValueError('memory_host_binding_required')
-        return lambda operation, args: self.call_bound(operation, args, owner_ref=owner_ref, scope=scope)
+        def permission(operation):
+            if invocation_authority is not None:
+                invocation_authority.require_tool(binding_ref, operation)
+        def port(operation, args):
+            return self.call_bound(operation, args, owner_ref=owner_ref, scope=scope,
+                                   invocation_permission=permission)
+        port._memory_service = self
+        port.invocation_authority = invocation_authority
+        port.binding_ref = binding_ref
+        return port
 
-    def call_bound(self, operation, args, *, owner_ref, scope):
+    def call_bound(self, operation, args, *, owner_ref, scope, invocation_permission=None):
         from .service_host import ServiceRejected, ServiceUnavailable
         if operation not in OPERATIONS:
             raise ContractError('unknown_memory_operation')
@@ -1015,6 +1024,7 @@ class MemoryService:
         receipt = None
         try:
             with guard.scope_fence(store=self.store, **binding) as decision:
+                if invocation_permission is not None: invocation_permission(operation)
                 now = self.clock()
                 if operation in WRITE_OPERATIONS:
                     if guard.authority.store is not self.store:

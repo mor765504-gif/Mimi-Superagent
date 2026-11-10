@@ -19,10 +19,25 @@ class HermesClient:
         self.base_url, self.headers, self.timeout = base_url.rstrip('/'), dict(headers or {}), timeout
         self.opener = urllib.request.build_opener(_NoRedirect())
 
+    def with_invocation(self, reference, audience):
+        if not all(type(value) is str and value and '\r' not in value and '\n' not in value for value in (reference,audience)):
+            raise ValueError('private_invocation_header_required')
+        client=HermesClient(self.base_url,{**self.headers,'X-AssistHub-Invocation':reference,'X-AssistHub-Audience':audience},self.timeout)
+        client.opener=self.opener
+        return client
+
+    def for_session(self, sid):
+        return self
+
     def open(self, method, path, body=None, stream=False):
         if not path.startswith('/') or path.startswith('//') or urlsplit(path).netloc:
             raise ValueError('Native relative Hermes path required')
         data = None if body is None else json.dumps(body,ensure_ascii=False).encode()
+        return self.open_wire(method, path, data, stream)
+
+    def open_wire(self, method, path, data=None, stream=False):
+        if not path.startswith('/') or path.startswith('//') or urlsplit(path).netloc:
+            raise ValueError('Native relative Hermes path required')
         request = urllib.request.Request(self.base_url+path, data=data, method=method, headers={
             'Accept':'text/event-stream' if stream else 'application/json',
             **({'Content-Type':'application/json'} if data is not None else {}), **self.headers})

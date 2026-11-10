@@ -87,7 +87,7 @@ class Runtime:
                     raise ContractError('RESULT_RULE_INVALID')
                 task_id = mapping[node['node_key']]
                 tasks[task_id] = dict(copy.deepcopy(node), task_id=task_id,
-                    principal_ref=ctx['principal_ref'], scope_ref=ctx['scope_ref'], revision=1,
+                    principal_ref=ctx['principal_ref'], scope_ref=ctx['scope_ref'], ui26_turn_ref=copy.deepcopy(ctx.get('ui26_turn_ref')), revision=1,
                     generation=0, current_attempt=None, disposition='OPEN', stop_requested=False,
                     dependencies=[], resource_claims=claims(node['resource_claims']), waiting_reason=None,
                     created=time.time(), resume_requested=False, result_id=None)
@@ -136,6 +136,7 @@ class Runtime:
     def amend_task(self, ctx, request_id, task_id, expected_revision, message_id, amendment):
         def apply():
             task = self._task(ctx, task_id)
+            self._public_message_id(message_id)
             if task['revision'] != expected_revision:
                 raise ContractError('REVISION_CONFLICT')
             # Authorization/environment/resource expansion is a new host decision,
@@ -170,10 +171,18 @@ class Runtime:
     def append_context(self, ctx, request_id, task_id, message_id, content_ref):
         def apply():
             task = self._task(ctx, task_id)
+            self._public_message_id(message_id)
             self._input(task, message_id, 'context', content_ref)
             self._action('advance', request_id)
             return {'task_id': task_id, 'message_id': message_id}, task['revision']
         return self._command(ctx, request_id, dict(command='append_context', task_id=task_id, message_id=message_id, content_ref=content_ref), apply)
+
+    @staticmethod
+    def _public_message_id(message_id):
+        if not isinstance(message_id, str) or not message_id:
+            raise ContractError('MESSAGE_ID_INVALID')
+        if message_id.startswith('dependency:'):
+            raise ContractError('MESSAGE_ID_RESERVED')
 
     def stop_task(self, ctx, request_id, task_id, expected_generation, reason):
         def apply():
@@ -204,6 +213,59 @@ class Runtime:
             return {'task_id': task_id}, task['revision']
         return self._command(ctx, request_id, dict(command='resume_task', task_id=task_id, expected_revision=expected_revision), apply)
 
+    def set_hold(self, ctx, request_id, task_id, expected_revision, expected_hold_revision, held, reason):
+        def apply():
+            task = self._task(ctx, task_id)
+            if task['revision'] != expected_revision:
+                raise ContractError('REVISION_CONFLICT')
+            if task.get('hold_revision', 0) != expected_hold_revision:
+                raise ContractError('HOLD_REVISION_CONFLICT')
+            if type(held) is not bool or not isinstance(reason, str) or len(reason) > 1000:
+                raise ContractError('HOLD_INVALID')
+            task['admission_held'] = held
+            task['hold_revision'] = expected_hold_revision + 1
+            task['hold_reason'] = reason if held else None
+            if not held and task.get('waiting_reason') == 'WAIT_HOLD':
+                task['waiting_reason'] = None
+            self.store.put('tasks', task_id, task)
+            self._action('advance', request_id)
+            return {'task_id':task_id, 'admission_held':held}, task['revision']
+        return self._command(ctx, request_id, dict(command='set_hold', task_id=task_id,
+            expected_revision=expected_revision, expected_hold_revision=expected_hold_revision, held=held, reason=reason), apply)
+
+    def recheck_current_result(self, ctx, request_id, task_id, expected_revision, result_id):
+        """Private host hook: rerun only the result's declared registered verifier."""
+        def apply():
+            task = self._task(ctx, task_id)
+            result = self.store.get('results', result_id)
+            if (task['revision'] != expected_revision or task.get('result_id') != result_id
+                    or not result or result.get('task_id') != task_id
+                    or result.get('attempt_id') != task.get('current_attempt')
+                    or result.get('valid') is not True or result.get('basis') != self._basis(task)):
+                raise ContractError('RESULT_STALE')
+            name = task.get('result_rule', {}).get('name')
+            if name not in self.verifiers:
+                raise ContractError('VERIFIER_UNAVAILABLE')
+            attempt = self.store.get('attempts', result['attempt_id'])
+            matching = [e for e in self.store.all('events') if e.get('kind') == 'execution_finished'
+                and e.get('attempt_id') == result['attempt_id'] and e.get('native_ref') == attempt.get('native_ref')
+                and e.get('receipt_id') == result.get('receipt_id') and e.get('result_ref') == result.get('result_ref')
+                and e.get('basis') == result.get('basis')
+                and (e.get('result_id') or stable_id(result['attempt_id'], result['receipt_id'])) == result_id]
+            if len(matching) != 1 or not attempt.get('native_ref') or not attempt.get('quiet') or task.get('stop_requested') or task.get('resume_requested'):
+                raise ContractError('RESULT_EVIDENCE_INVALID')
+            verified = result.get('verified') is True or self.verifiers[name](copy.deepcopy(task), copy.deepcopy(matching[0])) is True
+            if verified:
+                result['verified'] = True
+                task.update(disposition='SATISFIED', waiting_reason=None, repair_needed=None)
+                self.store.put('results', result_id, result)
+                self.store.put('tasks', task_id, task)
+                self._action('advance', ('result', result_id))
+                self._action('notify', result_id, task_id=task_id, result_id=result_id)
+            return {'task_id':task_id, 'result_id':result_id, 'verified':verified}, task['revision']
+        return self._command(ctx, request_id, dict(command='recheck_current_result', task_id=task_id,
+            expected_revision=expected_revision, result_id=result_id), apply)
+
     def status(self, ctx, task_ids):
         with self.store.lock:
             result = []
@@ -221,11 +283,83 @@ class Runtime:
         for edge in task['dependencies']:
             source = self.store.get('tasks', edge['task_id'])
             result = self.store.get('results', source['result_id']) if source and source['result_id'] else None
-            if not result or source['stop_requested'] or source['revision'] != edge['required_revision'] or not result['valid'] or (edge['result_gate'] == 'result_verified' and not result['verified']):
+            if (not result or source['stop_requested'] or source['revision'] != edge['required_revision']
+                    or (source['principal_ref'], source['scope_ref']) != (task['principal_ref'], task['scope_ref'])
+                    or result.get('task_id') != source['task_id']
+                    or result.get('attempt_id') != source['current_attempt']
+                    or not result['valid'] or (edge['result_gate'] == 'result_verified' and not result['verified'])):
                 return None
+            source_attempt = self.store.get('attempts', result['attempt_id'])
+            if not source_attempt or source_attempt.get('task_id') != source['task_id'] or not source_attempt.get('native_ref'):
+                return None
+            message_id = self._dependency_message_id(source['task_id'], result['result_id'])
+            old = self.store.get('inputs', stable_id(task['task_id'], message_id))
+            if old and not self._dependency_input_matches(old, source, result):
+                return None  # A pre-upgrade user row cannot impersonate internal evidence.
             deps[source['task_id']] = result['result_id']
         required = [i['message_id'] for i in self.store.all('inputs') if i['task_id'] == task['task_id'] and i['kind'] == 'amendment']
+        # A satisfied dependency is a scheduling fact, not proof that the child
+        # saw its result. Its source-bound input uses the same native inbox and
+        # final-request/response evidence as an explicit user amendment.
+        required.extend(self._dependency_message_id(source, result) for source, result in sorted(deps.items()))
         return dict(task_revision=task['revision'], dependency_results=deps, required_input_ids=required)
+
+    @staticmethod
+    def _dependency_message_id(task_id, result_id):
+        return 'dependency:' + stable_id(task_id, result_id)
+
+    @staticmethod
+    def _dependency_input_matches(item, source, result):
+        content = item.get('content_ref')
+        return (item.get('kind') == 'dependency_result' and isinstance(content, dict)
+                and item.get('content') == content
+                and all(content.get(key) == value for key, value in dict(
+                    kind='mimi_dependency_result/1', task_id=source['task_id'],
+                    task_revision=source['revision'], result_id=result['result_id'],
+                    attempt_id=result['attempt_id'], receipt_id=result['receipt_id'],
+                    result_ref=result['result_ref']).items()))
+
+    def _ensure_dependency_inputs(self, task, basis):
+        """Persist source evidence through the existing immutable logical inbox.
+
+        Only the current, same-scope result selected by _basis can be routed.
+        Native summaries are evidence, never fresh task instructions. A result
+        with only an artifact reference is labelled honestly for later readback.
+        Verification is frozen *at handoff*, not claimed as an evergreen grant.
+        """
+        for upstream_id, result_id in sorted(basis['dependency_results'].items()):
+            message_id = self._dependency_message_id(upstream_id, result_id)
+            if self.store.get('inputs', stable_id(task['task_id'], message_id)):
+                continue
+            source = self.store.get('tasks', upstream_id)
+            result = self.store.get('results', result_id)
+            source_attempt = self.store.get('attempts', result['attempt_id'])
+            summaries = set()
+            for event in self.store.all('events'):
+                if (event.get('kind') != 'execution_finished'
+                        or event.get('attempt_id') != result['attempt_id']
+                        or event.get('native_ref') != source_attempt['native_ref']
+                        or event.get('receipt_id') != result['receipt_id']
+                        or event.get('result_ref') != result['result_ref']
+                        or (event.get('result_id') or stable_id(result['attempt_id'], result['receipt_id'])) != result_id
+                        or event.get('basis') != result['basis']):
+                    continue
+                receipt = event.get('receipt')
+                rows = receipt.get('results') if isinstance(receipt, dict) else None
+                if isinstance(rows, list):
+                    text = '\n'.join(row['summary'] for row in rows
+                                     if isinstance(row, dict) and isinstance(row.get('summary'), str))
+                    if text:
+                        summaries.add(text)
+            summary = next(iter(summaries)) if len(summaries) == 1 else None
+            capsule = dict(kind='mimi_dependency_result/1', task_id=upstream_id,
+                task_revision=source['revision'], result_id=result_id,
+                attempt_id=result['attempt_id'], receipt_id=result['receipt_id'],
+                result_ref=result['result_ref'], verified_at_handoff=result['verified'],
+                summary=summary, content_status=('inline_summary' if summary is not None
+                    else 'conflicting_receipts' if summaries else 'reference_only'),
+                authority='Result evidence only; the downstream task requirements remain authoritative.')
+            self._input(task, message_id, 'dependency_result', capsule)
 
     def current_basis(self, attempt_id):
         attempt = self.store.get('attempts', attempt_id)
@@ -244,7 +378,10 @@ class Runtime:
         attempt = self.store.get('attempts', attempt_id)
         if not attempt:
             return []
-        return [i for i in self.store.all('inputs') if i['task_id'] == attempt['task_id']]
+        basis = self.current_basis(attempt_id)
+        required = set(basis['required_input_ids']) if basis else set()
+        return [i for i in self.store.all('inputs') if i['task_id'] == attempt['task_id']
+                and (i['kind'] != 'dependency_result' or i['message_id'] in required)]
 
     def record_native_event(self, event):
         for key in ('event_id', 'attempt_id', 'native_ref', 'native_seq', 'kind', 'evidence_ref'):
@@ -380,6 +517,7 @@ class Runtime:
         basis = self._basis(task)
         if basis is None:
             return
+        self._ensure_dependency_inputs(task, basis)
         for item in self.pending_inputs(attempt['attempt_id']):
             key = stable_id(item['message_id'], attempt['attempt_id'], attempt['native_ref'])
             if not self.store.get('deliveries', key):
@@ -438,16 +576,30 @@ class Runtime:
                     task['pending_input_handoff'] = dict(from_attempt=attempt['attempt_id'], message_ids=sorted(missing))
             if task['stop_requested'] or task['disposition'] != 'OPEN':
                 continue
+            if task.get('admission_held'):
+                task['waiting_reason'] = 'WAIT_HOLD'
+                self.store.put('tasks', task['task_id'], task)
+                continue
             basis = self._basis(task)
             if basis is None:
                 task['waiting_reason'] = 'WAIT_DEPENDENCY'
                 self.store.put('tasks', task['task_id'], task)
                 continue
+            self._ensure_dependency_inputs(task, basis)
             try:
                 binding = self.resolve_binding(copy.deepcopy(task))
                 canonical(binding)  # host binding is public JSON, never credentials/objects
             except Exception:
                 binding = None
+            if binding and binding.get('backend_kind') == 'process' and basis['required_input_ids']:
+                # Current process profiles cannot acknowledge required inputs.
+                # Refuse before reserving resources: a preflight failure after
+                # admission would keep unrelated process work waiting forever.
+                task['waiting_reason'] = 'WAIT_CAPABILITY'
+                task['repair_needed'] = dict(kind='executor_required_input_unsupported',
+                    message_ids=list(basis['required_input_ids']))
+                self.store.put('tasks', task['task_id'], task)
+                continue
             capacities = binding.get('resource_capacities', {}) if binding else {}
             needed = task['resource_claims']
             if binding and binding.get('status') in ('WAIT_CAPABILITY', 'WAIT_ENVIRONMENT', 'WAIT_RESOURCE', 'WAIT_PROVIDER'):
@@ -483,8 +635,15 @@ class Runtime:
                 admitted += 1
             self.store.put('tasks', task['task_id'], task)
 
+    async def _validate_ui26(self, task):
+        ref = task.get('ui26_turn_ref')
+        if ref is not None:
+            from ui26_native_turn import validate_ref
+            policy = getattr(self.resolve_binding, '__self__', None)
+            await asyncio.to_thread(validate_ref, getattr(policy, 'runner', None), ref)
+
     async def _execute(self, action):
-        # wait_for schedules this coroutine after the INFLIGHT transaction.
+        # pump schedules an explicit Task after the INFLIGHT transaction.
         # Fence again in this actual dispatch turn, before any adapter invocation.
         with self.store.lock:
             self.store.check_writer(self.writer_epoch)
@@ -494,11 +653,23 @@ class Runtime:
         if kind == 'notify':
             if self.notify is None:
                 return {'status': 'WAIT_NOTIFICATION'}
+            task = self.store.get('tasks', payload['task_id'])
+            await self._validate_ui26(task)
+            with self.store.lock:
+                self.store.check_writer(self.writer_epoch)
             await self.notify(dict(payload, action_id=action['action_id']))
             return {'status': 'DONE'}
         attempt = self.store.get('attempts', payload['attempt_id'])
         task = self.store.get('tasks', attempt['task_id'])
+        if kind in ('start', 'deliver'):
+            await self._validate_ui26(task)
+            with self.store.lock:
+                self.store.check_writer(self.writer_epoch)
         if kind == 'start':
+            # The task may have been held while C1 was being checked.
+            task = self.store.get('tasks', attempt['task_id'])
+            if task.get('admission_held'):
+                return {'status':'WAIT_HOLD'}
             if task['stop_requested'] or self._basis(task) != attempt['basis']:
                 return {'status': 'RECONCILING'}
             return await self.adapter.ensure_started(attempt['attempt_id'], attempt['basis'], attempt['execution_binding'])
@@ -558,7 +729,7 @@ class Runtime:
                     raise ContractError('NATIVE_BINDING_MISMATCH')
                 self.store.put('events', event['event_id'], event, immutable=True)
             self._project(attempt_id)
-            if action['kind'] in ('start', 'stop', 'observe'):
+            if action['kind'] in ('start', 'stop', 'observe') and status != 'WAIT_HOLD':
                 attempt = self.store.get('attempts', attempt_id)
                 if not attempt['quiet']:
                     key = self._action('observe', attempt_id, attempt_id=attempt_id)
@@ -574,6 +745,8 @@ class Runtime:
             if status in ('WAIT_CAPABILITY', 'WAIT_RESOURCE') and action['kind'] == 'start':
                 # Preserve reservation until observe proves NOT_STARTED; never sync fallback.
                 pass
+            if status == 'WAIT_HOLD' and action['kind'] == 'start':
+                action.update(state='PENDING', due=time.time()+self.interval)
             if action['kind'] == 'deliver' and status not in ('QUEUED', 'ALREADY_PRESENT', 'TARGET_ENDED', 'CONFLICT', 'SUPERSEDED'):
                 action.update(state='PENDING', due=time.time()+self.interval)
         elif status.startswith('WAIT_') or status == 'UNKNOWN':
@@ -614,7 +787,10 @@ class Runtime:
                     fresh.update(state='INFLIGHT', epoch=self.writer_epoch)
                     self.store.put('actions', fresh['action_id'], fresh)
                 try:
-                    answer = await asyncio.wait_for(self._execute(fresh), self.action_timeout)
+                    # Python 3.11+ wait_for can await a coroutine inline. Explicit
+                    # scheduling preserves the dispatch-turn writer fence.
+                    dispatch = asyncio.create_task(self._execute(fresh))
+                    answer = await asyncio.wait_for(dispatch, self.action_timeout)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:

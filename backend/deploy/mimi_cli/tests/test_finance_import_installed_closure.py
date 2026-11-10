@@ -30,7 +30,7 @@ class FinanceImportClosure(unittest.TestCase):
    code='''import importlib,json,sys
 from pathlib import Path
 r=Path(sys.argv[1]);sys.path[:0]=[str(r/'core'),str(r)]
-names=('deploy.mimi_cli.ui26_host','deploy.mimi_cli.ui26_connections','deploy.mimi_cli.ui26_native_material','deploy.mimi_cli.ui26_finance_action_journal','deploy.mimi_cli.finance_import_factory','deploy.mimi_cli.finance_first_import','deploy.mimi_cli.native_import_approval','deploy.mimi_cli.ui26_finance_approval','adapters.enterprise_finance.pdf_parser','assisthub_core.enterprise_finance.parsing','assisthub_core.groups','deploy.hermes.ui26_actions','deploy.hermes.ui26_blocks')
+names=('deploy.mimi_cli.native_prepare','deploy.mimi_cli.native_turn_entry','deploy.mimi_cli.native_attach','deploy.mimi_cli.invocation_bootstrap','deploy.mimi_cli.bound_mcp','assisthub_core.tools.authority','deploy.mimi_cli.invocation_authority','deploy.mimi_cli.native_mcp_authority','deploy.mimi_cli.ui26_host','deploy.mimi_cli.ui26_connections','deploy.mimi_cli.ui26_native_material','deploy.mimi_cli.ui26_finance_action_journal','deploy.mimi_cli.finance_import_factory','deploy.mimi_cli.finance_first_import','deploy.mimi_cli.native_import_approval','deploy.mimi_cli.ui26_finance_approval','adapters.enterprise_finance.pdf_parser','assisthub_core.enterprise_finance.parsing','assisthub_core.groups','deploy.hermes.ui26_actions','deploy.hermes.ui26_blocks')
 for n in names:
  m=importlib.import_module(n);assert Path(m.__file__).resolve().is_relative_to(r.resolve()),(n,m.__file__)
 # Fake in-memory native SessionDB: verifies scope/retention semantics only.
@@ -76,7 +76,7 @@ from assisthub_core.server import CoreServer
 port=NativeImportApprovalPort(bindings=None,materials=None,provider=None)
 port._requests['r']={'selector':'s','state':'AWAITING_READ'}
 try:port.request_read('s',request_id='r',authenticated_action=None)
-except RuntimeError as e:assert str(e)=='native_approval_provider_unconfigured'
+except PermissionError as e:assert str(e)=='current_finance_operation_denied'
 else:raise AssertionError('missing trusted provider admitted read')
 s=Store(Path(sys.argv[2])/'db',Path(sys.argv[2])/'blobs')
 try:
@@ -84,12 +84,45 @@ try:
  host=CoreServiceHost(s)
  assembled=compose(host,lab_root=Path(sys.argv[2]),identity_for=lambda _:None,native_for=lambda _:None,u01_request=lambda *_:None)
  assert 'enterprise' not in assembled
- svc=EnterpriseService(s,lambda _:None)
+ from contextlib import contextmanager
+ @contextmanager
+ def no_session(_):yield None
+ svc=EnterpriseService(s,no_session)
  try:svc.call('finance',{'selector':'synthetic','operation':'import_prepare','args':{'upload_key':'upload','request_key':'key','pages':[1]}})
- except ServiceUnavailable as e:assert str(e)=='enterprise_import_unconfigured',str(e)
+ except __import__('assisthub_core.service_host',fromlist=['ServiceRejected']).ServiceRejected as e:assert str(e)=='current_finance_operation_denied',str(e)
  else:raise AssertionError('missing provider admitted import')
  assert s.conn.execute('SELECT count(*) FROM finance_initial_import_receipts').fetchone()[0]==0
 finally:s.close()
+from assisthub_core.tools.authority import HostIdentity,bind_local_client
+from assisthub_core.tools.mcp_server import CoreDispatcher,handle_message
+base=Path(sys.argv[2])
+with CoreServer(base/'bound-db',base/'bound-blobs',base/'bound-s',service_scopes={},memory_authority_path=base/'bound-memory') as server:
+ identity=HostIdentity('fixture','default','fixture','shared',1)
+ client=bind_local_client(server,current=lambda:identity,permits=lambda i,d,o:o=='get_tasks')
+ dispatcher=CoreDispatcher(base/'bound-s',binding_ref=client.binding_ref)
+ assert [t['name'] for t in handle_message({'id':1,'method':'tools/list'},dispatcher)['result']['tools']]==['get_tasks']
+ assert client.tool('get_tasks')['status']=='empty'
+ assembled=compose(server.services,lab_root=base,identity_for=lambda _:None,native_for=lambda _:None,u01_request=lambda *_:None,legacy_scopes=('shared',),tool_bindings={'shared':(server.tool_authority,client.binding_ref)})
+ from assisthub_core.tools.registry import call_tool
+ assert call_tool('get_tasks',{},assembled['ui26.tool_contexts']['shared'])['status']=='empty'
+ server.tool_authority.revoke(client.binding_ref)
+ assert client.tool_discovery()==[]
+ from deploy.mimi_cli.invocation_bootstrap import InvocationHost
+ host=InvocationHost(server,current=lambda:identity,permits=lambda i,d,o:o=='get_tasks',raw_pairs={('core','get_tasks'):('assistant','get_tasks')})
+ try:
+  from deploy.mimi_cli.native_attach import attach
+  private=base/'native-binding.json'
+  private.write_text(json.dumps({'contexts':{'installed':host.native_attachment()}}));private.chmod(0o600)
+  attached=attach(private)
+  try:
+   with attached.activate('installed'):
+    from deploy.mimi_cli.native_mcp_authority import require
+    assert require('core','get_tasks')==host.reference
+  finally:attached.close()
+  child=host.spawn_mcp()
+  child.stdin.write('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\\n');child.stdin.flush()
+  assert [t['name'] for t in json.loads(child.stdout.readline())['result']['tools']]==['get_tasks']
+ finally:host.close()
 print(json.dumps({'origins':'pinned','default':'denied'}))'''
    for index,root in enumerate((artifact,install/'app')):
     checkdir=base/('store'+str(index));checkdir.mkdir()

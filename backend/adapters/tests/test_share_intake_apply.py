@@ -56,12 +56,14 @@ class LocalCore:
         # Explicit host provisioning of this newly-created current fixture.
         self.memory_guard = bind_host_memory(self.store, provision=True)
         self.memory = MemoryService(self.store, {}, lambda: NOW, recovery_guard=self.memory_guard)
+        from core.tests.authority_fixture import trusted_tools
+        self.invocation=trusted_tools()
         self.db, self.down, self.usage, self.health = tmp / "core.db", False, [], []
 
     def tool(self, name, args):
         if self.down:
             raise CoreUnavailable("down")
-        ctx = registry.ToolContext(reader=lambda: st.open_reader(self.db), env={}, now=lambda: NOW,
+        ctx = registry.ToolContext(**self.invocation, reader=lambda: st.open_reader(self.db), env={}, now=lambda: NOW,
                                    command=self.store.command,
                                    memory=self.memory.bound_port(owner_ref='legacy', scope='shared'))
         return registry.call_tool(name, args, ctx)
@@ -1111,8 +1113,10 @@ class CrossBoundarySmoke(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(dir="/tmp")).resolve()  # AF_UNIX paths must stay short
         try:
             core_sock, si_sock = str(tmp / "core.sock"), str(tmp / "si.sock")
-            with CoreServer(tmp / "core.db", tmp / "blobs", core_sock):
-                svc = share_intake(SnapshotStore(tmp / "si"), SECRET, "http://127.0.0.1", CoreClient(core_sock),
+            with CoreServer(tmp / "core.db", tmp / "blobs", core_sock) as core_server:
+                from core.tests.authority_fixture import client_for
+                core_client=client_for(core_server)
+                svc = share_intake(SnapshotStore(tmp / "si"), SECRET, "http://127.0.0.1", core_client,
                                           chat=FakeChat(FIXTURE_REPLY), fetch=lambda url, proxy: PAGE)
                 stop = threading.Event()
                 port = _free_port()
@@ -1142,10 +1146,10 @@ class CrossBoundarySmoke(unittest.TestCase):
                 self.assertEqual([r["outcome"] for r in applied["results"]], ["created"] * 4)
                 again = mcp("share_intake_apply", args)
                 self.assertEqual([r["outcome"] for r in again["results"]], ["duplicate"] * 4)
-                ctx = CoreClient(core_sock).tool("get_context", {})
+                ctx = core_client.tool("get_context", {})
                 self.assertEqual([i["subject_key"] for i in ctx["data"]["items"]], ["cuhk_exchange"])
                 self.assertEqual(ctx["data"]["items"][0]["source"], "share_intake")
-                tasks = CoreClient(core_sock).tool("get_tasks", {})["data"]
+                tasks = core_client.tool("get_tasks", {})["data"]
                 titles = [t["title"] for group in tasks.values() for t in group]
                 self.assertEqual(titles, ["10 月 2 日前提交成绩单"])
                 stop.set()

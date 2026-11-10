@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import client_for
 """Response-only 1.1 at actual Core socket and MCP reader boundaries."""
 import copy
 import json
@@ -65,8 +66,8 @@ class ResponseTransportTests(unittest.TestCase):
         self.server = CoreServer(root+'/core.db', root+'/blobs', root+'/core.sock')
         self.server.start()
         self.addCleanup(self.server.stop)
-        self.client = CoreClient(root+'/core.sock')
-        self.dispatcher = mcp.CoreDispatcher(root+'/core.sock')
+        self.client = client_for(self.server)
+        self.dispatcher = mcp.CoreDispatcher(root+'/core.sock', binding_ref=self.client.binding_ref)
 
     def test_all_eight_socket_server_client_and_mcp_outcomes(self):
         for status in CAPABILITY_STATUSES:

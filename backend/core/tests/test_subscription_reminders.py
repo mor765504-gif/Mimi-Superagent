@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 """No provider calls: real SQLite/jobs, injected notification transport only."""
 import json
 import unittest
@@ -145,7 +146,7 @@ class Reminders(SubscriptionFixture, unittest.TestCase):
         self.provider_observation(a['asset_id'], kind='balance', original_value=None, original_currency=None,
                          verification='unavailable', source_type='official_api', request_key='down', external_id='down')
         self.worker(lambda p: self.fail('latest unavailable must hide previous low balance'))
-        ctx = ToolContext(lambda: open_reader(self.root/'db'), {}, now=lambda: NOW)
+        ctx = ToolContext(lambda: open_reader(self.root/'db'), {}, now=lambda: NOW, **trusted_tools())
         latest = call_tool('get_subscriptions', {}, ctx)['data']['assets'][0]['latest_observations']['balance']
         self.assertEqual(latest['verification'], 'unavailable')
         self.assertIsNone(latest['original_value'])

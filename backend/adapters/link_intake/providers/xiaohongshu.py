@@ -295,7 +295,7 @@ class XiaohongshuProvider:
             deadline = min(deadline,provider_end); snapshot = min(snapshot,provider_end)
         if deadline <= start: raise ProviderResolutionError('unavailable')
         guard = _PageTransport(fetcher.transport)
-        reader = SecureFetcher(fetcher.root, resolver=fetcher.resolver, transport=guard, clock=clock,
+        reader = SecureFetcher(fetcher.root, resolver=fetcher.resolver, fake_ip_range=getattr(fetcher, 'fake_ip_range', None), transport=guard, clock=clock,
                                max_bytes=min(fetcher.max_bytes,PAGE_LIMIT), max_redirects=fetcher.max_redirects,
                                deadline=fetcher.deadline)
         if reader.root_identity != fetcher.root_identity: raise ProviderResolutionError('unavailable')

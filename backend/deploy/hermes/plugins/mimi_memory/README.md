@@ -157,7 +157,36 @@ Every non-primary context is read-only. A foreign turn author or bot cannot writ
 
 Initialization reads each permitted read scope once through
 `get_memory_snapshot`. The prompt is at most 2000 characters, with all scope
-revisions before truncated facts. An oversized metadata header fails closed.
+revisions before selected whole facts. An oversized metadata header fails closed.
+The current host `on_turn_start` message ranks facts across all read scopes:
+normalized Latin words/entity names, overlapping Chinese character pairs and
+exact path/file tokens supply deterministic lexical relevance; importance then
+breaks ties, followed by scope, subject and version. Repeated terms do not boost
+the score. This is a lexical selector, not semantic retrieval or a confidence
+estimate. Lifecycle and access recency are not relevance/confidence signals.
+No omitted fact is closed, evicted or rewritten.
+
+The query belongs to this bound provider instance and current session. Every
+session switch, reset and rewind clears it. `prefetch` and `queue_prefetch` stay
+inert; they cannot overwrite the current query or put a second fact body into
+Hermes' per-turn `ext_prefetch_cache`. Facts continue through the existing
+per-request system-prompt refresh, including a tool's same-turn withdrawal.
+There is no selection cache keyed only by revision: expiry may change the valid
+fact set without changing that revision.
+
+Each selected record includes scope, subject, summary, source, source reference,
+version and importance within the same 2000-character total budget. The JSON
+header includes `selection.partial`, selected count and `omitted.budget` count.
+Host code can call `selection_report()` for the current detailed selected and
+omitted references, lexical scores and selection/omission reasons. The report
+contains no summaries or query text, is not persisted, and is not a model tool.
+Its subject/source metadata remains scoped and is revalidated on every access;
+an unavailable scope or unknown write readback yields an empty `unavailable`
+report instead of stale references. `complete` means every fact in the current
+authorized snapshot fits, not that all possible knowledge was retrieved.
+Only budget omissions are reported: Core has already removed expired and
+historical facts, so the selector does not invent per-row expiry reasons.
+
 Write receipt handling refreshes the affected scope and rebuilds the prompt, so
 same-session remember/correct/forget changes appear in the next-turn prompt.
 If post-write refresh fails, the receipt is retained with `revision: null`, the
@@ -232,6 +261,10 @@ Inherited pinned ABC hooks are inert: `prefetch` returns `""`, `on_pre_compress`
 returns `""`, `backup_paths` returns `[]`; `sync_turn`, `queue_prefetch`,
 `on_session_end`, `on_memory_write`, `on_delegation`, and `shutdown` do nothing.
 No background review/extraction or legacy `MEMORY.md`/`USER.md` read is performed.
+The provider still advertises checkpoint API v1 through the pinned ABC. No
+compression checkpoint or automatic transcript-to-fact extraction is introduced;
+a future v2 implementation needs an agreed durable working-state object and
+withdrawal contract before it can enable checkpoint-required compression.
 
 The genuine `plugins.memory` loader discovers bundled providers, then
 `$HERMES_HOME/plugins/<name>/`, opt-in project plugins, then entry points.

@@ -88,7 +88,7 @@ def _allowlist():
     # Neither source_root nor an artifact supplies an ownership manifest.
     compiler = _path(Path(__file__).absolute().parents[2]/'deploy/mimi_cli/payload.py')
     tree = ast.parse(_read(compiler), filename='payload.py')
-    wanted = {'CLI_FILES', 'PLUGIN_FILES', 'STUDENT_FILES', 'FOUNDATION_CORE_FILES', 'REGISTERED_CORE_FILES',
+    wanted = {'INVOCATION_FILES', 'CLI_FILES', 'PLUGIN_FILES', 'STUDENT_FILES', 'FOUNDATION_CORE_FILES', 'REGISTERED_CORE_FILES',
               'LARK_STATUS_FILES', 'NOTIFY_FILES', 'WECOM_CARD_FILES', 'DISTRIBUTION_FILES'}
     values = {}
     def literal(node):
@@ -126,6 +126,8 @@ def _preflight(root, names):
 
 _PRIVATE_PARTS = frozenset(('.env', '.ssh', '.hermes', 'persona', 'vps', 'secrets',
                             'credentials.json', 'session.json', 'production-evidence'))
+_PUBLIC_PERSONA_BUILDER = 'deploy/hermes/persona/build.py'
+_PUBLIC_PERSONA_DIRECTORY = 'deploy/hermes/persona'
 _CONTENT_RULES = (
     ('private_key', re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----')),
     ('credential_token', re.compile(rb'\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{50,}|AKIA[A-Z0-9]{16}|xox[baprs]-[A-Za-z0-9-]{20,})\b')),
@@ -148,7 +150,9 @@ def scan_extracted(root, expected_relative_paths):
                 child = _path(child)
                 name = child.relative_to(root).as_posix()
                 info = child.stat()
-                if any(p.lower() in _PRIVATE_PARTS for p in child.relative_to(root).parts):
+                public_builder_path = ((stat.S_ISDIR(info.st_mode) and name == _PUBLIC_PERSONA_DIRECTORY) or
+                                       (stat.S_ISREG(info.st_mode) and name == _PUBLIC_PERSONA_BUILDER))
+                if any(p.lower() in _PRIVATE_PARTS for p in child.relative_to(root).parts) and not public_builder_path:
                     raise ValueError('private_overlay_path')
                 if stat.S_ISDIR(info.st_mode):
                     if name not in allowed_directories:

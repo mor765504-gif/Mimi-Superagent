@@ -39,7 +39,7 @@ test('disposed controller ignores pending replies and prevents new calls', async
 test('mounted consumer submits new selected revision while old is pending', async () => {
   const previous=globalThis.FormData;
   globalThis.FormData=class {constructor(target){this.target=target} get(name){return name==='question'?this.target.value:null}};
-  const listeners=new Map(); const root={innerHTML:'',addEventListener:(k,f)=>listeners.set(k,f),removeEventListener:k=>listeners.delete(k),querySelectorAll:()=>[]};
+  const listeners=new Map(); const root={ownerDocument:{documentElement:{lang:'en'}},innerHTML:'',addEventListener:(k,f)=>listeners.set(k,f),removeEventListener:k=>listeners.delete(k),querySelectorAll:()=>[]};
   const a=deferred(), b=deferred(), calls=[];
   try {
     const c=mountAnswers(root,{ask:r=>{calls.push(r);return calls.length===1?a.promise:b.promise}}, {revision:'r1',newKey:()=> 'key'});
@@ -47,7 +47,7 @@ test('mounted consumer submits new selected revision while old is pending', asyn
     submit('old'); c.setRevision('r2'); submit('new'); submit('duplicate');
     assert.deepEqual(calls,[{question:'old',revision:'r1'},{question:'new',revision:'r2'}]);
     a.resolve(ok('r1','stale')); await new Promise(r=>setImmediate(r));
-    assert.match(root.innerHTML,/waiting/); assert.doesNotMatch(root.innerHTML,/stale/);
+    assert.match(root.innerHTML,/Processing/); assert.doesNotMatch(root.innerHTML,/stale/);
     b.resolve(ok('r2','current')); await new Promise(r=>setImmediate(r));
     assert.match(root.innerHTML,/current/); assert.match(root.innerHTML,/Current revision: r2/);
     c.dispose(); assert.equal(listeners.size,0);

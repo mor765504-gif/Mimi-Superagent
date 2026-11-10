@@ -164,8 +164,10 @@ class ReleaseTests(unittest.TestCase):
                 self.assertTrue(entered.wait(5),'publisher was not reached')
                 before = snapshot()
                 handler = object.__new__(_RequestHandler)
-                handler.server = SimpleNamespace(store=self.store)
-                result = handler._call_tool(self.store,{'name':'cancel_action','args':{'id':action['id']}})
+                from core.tests.authority_fixture import trusted_tools
+                auth=trusted_tools()
+                handler.server = SimpleNamespace(store=self.store,owner_server=SimpleNamespace(tool_authority=auth['authority'],moodle_gateway=None))
+                result = handler._call_tool(self.store,{'name':'cancel_action','args':{'id':action['id']},'binding_ref':auth['binding_ref']})
                 self.assertEqual(result['status'],'ok')
                 self.assertFalse(result['data']['applied'])
                 self.assertEqual(result['data']['reason'],'execution_in_progress')

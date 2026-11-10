@@ -115,7 +115,7 @@ class UI26NativeSource:
                 ref=None, issued=claims['issued'], expires=claims['expires'], deadline=monotonic()+lifetime))
         return dict(binding)
 
-    def validate_ref(self, row, ref):
+    def validate_ref(self, row, ref, *, finance_approval=None):
         selection = row['ui26_native']['selection']
         identity, _ = self.current(selection)
         try:
@@ -126,10 +126,31 @@ class UI26NativeSource:
                 upload = self.materials._row(scope, key)
                 if (obj.kind != 'original' or obj.mime != 'application/pdf' or
                     obj.source_ref != dict(surface='ui26-attachments',session_id=selection['session_id'],request_key=key) or
-                    upload['status'] not in ('registered','bound') or json.loads(upload['material_ref']) != ref or
+                    upload['status'] not in ('registered','bound','cancelled') or json.loads(upload['material_ref']) != ref or
                     upload['content_sha256'] != obj.sha256):
                     raise ValueError('attachment_mismatch')
-                raw = self.materials._read_original(obj, scope)
+                if upload['status']=='cancelled':
+                    # Only signed current source/approval callers reach here;
+                    # the receipt establishes provenance, never permission.
+                    self.check_policy(row)
+                    approval=finance_approval or row['ui26_native'].get('approval_event')
+                    if not isinstance(approval,dict) or not str(approval.get('event_id','')).startswith('ui26-action:'):
+                        raise PermissionError('current_finance_read_scope_required')
+                    selected=dict(selection,event_id=approval['event_id'])
+                    _,_,intent=self.finance_action(selected,approval)
+                    if intent['action']!='read' or intent['material_ref']!=ref:
+                        raise PermissionError('current_finance_read_scope_required')
+                    from deploy.mimi_cli.enterprise_native_context import _decode_projection
+                    from assisthub_core.enterprise_auth.policy import Policy
+                    from adapters.multimodal.ui26_materials import accepted_finance_source
+                    projection=_decode_projection(self.bindings.read(row))
+                    if projection is None or not Policy(type('A',(),{'current':lambda _:projection.authority})()).authorize(
+                            domain=projection.binding.customer,role=projection.role,object_kind='financial_document',
+                            object_id=intent['document_id'],action='read',now=datetime.now(timezone.utc)).allowed:
+                        raise PermissionError('current_finance_read_scope_required')
+                    _,_,raw=accepted_finance_source(self.materials,scope,key,projection.binding.customer,pages=intent['pages'])
+                else:
+                    raw = self.materials._read_original(obj, scope)
                 if len(raw) != upload['bytes'] or hashlib.sha256(raw).hexdigest() != obj.sha256:
                     raise ValueError('attachment_bytes_mismatch')
         except Exception as error:
@@ -193,7 +214,7 @@ class UI26NativeSource:
             _, _, intent = self.finance_action(selection, event)
             if intent['action'] != 'read' or intent['material_ref'] != ref:
                 raise PermissionError('current_finance_read_scope_required')
-        self.validate_ref(row, ref)
+        self.validate_ref(row, ref, finance_approval=event)
         self.check_policy(row)
         if row['ui26_native']['ref'] not in (None, ref):
             raise PermissionError('ui26_original_already_selected')

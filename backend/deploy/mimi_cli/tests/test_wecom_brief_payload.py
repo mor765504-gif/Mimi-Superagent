@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 import unittest
 
 from deploy.mimi_cli.payload import payload
@@ -55,17 +56,49 @@ print(json.dumps({'text': text, 'origins': [cli.__file__, wecom_markdown.__file_
 
     def test_installed_brief_core_socket_host_consumer_terminal_readback(self):
         """Installed producer/reconciler; gateway consumer is a separate host service."""
-        import os
-        from assisthub_core.server import CoreServer
         root = self.base/'install'
         for target, content in payload(root, 'synthetic').items():
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
-        previous = Path.cwd()
-        os.chdir(self.base)
-        self.addCleanup(os.chdir, previous)
-        server = CoreServer(self.base/'core.sqlite3', self.base/'blobs', 'core.sock')
-        server.start(); self.addCleanup(server.stop)
+        # The isolated installed host issues the reference. No repository helper
+        # or second SQLite writer is loaded into the installed runtime.
+        startup = """
+import json, sys
+from pathlib import Path
+app, base = map(Path, sys.argv[1:3])
+sys.path[:0] = [str(app/'core'), str(app)]
+from assisthub_core.server import CoreServer
+from assisthub_core.tools.authority import bind_local_client, HostIdentity, BRIEF_INPUTS
+server = CoreServer(base/'core.sqlite3', base/'blobs', 'core.sock')
+identity = HostIdentity(server.tool_owner_ref, 'default', 'fixture-account', server.tool_scope, 1)
+allowed = frozenset((*BRIEF_INPUTS, 'get_brief'))
+client = bind_local_client(server, current=lambda: identity, permits=lambda i,d,o: o in allowed)
+server.start()
+try:
+    (base/'binding.tmp').write_text(json.dumps({'ref': client.binding_ref,
+        'authority_origin': sys.modules['assisthub_core.tools.authority'].__file__}))
+    (base/'binding.tmp').chmod(0o600)
+    (base/'binding.tmp').replace(base/'binding.json')
+    sys.stdin.read()
+finally:
+    server.stop()
+"""
+        host = subprocess.Popen([sys.executable, '-I', '-B', '-c', startup,
+            str(root/'app'), str(self.base)], cwd=self.base,
+            env=dict(PATH='/usr/bin:/bin', HOME=str(self.base), TMPDIR=str(self.base)),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        def stop_host():
+            stdout, stderr = host.communicate('', timeout=10)
+            self.assertEqual(host.returncode, 0, stdout+stderr)
+        self.addCleanup(stop_host)
+        for _ in range(500):
+            if (self.base/'binding.json').exists() or host.poll() is not None:
+                break
+            time.sleep(.01)
+        self.assertIsNone(host.poll(), 'installed Core exited before readiness')
+        binding = json.loads((self.base/'binding.json').read_text())
+        self.assertEqual(Path(binding['authority_origin']),
+                         root/'app/core/assisthub_core/tools/authority.py')
         self.installed_roundtrip(root, use_socket=True)
 
     def test_installed_brief_fixture_core_host_consumer_terminal_readback(self):
@@ -98,7 +131,8 @@ from assisthub_core.core_protocol import CoreClient
 class FixtureCore:
     def tool(self, name, args=None):
         return {'status':'unavailable', 'data':{'revision':'a'*64}}
-core = CoreClient('core.sock') if sys.argv[3]=='socket' else FixtureCore()
+core = (CoreClient('core.sock', binding_ref=json.loads((base/'binding.json').read_text())['ref'])
+        if sys.argv[3]=='socket' else FixtureCore())
 result = run_brief(core, WecomOutboxNotifier(base/'spool', source='lark_status'),
     StateStore(base/'state.json'), 'owner', datetime(2026,10,23,0,15,tzinfo=timezone.utc))
 print(json.dumps({'result':result, 'state':json.loads((base/'state.json').read_text()),

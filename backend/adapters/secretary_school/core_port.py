@@ -141,10 +141,10 @@ class LearningCorePort:
 
 class MoodleCorePort:
     """Core-process-only P0 dispatch. No socket, selectable owner or write port."""
-    def __init__(self, core, *, owner):
+    def __init__(self, core, *, owner, binding_ref=None):
         if not owner or core.moodle_gateway_owner_ref != owner:
             raise ValueError('school_moodle_owner_mismatch')
-        self.core, self.owner = core, owner
+        self.core, self.owner, self.binding_ref = core, owner, binding_ref
 
     def call(self, name, args):
         from .mcp_server import MOODLE_TOOLS, TOOLS, _validate
@@ -153,7 +153,12 @@ class MoodleCorePort:
         if name not in MOODLE_TOOLS:
             raise ValueError('unknown_school_moodle_tool')
         _validate(TOOLS[name], args)
-        ctx = registry.ToolContext(reader=lambda: store.open_reader(self.core.store.db_path),
+        identity = self.core.tool_authority.require_tool(self.binding_ref, name)
+        host = self.core.moodle_gateway.host
+        if (identity.principal != self.owner or identity.task_scope != self.core.tool_scope or
+                identity.account != host.get('account_ref') or identity.profile != 'secretary-school'):
+            raise PermissionError('school_moodle_binding_mismatch')
+        ctx = registry.ToolContext(authority=self.core.tool_authority, binding_ref=self.binding_ref, reader=lambda: store.open_reader(self.core.store.db_path),
             env={}, owner_ref=self.owner, scope=self.core.tool_scope,
             moodle_gateway=self.core.moodle_gateway)
         response = registry.call_tool(name, args, ctx)

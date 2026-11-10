@@ -205,7 +205,7 @@ class EnterpriseService:
             enabled = finance and self._native_originals is not None and callable(self.finance_revision_selector) and recovery_storage_ready
             configured.update({'revision_status':enabled,'revision_resume':enabled})
         if self._native_originals is not None:
-            configured.update({name:any(key[0]==selector for key in self._original_mappings) for name in
+            configured.update({name:(any(key[0]==selector for key in self._original_mappings) or any(key[0]==selector for key in self._revision_sources)) for name in
                                ('original_open','original_read','original_release')})
         result = {}
         for operation, available in configured.items():
@@ -241,6 +241,8 @@ class EnterpriseService:
             if not check('enterprise', 'context', 'read'):
                 raise ServiceRejected('enterprise_authorization_denied')
             operations = self._operations(request['selector'])
+            meeting_permissions = {op: check('enterprise_meetings', op, 'execute') for op in MEETINGS}
+            permissions = {op: check('enterprise_finance', op, 'execute') for op in FINANCE}
             capabilities = dict(finance=self._capability(operations, ('list_materials', 'get_revision', 'revise')),
                                 meetings=self._capability(operations, ('load_transcript', 'save_transcript')),
                                 browser='unconfigured')
@@ -248,7 +250,8 @@ class EnterpriseService:
                 raise ServiceRejected('enterprise_authorization_denied')
             return dict(version='enterprise-context/1', session_id=binding.session,
                         customer_id=binding.customer, principal_id=binding.principal,
-                        generation=binding.generation, capabilities=capabilities, operations=operations)
+                        generation=binding.generation, capabilities=capabilities, operations=operations,
+                        permissions=dict(finance=permissions, meetings=meeting_permissions))
 
     def open_watch(self, selector):
         from deploy.mimi_cli.enterprise_native_context import NativeEnterpriseIdentityBindings
@@ -264,8 +267,27 @@ class EnterpriseService:
             raise ServiceUnavailable(str(exc)) from exc
 
     def call(self, domain, request):
+        if domain != 'finance':
+            return self._call(domain, request)
+        _fields(request, ('selector', 'operation', 'args'))
+        if request['operation'] not in FINANCE or not isinstance(request['args'], dict) or not _text(request['selector']):
+            raise ContractError('invalid_enterprise_request')
+        from deploy.mimi_cli.invocation_authority import finance_operation
+        try:
+            with finance_operation(self.session_context, request['selector'], request['operation'], self.clock):
+                pass
+            result = self._call(domain, request)
+            with finance_operation(self.session_context, request['selector'], request['operation'], self.clock):
+                pass
+            return result
+        except PermissionError as exc:
+            raise ServiceRejected('current_finance_operation_denied') from exc
+
+    def _call(self, domain, request):
         _fields(request, ('selector', 'operation', 'args'))
         selector, op, args = request['selector'], request['operation'], request['args']
+        if domain not in ('finance','meetings'):
+            raise ContractError('invalid_enterprise_domain')
         if not _text(selector) or not isinstance(args, dict) or not isinstance(op, str) or op not in (FINANCE if domain == 'finance' else MEETINGS):
             raise ContractError('invalid_enterprise_request')
         if domain == 'finance' and op.startswith('import_'):
@@ -310,7 +332,14 @@ class EnterpriseService:
                 from deploy.mimi_cli.enterprise_binding import CurrentPolicyProjection
             except ImportError as exc:
                 raise ServiceUnavailable('enterprise_policy_projection_unconfigured') from exc
-            check = CurrentPolicyProjection(source, binding, Policy, self.clock)
+            document_check = CurrentPolicyProjection(source, binding, Policy, self.clock)
+            from deploy.mimi_cli.invocation_authority import meeting_operation_allowed
+            def operation_allowed():
+                return (document_check('enterprise_finance', op, 'execute') if domain == 'finance'
+                        else meeting_operation_allowed(document_check, op))
+            if not operation_allowed():
+                raise ServiceRejected('current_' + domain + '_operation_denied')
+            check = lambda kind, key, action: operation_allowed() and document_check(kind, key, action)
             self._enforce_lifecycle(domain, op)
             if domain == 'finance' and op in ('original_open','original_read','original_release'):
                 return self._original_call(selector, source, binding, check, op, args)
@@ -387,11 +416,12 @@ class EnterpriseService:
                 except (ValueError,KeyError,TypeError) as exc: raise ContractError('invalid_export') from exc
             if domain == 'finance' and op in ('answer', 'export') and 'document_id' not in args:
                 try:
+                    answer_binding = {}
                     with _transaction(self.store) as conn:
-                        result = self._finance_question(conn, selector, source, binding, check, op, args)
+                        result = self._finance_question(conn, selector, source, binding, check, op, args, answer_binding=answer_binding)
                         self._enforce_lifecycle(domain, op)
                     if op == 'answer' and self.finance_revision_selector is not None:
-                        self._revision_original_after_answer(selector, binding, result['payload'])
+                        self._revision_original_after_answer(selector, binding, result['payload'], answer_binding['digest'])
                     return result
                 except PermissionError as exc:
                     raise ServiceRejected('enterprise_authorization_denied') from exc
@@ -619,7 +649,11 @@ class EnterpriseService:
         with self.session_context(selector) as context:
             if context is None: raise PermissionError('current_enterprise_source_required')
             source,binding=context
-            check=CurrentPolicyProjection(source,binding,Policy,self.clock)
+            operation = 'revision_resume' if resume else 'revision_status'
+            document_check=CurrentPolicyProjection(source,binding,Policy,self.clock)
+            check=lambda kind,key,action: (document_check('enterprise_finance',operation,'execute') and document_check(kind,key,action))
+            if not check('enterprise','context','read'):
+                raise PermissionError('current_finance_operation_denied')
             return self._reconcile_revision_held(selector,source,binding,check,document_id,request_key,material,read_query,processing_query,registry,resume,ref)
 
     def _reconcile_revision_held(self,selector,source,binding,check,document_id,request_key,material,read_query,processing_query,registry,resume,ref,*,lifecycle_op=None):
@@ -735,7 +769,7 @@ class EnterpriseService:
         if lifecycle_op is not None:self._enforce_lifecycle('finance',lifecycle_op)
         self._enforce_lifecycle('finance', 'revise')
 
-    def _revision_original_after_answer(self, selector, binding, payload):
+    def _revision_original_after_answer(self, selector, binding, payload, evidence_digest):
         revision = payload['revision']
         for citation in payload['citations']:
             document = citation['document_id']
@@ -756,7 +790,8 @@ class EnterpriseService:
                 continue
             self.register_original(selector,document_id=document,revision=revision,
                 citation={k:citation[k] for k in ('page','table','row','column')},material=record['material'].to_dict(),
-                read_query=record['read'],processing_query=record['processing'],registry=record['registry'])
+                read_query=record['read'],processing_query=record['processing'],registry=record['registry'],
+                evidence_digest=evidence_digest)
 
     @staticmethod
     def _original_citation(value):
@@ -773,7 +808,7 @@ class EnterpriseService:
     def _original_token(value):
         return type(value) is str and len(value)==32 and all(c in '0123456789abcdef' for c in value)
 
-    def _original_evidence(self, binding, check, document, revision, citation):
+    def _original_evidence(self, binding, check, document, revision, citation, expected_digest=None):
         from assisthub_core.enterprise_finance.answers import SQLiteRevisionReader, answer, evidence_digest
         if not callable(self.finance_key) or not check('financial_document',document,'read'):
             raise PermissionError('enterprise_authorization_denied')
@@ -781,10 +816,13 @@ class EnterpriseService:
             allowed = check('financial_document',request['object']['id'],request['action'])
             return dict(version='c-a/1.0',request=request,outcome='allow' if allowed else 'deny',reason=None if allowed else 'denied')
         with _transaction(self.store) as conn:
-            rows=conn.execute('SELECT binding_json FROM finance_answer_bindings WHERE customer=? AND principal=? AND session=? AND generation=? AND revision=?',
+            rows=conn.execute('SELECT digest,binding_json FROM finance_answer_bindings WHERE customer=? AND principal=? AND session=? AND generation=? AND revision=?',
                 (binding.customer,binding.principal,binding.session,binding.generation,revision)).fetchall()
+            if expected_digest is not None:
+                rows=[row for row in rows if row[0] == expected_digest]
             if len(rows)!=1: raise PermissionError('current_finance_evidence_required')
-            saved=json.loads(rows[0][0])
+            saved=json.loads(rows[0][1])
+            if saved.get('digest') != rows[0][0]: raise PermissionError('current_finance_evidence_required')
             if saved.get('document_id') != document or saved.get('revision') != revision:
                 raise PermissionError('current_finance_evidence_required')
             reader=SQLiteRevisionReader(SQLiteRepository(self.store,caller_owned=True),self.finance_key)
@@ -796,6 +834,20 @@ class EnterpriseService:
                        for fact in evidence['facts'] for s in fact['sources']):
                 raise PermissionError('current_finance_citation_required')
             return saved['digest']
+
+    def _original_cell_evidence(self, selector, source, binding, check, document, revision, citation):
+        if not check('financial_document', document, 'read'):
+            raise PermissionError('enterprise_authorization_denied')
+        with _transaction(self.store) as conn:
+            key = self.finance_key(binding.customer, document)
+            current = conn.execute('SELECT current_revision FROM finance_documents WHERE document_id=?', (key,)).fetchone()
+            if current is None or current[0] != revision or not self._revision_authorized(conn, selector, source, binding, check, document, revision):
+                raise PermissionError('current_finance_revision_required')
+            cells = SQLiteRepository(self.store, caller_owned=True).read_revision(key, revision)
+            matches = [cell for cell in cells if tuple(cell[k] for k in ('page','table','row','column')) == citation]
+            if len(matches) != 1 or matches[0].get('document_id') != key or matches[0].get('revision') != revision:
+                raise PermissionError('current_finance_cell_required')
+            return hashlib.sha256(json.dumps(matches[0], ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
 
     def _original_current(self, selector, source, binding, check, record):
         a=self._native_originals.material_authority
@@ -815,7 +867,10 @@ class EnterpriseService:
         if (a.call('check',record['read'],None) != {'allowed':True} or
                 a.call('processing_release',record['processing'],None) != {'allowed':True}):
             raise PermissionError('current_original_approval_required')
-        if self._original_evidence(binding,check,record['document'],record['revision'],record['citation']) != record['digest']:
+        evidence = (self._original_cell_evidence(selector,source,binding,check,record['document'],record['revision'],record['citation'])
+                    if record.get('evidence_kind') == 'cell' else
+                    self._original_evidence(binding,check,record['document'],record['revision'],record['citation'],record['digest']))
+        if evidence != record['digest']:
             raise PermissionError('current_finance_evidence_required')
         with self.store._lock:
             blob=self.store.conn.execute('SELECT media_type,bytes FROM blobs WHERE sha256=?',
@@ -825,7 +880,7 @@ class EnterpriseService:
             raise PermissionError('current_original_adoption_required')
         return blob[1]
 
-    def register_original(self, selector, *, document_id, revision, citation, material, read_query, processing_query, registry):
+    def register_original(self, selector, *, document_id, revision, citation, material, read_query, processing_query, registry, evidence_digest=None):
         """Trusted host registration; never dispatched by the socket handler."""
         from adapters.capability_contracts import MaterialRef
         from adapters.multimodal.ui26_materials import DocumentRegistry
@@ -855,11 +910,14 @@ class EnterpriseService:
             key=(selector,document_id,revision,point)
             if key in self._original_mappings or len(self._original_mappings)>=128:
                 raise ValueError('original_registration_conflict')
-            check=CurrentPolicyProjection(source,binding,Policy,self.clock)
+            document_check=CurrentPolicyProjection(source,binding,Policy,self.clock)
+            check=lambda kind,key,action: (document_check('enterprise_finance','original_open','execute') and document_check(kind,key,action))
+            if not check('enterprise','context','read'):
+                raise PermissionError('current_finance_operation_denied')
             record={'binding':binding,'native':dict(native),'read':json.loads(json.dumps(read_query)),
                     'processing':json.loads(json.dumps(processing_query)), 'document':document_id,
                     'revision':revision,'citation':point,'material':ref,'registry':registry}
-            record['digest']=self._original_evidence(binding,check,document_id,revision,point)
+            record['digest']=self._original_evidence(binding,check,document_id,revision,point,evidence_digest)
             record['size']=self._original_current(selector,source,binding,check,record)
             def changed(): self._original_invalidate(selector,'authority_changed')
             record['provider']=entry[4]; record['callback']=changed
@@ -897,14 +955,22 @@ class EnterpriseService:
         if type(args) is not dict: raise ContractError('invalid_original_arguments')
         a=self._native_originals.material_authority
         if op=='original_open':
-            _fields(args,('document_id','revision','citation'))
+            cell_mode = set(args) == {'document_id','revision','citation','evidence_kind'} and args['evidence_kind'] == 'cell'
+            if not cell_mode: _fields(args,('document_id','revision','citation'))
             point=self._original_citation(args['citation'])
             if not self._original_identifier(args['document_id']) or not self._original_identifier(args['revision']):raise ContractError('invalid_original_arguments')
-            record=self._original_mappings.get((selector,args['document_id'],args['revision'],point))
+            if cell_mode:
+                record=self._revision_sources.get((selector,args['document_id'],args['revision']))
+                if record is not None:
+                    record=dict(record,revision=args['revision'],citation=point,evidence_kind='cell')
+                    record['digest']=self._original_cell_evidence(selector,source,binding,check,args['document_id'],args['revision'],point)
+            else:
+                record=self._original_mappings.get((selector,args['document_id'],args['revision'],point))
             if record is None: raise ServiceUnavailable('enterprise_original_material_unconfigured')
             if len(self._original_handles)>=128: raise ServiceUnavailable('enterprise_original_handles_full')
             try:
-                self._original_current(selector,source,binding,check,record)
+                size = self._original_current(selector,source,binding,check,record)
+                if cell_mode: record['size'] = size
                 query=record['processing']; ticket=a.processing._ticket(query['ticket'],query['binding'])
                 if ticket is None:raise PermissionError('current_original_approval_required')
                 current=source.current()
@@ -1003,7 +1069,7 @@ class EnterpriseService:
             self._original_drop(token)
             raise ServiceRejected('current_original_authority_required') from exc
 
-    def _finance_question(self, conn, selector, source, binding, check, op, args):
+    def _finance_question(self, conn, selector, source, binding, check, op, args, *, answer_binding=None):
         from assisthub_core.enterprise_finance.answers import SQLiteRevisionReader, AnswerProvider, answer, evidence_digest
         from assisthub_core.enterprise_finance.exports import ExportProvider, export
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -1049,6 +1115,8 @@ class EnterpriseService:
                               revision=args['revision'], fact_ids=selection['fact_ids'])
             if len(saved) != 1 or evidence_digest(evidence) != saved[0]['digest']:
                 raise ValueError('answer_evidence_changed')
+            if answer_binding is not None:
+                answer_binding.update(saved[0])
             result = dict(revision=args['revision'], answer=selection['answer'],
                           citations=[source for fact in evidence['facts'] for source in fact['sources']])
             action = 'read'

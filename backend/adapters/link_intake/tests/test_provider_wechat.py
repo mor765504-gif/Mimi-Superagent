@@ -30,7 +30,7 @@ from adapters.link_intake.service import LinkIntakeService, ProviderRegistry
 from assisthub_core.core_protocol import CoreClient
 from assisthub_core.server import CoreServer
 
-SCRATCH = Path('/private/tmp/ah-qle-weid9')
+SCRATCH = Path(tempfile.gettempdir())
 FIXTURES = Path(__file__).parent / 'fixtures' / 'wechat'
 ARTICLE_URL = 'https://mp.weixin.qq.com/s/synthetic_article'
 IMAGE_URL = 'https://mmbiz.qpic.cn/mmbiz_png/synthetic/0?wx_fmt=png&from=appmsg'
@@ -173,9 +173,7 @@ class ParserTests(unittest.TestCase):
 
 class WeChatHTTPTests(unittest.TestCase):
     def setUp(self):
-        SCRATCH.mkdir(mode=0o700, parents=True, exist_ok=True)
-        (SCRATCH / 'tmp').mkdir(mode=0o700, exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(dir=SCRATCH / 'tmp')
+        self.temp = tempfile.TemporaryDirectory(dir=SCRATCH)
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.stage = self.root / 'stage'
@@ -380,7 +378,8 @@ class WeChatHTTPTests(unittest.TestCase):
         resolved = self.service.resolve(ARTICLE_URL)
         self.routes[IMAGE_URL] = (403, b'denied', {})
         fetched = self.service.fetch(resolved.result, ['article', 'image_001'])
-        self.assertEqual([r.status for r in fetched], ['ok', 'failed'])
+        self.assertEqual([r.status for r in fetched], ['ok', 'needs_authorization'])
+        self.assertEqual(fetched[1].reason, 'http_access_denied')
         self.assertTrue(all(r.original is None for r in fetched))
         self.assertEqual(len(self.service._staged), 1)
         row = self.service._staged[fetched[0].result]

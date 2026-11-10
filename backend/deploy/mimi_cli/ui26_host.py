@@ -196,6 +196,7 @@ def prepare_native_sources(root):
     The caller supplies a disposable copy and the marker, never a production root.
     """
     from deploy.hermes import ui26_message_identity as identity
+    from deploy.hermes import patch_hermes_ui26_native_turn as native_turn
     from deploy.hermes import patch_hermes_memory_prompt as memory
     from deploy.hermes import patch_hermes_approval as approval
     from deploy.hermes import ui26_connections_bridge as connections
@@ -203,12 +204,22 @@ def prepare_native_sources(root):
     if not (root/'.ui26-isolated-native').is_file():
         raise ValueError('explicit_isolated_native_source_marker_required')
     paths = ('gateway/platforms/api_server.py', 'agent/turn_finalizer.py', 'agent/turn_context.py')
-    planned = identity.patched_sources({path: (root/path).read_text() for path in paths})
+    planned = identity.patched_sources({path: native_turn.unpatch((root/path).read_text()) if path.endswith('api_server.py') else (root/path).read_text() for path in paths})
     planned['gateway/platforms/api_server.py'] = approval.patch_native_session_source(planned['gateway/platforms/api_server.py'])
     planned['agent/turn_context.py'] = memory.patched_source(planned['agent/turn_context.py'])
+    from deploy.hermes.patch_hermes_orchestration_input import EDITS as INPUT_EDITS
+    original, guarded = INPUT_EDITS['agent/tool_executor.py'][0]
+    approved_line = '        return _run_with_activity_heartbeat(agent, ref.name, lambda: execute(ref.args) if ref.name == "terminal" else _ui26_outer_effect(lambda: execute(ref.args)))'
+    combined = '\n'.join('    '+line if line else line for line in guarded.split('\n'))
+    combined = combined.replace('return execute(ref.args)', 'return execute(ref.args) if ref.name == "terminal" else _ui26_outer_effect(lambda: execute(ref.args))')
+    def approval_executor(source):
+        if combined in source:
+            if source.count(combined) != 1: raise ValueError('duplicate_composed_input_guard')
+            source = source.replace(combined, approved_line, 1)
+        return approval.patch_native_executor_source(source)
     for path, patch in (
         ('gateway/platforms/api_server_runs.py', approval.patch_native_runs_source),
-        ('agent/tool_executor.py', approval.patch_native_executor_source),
+        ('agent/tool_executor.py', approval_executor),
         ('tools/approval_gateway_wait.py', approval.patch_native_waiter_source),
         ('tools/terminal_tool.py', approval.patch_native_terminal_source),
     ):
@@ -235,13 +246,47 @@ def prepare_native_sources(root):
         planned['cron/scheduler.py']=_with_proactive(planned['cron/scheduler.py'])
     for path, source in planned.items():
         compile(source,path,'exec')
+    from deploy.hermes.patch_hermes_orchestration_native import patch as orchestration_patch, CHANGES
+    with tempfile.TemporaryDirectory(prefix='ui26-orchestration-plan-', dir='/tmp') as directory:
+        staged = Path(directory)
+        for path in CHANGES:
+            target = staged/path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text((root/path).read_text())
+        orchestration_patch(staged)
+        for path in CHANGES:
+            planned[path] = (staged/path).read_text()
+    # The input patch must see already-planned approval bytes for shared files.
+    # Stage all seams before writing anything to the owned source tree.
+    from deploy.hermes.patch_hermes_orchestration_input import apply_patch as input_patch, EDITS
+    with tempfile.TemporaryDirectory(prefix='ui26-input-plan-', dir='/tmp') as directory:
+        staged = Path(directory)
+        for path in EDITS:
+            target = staged/path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # Use an isolated syntactic sentinel for the shared approval seam;
+            # combine the two exact patches below without weakening either guard.
+            target.write_text('def sentinel(agent, ref, execute):\n' + original + '\n' if path == 'agent/tool_executor.py' else (planned[path] if path in planned else (root/path).read_text()))
+        input_patch(staged)
+        for path in EDITS:
+            if path == 'agent/tool_executor.py':
+                source = planned[path]
+                if source.count(approved_line) != 1: raise ValueError('unsupported_combined_executor_seam')
+                planned[path] = source.replace(approved_line, combined, 1)
+            else:
+                planned[path] = (staged/path).read_text()
+    planned['gateway/platforms/api_server.py'] = native_turn.patched_source(planned['gateway/platforms/api_server.py'])
+    planned['gateway/platforms/api_server_runs.py'] = native_turn.patched_runs_source(planned['gateway/platforms/api_server_runs.py'])
+    planned['ui26_native_turn.py'] = Path(native_turn.__file__).with_name('ui26_native_turn.py').read_text()
+    for path, source in planned.items():
+        compile(source, path, 'exec')
     for path, source in planned.items():
         (root/path).write_text(source)
     return tuple(planned)
 
 
 def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
-            legacy_scopes=(), tool_env=None, source_objects=None, source_grants=None,
+            legacy_scopes=(), tool_env=None, tool_bindings=None, source_objects=None, source_grants=None,
             feed_providers=None, preference_profiles=None, routine_providers=None,
             routine_bindings=(), memory_grants=(), registry=None, observations=None,
             materials=None, material_registry_factory=None, asr_executor=None, mm_bindings=None, native_asr=None, notification=None, approval=None,
@@ -290,9 +335,19 @@ def compose(core_host, *, lab_root, identity_for, native_for, u01_request,
     service['chat_feedback'] = ChatFeedbackService(store, message_authorizer, clock)
     service['core_host'] = core_host
     # Core's native tools and recovery guard, never a copy of domain algorithms.
-    service['ui26.tool_contexts'] = {scope: ToolContext(
-        lambda: open_reader(store.db_path), dict(tool_env or {}), now=clock,
-        command=store.command) for scope in legacy_scopes}
+    tool_bindings = tool_bindings or {}
+    if set(legacy_scopes) - set(tool_bindings):
+        raise ValueError('current_tool_bindings_required_for_legacy_scopes')
+    from assisthub_core.tools.authority import GuardedWriter
+    service['ui26.tool_contexts'] = {}
+    for scope in legacy_scopes:
+        authority, reference = tool_bindings[scope]
+        current = authority.identity(reference)
+        service['ui26.tool_contexts'][scope] = ToolContext(
+            lambda: open_reader(store.db_path), dict(tool_env or {}), now=clock,
+            command=GuardedWriter(store, authority, reference), authority=authority, binding_ref=reference,
+            owner_ref=current.principal, scope=current.task_scope,
+            memory=core_host.memory.bound_port(owner_ref=current.principal, scope=current.task_scope))
     from assisthub_core.ui26_task_restore import TrackingCore
     service['ui26.task_core'] = TrackingCore({scope: store for scope in legacy_scopes}, clock)
     if registry:
@@ -651,3 +706,46 @@ def _with_proactive(source):
     source=source.replace(_PROACTIVE_OLD,_PROACTIVE_NEW,1)
     compile(source,'cron/scheduler.py','exec')
     return source
+
+
+async def start_native_turn_bridge(core_host, *, services, ports, path, gateway_uid,
+                                   group_gid=None, lineage_verifier=None):
+    """I0 Core lifecycle: await start; retain returned bridge; await close on shutdown.
+
+    A NATIVE_DRAIN_PENDING close error retains in-flight writes: keep Store open
+    and retry close after those handlers finish.
+    services/ports are the SAME scope maps retained by C2 ProfilesHost. Issuer
+    configuration belongs to those Core service constructors, never this bridge.
+    A separate native process calls configure_native_turn_adapter with explicit
+    path/core UID/owner after its adapter/runner exist. No config is discovered.
+    """
+    from assisthub_core.ui26_native_turn_transport import NativeTurnServer
+    if set(services) != set(ports):
+        raise ValueError('exact_existing_scope_ports_required')
+    bridge = NativeTurnServer(core_host.store,
+        {scope: (service, ports[scope]) for scope, service in services.items()},
+        path=path, gateway_uid=gateway_uid, group_gid=group_gid,
+        lineage_verifier=lineage_verifier,
+        socket_recovery=getattr(core_host, 'mimi_socket_recovery', None))
+    return await bridge.start()
+
+
+def configure_native_turn_adapter(adapter, *, path, core_uid, owner, group_gid=None):
+    """I0 native lifecycle, after prepare_native_sources(copy); no key distribution."""
+    from assisthub_core.ui26_native_turn_transport import NativeTurnClient
+    from ui26_native_turn import configure
+    client = NativeTurnClient(path=path, core_uid=core_uid, group_gid=group_gid)
+    configure(adapter, client=client, owner=owner)
+    return client
+
+
+async def start_native_lineage_verifier(*, session_dbs, path, core_uid, group_gid=None):
+    """I0 native-side lifecycle; pass actual per-profile SessionDB instances.
+
+    Core supplies LineageVerifierPort(path=..., native_uid=...) to its existing
+    bridge's lineage_verifier argument. Both paths and UIDs are explicit config.
+    Retain this server and await close during native shutdown.
+    """
+    from ui26_native_turn import NativeLineageServer
+    return await NativeLineageServer(session_dbs=session_dbs, path=path,
+                                    core_uid=core_uid, group_gid=group_gid).start()

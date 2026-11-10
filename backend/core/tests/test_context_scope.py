@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 """Synthetic context scopes and v17 migration; no production state."""
 import sqlite3
 import tempfile
@@ -236,7 +237,7 @@ class ContextScopeTests(unittest.TestCase):
 
     def test_registry_rejects_model_bindings_on_reads_and_writes(self):
         ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW,
-                          self.store.command, owner_ref='alice', scope='shared')
+                          self.store.command, owner_ref='alice', scope='shared', **trusted_tools(principal='alice', scope='shared'))
         for name in ('get_context', 'upsert_context', 'close_context'):
             for binding in ('owner_ref', 'scope'):
                 with self.subTest(name=name, binding=binding):
@@ -252,7 +253,7 @@ class ContextScopeTests(unittest.TestCase):
                                recovery_guard=bind_host_memory(self.store, provision=True))
         ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW,
                           self.store.command, owner_ref='alice', scope='working:t',
-                          memory=memory.bound_port(owner_ref='alice', scope='working:t'))
+                          memory=memory.bound_port(owner_ref='alice', scope='working:t'), **trusted_tools(principal='alice', scope='working:t'))
         r = call_tool('upsert_context', {'subject_key':'s', 'summary':'fixture'}, ctx)
         self.assertTrue(r['data']['applied'])
         self.assertEqual(len(call_tool('get_context', {}, ctx)['data']['items']), 1)
@@ -261,7 +262,7 @@ class ContextScopeTests(unittest.TestCase):
     def test_legacy_registry_writer_callback_cannot_bypass_memory_guard(self):
         def legacy_command(name, args, now):
             return self.store.command(name, args, now)
-        ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW, legacy_command)
+        ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW, legacy_command, **trusted_tools())
         response = call_tool('upsert_context', {'subject_key':'old', 'summary':'fixture'}, ctx)
         self.assertEqual(response['status'], 'unavailable')
         self.assertEqual(response['error'], 'memory_current_authority_unavailable')
@@ -686,7 +687,7 @@ class ContextWithdrawalTests(unittest.TestCase):
                                recovery_guard=bind_host_memory(self.store, provision=True))
         ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW,
                           self.store.command, owner_ref='alice',
-                          memory=memory.bound_port(owner_ref='alice', scope='shared'))
+                          memory=memory.bound_port(owner_ref='alice', scope='shared'), **trusted_tools(principal='alice'))
         for field in ('owner_ref', 'scope'):
             response = call_tool('withdraw_context', {'subject_key':'subject',field:'bob'}, ctx)
             self.assertEqual(response['error'], 'host_bound_context')

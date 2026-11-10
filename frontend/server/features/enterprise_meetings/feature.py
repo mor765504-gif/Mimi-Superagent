@@ -53,6 +53,21 @@ def register(app):
         body = request.json
         if not isinstance(body, dict) or set(body) != fields:
             raise ApiError(400, 'INVALID_FIELDS', 'Invalid meeting request fields')
+        workspace = app.services.get('meeting_workspace')
+        if workspace is not None:
+            try:
+                result = workspace.call(operation, body, identity)
+                if operation in ('confirm_action', 'receipt', 'receipt_by_key'):
+                    return receipt_payload(result, operation, body)
+                return result
+            except PermissionError:
+                raise ApiError(403, 'MEETINGS_DENIED', 'Meeting operation denied') from None
+            except (ValueError, KeyError, TypeError):
+                raise ApiError(400, 'MEETINGS_INVALID', 'Meeting operation rejected') from None
+            except Exception as error:
+                code = getattr(error, 'code', None)
+                status = 403 if code == 'SERVICE_REJECTED' else 400 if code == 'BAD_REQUEST' else 503
+                raise ApiError(status, 'MEETINGS_UNAVAILABLE', 'Meeting operation unavailable') from None
         config = app.services.get('enterprise_meetings')
         if not isinstance(config, dict) or not callable(getattr(config.get('client'), 'call', None)) or not isinstance(config.get('selectors'), dict):
             raise ApiError(503, 'MEETINGS_UNAVAILABLE', 'Trusted meeting host operation is not configured')
@@ -80,6 +95,27 @@ def register(app):
             raise
 
     # The injected host owns the mapping, live authorization and handle lifecycle.
+    @app.route('GET', BASE + '/workspace')
+    def workspace_status(request):
+        service = app.services.get('meeting_workspace')
+        if not callable(getattr(service, 'call', None)):
+            return {'available': False}
+        try:
+            return {'available': True, 'account': service.owner.account, 'sessions': service.available(request.auth)}
+        except PermissionError:
+            raise ApiError(403, 'MEETINGS_DENIED', 'Meeting identity unavailable') from None
+
+    @app.route('POST', BASE + '/workspace/source')
+    def workspace_source(request):
+        service = app.services.get('meeting_workspace')
+        if service is None: raise ApiError(503, 'MEETINGS_UNAVAILABLE', 'Meeting operation unavailable')
+        if request.query or type(request.json) is not dict or set(request.json) != {'session_id'} or type(request.json['session_id']) is not str:
+            raise ApiError(400, 'MEETINGS_INVALID', 'Invalid meeting source')
+        try:
+            return service.select_source(request.auth,request.json['session_id'])
+        except PermissionError:
+            raise ApiError(403, 'MEETINGS_DENIED', 'Meeting source unavailable') from None
+
     # It must fence every read against the current binding and source authority.
     def audio_call(request, operation, args):
         auth = request.auth
@@ -171,6 +207,12 @@ def register(app):
     @app.route('POST', BASE + '/load')
     def load(request):
         return invoke(request, 'load_transcript', {'transcript_id'})
+
+    @app.route('POST', BASE + '/create')
+    def create(request):
+        if 'meeting_workspace' not in app.services:
+            raise ApiError(503, 'MEETINGS_UNAVAILABLE', 'Meeting operation unavailable')
+        return invoke(request, 'create', {'transcript_id', 'segments'})
 
     @app.route('POST', BASE + '/save')
     def save(request):

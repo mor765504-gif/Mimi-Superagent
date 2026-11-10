@@ -119,6 +119,8 @@ def build(core_host, root, state_root, *, host_ports=None, workshop_prepare=Fals
     from deploy.mimi_cli.ui26_host import NativeTransport
     from deploy.hermes.ui26_routines import HermesJobs
     from adapters.multimodal.ui26_materials import HermesMessageReader
+    from assisthub_core.tools.authority import CAPABILITIES, HostAuthority, HostIdentity
+    from assisthub_core.tools.registry import IMPLEMENTED_TOOLS
     state=Path(state_root).resolve()
     state.mkdir(mode=0o700,parents=True,exist_ok=True)
     stage=state/'staging';stage.mkdir(mode=0o700,exist_ok=True)
@@ -132,16 +134,40 @@ def build(core_host, root, state_root, *, host_ports=None, workshop_prepare=Fals
         lambda:datetime.now(timezone.utc),recovery_guard=guard)
     session_db=(host_ports or {}).get('native_session_stores',{}).get(SCOPE)
     native = workshop = None
+    tool_authority = tool_reference = None
     def cleanup():
         with ExitStack() as resources:
             resources.callback(guard.retire)
             if native: resources.callback(native.close)
             if workshop: resources.callback(workshop.close)
+            if tool_reference: resources.callback(tool_authority.revoke, tool_reference)
     try:
         native=NativeProtocol(session_db);client=HermesClient(native.url)
         identities={SELECTOR:dict(AUTH)}
         def resolve(selector):
             return identities.get(selector)
+        # TEST_CONFIGURATION only: this isolated fixture explicitly grants the
+        # finite implemented inventory, never arbitrary names or browser claims.
+        # Reuse the owning CoreServer authority when exposed by the host; the
+        # standalone launcher supplies only a CoreServiceHost around one Store.
+        tool_authority = getattr(core_host, 'tool_authority', None)
+        if tool_authority is None:
+            tool_authority = HostAuthority()
+        tool_identity = HostIdentity(SCOPE[0], SCOPE[1],
+            'isolated-synthetic-fixture-account', 'shared', 1)
+        allowed_tools = frozenset(IMPLEMENTED_TOOLS)
+        allowed_capabilities = frozenset(CAPABILITIES[name] for name in allowed_tools)
+        def current_tool_identity():
+            facts = resolve(SELECTOR)
+            if (facts and facts.get('authenticated') is True and
+                    (facts.get('principal'), facts.get('profile')) == SCOPE):
+                return tool_identity
+            return None
+        tool_reference = tool_authority.register(current=current_tool_identity,
+            permits=lambda identity, domain, operation: (
+                identity == tool_identity and operation in allowed_tools and
+                (domain, operation) in allowed_capabilities),
+            catalog=allowed_capabilities, ttl=3600)
         token=secrets.token_urlsafe(24)
         (state/'browser-session-token').write_text(token);(state/'browser-session-token').chmod(0o600)
         def verify(request):
@@ -165,6 +191,7 @@ def build(core_host, root, state_root, *, host_ports=None, workshop_prepare=Fals
         control=workshop.control
         app=create_application(core_host,root=root,identity_for=resolve,verify_session=verify,**(host_ports or {}),
                 native_for=lambda identity:client,selectors={SCOPE:SELECTOR},legacy_scopes=[SCOPE],
+                tool_bindings={SCOPE:(tool_authority,tool_reference)},
                 source_objects=source_objects,source_grants=source_grants,
                 feed_providers={SCOPE:{'ai_daily':AiDailyProvider.from_file(
                     Path(ui26_feed.__file__).parent/'fixtures/feed_sample.xml')}},

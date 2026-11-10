@@ -321,30 +321,29 @@ def core_tools_list(core_root, python='/usr/bin/python3'):
         return None, 'tools/list failed (exit %d)' % r.returncode
 
 
-# Executed under the requested UID with a clean environment. Only the read-only
-# overview is called; tools/list itself remains the deployed MCP implementation.
+# Executed under the requested UID with a clean environment. Only current
+# read-only discovery is called; tools/list remains the deployed MCP implementation.
 _LIVE_CORE_PROBE = r"""
-import json, os, socket
+import json, os, re, socket
 from assisthub_core.tools import mcp_server as mcp
 from assisthub_core.core_protocol import CoreUnavailable, CoreError
 
 class RecordingClient:
     def __init__(self, client):
         self.client = client
-        self.gates = []
+        self.discoveries = []
         self.failure = None
-    def tool(self, name, args):
-        assert name == 'get_system_overview' and args == {}
+    def tool_discovery(self):
         try:
-            response = self.client.tool(name, args)
+            names = self.client.tool_discovery()
+            if (not isinstance(names, list) or
+                    any(not isinstance(n, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]+', n) for n in names)):
+                raise ValueError('discovery_unobservable')
+            self.discoveries.append(set(names))
+            return names
         except Exception as exc:
             self.failure = exc
             raise
-        gate = response.get('data', {}).get('capabilities', {}).get('moodle_gateway')
-        if response.get('status') not in ('ok', 'unknown') or type(gate) is not bool:
-            raise ValueError('overview_unobservable')
-        self.gates.append(gate)
-        return response
 
 try:
     dispatcher = mcp.build_dispatcher()
@@ -352,23 +351,23 @@ try:
         raise ValueError('fixture_dispatcher')
     client = RecordingClient(dispatcher.client)
     dispatcher.client = client
-    client.tool('get_system_overview', {})
+    client.tool_discovery()
     response = mcp.handle_message({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}, dispatcher)
-    # CoreDispatcher normally swallows gate failures. Never let that turn an
-    # unreachable optional surface into a supposedly complete live list.
+    # MCP suppresses discovery errors into an empty list. Preserve unknown here.
     if client.failure is not None:
         raise client.failure
-    if len(client.gates) != 2 or client.gates[0] != client.gates[1]:
-        raise ValueError('gate_unobservable_or_changed')
-    print(json.dumps({'tools': [t['name'] for t in response['result']['tools']],
-                      'moodle_gateway': client.gates[-1], 'uid': os.getuid()}))
+    if len(client.discoveries) != 2 or client.discoveries[0] != client.discoveries[1]:
+        raise ValueError('discovery_unobservable_or_changed')
+    names = [t['name'] for t in response['result']['tools']]
+    print(json.dumps({'tools': names,
+                      'moodle_tools_granted': bool(set(names) & set(mcp.MOODLE_TOOLS)), 'uid': os.getuid()}))
 except Exception as exc:
     cause = exc.__cause__ if isinstance(exc, CoreUnavailable) else exc
     reason = ('permission_denied' if isinstance(cause, PermissionError) else
               'timeout' if isinstance(cause, socket.timeout) else
               'socket_unavailable' if isinstance(exc, CoreUnavailable) else
               'core_error' if isinstance(exc, CoreError) else
-              'probe_failed: ' + type(exc).__name__)
+              'discovery_unobservable_or_changed')
     print(json.dumps({'reason': reason, 'uid': os.getuid()}))
 """
 
@@ -381,14 +380,17 @@ def probe_receipt(surface, tools=None, reason=None, method=None, **metadata):
                 observed_at=datetime.now(timezone.utc).isoformat(), **metadata)
 
 
-def live_core_probe(core_root, socket_path=None, python='/usr/bin/python3', *, user=None, timeout=20):
-    """Read-only overview + deployed MCP list, never an implicit root/fixture probe.
+def live_core_probe(core_root, socket_path=None, python='/usr/bin/python3', *, user=None, timeout=20, binding_ref=None):
+    """Read-only current discovery + MCP list, never an implicit root/fixture probe.
 
     The caller must bind the gateway's actual socket/interpreter and user. user=None
     uses the current UID for same-UID invocations and isolated protocol tests.
-    This proves a Core surface, not effective Hermes toolsets or native dispatch.
+    binding_ref is an existing trusted host reference, never created by the probe.
+    Without one, discovery remains subject to Core's deny-by-default policy.
+    Nonempty discovery proves current grants, not host configuration or native
+    dispatch. An empty catalog cannot distinguish no grants from invalid authority.
     """
-    method = 'Core socket get_system_overview + deployed MCP tools/list'
+    method = 'Core socket tool_discovery + deployed MCP tools/list'
     metadata = {'requested_user': user, 'uid': None}
     def unknown(reason):
         return probe_receipt('live_core', reason=reason, method=method, **metadata)
@@ -397,6 +399,8 @@ def live_core_probe(core_root, socket_path=None, python='/usr/bin/python3', *, u
     # Ubuntu's runuser lives in /usr/sbin; use only trusted system directories.
     env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'PYTHONPATH': os.path.abspath(core_root),
            'PYTHONDONTWRITEBYTECODE': '1', 'ASSISTHUB_CORE_SOCKET': str(socket_path)}
+    if binding_ref is not None:
+        env['ASSISTHUB_MCP_BINDING_REF'] = binding_ref
     command = [python, '-c', _LIVE_CORE_PROBE]
     if user is not None:
         command = ['runuser', '-u', user, '--'] + command
@@ -420,15 +424,19 @@ def live_core_probe(core_root, socket_path=None, python='/usr/bin/python3', *, u
             # No exception messages or stderr can leak environment/session values.
             reason = data['reason']
             if reason not in ('permission_denied', 'timeout', 'socket_unavailable', 'core_error'):
-                reason = 'overview_or_gate_unobservable'
+                reason = 'discovery_unobservable_or_changed'
             return unknown(reason)
         tools = data['tools']
         if (not isinstance(tools, list) or
                 any(not isinstance(n, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]+', n) for n in tools) or
-                type(data['moodle_gateway']) is not bool):
+                type(data['moodle_tools_granted']) is not bool):
             raise ValueError('surface')
+        # Empty discovery also represents missing/revoked authority. It cannot
+        # establish an observing identity or a global tool-set difference.
+        if not tools:
+            return unknown('empty_or_unauthorized_catalog')
         return probe_receipt('live_core', tools, method=method,
-                             moodle_gateway=data['moodle_gateway'], **metadata)
+                             moodle_tools_granted=data['moodle_tools_granted'], **metadata)
     except (ValueError, KeyError, TypeError, AttributeError):
         return unknown('invalid_probe_response')
 
@@ -458,7 +466,7 @@ def tool_surface_report(declared, declared_why, actual, actual_why, *, live=None
         lines.append('verdict: ' + ('DIFFERENT' if left or right else 'same') + ' (code_declared vs live_core only)')
         lines.append('only code_declared in live_core: ' + ' '.join(left))
         lines.append('only live_core: ' + ' '.join(right))
-        lines.append('# Optional tools retain the deployed dynamic Moodle gate; native visibility is unverified.')
+        lines.append('# Live tools reflect current grants and the dynamic Moodle gate, not configured capabilities; native visibility is unverified.')
     for receipt in (probe_receipt('code_declared', declared, declared_why, 'AST ALLOWED_TOOLS'),
                     probe_receipt('offline_fixture', actual, actual_why, 'MCP tools/list with empty fixtures'),
                     live, native):
@@ -725,7 +733,8 @@ def collect_live(probe_results=None):
     live, problems = {}, []
     receipt = live_core_probe(CORE_CODE_ROOT, os.environ.get('SRE_CORE_PROBE_SOCKET'),
                               python=os.environ.get('SRE_CORE_PROBE_PYTHON', '/usr/bin/python3'),
-                              user=os.environ.get('SRE_CORE_PROBE_USER', 'hermes'))
+                              user=os.environ.get('SRE_CORE_PROBE_USER', 'hermes'),
+                              binding_ref=os.environ.get('ASSISTHUB_MCP_BINDING_REF'))
     live['live/core-tools.json'] = json.dumps({
         'live_core': receipt,
         'native_session': probe_receipt('native_session', reason='native_registry_not_observed', method='NOT_RUN'),

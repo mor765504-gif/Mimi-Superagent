@@ -12,6 +12,8 @@ mcp_servers:
     args: ["-m", "assisthub_core.tools.mcp_server"]
     env:
       PYTHONPATH: /absolute/path/to/assisthub-lean-hermes-tools/core
+      # Private per-process host-issued bearer reference; never a role/model claim.
+      ASSISTHUB_MCP_BINDING_REF: HOST_ISSUED_OPAQUE_REFERENCE
       ASSISTHUB_CORE_SOCKET: "/absolute/path/to/core.sock"
 
 # Feishu / Lark gateway (native Hermes platform adapter -- see

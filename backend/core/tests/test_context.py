@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 """Context registry: one row per subject, request_key replay, close keeps history, the v6 ->
 v7 migration with existing data, and the tools through the registry."""
 import shutil
@@ -85,7 +86,7 @@ class ContextTest(unittest.TestCase):
                                 recovery_guard=bind_host_memory(self.store, provision=True))
         ctx = registry.ToolContext(reader=lambda: st.open_reader(self.tmp / "core.db"), env={},
                                    now=lambda: NOW, command=self.store.command,
-                                   memory=service.bound_port(owner_ref='legacy', scope='shared'))
+                                   memory=service.bound_port(owner_ref='legacy', scope='shared'), **trusted_tools())
         self.assertEqual(registry.call_tool("get_context", {}, ctx)["status"], "empty")
         resp = registry.call_tool("upsert_context", {"subject_key": "plan", "summary": "转向博士申请",
                                                      "lifecycle": "stable", "importance": "high"}, ctx)

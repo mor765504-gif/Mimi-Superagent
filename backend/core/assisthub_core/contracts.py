@@ -13,10 +13,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 CONTRACT_VERSION = "1.0"
-SCHEMA_VERSION = 41  # SQLite canonical schema; ordered deltas recorded in schema_meta
+SCHEMA_VERSION = 42  # SQLite canonical schema; ordered deltas recorded in schema_meta
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {
+    "ASSISTHUB_MCP_BINDING_REF": "Private host-issued current invocation reference; never model or browser context.",
     "ASSISTHUB_MAIL_BINDINGS_FILE": "Optional absolute private host-owned JSON file of finite mail producer grants; absence grants nothing; never model/caller authority.",
     "DEFAULT_P34_KEY_FILE": "Private default host service-key file; not model input.",
     "ASSISTHUB_CORE_HOST_SOCKET": "Optional owner-only socket for trusted learning ingestion and skill releases.",

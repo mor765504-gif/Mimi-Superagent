@@ -28,6 +28,7 @@ def main():
     p.add_argument('--credential-fd',type=int);p.add_argument('--context-length',type=int)
     p.add_argument('--c0-real-source',action='store_true');p.add_argument('--source-url')
     p.add_argument('--links-only',action='store_true')
+    p.add_argument('--local-links',action='store_true')
     p.add_argument('--dependency-root',type=Path)
     a=p.parse_args();stop_check()
     if a.c0_real_source != bool(a.source_url):p.error('C0 real source requires explicit supported URL')
@@ -58,12 +59,13 @@ def main():
         if a.credential_fd is None:p.error('explicit model credential FD required')
         command+=['--model',a.model,'--provider',a.provider,'--base-url',a.base_url,'--credential-fd',str(a.credential_fd),'--context-length',str(a.context_length)]
     if a.c0_real_source: command+=['--c0-real-source','--source-url',a.source_url]
+    if a.local_links: command+=['--local-links']
     if a.dependency_root: command+=['--dependency-root',str(a.dependency_root.resolve())]
     info=dict(state_parent=str(scratch),command=command,fixture_sha256={f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in (text,image)},
         runner_command=[sys.executable,*sys.argv],
         candidate=str(a.candidate.resolve()),backend=str(a.backend.resolve()),native_original=str(a.native_original.resolve()),
         model_boundary='EXPLICIT_FAKE_MODEL_HTTP' if a.fake_model else 'C0_SELECTED_MODEL_FD',
-        source_boundary='C0_REAL_SECURE_FETCHER' if a.c0_real_source else 'CONTROLLED_PUBLIC_FETCH_TRANSPORT_FIXTURE',delivery='NOT_RUN/needs_authorization')
+        source_boundary='REAL_IANA_C1' if a.local_links else ('C0_REAL_SECURE_FETCHER' if a.c0_real_source else 'CONTROLLED_PUBLIC_FETCH_TRANSPORT_FIXTURE'),delivery='NOT_RUN/needs_authorization')
     browser=None;host=None;result=None
     try:
         host_log=(out/'host.log').open('wb')
@@ -94,6 +96,7 @@ def main():
             time.sleep(.1)
         browser_command=['node',str(HERE/'a6_browser.mjs'),str(out),str(reader),str(text),str(image)]
         if a.links_only:browser_command+=['--links-only']
+        if a.local_links:browser_command+=['--local-links']
         info['browser_command']=browser_command
         with (out/'browser.log').open('wb') as log:
             result=subprocess.run(browser_command,env=env,pass_fds=(reader,),stdout=log,stderr=log,timeout=240)
@@ -106,7 +109,7 @@ def main():
                 try:child.wait(30)
                 except subprocess.TimeoutExpired:child.terminate();child.wait(10)
         info['host_exit']=host.returncode if host else None
-        for name in ('native-observation.json','runtime-sources.json','link-error.txt'):
+        for name in ('native-observation.json','runtime-sources.json','link-error.txt','local-cleanup.json'):
             source=scratch/'state'/name
             if source.exists():shutil.copyfile(source,out/name)
         (out/'command.json').write_text(json.dumps(info,indent=2)+'\n')

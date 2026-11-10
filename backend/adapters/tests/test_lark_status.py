@@ -219,6 +219,40 @@ class RunOnceTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
+    def test_cli_private_binding_reads_real_socket_and_denies_missing_or_revoked(self):
+        from assisthub_core.server import CoreServer
+        from assisthub_core.core_protocol import CoreClient, CoreError
+        from core.tests.authority_fixture import client_for
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory(dir='/tmp') as scratch:
+            root = Path(scratch)
+            server = CoreServer(root/'core.db', root/'blobs', root/'core.sock')
+            server.start()
+            try:
+                trusted = client_for(server)
+                clients = []
+                def connect(*args, **kwargs):
+                    client = CoreClient(*args, **kwargs)
+                    clients.append(client)
+                    return client
+                env = {'ASSISTHUB_CORE_SOCKET': str(root/'core.sock')}
+                lark = FakeLark()
+                with patch.object(cli, 'CoreClient', side_effect=connect):
+                    with redirect_stdout(io.StringIO()):
+                        self.assertEqual(cli.main([], env=env, lark=lark,
+                                                  binding_ref=trusted.binding_ref), 0)
+                    self.assertIsInstance(clients[-1].tool('get_system_overview')['data'], dict)
+                    server.tool_authority.revoke(trusted.binding_ref)
+                    for reference in (None, trusted.binding_ref):
+                        with self.subTest(reference='missing' if reference is None else 'revoked'):
+                            with redirect_stdout(io.StringIO()):
+                                cli.main([], env=env, lark=lark, binding_ref=reference)
+                            with self.assertRaises(CoreError):
+                                clients[-1].tool('get_system_overview')
+                self.assertEqual(lark.calls, [])
+            finally:
+                server.stop()
+
     def test_dry_run_touches_neither_lark_nor_state(self):
         tmp = Path(tempfile.mkdtemp())
         try:
@@ -464,13 +498,13 @@ class CoreSocketSmokeTest(unittest.TestCase):
     def test_overview_over_socket_renders(self):
         from adapters.mapping.moodle import map_moodle_assignment
         from assisthub_core import server as srv
-        from assisthub_core.core_protocol import CoreClient
+        from core.tests.authority_fixture import client_for
 
         tmp = Path(tempfile.mkdtemp(dir="/tmp"))
         server = srv.CoreServer(tmp / "core.db", tmp / "blobs", tmp / "core.sock")
         server.start()
         try:
-            client = CoreClient(tmp / "core.sock")
+            client = client_for(server)
             now = datetime.now(timezone.utc)
             client.ingest(map_moodle_assignment(
                 {"externalId": 1, "courseExternalId": "FIT5147", "title": "A1", "url": "https://moodle.invalid/1",
@@ -753,12 +787,12 @@ class D14BriefDeliveryTest(unittest.TestCase):
 
     def test_actual_core_socket_to_consumer_and_real_lark_client_records_core_revision(self):
         from assisthub_core import server as srv
-        from assisthub_core.core_protocol import CoreClient
+        from core.tests.authority_fixture import client_for
         socket_home=Path(tempfile.mkdtemp(dir='/tmp'))
         server=srv.CoreServer(socket_home/'core.db',socket_home/'blobs',socket_home/'core.sock')
         server.start()
         try:
-            core=CoreClient(socket_home/'core.sock')
+            core=client_for(server)
             response=core.tool('get_brief')
             revision=response['data']['revision']
             self.assertEqual(len(revision),64)
