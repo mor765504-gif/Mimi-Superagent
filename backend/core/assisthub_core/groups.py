@@ -183,21 +183,22 @@ class GroupsService:
         return receipt or self._get(conn,rid,owner,profile)
 
     def project(self, resource_id, identity, apply):
-        """Serialize a native metadata projection against current Core state."""
-        owner, profile = _identity(identity)
+        """Reconcile native metadata against current Core revisions outside I/O locks."""
         with self.store._lock:
-            conn = self.store.conn
-            conn.execute('BEGIN')
-            try:
-                item = self._get(conn, _text(resource_id, 'resource_id'), owner, profile)
-                if item['state'] != 'active':
-                    raise GroupError(410, 'GROUP_UNAVAILABLE', 'Resource is not active')
-                apply(item)
-                conn.execute('COMMIT')
-                return item
-            except BaseException:
-                conn.execute('ROLLBACK')
-                raise
+            if self.store.conn.in_transaction:
+                raise RuntimeError('group_projection_requires_outermost_transaction')
+        while True:
+            item = self.call('get', {'resource_id': resource_id}, identity)
+            if item['state'] != 'active':
+                raise GroupError(410, 'GROUP_UNAVAILABLE', 'Resource is not active')
+            apply(item)
+            current = self.call('get', {'resource_id': resource_id}, identity)
+            if current['state'] != 'active':
+                raise GroupError(410, 'GROUP_UNAVAILABLE', 'Resource is not active')
+            if current['version'] == item['version']:
+                return current
+            # Concurrent metadata writes are projected from their latest state.
+            # Native I/O never holds a Core transaction or writer lock.
 
     def dispatch(self, payload, identity, admit):
         """Server-side membership gate at the actual U01 admission boundary."""

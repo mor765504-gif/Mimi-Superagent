@@ -1,0 +1,187 @@
+{
+  "observed_at": "2026-11-10T21:20:13.002234+00:00",
+  "candidate_git_base": "02963441d6fc5b8516a7d11adc9df60796bc7a60",
+  "source_manifest_sha256": "acfb1837be9828c68c6371314607fc29aac2cb3ebe1f8f7f08c47146cc639127",
+  "status": "PASS",
+  "scope": "fixed integrated GenUI replay in foreground native WKWebView; model/native history fixture",
+  "hardware": {
+    "chip": "Apple M6",
+    "cores": 12,
+    "memory_GiB": 16
+  },
+  "cases": [
+    {
+      "size": 10000,
+      "rate": 50,
+      "rawHarnessStatus": "PASS",
+      "numericalStatus": "PASS",
+      "status": "PASS",
+      "eventDOMp95Ms": 18,
+      "activeJobp95Ms": 2,
+      "checks": {
+        "eventDOM50ms": true,
+        "activeJob8ms": true,
+        "coverage102": true,
+        "nativeFramePatchLimit": true,
+        "allPatchTimestampsNative": true,
+        "history200App1": true,
+        "historyUnchanged": true,
+        "fixtureAppContinuity": true,
+        "sandboxPreserved": true,
+        "foreground": true
+      },
+      "cadence": {
+        "callbacks": 131,
+        "distinctTimestamps": 131,
+        "fps": 50.7416081186573,
+        "gapP95Ms": 18,
+        "gapMaxMs": 361
+      }
+    },
+    {
+      "size": 10000,
+      "rate": 200,
+      "rawHarnessStatus": "PASS",
+      "numericalStatus": "PASS",
+      "status": "PASS",
+      "eventDOMp95Ms": 14,
+      "activeJobp95Ms": 2,
+      "checks": {
+        "eventDOM50ms": true,
+        "activeJob8ms": true,
+        "coverage102": true,
+        "nativeFramePatchLimit": true,
+        "allPatchTimestampsNative": true,
+        "history200App1": true,
+        "historyUnchanged": true,
+        "fixtureAppContinuity": true,
+        "sandboxPreserved": true,
+        "foreground": true
+      },
+      "cadence": {
+        "callbacks": 57,
+        "distinctTimestamps": 57,
+        "fps": 61.00217864923747,
+        "gapP95Ms": 18,
+        "gapMaxMs": 18
+      }
+    },
+    {
+      "size": 50000,
+      "rate": 50,
+      "rawHarnessStatus": "PASS",
+      "numericalStatus": "PASS",
+      "status": "PASS",
+      "eventDOMp95Ms": 15,
+      "activeJobp95Ms": 2,
+      "checks": {
+        "eventDOM50ms": true,
+        "activeJob8ms": true,
+        "coverage102": true,
+        "nativeFramePatchLimit": true,
+        "allPatchTimestampsNative": true,
+        "history200App1": true,
+        "historyUnchanged": true,
+        "fixtureAppContinuity": true,
+        "sandboxPreserved": true,
+        "foreground": true
+      },
+      "cadence": {
+        "callbacks": 146,
+        "distinctTimestamps": 146,
+        "fps": 60.06628003314002,
+        "gapP95Ms": 18,
+        "gapMaxMs": 28
+      }
+    },
+    {
+      "size": 50000,
+      "rate": 200,
+      "rawHarnessStatus": "PASS",
+      "numericalStatus": "PASS",
+      "status": "PASS",
+      "eventDOMp95Ms": 13,
+      "activeJobp95Ms": 2,
+      "checks": {
+        "eventDOM50ms": true,
+        "activeJob8ms": true,
+        "coverage102": true,
+        "nativeFramePatchLimit": true,
+        "allPatchTimestampsNative": true,
+        "history200App1": true,
+        "historyUnchanged": true,
+        "fixtureAppContinuity": true,
+        "sandboxPreserved": true,
+        "foreground": true
+      },
+      "cadence": {
+        "callbacks": 56,
+        "distinctTimestamps": 56,
+        "fps": 60.5726872246696,
+        "gapP95Ms": 18,
+        "gapMaxMs": 18
+      }
+    },
+    {
+      "size": 100000,
+      "rate": 50,
+      "rawHarnessStatus": "PASS",
+      "numericalStatus": "PASS",
+      "status": "PASS",
+      "eventDOMp95Ms": 15,
+      "activeJobp95Ms": 2,
+      "checks": {
+        "eventDOM50ms": true,
+        "activeJob8ms": true,
+        "coverage102": true,
+        "nativeFramePatchLimit": true,
+        "allPatchTimestampsNative": true,
+        "history200App1": true,
+        "historyUnchanged": true,
+        "fixtureAppContinuity": true,
+        "sandboxPreserved": true,
+        "foreground": true
+      },
+      "cadence": {
+        "callbacks": 147,
+        "distinctTimestamps": 147,
+        "fps": 60.05758946935418,
+        "gapP95Ms": 18,
+        "gapMaxMs": 27
+      }
+    },
+    {
+      "size": 100000,
+      "rate": 200,
+      "rawHarnessStatus": "PASS",
+      "numericalStatus": "PASS",
+      "status": "PASS",
+      "eventDOMp95Ms": 12,
+      "activeJobp95Ms": 2,
+      "checks": {
+        "eventDOM50ms": true,
+        "activeJob8ms": true,
+        "coverage102": true,
+        "nativeFramePatchLimit": true,
+        "allPatchTimestampsNative": true,
+        "history200App1": true,
+        "historyUnchanged": true,
+        "fixtureAppContinuity": true,
+        "sandboxPreserved": true,
+        "foreground": true
+      },
+      "cadence": {
+        "callbacks": 57,
+        "distinctTimestamps": 57,
+        "fps": 60.54054054054054,
+        "gapP95Ms": 18,
+        "gapMaxMs": 19
+      }
+    }
+  ],
+  "processes_stopped": true,
+  "actual_provider": false,
+  "normal_product_app_continuity": "separate repair in progress",
+  "prior_failed_focus_attempts_retained": true,
+  "user_foreground_window_authorized": true
+}

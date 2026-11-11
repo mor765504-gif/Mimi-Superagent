@@ -78,11 +78,21 @@ class EbookMCPServer:
     async def handle(self, message, *, request_key=None):
         import json
         from assisthub_core.core_protocol import CoreError, CoreUnavailable
+        if not isinstance(message, dict):
+            return {'jsonrpc': '2.0', 'id': None, 'error': {
+                'code': -32600, 'message': 'Invalid request'}}
         mid = message.get('id')
         if 'id' not in message:
             return None
+        method = message.get('method')
+        if not isinstance(method, str):
+            return {'jsonrpc': '2.0', 'id': mid, 'error': {
+                'code': -32600, 'message': 'Invalid request'}}
+        params = message.get('params', {})
+        if not isinstance(params, dict):
+            return {'jsonrpc': '2.0', 'id': mid, 'error': {
+                'code': -32602, 'message': 'Invalid params'}}
         try:
-            method = message['method']
             if method == 'initialize':
                 result = {'protocolVersion': '2024-11-05', 'capabilities': {'tools': {}},
                           'serverInfo': {'name': 'assisthub-ebook-acquire', 'version': '0.1.0'}}
@@ -91,7 +101,6 @@ class EbookMCPServer:
             elif method == 'tools/list':
                 result = {'tools': TOOL_SPECS}
             elif method == 'tools/call':
-                params = message['params']
                 data = dispatch(self.service, params['name'], params.get('arguments', {}),
                                 trusted_request_key=request_key)
                 result = {'content': [{'type': 'text', 'text': json.dumps(data, ensure_ascii=False)}],

@@ -14,6 +14,14 @@ import time
 import uuid
 
 
+def genui_flags(config):
+    flags = config.get('genui_flags', {})
+    if not isinstance(flags, dict):
+        raise ValueError('genui_flags_must_be_object')
+    return {key: flags.get(key) is True for key in
+            ('incremental_rendering', 'local_streaming_interaction', 'motion')}
+
+
 class ProductRuntime:
     def __init__(self, state_root: Path, frontend_root: Path, config_path: Path):
         self.state = Path(state_root).expanduser().resolve()
@@ -25,6 +33,7 @@ class ProductRuntime:
         self.materials_mount = None
         self.monitor_cleanup = None
         self.routine_close_result = None
+        self.genui_repository = None
         self.alive = False
         self.mcp_started = False
         self.environment = {}
@@ -283,7 +292,7 @@ class ProductRuntime:
                 if not facts or run.session_id not in facts.get('allowed_sessions', []):
                     raise PermissionError('approval_session_not_owned')
                 return facts
-            options = dict(legacy_scopes=[scope], tool_bindings={scope:(self.core.tool_authority,self.invocation.reference)},
+            options = dict(services={'genui_flags': genui_flags(config)}, legacy_scopes=[scope], tool_bindings={scope:(self.core.tool_authority,self.invocation.reference)},
                 memory_grants=[dict(principal='owner',profile='default',selector='owner-memory',**grant)],
                 target_role={'native_invocation_audience':'mimi-ui'},
                 genui_capability_provider=lambda auth,sid:dict(channel='ui26', supports_ui=True, supports_app=True),
@@ -333,6 +342,7 @@ class ProductRuntime:
             options['services'].update(calendar_services)
             app, self.ui_cleanup = build(self.core.services, self.frontend, root, config=cfg,
                 application_options=options, application_options_factory=personal_options, current_identity=live_identity)
+            self.genui_repository = app.services['gu_renderer']
             if personal_cleanup is not None:
                 prior_cleanup = self.ui_cleanup
                 def cleanup_personal():
@@ -727,6 +737,10 @@ class ProductRuntime:
             raise
 
     def close(self):
+        # Wake joined UI readers before the existing native/HTTP drain. Node work
+        # already running may finish, but cannot publish into a closed repository.
+        if self.genui_repository is not None:
+            self.genui_repository.close(); self.genui_repository = None
         if self.ingress_drain is not None:
             self.ingress_drain(); self.ingress_drain = None
         # Finish accepted jobs before releasing meeting, UI, kernel or Core ownership.

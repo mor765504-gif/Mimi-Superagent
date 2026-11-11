@@ -195,10 +195,32 @@ def transform(path: str, text: str) -> str:
         text, count = re.subn(r"(\{id:'run',name:')[^']+(')", r"\1演示用户\2", text)
         if count != 1:
             raise ValueError("frontend-profile-shape-changed")
-        text, root_count = re.subn(r'(<div class="oroot">\$\{youSvg\(30\)\}<span><b>)[^<]+(</b>)', r'\1演示用户\2', text)
-        text, greeting_count = re.subn(r'''(const ms=THREADS\[view\]\|\|\[\]; let h=view==='mimi'\?`<div class="hero">\$\{dango\('idle',104,96\)\}<b>)[^<]+(</b>)''', r'\1你好，演示用户\2', text)
-        if root_count != 1 or greeting_count != 1:
+        root_pattern = r'(<div class="oroot">\$\{youSvg\(30\)\}<span><b>)([^<\n]+)(</b>)'
+        roots = list(re.finditer(root_pattern, text))
+        if len(roots) != 1:
             raise ValueError("frontend-display-profile-shape-changed")
+        root = roots[0]
+        # Current source reads the sanitized seat fixture (or runtime identity).
+        # Keep that binding intact. Earlier source embedded a personal label.
+        if root[2] != '${esc(seat("run")?.name||"")}':
+            if any(ch in root[2] for ch in '${}`'):
+                raise ValueError("frontend-display-profile-shape-changed")
+            text = text[:root.start(2)] + "演示用户" + text[root.end(2):]
+
+        legacy_greeting = r'''(const ms=THREADS\[view\]\|\|\[\]; let h=view==='mimi'\?`<div class="hero">\$\{dango\('idle',104,96\)\}<b>)[^<${}`\n]+(</b>)'''
+        # GenUI has two welcome paths. Both contain product copy, while the
+        # intervening incremental-rendering dispatch must survive byte-for-byte.
+        current_greeting = """ const ms=THREADS[view]||[];
+ if(!ctx.fixture&&ctx.genuiFlags?.incremental_rendering&&ms.every(m=>m.presentation_key||m.local_key)){reconcileThreadMessages(ms);return;}
+ let h=view==='mimi'?`<div class="hero">${dango('idle',104,96)}<b>${esc(L('秘秘','Mimi'))}</b><span></span></div>`:'', last=null;"""
+        native_greeting = """else if(!hero){const welcome=doc.createElement('div');welcome.className='hero';welcome.innerHTML=`${dango('idle',104,96)}<b>秘秘</b><span></span>`;thread.append(welcome);}"""
+        if text.count(current_greeting) == 1 and text.count(native_greeting) == 1:
+            if re.search(legacy_greeting, text):
+                raise ValueError("frontend-display-profile-shape-changed")
+        else:
+            text, greeting_count = re.subn(legacy_greeting, r'\1你好，演示用户\2', text)
+            if greeting_count != 1 or 'welcome.innerHTML=' in text:
+                raise ValueError("frontend-display-profile-shape-changed")
     if path == "web/features/preferences/feature.js":
         # Font choice remains; use the existing CSS system fallback without a
         # third-party stylesheet request or imported font distribution.

@@ -98,6 +98,7 @@ def setup(state_root, frontend_root, config_path, kernel_source):
         config_path.parent.mkdir(parents=True, exist_ok=True)
         config = {'version': 1, 'model': 'deepseek-flash', 'provider': 'deepseek', 'provider_key_file': '',
                   'provider_route': {'kind': 'official', 'profiles': ['default', 'ai-daily']},
+                  'genui_flags': {'incremental_rendering': True, 'local_streaming_interaction': True, 'motion': True},
                   'workspace': '', 'ai_daily_feed': 'network', 'kernel_commit': COMMIT}
         _write_private(config_path, json.dumps(config, indent=2)+'\n'); config_created = True
         for name in ('kernel', 'native-tools', 'authority'):

@@ -24,7 +24,12 @@ def adapter_for(app, identity=None):
         if chat is not None and identity is not None:
             dispatcher=chat.config.get('dispatcher')
             projector=(lambda result:dispatcher.project_history(identity,result)) if dispatcher else None
-            sessions=NativeSessions(NativeClientTransport(lambda:chat.client(identity)),projector)
+            profiles = app.services.get('mimi_profiles')
+            if profiles is not None:
+                from server.shared.profiles_host import GroupProfileSessions
+                sessions = GroupProfileSessions(profiles, core, identity, projector)
+            else:
+                sessions=NativeSessions(NativeClientTransport(lambda:chat.client(identity)),projector)
         else:
             sessions=NativeSessions(app.transport)
     return GroupsAdapter(core, sessions, config.get('seats') or seats)

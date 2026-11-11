@@ -33,6 +33,7 @@ from . import card, feed
 LOCAL_TZ = timezone(timedelta(hours=8))
 SEND_FROM, SEND_UNTIL = time(9, 30), time(14, 0)  # later than that, it is no longer the morning news
 MAX_ISSUE_RECORDS = 14
+LARK_DEDUP_SECONDS = 3600
 
 
 def _uuid(*parts):
@@ -108,38 +109,83 @@ def run_daily(fetch_raw, lark, store, chat_id, now=None, test=False,
     now = now or datetime.now(timezone.utc)
     local = now.astimezone(LOCAL_TZ)
     date = local.date().isoformat()
+    target_chats = (list(dict.fromkeys(c.strip() for c in
+                    (chat_id.split(",") if isinstance(chat_id, str) else chat_id) if c.strip()))
+                    if backend == "lark" else [None])
     with store.locked():
         state = store.load()
         state.setdefault("deliveries", [])
         days = state.setdefault("issues", {})
         record = days.get(date)
         if not test:
-            if record and record["outcome"] == "ok":
+            if record and record["outcome"] == "ok" and (
+                    not record.get("targets") or all(record["targets"].get(cid, {}).get("outcome") == "ok"
+                                                     for cid in target_chats)):
                 return {"issue": "already_sent", "date": date}
             if backend == "wecom_webhook" and record and record["outcome"] == "unknown":
                 return {"issue": "unknown", "date": date, "detail": "prior delivery outcome unknown"}
             if not SEND_FROM <= local.time() < SEND_UNTIL:
                 return {"issue": "outside_window", "date": date}
-        try:
-            issues = feed.parse_feed(fetch_raw())
-        except feed.FeedUnavailable as exc:
-            return {"issue": "feed_unavailable", "date": date, "detail": str(exc)}
-        issue = issues[0] if test and issues else next((i for i in issues if i["date"] == date), None)
-        if issue is None:
-            return {"issue": "not_published_yet", "date": date,
-                    "newest": issues[0]["date"] if issues else None}
-        target_chats = ([c.strip() for c in (chat_id.split(",") if isinstance(chat_id, str) else chat_id) if c.strip()]
-                        if backend == "lark" else [None])
+        targets = dict(record.get("targets", {})) if record and backend == "lark" else {}
+        binding = record.get("binding") if record and backend == "lark" and not test else None
+        if not test and backend == "lark" and record and (record.get("outcome") == "unknown"
+                or any(t.get("outcome") == "unknown" for t in targets.values())):
+            if not targets or binding is None:
+                return {"issue": "unknown", "date": date,
+                        "detail": "legacy unknown has no original body binding"}
+        if binding is not None:
+            # send_card serializes with these exact settings. Refuse corrupt or
+            # contradictory stored bytes instead of regenerating an old identity.
+            try:
+                issue = binding["issue"]
+                content = binding["content"]
+                rendered = json.loads(content)
+                if (issue["date"] != date or not isinstance(rendered, dict)
+                        or json.dumps(rendered, ensure_ascii=False) != content):
+                    raise ValueError("invalid original binding")
+            except (KeyError, TypeError, ValueError):
+                return {"issue": "unknown", "date": date, "detail": "invalid original body binding"}
+        else:
+            try:
+                issues = feed.parse_feed(fetch_raw())
+            except feed.FeedUnavailable as exc:
+                return {"issue": "feed_unavailable", "date": date, "detail": str(exc)}
+            issue = issues[0] if test and issues else next((i for i in issues if i["date"] == date), None)
+            if issue is None:
+                return {"issue": "not_published_yet", "date": date,
+                        "newest": issues[0]["date"] if issues else None}
+            rendered = card.render_issue(issue, test=test) if backend == "lark" else None
+            if backend == "lark" and not test:
+                binding = {"issue": issue, "content": json.dumps(rendered, ensure_ascii=False)}
         outcomes = []
         message_ids = []
-        rendered = card.render_issue(issue, test=test) if backend == "lark" else None
         for cid in target_chats:
-            u = record.get("uuid") if (backend == "lark" and record and record.get("outcome") == "unknown") else None
-            u = u or _uuid("ai-daily-test" if test else "ai-daily",
+            prior = targets.get(cid, {}) if backend == "lark" and not test else {}
+            if prior.get("outcome") == "ok":
+                outcomes.append("ok")
+                continue
+            if prior.get("outcome") == "unknown":
+                try:
+                    age = (now - datetime.fromisoformat(prior["at"])).total_seconds()
+                except (KeyError, TypeError, ValueError):
+                    age = LARK_DEDUP_SECONDS
+                if not prior.get("uuid") or not 0 <= age < LARK_DEDUP_SECONDS:
+                    outcomes.append("unknown")
+                    continue
+            u = prior.get("uuid") or _uuid("ai-daily-test" if test else "ai-daily",
                            cid if cid is not None else "wecom_webhook", now.isoformat() if test else date)
+            if backend == "lark" and not test:
+                # Checkpoint each target before sending. Retries retain the first
+                # uncertain attempt time, including after process interruption.
+                targets[cid] = dict(prior, outcome="unknown", uuid=u,
+                                    at=prior.get("at", now.isoformat()))
+                days[date] = dict(record or {}, outcome="unknown", targets=targets, binding=binding,
+                                  at=(record or {}).get("at", now.isoformat()))
+                store.save(state)
+            mid = None
             try:
                 if backend == "lark":
-                    mid = lark.send_card(cid, rendered, u)
+                    mid = lark.send_card(cid, json.loads(binding["content"]) if binding else rendered, u)
                     outcome, detail = "ok", None
                     message_ids.append(mid)
                 else:
@@ -157,17 +203,29 @@ def run_daily(fetch_raw, lark, store, chat_id, now=None, test=False,
                 outcomes.append("rejected")
                 _record(state, now, "test" if test else "issue", "rejected", issue["date"], None, str(exc))
 
-        final_outcome = "ok" if "ok" in outcomes else ("unknown" if "unknown" in outcomes else "rejected")
+            if backend == "lark" and not test:
+                if prior.get("outcome") == "unknown" and outcomes[-1] == "rejected":
+                    # A rejected retry does not settle the earlier lost response.
+                    outcomes[-1] = "unknown"
+                targets[cid].update(outcome=outcomes[-1], message_id=mid)
+                store.save(state)
+
+        final_outcome = "ok" if outcomes and all(o == "ok" for o in outcomes) else ("unknown" if "unknown" in outcomes else "rejected")
         primary_msg_id = message_ids[0] if message_ids else None
         if not test:
             uuid_target = target_chats[0] if target_chats else ""
             if uuid_target is None:
                 uuid_target = "wecom_webhook"
-            days[date] = {"outcome": final_outcome, "at": now.isoformat(),
-                          "uuid": _uuid("ai-daily", uuid_target, date),
+            days[date] = {"outcome": final_outcome, "at": (record or {}).get("at", now.isoformat()),
+                          "uuid": (record or {}).get("uuid") or _uuid("ai-daily", uuid_target, date),
                           "message_id": primary_msg_id}
+            if backend == "lark":
+                days[date]["targets"] = targets
+                days[date]["binding"] = binding
             for old in sorted(days)[:-MAX_ISSUE_RECORDS]:
-                del days[old]
+                if (days[old].get("outcome") != "unknown" and not any(
+                        target.get("outcome") == "unknown" for target in days[old].get("targets", {}).values())):
+                    del days[old]
         store.save(state)
         return {"issue": final_outcome, "date": issue["date"], "test": test,
                 "items": sum(len(s["items"]) for s in issue["sections"])}

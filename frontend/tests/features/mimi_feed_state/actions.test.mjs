@@ -1,4 +1,5 @@
-import test from 'node:test';
+import test, {beforeEach} from 'node:test';
+beforeEach(()=>{const values=new Map();Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)}});});
 import assert from 'node:assert/strict';
 import feature from '../../../web/features/mimi_feed_state/feature.js';
 import { createEvents } from '../../../web/shared/ui/events.js';
@@ -6,7 +7,7 @@ const A = 'feed:bilibili:BV1ednc6jE3j', B = 'feed:ai_daily:article-42', C = 'fee
 const value = (id, version=0, read_at=null, rating=null) => ({ content_id: id, version, read_at, rating, updated_at: null });
 function context(initial, http) {
   const data = { FEED: initial.map(content_id => ({ content_id })) };
-  const ctx = { ...createEvents(), http, slots: {}, root: { ownerDocument: {} },
+  const ctx = { ...createEvents(), auth:{principal:'owner',profile:'default'}, http, slots: {}, root: { ownerDocument: {} },
     prototype: { get: key => data[key], set: (key, v) => data[key] = v, call() {} }, ui: { toast() {} } };
   return ctx;
 }
@@ -96,4 +97,56 @@ test('a newly mounted page reads the same Core authority without local storage',
   await feature.mount(first); await feature.mount(second);
   assert.equal(second.prototype.get('FEED')[0].rate,'down');
   assert.equal(second.prototype.get('FEED')[0].unread,false);
+});
+
+test('lost rating ACK followed by hydrate retries the original command', async () => {
+  const writes=[]; let committed=false;
+  const ctx=context([A],async(path,{body})=>{
+    if(path.endsWith('/get')) return response(value(A,committed?1:0,null,committed?'up':null));
+    writes.push(body);
+    if(!committed){committed=true;throw new Error('lost ACK');}
+    return response(value(A,1,null,'up'));
+  });
+  await feature.mount(ctx);
+  await assert.rejects(feature.actions.rate({id:A,value:'up'},ctx),/lost ACK/);
+  await feature.actions['feed-state-refresh']({},ctx);
+  await feature.actions.rate({id:A,value:'up'},ctx);
+  assert.deepEqual(writes[1],writes[0]);
+  assert.equal(ctx.prototype.get('FEED')[0].rate,'up');
+});
+
+test('confirmed version conflict permits a fresh explicit intent, key conflict preserves the old one',async()=>{
+  for(const code of ['FEED_STATE_CONFLICT','REQUEST_KEY_CONFLICT']){
+    const writes=[];let version=0;
+    const ctx=context([A],async(path,{body})=>{
+      if(path.endsWith('/get'))return response(value(A,version,null,version?'down':null));
+      writes.push(body);
+      if(writes.length===1){version=1;throw Object.assign(new Error('conflict'),{status:409,code});}
+      return response(value(A,2,null,'up'));
+    });
+    await feature.mount(ctx);
+    await assert.rejects(feature.actions.rate({id:A,value:'up'},ctx));
+    await feature.actions.rate({id:A,value:'up'},ctx);
+    if(code==='FEED_STATE_CONFLICT'){
+      assert.notEqual(writes[1].request_key,writes[0].request_key);
+      assert.equal(writes[1].expected_version,1);
+    }else assert.deepEqual(writes[1],writes[0]);
+  }
+});
+
+test('retry of all-read preserves captured IDs and versions when new content arrives',async()=>{
+  const writes=[];
+  const ctx=context([A],async(path,{body})=>{
+    if(path.endsWith('/get'))return response(...body.content_ids.map(id=>value(id)));
+    writes.push(body);
+    if(writes.length===1)throw new Error('lost ACK');
+    return response(value(A,1,'read'));
+  });
+  await feature.mount(ctx);
+  await assert.rejects(feature.actions['mark-read']({},ctx));
+  ctx.prototype.get('FEED').push({content_id:B});
+  await feature.actions['feed-state-refresh']({},ctx);
+  await feature.actions['mark-read']({},ctx);
+  assert.deepEqual(writes[1],writes[0]);
+  assert.equal(ctx.prototype.get('FEED')[1].unread,true);
 });

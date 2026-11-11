@@ -1,6 +1,6 @@
 # Fixed-source release evidence
 
-This private release maps assisthub `c291b6be25c9e2dadf644ea587efd2a514695669` into the paired layout. These reports retain their individual audit candidates, observation dates, original failures and incomplete coverage. Current source-state facts are maintained by root in canonical NEXT. [Fixed NEXT](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/program/NEXT.md)
+This private release maps assisthub `64a7b420c869405ac4e57c51d04b1aa654862ca5` into the paired layout. These reports retain their individual audit candidates, observation dates, original failures and incomplete coverage. Current source-state facts are maintained by root in canonical NEXT. [Fixed NEXT](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/program/NEXT.md)
 
 ## Product evidence retained
 
@@ -20,7 +20,7 @@ Original report mentions of `coverage.json`, temporary logs and worker directori
 
 The cross-repository branch/worktree inventory and whole-repository file coverage remain at canonical fixed source paths. Their inventory counts do not establish semantic review or acceptance. [Repository inventory](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/reports/2026-11-11-audit/repository-index.json) · [Whole-repository coverage](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/reports/2026-11-11-audit/coverage.json)
 
-The full proposal audit spans canonical planning, research and MGRS. Its 103-plan review and 112 original requirements remain recoverable with their original dispositions. AH-037 retains the explicit retirement recorded there. GenUI `02963441` and its independent closure retain their original scope outside this promotion. Product requirements and maintenance plans remain in the release tree. [Proposal report](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/reports/2026-11-11-audit/proposals-audit.md) · [Proposal coverage](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/reports/2026-11-11-audit/proposals-audit.json)
+The full proposal audit spans canonical planning, research and MGRS. Its 103-plan review and 112 original requirements remain recoverable with their original dispositions. AH-037 retains the explicit retirement recorded there. GenUI `02963441` retains its historical closure scope. The current fixed mapping also includes the adopted GenUI7bf and subsequent scroll, selection and release-entry repairs. Product requirements and maintenance plans remain in the release tree. [Proposal report](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/reports/2026-11-11-audit/proposals-audit.md) · [Proposal coverage](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/reports/2026-11-11-audit/proposals-audit.json)
 
 The complete original dated overview preserves the combination's initial failures, later bounded repairs, integration chronology and deployment observations. [Original overview](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/reports/2026-11-11-audit/README.md)
 

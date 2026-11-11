@@ -322,7 +322,8 @@ class CheckoutOwnerTests(unittest.TestCase):
         status = f'Uid: {uid} {uid} {uid} {uid}\nState: S (sleeping)\n'
         for path in (proc/'123', task):
             (path/'status').write_text(status)
-        (proc/'123/stat').write_text('123 (synthetic name) ' + ' '.join(['S'] + ['0']*18 + ['100']))
+        for path in (proc/'123', task):
+            (path/'stat').write_text('123 (synthetic name) ' + ' '.join(['S'] + ['0']*18 + ['100']))
         (task/'cwd').symlink_to(self.base)
         (task/'exe').symlink_to(sys.executable)
         (task/'maps').write_text('')
@@ -408,6 +409,109 @@ class CheckoutOwnerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'bound_exceeded'):
             owner.linux_assert_idle(self.source, proc)
         (proc/'123/status').write_text('malformed synthetic status')
+        with self.assertRaisesRegex(RuntimeError, 'visibility_incomplete'):
+            owner.linux_assert_idle(self.source, proc)
+        self.assertTrue(self.source.exists())
+
+    def kernel_proc(self):
+        self.source.mkdir(mode=0o700)
+        proc, task = self.fake_proc()
+        for path in (proc/'123', task):
+            fields = ['S'] + ['0']*18 + ['100']
+            fields[6] = str(0x00200000)
+            (path/'stat').write_text('123 (synthetic) ' + ' '.join(fields))
+            with (path/'status').open('a') as stream:
+                stream.write('Kthread: 1\n')
+        (task/'exe').unlink()
+        (task/'cmdline').write_bytes(b'')
+        return proc, task
+
+    def test_kernel_absent_exe_requires_matching_classification(self):
+        proc, task = self.kernel_proc()
+        owner.linux_assert_idle(self.source, proc)
+        for path in (proc/'123', task):
+            for field, replacement in (('stat', '123 (synthetic) ' + ' '.join(['S'] + ['0']*18 + ['100'])),
+                                       ('status', f'Uid: {os.getuid()} {os.getuid()} {os.getuid()} {os.getuid()}\nState: S\nKthread: 0\n'),
+                                       ('status', f'Uid: {os.getuid()} {os.getuid()} {os.getuid()} {os.getuid()}\nState: S\n')):
+                with self.subTest(path=path, field=field, replacement=replacement):
+                    original = (path/field).read_text()
+                    (path/field).write_text(replacement)
+                    with self.assertRaisesRegex(RuntimeError, 'visibility_incomplete'):
+                        owner.linux_assert_idle(self.source, proc)
+                    (path/field).write_text(original)
+        (task/'exe').symlink_to(self.base/'absent-executable')
+        with self.assertRaisesRegex(RuntimeError, 'visibility_incomplete'):
+            owner.linux_assert_idle(self.source, proc)
+        self.assertTrue(self.source.exists())
+
+    def test_userspace_missing_exe_still_fails(self):
+        self.source.mkdir(mode=0o700)
+        proc, task = self.fake_proc()
+        (task/'exe').unlink()
+        with self.assertRaisesRegex(RuntimeError, 'visibility_incomplete'):
+            owner.linux_assert_idle(self.source, proc)
+
+    def test_kernel_resource_references_still_fail(self):
+        proc, task = self.kernel_proc()
+        data = self.source/'data'; data.write_text('synthetic')
+        for name in ('cwd', 'fd/5'):
+            path = task/name
+            original = os.readlink(path) if path.is_symlink() else None
+            if path.is_symlink(): path.unlink()
+            path.symlink_to(self.source if name == 'cwd' else data)
+            with self.assertRaisesRegex(RuntimeError, 'active_checkout_resources'):
+                owner.linux_assert_idle(self.source, proc)
+            path.unlink()
+            if original: path.symlink_to(original)
+        st = data.stat()
+        for name, content in (('maps', f'100-200 r--p 0 {os.major(st.st_dev):x}:{os.minor(st.st_dev):x} {st.st_ino} /alias\n'),
+                              ('cmdline', str(data)+'\0')):
+            (task/name).write_text(content)
+            with self.assertRaisesRegex(RuntimeError, 'active_checkout_resources'):
+                owner.linux_assert_idle(self.source, proc)
+            (task/name).write_text('')
+        self.assertTrue(self.source.exists())
+
+    def test_kernel_generation_permissions_and_unknown_resources_fail(self):
+        proc, task = self.kernel_proc()
+        real_open = Path.open
+        for path in (task/'exe', task/'maps', task/'stat', proc/'123/stat'):
+            with self.subTest(denied=path):
+                if path.name == 'exe':
+                    real_link = owner.os.readlink
+                    def denied_link(candidate, *args, **kwargs):
+                        if candidate == path: raise PermissionError(13, 'synthetic')
+                        return real_link(candidate, *args, **kwargs)
+                    context = patch.object(owner.os, 'readlink', denied_link)
+                else:
+                    def denied(candidate, *args, **kwargs):
+                        if candidate == path: raise PermissionError(13, 'synthetic')
+                        return real_open(candidate, *args, **kwargs)
+                    context = patch.object(Path, 'open', denied)
+                with context, self.assertRaisesRegex(RuntimeError, 'visibility_incomplete'):
+                    owner.linux_assert_idle(self.source, proc)
+        for changed in (proc/'123/stat', task/'stat'):
+            reads = 0
+            def replaced(candidate, *args, **kwargs):
+                nonlocal reads
+                if candidate == changed:
+                    reads += 1
+                    if reads >= 2:
+                        with real_open(candidate, 'rb') as stream:
+                            return io.BytesIO(stream.read().rsplit(b' ', 1)[0] + b' 101')
+                return real_open(candidate, *args, **kwargs)
+            with patch.object(Path, 'open', replaced), self.assertRaisesRegex(RuntimeError, 'visibility_incomplete'):
+                owner.linux_assert_idle(self.source, proc)
+        for changed in (proc/'123/status', task/'status'):
+            original = changed.read_text()
+            def reclassified(candidate, *args, **kwargs):
+                if candidate == task/'maps':
+                    changed.write_text(original.replace('Kthread: 1', 'Kthread: 0'))
+                return real_open(candidate, *args, **kwargs)
+            with patch.object(Path, 'open', reclassified), self.assertRaisesRegex(RuntimeError, 'visibility_incomplete'):
+                owner.linux_assert_idle(self.source, proc)
+            changed.write_text(original)
+        (task/'maps').unlink()
         with self.assertRaisesRegex(RuntimeError, 'visibility_incomplete'):
             owner.linux_assert_idle(self.source, proc)
         self.assertTrue(self.source.exists())

@@ -54,5 +54,71 @@
     "provider_identity": "UNVERIFIED",
     "production_mutated": false
   },
-  "full_audit_complete": false
+  "full_audit_complete": false,
+  "normal_official_canary_followup": {
+    "candidate": "c3e056288c7093af8f883533dcc2184ef86a90c0",
+    "attempt": "resume-b44c7031c864",
+    "authenticated_normal_http_native_turn": "PASS",
+    "durable_history_and_fresh_restart": "PASS",
+    "official_endpoint": "https://api.deepseek.com/v1/chat/completions",
+    "requested_model": "deepseek-flash",
+    "actual_requests": 2,
+    "http_statuses": [
+      200,
+      200
+    ],
+    "loaded_module_provenance": "PASS",
+    "candidate_unchanged": true,
+    "owned_process_groups_absent": true,
+    "harness_overall": "UNVERIFIED",
+    "provider_reported_model": "UNKNOWN",
+    "usage": "UNKNOWN",
+    "cost": "UNKNOWN",
+    "observer": "response_parse_unverified",
+    "production_deployed": false
+  },
+  "c3_full_convergence": {
+    "run": 42896221459,
+    "job": 130109941621,
+    "status": "FAIL",
+    "core": {
+      "run": 1772,
+      "errors": 1,
+      "reason": "obsolete UI dependency missing ProfilesHost"
+    },
+    "school": {
+      "run": 525,
+      "failures": 1,
+      "skips": 8,
+      "reason": "metadata correction invalidated old test assumption; receipt boundary separately repaired"
+    },
+    "later_required_pytest": "NOT_RUN after earlier failed step"
+  },
+  "official_child_followup": {
+    "candidate": "c3e056288c7093af8f883533dcc2184ef86a90c0",
+    "observed_at_utc": "2026-11-10T21:22:16Z",
+    "functional_scope": "PASS",
+    "harness_overall": "UNVERIFIED",
+    "authentic_parent_HTTP_entry": true,
+    "tasks": 2,
+    "attempts": 2,
+    "A_valid_verified": true,
+    "C_valid_verified": true,
+    "C_after_A_verified_basis": true,
+    "shutdown_durable_readback": "PASS",
+    "actual_requests": 6,
+    "http_200": 6,
+    "child_A_official_HTTP200": 1,
+    "child_C_official_HTTP200": 1,
+    "parent_provider_reported_models": [
+      "deepseek-flash"
+    ],
+    "child_provider_reported_models": "UNKNOWN",
+    "child_usage": "UNKNOWN",
+    "cost": "UNKNOWN",
+    "metadata_gap": "response_not_fully_observed on native SDK early stream close",
+    "candidate_unchanged": true,
+    "owned_process_groups_absent": true,
+    "production_deployed": false
+  }
 }

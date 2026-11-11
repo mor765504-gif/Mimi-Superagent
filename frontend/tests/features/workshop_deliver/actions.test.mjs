@@ -1,4 +1,5 @@
-import test from 'node:test';
+import test, {beforeEach} from 'node:test';
+beforeEach(()=>{const values=new Map();Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)}});});
 import assert from 'node:assert/strict';
 import feature, {verifiedDelivery, renderDelivery} from '../../../web/features/workshop_deliver/feature.js';
 import {artifactKey,renderArtifacts,renderPreview} from '../../../web/shared/workshop/artifacts.js';
@@ -74,12 +75,12 @@ test('lost execute reply persists original target version for explicit same-oper
   } finally {if(before)Object.defineProperty(globalThis,'sessionStorage',before);else delete globalThis.sessionStorage;}
 });
 
-test('authoritative not-started clears retained intent without auto-executing',async()=>{
+test('authoritative not-started retains history and waits for explicit execution',async()=>{
   const before=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage'), values=new Map();
   Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)}});
   try {
     const calls=[];let fail=true;
-    const {ctx}=setup(async(path,options)=>{calls.push(path);if(path.includes('/binding?'))return base;if(path.endsWith('/execute')&&fail){fail=false;throw Object.assign(new Error('lost'),{status:503});}if(path.endsWith('/reconcile'))return {state:'NOT_STARTED',reason:'no_durable_intent'};return {...base,state:'UNKNOWN'};});
+    const {ctx}=setup(async(path,options)=>{calls.push(path);if(path.includes('/binding?'))return base;if(path.endsWith('/execute')&&fail){fail=false;throw Object.assign(new Error('lost'),{status:503});}if(path.endsWith('/reconcile'))return {...base,state:'NOT_STARTED',reason:'no_durable_intent'};return {...base,state:'UNKNOWN'};});
     ctx.auth.profile='default';await feature.mount(ctx);
     await assert.rejects(feature.actions['task:deliver']({id:'t1'},ctx),/lost/);
     assert.equal((await feature.actions['delivery-query']({id:'t1'},ctx)).state,'NOT_STARTED');
@@ -147,4 +148,83 @@ test('GitHub status only reads the existing snapshot; refresh stays explicit',as
   assert.deepEqual(calls.map(c=>c.path.split('/workshop_deliver/')[1]),['github?task_id=t1']);
   assert.equal(calls[0].options,undefined);
   assert.match(renderDelivery(base,{at:4},ctx),/data-v="status"/);
+});
+
+test('settled delivery retains history and permits a distinct host READY candidate after reload',async()=>{
+  const before=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage'),values=new Map(),calls=[];
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)}});
+  const next={...base,run_id:'r2',op_id:'r2',request_key:'r2',expected_version:'new',desired_version:'newer',observed_version:'new'};
+  let binding=base;
+  const http=async(path,options)=>{
+    calls.push({path,body:options?.body});
+    if(path.includes('/binding?')) return binding;
+    const view=options.body.op_id==='r1'?base:next;
+    return {...view,state:'SUCCEEDED',observed_version:view.desired_version,result_refs:['proof:'+view.op_id]};
+  };
+  try{
+    const first=setup(http);first.ctx.auth.profile='default';const dispose=await feature.mount(first.ctx);
+    await feature.actions['task:deliver']({id:'t1'},first.ctx);dispose();
+    binding=next;
+    const second=setup(http);second.ctx.auth.profile='default';await feature.mount(second.ctx);
+    await feature.actions['delivery-load']({id:'t1'},second.ctx);
+    const result=await feature.actions['task:deliver']({id:'t1'},second.ctx);
+    assert.equal(result.op_id,'r2');
+    assert.deepEqual(calls.filter(c=>c.path.endsWith('/execute')).map(c=>c.body.op_id),['r1','r2']);
+    const persisted=JSON.parse([...values.values()][0]).data[0][1];
+    assert.equal(persisted.history[0].response.op_id,'r1');
+    assert.equal(persisted.history[0].response.state,'SUCCEEDED');
+  }finally{if(before)Object.defineProperty(globalThis,'sessionStorage',before);else delete globalThis.sessionStorage;}
+});
+
+test('matched terminal responses permit distinct READY candidates while same operation remains recovery-only',async()=>{
+  for(const terminal of ['SUCCEEDED','FAILED','STALE','DENIED','BLOCKED']){
+    let binding=base;const calls=[];
+    const {ctx}=setup(async(path,options)=>{
+      if(path.includes('/binding?'))return binding;
+      calls.push({path,body:options.body});
+      return {...binding,state:terminal,observed_version:binding.desired_version,result_refs:['proof']};
+    });
+    await feature.mount(ctx);
+    await feature.actions['task:deliver']({id:'t1'},ctx);
+    await feature.actions['task:deliver']({id:'t1'},ctx);
+    assert.ok(calls[1].path.endsWith('/reconcile'));
+    binding={...base,op_id:'r2',run_id:'r2',request_key:'r2',desired_version:'newer',expected_version:'new'};
+    await feature.actions['task:deliver']({id:'t1'},ctx);
+    assert.ok(calls[2].path.endsWith('/execute'));
+    assert.equal(calls[2].body.op_id,'r2');
+  }
+});
+
+test('HTTP rejection and mismatched receipt never settle a retained unknown operation',async()=>{
+  for(const reply of [{state:'NOT_STARTED'},Object.assign(new Error('denied'),{status:403}),{...base,op_id:'wrong',state:'SUCCEEDED',observed_version:'new',result_refs:['proof']}]){
+    let binding=base,first=true;const calls=[];
+    const {ctx}=setup(async(path,options)=>{
+      if(path.includes('/binding?'))return binding;
+      calls.push({path,body:options.body});
+      if(first){first=false;if(reply instanceof Error)throw reply;return reply;}
+      return {...base,state:'UNKNOWN'};
+    });
+    await feature.mount(ctx);
+    await assert.rejects(feature.actions['task:deliver']({id:'t1'},ctx));
+    binding={...base,op_id:'r2',run_id:'r2',request_key:'r2'};
+    await feature.actions['task:deliver']({id:'t1'},ctx);
+    assert.ok(calls[1].path.endsWith('/reconcile'));
+    assert.deepEqual(calls[1].body,calls[0].body);
+  }
+});
+
+test('settlement proof survives later target drift observations before a distinct candidate',async()=>{
+  let binding=base,reply={...base,state:'SUCCEEDED',observed_version:'new',result_refs:['proof']};
+  const posts=[];const {ctx}=setup(async(path,options)=>{
+    if(path.includes('/binding?'))return binding;
+    posts.push(options.body);return reply;
+  });
+  await feature.mount(ctx);
+  await feature.actions['task:deliver']({id:'t1'},ctx);
+  reply={...base,state:'UNKNOWN',observed_version:'other',reason:'successful_receipt_without_matching_authoritative_readback'};
+  await feature.actions['delivery-query']({id:'t1'},ctx);
+  binding={...base,op_id:'r2',run_id:'r2',request_key:'r2',expected_version:'other',desired_version:'newer'};
+  reply={...binding,state:'SUCCEEDED',observed_version:'newer',result_refs:['proof2']};
+  assert.equal((await feature.actions['task:deliver']({id:'t1'},ctx)).op_id,'r2');
+  assert.equal(posts.at(-1).expected_target_version,'other');
 });

@@ -34,7 +34,9 @@ class BlocksTest(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();p=Path(self.tmp.name)
   self.store=Store(p/'core.sqlite',p/'blobs')
-  self.store.conn.executescript((ROOT/'core/assisthub_core/ui26_schema_gu_renderer.sql').read_text())
+  # Store applies the registered versioned migrations in source and installed payloads.
+  self.store.conn.execute('SELECT record_json FROM ui26_gu_messages LIMIT 0')
+  self.store.conn.execute('SELECT state_revision FROM ui26_gu_blocks LIMIT 0')
   # CI must provide the actual paired UI checkout; no personal-path fallback.
   lab=Path(os.environ['UI26_LAB_ROOT']).resolve()
   self.native=NativeHistoryFixture()
@@ -56,7 +58,7 @@ class BlocksTest(unittest.TestCase):
  def test_native_observer_core_state_history_and_conflict(self):
   self.event('assistant.delta',{'delta':self.content},1)
   self.bind()
-  before=self.service.get('s1','native-42',self.identity);self.assertFalse(before['blocks'][0]['actions_enabled'])
+  before=self.service.get('s1','native-42',self.identity);self.assertIsNone(before)
   self.event('assistant.completed',{'content':self.content},2)
   self.event('run.completed',{},3)
   record=self.service.get('s1','native-42',self.identity);self.assertTrue(record['blocks'][0]['actions_enabled'])
@@ -66,7 +68,8 @@ class BlocksTest(unittest.TestCase):
   self.assertRaises(mod.BlockError,self.service.control,{'session_id':'s1','message_id':'native-42','block_id':'ui_0','name':'h','value':4,'expected_version':0},self.identity)
   reopened=mod.CoreBlockRepository(self.store,self.service.renderer,self.authorizer)
   self.assertEqual(reopened.get('s1','native-42',self.identity),updated)
-  self.assertEqual(self.event('assistant.delta',{'delta':'duplicate'},1),updated)
+  self.event('assistant.delta',{'delta':'duplicate'},1)
+  self.assertEqual(self.service.get('s1','native-42',self.identity),updated)
  def test_failure_cannot_be_reported_as_complete(self):
   self.event('assistant.completed',{'content':self.content},1);self.event('run.failed',{},2)
   self.bind()
@@ -77,6 +80,7 @@ class BlocksTest(unittest.TestCase):
  def test_owner_profile_and_session_are_trusted_host_bound(self):
   self.event('assistant.completed',{'content':self.content},1)
   self.bind()
+  self.event('run.completed',{},2)
   self.assertIsNotNone(self.service.get('s1','native-42',self.identity))
   other={**self.identity,'principal':'other'}
   self.assertIsNone(self.service.get('s1','native-42',other))
@@ -121,7 +125,7 @@ class BlocksTest(unittest.TestCase):
   self.event('assistant.completed',{'content':self.content},1)
   pending=self.event('run.completed',{},2)
   self.assertIsNone(pending['message_id'])
-  self.assertFalse(pending['blocks'][0]['actions_enabled'])
+  self.assertEqual(pending['blocks'],[])
   self.assertIsNone(self.service.get('s1','m1',self.identity))
   self.assertEqual(self.service.history('s1',self.identity),[])
   for table in ('ui26_gu_messages','ui26_gu_blocks','ui26_gu_events'):
@@ -132,8 +136,9 @@ class BlocksTest(unittest.TestCase):
   bound=self.bind()
   self.assertEqual(bound['message_id'],'native-42')
   self.assertEqual(bound['presentation_key'],pending['presentation_key'])
-  self.assertEqual(bound['blocks'][0]['raw_markup'],pending['blocks'][0]['raw_markup'])
-  self.assertTrue(bound['blocks'][0]['actions_enabled'])
+  self.assertEqual(bound['blocks'],[])
+  confirmed=self.service.get('s1','native-42',self.identity)
+  self.assertTrue(confirmed['blocks'][0]['actions_enabled'])
   self.assertIsNone(self.service.get('s1','m1',self.identity))
   self.assertGreater(len(self.native.calls),0)
  def test_spoofed_native_identity_requires_actual_assistant_membership(self):
@@ -184,8 +189,9 @@ class BlocksTest(unittest.TestCase):
  def test_direct_native_producer_payload_still_requires_independent_authorizer(self):
   record=self.event('assistant.completed',{'content':self.content,'native_message_id':'native-42','native_identity':'verified','stream_message_id':'m1'},1)
   self.assertEqual(record['message_id'],'native-42')
-  self.assertFalse(record['blocks'][0]['actions_enabled'])
-  complete=self.event('run.completed',{},2)
+  self.assertEqual(record['blocks'],[])
+  self.event('run.completed',{},2)
+  complete=self.service.get('s1','native-42',self.identity)
   self.assertTrue(complete['blocks'][0]['actions_enabled'])
   with self.assertRaises(mod.BlockError) as caught:
    self.service.observe({'name':'assistant.completed','payload':{

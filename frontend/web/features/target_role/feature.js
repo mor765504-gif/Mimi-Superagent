@@ -87,9 +87,13 @@ function project(ctx, session, redraw = false) {
     threads[view] = projected;
     if (getView(ctx) !== view) continue;
     const thread = ctx.slots.thread;
+    const scroll=ctx.genuiFlags?.incremental_rendering?ctx.prototype.get('threadScroll'):null;
+    scroll?.select(JSON.stringify([view,session.origin_session_id]));
+    scroll?.beforeChange();
     const signature = projected.map(m => `${m.role}:${m.presentation_key || m.local_key}:${Boolean((typeof m.content==='string' && m.content.trim()) || m.ui?.record)}`).join('|');
     if (redraw || thread?.dataset.chatSignature !== signature) {
-      if(s.shellHook && !s.drawing){s.drawing=true;try{ctx.prototype.call('renderThread');}finally{s.drawing=false;}}
+      if(ctx.genuiFlags?.incremental_rendering&&typeof ctx.prototype.get('reconcileThreadMessages')==='function')ctx.prototype.call('reconcileThreadMessages',projected);
+      else if(s.shellHook && !s.drawing){s.drawing=true;try{ctx.prototype.call('renderThread');}finally{s.drawing=false;}}
       else ctx.prototype.call('original:renderThread');
       if (thread) thread.dataset.chatSignature = signature;
       // The original main-chat greeting contains a fixed sample date.
@@ -114,7 +118,7 @@ function project(ctx, session, redraw = false) {
       node.dataset.chatStatus=m.status || session.status;
       // U13 owns its markup, but native tool activity remains U01's responsibility.
       if(m.ui?.record){
-        node.querySelector('[data-chat-text]')?.remove();
+        node.querySelector(':scope > [data-chat-text]')?.remove();
         toolActivity(node,m,session.messages);
         if(m.role==='assistant' && !(typeof m.content==='string' && m.content.trim()) && !(m.ui.record.blocks?.length))node.querySelector('.macts')?.remove();
         return;
@@ -123,7 +127,9 @@ function project(ctx, session, redraw = false) {
       if(!text){text=node.ownerDocument.createElement('span');text.dataset.chatText='';node.prepend(text);}
       const native=session.messages.find(x=>x.presentation_key===m.presentation_key);
       const content=m.ui?.record?.text ?? native.content;
-      text.textContent=content==null?'':typeof content==='string'?content:JSON.stringify(content);
+      const displayText=content==null?'':typeof content==='string'?content:JSON.stringify(content);
+      // Even an equal textContent assignment replaces the selected Text child.
+      if(text.textContent!==displayText)text.textContent=displayText;
       toolActivity(node,m,session.messages);
       if(m.role==='assistant' && !text.textContent.trim() && !m.ui?.record)node.querySelector('.macts')?.remove();
       materialPresentations.push({node,text,message:m,content,session_id:session.session_id,current:()=>{
@@ -140,6 +146,7 @@ function project(ctx, session, redraw = false) {
     const subtitle=ctx.slots.ident?.querySelector('small');if(subtitle)subtitle.textContent=`${statusLabel(session.status)} · ${session.session_id}`;
     ctx.emit('chat:projection',{view,session_id:session.session_id,messages:allProjected,status:session.status});
     for(const presentation of materialPresentations)s.presentMaterials(presentation);
+    scroll?.changed();
   }
 }
 function ensureBot(ctx,target){
@@ -222,6 +229,10 @@ export default {
     if(captured && s.composerSession===captured.session_id)s.draftStore.sync(captured.session_id,input(ctx).value);
     const cleared=captured && s.draftStore.accepted(captured.session_id,captured.draft_id,captured.revision,event.text);
     if(cleared && captured?.view===getView(ctx) && current && s.sender.get(current.session_id)===session && input(ctx).value===event.text){input(ctx).value='';ctx.prototype.call('grow');}
+   }
+   if(name==='chat:event'&&event.name==='assistant.delta'&&ctx.genuiFlags?.incremental_rendering){
+    const p=event.payload||{};
+    if(ctx.prototype.call('patchMessage',p.presentation_key||p.local_key,{native_delta:true,session_id:p.session_id}))return;
    }
    project(ctx,session);s.persistence.save();
   }});

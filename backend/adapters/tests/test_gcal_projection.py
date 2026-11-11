@@ -1935,7 +1935,9 @@ class AuthTest(unittest.TestCase):
         self.assertEqual(creds["refresh_token"], "r3fresh")
         self.assertEqual(creds["scopes"], sorted(auth.SCOPES))
         self.assertEqual(oct((self.tmp / "creds.json").stat().st_mode & 0o777), "0o600")
-        self.assertFalse((self.tmp / "pending.json").exists())
+        receipt = json.loads((self.tmp / "pending.json").read_text())
+        self.assertEqual(receipt["phase"], "complete")
+        self.assertEqual(receipt["calendar_id"], cal)
         self.assertIn(b"code_verifier", requests[0][2])
 
     def test_a_url_from_another_consent_is_refused(self):

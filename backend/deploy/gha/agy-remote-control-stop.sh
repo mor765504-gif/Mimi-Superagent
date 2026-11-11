@@ -1,15 +1,10 @@
-# Stops and unregisters AGY Remote Control without touching 18082 inference gateway.
-# Actions:
-# 1. Stops remote-control via CLI (`agy remote-control stop`).
-# 2. Stops and disables any remote-control systemd user unit.
-# 3. Removes the systemd proxy drop-in directory if present.
-# 4. Cleans up user systemd state.
-# (Sing-box inbound removal can be done separately or by restoring config backup).
-set -u
-sec() { printf '\n===== %s =====\n' "$*"; }
+# Roll back only the canonical Remote Control installation with known identity.
+# The legacy installer has no ownership receipt. Unknown artifacts are preserved.
+set -euo pipefail
 U=assisthub-agy
 H=/var/lib/assisthub-agy
 P=http://127.0.0.1:18083
+W=$H/workspaces/assisthub
 UID_AGY=$(id -u "$U")
 
 as_agy() {
@@ -19,45 +14,69 @@ as_agy() {
     ALL_PROXY="$P" all_proxy="$P" NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1 "$@"
 }
 
-sec "1. Stop Remote Control via CLI"
-as_agy agy remote-control stop || true
-
-sec "2. Find and disable user units"
-UNIT="antigravity-cli-daemon.service"
-if as_agy systemctl --user cat "$UNIT" >/dev/null 2>&1; then
-  echo "Stopping and disabling $UNIT"
-  as_agy systemctl --user stop "$UNIT" || true
-  as_agy systemctl --user disable "$UNIT" || true
-fi
-for candidate in $(as_agy systemctl --user list-units --all --no-legend 2>/dev/null | awk '{print $1}' | grep -iE 'antigravity|remote|agy'); do
-  if [ "$candidate" != "assisthub-agy.service" ] && [ "$candidate" != "$UNIT" ]; then
-    echo "Stopping and disabling $candidate"
-    as_agy systemctl --user stop "$candidate" || true
-    as_agy systemctl --user disable "$candidate" || true
+UNIT=antigravity-cli-daemon.service
+USER_DIR=$H/.config/systemd/user
+DROPIN_DIR=$USER_DIR/$UNIT.d
+# Do not follow operator redirects when inspecting or removing known entries.
+for directory in "$H" "$H/.config" "$H/.config/systemd" "$USER_DIR" "$DROPIN_DIR"; do
+  if [ -L "$directory" ]; then
+    echo "UNVERIFIED: redirected configuration directory $directory; preserved" >&2
+    exit 2
   fi
 done
-
-sec "3. Remove proxy drop-in configuration"
-if [ -d "$H/.config/systemd/user/$UNIT.d" ]; then
-  echo "Removing $H/.config/systemd/user/$UNIT.d"
-  rm -rf "$H/.config/systemd/user/$UNIT.d"
+FRAGMENT=$(as_agy systemctl --user show "$UNIT" -p FragmentPath --value) || exit 2
+if [ -z "$FRAGMENT" ] && [ ! -e "$USER_DIR/$UNIT" ] && [ ! -e "$DROPIN_DIR" ]; then
+  echo "No canonical Remote Control installation found."
+  exit 0
 fi
-# Also clean up any lingering drop-ins matching antigravity or remote
-for d in "$H"/.config/systemd/user/*antigravity*.service.d "$H"/.config/systemd/user/*remote*.service.d; do
-  if [ -d "$d" ]; then
-    echo "Removing $d"
-    rm -rf "$d"
+EXEC_START=$(as_agy systemctl --user show "$UNIT" -p ExecStart --value) || exit 2
+WORKDIR=$(as_agy systemctl --user show "$UNIT" -p WorkingDirectory --value) || exit 2
+# Bind the stop to the effective command and workspace, including any overrides.
+if [ "$FRAGMENT" != "$USER_DIR/$UNIT" ] || [ ! -f "$FRAGMENT" ] || [ -L "$FRAGMENT" ] || [ "$WORKDIR" != "$W" ]; then
+  echo "UNVERIFIED: canonical unit identity incomplete; preserved" >&2
+  exit 2
+fi
+case "$EXEC_START" in
+  *"} {"*|*"} ; {"*) echo "UNVERIFIED: multiple daemon commands; preserved" >&2; exit 2 ;;
+esac
+case "$EXEC_START" in
+  "{ path=$H/.local/bin/agy ; argv[]=$H/.local/bin/agy remote-control serve ; "*" }") ;;
+  *) echo "UNVERIFIED: effective daemon command differs; preserved" >&2; exit 2 ;;
+esac
+
+as_agy systemctl --user stop "$UNIT"
+as_agy systemctl --user disable "$UNIT"
+
+# Match complete bytes from agy-remote-control-install.sh. Preserve modified files,
+# symlinks and all other operator entries, even inside this same directory.
+status=0
+for name in 10-proxy.conf 20-workdir.conf; do
+  file=$DROPIN_DIR/$name
+  if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+    continue
+  fi
+  if [ "$name" = 10-proxy.conf ]; then
+    expected='[Service]
+Environment=HTTPS_PROXY=http://127.0.0.1:18083
+Environment=https_proxy=http://127.0.0.1:18083
+Environment=HTTP_PROXY=http://127.0.0.1:18083
+Environment=http_proxy=http://127.0.0.1:18083
+Environment=ALL_PROXY=http://127.0.0.1:18083
+Environment=all_proxy=http://127.0.0.1:18083
+Environment=NO_PROXY=localhost,127.0.0.1,::1
+Environment=no_proxy=localhost,127.0.0.1,::1
+Environment=AGY_CLI_DISABLE_AUTO_UPDATE=true'
+  else
+    expected="[Service]
+WorkingDirectory=$W"
+  fi
+  if [ -f "$file" ] && [ ! -L "$file" ] && printf '%s\n' "$expected" | cmp -s - "$file"; then
+    rm -- "$file"
+  else
+    echo "UNVERIFIED: modified or redirected $file; preserved" >&2
+    status=2
   fi
 done
-
-as_agy systemctl --user daemon-reload || true
-
-sec "4. Verify Remote Control stopped"
-as_agy agy remote-control status || true
-pgrep -u "$U" -a -f "remote-control" || echo "No remote-control process running"
-
-echo ""
-echo "Remote Control stopped."
-echo "Inference gateway on 18082 (/run/assisthub-agy/agy.sock) is UNTOUCHED."
-echo "To revert sing-box 18083 inbound, restore /etc/sing-box/config.json from backup:"
-ls -lt /etc/sing-box/config.json.bak-agy-remote-* 2>/dev/null | head -3 || echo "  (no backup file found)"
+as_agy systemctl --user daemon-reload
+echo "Canonical Remote Control unit stopped and disabled; rollback status=$status."
+exit "$status"

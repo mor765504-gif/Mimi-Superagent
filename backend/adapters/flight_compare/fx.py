@@ -57,8 +57,9 @@ class BocRates:
     def rates(self,currencies):
         wanted={c for c in currencies if c and c!='CNY'}
         if not wanted:return {}
-        if self._cached is None or time.monotonic()-self._at>self.ttl_s:
+        if not self._cached or time.monotonic()-self._at>=self.ttl_s:
             try:parsed=parse_boc(self._fetch())
             except Exception:parsed={}
-            if parsed:self._cached,self._at=parsed,time.monotonic()
+            self._cached = parsed
+            if parsed:self._at=time.monotonic()
         return {c:r for c,r in (self._cached or {}).items() if c in wanted}

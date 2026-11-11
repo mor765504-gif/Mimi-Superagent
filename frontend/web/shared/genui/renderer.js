@@ -4,6 +4,10 @@ export const esc = v => String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&
 const ic = name => `<svg class="ico"><use href="#i-${esc(name)}"/></svg>`;
 const GU_FN={ceil:Math.ceil,floor:Math.floor,round:(x,d=0)=>Math.round(x*10**d)/10**d,min:Math.min,max:Math.max,abs:Math.abs};
 const GU_H={};
+const workCounts={parse_chars:0,check_nodes:0,init_nodes:0,render_nodes:0,plain_nodes:0,inspect_nodes:0,control_nodes:0,cache_hits:0,dom_nodes:0,dom_cache_hits:0,html_chars:0};
+export const guWorkCounters=()=>({...workCounts});
+export const guCountWork=(kind,count=1)=>{workCounts[kind]=(workCounts[kind]||0)+count;};
+const drain=iterator=>{let step;do{step=iterator.next();}while(!step.done);return step.value;};
 const own=(o,k)=>o!=null&&typeof o==='object'&&Object.prototype.hasOwnProperty.call(o,k);
 
 function guEval(src,S){
@@ -31,28 +35,95 @@ function guEval(src,S){
 /* 解析：允许半截输入。最后一个没写完的标签丢掉，没闭合的元素标 open */
 function guTagEnd(s,i){ let q=null,d=0; for(let j=i+1;j<s.length;j++){ const c=s[j]; if(q){ if(c===q) q=null; continue } if(c==='"'||c==="'"){ q=c; continue } if(c==='{'){ d++; continue } if(c==='}'){ d--; continue } if(c==='>'&&d<=0) return j } return -1 }
 function guAttrs(s){ const a=Object.create(null), re=/([A-Za-z_][\w-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|\{([^}]*)\}))?/g; let m; while((m=re.exec(s))) a[m[1]]=m[2]!=null?m[2]:m[3]!=null?m[3]:m[4]!=null?{x:m[4]}:true; return a }
-function guParse(src){
- const root={t:'#root',a:{},k:[]}, st=[root], D=[]; let i=0;
- const top=()=>st[st.length-1], text=s=>{ if(s) top().k.push({t:'#text',v:s}) };
- while(i<src.length){
-  const lt=src.indexOf('<',i);
-  if(lt<0){ let s=src.slice(i); const o=s.lastIndexOf('{'); if(o>s.lastIndexOf('}')){D.push('表达式尚未写完');s=s.slice(0,o);} text(s); break }
-  text(src.slice(i,lt));
-  if(!/[A-Za-z\/]/.test(src[lt+1]||'')){ if(lt+1>=src.length) break; text('<'); i=lt+1; continue }
-  const gt=guTagEnd(src,lt); if(gt<0){ D.push('标签尚未写完'); break }
-  const raw=src.slice(lt+1,gt).trim(); i=gt+1;
-  if(raw[0]==='/'){ const nm=raw.slice(1).trim(), at=st.map(x=>x.t).lastIndexOf(nm); if(at>0){ if(at!==st.length-1) D.push(`结束标签 </${nm}> 前还有未闭合元素`); st.length=at; } else D.push(`多余的结束标签 </${nm}>，已忽略`); continue }
-  const self=raw.endsWith('/'), body=self?raw.slice(0,-1):raw, nm=body.match(/^[A-Za-z]\w*/)[0];
-  const attr=body.slice(nm.length); const rest=attr.replace(/([A-Za-z_][\w-]*)(?:\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))?/g,''); if(rest.trim()) D.push(`<${nm}> 的属性语法不合法`);
-  const node={t:nm,a:guAttrs(attr),k:[]}; top().k.push(node);
-  if(nm==='App'&&!self){ const end=src.indexOf('</App>',i); if(end<0){ node.raw=src.slice(i); node.open=true; i=src.length; break } node.raw=src.slice(i,end); i=end+6; continue }
-  if(!self) st.push(node);
+// The full and streaming entries share this lexer. Only an unfinished token is revisited.
+function createMarkupParser(){
+ const root={t:'#root',a:{},k:[]}, st=[root], errors=[],parents=new WeakMap();
+ let src='', i=0, rawNode=null, parsedChars=0,tagScan=null,scannedChars=0;
+ const top=()=>st[st.length-1];
+ function text(value){
+  if(!value)return;
+  const last=top().k.at(-1);
+  if(last?.t==='#text')last.v+=value;
+  else top().k.push({t:'#text',v:value});
  }
- st.slice(1).forEach(x=>x.open=true); if(st.length>1) D.push('元素尚未闭合');
- return {root,D} }
+ function append(delta){
+  src+=delta;workCounts.parse_chars+=delta.length; const pending=[];
+  while(i<src.length){
+   if(rawNode){
+    const end=src.indexOf('</App>',i);
+    if(end<0){
+     const stop=Math.max(i,src.length-5);rawNode.raw+=src.slice(i,stop);parsedChars+=stop-i;i=stop;
+     break;
+    }
+    rawNode.raw+=src.slice(i,end);parsedChars+=end+6-i;i=end+6;delete rawNode.open;rawNode=null;continue;
+   }
+   const lt=src.indexOf('<',i);
+   if(lt<0){
+    const tail=src.slice(i), open=tail.lastIndexOf('{');
+    const stop=open>tail.lastIndexOf('}')?i+open:src.length;
+    text(src.slice(i,stop));parsedChars+=stop-i;i=stop;
+    if(i<src.length)pending.push('表达式尚未写完');break;
+   }
+   text(src.slice(i,lt));parsedChars+=lt-i;i=lt;
+   if(!/[A-Za-z\/]/.test(src[lt+1]||'')){
+    if(lt+1>=src.length)break;text('<');i++;parsedChars++;continue;
+   }
+   if(!tagScan||tagScan.start!==lt)tagScan={start:lt,pos:lt+1,quote:null,depth:0};
+   let gt=-1;
+   for(;tagScan.pos<src.length;tagScan.pos++){
+    const c=src[tagScan.pos];scannedChars++;
+    if(tagScan.quote){if(c===tagScan.quote)tagScan.quote=null;continue;}
+    if(c==='"'||c==="'"){tagScan.quote=c;continue;}
+    if(c==='{'){tagScan.depth++;continue;}
+    if(c==='}'){tagScan.depth--;continue;}
+    if(c==='>'&&tagScan.depth<=0){gt=tagScan.pos;break;}
+   }
+   if(gt<0){pending.push('标签尚未写完');break;}
+   tagScan=null;
+   const raw=src.slice(lt+1,gt).trim();parsedChars+=gt+1-i;i=gt+1;
+   if(raw[0]==='/'){
+    const nm=raw.slice(1).trim(),at=st.map(x=>x.t).lastIndexOf(nm);
+    if(at>0){if(at!==st.length-1)errors.push(`结束标签 </${nm}> 前还有未闭合元素`);st.length=at;}
+    else errors.push(`多余的结束标签 </${nm}>，已忽略`);
+    continue;
+   }
+   const self=raw.endsWith('/'),body=self?raw.slice(0,-1):raw,nm=body.match(/^[A-Za-z]\w*/)[0];
+   const attr=body.slice(nm.length),rest=attr.replace(/([A-Za-z_][\w-]*)(?:\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))?/g,'');
+   if(rest.trim())errors.push(`<${nm}> 的属性语法不合法`);
+   const node={t:nm,a:guAttrs(attr),k:[]};parents.set(node,{parent:top(),index:top().k.length});top().k.push(node);
+   if(nm==='App'&&!self){node.raw='';node.open=true;rawNode=node;continue;}
+   if(!self)st.push(node);
+  }
+  // Open markers are derived each time, leaving closed syntax nodes stable.
+  for(const n of opened)delete n.open;
+  opened=[...st.slice(1)];for(const n of opened)n.open=true;
+  const D=[...errors,...pending];if(st.length>1)D.push('元素尚未闭合');
+  if(rawNode){rawNode.open=true;return {root:withRawTail(root,rawNode,src.slice(i)),D,parsedChars,scannedChars};}
+  return {root,D,parsedChars,scannedChars};
+ }
+ let opened=[];
+ // App's held delimiter suffix belongs to its raw preview, never to the host parser.
+ function withRawTail(n,target,tail){
+  let child=target,copy={...target,raw:target.raw+tail};
+  while(child!==n){const link=parents.get(child),children=link.parent.k.slice();children[link.index]=copy;copy={...link.parent,k:children};child=link.parent;}
+  return copy;
+ }
+ return {append};
+}
+function guParse(src){return createMarkupParser().append(src);}
 
 /* 校验：按目录清洗属性；key 用原始位置，流式变长时保持稳定 */
+const checkedSyntax=new WeakMap(),openChecks=new WeakMap();
 function guCheck(n,D,key){
+ if(n.t!=='#root'&&n.t!=='#text'&&!n.open){
+  const cached=checkedSyntax.get(n);if(cached?.key===key){D.push(...cached.diagnostics);return cached.node;}
+  const diagnostics=[],node=guCheckNode(n,diagnostics,key);checkedSyntax.set(n,{key,node,diagnostics});D.push(...diagnostics);return node;
+ }
+ const prior=openChecks.get(n);const entry={};const result=guCheckNode(n,D,key,prior,entry);openChecks.set(n,entry);return result;
+}
+function guCheckNode(n,D,key,prior,entry){
+ workCounts.check_nodes++;
+ const diagnosticStart=D.length;
  if(n.t==='#text') return n;
  const c=n.t==='#root'?{p:{}}:own(GU_CAT,n.t)?GU_CAT[n.t]:null; if(!c){ D.push(`不认识的组件 <${n.t}>，已去掉`); return null }
  const a={};
@@ -66,14 +137,38 @@ function guCheck(n,D,key){
   if(ok) a[p]=out; else D.push(`<${n.t}> 的属性 ${p}${ty===undefined?' 不在目录里':' 值不合法'}，已去掉`) }
  const miss=(c.need||[]).filter(p=>!(p in a));
  if(miss.length){ if(!n.open) D.push(`<${n.t}> 缺 ${miss.join('、')}，这一块没画`); return null }
- const k=c.raw?[]:n.k.map((ch,i)=>guCheck(ch,D,key+'.'+i)).filter(Boolean);
- return {t:n.t,a,k,key,raw:n.raw,open:n.open,leaf:n.open&&!k.some(x=>x.open)} }
+ const invalid=D.length>diagnosticStart;
+ let k=[];
+ if(!c.raw){
+  const start=prior?Math.max(0,prior.count-(prior.lastMutable?1:0)):0;
+  const results=prior?prior.results.slice(0,start):[],diagnostics=prior?prior.diagnostics.slice(0,start):[];
+  for(let i=start;i<n.k.length;i++){const errors=[];results[i]=guCheck(n.k[i],errors,key+'.'+i);diagnostics[i]=errors;}
+  for(const errors of diagnostics)D.push(...errors);
+  k=results.filter(Boolean);
+  if(entry)Object.assign(entry,{count:n.k.length,lastMutable:n.k.at(-1)?.open||n.k.at(-1)?.t==='#text',results,diagnostics});
+ }
+ const result=prior?.node||{};
+ Object.assign(result,{t:n.t,a,k,key,invalid,raw:n.raw,open:n.open,leaf:n.open&&!k.at(-1)?.open});if(entry)entry.node=result;return result; }
 
-function guInit(n,S){
- if(n.t==='Slider'&&!own(S,n.a.name)){ const v=typeof n.a.value==='number'?n.a.value:typeof n.a.min==='number'?n.a.min:0; S[n.a.name]=v }
- if(n.t==='Choice'&&!own(S,n.a.name)){ const o=String(n.a.options).split('|').map(x=>x.trim()).filter(Boolean); S[n.a.name]=n.a.value&&o.includes(n.a.value)?n.a.value:o[0]||'' }
- if(n.t==='Checklist'){ const arr=S.__cl[n.a.name]=S.__cl[n.a.name]||[]; n.k.filter(x=>x.t==='Item').forEach((it,i)=>{ if(arr[i]===undefined) arr[i]=!!it.a.done }) }
- (n.k||[]).forEach(x=>guInit(x,S)) }
+const defaultsCache=new WeakMap(),openDefaults=new WeakMap();
+function* guDefaults(n){
+ const stable=!n.open&&n.t!=='#root'&&n.t!=='#text',cached=stable&&defaultsCache.get(n);
+ if(cached){workCounts.cache_hits++;return cached;}
+ workCounts.init_nodes++;yield;
+ const prior=!stable&&openDefaults.get(n);
+ const defaults={values:[],checklists:[]};
+ if(n.t==='Slider')defaults.values.push([n.a.name,typeof n.a.value==='number'?n.a.value:typeof n.a.min==='number'?n.a.min:0]);
+ if(n.t==='Choice'){const options=String(n.a.options).split('|').map(x=>x.trim()).filter(Boolean);defaults.values.push([n.a.name,n.a.value&&options.includes(n.a.value)?n.a.value:options[0]||'']);}
+ if(n.t==='Checklist')defaults.checklists.push([n.a.name,n.k.filter(x=>x.t==='Item').map(it=>!!it.a.done)]);
+ const start=prior?Math.max(0,prior.count-(prior.mutable?1:0)):0;
+ const children=prior?prior.children.slice(0,start):[];
+ for(let i=start;i<(n.k||[]).length;i++)children[i]=yield* guDefaults(n.k[i]);
+ for(const childDefaults of children){defaults.values.push(...childDefaults.values);defaults.checklists.push(...childDefaults.checklists);}
+ if(!stable)openDefaults.set(n,{count:n.k?.length||0,mutable:n.k?.at(-1)?.open||n.k?.at(-1)?.t==='#text',children});
+ if(stable)defaultsCache.set(n,defaults);return defaults;
+}
+function guInit(n,S){const defaults=drain(guDefaults(n));for(const [name,value]of defaults.values)if(!own(S,name))S[name]=value;
+ for(const [name,values]of defaults.checklists){const arr=S.__cl[name]||=[];values.forEach((value,i)=>{if(arr[i]===undefined)arr[i]=value;});}}
 function guScope(S){ const o={}; Object.keys(S).forEach(k=>{ if(k!=='__cl') o[k]=S[k] }); Object.entries(S.__cl).forEach(([k,arr])=>{ const d=arr.filter(Boolean).length; o[k]={done:d,total:arr.length,left:arr.length-d} }); return o }
 
 const guShow=v=>typeof v==='number'?(+v.toFixed(2)).toLocaleString('zh-CN'):typeof v==='boolean'?(v?'是':'否'):String(v);
@@ -83,47 +178,137 @@ const guV=(v,X)=>typeof v==='object'&&v?guX(X,v.x):typeof v==='string'?guI(v,X):
 const guN=(v,X,d)=>{ const r=+guV(v,X); return v==null||!isFinite(r)?d:r };
 const guTxt=n=>n.k.filter(x=>x.t==='#text').map(x=>x.v).join('').trim();
 const guPend=n=>n.leaf?`<div class="gu-pend" data-k="${n.key}.p" aria-hidden="true"></div>`:'';
-const guKids=(n,X)=>n.k.map(c=>guR(c,X)).join('')+guPend(n);
+const childHTML=new WeakMap();
+const guKids=(n,X)=>{
+ const signature=JSON.stringify([X.scope,X.live,X.identity.state_revision]),prior=childHTML.get(n);
+ const start=prior?.signature===signature?Math.max(0,prior.count-(prior.mutable?1:0)):0;
+ let html=start?prior.ends[start-1]:'';const ends=prior?.signature===signature?prior.ends.slice(0,start):[];
+ const actionEnds=prior?.signature===signature?prior.actionEnds.slice(0,start):[],errorEnds=prior?.signature===signature?prior.errorEnds.slice(0,start):[];
+ if(start){Object.assign(X.acts,actionEnds[start-1]);for(const error of errorEnds[start-1])X.errs.add(error);}
+ for(let i=start;i<n.k.length;i++){html+=guR(n.k[i],X);ends[i]=html;actionEnds[i]={...X.acts};errorEnds[i]=[...X.errs];}
+ childHTML.set(n,{signature,count:n.k.length,mutable:n.k.at(-1)?.open||n.k.at(-1)?.t==='#text',ends,actionEnds,errorEnds});return html+guPend(n);
+};
 const guOn=(X,e)=>{ const v=guX(X,e); return v!=='…'&&!!v };
-const guAttr=(X,n)=>`data-mid="${X.mid}" data-session-id="${esc(X.identity.session_id||'')}" data-message-id="${esc(X.identity.message_id||'')}" data-block-id="${esc(X.identity.block_id||'')}" data-state-revision="${X.identity.state_revision||0}" data-name="${esc(n.a.name)}"`;
+const guAttr=(X,n)=>`data-mid="${X.mid}" data-session-id="${esc(X.identity.session_id||'')}" data-message-id="${esc(X.identity.message_id||'')}" data-presentation-key="${esc(X.identity.presentation_key||'')}" data-stream-message-id="${esc(X.identity.stream_message_id||'')}" data-content-generation="${X.identity.content_generation||0}" data-block-id="${esc(X.identity.block_id||'')}" data-state-revision="${X.identity.state_revision||0}" data-name="${esc(n.a.name)}"`;
 const GU_R={
- Card:(n,X)=>`<section class="gu-card" data-k="${n.key}" data-tone="${n.a.tone||'plain'}">${n.a.title||n.a.sub?`<header>${n.a.title?`<b>${esc(guV(n.a.title,X))}</b>`:''}${n.a.sub?`<span>${esc(guV(n.a.sub,X))}</span>`:''}</header>`:''}${guKids(n,X)}</section>`,
- Row:(n,X)=>`<div class="gu-row" data-k="${n.key}">${guKids(n,X)}</div>`,
- Stat:(n,X)=>`<div class="gu-stat" data-k="${n.key}" data-tone="${n.a.tone||'plain'}"><span>${esc(guV(n.a.label,X))}</span><b>${esc(guV(n.a.value,X))}</b>${n.a.sub?`<small>${esc(guV(n.a.sub,X))}</small>`:''}</div>`,
- Text:(n,X)=>`<p class="gu-text${n.a.muted?' muted':''}" data-k="${n.key}">${esc(guI(guTxt(n),X))}</p>`,
+ Card:(n,X)=>`<section class="gu-card" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}" data-tone="${n.a.tone||'plain'}">${n.a.title||n.a.sub?`<header>${n.a.title?`<b>${esc(guV(n.a.title,X))}</b>`:''}${n.a.sub?`<span>${esc(guV(n.a.sub,X))}</span>`:''}</header>`:''}${guKids(n,X)}</section>`,
+ Row:(n,X)=>`<div class="gu-row" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${guKids(n,X)}</div>`,
+ Stat:(n,X)=>`<div class="gu-stat" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}" data-tone="${n.a.tone||'plain'}"><span>${esc(guV(n.a.label,X))}</span><b>${esc(guV(n.a.value,X))}</b>${n.a.sub?`<small>${esc(guV(n.a.sub,X))}</small>`:''}</div>`,
+ Text:(n,X)=>`<p class="gu-text${n.a.muted?' muted':''}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${esc(guI(guTxt(n),X))}</p>`,
  Slider:(n,X)=>{ const v=X.S[n.a.name], l=n.a.label?guV(n.a.label,X):n.a.name, u=n.a.unit?guV(n.a.unit,X):'';
-  return `<label class="gu-slider" data-k="${n.key}"><span>${esc(l)}</span><input type="range" min="${guN(n.a.min,X,0)}" max="${guN(n.a.max,X,10)}" step="${guN(n.a.step,X,1)}" value="${esc(v)}" data-gu-slider ${guAttr(X,n)} aria-label="${esc(l)}"${X.live?' disabled':''}><output>${esc(guShow(v)+u)}</output></label>` },
+  return `<label class="gu-slider" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}"><span>${esc(l)}</span><input type="range" min="${guN(n.a.min,X,0)}" max="${guN(n.a.max,X,10)}" step="${guN(n.a.step,X,1)}" value="${esc(v)}" data-gu-slider ${guAttr(X,n)} aria-label="${esc(l)}"${(X.live&&!X.controls[n.a.name]?.local_interactive)?' disabled':''}><output>${esc(guShow(v)+u)}</output></label>` },
  Choice:(n,X)=>{ const o=String(guV(n.a.options,X)).split('|').map(x=>x.trim()).filter(Boolean), cur=X.S[n.a.name], l=n.a.label?guV(n.a.label,X):'';
-  return `<div class="gu-choice" data-k="${n.key}">${l?`<span>${esc(l)}</span>`:''}<div class="gu-seg" role="group" aria-label="${esc(l||n.a.name)}">${o.map(x=>`<button type="button" data-k="${n.key}:${esc(x)}" data-act="gu-pick" ${guAttr(X,n)} data-v="${esc(x)}" aria-pressed="${x===cur}"${X.live?' disabled':''}>${esc(x)}</button>`).join('')}</div></div>` },
+  return `<div class="gu-choice" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${l?`<span>${esc(l)}</span>`:''}<div class="gu-seg" role="group" aria-label="${esc(l||n.a.name)}">${o.map(x=>`<button type="button" data-k="${n.key}:${esc(x)}" data-act="gu-pick" ${guAttr(X,n)} data-v="${esc(x)}" aria-pressed="${x===cur}"${(X.live&&!X.controls[n.a.name]?.local_interactive)?' disabled':''}>${esc(x)}</button>`).join('')}</div></div>` },
  Checklist:(n,X)=>{ const arr=X.S.__cl[n.a.name]||[], it=n.k.filter(x=>x.t==='Item'), d=it.filter((_,i)=>arr[i]).length;
-  return `<div class="gu-check" data-k="${n.key}"><div class="gu-ch-h"><span>${d}/${it.length} 完成</span><div class="gu-meter"><i style="--w:${it.length?(d/it.length*100).toFixed(1):0}%"></i></div></div>${it.map((x,i)=>`<button type="button" class="gu-item" role="checkbox" aria-checked="${!!arr[i]}" data-k="${x.key}" data-act="gu-tick" ${guAttr(X,n)} data-i="${i}"${X.live?' disabled':''}><span class="box">${ic('check')}</span><span class="tx"><b>${esc(guI(guTxt(x),X))}</b>${x.a.sub?`<small>${esc(guV(x.a.sub,X))}</small>`:''}</span></button>`).join('')}${guPend(n)}</div>` },
- Item:(n,X)=>`<p class="gu-text" data-k="${n.key}">· ${esc(guI(guTxt(n),X))}</p>`,
+  return `<div class="gu-check" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}"><div class="gu-ch-h"><span>${d}/${it.length} 完成</span><div class="gu-meter"><i style="--w:${it.length?(d/it.length*100).toFixed(1):0}%"></i></div></div>${it.map((x,i)=>`<button type="button" class="gu-item" role="checkbox" aria-checked="${!!arr[i]}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${x.key}" data-k="${x.key}" data-act="gu-tick" ${guAttr(X,n)} data-i="${i}"${(X.live&&!X.controls[n.a.name]?.local_interactive)?' disabled':''}><span class="box">${ic('check')}</span><span class="tx"><b>${esc(guI(guTxt(x),X))}</b>${x.a.sub?`<small>${esc(guV(x.a.sub,X))}</small>`:''}</span></button>`).join('')}${guPend(n)}</div>` },
+ Item:(n,X)=>`<p class="gu-text" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">· ${esc(guI(guTxt(n),X))}</p>`,
  Table:(n,X)=>{ const c=String(guV(n.a.cols,X)).split('|'), rows=n.k.filter(x=>x.t==='Tr');
-  return `<div class="gu-tw" data-k="${n.key}"><table><thead><tr>${c.map(x=>`<th>${esc(x.trim())}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr class="${r.a.hl?'hl':''}" data-k="${r.key}">${guI(guTxt(r),X).split('|').map(x=>`<td>${esc(x.trim())}</td>`).join('')}</tr>`).join('')}</tbody></table>${guPend(n)}</div>` },
- Tr:(n,X)=>`<p class="gu-text" data-k="${n.key}">${esc(guI(guTxt(n),X))}</p>`,
+  return `<div class="gu-tw" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}"><table><thead><tr>${c.map(x=>`<th>${esc(x.trim())}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr class="${r.a.hl?'hl':''}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${r.key}" data-k="${r.key}">${guI(guTxt(r),X).split('|').map(x=>`<td>${esc(x.trim())}</td>`).join('')}</tr>`).join('')}</tbody></table>${guPend(n)}</div>` },
+ Tr:(n,X)=>`<p class="gu-text" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${esc(guI(guTxt(n),X))}</p>`,
  Bars:(n,X)=>{ const bs=n.k.filter(x=>x.t==='Bar'), v=bs.map(b=>guN(b.a.value,X,0)), mx=Math.max(1,...v), u=n.a.unit?guV(n.a.unit,X):'';
-  return `<div class="gu-bars" data-k="${n.key}">${bs.map((b,i)=>`<div class="gu-bar" data-k="${b.key}"><span>${esc(guV(b.a.label,X))}</span><span class="tr"><i style="--w:${(v[i]/mx*100).toFixed(1)}%"></i></span><b>${esc(u+guShow(v[i]))}</b></div>`).join('')}${guPend(n)}</div>` },
+  return `<div class="gu-bars" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${bs.map((b,i)=>`<div class="gu-bar" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${b.key}" data-k="${b.key}"><span>${esc(guV(b.a.label,X))}</span><span class="tr"><i style="--w:${(v[i]/mx*100).toFixed(1)}%"></i></span><b>${esc(u+guShow(v[i]))}</b></div>`).join('')}${guPend(n)}</div>` },
  Bar:()=>'',
- If:(n,X)=>`<div class="gu-if" data-k="${n.key}">${guOn(X,n.a.test)?guKids(n,X):''}</div>`,
- Actions:(n,X)=>`<div class="gu-acts" data-k="${n.key}">${guKids(n,X)}</div>`,
+ If:(n,X)=>`<div class="gu-if" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${guOn(X,n.a.test)?guKids(n,X):''}</div>`,
+ Actions:(n,X)=>`<div class="gu-acts" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${guKids(n,X)}</div>`,
  Button:(n,X)=>{ X.acts[n.key]={turn:n.a.turn!=null?guV(n.a.turn,X):null,copy:n.a.copy!=null?guV(n.a.copy,X):null};
-  return `<button type="button" class="gu-btn${n.a.primary?' primary':''}" data-k="${n.key}" data-act="gu-btn" data-mid="${X.mid}" data-session-id="${esc(X.identity.session_id||'')}" data-message-id="${esc(X.identity.message_id||'')}" data-block-id="${esc(X.identity.block_id||'')}" data-state-revision="${X.identity.state_revision||0}"${X.live||n.open?' disabled':''}>${esc(guI(guTxt(n),X)||'好')}</button>` },
- App:(n,X)=>{ if(n.open||X.live) return `<div class="gu-app-wait" data-k="${n.key}">${X.identity.status&&X.identity.status!=='streaming'?'本轮未成功，小工具未启动':'在写小工具…'}</div>`;
+  return `<button type="button" class="gu-btn${n.a.primary?' primary':''}" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}" data-act="gu-btn" data-mid="${X.mid}" data-session-id="${esc(X.identity.session_id||'')}" data-message-id="${esc(X.identity.message_id||'')}" data-presentation-key="${esc(X.identity.presentation_key||'')}" data-stream-message-id="${esc(X.identity.stream_message_id||'')}" data-content-generation="${X.identity.content_generation||0}" data-block-id="${esc(X.identity.block_id||'')}" data-state-revision="${X.identity.state_revision||0}"${X.live||n.open?' disabled':''}>${esc(guI(guTxt(n),X)||'好')}</button>` },
+ App:(n,X)=>{ if(n.open||X.live) return `<div class="gu-app-wait" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">${X.identity.status&&X.identity.status!=='streaming'?'本轮未成功，小工具未启动':'在写小工具…'}</div>`;
   const h=GU_H[X.mid+n.key]||Math.max(40,Math.min(4000,guN(n.a.height,X,160)));
-  return `<iframe class="gu-app" data-k="${n.key}" title="秘秘写的小工具" sandbox="allow-scripts" referrerpolicy="no-referrer" style="height:${h}px" srcdoc="${esc(guDoc(n.raw))}"></iframe>` }};
+  return `<iframe class="gu-app" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}" title="秘秘写的小工具" sandbox="allow-scripts" referrerpolicy="no-referrer" style="height:${h}px" srcdoc="${esc(guDoc(n.raw))}"></iframe>` }};
+let fragmentStamp=0,stampChars=0;
+const fragmentStamps=new Map();
+export function clearRenderStamps(){fragmentStamps.clear();stampChars=0;}
+function stampHTML(html){
+ let stamp=fragmentStamps.get(html);if(stamp)return stamp;
+ stamp=++fragmentStamp;
+ if(html.length<=2097152){
+  while(fragmentStamps.size>=4096||stampChars+html.length>2097152){const first=fragmentStamps.keys().next().value;stampChars-=first.length;fragmentStamps.delete(first);}
+  fragmentStamps.set(html,stamp);stampChars+=html.length;
+ }
+ return stamp;
+}
+const fragmentDependencies=new WeakMap(),htmlFragments=new WeakMap(),plainFragments=new WeakMap();
+function dependencies(n){
+ const cached=!n.open&&fragmentDependencies.get(n);if(cached)return cached;
+ const names=new Set();
+ if(n.a?.name)names.add(n.a.name);
+ const strings=[n.v,...Object.values(n.a||{})].map(v=>typeof v==='object'?v?.x:String(v??''));
+ for(const str of strings)for(const match of str.matchAll(/[A-Za-z_][\w]*/g))names.add(match[0]);
+ for(const child of n.k||[])for(const name of dependencies(child))names.add(name);
+ const result=[...names];if(!n.open)fragmentDependencies.set(n,result);return result;
+}
+function fragmentKey(n,X){return JSON.stringify([X.mid,X.identity.state_revision,X.live,dependencies(n).map(name=>[name,X.scope[name],X.S.__cl?.[name],X.controls?.[name]?.local_interactive])]);}
+function cachedFragment(cache,n,X){if(n.open||n.t==='#root'||n.t==='#text')return null;const cached=cache.get(n);return cached?.key===fragmentKey(n,X)?cached:null;}
 function guR(n,X){
+ const cached=cachedFragment(htmlFragments,n,X);
+ if(cached){workCounts.cache_hits++;Object.assign(X.acts,cached.actions);for(const error of cached.errors)X.errs.add(error);return cached.html;}
+ const actions=X.acts,errors=X.errs;X.acts={};X.errs=new Set();
+ let html=guRenderNode(n,X);if(!n.open&&n.t!=='#text')html=html.replace(/^<(\w+)/,`<$1 data-render-stamp="${stampHTML(html)}"`);
+ const entry={key:n.open?null:fragmentKey(n,X),html,actions:X.acts,errors:[...X.errs]};
+ X.acts=actions;Object.assign(actions,entry.actions);X.errs=errors;for(const error of entry.errors)errors.add(error);
+ if(!n.open&&n.t!=='#root'&&n.t!=='#text')htmlFragments.set(n,entry);return html;
+}
+const preparedRender=new WeakMap(),preparedPlain=new WeakMap();
+export function* guPrepareRender(root,X){
+ if(cachedFragment(htmlFragments,root,X)){workCounts.cache_hits++;return;}
+ const signature=JSON.stringify([X.scope,X.live,X.identity.state_revision]),prior=preparedRender.get(root);
+ const start=prior?.signature===signature?Math.max(0,prior.count-(prior.mutable?1:0)):0;
+ for(let i=start;i<(root.k||[]).length;i++)yield* guPrepareRender(root.k[i],X);
+ preparedRender.set(root,{signature,count:root.k?.length||0,mutable:root.k?.at(-1)?.open||root.k?.at(-1)?.t==='#text'});
+ yield; if(root.t!=='#root')guR(root,X);
+}
+function guRenderNode(n,X){
+ workCounts.render_nodes++;
  if(n.t==='#text'){ const s=n.v.trim(); return s?`<p class="gu-text">${esc(guI(s,X))}</p>`:'' }
- try{ return GU_R[n.t](n,X) }catch(e){ X.errs.add(`<${n.t}> 没画出来`); return `<div class="gu-err" data-k="${n.key}">这一块没画出来</div>` } }
+ try{ return GU_R[n.t](n,X) }catch(e){ X.errs.add(`<${n.t}> 没画出来`); return `<div class="gu-err" data-render-key="${esc(X.identity.render_prefix||X.mid)}:${n.key}" data-k="${n.key}">这一块没画出来</div>` } }
 function guDoc(raw){ const cs=typeof document==='undefined'?{getPropertyValue:()=>''}:getComputedStyle(document.documentElement), vars=['--ink','--ink-2','--ink-3','--sheet','--mist','--mist-2','--line','--font'].map(v=>`${v}:${cs.getPropertyValue(v)}`).join(';');
  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"><style>:root{${vars}}html,body{margin:0;background:transparent;color:var(--ink);font-family:var(--font)}</style><style>@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}</style></head><body>${raw}<script>new ResizeObserver(()=>parent.postMessage({gu:'h',h:document.documentElement.scrollHeight},'*')).observe(document.documentElement)<\/script></body></html>` }
 
+const preparedSyntax=new WeakMap();
+export function* guPrepareSyntax(n,key='k'){
+ if(!n.open&&n.t!=='#root'&&checkedSyntax.get(n)?.key===key){workCounts.cache_hits++;return;}
+ const prior=preparedSyntax.get(n),start=prior?Math.max(0,prior.count-(prior.mutable?1:0)):0;
+ for(let i=start;i<(n.k||[]).length;i++)yield* guPrepareSyntax(n.k[i],key+'.'+i);
+ preparedSyntax.set(n,{count:n.k?.length||0,mutable:n.k?.at(-1)?.open||n.k?.at(-1)?.t==='#text'});
+ yield;guCheck(n,[],key);
+}
+export function* guPreparePlain(n,X){
+ if(cachedFragment(plainFragments,n,X)){workCounts.cache_hits++;return;}
+ const signature=JSON.stringify([X.scope,X.live,X.identity.state_revision]),prior=preparedPlain.get(n);
+ const start=prior?.signature===signature?Math.max(0,prior.count-(prior.mutable?1:0)):0;
+ for(let i=start;i<(n.k||[]).length;i++)yield* guPreparePlain(n.k[i],X);
+ preparedPlain.set(n,{signature,count:n.k?.length||0,mutable:n.k?.at(-1)?.open||n.k?.at(-1)?.t==='#text'});
+ yield;if(n.t!=='#root')guPlain(n,X,[]);
+}
 function guBuild(m){
- const {root:r,D}=guParse(m.ui.src), root=guCheck(r,D,'k'); guInit(root,m.ui.S);
- const X={mid:esc(m.id),identity:m,S:m.ui.S,scope:guScope(m.ui.S),errs:new Set(),acts:{},live:!m.ui.done};
- return {root,X,D} }
+ let built=m.ui.built;
+ if(!built){
+  const parsed=m.ui.parsed||guParse(m.ui.src),D=[...parsed.D],root=guCheck(parsed.root,D,'k');guInit(root,m.ui.S);
+  built=m.ui.built={root,D};
+ }
+ const X={mid:esc(m.id),identity:m,S:m.ui.S,scope:guScope(m.ui.S),errs:new Set(),acts:{},live:!m.ui.done,controls:m.ui.controls||{}};
+ return {root:built.root,X,D:[...built.D]};
+}
+export function guDependencyValues(n,scope){return dependencies(n).map(name=>[name,scope[name]]);}
 function guHTML(m){ const {root,X,D}=guBuild(m); const inner=root.k.map(c=>guR(c,X)).join('')+(m.ui.done?'':guPend({leaf:1,key:'k'}));
- m.ui.acts=X.acts; m.ui.diag=[...new Set([...D,...X.errs])]; return `<div class="gu" data-gu="${esc(m.id)}">${inner}</div>` }
-function guPlain(n,X,o){ const V=v=>guShow(guV(v,X)), kids=()=>n.k.forEach(c=>guPlain(c,X,o));
+ m.ui.acts=X.acts; m.ui.diag=[...new Set([...D,...X.errs])]; workCounts.html_chars+=inner.length;
+ return `<div class="gu" data-gu="${esc(m.id)}">${inner}</div>` }
+
+function guPlain(n,X,o){
+ const cached=cachedFragment(plainFragments,n,X);if(cached){workCounts.cache_hits++;o.push(...cached.lines);return o;}
+ const lines=[];guPlainNode(n,X,lines);o.push(...lines);
+ if(!n.open&&n.t!=='#root'&&n.t!=='#text')plainFragments.set(n,{key:fragmentKey(n,X),lines});return o;
+}
+const plainChildrenCache=new WeakMap();
+function plainChildren(n,X,o){
+ const signature=JSON.stringify([X.scope,X.live,X.identity.state_revision]),prior=plainChildrenCache.get(n);
+ const start=prior?.signature===signature?Math.max(0,prior.count-(prior.mutable?1:0)):0;
+ const children=prior?.signature===signature?prior.children.slice(0,start):[];
+ for(let i=start;i<n.k.length;i++)children[i]=guPlain(n.k[i],X,[]);
+ for(const lines of children)o.push(...lines);
+ plainChildrenCache.set(n,{signature,count:n.k.length,mutable:n.k.at(-1)?.open||n.k.at(-1)?.t==='#text',children});
+}
+function guPlainNode(n,X,o){workCounts.plain_nodes++; const V=v=>guShow(guV(v,X)), kids=()=>plainChildren(n,X,o);
  switch(n.t){
   case '#root': case 'Row': kids(); break;
   case '#text': { const s=n.v.trim(); if(s) o.push(guI(s,X)); break }
@@ -142,16 +327,57 @@ function guPlain(n,X,o){ const V=v=>guShow(guV(v,X)), kids=()=>n.k.forEach(c=>gu
 function guPlainText(m){ const {root,X}=guBuild(m); return ((m.text?m.text+'\n\n':'')+guPlain(root,X,[]).join('\n')).replace(/\n{3,}/g,'\n\n').trim()+'\n\n（在面板里打开可以直接点）' }
 
 /* 打补丁：同标签、同 data-k 的节点原地改属性，其余新建或替换；正在拖的滑块不动它的值 */
-function guMorph(a,b,ops){
- for(const {name} of [...a.attributes]) if(!b.hasAttribute(name)){ a.removeAttribute(name); ops.set++ }
- for(const {name,value} of [...b.attributes]) if(a.getAttribute(name)!==value){ a.setAttribute(name,value); ops.set++ }
- if(a.tagName==='INPUT'){ if(document.activeElement!==a&&a.value!==b.value) a.value=b.value; return }
- if(a.tagName==='IFRAME') return;
- const B=[...b.childNodes], same=(x,y)=>x.nodeType===y.nodeType&&(x.nodeType!==1||(x.tagName===y.tagName&&x.dataset.k===y.dataset.k));
- B.forEach((bn,i)=>{ const an=a.childNodes[i];
-  if(!an){ a.appendChild(bn); ops.create++ }
-  else if(same(an,bn)){ if(an.nodeType===1) guMorph(an,bn,ops); else if(an.data!==bn.data){ an.data=bn.data; ops.set++ } }
-  else { a.replaceChild(bn,an); ops.place++ } });
- while(a.childNodes.length>B.length){ a.lastChild.remove(); ops.remove++ } }
+const composing=new WeakSet(),pointing=new WeakSet();
+export function trackControlInteraction(root){
+ const onStart=e=>composing.add(e.target),onEnd=e=>composing.delete(e.target);
+ const down=e=>pointing.add(e.target),up=e=>pointing.delete(e.target);
+ root.addEventListener('compositionstart',onStart);root.addEventListener('compositionend',onEnd);
+ root.addEventListener('pointerdown',down);root.addEventListener('pointerup',up);root.addEventListener('pointercancel',up);
+ return ()=>{root.removeEventListener('compositionstart',onStart);root.removeEventListener('compositionend',onEnd);root.removeEventListener('pointerdown',down);root.removeEventListener('pointerup',up);root.removeEventListener('pointercancel',up);};
+}
+function guMorph(a,b,ops,observe=()=>{}){return drain(guMorphWork(a,b,ops,observe));}
+export function* guMorphWork(a,b,ops,observe=()=>{}){
+ workCounts.dom_nodes++;yield;
+ if(a.dataset?.renderStamp&&a.dataset.renderStamp===b.dataset?.renderStamp){workCounts.dom_cache_hits++;return;}
+ function* countNodes(root){let count=0;const stack=[root];while(stack.length){const node=stack.pop();count++;workCounts.dom_nodes++;stack.push(...(node.childNodes||[]));if(count%32===0)yield;}return count;}
+ const record=(phase,node,n=1,reason)=>{ops[phase]=(ops[phase]||0)+n;observe({phase,at:performance.now(),render_key:node?.dataset?.renderKey,count:n,reason});};
+ // srcdoc and iframe attributes are immutable for the lifetime of this anchor.
+ if(a.tagName==='IFRAME')return;
+ const protectedValue=composing.has(a)||pointing.has(a)||a.ownerDocument?.activeElement===a;
+ for(const {name}of [...a.attributes])if(!b.hasAttribute(name)&&!['data-gu-enter','data-genui-motion'].includes(name)&&!(a.dataset.guResize==='true'&&['style','data-gu-resize'].includes(name))&&!(protectedValue&&['value','checked'].includes(name))){a.removeAttribute(name);record('set',a);record('update',a);}
+ for(const {name,value}of [...b.attributes])if(a.getAttribute(name)!==value&&!(protectedValue&&['value','checked'].includes(name))){a.setAttribute(name,value);record('set',a);record('update',a);}
+ if(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'){
+  if(!protectedValue&&a.value!==b.value){a.value=b.value;record('value',a);}
+  if(!protectedValue&&a.checked!==b.checked){a.checked=b.checked;record('value',a);}
+  if(a.tagName!=='SELECT')return;
+ }
+ const identity=n=>n.nodeType===1?(n.dataset.renderKey||n.dataset.k):undefined;
+ const same=(x,y)=>x.nodeType===y.nodeType&&(x.nodeType!==1||(x.tagName===y.tagName&&identity(x)===identity(y)));
+ const keyed=new Map();let indexed=0;for(const node of a.childNodes){const key=identity(node);if(key&&!keyed.has(key))keyed.set(key,node);if(++indexed%32===0)yield;}
+ const desired=[...b.childNodes],retained=new Set();
+ for(let i=0;i<desired.length;i++){const bn=desired[i];
+  let an=a.childNodes[i],key=identity(bn),match=key?keyed.get(key):an;
+  if(match&&same(match,bn)&&!retained.has(match)){
+   if(match!==an){
+    const app=match.nodeType===1&&(match.tagName==='IFRAME'||match.querySelector?.('iframe'));
+    if(app){
+     // Move intervening siblings around the stationary App ancestor.
+     while(an&&an!==match){const next=an.nextSibling;a.appendChild(an);record('move',an);an=next;}
+    }else{a.insertBefore(match,an||null);record('move',match);}
+   }
+   retained.add(match);
+   if(match.nodeType===1)yield* guMorphWork(match,bn,ops,observe);
+   else if(match.data!==bn.data){match.data=bn.data;record('set',match);record('text',match);}
+  }else{
+   a.insertBefore(bn,an||null);retained.add(bn);record('create',bn,(yield* countNodes(bn)));
+   if(an){ops.place=(ops.place||0)+1;}
+   if(bn.nodeType===1&&(bn.tagName==='IFRAME'||bn.querySelector?.('iframe')))observe({phase:'app_mount',at:performance.now(),render_key:identity(bn),reason:'confirmed_source'});
+  }
+ }
+ for(const node of [...a.childNodes])if(!retained.has(node)){
+  if(node.nodeType===1&&(node.tagName==='IFRAME'||node.querySelector?.('iframe')))observe({phase:'app_unmount',at:performance.now(),render_key:identity(node),reason:'source_or_visibility_changed'});
+  record('remove',node,(yield* countNodes(node)));record('detach',node);node.remove();
+ }
+}
 
-export { guEval, guParse, guCheck, guInit, guScope, guBuild, guHTML, guPlainText, guMorph, guR, guDoc, guV, guN };
+export { createMarkupParser, guEval, guParse, guCheck, guInit, guScope, guBuild, guHTML, guPlainText, guMorph, guR, guDoc, guV, guN };

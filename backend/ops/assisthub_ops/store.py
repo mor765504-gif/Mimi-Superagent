@@ -24,7 +24,7 @@ class PgStore:
             'SELECT component_id, display_name, desired_state, depends_on, expectations FROM ops_components ORDER BY component_id').fetchall()
 
     def current_health(self, cid) -> Optional[dict]:
-        return self.conn.execute('SELECT health, reason_code, since FROM ops_health_current WHERE component_id = %s', (cid,)).fetchone()
+        return self.conn.execute('SELECT health, reason_code, since, observed_at, valid_until FROM ops_health_current WHERE component_id = %s', (cid,)).fetchone()
 
     def upsert_current(self, row):
         self.conn.execute(

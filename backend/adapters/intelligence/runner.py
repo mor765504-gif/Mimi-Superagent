@@ -70,7 +70,7 @@ async def execute(request, context, tools, usage_sink, *, client, sleep=asyncio.
     def result(status, error=None, payload=None):
         return ExecutionResult(request.execution_id, status, payload, source_refs(request),
                                ('source verification not performed by P2',) if request.source_refs else (),
-                               tuple(fallback_errors) + (error,) if error else (), tuple(refs))
+                               tuple(fallback_errors) + ((error,) if error else ()), tuple(refs))
 
     if context.cancel_token.is_set():
         return result(Status.CANCELLED)

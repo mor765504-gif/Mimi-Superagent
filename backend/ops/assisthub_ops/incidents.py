@@ -30,10 +30,19 @@ class Policy:
 
 
 def next_since(previous: Optional[dict], health: str, now: datetime) -> Tuple[datetime, bool]:
-    """(since, is_transition). Reason changes within the same health keep the streak."""
-    if previous and previous.get('health') == health and previous.get('since'):
-        return previous['since'], False
-    return now, True
+    """Keep a same-health streak only while the previous observation covers now.
+
+    The expiry view uses valid_until < now, so equality still provides coverage.
+    Missing validity cannot establish continuity. A gap alone is not a health transition.
+    """
+    same_health = previous is not None and previous.get('health') == health
+    if same_health:
+        since = previous.get('since')
+        observed_at = previous.get('observed_at')
+        valid_until = previous.get('valid_until')
+        if since and observed_at and valid_until and since <= observed_at <= now <= valid_until:
+            return since, False
+    return now, not same_health
 
 
 def _wanted(current: dict, policy: Policy, now_age: float) -> Optional[str]:
@@ -68,6 +77,10 @@ def plan_incident(current: dict, open_incident: Optional[dict], parent_has_open_
     severity = _wanted(current, policy, streak)
     if severity is None:
         return [('touch', {})]
+    if open_incident.get('inhibited') and not parent_has_open_incident:
+        return [('update', {'severity': max((severity, open_incident['severity']), key=SEVERITY_RANK.get),
+                            'reason_code': current['reason_code'], 'notify': True,
+                            'user_action': bool(current.get('user_action'))})]
     escalated = SEVERITY_RANK[severity] > SEVERITY_RANK.get(open_incident['severity'], 0)
     if escalated:
         return [('update', {'severity': severity, 'reason_code': current['reason_code'],

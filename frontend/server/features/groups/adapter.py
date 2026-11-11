@@ -36,7 +36,7 @@ class NativeSessions:
     def read(self, session_id):
         return self.request('GET', session_id)['session']
 
-    def provision(self, item):
+    def provision(self, item, request_key=None):
         # Core reservation persists the intended native ID before the first POST.
         # A retry reconciles by explicit GET; POST itself is NOT idempotent.
         sid = item['session_id']
@@ -67,7 +67,7 @@ class NativeSessions:
             raise ApiError(502, 'SESSION_BINDING_INVALID', 'Hermes did not confirm the requested title')
         return native
 
-    def delete(self, sid):
+    def delete(self, sid, request_key=None):
         try:
             result = self.request('DELETE', sid)
         except ApiError as error:
@@ -122,9 +122,7 @@ class GroupsAdapter:
         item = self.call('reserve', {**args, 'kind':kind}, identity)
         if item['state'] == 'deleted':
             raise ApiError(410, 'GROUP_DELETED', 'This request created a resource that has been deleted')
-        if item['state'] == 'active':
-            return {'item':item}
-        self.sessions.provision(item)
+        self.sessions.provision(item, request_key=args['request_key'])
         return {'item':self.call('activate', {'resource_id':item['resource_id']}, identity)}
 
     def update(self, rid, args, identity):
@@ -137,8 +135,8 @@ class GroupsAdapter:
             self.validate_seats(args['members'], identity, additions=set(args['members']) - set(current['members']))
         item = self.call('update', {**args, 'resource_id':rid}, identity)
         if 'name' in args:
-            # Serialize native projection with Core updates. Late retries always
-            # project the latest title, never an old cached version's title.
+            # Reconcile native projection with Core updates. Late retries always
+            # project the latest title from Core.
             try:
                 item = self.core.project(rid, identity, lambda latest: self.sessions.rename(latest['session_id'], latest['name']))
             except Exception as error:
@@ -151,7 +149,7 @@ class GroupsAdapter:
         if not isinstance(args, dict) or set(args) - {'expected_version','request_key'}:
             raise ApiError(400, 'INVALID_INPUT', 'Unexpected delete fields')
         item = self.call('delete', {**args, 'resource_id':rid}, identity)
-        native = self.sessions.delete(item['session_id'])
+        native = self.sessions.delete(item['session_id'], request_key=args['request_key'])
         return {'item':item, 'session':native}
 
     def messages(self, rid, identity):

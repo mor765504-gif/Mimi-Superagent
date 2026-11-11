@@ -994,7 +994,7 @@ def present_evidence(args,**kwargs):
             plain=evidence_plain(args['view'],**{k:v for k,v in resolved.items() if k!='detail_document_url'})
             return json.dumps(dict(status='ordinary_reply_required',plain=plain),ensure_ascii=False)
         memory['view']=view
-        memory['evidence_delivery']=dict(view=args['view'],resolved=resolved)
+        memory['evidence_delivery']=dict(view=args['view'],resolved=resolved,explicit=True)
         response=dict(status='staged')
         if uncovered:
             memory['uncovered']=uncovered;response['uncovered']=uncovered
@@ -1130,6 +1130,10 @@ def stage_agent_evidence(bound, agent_result):
     from feishu_result_cards import validate_result
     memory=_memory(bound)
     if memory['finished'] or not isinstance(agent_result,dict):return False
+    # A successful host-resolved choice owns this exact turn's presentation,
+    # including export metadata. Transcript auto-discovery is only a fallback.
+    # _memory is keyed by the complete TrustedTurn, never a prior turn/scope.
+    if memory.get('evidence_delivery',{}).get('explicit'):return False
     messages=agent_result.get('messages',())
     if not isinstance(messages,(list,tuple)):return False
     for row in reversed(messages):

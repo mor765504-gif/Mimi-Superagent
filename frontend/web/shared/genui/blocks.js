@@ -1,35 +1,95 @@
 import { CATALOG_VERSION } from './catalog.js';
-import { guBuild, guHTML, guPlainText, guEval, guScope, esc } from './renderer.js';
+import { guBuild, guHTML, guPlainText, guEval, guScope, guV, guN, guPrepareSyntax, guPrepareRender, guPreparePlain, guCountWork, guDependencyValues, esc } from './renderer.js';
 import { actionKind } from '../../features/gu_actions/actions.js';
 
-// The fence is this application's envelope, not a Hermes event type.
-export function extractBlocks(content) {
-  const blocks=[], text=[]; let fence=null, start=0, last=0, ordinal=0;
-  const lines=content.matchAll(/(?:^|(?<=\n))([^\n]*)(?:\n|$)/g);
-  for (const match of lines) {
-    const line=match[1], marker=line.match(/^ {0,3}(`{3,}|~{3,})([^\n]*)$/);
-    if (!fence) {
-      if (!marker) continue;
-      fence={char:marker[1][0],size:marker[1].length,ui:marker[2].trim()==='mimi-ui',offset:match.index};
-      start=match.index+match[0].length;
-      if(fence.ui) { text.push(content.slice(last,match.index)); last=start; }
-    } else if(marker && marker[1][0]===fence.char && marker[1].length>=fence.size && !marker[2].trim()) {
-      if(fence.ui) { blocks.push({block_id:`ui_${ordinal++}`,raw_markup:content.slice(start,match.index),closed:true}); last=match.index+match[0].length; }
-      fence=null;
-    }
+// UTF-16 offsets match JavaScript strings, including split surrogate pairs.
+export function createIncrementalParser(){
+ let content='',cursor=0,lineScan=0,fence=null,ordinal=0,last=0;
+ let blocks=[],segments=[];
+ const marker=line=>line.match(/^ {0,3}(`{3,}|~{3,})([^\n]*)$/);
+ function line(value,start,end,commit){
+  const mark=marker(value);
+  if(!fence){
+   if(mark){
+    const next={char:mark[1][0],size:mark[1].length,ui:mark[2].trim()==='mimi-ui',offset:start,start:end};
+    if(commit){fence=next;if(next.ui&&start>last)segments.push({kind:'text',start:last,end:start});}
+    return next;
+   }
+  }else if(mark&&mark[1][0]===fence.char&&mark[1].length>=fence.size&&!mark[2].trim()){
+   if(commit){
+    if(fence.ui){const block_id=`ui_${ordinal++}`;blocks.push({block_id,raw_markup:content.slice(fence.start,start),closed:true,start:fence.offset,end});segments.push({kind:'ui',start:fence.offset,end,block_id});last=end;}
+    fence=null;
+   }
+   return false;
   }
-  if(fence?.ui) { blocks.push({block_id:`ui_${ordinal}`,raw_markup:content.slice(start),closed:false}); last=content.length; }
-  text.push(content.slice(last));
-  return {text:text.join(''),blocks};
+  return fence;
+ }
+ function append(delta){
+  content+=delta;
+  let newline;
+  while((newline=content.indexOf('\n',lineScan))>=0){line(content.slice(cursor,newline),cursor,newline+1,true);cursor=newline+1;lineScan=cursor;}lineScan=content.length;
+  const out=[...blocks],ordered=[...segments];let active=fence,tailStart=last;
+  if(cursor<content.length){
+   const preview=line(content.slice(cursor),cursor,content.length,false);
+   if(!active&&preview){active=preview;if(active.ui&&active.offset>last)ordered.push({kind:'text',start:last,end:active.offset});}
+   else if(active&&preview===false){
+    if(active.ui){const block_id=`ui_${ordinal}`;out.push({block_id,raw_markup:content.slice(active.start,cursor),closed:true,start:active.offset,end:content.length});ordered.push({kind:'ui',start:active.offset,end:content.length,block_id});tailStart=content.length;}
+    active=null;
+   }
+  }
+  if(active?.ui){const block_id=`ui_${ordinal}`;out.push({block_id,raw_markup:content.slice(active.start),closed:false,start:active.offset,end:content.length});ordered.push({kind:'ui',start:active.offset,end:content.length,block_id});tailStart=content.length;}
+  if(tailStart<content.length&&!active?.ui)ordered.push({kind:'text',start:tailStart,end:content.length});
+  return {text:ordered.filter(s=>s.kind==='text').map(s=>content.slice(s.start,s.end)).join(''),blocks:out,segments:ordered,diagnostics:[]};
+ }
+ return {append,full(value){content='';cursor=0;lineScan=0;fence=null;ordinal=0;last=0;blocks=[];segments=[];return append(value);}};
 }
+export function extractBlocks(content){return createIncrementalParser().full(content);}
 
-export function compileBlock(block) {
+const inspectionCache=new WeakMap(),controlTreeCache=new WeakMap(),openControlCache=new WeakMap(),openInspection=new WeakMap();
+export function compileBlock(block,parsed){const work=compileBlockWork(block,parsed);let step;do{step=work.next();}while(!step.done);return step.value;}
+export function* compileBlockWork(block, parsed) {
+  if(parsed)yield* guPrepareSyntax(parsed.root);
   const state=structuredClone(block.state||{__cl:{}}); state.__cl ||= {};
   const m={id:JSON.stringify([block.presentation_key||[block.session_id,block.message_id],block.block_id]), ...block,
-    text:'', ui:{src:block.raw_markup,S:state,done:false}};
+    text:'', ui:{src:block.raw_markup,S:state,done:false,parsed}};
   const {D,root}=guBuild(m);
-  const scope=guScope(state);
-  function inspect(n) {
+  const scope=guScope(state),controls=Object.create(null),names=new Map();
+  function* controlNodes(n){
+    const stable=!n.open&&n.t!=='#root'&&n.t!=='#text',cached=stable&&controlTreeCache.get(n);if(cached){for(const control of cached)yield control;return;}
+    guCountWork('control_nodes');const found=[];
+    if(['Slider','Choice','Checklist'].includes(n.t))found.push(n);
+    const prior=!stable&&openControlCache.get(n),start=prior?Math.max(0,prior.count-(prior.mutable?1:0)):0;
+    const children=prior?prior.children.slice(0,start):[];
+    for(let i=start;i<(n.k||[]).length;i++)children[i]=[...controlNodes(n.k[i])];
+    for(const controls of children)found.push(...controls);
+    if(!stable)openControlCache.set(n,{count:n.k?.length||0,mutable:n.k?.at(-1)?.open||n.k?.at(-1)?.t==='#text',children});
+    if(stable)controlTreeCache.set(n,found);for(const control of found)yield control;
+  }
+  function controlsOf(n){
+    if(['Slider','Choice','Checklist'].includes(n.t)){
+      const name=n.a.name;
+      const describe=n=>({type:n.t,attributes:n.a,text:n.v,raw:n.raw,children:(n.k||[]).map(describe)});
+      const descriptor=JSON.stringify(describe(n));
+      const {X}=guBuild(m);
+      let local_interactive=!n.open&&!n.invalid, conflict=false;
+      try{
+        for(const value of Object.values(n.a)){if(value&&typeof value==='object')guEval(value.x,scope);else if(typeof value==='string')for(const x of value.matchAll(/\{([^{}]*)\}/g))guEval(x[1],scope);}
+        if(n.t==='Slider')local_interactive&&=guN(n.a.step,X,1)>0&&guN(n.a.max,X,10)>=guN(n.a.min,X,0);
+        if(n.t==='Choice')local_interactive&&=String(guV(n.a.options,X)).split('|').some(x=>x.trim());
+        if(n.t==='Checklist')local_interactive&&=n.k.every(x=>!x.open);
+      }catch{local_interactive=false;}
+      if(names.has(name)){conflict=true;controls[name].conflict=true;controls[name].local_interactive=false;D.push(`重复控件 ${name}`);}
+      names.set(name,n);
+      controls[name]={type:n.t,closed:!n.open,descriptor,conflict,local_interactive:local_interactive&&!conflict};
+    }
+
+  }
+  for(const node of controlNodes(root)){yield;controlsOf(node);}
+  m.ui.controls=block.local_preview?controls:{};
+  function* inspect(n) {
+    const stable=!n.open&&n.t!=='#root'&&n.t!=='#text',signature=JSON.stringify(guDependencyValues(n,scope)),cached=stable&&inspectionCache.get(n);
+    if(cached?.signature===signature){D.push(...cached.diagnostics);return;}
+    guCountWork('inspect_nodes');yield;const start=D.length;
     if(n.open) D.push('元素尚未闭合');
     const expressions=[];
     const checkBraces=v=>{if(typeof v==='string'&&/[{}]/.test(v.replace(/\{[^{}]*\}/g,'')))D.push('表达式尚未写完')};
@@ -42,10 +102,17 @@ export function compileBlock(block) {
     }
     if(n.t==='#text') for(const x of n.v.matchAll(/\{([^{}]*)\}/g)) expressions.push(x[1]);
     for(const x of expressions) try { guEval(x,scope); } catch { D.push(`算不出 {${x}}`); }
-    (n.k||[]).forEach(inspect);
+    const prior=!stable&&openInspection.get(n),stateKey=JSON.stringify(scope);
+    const first=prior?.stateKey===stateKey?Math.max(0,prior.count-(prior.mutable?1:0)):0;
+    const childDiagnostics=prior?.stateKey===stateKey?prior.children.slice(0,first):[];
+    for(let i=first;i<(n.k||[]).length;i++){const at=D.length;yield* inspect(n.k[i]);childDiagnostics[i]=D.splice(at);}
+    for(const diagnostics of childDiagnostics)D.push(...diagnostics);
+    if(!stable)openInspection.set(n,{stateKey,count:n.k?.length||0,mutable:n.k?.at(-1)?.open||n.k?.at(-1)?.t==='#text',children:childDiagnostics});
+    if(stable)inspectionCache.set(n,{signature,diagnostics:D.slice(start)});
   }
-  inspect(root);
+  yield* inspect(root);
   // Generate first in inert mode to collect all native expression/render diagnostics.
+  yield* guPrepareRender(root,guBuild(m).X);
   guHTML(m);
   // U14 owns action semantics; check the actual evaluated declarations before enabling UI.
   for(const [key,action] of Object.entries(m.ui.acts)) {
@@ -59,14 +126,19 @@ export function compileBlock(block) {
   // compileBlock also serves U26's pure syntax exporter (no identity metadata).
   // Runtime stores always supply native_identity, including explicit pending.
   const identityReady=block.native_identity===undefined || (block.native_identity==='verified' && block.message_id!=null);
-  const enabled=valid && block.status==='complete' && identityReady;
+  const enabled=valid && block.status==='complete' && identityReady && block.core_confirmed!==false;
   m.ui.done=enabled;
+  for(const control of Object.values(controls)) {
+    control.local_interactive=Boolean(control.local_interactive&&(enabled||block.local_preview)&&!['failed','cancelled','interrupted'].includes(block.status));
+  }
+  yield* guPrepareRender(root,guBuild(m).X);
   const html=guHTML(m);
+  yield* guPreparePlain(root,guBuild(m).X);
   const labels={failed:'本轮生成失败，动作未启用',cancelled:'本轮已取消，动作未启用',interrupted:'消息流已中断，动作未启用',incomplete:'标记未完成，动作未启用'};
   const label=labels[block.status]||(!identityReady?'原生消息身份待核验，动作未启用':'');
   const status=label?`<div class="gu-err" role="status">${label}</div>`:'';
-  const fallback=diagnostics.length ? `<div class="gu-err" role="status">纯文本降级：${esc(diagnostics.join('；'))}</div><pre class="gu-text">${esc(block.raw_markup)}</pre>` : '';
-  return {...block,state,valid,actions_enabled:enabled,diagnostics,
+  const fallback=diagnostics.length && (block.closed||diagnostics.some(d=>!d.includes('尚未')&&!d.includes('没有可渲染')))? `<div class="gu-err" role="status">纯文本降级：${esc(diagnostics.join('；'))}</div><pre class="gu-text">${esc(block.raw_markup)}</pre>` : '';
+  return {...block,state,valid,render_ready:root.k.length>0,local_interactive:Object.values(controls).some(c=>c.local_interactive),action_ready:enabled,controls,actions_enabled:enabled,diagnostics,
     html:status+html+fallback, plain_text:diagnostics.length?block.raw_markup:guPlainText(m),
     actions:enabled?m.ui.acts:{}};
 }

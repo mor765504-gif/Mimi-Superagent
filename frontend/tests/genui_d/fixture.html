@@ -1,0 +1,15 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>GenUI D module fixture</title>
+<link rel="stylesheet" href="../../web/styles/base.css">
+<style>body{overflow:auto;padding:24px}main{max-width:620px;margin:auto}#history{max-height:120px;overflow:auto}h1{font-size:20px}#result{white-space:pre-wrap}textarea{width:100%}</style>
+<main><h1>GenUI D 模块夹具</h1><p>实际 guMorph / guDoc 与 base.css，独立模块证据。</p>
+<section id="history" aria-label="历史夹具"></section>
+<section id="host" class="gu" data-genui-motion="true"><div class="gu-card" data-render-key="card">
+<header><b>生成中的本地编辑</b></header>
+<label class="gu-slider"><span>时长</span><input id="range" type="range" min="0" max="100" value="25" aria-label="时长"><output>25</output></label>
+<div class="gu-choice"><span>方案</span><div class="gu-seg"><button id="choice" aria-pressed="false">轻量</button></div></div>
+<button id="check" class="gu-item" role="checkbox" aria-checked="false"><span class="box"></span><span class="tx">保留最新草稿</span></button>
+<textarea id="editor" aria-label="输入法夹具">生成中编辑</textarea>
+<div class="gu-bars"><div class="gu-bar"><span>进度</span><span class="tr"><i style="--w:25%"></i></span><b>25</b></div></div>
+<div id="tail" data-render-key="tail">等待追加</div><div id="app-slot" data-render-key="app-slot"></div>
+<button class="gu-btn" disabled>等待 Core 确认</button>
+</div></section><pre id="result" aria-live="off"></pre></main><script type="module" src="./fixture.mjs"></script></html>

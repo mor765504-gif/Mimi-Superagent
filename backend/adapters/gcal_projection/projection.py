@@ -420,6 +420,9 @@ def reconcile(state, wanted, client, now, *, identity_provider=None, recovery=Fa
                     if key in mapped_adopt:
                         settled = True
                         continue
+                    quarantine(key, state.get('pending', {}).get(key, {}).get('op', op), 'readback_mismatch')
+                    settled = True
+                    continue
                 remember(key, body, got)
                 summary["created"] += 1
             elif op == "update":
@@ -438,6 +441,9 @@ def reconcile(state, wanted, client, now, *, identity_provider=None, recovery=Fa
                 got = client.update(record["google_id"], body, etag=current.get("etag"))
                 if not readback_ok(body, got):
                     summary["readback_mismatch"].append(key)
+                    quarantine(key, op, 'readback_mismatch')
+                    settled = True
+                    continue
                 remember(key, body, got)
                 summary["updated"] += 1
             elif op == "delete":

@@ -144,6 +144,18 @@ jobs:
                       fail()
                   return tuple(map(int, uids.groups())), state.group(1)
 
+              def kernel_generation(path, expected_uids):
+                  # Only an absent exe gets this exception. Both kernel classifications
+                  # must agree, and normal resource inspection continues for this task.
+                  fields = read(path/'stat', 65536).rsplit(b')', 1)[1].split()
+                  data = read(path/'status', 65536).decode('ascii')
+                  kernel = re.search(r'^Kthread:\s+([01])\s*$', data, re.M)
+                  if not int(fields[6]) & 0x00200000 or not kernel or kernel.group(1) != '1':
+                      fail()
+                  if status(path)[0] != expected_uids:
+                      fail()
+                  return fields[19]
+
               def referenced(text):
                   # Match path boundaries, not a similarly named sibling checkout.
                   if re.search(re.escape(str(source)) + r'(?=/|[\x00\s]|$)', text):
@@ -192,8 +204,24 @@ jobs:
                                       fail()
                                   if task_state == 'Z':
                                       continue
+                                  task_generation = read(task/'stat', 65536).rsplit(b')', 1)[1].split()[19]
                                   link(task/'cwd')
-                                  link(task/'exe')
+                                  kernel_exe_absent = False
+                                  try:
+                                      link(task/'exe')
+                                  except FileNotFoundError:
+                                      # A dangling/unknown executable target is still incomplete.
+                                      try:
+                                          os.readlink(task/'exe')
+                                      except FileNotFoundError:
+                                          pass
+                                      else:
+                                          fail()
+                                      if kernel_generation(process, uids) != generation:
+                                          fail()
+                                      if kernel_generation(task, uids) != task_generation:
+                                          fail()
+                                      kernel_exe_absent = True
                                   for fd in (task/'fd').iterdir():
                                       budget('descriptors', 200000)
                                       try:
@@ -212,6 +240,11 @@ jobs:
                                       if (os.makedev(major, minor), int(fields[4])) in inodes:
                                           raise RuntimeError('active_checkout_resources')
                                   referenced(read(task/'cmdline', 1024*1024).decode('utf-8', 'surrogateescape'))
+                                  if kernel_exe_absent:
+                                      if kernel_generation(task, uids) != task_generation:
+                                          fail()
+                                      if kernel_generation(process, uids) != generation:
+                                          fail()
                               except FileNotFoundError:
                                   if task.exists():
                                       fail()

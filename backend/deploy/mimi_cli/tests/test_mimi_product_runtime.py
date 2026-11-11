@@ -252,13 +252,18 @@ class RealProductRuntime(unittest.TestCase):
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONPATH=os.pathsep.join((str(frontend), str(app), str(app/'core'))))
             args = ['--state-root', str(state), '--frontend-root', str(frontend), '--config', str(config)]
             cli = [sys.executable, '-m', 'deploy.mimi_cli.mimi_harness']
-            setup = subprocess.run(cli+['setup']+args, env=env, text=True, capture_output=True, timeout=180, cwd=base)
+            setup_cli = cli
+            if env.get('MIMI_KERNEL_ARCHIVE'):
+                setup_cli = [sys.executable, '-c', 'import os,sys; from pathlib import Path; from deploy.mimi_cli import mimi_harness as h; h.ARCHIVE_URL=Path(os.environ["MIMI_KERNEL_ARCHIVE"]).resolve(strict=True).as_uri(); sys.exit(h.main())']
+            setup = subprocess.run(setup_cli+['setup']+args, env=env, text=True, capture_output=True, timeout=180, cwd=base)
             self.assertEqual(setup.returncode, 0, setup.stderr)
             self.assertEqual(json.loads(setup.stdout)['setup'], 'complete')
             saved = json.loads(config.read_text())
             self.assertEqual((saved['provider'], saved['model']), ('deepseek', 'deepseek-flash'))
             self.assertEqual(saved['provider_key_file'], '')
             self.assertEqual(saved['provider_route']['kind'], 'official')
+            self.assertEqual(saved['genui_flags'], dict(incremental_rendering=True,
+                local_streaming_interaction=True, motion=True))
             proc = subprocess.Popen(cli+['start']+args+['--port','0'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=base)
             try:
                 line = proc.stdout.readline().strip()

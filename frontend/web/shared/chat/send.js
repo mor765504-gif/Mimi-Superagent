@@ -9,7 +9,7 @@ export class ChatSender {
   normalized(event, state, origin_session_id) {
     const p = event.payload || event.data;
     const mid = p.message_id ?? p.message?.id;
-    const message = state.messages.find(m => m.role === 'assistant' && m.run_id === p.run_id && m.stream_message_id === mid);
+    const message = state.assistants.get(JSON.stringify([p.run_id,mid]));
     const payload = {...p, native_message_id:message?.message_id ?? null, native_identity:message?.native_identity || 'pending', stream_message_id:message?.stream_message_id ?? mid ?? null, presentation_key:message?.presentation_key ?? null};
     return {...event, data:payload, payload, origin_session_id};
   }

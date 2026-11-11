@@ -1,3 +1,4 @@
+import { createThreadScroll } from '../shared/ui/thread-scroll.js';
 import { scrollMotion, watchMotion, mountLoopMotion } from '../shared/ui/motion.js';
 import { shellText } from './overview.js';
 import { mountMascotMotion } from './mascot-motion.js';
@@ -648,6 +649,7 @@ const GU_HINT=`<Actions><Button turn="排一下这周读文献">排文献计划<
 
 /* ================= 对话 ================= */
 const thread=$('#thread'), scroller=$('#scroll');
+const threadScroll=createThreadScroll(scroller,thread,{enabled:()=>!ctx.fixture&&ctx.genuiFlags?.incremental_rendering&&view!=='org'});
 const bottom=()=>requestAnimationFrame(()=>{ if(view!=='org') scroller.scrollTop=scroller.scrollHeight });
 const nowT=()=>{const d=new Date();return d.getHours()+':'+String(d.getMinutes()).padStart(2,'0')};
 let mid=0;
@@ -658,9 +660,54 @@ thread.addEventListener('mouseover',e=>{ if(view!=='org'||orgSel) return; const 
  ch.querySelectorAll('.oe').forEach(l=>{ const on=id&&(l.dataset.a===id||l.dataset.b===id); l.classList.toggle('hov',!!on); l.classList.toggle('dimh',!!id&&!on) }) });
 thread.addEventListener('mouseleave',()=>{ thread.querySelectorAll('.oe').forEach(l=>l.classList.remove('hov','dimh')) });
 const fmt=s=>esc(s).replace(/@([一-龥A-Za-z]+)/g,'<span class="mention">@$1</span>');
+let patchMessage=()=>false,releaseMessage=()=>false;
+const nativeMessageNodes=new Map();
+function unloadNativeMessages(){for(const [key,row]of nativeMessageNodes){releaseMessage(key);row.container.remove();}nativeMessageNodes.clear();}
+function reconcileThreadMessages(messages){
+ threadScroll.beforeChange();
+ const doc=thread.ownerDocument,keep=new Set();
+ for(const m of messages){
+  const key=m.presentation_key||m.local_key;if(!key)throw new Error('Native presentation identity required');
+  keep.add(key);
+  let row=nativeMessageNodes.get(key);
+  if(!row){
+   const container=doc.createElement('div');
+   if(m.me){container.className='mine'+(m.img?' img':'');container.innerHTML=m.img?`<img src="${esc(m.img)}" alt="${esc(m.name||'图片')}">`:`${m.quote?`<span class="qline">${esc(m.quote)}</span>`:''}<span data-chat-text></span>`;row={container,bubble:container};}
+   else{
+    container.className='grp';container.innerHTML=whoLine(bot(m.who),m.t||'');
+    const bubble=doc.createElement('div');bubble.className='bub'+(isMimiView()?' mb':'');bubble.dataset.mid=m.id;
+    bubble.innerHTML=`<span data-chat-text></span><span class="macts"><button data-act="m-src" data-id="${esc(m.id)}" aria-label="看源码" hidden>${ic('info','ico s')}</button><button data-act="m-quote" data-id="${esc(m.id)}" aria-label="引用">${ic('quote','ico s')}</button><button data-act="m-copy" data-id="${esc(m.id)}" aria-label="复制">${ic('copy','ico s')}</button><button data-act="m-rate" data-id="${esc(m.id)}" data-v="up" aria-label="有用">${ic('up','ico s')}</button><button data-act="m-rate" data-id="${esc(m.id)}" data-v="down" aria-label="没用">${ic('down','ico s')}</button></span>`;
+    container.append(bubble);row={container,bubble};
+   }
+   container.dataset.messageRowKey=key;nativeMessageNodes.set(key,row);
+  }
+  row.bubble.dataset.presentationKey=key;row.bubble.dataset.mid=m.id;
+  const source=row.bubble.querySelector('[data-act="m-src"]');if(source){source.hidden=!m.ui?.done;source.setAttribute('aria-pressed',String(!!m.ui?.show));}
+  let panel=row.bubble.querySelector(':scope > .gu-src');
+  if(m.ui?.show&&m.ui?.done){if(!panel){const template=doc.createElement('template');template.innerHTML=guSrcHTML(m);panel=template.content.firstElementChild;row.bubble.append(panel);}}
+  else panel?.remove();
+ }
+ for(const [key,row]of nativeMessageNodes)if(!keep.has(key)){releaseMessage(key);row.container.remove();nativeMessageNodes.delete(key);}
+ // Existing rows stay attached. Insert only newly created siblings around them.
+ let cursor=thread.firstChild;
+ for(const m of messages){const row=nativeMessageNodes.get(m.presentation_key||m.local_key);if(row.container===cursor){cursor=cursor.nextSibling;continue;}
+  if(row.container.parentNode===thread){
+   // A real history insertion can add before an existing App, without moving it.
+   while(cursor&&cursor!==row.container){const next=cursor.nextSibling;if(!cursor.dataset?.messageRowKey)cursor.remove();cursor=next;}
+   cursor=row.container.nextSibling;
+  }else thread.insertBefore(row.container,cursor);
+ }
+ for(const child of [...thread.children])if(!child.dataset.messageRowKey&&!child.classList.contains('hero'))child.remove();
+ const hero=thread.querySelector(':scope > .hero');if(messages.length)hero?.remove();
+ else if(!hero){const welcome=doc.createElement('div');welcome.className='hero';welcome.innerHTML=`${dango('idle',104,96)}<b>秘秘</b><span></span>`;thread.append(welcome);}
+ threadScroll.changed();
+}
+
 function renderThread(){
  $('#app').classList.toggle('org-mode',view==='org'); if(view==='org'){ thread.innerHTML=orgHTML(); if(orgView==='graph') requestAnimationFrame(graphMount); return }
- const ms=THREADS[view]||[]; let h=view==='mimi'?`<div class="hero">${dango('idle',104,96)}<b>${esc(L('秘秘','Mimi'))}</b><span></span></div>`:'', last=null;
+ const ms=THREADS[view]||[];
+ if(!ctx.fixture&&ctx.genuiFlags?.incremental_rendering&&ms.every(m=>m.presentation_key||m.local_key)){reconcileThreadMessages(ms);return;}
+ let h=view==='mimi'?`<div class="hero">${dango('idle',104,96)}<b>${esc(L('秘秘','Mimi'))}</b><span></span></div>`:'', last=null;
  ms.forEach(m=>{
   if(m.stamp){ h+=`<div class="stamp">${esc(m.stamp)}</div>`; last=null; return }
   if(m.me){ h+=m.img?`<div class="mine img"><img src="${m.img}" alt="${esc(m.name||'图片')}"></div>`:`<div class="mine">${m.quote?`<span class="qline">${esc(m.quote)}</span>`:''}${fmt(m.text)}</div>`; last=null; return }
@@ -836,7 +883,7 @@ async function handleAction(e){
   case 'menu-cancel': closeMenu(); break;
   case 'create-group': { const nm=($('#mf-name')?.value||'').trim(); closeMenu(); const g={id:'g'+Date.now(),name:nm||'新群聊 '+(GROUPS.length+1),members:['c0'],act:'刚建好',t:nowT(),mine:true}; GROUPS.push(g); manageMembers=true; go(g.id); if(!isSmall()) openPanel(); break }
   case 'drop-group': { const i=GROUPS.findIndex(x=>x.id===id); if(i>=0) GROUPS.splice(i,1); delete THREADS[id]; manageMembers=false; go('c0'); break }
-  case 'theme': { const d=document.documentElement.dataset.theme==='dark'; document.documentElement.dataset.theme=d?'':'dark'; $('#theme-ico').setAttribute('href',d?'#i-moon':'#i-sun'); if(thread.querySelector('.gu-app')) renderThread(); b.setAttribute('aria-label',d?'切到深色':'切到浅色'); break }
+  case 'theme': { const d=document.documentElement.dataset.theme==='dark'; document.documentElement.dataset.theme=d?'':'dark'; $('#theme-ico').setAttribute('href',d?'#i-moon':'#i-sun'); if(!ctx.genuiFlags?.incremental_rendering&&thread.querySelector('.gu-app')) renderThread();ctx.emit('shell:theme',{theme:document.documentElement.dataset.theme}); b.setAttribute('aria-label',d?'切到深色':'切到浅色'); break }
   case 'drawer': $('#app').classList.add('drawer'); break;
   case 'scrim': $('#app').classList.remove('drawer'); closePanel(); break;
   case 'roster-toggle': setLayout('no-roster',!$('#app').classList.contains('no-roster')); break;
@@ -1109,6 +1156,7 @@ if(!ctx.fixture){
   const projection={view,element:thread,handled:false};
   ctx.emit('shell:before-render-thread',projection);
   if(projection.handled){ctx.emit('shell:render-thread',projection);return;}
+  unloadNativeMessages();
   $('#app').classList.toggle('org-mode',view==='org');
   thread.innerHTML=view==='org'?`<div class="org-tabs"><button data-act="orgmode" data-id="formal">正式组织</button><button data-act="orgmode" data-id="actual">实际协作</button></div><p class="ro">组织数据尚未连接</p>`:`<div class="hero">${dango('idle',104,96)}<b>秘秘</b><span>会话尚未连接</span></div>`;
   ctx.emit('shell:render-thread',{view,element:thread});
@@ -1201,6 +1249,9 @@ guStream:()=>guStream,
 push:()=>push,
 whoLine:()=>whoLine,
 renderThread:()=>renderThread,
+patchMessage:()=>patchMessage,
+reconcileThreadMessages:()=>reconcileThreadMessages,
+releaseMessage:()=>releaseMessage,
 chainHTML:()=>chainHTML,
 stageIco:()=>stageIco,
 tasksHTML:()=>tasksHTML,
@@ -1270,6 +1321,7 @@ guPick:()=>guPick,
 input:()=>input,
 thread:()=>thread,
 scroller:()=>scroller,
+threadScroll:()=>threadScroll,
 ST:()=>ST,
 MOOD:()=>MOOD,
 THREADS:()=>THREADS,
@@ -1367,6 +1419,8 @@ guStream:v=>guStream=v,
 push:v=>push=v,
 whoLine:v=>whoLine=v,
 renderThread:v=>renderThread=v,
+patchMessage:v=>patchMessage=v,
+releaseMessage:v=>releaseMessage=v,
 chainHTML:v=>chainHTML=v,
 stageIco:v=>stageIco=v,
 tasksHTML:v=>tasksHTML=v,
@@ -1412,6 +1466,6 @@ busy:v=>busy=v,
 openPkg:v=>openPkg=v,
 openFlag:v=>openFlag=v,
 mid:v=>mid=v};
-return Object.freeze({dispose(){localeObserver.disconnect();stopFlowMotion();stopLoopMotion();stopMascotMotion();document.removeEventListener('mimi:language',languageChanged);document.removeEventListener('click',handleAction);cancelAnimationFrame(flowRAF);},action(name,payload={}){const element=payload.element||document.createElement('button'); if(!payload.element){Object.assign(element.dataset,payload.dataset||{}, {act:name}); if(payload.id!=null)element.dataset.id=payload.id;if(payload.value!=null)element.dataset.v=payload.value}return handleAction(payload.event||{target:element})},get(name){if(name.startsWith("original:")){const fn=originalRenderers[name.slice(9)];if(!fn) throw new Error("Unknown original renderer: "+name);return fn} if(!getters[name]) throw new Error("Unknown prototype port: "+name); return getters[name]()},set(name,value){const old=this.get(name); if(setters[name]) return setters[name](value); if(Array.isArray(old)&&Array.isArray(value)){old.splice(0,old.length,...value);return old} if(old&&typeof old==="object"&&value&&typeof value==="object"){Object.keys(old).forEach(k=>delete old[k]);Object.assign(old,value);return old} throw new Error("Read-only prototype port: "+name)},call(name,...args){const fn=this.get(name); if(typeof fn!=="function") throw new Error("Not callable: "+name); return fn(...args)}});
+return Object.freeze({dispose(){threadScroll.dispose();localeObserver.disconnect();stopFlowMotion();stopLoopMotion();stopMascotMotion();document.removeEventListener('mimi:language',languageChanged);document.removeEventListener('click',handleAction);cancelAnimationFrame(flowRAF);},action(name,payload={}){const element=payload.element||document.createElement('button'); if(!payload.element){Object.assign(element.dataset,payload.dataset||{}, {act:name}); if(payload.id!=null)element.dataset.id=payload.id;if(payload.value!=null)element.dataset.v=payload.value}return handleAction(payload.event||{target:element})},get(name){if(name.startsWith("original:")){const fn=originalRenderers[name.slice(9)];if(!fn) throw new Error("Unknown original renderer: "+name);return fn} if(!getters[name]) throw new Error("Unknown prototype port: "+name); return getters[name]()},set(name,value){const old=this.get(name); if(setters[name]) return setters[name](value); if(Array.isArray(old)&&Array.isArray(value)){old.splice(0,old.length,...value);return old} if(old&&typeof old==="object"&&value&&typeof value==="object"){Object.keys(old).forEach(k=>delete old[k]);Object.assign(old,value);return old} throw new Error("Read-only prototype port: "+name)},call(name,...args){const fn=this.get(name); if(typeof fn!=="function") throw new Error("Not callable: "+name); return fn(...args)}});
 
 }

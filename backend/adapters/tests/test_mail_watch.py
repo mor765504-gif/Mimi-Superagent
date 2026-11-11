@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from assisthub_core import contracts
 from adapters.gcal_projection.google import GoogleApi
 from adapters.google_sources import uni_mail
 from adapters.google_sources.llm import DeepSeek, ModelError
@@ -91,7 +92,12 @@ class FakeCore:
 
     def ingest(self, envelope):
         self.envelopes.append(envelope)
-        return {"status": "accepted"}
+        return contracts.validate_receipt({
+            "status": "accepted", "receipt_id": "fixture-%d" % len(self.envelopes),
+            "idempotency_key": envelope["idempotency_key"],
+            "content_hash": envelope["content_hash"],
+            "recorded_at": NOW.isoformat(), "detail": None,
+        })
 
     def record_usage(self, usage):
         self.usage.append(usage)

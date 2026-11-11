@@ -3,19 +3,19 @@
 
 Tests nftables egress rules within an isolated Linux network namespace without
 touching host routing, UFW, or production network interfaces.
-Mac-only environments report NOT_RUN cleanly.
+Dry-run renders on every platform. Kernel checks require Linux.
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Verify egress guard isolation inside a synthetic Linux network namespace."
+        description="Check nftables load, UID-rule presence, unload and namespace cleanup in an isolated Linux namespace."
     )
     parser.add_argument(
         "--uid",
@@ -63,33 +63,11 @@ def main() -> int:
         print("ERROR: uid must be a non-zero positive integer; root UID 0 is strictly forbidden", file=sys.stderr)
         return 1
 
-    # Check platform
-    if sys.platform != "linux":
-        print(f"NOT_RUN: Host platform is {sys.platform!r}; Linux network namespace isolation tests can only execute on Linux kernels.")
-        return 0
-
-    if not args.dry_run and not args.allow_test_run:
-        print("ERROR: Refusing execution without --dry-run or --allow-test-run to protect production hosts.", file=sys.stderr)
+    if args.timeout <= 0 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}", args.netns_name):
+        print("ERROR: timeout must be positive and namespace must be a safe name", file=sys.stderr)
         return 1
 
-    # Check for ip and nft tools
-    for tool in ("ip", "nft"):
-        if not shutil.which(tool):
-            print(f"NOT_RUN: Missing required tool {tool!r} on PATH.", file=sys.stderr)
-            return 2
-
-    # Check if running as root for netns manipulation
-    if os.geteuid() != 0:
-        print("NOT_RUN: Root/CAP_NET_ADMIN privileges required to create network namespace.", file=sys.stderr)
-        return 2
-
-    netns = args.netns_name
-    print(f"Creating isolated test namespace {netns}...")
     try:
-        subprocess.run(["ip", "netns", "add", netns], check=True, timeout=args.timeout)
-        subprocess.run(["ip", "-n", netns, "link", "set", "lo", "up"], check=True, timeout=args.timeout)
-        print(f"Isolated netns {netns} active and configured with loopback.")
-        # Render and apply guard rules inside netns
         from egress_guard import render_guard, render_unload_guard
         policy = {
             "version": 1,
@@ -108,6 +86,36 @@ def main() -> int:
             "internal_endpoints": [],
         }
         ruleset = render_guard(policy, binding)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    if args.dry_run:
+        print(ruleset)
+        print(render_unload_guard())
+        return 0
+
+    if sys.platform != "linux":
+        print(f"NOT_RUN: Host platform is {sys.platform!r}; Linux kernel required.")
+        return 0
+    if not args.allow_test_run:
+        print("ERROR: Refusing execution without --allow-test-run", file=sys.stderr)
+        return 1
+    for tool in ("ip", "nft"):
+        if not shutil.which(tool):
+            print(f"NOT_RUN: Missing required tool {tool!r} on PATH.", file=sys.stderr)
+            return 2
+    if os.geteuid() != 0:
+        print("NOT_RUN: Root/CAP_NET_ADMIN privileges required.", file=sys.stderr)
+        return 2
+
+    netns = args.netns_name
+    owned = False
+    cleanup_ok = True
+    try:
+        subprocess.run(["ip", "netns", "add", netns], check=True, timeout=args.timeout)
+        owned = True
+        subprocess.run(["ip", "-n", netns, "link", "set", "lo", "up"], check=True, timeout=args.timeout)
         p = subprocess.run(
             ["ip", "netns", "exec", netns, "nft", "-f", "-"],
             input=ruleset,
@@ -131,7 +139,7 @@ def main() -> int:
         if f"meta skuid != {args.uid} accept" not in list_proc.stdout:
             print(f"FAILED: rendered rule missing skuid check in netns kernel: {list_proc.stdout}", file=sys.stderr)
             return 1
-        print("Kernel verified: table inet assisthub_security and skuid fast-path active.")
+        print("Kernel readback: table inet assisthub_security contains the expected skuid rule.")
 
         # Test safe unload (rollback)
         unload_ruleset = render_unload_guard()
@@ -155,13 +163,23 @@ def main() -> int:
             print("FAILED: table still exists after unload", file=sys.stderr)
             return 1
         print("Rollback verified: table inet assisthub_security cleanly deleted without flush ruleset.")
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"FAILED: namespace check: {exc}", file=sys.stderr)
+        return 1
     finally:
-        print(f"Cleaning up test namespace {netns}...")
-        subprocess.run(["ip", "netns", "del", netns], capture_output=True)
+        if owned:
+            print(f"Cleaning up test namespace {netns}...")
+            try:
+                subprocess.run(["ip", "netns", "del", netns], capture_output=True,
+                               check=True, timeout=args.timeout)
+            except (OSError, subprocess.SubprocessError) as exc:
+                cleanup_ok = False
+                print(f"FAILED: namespace cleanup: {exc}", file=sys.stderr)
 
-    print("PASS: Netns isolation verified and cleanly torn down.")
+    if not cleanup_ok:
+        return 1
+    print("PASS: Isolated namespace nft load, skuid-rule readback, unload and namespace cleanup completed.")
     return 0
-
 
 
 if __name__ == "__main__":

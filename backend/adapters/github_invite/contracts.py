@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Optional
+from urllib.parse import urlsplit
 
 ORG_NAME = "Mimi-personal-agent"
 INVITATION_ACCEPT_URL = f"https://github.com/orgs/{ORG_NAME}/invitation"
@@ -18,24 +18,40 @@ RESERVED_GITHUB_PATHS = {
     "codespaces", "sponsors", "contact", "site", "dashboard", "stars"
 }
 
+# Consume whole URL-like tokens so a nested or suffix hostname cannot match.
 _GITHUB_PROFILE_RE = re.compile(
-    r'(?:https?://)?(?:www\.)?github\.com/([a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38})/?(?:\s|$|[^\w/-])',
-    re.IGNORECASE
+    r"(?:https?://|www\.|github\.com/)[^\s<>\"'，。！？（）【】]+",
+    re.IGNORECASE,
 )
+_USERNAME_RE = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38}")
 
 
 def extract_github_username(text: str) -> Optional[str]:
-    """Extract a GitHub username from message text containing a profile link.
-    
-    Returns the username if valid and not reserved; otherwise None.
-    """
-    if not text or not isinstance(text, str):
+    """Extract a profile on github.com or www.github.com from message text."""
+    if not isinstance(text, str) or not text:
         return None
-    matches = _GITHUB_PROFILE_RE.findall(text)
-    for match in matches:
-        cleaned = match.strip().rstrip("/")
-        if cleaned.lower() not in RESERVED_GITHUB_PATHS:
-            return cleaned
+    for match in _GITHUB_PROFILE_RE.finditer(text):
+        # Plain links must start a token, including after Chinese punctuation.
+        if match.start() and re.match(r"[\w/@?=&%.:+-]", text[match.start() - 1]):
+            continue
+        candidate = match.group().rstrip(".,!?;:)]}")
+        if not candidate.lower().startswith(("http://", "https://")):
+            candidate = "https://" + candidate
+        try:
+            url = urlsplit(candidate)
+            valid_host = (
+                url.hostname in {"github.com", "www.github.com"}
+                and url.username is None
+                and url.password is None
+                and url.port in (None, 80, 443)
+            )
+        except ValueError:
+            continue
+        if not valid_host:
+            continue
+        username = url.path.removeprefix("/").removesuffix("/")
+        if _USERNAME_RE.fullmatch(username) and username.lower() not in RESERVED_GITHUB_PATHS:
+            return username
     return None
 
 
@@ -43,7 +59,7 @@ def extract_github_username(text: str) -> Optional[str]:
 class InvitationReceipt:
     username: str
     org: str
-    status: str  # 'INVITED', 'ALREADY_MEMBER', 'FAILED', 'SCOPE_REQUIRED'
+    status: str  # 'INVITED', 'ALREADY_MEMBER', 'FAILED', 'SCOPE_REQUIRED', 'UNKNOWN'
     accept_url: str
     timestamp: str
     error_detail: Optional[str] = None
@@ -68,6 +84,14 @@ class InvitationReceipt:
                 f"• **目标组织**：`{self.org}`\n"
                 f"• **状态**：ℹ️ 该成员已在组织中或已有待接受的有效邀请。\n\n"
                 f"👉 确认链接：<{self.accept_url}>"
+            )
+        elif self.status == "UNKNOWN":
+            return (
+                f"⚠️ **【GitHub 组织邀请结果待核实】**\n"
+                f"• **受邀成员**：`@{self.username}`\n"
+                f"• **目标组织**：`{self.org}`\n"
+                f"• **状态**：发送结果未知，请先核实组织成员及待接受邀请，再决定后续操作。\n"
+                f"• **详情**：{self.error_detail or '响应未确认'}"
             )
         elif self.status == "SCOPE_REQUIRED":
             return (

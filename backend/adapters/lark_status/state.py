@@ -67,9 +67,17 @@ class StateStore:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(state, f, ensure_ascii=False, indent=1, allow_nan=False)
-                f.flush(); os.fsync(f.fileno())
-            os.chmod(tmp, 0o640)
-            os.replace(tmp, path)
+                f.flush()
+                os.fchmod(f.fileno(), 0o640)
+                os.fsync(f.fileno())
+            # Keep the parent FD open across rename and its durability barrier.
+            # Any failure propagates to callers before a checkpoint can permit send.
+            parent_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.replace(tmp, path)
+                os.fsync(parent_fd)
+            finally:
+                os.close(parent_fd)
         finally:
             if os.path.exists(tmp): os.unlink(tmp)
 

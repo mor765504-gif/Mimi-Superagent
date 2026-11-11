@@ -18,6 +18,7 @@ import time
 import threading
 
 from .contracts import canonical_json
+from .groups import _text as group_text
 
 PURPOSE = 'assisthub.ui26.native-turn.v1'
 AUDIENCE = 'hermes.native.ui26'
@@ -282,30 +283,102 @@ class ProfilesService:
                  not any(ord(c) < 32 for c in title), 'INVALID_INPUT', 400)
         fingerprint = _digest([operation, bot_id, title])
         with self._transaction():
+            return self._reserve_locked(operation, bot_id, request_key, title, fingerprint)
+
+    def _reserve_locked(self, operation, bot_id, request_key, title, fingerprint, native_sid=None):
+        prior = self._one('SELECT * FROM ui26_profile_creates WHERE principal=? AND core_profile=? AND operation=? AND request_key=?',
+                          (self.principal, self.core_profile, operation, request_key))
+        if prior:
+            _require(prior['fingerprint'] == fingerprint, 'REQUEST_KEY_REUSED')
+            r = self._route(prior['route_id'])
+        else:
+            _require(bot_id in self._bindings, 'PROFILE_UNAVAILABLE', 403)
+            r = self._one('SELECT * FROM ui26_profile_routes WHERE principal=? AND core_profile=? AND bot_id=? AND bootstrap_slot=?',
+                          (self.principal, self.core_profile, bot_id, 'initial')) if operation == 'bootstrap' else None
+            if r is None:
+                rid, sid, now = 'route_' + secrets.token_hex(16), native_sid or 'ui26_' + secrets.token_hex(24), self._now()
+                self.conn.execute('INSERT INTO ui26_profile_routes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (rid, self.principal, self.core_profile, bot_id, self._bindings[bot_id], sid, sid, 1,
+                     'pending_native', 1, self.config_revision, title,
+                     'initial' if operation == 'bootstrap' else None, None, now, now))
+                self.conn.execute('INSERT INTO ui26_profile_aliases VALUES (?,?,?,?,?)',
+                                  (sid, rid, self._bindings[bot_id], None, now))
+                r = self._route(rid)
+            self.conn.execute('INSERT INTO ui26_profile_creates VALUES (?,?,?,?,?,?,?)',
+                (self.principal, self.core_profile, operation, request_key, fingerprint,
+                 'create_' + secrets.token_hex(16), r['route_id']))
             prior = self._one('SELECT * FROM ui26_profile_creates WHERE principal=? AND core_profile=? AND operation=? AND request_key=?',
                               (self.principal, self.core_profile, operation, request_key))
+        return {**self._public(r), 'operation_id': prior['operation_id']}
+
+    def bind_group(self, port, groups, identity, resource_id, request_key):
+        """Bind only a Core-owned reserved SID, using the original request key."""
+        self._peer(port)
+        request_key = group_text(request_key, 'request_key')
+        _require(groups.store is self.store, 'GROUP_STORE_MISMATCH', 403)
+        _require(identity.get('authenticated') is True and
+                 (identity.get('principal'), identity.get('profile')) ==
+                 (self.principal, self.core_profile), 'GROUP_SCOPE_MISMATCH', 403)
+        with self._transaction():
+            item = groups._get(self.conn, resource_id, self.principal, self.core_profile)
+            _require(item['state'] != 'deleted', 'GROUP_DELETED', 410)
+            request = self._one('SELECT * FROM ui26_group_requests WHERE owner_ref=? AND profile=? AND request_key=?',
+                                (self.principal, self.core_profile, request_key))
+            _require(request is not None and request['resource_id'] == resource_id
+                     and request['receipt_json'] is None, 'GROUP_RESERVATION_REQUIRED', 403)
+            parent = self._public(self._resolve(item['parent_session_id'])) if item['parent_session_id'] else None
+            bot = parent['bot_id'] if parent else ('mimi' if 'mimi' in self._bindings else next(iter(self._bindings), None))
+            _require(bot in self._bindings, 'PROFILE_UNAVAILABLE', 403)
+            receipt_key = 'group:' + _digest([request_key])
+            prior = self._one("SELECT * FROM ui26_profile_creates WHERE principal=? AND core_profile=? AND operation='create' AND request_key=?",
+                              (self.principal, self.core_profile, receipt_key))
             if prior:
-                _require(prior['fingerprint'] == fingerprint, 'REQUEST_KEY_REUSED')
-                r = self._route(prior['route_id'])
-            else:
-                _require(bot_id in self._bindings, 'PROFILE_UNAVAILABLE', 403)
-                r = self._one('SELECT * FROM ui26_profile_routes WHERE principal=? AND core_profile=? AND bot_id=? AND bootstrap_slot=?',
-                              (self.principal, self.core_profile, bot_id, 'initial')) if operation == 'bootstrap' else None
-                if r is None:
-                    rid, sid, now = 'route_' + secrets.token_hex(16), 'ui26_' + secrets.token_hex(24), self._now()
-                    self.conn.execute('INSERT INTO ui26_profile_routes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                        (rid, self.principal, self.core_profile, bot_id, self._bindings[bot_id], sid, sid, 1,
-                         'pending_native', 1, self.config_revision, title,
-                         'initial' if operation == 'bootstrap' else None, None, now, now))
-                    self.conn.execute('INSERT INTO ui26_profile_aliases VALUES (?,?,?,?,?)',
-                                      (sid, rid, self._bindings[bot_id], None, now))
-                    r = self._route(rid)
-                self.conn.execute('INSERT INTO ui26_profile_creates VALUES (?,?,?,?,?,?,?)',
-                    (self.principal, self.core_profile, operation, request_key, fingerprint,
-                     'create_' + secrets.token_hex(16), r['route_id']))
-                prior = self._one('SELECT * FROM ui26_profile_creates WHERE principal=? AND core_profile=? AND operation=? AND request_key=?',
-                                  (self.principal, self.core_profile, operation, request_key))
-            return {**self._public(r), 'operation_id': prior['operation_id']}
+                # Core already checked the immutable original request body.
+                # Keep its saved fingerprint, including receipts from older hosts.
+                route = self._route(prior['route_id'])
+                self._expected(route, route['revision'])
+                _require(route['native_sid'] == item['session_id'] and route['bot_id'] == bot
+                         and route['hermes_profile'] == self._bindings[bot]
+                         and route['title'] == item['name'], 'GROUP_BINDING_MISMATCH', 403)
+                _require(route['config_revision'] == self.config_revision, 'CONFIG_CHANGED', 403)
+                return {**self._public(route), 'operation_id': prior['operation_id']}
+            parent_authority = {k: parent[k] for k in
+                                ('route_id', 'bot_id', 'hermes_profile', 'authorization_generation')} if parent else None
+            fingerprint = _digest(['create', bot, item['name'], item['session_id'],
+                                   item['parent_session_id'], parent_authority, self.config_revision])
+            return self._reserve_locked('create', bot, receipt_key,
+                                        item['name'], fingerprint, item['session_id'])
+
+    def group_delete_receipt(self, port, sid, key, *, complete=False, revision=None):
+        """Confirmed native delete and revocation share one durable Core commit."""
+        self._peer(port)
+        key = group_text(key, 'request_key')
+        with self._transaction(complete):
+            alias = self._one('SELECT * FROM ui26_profile_aliases WHERE native_sid=?', (sid,))
+            _require(alias is not None, 'SESSION_UNAVAILABLE', 403)
+            route = self._route(alias['route_id'])
+            request = self._one('SELECT * FROM ui26_group_requests WHERE owner_ref=? AND profile=? AND request_key=?',
+                                (self.principal, self.core_profile, key))
+            receipt = json.loads(request['receipt_json']) if request and request['receipt_json'] else None
+            _require(receipt and receipt['session_id'] == sid and receipt['state'] == 'deleted',
+                     'GROUP_DELETE_REQUIRED', 403)
+            receipt_key = 'group-delete:' + _digest([key])
+            prior = self._one("SELECT * FROM ui26_profile_creates WHERE principal=? AND core_profile=? AND operation='create' AND request_key=?",
+                              (self.principal, self.core_profile, receipt_key))
+            if prior:
+                _require(prior['route_id'] == route['route_id'] and
+                         prior['fingerprint'] == _digest([sid, key]), 'REQUEST_KEY_REUSED')
+                return True
+            self._active(route, revision if complete else None)
+            if not complete:
+                return False
+            self.conn.execute("UPDATE ui26_profile_routes SET state='revoked',revision=revision+1,authorization_generation=authorization_generation+1,updated_at=? WHERE route_id=?",
+                              (self._now(), route['route_id']))
+            self.conn.execute("UPDATE ui26_profile_turns SET state='invalidated' WHERE route_id=? AND state='issued'", (route['route_id'],))
+            self.conn.execute('INSERT INTO ui26_profile_creates VALUES (?,?,?,?,?,?,?)',
+                              (self.principal, self.core_profile, 'create', receipt_key, _digest([sid, key]),
+                               'delete_' + secrets.token_hex(16), route['route_id']))
+            return True
 
     def reservation(self, port, route_id):
         """Host-only provision target; native_sid is the ORIGINAL reserved SID.

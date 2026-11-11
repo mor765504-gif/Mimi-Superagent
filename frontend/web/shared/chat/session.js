@@ -4,6 +4,7 @@ export const chatError = (code, message) => Object.assign(new Error(message), {c
 export class ChatSession {
   constructor(session_id) {
     this.run_origin_session_id = this.origin_session_id = this.session_id = session_id;
+    this.assistants = new Map();
     this.messages = []; this.runs = new Map(); this.status = 'idle'; this.run_id = null;
     this.identity_changes = [];
     this.pending = false; this.target = null; this.draft = ''; this.error = null;
@@ -45,8 +46,9 @@ export class ChatSession {
     }
     const mid = p.message_id ?? p.message?.id;
     if (mid != null && ['message.started', 'assistant.delta', 'assistant.completed'].includes(name)) {
-      let message = this.messages.find(m => m.stream_message_id === mid && m.run_id === rid);
+      let message = this.assistants.get(JSON.stringify([rid,mid]));
       if (!message) { message = {message_id:null, native_identity:'pending', stream_message_id:mid, local_key:rid + ':' + mid, presentation_key:rid + ':' + mid, id:rid + ':' + mid, origin_session_id:this.run_origin_session_id, session_id: this.session_id, run_id: rid, role: 'assistant', content: '', status: 'running', target: this.target}; this.messages.push(message); }
+      this.assistants.set(JSON.stringify([rid,mid]),message);
       message.session_id = this.session_id;
       if (name === 'assistant.delta') message.content += p.delta || '';
       if (name === 'assistant.completed') { message.content = p.content ?? ''; message.complete = true; }
@@ -93,6 +95,7 @@ export class ChatSession {
     // Keep unproven visible records pending, including successful terminal streams.
     const retained = this.messages.filter(m => (m.native_identity !== 'verified' || history.unavailable === true) && !restored.some(r => r.presentation_key === m.presentation_key));
     this.messages = [...restored, ...retained];
+    this.assistants=new Map(this.messages.filter(m=>m.role==='assistant').map(m=>[JSON.stringify([m.run_id,m.stream_message_id]),m]));
     if (run) {
       this.run_id = run.run_id || run.id || this.run_id;
       this.status = run.status || this.status;

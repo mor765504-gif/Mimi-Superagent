@@ -55,7 +55,7 @@ def create_application(core_host, *, root, identity_for, verify_session,
         if selector in selector_scopes and selector_scopes[selector] != scope:
             raise ValueError('selector_must_have_one_trusted_scope')
         selector_scopes[selector] = scope
-    def current_identity(selector):
+    def resolve_identity(selector):
         facts = identity_for(selector)
         if not facts or selector_scopes.get(selector) != (facts.get('principal'), facts.get('profile')):
             return None
@@ -75,6 +75,16 @@ def create_application(core_host, *, root, identity_for, verify_session,
                 *(facts.get('allowed_sessions') or []), *(item['session_id'] for item in owned),
             ]))}
         return facts
+    def current_identity(selector):
+        facts = None
+        try:
+            facts = resolve_identity(selector)
+            return facts
+        finally:
+            repository = app.services.get('gu_renderer')
+            scope = selector_scopes.get(selector)
+            if repository is not None and scope is not None:
+                repository.retain_identity(*scope, facts)
     current = HostSessions(verify_session, current_identity)
     # Deferred lookup invokes the SAME U01 sender after feature registration.
     def u01_request(method, path, body=None, *, identity):
@@ -164,12 +174,22 @@ def create_application(core_host, *, root, identity_for, verify_session,
         config['registry'] = lambda: RegistryReader(registry['registry_path'],
             source_kind=registry['source_kind'], source_id=registry['source_id']).read()
     app.services['target_role'] = config
+    from server.features.target_role.feature import ChatService
+    app.services['gu_renderer'].message_source = NativeMessageSource(ChatService(config, app))
     for name, value in (services or {}).items():
         if name in app.services:
             raise ValueError('duplicate_host_service:' + name)
         app.services[name] = value
     if finance_approval_actions is not None:
         app.services['enterprise_finance'] = _bind_finance_approval_actions(app.services.get('enterprise_finance'), finance_approval_actions)
+    # Fixed paired validator, never a browser-supplied flag or IPC selector.
+    repository = app.services['gu_renderer']
+    try:
+        catalog = repository.renderer.call({'operation': 'catalog'})
+        absolute = catalog.get('capabilities', {}).get('absoluteChecklist') is True
+    except ValueError:
+        absolute = False
+    app.services['genui_control_capabilities'] = {'absoluteChecklist': absolute}
     app.register_features()
     # HTTP JSON capacity includes base64 expansion of the actual Core policy.
     materials = app.services.get('attachments')
@@ -177,3 +197,48 @@ def create_application(core_host, *, root, identity_for, verify_session,
         app.max_body_bytes = max(app.max_body_bytes,
             4 * ((materials.max_bytes + 2) // 3) + 1024 * 1024)
     return app
+
+
+class NativeMessageSource:
+    """Read saved U01 identity links and their exact run, without observation recursion."""
+    def __init__(self, service):
+        self.service = service
+
+    def __call__(self, identity, session_id, message_id):
+        from server.app import Request
+        request = Request('GET', '/', {}, {}, None, auth=identity)
+        history = self.service.history(request, session_id)
+        effective = history.get('session_id')
+        if effective != session_id:
+            return [] if message_id is None else None
+        results = []
+        for row in history.get('data', []):
+            if message_id is not None and str(row.get('id')) != str(message_id):
+                continue
+            link = row.get('native_message_identity')
+            if (row.get('role') != 'assistant' or row.get('display_kind') == 'hidden'
+                    or not isinstance(link, dict) or link.get('native_identity') != 'verified'
+                    or link.get('role') != 'assistant' or str(link.get('message_id')) != str(row.get('id'))
+                    or link.get('session_id') != effective or not isinstance(row.get('content'), str)
+                    or not all(isinstance(link.get(k), str) and link[k]
+                               for k in ('origin_session_id', 'run_id', 'stream_message_id'))):
+                continue
+            try:
+                run = self.service.run(request, session_id, link['run_id'])
+            except ApiError as error:
+                # Native /v1/runs is process-local. The saved_identity producer
+                # durably binds its terminal status to this exact saved row/run.
+                # Only a precise missing-run response permits that saved proof.
+                if error.status != 404 or error.code not in ('run_not_found', 'RUN_NOT_FOUND'):
+                    raise
+                run = dict(run_id=link['run_id'], session_id=effective, status=link.get('run_status'))
+            if (run.get('run_id', run.get('id')) != link['run_id']
+                    or run.get('session_id') != effective
+                    or run.get('status') not in ('completed', 'failed', 'cancelled')
+                    or link.get('run_status') != run.get('status')):
+                continue
+            results.append(dict(origin_session_id=link['origin_session_id'], session_id=effective,
+                message_id=str(row['id']), stream_message_id=link['stream_message_id'], run_id=link['run_id'],
+                content=row['content'], final_received=True, terminal=run['status'],
+                failure=None if run['status'] == 'completed' else run['status'], native_identity='verified'))
+        return results if message_id is None else (results[0] if len(results) == 1 else None)

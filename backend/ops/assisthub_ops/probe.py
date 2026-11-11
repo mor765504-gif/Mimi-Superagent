@@ -62,6 +62,7 @@ def run_cycle(store, observations: List[Health], telegram, now: datetime, probe_
         parent_open = any(store.open_incident(p) for p in component.get('depends_on') or [])
         incident = store.open_incident(cid)
         view = None if incident is None else {'severity': incident['severity'], 'reason_code': incident['reason_code'],
+                                              'inhibited': incident.get('inhibited', False),
                                               'notified': incident.get('notified_at') is not None}
         current = {'health': health.health, 'reason_code': health.reason_code, 'since': since, 'user_action': health.user_action}
         for action, args in plan_incident(current, view, parent_open, Policy.from_expectations(component.get('expectations')), now):

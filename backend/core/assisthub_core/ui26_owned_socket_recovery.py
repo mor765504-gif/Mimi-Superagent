@@ -82,7 +82,11 @@ class OwnedSocketRecovery:
             parent = self._journal.parent.lstat()
             if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid() or parent.st_mode & 0o077:
                 raise ValueError('owned_socket_authority_not_private')
-            data = self._read(); data[path.name] = {'dev':info.st_dev,'ino':info.st_ino}
+            data = self._read()
+            data[path.name] = {
+                'dev': info.st_dev, 'ino': info.st_ino,
+                'mtime_ns': info.st_mtime_ns, 'ctime_ns': info.st_ctime_ns,
+            }
             fd, name = tempfile.mkstemp(prefix='.owned-sockets-', dir=self._journal.parent)
             try:
                 with os.fdopen(fd,'w') as out:
@@ -101,7 +105,10 @@ class OwnedSocketRecovery:
             if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise ValueError('owned_socket_endpoint_invalid')
             expected = self._read().get(path.name)
-            if expected != {'dev':info.st_dev,'ino':info.st_ino}:
+            if expected != {
+                'dev': info.st_dev, 'ino': info.st_ino,
+                'mtime_ns': info.st_mtime_ns, 'ctime_ns': info.st_ctime_ns,
+            }:
                 raise ValueError('owned_socket_unproven')
             probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:
@@ -115,6 +122,7 @@ class OwnedSocketRecovery:
             finally: probe.close()
             self._check_owner()
             after = path.lstat()
-            if (after.st_dev,after.st_ino,after.st_mode,after.st_uid) != (info.st_dev,info.st_ino,info.st_mode,info.st_uid):
+            if (after.st_dev, after.st_ino, after.st_mode, after.st_uid, after.st_mtime_ns, after.st_ctime_ns) != (
+                    info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_mtime_ns, info.st_ctime_ns):
                 raise ValueError('owned_socket_endpoint_changed')
             path.unlink()

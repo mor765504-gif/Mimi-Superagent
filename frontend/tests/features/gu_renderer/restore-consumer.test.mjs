@@ -13,6 +13,8 @@ function mounted(http) {
  const unmount=feature.mount(ctx),store=getRenderer(ctx);
  values.THREADS.mimi.push({session_id:'rotated',message_id:'native-42',stream_message_id:'wire'});
  finish(store);store.bindIdentity(binding);
+ // Synthetic trusted Core projection for queue tests, separate from browser completion.
+ store.restore(store.snapshot(binding.session_id,binding.message_id),{provenance:'core'});
  return {ctx,store,toasts,unmount,restore:r=>callbacks.get('genui:restore')(r)};
 }
 function revision(store,n,value) {
@@ -97,7 +99,7 @@ test('U14 control queue waits for dispatched canonical readback before the next 
  assert.deepEqual(putBodies.map(p=>p.value),[4,5]);
  for(const body of putBodies)assert.deepEqual({...body,value:0,expected_version:0},
   {session_id:'rotated',message_id:'native-42',block_id:'ui_0',name:'h',value:0,expected_version:0});
- assert.deepEqual(dispatches.map(d=>d.payload.blocks[0].state_revision),[1,2]);
+ assert.deepEqual(dispatches.map(d=>d.payload),[{session_id:'rotated',message_id:'native-42'},{session_id:'rotated',message_id:'native-42'}]);
  assert.equal(m.store.snapshot('rotated','native-42').blocks[0].state_revision,2);
  assert.equal(m.store.snapshot('rotated','native-42').blocks[0].state.h,5);
  unmount();m.unmount();

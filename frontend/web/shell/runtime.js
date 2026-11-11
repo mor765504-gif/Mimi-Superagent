@@ -14,7 +14,7 @@ export class FeatureUnavailable extends Error {
   constructor(action) { super('对应服务尚未连接，请稍后重试'); this.code = 'FEATURE_UNAVAILABLE'; this.action = action; }
 }
 
-export function createRuntime({ http, auth, fixture = false, root, ui, entries = [], hostFeatures = [], onAuthRetired = () => {} }) {
+export function createRuntime({ http, auth, fixture = false, root, ui, entries = [], hostFeatures = [], genuiFlags = {}, onAuthRetired = () => {} }) {
   const handlers = new Map(), mounted = new Set(), scopes = new Set(), scopeStats = new Map(), events = createEvents();
   let currentAuth = auth, authEpoch = 0, retired = false;
   const initialSubject = {principal:auth?.principal, profile:auth?.profile};
@@ -134,7 +134,7 @@ export function createRuntime({ http, auth, fixture = false, root, ui, entries =
   let disposed = false;
   let prototype;
   const ctx = {
-    root, fixture, hostFeatures:Object.freeze([...hostFeatures]), get auth() { return currentAuth; }, http: boundHttp, ...events, emit, ui, runtimeKey,
+    root, fixture, genuiFlags:Object.freeze({incremental_rendering:genuiFlags.incremental_rendering===true,local_streaming_interaction:genuiFlags.local_streaming_interaction===true,motion:genuiFlags.motion===true}), hostFeatures:Object.freeze([...hostFeatures]), get auth() { return currentAuth; }, http: boundHttp, ...events, emit, ui, runtimeKey,
     slots: Object.fromEntries([...root.querySelectorAll('[id]'), root].map(el => [el.id, el])),
     prototype: {
       get: name => prototype.get(name), set: (name, value) => prototype.set(name, value),

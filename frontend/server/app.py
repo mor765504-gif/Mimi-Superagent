@@ -113,7 +113,9 @@ class App:
             return 200, Response(b'{"ok":true}', 'application/json', 200,
                 {'Set-Cookie': 'ui26_session=' + password + '; Path=/; HttpOnly; SameSite=Strict'})
         if request.path == '/api/context' and request.method == 'GET':
-            return 200, {'auth': request.auth, 'fixture': self.fixture, 'features': self.features}
+            return 200, {'auth': request.auth, 'fixture': self.fixture, 'features': self.features,
+                         'genui_flags': {key: self.services.get('genui_flags', {}).get(key) is True
+                             for key in ('incremental_rendering', 'local_streaming_interaction', 'motion')}}
         if request.path == '/api/health' and request.method == 'GET':
             return 200, {'host': 'ready', 'fixture': self.fixture, 'features': self.features,
                          'backends': 'not_probed'}

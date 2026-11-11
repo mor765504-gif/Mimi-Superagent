@@ -47,10 +47,34 @@ def test_unrecorded_replaced_symlink_and_regular_file_are_preserved(owned):
 
 
 def test_changed_inode_and_ambiguous_probe_are_preserved(owned):
-    root,core,recovery=owned;p=root/'turn.sock';a=make_socket(p);recovery.record(p);a.close()
-    p.unlink();b=make_socket(p);b.close()
-    with pytest.raises(ValueError,match='unproven'):recovery.reclaim(p)
-    assert p.is_socket();p.unlink();a=make_socket(p);recovery.record(p);a.close()
+    root,core,recovery=owned
+    p = root / 'turn.sock'
+    held_generation = root / 'held-generation.sock'
+    original = make_socket(p)
+    replacement = None
+    try:
+        recovery.record(p)
+        recorded = p.lstat()
+        # Keep the filesystem inode allocated until the replacement check ends.
+        # On Linux the socket FD can refer to sockfs, so holding it open alone
+        # does not prevent reuse of an unlinked pathname inode.
+        p.rename(held_generation)
+        replacement = make_socket(p)
+        replaced = p.lstat()
+        assert (recorded.st_dev, recorded.st_ino) != (replaced.st_dev, replaced.st_ino)
+        original.close()
+        replacement.close()
+        with pytest.raises(ValueError, match='unproven'):
+            recovery.reclaim(p)
+        assert p.is_socket()
+        preserved = p.lstat()
+        assert (preserved.st_dev, preserved.st_ino) == (replaced.st_dev, replaced.st_ino)
+    finally:
+        original.close()
+        if replacement is not None:
+            replacement.close()
+        held_generation.unlink(missing_ok=True)
+    p.unlink();a=make_socket(p);recovery.record(p);a.close()
     class BadProbe:
         def settimeout(self,seconds):pass
         def connect(self,path):raise OSError(errno.EACCES,'denied')
@@ -120,3 +144,61 @@ def test_foreign_uid_socket_is_left_intact(owned, monkeypatch):
     with pytest.raises(ValueError,match='endpoint_invalid'):recovery.reclaim(p)
     monkeypatch.setattr(Path,'lstat',original)
     assert p.is_socket()
+
+
+@pytest.mark.parametrize('changed_field', ['mtime_ns', 'ctime_ns', 'legacy'])
+def test_reclaim_requires_recorded_generation_metadata(owned, changed_field):
+    root, core, recovery = owned
+    path = root / 'turn.sock'
+    listener = make_socket(path)
+    try:
+        recovery.record(path)
+    finally:
+        listener.close()
+    journal = root / 'authority' / 'owned-sockets.json'
+    recorded = json.loads(journal.read_text())
+    identity = recorded[path.name]
+    info = path.lstat()
+    assert identity == {
+        'dev': info.st_dev, 'ino': info.st_ino,
+        'mtime_ns': info.st_mtime_ns, 'ctime_ns': info.st_ctime_ns,
+    }
+    if changed_field == 'legacy':
+        del identity['mtime_ns']
+        del identity['ctime_ns']
+    else:
+        identity[changed_field] -= 1
+    journal.write_text(json.dumps(recorded))
+    with pytest.raises(ValueError, match='unproven'):
+        recovery.reclaim(path)
+    assert path.lstat() == info
+
+
+def test_generation_changed_during_probe_is_preserved(owned):
+    root, core, recovery = owned
+    path = root / 'turn.sock'
+    listener = make_socket(path)
+    recovery.record(path)
+    listener.close()
+    before = path.lstat()
+
+    class MetadataProbe:
+        def settimeout(self, seconds):
+            pass
+
+        def connect(self, endpoint):
+            # Change real filesystem metadata while preserving dev/ino/mode/uid.
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+            raise OSError(errno.ECONNREFUSED, 'endpoint refused')
+
+        def close(self):
+            pass
+
+    with patch('assisthub_core.ui26_owned_socket_recovery.socket.socket', return_value=MetadataProbe()):
+        with pytest.raises(ValueError, match='endpoint_changed'):
+            recovery.reclaim(path)
+    after = path.lstat()
+    assert (after.st_dev, after.st_ino, after.st_mode, after.st_uid) == (
+        before.st_dev, before.st_ino, before.st_mode, before.st_uid)
+    assert after.st_mtime_ns == before.st_mtime_ns + 1_000_000_000
+    assert path.is_socket()

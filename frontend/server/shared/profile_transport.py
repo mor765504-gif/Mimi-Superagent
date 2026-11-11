@@ -102,4 +102,11 @@ class RoutedHermesClient(HermesClient):
                 if isinstance(exc, NativeTransportError):
                     raise ApiError(exc.status, exc.code, 'Native request was not confirmed') from exc
                 raise
-        return self._client(scope, route['hermes_profile']).open_wire(method, path, data, stream)
+        result = self._client(scope, route['hermes_profile']).open_wire(method, path, data, stream)
+        # Native I/O may overlap revocation or a route authorization change.
+        # Resolve through the current host identity before releasing private data.
+        current = self.host.call(self.identity, 'resolve', sid)
+        authority = ('route_id', 'hermes_profile', 'authorization_generation')
+        if tuple(current[k] for k in authority) != tuple(route[k] for k in authority):
+            raise ApiError(403, 'SESSION_AUTHORIZATION_CHANGED', 'Session authority changed during native read')
+        return result

@@ -47,12 +47,13 @@ class WecomBriefReceiptTests(unittest.TestCase):
         import asyncio
         from unittest.mock import patch
         from deploy.hermes.plugins.wecom_outbox.consumer import OutboxConsumer
-        from deploy.hermes.plugins.wecom_outbox.tests.test_consumer import FakeAdapter
+        from deploy.hermes.plugins.wecom_outbox.tests.test_consumer import FakeAdapter, provision_offline_store
         record, message = self.queued()
         self.assertEqual(self.run_brief(minutes=5)['brief'], 'queued')
         adapter = FakeAdapter()
-        with patch.dict('os.environ', {'ASSISTHUB_WECOM_OWNER_USERID':'synthetic-owner'}):
-            asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter).process_once())
+        db = provision_offline_store(self.root)
+        with patch.dict('os.environ', {'ASSISTHUB_WECOM_OWNER_USERID':'synthetic-owner'}, clear=True):
+            asyncio.run(OutboxConsumer(self.notifier.spool_dir, lambda:adapter, notification_db_path=db).process_once())
         self.core.responses[0]['data']['revision'] = 'b'*64
         self.assertEqual(self.run_brief(minutes=90)['brief'], 'ok')  # lookup even after window
         success = self.store.load()['brief_last_success']['owner']

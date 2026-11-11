@@ -178,6 +178,41 @@ def validate_security_policy(policy: Dict[str, Any]) -> None:
             raise ValueError("strict outbound_tag must be non-empty string")
 
 
+def _require_owned_overlay(current: Dict[str, Any], strict: Optional[Dict[str, Any]]) -> None:
+    """Reject stripped/legacy ownership ambiguity before replacing an overlay.
+
+    Ordinary rules can have the same JSON as generated rules. Only the existing
+    _security_policy_v1 marker authorizes removal. A published stripped config
+    must be rebuilt from its original baseline or metadata-bearing candidate.
+    """
+    rules = current['route']['rules']
+    plain = [rule for rule in rules if not rule.get('_security_policy_v1')]
+    for rule in plain:
+        keys = set(rule)
+        destination_block = keys == {'inbound', 'ip_cidr', 'action'} and rule['action'] == 'reject'
+        exception = keys == {'inbound', 'auth_user', 'ip_cidr', 'port', 'network', 'action', 'outbound'}
+        strict_pair = (keys == {'inbound', 'action', 'outbound'} and any(
+            other == {'inbound': rule['inbound'], 'action': 'reject'} for other in plain))
+        if destination_block or exception or strict_pair:
+            raise ValueError("overlay ownership unavailable for unmarked policy-shaped rules; "
+                             "rebuild from original baseline or metadata-bearing candidate")
+
+    owned_tags = {i['tag'] for i in current['inbounds'] if i.get('_security_policy_v1')}
+    pinned_tags = {tag for rule in rules if rule.get('_security_policy_v1')
+                   and set(rule) == {'_security_policy_v1', 'inbound', 'action', 'outbound'}
+                   for tag in rule['inbound']}
+    for inbound in current['inbounds']:
+        tag = inbound.get('tag')
+        if tag in pinned_tags - owned_tags and (strict is None or tag != strict['inbound_tag']):
+            raise ValueError("strict inbound ownership unavailable; rebuild from original baseline "
+                             "or metadata-bearing candidate before replacing strict policy")
+        if tag in owned_tags:
+            for rule in plain:
+                refs = rule.get('inbound', [])
+                if tag == refs or (isinstance(refs, list) and tag in refs):
+                    raise ValueError("owned strict inbound is referenced by user rules; explicit baseline decision required")
+
+
 def apply_security_overlay(
     current: Dict[str, Any],
     policy: Dict[str, Any],
@@ -206,6 +241,9 @@ def apply_security_overlay(
     if not policy['enabled']:
         return result
 
+    _require_owned_overlay(result, policy['strict'])
+    result['inbounds'] = [i for i in result['inbounds'] if not i.get('_security_policy_v1')]
+
     # Check protected inbounds exist in config
     existing_inbound_tags = {i.get('tag') for i in result['inbounds'] if isinstance(i, dict) and 'tag' in i}
     for pinb in policy['protected_inbounds']:
@@ -232,6 +270,7 @@ def apply_security_overlay(
             if strict['listen_port'] in ports_in_use:
                 raise ValueError(f"strict listen_port {strict['listen_port']} already in use by existing inbound")
             result['inbounds'].append({
+                '_security_policy_v1': True,
                 'type': 'mixed',
                 'tag': strict['inbound_tag'],
                 'listen': strict['listen_ip'],
@@ -287,6 +326,8 @@ def apply_security_overlay(
     # Insert new rules at the top of the route rules
     all_rules = new_rules + existing_rules
     if strip_metadata:
+        for inbound in result['inbounds']:
+            inbound.pop('_security_policy_v1', None)
         cleaned_rules = []
         for r in all_rules:
             rc = dict(r)

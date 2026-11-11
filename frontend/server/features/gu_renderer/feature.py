@@ -18,9 +18,11 @@ def register(app):
         mid = (request.query.get('message_id') or [None])[0]
         if not sid:
             raise ApiError(400, 'SESSION_REQUIRED', 'session_id required')
-        if mid:
-            return {'record': invoke(request, 'get', sid, mid)}
-        return {'records': invoke(request, 'history', sid)}
+        result = ({'record': invoke(request, 'get', sid, mid)} if mid
+                  else {'records': invoke(request, 'history', sid)})
+        capability = app.services.get('genui_control_capabilities', {})
+        result['capabilities'] = {'absoluteChecklist': capability.get('absoluteChecklist') is True}
+        return result
 
     @app.route('PUT', '/api/features/gu_renderer/state')
     def state(request):
