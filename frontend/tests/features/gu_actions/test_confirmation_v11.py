@@ -8,9 +8,14 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(os.environ.get('GENUI_C_ROOT', Path(__file__).resolve().parents[4]))
+ROOT = Path(os.environ.get('GENUI_C_ROOT', Path(__file__).resolve().parents[4])).resolve()
+# Same canonical/paired Core marker contract as the existing candidate fixtures.
+BACKEND = ROOT if (ROOT / 'core/assisthub_core/server.py').is_file() else ROOT / 'backend'
+for required in ('core/assisthub_core/server.py', 'deploy/hermes/ui26_blocks.py', 'deploy/hermes/ui26_actions.py'):
+    if not (BACKEND / required).is_file():
+        raise ValueError('Missing paired fixture source: ' + str(BACKEND / required))
 FRONTEND = ROOT / 'frontend'
-sys.path[:0] = [str(ROOT / 'core'), str(FRONTEND)]
+sys.path[:0] = [str(BACKEND / 'core'), str(FRONTEND)]
 from assisthub_core.store import Store
 from assisthub_core.chat_feedback import HermesMessageAuthorizer
 from server.app import App, Request
@@ -24,8 +29,8 @@ def load(name, path):
     return module
 
 
-blocks = load('c_blocks', ROOT / 'deploy/hermes/ui26_blocks.py')
-actions = load('c_actions', ROOT / 'deploy/hermes/ui26_actions.py')
+blocks = load('c_blocks', BACKEND / 'deploy/hermes/ui26_blocks.py')
+actions = load('c_actions', BACKEND / 'deploy/hermes/ui26_actions.py')
 feature = load('c_http', FRONTEND / 'server/features/gu_renderer/feature.py')
 
 

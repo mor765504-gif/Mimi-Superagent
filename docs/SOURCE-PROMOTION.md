@@ -1,6 +1,6 @@
 # Private release source promotion
 
-The release is a selected paired view of canonical assisthub at `64a7b420c869405ac4e57c51d04b1aa654862ca5`. The reviewed scope-cleanup baseline is `4412af98b22d4be049403c4f86fc507fe359609d`, mapped from `c291b6be25c9e2dadf644ea587efd2a514695669`. Root owns Git identity checks, reconciliation and integration. Historical import pins in `sources.lock.json` remain separate from the release mapping.
+The release is a selected paired view of canonical assisthub at `230b2758c0e6d42e73619f7cf5141ee555b5594e`. The reviewed scope-cleanup baseline is `4412af98b22d4be049403c4f86fc507fe359609d`, mapped from `c291b6be25c9e2dadf644ea587efd2a514695669`. Root owns Git identity checks, reconciliation and integration. Historical import pins in `sources.lock.json` remain separate from the release mapping.
 
 ## Selection
 
@@ -38,7 +38,7 @@ The whole-repository audit `coverage.json` is distinct from organization-observa
 
 ## Recovery
 
-The fixed canonical source preserves each excluded artifact at its original path. The original cleanup recovery pin remains c291 in the source lock. In the assigned local environment, `../frozen-c291b6be` supplies those bytes, while `../frozen-64a7b420` supplies the current paired source. A root-approved restore copies only the requested path back to its mapped destination, verifies its recorded hash and reconciles the exclusion declaration and references. Restore replaced release summaries/manifests from the same fixed source where appropriate. Keep the release NEXT wrapper and existing release-specific differences.
+The fixed canonical source preserves each excluded artifact at its original path. The original cleanup recovery pin remains c291 in the source lock. In the assigned local environment, `../frozen-c291b6be` supplies those bytes, while `../frozen-230b2758` supplies the current paired source. A root-approved restore copies only the requested path back to its mapped destination, verifies its recorded hash and reconciles the exclusion declaration and references. Restore replaced release summaries/manifests from the same fixed source where appropriate. Keep the release NEXT wrapper and existing release-specific differences.
 
 The cleanup preserves earlier attempt receipts under their original identities. Their mapping counts describe those candidates. Root applies the source-lock exclusions and declared overlays when verifying the cleaned candidate. Product installation, provider and production acceptance retain their existing evidence boundaries.
 
@@ -47,3 +47,11 @@ The cleanup preserves earlier attempt receipts under their original identities. 
 The paired source includes adopted GenUI7bf, scroll/selection and fresh-install flag changes, adapter/socket/recovery/CI repairs, group profile binding `201249c0`, durable Feed/delivery `41785a55` and exact egress `10bd17d5`. All twelve canonical exclusions and six documentation overlays remain explicit in the source lock. Historical cleanup recovery links retain c291. The NEXT overlay uses current canonical text with a release-snapshot header and a fixed canonical link for the excluded proposal report. Other archive and summary links retain their original evidence pins.
 
 The local promotion receipt and hash mapping are under `.local/release-promotion-64a/`. Results there apply to the fixed mapped candidate and their declared fixture scope. Original c291 receipts retain their original results. Root owns separate fixed-source CI, integration and any deployment.
+
+## Fixed 230b promotion
+
+The paired view now maps `230b2758c0e6d42e73619f7cf5141ee555b5594e`, supplied by Root as tree-identical to the fully CI-tested `774bb96f4f88b5219413d757854b4b78aeec5ffb`. Git/CI identity confirmation remains Root-owned. The exact delta from 64a contains six paired-layout test helpers, the source NEXT, the adopted M6 specification amendment and two fixed observation reports. Production implementation bytes retain their previous mapping.
+
+The six declared overlays, twelve exclusions, private scope, original cleanup recovery pins and prior acceptance outcomes are preserved. The NEXT retains its release-snapshot wrapper and fixed canonical link for the excluded proposal report. The helper repair uses the actual canonical or paired backend marker and records logical-to-physical fixture mappings and module origins.
+
+Exact before/after paths, hashes, commands and fresh affected results are in `.local/release-promotion-230b/REPORT.md` and adjacent JSON receipts. Earlier 64a full-suite results retain their original source and fixture scope. Root owns final candidate acceptance, commits, upload, integration and deployment.

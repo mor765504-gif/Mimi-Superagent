@@ -8,8 +8,13 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[4]
-sys.path[:0] = [str(ROOT), str(ROOT/'core'), str(ROOT/'frontend')]
-delivery_spec = importlib.util.spec_from_file_location('delivery_fixture', ROOT/'tests/ui26/workshop_deliver/test_delivery.py')
+# Same canonical/paired Core marker contract as the existing candidate fixtures.
+BACKEND = ROOT if (ROOT / 'core/assisthub_core/server.py').is_file() else ROOT / 'backend'
+for required in ('core/assisthub_core/server.py', 'tests/ui26/workshop_deliver/test_delivery.py', 'core/tests/test_ui26_mimi_feed_state.py'):
+    if not (BACKEND / required).is_file():
+        raise ValueError('Missing paired fixture source: ' + str(BACKEND / required))
+sys.path[:0] = [str(BACKEND), str(BACKEND/'core'), str(ROOT/'frontend')]
+delivery_spec = importlib.util.spec_from_file_location('delivery_fixture', BACKEND/'tests/ui26/workshop_deliver/test_delivery.py')
 delivery_module = importlib.util.module_from_spec(delivery_spec)
 delivery_spec.loader.exec_module(delivery_module)
 DeliveryTests = delivery_module.DeliveryTests
@@ -21,7 +26,7 @@ from server.app import App, Request
 from server.features.workshop_deliver.feature import register as register_delivery
 from server.features.mimi_feed_state.feature import register as register_feed
 
-spec = importlib.util.spec_from_file_location('feed_fixture', ROOT/'core/tests/test_ui26_mimi_feed_state.py')
+spec = importlib.util.spec_from_file_location('feed_fixture', BACKEND/'core/tests/test_ui26_mimi_feed_state.py')
 feed_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(feed_module)
 feed = feed_module.FeedStateTests()

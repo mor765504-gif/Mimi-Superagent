@@ -7,14 +7,15 @@ import sys
 import tempfile
 from http.server import SimpleHTTPRequestHandler, HTTPServer
 from urllib.parse import urlsplit, parse_qs
-from source_manifest import source_hashes, final_html
+from source_manifest import source_hashes, final_html, backend_root, source_mapping
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--root', type=Path, required=True)
 parser.add_argument('--port', type=int, required=True)
 args = parser.parse_args()
 root = args.root.resolve()
-sys.path[:0] = [str(root / 'core'), str(root / 'frontend')]
+backend = backend_root(root)
+sys.path[:0] = [str(backend / 'core'), str(root / 'frontend')]
 from assisthub_core.store import Store
 from assisthub_core.chat_feedback import HermesMessageAuthorizer
 from server.app import App, Request
@@ -25,7 +26,7 @@ def load(name, path):
     spec.loader.exec_module(module)
     return module
 
-blocks = load('d_blocks', root / 'deploy/hermes/ui26_blocks.py')
+blocks = load('d_blocks', backend / 'deploy/hermes/ui26_blocks.py')
 feature = load('d_http', root / 'frontend/server/features/gu_renderer/feature.py')
 class NativeHistory:
     def request(self, service, path):
@@ -60,7 +61,10 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
     def do_GET(self):
         if self.path == '/d/source':
-            self.reply({'sha256': source_hashes(root), 'scope': 'fixture source only; refresh after selection repair'})
+            self.reply({'sha256': source_hashes(root), 'source_mapping': source_mapping(root),
+                        'origins': {name: Path(module.__file__).resolve().relative_to(root).as_posix()
+                                    for name, module in [('blocks', blocks), ('store', sys.modules[Store.__module__]),
+                                                         ('app', sys.modules[App.__module__])]}, 'scope': 'fixture source only; refresh after selection repair'})
         elif self.path == '/d/final':
             body = final_html(root).encode()
             self.send_response(200)
