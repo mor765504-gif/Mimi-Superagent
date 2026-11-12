@@ -13,7 +13,7 @@ from typing import Callable
 from agent.memory_provider import MemoryProvider
 from adapters.capability_contracts import MemoryProjection, strip_model_supplied_bindings
 from .core_port import CoreContextPort, memory_payload_digest, read_binding, socket_port_factory, validate_socket_binding
-from .projection import rank_facts, select_prompt
+from .projection import is_native_source_ref, rank_facts, select_prompt
 
 
 class MimiMemoryProvider(MemoryProvider):
@@ -207,6 +207,9 @@ class MimiMemoryProvider(MemoryProvider):
                                ('forget', binding.get('write_scopes', []))):
             properties = {'scope': {'type': 'string', 'enum': list(scopes)}}
             required = ['scope']
+            if action == 'recall':
+                properties['evidence_subject'] = {'type': 'string', 'minLength': 1, 'description':
+                    'Read the original user excerpt for one current subject_key if the host can verify it.'}
             if action != 'recall':
                 properties['subject_key'] = {'type': 'string', 'minLength': 1}
                 properties['expected_revision'] = {'type': 'string', 'description':
@@ -214,6 +217,8 @@ class MimiMemoryProvider(MemoryProvider):
                 required.append('subject_key')
             if action == 'remember':
                 properties['summary'] = {'type': 'string', 'minLength': 1, 'maxLength': 500}
+                properties['source_quote'] = {'type': 'string', 'minLength': 1, 'maxLength': 500, 'description':
+                    'Optional verbatim supporting words from the current user message when the summary is a paraphrase.'}
                 required.append('summary')
             if action == 'forget':
                 required.append('expected_revision')
@@ -229,6 +234,35 @@ class MimiMemoryProvider(MemoryProvider):
     @staticmethod
     def _error(reason: str, **extra) -> dict:
         return dict(applied=False, reason=reason, **extra)
+
+    def _evidence_binding(self, scope: str, summary: str) -> dict:
+        return dict(owner_ref=self._binding['owner_ref'], profile=self._binding['profile'],
+                    scope=scope, summary=summary)
+
+    def _recall_evidence(self, scope: str, subject: str, authority) -> dict:
+        if not isinstance(subject, str) or not subject.strip():
+            return self._error('invalid_args')
+        subject = subject.strip().lower()
+        result = dict(scope=scope, subject_key=subject, evidence={'status': 'unavailable'})
+        fact = self._subject(self._known[scope], subject)
+        if not fact or not is_native_source_ref(fact.get('source_ref')) or authority is None or not self._author_allowed:
+            return result
+        try:
+            proof = authority.resolve(source_ref=fact['source_ref'], **self._evidence_binding(scope, fact['summary']))
+        except Exception:
+            return result
+        if (not isinstance(proof, dict) or proof.get('role') != 'user'
+                or proof.get('verification') != 'excerpt_matched'
+                or not isinstance(proof.get('excerpt'), str) or not 0 < len(proof['excerpt']) <= 700
+                or not isinstance(proof.get('matched_quote'), str) or not proof['matched_quote'].strip()
+                or len(proof['matched_quote']) > 500 or proof['matched_quote'] not in proof['excerpt']):
+            return result
+        # IO at the originating source may race withdrawal, correction or expiry in Core.
+        if not self._refresh_prompt() or fact != self._subject(self._known[scope], subject):
+            return result
+        result.update(version=fact['version'], evidence=dict(status='available', role='user',
+                      verification='excerpt_matched', excerpt=proof['excerpt'], matched_quote=proof['matched_quote']))
+        return result
 
     def handle_tool_call(self, tool_name: str, args: dict, **kwargs) -> str:
         try:
@@ -264,6 +298,8 @@ class MimiMemoryProvider(MemoryProvider):
             if not self._refresh_prompt():
                 return self._error('unavailable')
             self._write_readback_unknown = False
+            if 'evidence_subject' in args:
+                return self._recall_evidence(scope, args['evidence_subject'], host.get('memory_evidence'))
             return self._projection(scope, self._known[scope]).to_dict()
         try:
             snapshot = self._snapshot(scope)
@@ -282,12 +318,27 @@ class MimiMemoryProvider(MemoryProvider):
         if current and any(r['subject_key'] == subject for r in snapshot['tombstones']) and name == 'mimi_memory_remember':
             return self._error('withdrawn', revision=self._revision(snapshot), context=None)
         summary = args.get('summary')
+        source_ref = None
         if name == 'mimi_memory_remember':
             if not isinstance(summary, str):
                 return self._error('invalid_args')
             summary = ' '.join(summary.split())
             if not summary or len(summary) > 500:
                 return self._error('invalid_args')
+            binding = self._evidence_binding(scope, summary)
+            if 'source_quote' in args:
+                quote = args['source_quote']
+                if not isinstance(quote, str) or not quote.strip() or len(quote) > 500:
+                    return self._error('invalid_args')
+                binding['source_quote'] = quote
+            authority = host.get('memory_evidence')
+            if authority is not None:
+                try:
+                    ref = authority.capture(**binding)
+                except Exception:
+                    ref = None
+                if is_native_source_ref(ref):
+                    source_ref = ref
         # Host request IDs are never accepted from model args. Without one, exact
         # same-session calls are idempotent via a session-bound canonical digest.
         request = host.get('request_key')
@@ -300,6 +351,9 @@ class MimiMemoryProvider(MemoryProvider):
         cache_key = (scope, request)
         intent = (name, subject, summary if name == 'mimi_memory_remember' else None,
                   args.get('expected_revision'))
+        # Preserve the existing local CAS/replay metadata digest for null-source writes.
+        if source_ref is not None:
+            intent += (source_ref,)
         expected = args.get('expected_revision')
         if expected is not None and not isinstance(expected, str):
             return self._error('invalid_args')
@@ -309,7 +363,7 @@ class MimiMemoryProvider(MemoryProvider):
                        expected_version=known['version'] if known else 0,
                        expected_scope_revision=expected)
         if method == 'upsert_context':
-            payload.update(summary=summary, lifecycle='active', source='hermes:mimi_memory', source_ref=None)
+            payload.update(summary=summary, lifecycle='active', source='hermes:mimi_memory', source_ref=source_ref)
             if expected is None:
                 payload['expected_version'] = 0
         if cache_key in self._requests:
