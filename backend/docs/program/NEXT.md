@@ -1,4 +1,4 @@
-> Private release source snapshot from assisthub `e381f8d449ed949c9a35ccaf2329e3cdfc6cd617`. Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). Root-owned live-parent/A→C evidence belongs to c3, with report-model stream UNKNOWN, and is not a fresh test of this source.
+> Private release source snapshot from assisthub `99e226fe055008569b5017fdbb81d1504696527b`. Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). Root-owned live-parent/A→C evidence belongs to c3, with report-model stream UNKNOWN, and is not a fresh test of this source.
 
 # Mimi 当前状态与工作入口
 

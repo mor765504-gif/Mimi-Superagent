@@ -1,6 +1,6 @@
 # Private release source promotion
 
-The release is a selected paired view of canonical assisthub at `e381f8d449ed949c9a35ccaf2329e3cdfc6cd617`. The reviewed scope-cleanup baseline is `4412af98b22d4be049403c4f86fc507fe359609d`, mapped from `c291b6be25c9e2dadf644ea587efd2a514695669`. Root owns Git identity checks, reconciliation and integration. Historical import pins in `sources.lock.json` remain separate from the release mapping.
+The release is a selected paired view of canonical assisthub at `99e226fe055008569b5017fdbb81d1504696527b`. The reviewed scope-cleanup baseline is `4412af98b22d4be049403c4f86fc507fe359609d`, mapped from `c291b6be25c9e2dadf644ea587efd2a514695669`. Root owns Git identity checks, reconciliation and integration. Historical import pins in `sources.lock.json` remain separate from the release mapping.
 
 ## Selection
 
@@ -59,3 +59,5 @@ Exact before/after paths, hashes, commands and fresh affected results are in `.l
 ## Memory-source candidate
 
 The signed native chat, memory provider, prompt projection and regression cases are paired from [the fixed canonical source](https://github.com/mor765504-gif/assisthub/commit/e381f8d449ed949c9a35ccaf2329e3cdfc6cd617). The native message store supplies the excerpt. Core retains the current fact and its scoped reference. The source and paired in-process checks use SQLite and the pinned Hermes host. Live model and deployment acceptance remain open.
+
+The follow-up source commit also initializes the private installation marker in the existing pre-listener test fixture. The Core factory and ownership assertions still run in full.
