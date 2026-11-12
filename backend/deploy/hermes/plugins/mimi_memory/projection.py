@@ -15,9 +15,15 @@ _IMPORTANCE = {'high': 0, 'medium': 1, 'low': 2}
 _WORDS = re.compile(r'[a-z0-9]+(?:[_-][a-z0-9]+)*')
 _CJK = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff]+')
 _PATHS = re.compile(r'[a-z0-9_./:\\-]+[/\\.][a-z0-9_./:\\-]+')
+_NATIVE_SOURCE = re.compile(r'mimi-native-user:v1:turn_[0-9a-f]{32}\.[1-9][0-9]{0,18}'
+                            r'\.[0-9a-f]{1,8}-[0-9a-f]{1,3}\.[0-9a-f]{64}')
 _STOP_WORDS = frozenset(('a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for',
                          'from', 'in', 'is', 'it', 'of', 'on', 'or', 'please',
                          'the', 'this', 'to', 'with'))
+
+
+def is_native_source_ref(ref: object) -> bool:
+    return isinstance(ref, str) and _NATIVE_SOURCE.fullmatch(ref) is not None
 
 
 def _terms(text: str) -> tuple[set[str], set[str], set[str]]:
@@ -77,7 +83,12 @@ def select_prompt(binding: dict, snapshots: dict, query: str) -> tuple[str, dict
         reference = dict(scope=scope, subject_key=fact['subject_key'], version=fact['version'],
                          source=fact.get('source'), source_ref=fact.get('source_ref'),
                          importance=fact.get('importance', 'medium'))
-        record = _json(dict(reference, summary=fact['summary']))
+        prompt_fact = dict(reference, summary=fact['summary'])
+        if is_native_source_ref(prompt_fact['source_ref']):
+            # Targeted recall needs only the scope and subject already in this record.
+            del prompt_fact['source_ref']
+            prompt_fact['evidence_hint'] = 'recall'
+        record = _json(prompt_fact)
         added = len(record) + bool(records)
         if size + added <= PROMPT_BUDGET:
             records.append(record)

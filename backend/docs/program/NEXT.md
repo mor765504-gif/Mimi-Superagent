@@ -1,8 +1,14 @@
-> Private release source snapshot from assisthub `230b2758c0e6d42e73619f7cf5141ee555b5594e`. Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). Root-owned live-parent/A→C evidence belongs to c3, with report-model stream UNKNOWN, and is not a fresh test of this source.
+> Private release source snapshot from assisthub `99e226fe055008569b5017fdbb81d1504696527b`. Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). Root-owned live-parent/A→C evidence belongs to c3, with report-model stream UNKNOWN, and is not a fresh test of this source.
 
 # Mimi 当前状态与工作入口
 
 核对日期：2026-11-11。此处是唯一动态项目状态入口；稳定工程规则见根 AGENTS。下方旧章节保留各自日期、原验收范围与失败，不把历史记录自动升级为当前实现或部署。当前全量目标仍在执行。
+
+## 2026-11-12 · 个人记忆的原话回查（候选）
+
+在带签名的 UI26 原生文本会话中，宿主可将显式记忆的当前版本关联到已保存的用户消息。用 `mimi_memory_recall(scope, evidence_subject)` 可按当前权限回读摘录。用户更正后回查当前版本，撤回后停止提供出处。旧记录、无法核实的引文和其他渠道沿用摘要。摘录只证明文字出现过；摘要是否保留了条件仍需对照原话。实现及用法见[记忆 provider](../../deploy/hermes/plugins/mimi_memory/README.md)。
+
+隔离回归使用 SQLite Core、签名会话授权和固定版本 Hermes SessionDB，覆盖跨会话改述、两种工具调度、更正、来源撤权与遗忘。[可重跑用例](../../deploy/hermes/test_ui26_memory_source_flow.py)未调用在线模型。离线整理、跨会话检索质量对照与主题索引仍待评估，线上 profile 启用状态需由部署实测确认。
 
 <a id="current-20261111"></a>
 
