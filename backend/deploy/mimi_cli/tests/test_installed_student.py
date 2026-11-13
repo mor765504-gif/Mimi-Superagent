@@ -72,8 +72,8 @@ class InstalledStudentTests(unittest.TestCase):
         entry = self.root/'app/adapters/secretary_school/core_runtime.py'
         self.assertTrue(entry.is_file(), 'accepted canonical Student entry missing from actual installation')
         from deploy.mimi_cli.payload import STUDENT_FILES
-        self.assertEqual(len(STUDENT_FILES), 173)
-        self.assertEqual(len(set(STUDENT_FILES)), 173)
+        self.assertEqual(len(STUDENT_FILES), 178)
+        self.assertEqual(len(set(STUDENT_FILES)), 178)
         self.assertIn('adapters/secretary_school/ics_provider.py', STUDENT_FILES)
         self.assertIn('adapters/secretary_school/manual_provider.py', STUDENT_FILES)
         for name in STUDENT_FILES:
@@ -515,6 +515,14 @@ print('INSTALLED_MAIN_CONFIRMED '+json.dumps(dict(create=first,mail_basis=basis,
         self.assertEqual(self.receipt.read_bytes(), receipt_before)
         inventory = json.loads(receipt_before)
         self.assertFalse(any('node_modules' in Path(name).parts for name in inventory['files']))
+        # Import the real installed entry in a fresh Node process. This traverses
+        # cli -> sync_bridge and its relative imports before any fixture runs.
+        imported = self.run_process([str(self.node), '--input-type=module', '-e', '''
+import assert from 'node:assert/strict';
+const entry = await import(process.argv[1]);
+assert.equal(typeof entry.handleWireRequest, 'function');
+''', (package/'gateway/wire_cli.mjs').as_uri()])
+        self.assertEqual(imported.returncode, 0, imported.stdout+imported.stderr)
         seeded = self.installed_script('''
 import json,sys
 from pathlib import Path

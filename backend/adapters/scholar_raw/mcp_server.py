@@ -6,21 +6,66 @@ model can cite the database record, not a summary of it.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
+import signal
 import sys
+import threading
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
 UA = "assisthub-scholar-raw/0.1"
 TIMEOUT = 30
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+READ_CHUNK_BYTES = 64 * 1024
+
+
+def _response_timeout(signum, frame):
+    raise TimeoutError("response_deadline_exceeded")
+
+
+@contextmanager
+def _deadline():
+    """The POSIX stdio server owns the main thread, including blocking open/read.
+
+    Nested calls retain the earlier deadline, so citation chaining shares one
+    tool budget. Restore the host's alarm handler/timer after every outcome.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError("response_deadline_requires_main_thread")
+    previous_handler = signal.getsignal(signal.SIGALRM)
+    if previous_handler is _response_timeout:
+        # The outer tool call already owns the absolute budget.
+        yield
+        return
+    previous_delay, interval = signal.getitimer(signal.ITIMER_REAL)
+    started = time.monotonic()
+    signal.signal(signal.SIGALRM, _response_timeout)
+    signal.setitimer(signal.ITIMER_REAL, min(TIMEOUT, previous_delay) if previous_delay else TIMEOUT)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
+        if previous_delay:
+            signal.setitimer(signal.ITIMER_REAL,
+                             max(0.000001, previous_delay - (time.monotonic() - started)), interval)
 
 
 def _get(url: str, params: dict, accept: str = "application/json") -> bytes:
     q = urllib.parse.urlencode({k: v for k, v in params.items() if v not in (None, "")})
     req = urllib.request.Request(f"{url}?{q}" if q else url, headers={"User-Agent": UA, "Accept": accept})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-        return r.read()
+    with _deadline(), urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        body = bytearray()
+        while True:
+            chunk = r.read1(min(READ_CHUNK_BYTES, MAX_RESPONSE_BYTES + 1 - len(body)))
+            if not chunk:
+                return bytes(body)
+            body.extend(chunk)
+            if len(body) > MAX_RESPONSE_BYTES:
+                raise ValueError("response_too_large")
 
 
 def _abstract(inv: dict | None) -> str:
@@ -157,12 +202,40 @@ def _reply(mid, result=None, error=None) -> None:
     sys.stdout.flush()
 
 
+MAX_REQUEST_CHARS = 1024 * 1024
+
+
 def main() -> None:
-    for line in sys.stdin:
+    while True:
+        line = sys.stdin.readline(MAX_REQUEST_CHARS + 1)
+        if not line:
+            break
+        if len(line) > MAX_REQUEST_CHARS:
+            while line and not line.endswith('\n'):
+                line = sys.stdin.readline(MAX_REQUEST_CHARS + 1)
+            _reply(None, error={"code": -32600, "message": "request too large"})
+            continue
         if not line.strip():
             continue
-        req = json.loads(line)
+        try:
+            req = json.loads(line)
+        except (ValueError, RecursionError):
+            _reply(None, error={"code": -32700, "message": "parse error"})
+            continue
+        if (not isinstance(req, dict) or not isinstance(req.get("method"), str)
+                or ("jsonrpc" in req and req["jsonrpc"] != "2.0")
+                or ("id" in req and (type(req["id"]) not in (str, int) and req["id"] is not None))):
+            _reply(None, error={"code": -32600, "message": "invalid request"})
+            continue
         mid, method = req.get("id"), req.get("method")
+        params = req.get("params", {})
+        if (not isinstance(params, dict)
+                or (method == "tools/call" and
+                    (not isinstance(params.get("name"), str)
+                     or not isinstance(params.get("arguments", {}), dict)))):
+            if mid is not None:
+                _reply(mid, error={"code": -32602, "message": "invalid params"})
+            continue
         if mid is None:
             continue  # notification
         if method == "initialize":
@@ -179,7 +252,8 @@ def main() -> None:
                 _reply(mid, error={"code": -32602, "message": f"unknown tool {p.get('name')}"})
                 continue
             try:
-                text, err = json.dumps(fn(**(p.get("arguments") or {})), ensure_ascii=False), False
+                with _deadline():
+                    text, err = json.dumps(fn(**(p.get("arguments") or {})), ensure_ascii=False), False
             except Exception as exc:
                 text, err = f"{type(exc).__name__}: {exc}", True
             _reply(mid, {"content": [{"type": "text", "text": text}], "isError": err})

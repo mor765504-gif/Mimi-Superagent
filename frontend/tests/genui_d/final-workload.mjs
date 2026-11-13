@@ -81,7 +81,7 @@ export async function bootFinalWorkload(){
   else document.querySelector('#app').innerHTML=originalHTML;
   await http('/d/reset',{method:'POST'});scenario=makeScenario(size,rate);finalHistory=null;seq=0;
   history=scenario.history.map(m=>({id:m.id,session_id:'s',role:'user',content:m.content}));
-  history[199]={id:'app-native',session_id:'s',role:'assistant',content:appSource};
+  history[199]={id:'app-native',session_id:'s',role:'assistant',content:appSource,native_message_identity:{session_id:'s',origin_session_id:'s',run_id:'app-r',stream_message_id:'app-wire',message_id:'app-native',role:'assistant',native_identity:'verified',run_status:'completed'}};
   for(const [name,payload]of [['assistant.completed',{content:appSource}],['run.completed',{}],['chat:identity',{stream_message_id:'app-wire',message_id:'app-native',native_identity:'verified',role:'assistant'}]])await http('/d/event',{method:'POST',body:{name,payload:{session_id:'s',origin_session_id:'s',run_id:'app-r',message_id:'app-wire',...payload}}});
   mounted=await mountShellFixture({http,errors,observe});
   const {runtime,proto}=mounted;

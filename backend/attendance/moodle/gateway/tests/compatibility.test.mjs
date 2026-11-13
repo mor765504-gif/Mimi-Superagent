@@ -31,10 +31,10 @@ test('HTTP all five forums; rollback browser still chooses three',async()=>{
   const page={goto:async()=>{},waitForLoadState:async()=>{},locator:()=>({evaluateAll:async()=>objects.map(o=>({href:o.url,text:o.name}))})};
   assert.equal((await discoverAttendanceTargets(page,[{...course,externalId:'41'}])).length,3);
 });
-test('asset touch and new-sha superseding use unchanged shared writer SQL',async()=>{
+test('observed asset always supersedes competing versions through the shared writer',async()=>{
   const c=pgClient(),asset={postId:70,period:'S2 2026',courseCode:'MGW3681',kind:'moodle_image',url:'https://files.example.test/a.png',locator:'image',bytes:Buffer.from('a'),mime:'image/png',sha:'aaa',fetchStatus:'fetched'};
   assert.equal((await upsertAsset(c,asset)).isNew,true);assert.equal((await upsertAsset(c,asset)).isNew,false);await upsertAsset(c,{...asset,sha:'bbb'});
-  assert.equal(c.calls.filter(x=>x.sql.includes("extraction_status='superseded'")).length,2);assert.deepEqual(c.calls.filter(x=>x.sql.includes("extraction_status='superseded'")).at(-1).params,[70,'image',2]);
+  assert.equal(c.calls.filter(x=>x.sql.includes("extraction_status='superseded'")).length,3);assert.deepEqual(c.calls.filter(x=>x.sql.includes("extraction_status='superseded'")).at(-1).params,[70,'image',2]);
 });
 test('HTTP records match browser body/image/document hash and locator semantics',async()=>{
   const post={postId:'101',title:'Week 9 attendance codes',text:'Week 9 attendance',html:'<p>Week 9 attendance</p>',author:'Teacher',postedAt:null,images:[],links:[],tables:[],attachments:[]};
@@ -97,9 +97,9 @@ test('object envelopes share G4 namespace and consume capability/v1 MaterialRef 
   const args=moodleChangeEnvelopeArgs(change,'2026-10-03T03:00:00Z');
   const code='import json,sys\nfrom assisthub_core.tools.moodle_gateway import _identity\nfrom adapters.capability_contracts import moodle_evidence_ref_to_material_ref,PROTOCOL_VERSION\nx=json.load(sys.stdin)\nm=moodle_evidence_ref_to_material_ref(x["proof"])\nprint(json.dumps({"identity":_identity("moodle_object",dict(m.source_ref)),"protocol":PROTOCOL_VERSION}))';
   const proof={source_ref,revision:null,sha256:change.sha256,mime:'text/plain',original_name:'synthetic.txt',blob_ref:'fixture:synthetic',fetched_at:'2026-10-03T03:00:00Z',locators:[],kind:'original',cmid:73,module_instance_id:null,url:'https://moodle.example.test/mod/assign/view.php?id=73',parser_version:null};
-  const r=spawnSync('/Users/run176504/.hermes/hermes-agent/venv/bin/python',['-c',code],{encoding:'utf8',input:JSON.stringify({proof}),env:{...process.env,PYTHONDONTWRITEBYTECODE:'1',PYTHONPATH:'core:.'}});
+  const r=spawnSync(process.env.ATTENDANCE_TEST_PYTHON ?? '/Users/run176504/.hermes/hermes-agent/venv/bin/python',['-c',code],{encoding:'utf8',input:JSON.stringify({proof}),env:{...process.env,PYTHONDONTWRITEBYTECODE:'1',PYTHONPATH:'core:.'}});
   assert.equal(r.status,0,r.stderr);const expected=JSON.parse(r.stdout);assert.equal(expected.protocol,'capability/v1');assert.equal(args.sourceEventId,expected.identity);
-  assert.equal(args.payload.observed_at,args.observedAt);assert.ok(args.payload.attempt_id);assert.equal(args.payload.snapshot_hash,change.sha256);
+  assert.equal(args.payload.observed_at,args.observedAt);assert.ok(args.payload.attempt_id);assert.equal(args.payload.snapshot_hash,`sha256:${change.sha256}`);
 });
 
 test('HTTP writes existing snapshot/spool once; failed partial snapshot writes nothing',async()=>{

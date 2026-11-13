@@ -273,9 +273,9 @@ class InstalledConsumerTests(unittest.TestCase):
 
     def test_payload_exact_unpatched_allowlist_and_installed_cli_rerun(self):
         # Literal payload members: additions/removals must be reviewed explicitly.
-        # Student closure: 171 existing members + B07 ICS + B11 manual preset.
+        # Student closure includes the native gateway's five relative dependencies.
         app_members=(
-            # STUDENT_FILES (173)
+            # STUDENT_FILES (178)
             'adapters/__init__.py',
             'adapters/capability_contracts/__init__.py',
             'adapters/capability_contracts/mapping.py',
@@ -348,6 +348,9 @@ class InstalledConsumerTests(unittest.TestCase):
             'adapters/secretary_school/turn_auth.py',
             'adapters/spool/__init__.py',
             'adapters/spool/spool.py',
+            'attendance/moodle/assignment_titles.mjs',
+            'attendance/moodle/attendance_helpers.mjs',
+            'attendance/moodle/calendar.mjs',
             'attendance/moodle/gateway/assignment.mjs',
             'attendance/moodle/gateway/catalog.mjs',
             'attendance/moodle/gateway/changes.mjs',
@@ -356,8 +359,10 @@ class InstalledConsumerTests(unittest.TestCase):
             'attendance/moodle/gateway/contracts.mjs',
             'attendance/moodle/gateway/cookie_jar.mjs',
             'attendance/moodle/gateway/files.mjs',
+            'attendance/moodle/gateway/sync_bridge.mjs',
             'attendance/moodle/gateway/transport.mjs',
             'attendance/moodle/gateway/wire_cli.mjs',
+            'attendance/moodle/lean_mapping.mjs',
             'core/assisthub_core/__init__.py',
             'core/assisthub_core/actions.py',
             'core/assisthub_core/admin_cases.py',
@@ -849,7 +854,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'deploy/hermes/plugins/mimi_memory/provider.py',
             'deploy/hermes/plugins/mimi_memory/plugin.yaml',
         )
-        self.assertEqual(len(app_members), 561)
+        self.assertEqual(len(app_members), 566)
         self.assertEqual(len(set(app_members)), len(app_members))
         expected={self.root/'app'/name:REPO/name for name in app_members}
         profile_members=(

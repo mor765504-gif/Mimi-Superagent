@@ -118,11 +118,12 @@ function extract(document, type, url) {
       parsed.posts.push({post_id:postId,parent_post_id:parent ? attr(parent,'data-post-id') ?? attr(parent,'id'):null,html:body ? serialize(body):null,text:body ? plainText(body):null,attachments});
       parsed.files.push(...attachments.map(l=>({...l,path:[l.name]})));
     }
-    parsed.follow=nodes(main,n=>n.tagName==='a').map(n=>safeLink(attr(n,'href'),url)).filter(u=>u && new URL(u).pathname.endsWith('/mod/forum/discuss.php'));
+    parsed.follow=nodes(main,n=>n.tagName==='a' && ancestor(n,p=>hasClass(p,'forumheaderlist')) && !ancestor(n,isPost)).map(n=>safeLink(attr(n,'href'),url)).filter(u=>u && new URL(u).pathname.endsWith('/mod/forum/discuss.php'));
   }
   if(['forum','book','folder'].includes(type)) {
     const next=nodes(document,n=>n.tagName==='a' && ((attr(n,'rel') ?? '').split(/\s+/).includes('next') || (ancestor(n,p=>hasClass(p,'pagination') || hasClass(p,'paging')) && (hasClass(n,'next') || plainText(n).toLowerCase()==='next'))));
-    parsed.follow.push(...next.map(n=>safeLink(attr(n,'href'),url)).filter(Boolean));
+    parsed.follow.push(...next.map(n=>safeLink(attr(n,'href'),url)).filter(u=>u && (type!=='forum' ||
+      (new URL(u).pathname===new URL(url).pathname && ['d','id'].every(k=>new URL(u).searchParams.get(k)===new URL(url).searchParams.get(k))))));
   }
   return parsed;
 }

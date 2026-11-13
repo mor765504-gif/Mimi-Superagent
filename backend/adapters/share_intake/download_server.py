@@ -31,6 +31,7 @@ OPS = ("ping", "create", "link_create", "apply", "dismiss")
 CHANNELS = ("secretary", "link")
 GC_INTERVAL_S = 3600
 HEALTH_INTERVAL_S = 60  # well inside Core's 180 s staleness window
+DOWNLOAD_WRITE_TIMEOUT_S = 30
 
 
 def download_response(store, secret, path_and_query, now):
@@ -130,7 +131,12 @@ def make_http_handler(store, secret, now=lambda: datetime.now(timezone.utc), *, 
                 self.end_headers()
                 return
             try:
+                # socket.sendall bounds the whole response-body write, including
+                # a peer that keeps the connection open without reading.
+                self.connection.settimeout(DOWNLOAD_WRITE_TIMEOUT_S)
                 self._download()
+            except (TimeoutError, ConnectionError):
+                self.close_connection = True
             finally:
                 downloads.release()
 
@@ -196,7 +202,7 @@ def handle_op(service, op, args):
         return service.create(str(args.get('url') or ''),channel)
     if op == "apply":
         return service.apply(str(args.get("snapshot_id") or ""), str(args.get("proposal_set_hash") or ""),
-                             args.get("proposal_ids") or None)
+                             args.get("proposal_ids"))
     if op == "dismiss":
         return service.dismiss(str(args.get("snapshot_id") or ""), str(args.get("proposal_set_hash") or ""))
     raise AssertionError(op)

@@ -1,10 +1,31 @@
-> Private release source snapshot from assisthub `22d8ac928d87a8ca1b0ff4ea79f9e940d37daefe`. Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). Root-owned live-parent/A→C evidence belongs to c3, with report-model stream UNKNOWN, and is not a fresh test of this source.
+> Private release source snapshot from assisthub `71662538bc6368b42fa486ea05ffdc983f2e9d60`. Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). Root-owned live-parent/A→C evidence belongs to c3, with report-model stream UNKNOWN, and is not a fresh test of this source.
 
 # Mimi 当前状态与工作入口
 
-核对日期：2026-11-13。此处是唯一动态项目状态入口；稳定工程规则见根 AGENTS。下方旧章节保留各自日期、原验收范围与失败，不把历史记录自动升级为当前实现或部署。当前全量目标仍在执行。
+核对日期：2026-11-14。此处是唯一动态项目状态入口；稳定工程规则见根 AGENTS。下方旧章节保留各自日期、原验收范围与失败，不把历史记录自动升级为当前实现或部署。当前全量目标仍在执行。
 
 <a id="current-20261111"></a>
+
+## 2026-11-14 接续检查点
+
+[当日固定证据](../reports/2026-11-11-audit/continuation-20261114.md)：PR465正常合入main22d（树等于全套CI已通过的305），生产未切换。新e19实际UID994迁移18→42/48blobs/School/旧socket通过，旧18直读42仍不兼容。
+
+新e19真实模型场景的主请求及标题辅助请求均返回官方HTTP402，未生成控件或提交U14，已封存used2/4；余额/另一官方凭据位置已询问，其他施工继续。旧profile例外选择及90秒前台窗口仍待答复。
+
+next分支`c4e319c60bdc1493aef7808ca33051d58031acb4`已集成后续审计修复。第三次成功后A→B→A缓存复用缺口已修：保留原attempts及运行记录，按当前来源、字节和解释上下文重验已存输出，不新增provider读取。Root真实PG六组复用场景及13套件测试通过，独立复审通过；原四组consumer及原失败保留。DOCX交界fixture修正后Root20项通过。组装回归Python466PASS/12既有PG跳过、Node219PASS，55份生产源前后字节一致；12项PG跳过不改写，真实PG证据单列。随后Root实际Node22.18/pg8.13.1→PG16.15 LISTEN→产品consumer七组通过，原两次harness失败及精确DB清理通过保留；浏览器page仍是double，生产listener集成不因此通过。
+
+[PR467](https://github.com/mor765504-gif/assisthub/pull/467)固定9cc版本的product、两平台extract及engineering通过，hosted installed为3PASS/2FAIL：实际安装缺少新增gateway依赖的5个源文件。已复现并以`cea12991`补齐显式打包清单；原成功/拒绝断言保留，本机五项、gateway144项、安装/inventory24项通过，修复后Linux仍待CI。持久runner另一自动job的ENOSPC单列，未归为相同故障。`694c54ab`修复最终WK夹具历史App身份，Root实际Core回归通过；只修测试输入，真实性能尚未采样。
+
+发布仓[PR21](https://github.com/mor765504-gif/Mimi-Superagent/pull/21)已正常合入`f9f2dca524b29c16dc68713faa12d9e7c49ff27d`，树与已测`7d031f7534b1fa15b2c6a797ea25dd17d5d2c0b2`相同，配对源22d；5547映射叶子/6文档overlay及五项CI通过，Root实际安装后Lark恢复10项断言通过。生产未切换。最新M6性能只做准备；用户授权的替代Ego空间已创建，原15秒ready超时保留，完整功能竞态或性能均未记为PASS。
+
+Ego历史App初始化已通过补齐fixture的native_message_identity恢复，产品未改。稳定观察后可形成原生0→12选区。原origin的合成open-SSE未知回执保留；独立origin的新尝试仍未证明同一pending-job内输入及后续提交。Native6在同100k内使用7139个合法Text节点和原生CDP，仍因输入落在提交后/初始caret检查失败而UNVERIFIED；该局部输入时序验收停止重复尝试，等待具体可验证的输入绑定或前台时段。五个自有测试服务已按PID/命令核对停止，无残留listener；用户标签页及原UNKNOWN不变。修正后的WK包冻结877输入，manifest `99ecbbc330c052b1b02100cfec4a7048e326d191eccafc477fce91591672cadf`，编译及25Node/1collector/2Python通过，真实六场景未运行。
+
+`2c0544a0`仅对齐当前打包消费者的显式清单及恢复夹具：School固定542基线+原24closure；恢复走真实trusted_host_setup/HostAuthority binding，未绑定仍拒绝。执行端16项全通过；Root主目录15PASS/1FAIL为解释器site-packages位于被禁止的源码树，换既有外部Python3.12.16后该School用例通过，原失败保留。508的Linux installed和product已通过；extract的旧561/实际566失败保留，新固定头仍需CI。[MGRS PR7](https://github.com/mor765504-gif/MGRS/pull/7)已合入`4bbaacebbeedda05cff02d3c3388e081ec782b7c`，保留外部新增文章和原日期证据；402本地链接/锚点通过。
+
+700的installed、两平台extract、product及两平台engineering已通过；required在adapters/tests报2FAIL/52ERROR。共同原因已复现为共享HTTP连接double缺少settimeout；`928aaf17`仅补齐测试接口并断言配置的超时。完整两模块在依赖齐全的Python3.12中76PASS，下载/权限边界68PASS。独立Python3.11.18按原requirements安装、Node22.23.3按两个原lock构建真实fs-ext、CI的frontend/backend配对及LINK12_NATIVE_CORE补齐后，Root通过原runner执行932项全部PASS，零skip。原缺依赖、缺配对和直接调用漏PYTHONPATH的失败均保留。生产下载上界、权限及627份生产源字节未改，固定头CI仍需完成。
+
+Root另完成e19→cf8兼容Core42的实际隔离新写入/重开预检：真实record_task仅增加1task/1event，幂等、socket及MCP读回通过；旧版本重开后新写入仍在，旧行/48blobs/Memory authority与epoch完整保全，原stage和生产指针/进程身份不变。这只关闭合成副本上的兼容读回，最终停稳备份、切换、真实生产post-write恢复及School配对验收仍待执行。
+
 
 ## 2026-11-13 接续检查点
 
@@ -44,7 +65,7 @@
 | VPS磁盘/CI长尾 | 7b762aa2：已结束job克隆导致空间耗尽；root清理三个完整克隆，增加有界owned checkout回收 | 原Linux UID探测失败已保留；修复后实机UID988的20项通过。实际Linux extraction12/12和installed5/5通过，两个checkout回读已不存在 | runner已恢复online；Core/gateway保持active；服务UID文件fsync/读回与DBquick_check通过，未称生产业务请求已全部复验 |
 | 真实Git产物 | 固定2f43328c及后续c3e05628各自默认政策导出2686文件，不使用policy覆盖 | c3产物外116模块、schema42/30features、HTTP鉴权/任务目标幂等/撤权/重开通过；旧561文件11步离线CLI仍只属2f候选 | 私有候选SEALED_UNAPPROVED，未部署；VPS c3源文件字节不变，子进程生成11个pycache保留后转为只读安装树验证 |
 | GenUI v1.1已采用四包 | 独立分支02963441及后续closure；A/B/C/D单写，尚未整体接受 | D新固定App负载6组event→DOM p95为14.3–18.1ms、active-job p95为1.1–3.5ms；各102事件齐全，预览键盘/拖动及App持续实例有实际证据 | 6组原生rAF间隔均多次patch；实际main.js→ProductRuntime完成模型fixture回合但Core确认409身份冲突；另队列dispose未结算。A/B/C继续修，用户已选当前M6/12核16GiB为交付基准；M2仅为未验证兼容目标，物理IME/触摸仍未验 |
-| 全量审计/提案处置 | [Core](../reports/2026-11-11-audit/core-audit.md)、[runtime](../reports/2026-11-11-audit/runtime-audit.md)、[提案](https://github.com/mor765504-gif/assisthub/blob/22d8ac928d87a8ca1b0ff4ea79f9e940d37daefe/docs/reports/2026-11-11-audit/proposals-audit.md) | 固定源码子范围按coverage列明全文/结构/未查；不是对整个仓库或所有当前修复版本的自动验收 | adapters、CLI其余实现/测试、部署/依赖及其他有效方案继续分包；未知部署不补为已上线 |
+| 全量审计/提案处置 | [Core](../reports/2026-11-11-audit/core-audit.md)、[runtime](../reports/2026-11-11-audit/runtime-audit.md)、[提案](https://github.com/mor765504-gif/assisthub/blob/71662538bc6368b42fa486ea05ffdc983f2e9d60/docs/reports/2026-11-11-audit/proposals-audit.md) | 固定源码子范围按coverage列明全文/结构/未查；不是对整个仓库或所有当前修复版本的自动验收 | adapters、CLI其余实现/测试、部署/依赖及其他有效方案继续分包；未知部署不补为已上线 |
 
 独立后续证据（2026-11-11 04:45+08）：CI修复 `a7e65f0b` 已在固定验证分支通过 hosted Linux/macOS extraction各12项和Linux installed5项，零skip，目录回收明确记为供应商VM teardown待执行；自托管清理边界未改。c3产品CI与两平台engineering各231项通过；完整required已结束FAIL：Core缺旧UI pin中的ProfilesHost、School旧metadata假设各1项；School实际receipt边界已修，CI canonical配对修复继续独立验证，不报全CI通过。
 

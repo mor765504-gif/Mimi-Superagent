@@ -31,6 +31,8 @@ def compute_course_view(course_code: str, week: int, my_classes: List[dict], cod
     """Pure state machine. Never turns unreadable/uncertain evidence into 'no code'."""
     view = {'course_code': course_code, 'week': week, 'state': 'not_published', 'attendance_code': None,
             'my_class': None, 'needs_group_mapping': False, 'candidates': [], 'reasons': []}
+    stale_codes = any(not c.get('source_live', True) for c in codes)
+    codes = [c for c in codes if c.get('source_live', True)]
     unreadable = [a for a in assets if a['fetch_status'] == 'unreadable' or a['extraction_status'] == 'resource_unreadable']
     pending = [a for a in assets if a['extraction_status'] == 'pending']
     uncertain = [a for a in assets if a['extraction_status'] in ('extraction_ambiguous', 'failed')]
@@ -72,6 +74,9 @@ def compute_course_view(course_code: str, week: int, my_classes: List[dict], cod
     elif latest_doc and latest_doc['status'] == 'unreadable':
         view['state'] = 'resource_unreadable'
         view['reasons'].append(f"linked_document:{latest_doc.get('error')}")
+    elif stale_codes:
+        view['state'] = 'extraction_ambiguous'
+        view['reasons'].append('current_source_unverified')
     elif posts:
         view['state'] = 'extraction_ambiguous' if any(a['extraction_status'] == 'not_attendance' for a in assets) else 'candidate_found'
         view['reasons'].append('announcement_found_without_extracted_codes')
@@ -111,7 +116,12 @@ def get_my_attendance_codes(conn, week: Optional[int] = None, teaching_period: s
            WHERE teaching_period=%s AND (valid_from IS NULL OR valid_from<=COALESCE(%s::date, valid_from))
              AND (valid_to IS NULL OR valid_to>=COALESCE(%s::date, valid_to))''',
         (teaching_period, week_start, week_start)).fetchall()
-    codes = conn.execute('SELECT * FROM attendance_codes WHERE teaching_period=%s AND week=%s ORDER BY course_code, tutorial_group',
+    codes = conn.execute('''SELECT c.*, (a.extraction_status='extracted' AND a.fetch_status='fetched'
+                              AND a.sha256=c.source_asset_sha256
+                              AND (a.parent_asset_id IS NULL OR p.extraction_status='container')) IS TRUE AS source_live
+                           FROM attendance_codes c LEFT JOIN attendance_assets a ON a.id=c.source_asset_id
+                           LEFT JOIN attendance_assets p ON p.id=a.parent_asset_id
+                           WHERE c.teaching_period=%s AND c.week=%s ORDER BY c.course_code, c.tutorial_group''',
                          (teaching_period, week)).fetchall()
     assets = conn.execute(
         '''SELECT a.id, a.course_code, a.source_kind, a.fetch_status, a.fetch_error, a.extraction_status, a.extraction_error

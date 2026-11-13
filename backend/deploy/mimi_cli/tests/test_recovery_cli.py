@@ -345,7 +345,7 @@ print(json.dumps(dict(probe='synthetic_scoped_exit_fault_controls', controls=len
         import hashlib
         from deploy.mimi_cli.payload import LARK_STATUS_FILES,STUDENT_FILES
         # Preserve B07/B11 Student additions and main's WeCom Lark payload.
-        self.assertEqual(len(STUDENT_FILES),173);self.assertEqual(len(LARK_STATUS_FILES),9)
+        self.assertEqual(len(STUDENT_FILES),178);self.assertEqual(len(LARK_STATUS_FILES),9)
         self.assertIn('adapters/lark_status/wecom_markdown.py',LARK_STATUS_FILES)
         inventory=json.loads(self.receipt.read_text())
         for name in LARK_STATUS_FILES:
@@ -384,7 +384,7 @@ import importlib,json,os,subprocess,sys,time
 from pathlib import Path
 from datetime import datetime,timedelta,timezone
 from unittest.mock import patch
-from assisthub_core.core_protocol import CoreClient
+from assisthub_core.core_protocol import CoreClient,CoreError
 from adapters.lark_status import cli,brief
 from adapters.lark_status.lark import LarkClient
 from adapters.lark_status.state import StateStore
@@ -395,7 +395,20 @@ assert all(Path(p).is_relative_to(root/'app') for p in origins.values())
 env=dict(os.environ,ASSISTHUB_DB_PATH=str(target/'data/core.sqlite3'),ASSISTHUB_BLOB_DIR=str(target/'data/blobs'),
  ASSISTHUB_CORE_SOCKET='c.sock',ASSISTHUB_CORE_HOST_SOCKET='h.sock')
 # Short cwd-relative IPC names avoid platform sockaddr path limits without shared fixtures.
-server=subprocess.Popen([sys.executable,'-B','-m','assisthub_core.server'],env=env,stdin=subprocess.DEVNULL,
+startup=r'''
+import json,os
+from assisthub_core.server import main
+from assisthub_core.tools.authority import HostIdentity
+def setup(core):
+ identity=HostIdentity(core.tool_owner_ref,'synthetic-recovery','synthetic-account',core.tool_scope,1)
+ capabilities={('summary','get_brief'),('assistant','get_tasks')}
+ reference=core.tool_authority.register(current=lambda:identity,
+  permits=lambda candidate,domain,operation:candidate==identity and (domain,operation) in capabilities)
+ with os.fdopen(os.open('invocation.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'w') as binding:
+  json.dump(dict(reference=reference),binding)
+main(trusted_host_setup=setup)
+'''
+server=subprocess.Popen([sys.executable,'-B','-c',startup],env=env,stdin=subprocess.DEVNULL,
  stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
 requests=[]
 def http(method,url,headers,body,timeout_s):
@@ -417,11 +430,20 @@ try:
    if server.poll() is not None:raise AssertionError('owned Core main failed startup')
    time.sleep(.02)
  else:raise AssertionError('owned Core main startup timeout')
+ # A live socket alone grants no tools. Exercise the real authority denial,
+ # then carry only the reference registered by the trusted startup callback.
+ try:client.tool('get_brief')
+ except CoreError as error:assert 'current_host_authority_required' in str(error),error
+ else:raise AssertionError('unbound recovered Core tool accepted')
+ binding=json.loads(Path('invocation.json').read_text())['reference']
+ bound=CoreClient('c.sock',binding_ref=binding)
+ response=bound.tool('get_brief')
+ assert response['status']!='unavailable',response
  settings=dict(ASSISTHUB_CORE_SOCKET='c.sock',ASSISTHUB_LARK_STATUS_STATE=str(store.path),ASSISTHUB_LARK_STATUS_CHAT_ID='oc_chat')
  with patch.object(cli,'datetime',Clock):
-  assert cli.main(['--send'],env=settings,lark=lark)==1
+  assert cli.main(['--send'],env=settings,lark=lark,binding_ref=binding)==1
   assert requests==[]
-  assert cli.main(['--brief','--send'],env=settings,lark=lark)==0
+  assert cli.main(['--brief','--send'],env=settings,lark=lark,binding_ref=binding)==0
  assert len(requests)==1
  after=store.load()
  for key in ('current','pending_notification'):assert after[key]==before[key]

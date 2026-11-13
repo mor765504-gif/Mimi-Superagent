@@ -36,6 +36,7 @@ def link(h, *, at=None):
 
 def http(h, path=None, context=None):
     class Connection:
+        def settimeout(self, timeout): self.timeout = timeout
         def __init__(self): self.output = io.BytesIO()
         def makefile(self, *a, **k):
             return io.BytesIO(('GET ' + (path or link(h)) + ' HTTP/1.0\r\nHost: fixture.invalid\r\n\r\n').encode())

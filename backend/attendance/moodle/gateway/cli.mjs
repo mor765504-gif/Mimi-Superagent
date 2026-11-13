@@ -1,3 +1,4 @@
+import {listHttpDiscussions} from './sync_bridge.mjs';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { isAbsolute, join } from 'node:path';
@@ -166,6 +167,12 @@ export async function handleRequest(input,host={}) {
         if(!named||(!discussion&&name!==item.module_type))return failure(requestId,'unavailable','object_route_unavailable');
         const declared=discussion?['d','page']:name==='book'?['id','chapterid']:['id'];
         if([...url.searchParams.keys()].some(k=>!declared.includes(k))||(!discussion&&String(url.searchParams.get('id'))!==String(item.cmid)))return failure(requestId,'denied','object_route_refused');
+        if(discussion) {
+          const listing=await listHttpDiscussions(transport,{courseId:reference.course_id,object_ref:item.object_ref,
+            forumUrl:item.url,module_instance_id:item.module_instance_id});
+          if(listing.outcome!=='ok' || listing.coverage_gaps.length)return failure(requestId,'unavailable','discussion_membership_unverified');
+          if(!listing.data.discussions.some(d=>String(d.id)===url.searchParams.get('d')))return failure(requestId,'denied','discussion_membership_mismatch');
+        }
         const routeArgs={};for(const [key,value]of url.searchParams){if(Object.hasOwn(routeArgs,key)||!/^\d+$/.test(value))return failure(requestId,'denied','object_route_refused');routeArgs[key]=Number(value);}
         const value=named==='resource'&&resourceValue?resourceValue:await transport.read(named,routeArgs);
         if(value.outcome!=='ok')return value;

@@ -4,7 +4,7 @@ import {pathToFileURL} from 'node:url';
 import {handleRequest} from './cli.mjs';
 import {createTransport} from './transport.mjs';
 import {detectChanges} from './changes.mjs';
-import {readStagedEvidence} from './files.mjs';
+import {bindPrivateStaging,fetchAsset,readStagedEvidence} from './files.mjs';
 import {GatewayRequest,GatewayResult,PROTOCOL_VERSION} from './contracts.mjs';
 
 const response=(rid,outcome,data=null,gaps=[],evidence=[],code=null)=>GatewayResult({protocol_version:PROTOCOL_VERSION,request_id:rid,outcome,data,coverage_gaps:gaps,evidence,error:code?{code,message:'Moodle gateway unavailable'}:null});
@@ -17,7 +17,10 @@ async function catalog(r,host,preserveDuplicates=false) {
   for(let i=0;i<32;i++) {
     const value=await handleRequest(request(r,'catalog',{scope:{site_ref:host.site_ref,account_ref:host.account_ref},cursor}),host);
     if(!['ok','partial'].includes(value.outcome))return value;
-    objects.push(...value.data.objects);courses.push(...value.data.courses);gaps.push(...value.coverage_gaps);evidence.push(...value.evidence);
+    objects.push(...value.data.objects);courses.push(...value.data.courses);
+    // listCatalog carries unresolved source gaps through its cursor. The
+    // latest chunk supersedes earlier temporary remaining-work gaps.
+    gaps=value.coverage_gaps;evidence.push(...value.evidence);
     cursor=value.data.cursor;if(!cursor)break;
   }
   if(cursor)gaps.push({name:'catalog:page_budget',status:'budget_exceeded'});
@@ -94,10 +97,19 @@ export async function handleWireRequest(input,host={}) {
     const transport=host.transport??createTransport({...host,policy:{...host.policy,requestId:rid}});
     let authFailure;
     const originals=new Map();
+    const staging=host.staging ?? (host.exportDir ? await bindPrivateStaging(host.exportDir) : undefined);
     const changeTransport={...transport,async ajax(calls){const values=await transport.ajax(calls);authFailure=values.find(v=>v.outcome==='login_required');return values;}};
     const changes=await detectChanges(changeTransport,{site_ref:host.site_ref,account_ref:host.account_ref,
       courses:filteredCourses.map(c=>c.course_id),url:new URL('/my/courses.php',host.baseUrl).href},p.checkpoint??{},
-      {catalog:async()=>index,readObject:async(_transport,reference)=>{
+      {catalog:async()=>index,fetchAsset:async(t,asset,limits)=>{
+        const value=await (host.fetchAsset ?? fetchAsset)(t,asset,limits,staging);
+        const proof=value.evidence_ref ?? (value.blob_ref ? value : null);
+        if(proof?.blob_ref?.startsWith('staging:')) {
+          const bytes=await readStagedEvidence(proof);
+          originals.set(proof.sha256,{staging_ref:proof.blob_ref,sha256:proof.sha256,size:bytes.length});
+        }
+        return value;
+      },readObject:async(_transport,reference)=>{
         const item=index.data.objects.find(o=>String(o.object_ref.course_id)===String(reference.course_id) && String(o.object_ref.object_id)===String(reference.object_id));
         const selected=item?assignment(item).object_ref:reference;
         const value=await handleWireRequest(request(r,'read',{object_ref:selected,freshness:'current'}),host);

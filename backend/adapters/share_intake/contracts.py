@@ -108,7 +108,8 @@ def _one(raw):
         p["expect_by"] = _date_or_aware(raw.get("expect_by"))
     elif ptype == "event":
         p["starts_at"], p["ends_at"] = _aware(raw.get("starts_at")), _aware(raw.get("ends_at"))
-        if not (p["starts_at"] and p["ends_at"] and p["starts_at"] < p["ends_at"]):
+        if not (p["starts_at"] and p["ends_at"] and
+                datetime.fromisoformat(p["starts_at"]) < datetime.fromisoformat(p["ends_at"])):
             p["applicable"], p["blocked_by"] = False, "no_concrete_time"
     recommended = raw.get("recommended") is True
     if not explicitness.startswith("explicit_"):

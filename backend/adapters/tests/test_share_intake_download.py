@@ -173,6 +173,9 @@ class DownloadTest(unittest.TestCase):
     def memory_http(self, method, path, *, context):
         """Actual handler/framing on an in-memory connection; no TCP claim."""
         class Connection:
+            def settimeout(self, timeout):
+                self.timeout = timeout
+
             def __init__(self):
                 self.output = io.BytesIO()
             def makefile(self, *a, **k):

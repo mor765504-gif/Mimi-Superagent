@@ -1,6 +1,6 @@
 # Private release source promotion
 
-The release is a selected paired view of canonical assisthub at `22d8ac928d87a8ca1b0ff4ea79f9e940d37daefe`. The reviewed scope-cleanup baseline is `4412af98b22d4be049403c4f86fc507fe359609d`, mapped from `c291b6be25c9e2dadf644ea587efd2a514695669`. Root owns Git identity checks, reconciliation and integration. Historical import pins in `sources.lock.json` remain separate from the release mapping.
+The release is a selected paired view of canonical assisthub at `71662538bc6368b42fa486ea05ffdc983f2e9d60`. The reviewed scope-cleanup baseline is `4412af98b22d4be049403c4f86fc507fe359609d`, mapped from `c291b6be25c9e2dadf644ea587efd2a514695669`. Root owns Git identity checks, reconciliation and integration. Historical import pins in `sources.lock.json` remain separate from the release mapping.
 
 ## Selection
 
@@ -38,7 +38,7 @@ The whole-repository audit `coverage.json` is distinct from organization-observa
 
 ## Recovery
 
-The fixed canonical source preserves each excluded artifact at its original path. The original cleanup recovery pin remains c291 in the source lock. In the assigned local environment, `../frozen-c291b6be` supplies those bytes, while `../frozen-main-22d8ac92` supplies the current paired source. A root-approved restore copies only the requested path back to its mapped destination, verifies its recorded hash and reconciles the exclusion declaration and references. Restore replaced release summaries/manifests from the same fixed source where appropriate. Keep the release NEXT wrapper and existing release-specific differences.
+The fixed canonical source preserves each excluded artifact at its original path. The original cleanup recovery pin remains c291 in the source lock. In the assigned local environment, `../frozen-c291b6be` supplies those bytes, while `../frozen-main-71662538` supplies the current paired source. A root-approved restore copies only the requested path back to its mapped destination, verifies its recorded hash and reconciles the exclusion declaration and references. Restore replaced release summaries/manifests from the same fixed source where appropriate. Keep the release NEXT wrapper and existing release-specific differences.
 
 The cleanup preserves earlier attempt receipts under their original identities. Their mapping counts describe those candidates. Root applies the source-lock exclusions and declared overlays when verifying the cleaned candidate. Product installation, provider and production acceptance retain their existing evidence boundaries.
 
@@ -61,3 +61,9 @@ Exact before/after paths, hashes, commands and fresh affected results are in `.l
 The selected paired source is now `22d8ac928d87a8ca1b0ff4ea79f9e940d37daefe`, from the fixed `frozen-main-22d8ac92` tree. Root verified tree equivalence to CI-tested `305c307dfd19fe48b6e7b454d170e55a09922294`. This promotion includes adapter recovery and media-port compatibility, broker/research recovery, GenUI history rendering repair and U14 closure fixture, startup marker/Chrome phase helpers and fixed scoped reports.
 
 The source lock retains the twelve exclusions, six documentation overlays, private scope and historical recovery pins. Existing unselected multi-project consolidation/import history retains its canonical ownership. Primary-next branch additions are outside this fixed input. Exact changed paths, hashes, origins and affected paired/installed check receipts are under `.local/release-promotion-22d/`. Historical failed receipts and their original scope remain preserved. Root owns integration, publication and deployment.
+
+## Fixed 716 promotion
+
+The paired source maps canonical main `71662538bc6368b42fa486ea05ffdc983f2e9d60`, Root-verified tree `0f9d845eff37e395636633573ca1b81d6aeee988`, equal to tested `6a42da662629246f970f92e7c3d36df2f52506c1`. The precise 22d delta includes attendance source/query/reuse, DOCX and share/research/WorkBuddy boundaries, finite installer dependencies and accepted fixture alignment. The twelve explicit exclusions, six documentation overlays, private scope, historical import pins, independent product assets and original failed evidence are preserved. Source NEXT retains its sole current-ledger authority and the release copy remains a fixed snapshot.
+
+Local mapping, changed paths, hashes, affected paired/installed evidence and rollback are under `.local/release-promotion-716/`. Root owns publication and integration. Full product, native M6, provider and production acceptance retain their declared evidence boundaries.

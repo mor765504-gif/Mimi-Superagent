@@ -17,7 +17,7 @@ test('probe refuses model-supplied credential/path/origin bindings',async t => {
 test('probe without host auth is login_required',async ()=>{const handleRequest=await implementation('cli','handleRequest');check(await handleRequest(request()),'login_required');});
 async function run(input,env={}) {
   return new Promise((resolve,reject)=>{
-    const child=spawn(process.execPath,[fileURLToPath(new URL('../cli.mjs',import.meta.url))],{env:{PATH:process.env.PATH,...env},stdio:['pipe','pipe','pipe']});let stdout='',stderr='';child.stdout.on('data',data=>stdout+=data);child.stderr.on('data',data=>stderr+=data);child.on('error',reject);child.on('close',code=>resolve({code,stdout,stderr}));child.stdin.end(input);
+    const child=spawn(process.execPath,[fileURLToPath(new URL('../cli.mjs',import.meta.url))],{env:{PATH:process.env.PATH,NODE_OPTIONS:process.env.NODE_OPTIONS,...env},stdio:['pipe','pipe','pipe']});let stdout='',stderr='';child.stdout.on('data',data=>stdout+=data);child.stderr.on('data',data=>stderr+=data);child.on('error',reject);child.on('close',code=>resolve({code,stdout,stderr}));child.stdin.end(input);
   });
 }
 test('actual CLI outputs exactly one GatewayResult line and never logs input secrets',async ()=>{await implementation('cli','handleRequest');const output=await run(JSON.stringify(request('read',{cookie:secret,sesskey}))+'\n'+JSON.stringify(request())+'\n');assert.equal(output.code,0);assert.equal(output.stdout.trim().split('\n').length,1);check(JSON.parse(output.stdout),'denied');assert.equal(output.stderr,'');});
@@ -95,7 +95,7 @@ test('catalog → resolve → single assignment builds byte-verified private pac
   assert.equal(s.calls.filter(c=>c.route==='object').length,1);assert.equal(s.calls.find(c=>c.route==='object').args.freshness,'refresh');
   assert.ok(!JSON.stringify(manifest).includes('Synthetic private feedback'));
   const script='import json,sys\nfrom adapters.capability_contracts.mapping import moodle_evidence_ref_to_material_ref\nitems=json.load(sys.stdin)\nfor item in items: moodle_evidence_ref_to_material_ref(item).validate()\nprint("validated",len(items),"MaterialRef values")';
-  const result=spawnSync(`${process.env.HOME}/.hermes/hermes-agent/venv/bin/python`,['-c',script],{input:JSON.stringify(manifest.files.filter(f=>f.evidence_ref).map(f=>f.evidence_ref)),encoding:'utf8',env:{...process.env,PYTHONDONTWRITEBYTECODE:'1',PYTHONPATH:'core:.'}});
+  const result=spawnSync(process.env.ATTENDANCE_TEST_PYTHON ?? `${process.env.HOME}/.hermes/hermes-agent/venv/bin/python`,['-c',script],{input:JSON.stringify(manifest.files.filter(f=>f.evidence_ref).map(f=>f.evidence_ref)),encoding:'utf8',env:{...process.env,PYTHONDONTWRITEBYTECODE:'1',PYTHONPATH:'core:.'}});
   assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/validated [1-9]\d* MaterialRef/);
 });
 test('assign+lti returns component set, exports every readable part, leaves external handoff incomplete',async t=>{
@@ -291,11 +291,13 @@ test('RW-G3b default G1 bridge inspects forum discussions before related absence
     json([{error:false,data:{section:[{id:8,sectionnumber:1,cmlist:[71,74]}],cm:[{id:71,sectionid:8,modname:'assign',name:'A2',url:assignmentUrl},{id:74,sectionid:8,modname:'forum',name:'Synthetic announcements',url:`${baseUrl}/mod/forum/view.php?id=74`}]}}]),
     html(raw),
     html(`<div id="region-main"><div class="forumheaderlist"><a href="${baseUrl}/mod/forum/discuss.php?d=12">Announcement</a></div></div>`),
+    json([{error:false,data:[{id:900,cmid:74}]}]),
+    json([{error:false,data:{discussions:[{discussion:12,name:'Announcement'}]}}]),
     html(`<div id="region-main"><div class="forumpost"><div class="posting">Linked discussion: <a href="${assignmentUrl}">A2</a> teacher amendment.</div></div></div>`),
   ],seen);
   const value=await handleRequest(request('bundle',{assignment_ref:ref('course_module',71)}),{authStateRef,baseUrl,exportDir,fetchImpl,...scope});
-  check(value,'ok');assert.equal(seen.length,5);
-  assert.equal(seen[4].url,`${baseUrl}/mod/forum/discuss.php?d=12`);
+  check(value,'ok');assert.equal(seen.length,7);
+  assert.equal(seen[6].url,`${baseUrl}/mod/forum/discuss.php?d=12`);
   const bundle=JSON.parse(await readFile(join(exportDir,value.data.bundle_ref,'derived/bundle.json'),'utf8'));
   assert.equal(bundle.related_notices.length,1);assert.match(bundle.related_notices[0].text,/Linked discussion/);
 });

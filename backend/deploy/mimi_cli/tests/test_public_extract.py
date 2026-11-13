@@ -51,7 +51,7 @@ class CoreFoundationClosureTests(_PublicExtractFixture, unittest.TestCase):
                     'core/assisthub_core/ui26_task_restore.py') + tuple(
             'core/assisthub_core/schema_v%d.sql' % version for version in range(20, 43))
         self.assertEqual(REGISTERED_CORE_FILES, expected)
-        self.assertEqual(len(STUDENT_FILES), 173)
+        self.assertEqual(len(STUDENT_FILES), 178)
         self.assertEqual(len(INVOCATION_FILES), 8)
         self.assertFalse(set(STUDENT_FILES) & set(INVOCATION_FILES))
         self.assertEqual(len(FOUNDATION_CORE_FILES), 10)
@@ -217,9 +217,9 @@ print(json.dumps(origins, sort_keys=True))
             for plugin,name in profile_members})
         # B15 + School leaves and current Core lifecycle dependencies.
         # Frozen Student leaves plus context, approved skills and shared approval runtime.
-        self.assertEqual(len(PATHS), 561)
+        self.assertEqual(len(PATHS), 566)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 568)
+        self.assertEqual(len(compiled), 573)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
