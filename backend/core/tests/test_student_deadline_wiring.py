@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import client_for
 """D18 Core-owned Student wiring; synthetic sources and real AF_UNIX."""
 import copy
 import os
@@ -52,7 +53,7 @@ class StudentDeadlineWiringTest(unittest.TestCase):
             service_scopes={},student_pack=pack or self.pack,
             moodle_gateway_factory=self.gateway_factory(identity) if gateway else None)
         self.server.start()
-        self.public,self.host = CoreClient(self.root/'c.sock'),CoreClient(self.root/'h.sock')
+        self.public,self.host = client_for(self.server),CoreClient(self.root/'h.sock')
     def source(self, *, school=None, data=None):
         ref = dict(school or self.school,cohort_ref=(school or {}).get('cohort_ref',None))
         payload = {'school_observation':dict(ref=ref,category='assignment',source_ref=dict(
@@ -97,7 +98,7 @@ class StudentDeadlineWiringTest(unittest.TestCase):
                     self.server=CoreServer(self.db,self.blobs,self.root/'c.sock',host_socket_path=self.root/'h.sock',
                         service_scopes={},student_pack=self.pack,moodle_gateway_factory=lambda *a,**kw:SimpleNamespace(host={}))
                     self.server.start()
-                    self.public,self.host=CoreClient(self.root/'c.sock'),CoreClient(self.root/'h.sock')
+                    self.public,self.host=client_for(self.server),CoreClient(self.root/'h.sock')
                 else:
                     identity=dict(self.identity)
                     if which in ('site','account'):identity[which+'_ref']='wrong'
@@ -229,6 +230,9 @@ class StudentDeadlineEntryCompositionTest(unittest.TestCase):
         for name,file in (('native_entry','wire_cli.mjs'),('native_assignment','assignment.mjs'),('native_content','content.mjs')):
             self.assertEqual(Path(native[name]).resolve(),repository/'attendance/moodle/gateway'/file)
         bundle=native['response']['data']['content']
+        self.assertEqual(native['response']['coverage_gaps'],[])
+        self.assertIs(bundle['coverage']['complete_within_scope'],True)
+        self.assertEqual(bundle['missing_items'],[])
         self.assertEqual(bundle['assignment_ref'],dict(ref,kind='assignment',object_id=101))
         date=next(part for part in bundle['components'] if part['name']=='dates')
         self.assertEqual(date['status'],'fetched')
@@ -307,5 +311,22 @@ class StudentDeadlineEntryCompositionTest(unittest.TestCase):
                     result=self.deadline(runtime,event_id=mode)
                     self.assertFalse(result['applied'],result)
                     self.assertEqual(result['reason'],'source_coverage_incomplete')
+                    # Verify the intended native source was actually read.
+                    # A missing parser must not satisfy these denial cases.
+                    records=runtime.native_records()
+                    self.assertEqual(len(records),1 if mode=='partial' else 2)
+                    response=records[-1]['response']
+                    bundle=response['data']['content']
+                    dates=next(part for part in bundle['components'] if part['name']=='dates')
+                    self.assertEqual(dates['status'],'fetched')
+                    if mode=='partial':
+                        self.assertEqual(response['outcome'],'partial')
+                        self.assertIs(bundle['coverage']['complete_within_scope'],False)
+                        self.assertIn(dict(name='introattachment:asset:1',status='inaccessible'),bundle['missing_items'])
+                    else:
+                        self.assertEqual(response['outcome'],'ok')
+                        self.assertIs(bundle['coverage']['complete_within_scope'],True)
+                        self.assertEqual(bundle['missing_items'],[])
+                        self.assertIsNone(dates['data']['due']['value'])
                     self.assertEqual(runtime.rows('SELECT due_at,version FROM tasks WHERE task_id=?',(self.task['task_id'],))[0],dict(due_at='2026-10-10',version=1))
                     self.assertEqual(runtime.count('interpretation_receipts'),0)

@@ -36,7 +36,8 @@ def parse_time(value) -> Optional[datetime]:
     if isinstance(value, datetime):
         return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
     try:
-        return datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+        parsed = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
     except ValueError:
         return None
 
@@ -59,6 +60,8 @@ def check_whatsapp(health_json: Optional[dict], now: datetime) -> Health:
     detail = {'status': status, 'heartbeat_age_s': age, 'allowlisted_chats': health_json.get('allowlistedChats')}
     if status in ('awaiting_qr', 'auth_failure'):
         return Health(cid, 'failed', 'login_required', 'WhatsApp linked device logged out; scan the QR again', detail, user_action=True)
+    if age is not None and age < 0:
+        return Health(cid, 'unknown', 'timestamp_in_future', 'WhatsApp heartbeat timestamp is in the future', detail)
     if status == 'ready':
         if age is not None and age <= 12 * 60:
             return Health(cid, 'healthy', 'connected', f'connected, heartbeat {_mins(age)} ago', detail)
@@ -81,6 +84,8 @@ def check_moodle_full_sync(health_json: Optional[dict], now: datetime) -> Health
     detail = {'status': status, 'age_s': age}
     if status == 'login_required':
         return Health(cid, 'failed', 'login_required', 'Moodle login expired; log in via noVNC', detail, user_action=True)
+    if age is not None and age < 0:
+        return Health(cid, 'unknown', 'timestamp_in_future', 'Moodle sync timestamp is in the future', detail)
     if age is None or age > 35 * 60:
         return Health(cid, 'failed', 'sync_stale', f'last full sync status {status!r} {_mins(age)} ago', detail)
     if status == 'ready':
@@ -106,6 +111,8 @@ def check_attendance_watcher(health_json: Optional[dict], now: datetime) -> Heal
               'error_sample': errors[:3], 'error_sample_truncated': len(errors) >= 5}
     if status == 'login_required':
         return Health(cid, 'failed', 'login_required', 'watcher paused: Moodle login expired', detail, user_action=True)
+    if last is not None and last < 0:
+        return Health(cid, 'unknown', 'timestamp_in_future', 'watcher success timestamp is in the future', detail)
     if last is None or last > 8 * 60:
         return Health(cid, 'failed', 'watcher_stale', f'no successful watcher pass for {_mins(last)}', detail)
     if status == 'ok':
@@ -133,7 +140,9 @@ def _timer_problem(timer: UnitState, service: UnitState, max_age_s: int, now: da
         return 'never_ran', 'timer has never triggered'
     if service.result not in ('success', '') or (service.exit_status not in (0, None)):
         return 'last_run_failed', f'last run result {service.result} exit {service.exit_status}'
-    age = (now - timer.last_trigger).total_seconds()
+    age = age_s(timer.last_trigger, now)
+    if age < 0:
+        return 'timestamp_in_future', 'timer trigger timestamp is in the future'
     if age > max_age_s:
         return 'run_overdue', f'last run {_mins(age)} ago'
     return None, f'last run {_mins(age)} ago'
@@ -144,7 +153,7 @@ def check_timer(component_id: str, timer: UnitState, service: UnitState, max_age
     detail = {'timer': timer.active_state, 'result': service.result, 'exit_status': service.exit_status,
               'last_trigger': timer.last_trigger.isoformat() if timer.last_trigger else None}
     if problem:
-        return Health(component_id, 'failed', problem, text, detail)
+        return Health(component_id, 'unknown' if problem == 'timestamp_in_future' else 'failed', problem, text, detail)
     return Health(component_id, 'healthy', 'on_schedule', text, detail)
 
 
@@ -223,6 +232,8 @@ def check_ra(desired_state: str, stats: dict, now: datetime, fetch_interval_s: i
                       f'RA monitoring {desired_state}: {stats.get("enabled")}/{stats.get("total")} sources enabled', detail)
     if not stats.get('enabled'):
         return Health(cid, 'failed', 'config_drift', 'RA monitoring should run but no source is enabled', detail)
+    if last is not None and (now - last).total_seconds() < 0:
+        return Health(cid, 'unknown', 'timestamp_in_future', 'RA fetch timestamp is in the future', detail)
     if last is None or (now - last).total_seconds() > 2 * fetch_interval_s:
         return Health(cid, 'failed', 'run_overdue', f'no RA fetch since {detail["last_fetch_at"]}', detail)
     return Health(cid, 'healthy', 'on_schedule', f'{stats["enabled"]} sources, last fetch {_mins((now - last).total_seconds())} ago', detail)

@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import school_binding
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,9 +20,18 @@ class MoodleProviderTests(unittest.TestCase):
                     publisher=FakePublisher(),packager=FakePackager(),clock=clock)
         core=SimpleNamespace(store=self.core.store,moodle_gateway=gateway,
                 moodle_gateway_owner_ref='synthetic-owner',tool_scope='secretary-school')
-        self.port=MoodleCorePort(core,owner='synthetic-owner')
+        self.port=MoodleCorePort(core,owner='synthetic-owner',binding_ref=school_binding(core,'synthetic-owner'))
         self.provider=MoodleProvider(self.port,site_ref=REF['site_ref'],account_ref=REF['account_ref'],
                                      term_ref=None,query='Synthetic',freshness='current')
+
+    def test_current_binding_account_mismatch_denies_before_node(self):
+        from assisthub_core.tools.authority import HostIdentity
+        core=self.port.core
+        identity=HostIdentity('synthetic-owner','secretary-school','other-account','secretary-school',2)
+        self.port.binding_ref=core.tool_authority.register(current=lambda:identity,permits=lambda *_:True)
+        before=len(self.node.calls)
+        with self.assertRaises(PermissionError):self.port.call('search_moodle',{'query':'Synthetic'})
+        self.assertEqual(len(self.node.calls),before)
 
     def test_actual_moodle_core_port_gateway_and_school_service_read(self):
         from adapters.secretary_school.service import StudentPackService

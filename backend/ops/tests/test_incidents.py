@@ -22,7 +22,8 @@ def state(health, since_s, reason='r', user_action=False):
 
 class SinceTests(unittest.TestCase):
     def test_same_health_keeps_since_reason_change_does_not_reset(self):
-        prev = {'health': 'failed', 'reason_code': 'a', 'since': NOW - timedelta(minutes=5)}
+        prev = {'health': 'failed', 'reason_code': 'a', 'since': NOW - timedelta(minutes=5),
+                'observed_at': NOW - timedelta(seconds=60), 'valid_until': NOW + timedelta(seconds=120)}
         self.assertEqual(next_since(prev, 'failed', NOW), (NOW - timedelta(minutes=5), False))
         self.assertEqual(next_since(prev, 'healthy', NOW), (NOW, True))
         self.assertEqual(next_since(None, 'healthy', NOW), (NOW, True))

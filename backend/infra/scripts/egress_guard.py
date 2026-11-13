@@ -116,9 +116,6 @@ def render_guard(policy: Dict[str, Any], binding: Dict[str, Any]) -> str:
         f"        # Fast-path for non-target traffic: only filter UID {uid}",
         f"        meta skuid != {uid} accept",
         "",
-        "        # Allow established and related connections for target UID",
-        "        ct state established,related accept",
-        "",
         "        # Allow explicit proxy endpoints",
     ]
 

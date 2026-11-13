@@ -7,16 +7,18 @@ stdlib only, Python >= 3.9.
 """
 import hashlib
 import json
+import math
 import re
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 
 CONTRACT_VERSION = "1.0"
-SCHEMA_VERSION = 41  # SQLite canonical schema; ordered deltas recorded in schema_meta
+SCHEMA_VERSION = 42  # SQLite canonical schema; ordered deltas recorded in schema_meta
 
 # ---- production config keys (values live outside Git) ----------------------
 CONFIG_KEYS = {
+    "ASSISTHUB_MCP_BINDING_REF": "Private host-issued current invocation reference; never model or browser context.",
     "ASSISTHUB_MAIL_BINDINGS_FILE": "Optional absolute private host-owned JSON file of finite mail producer grants; absence grants nothing; never model/caller authority.",
     "DEFAULT_P34_KEY_FILE": "Private default host service-key file; not model input.",
     "ASSISTHUB_CORE_HOST_SOCKET": "Optional owner-only socket for trusted learning ingestion and skill releases.",
@@ -332,17 +334,31 @@ USAGE_FIELDS = ("attempt_id", "subsystem", "provider", "requested_model", "respo
 BILLING_MODES = ("api", "subscription", "free", "unknown")
 
 
+def validate_usage_tokens(u):
+    """Validate nonnegative measured/estimated token counts."""
+    for name in ("input_tokens", "cached_input_tokens", "output_tokens"):
+        value = u[name]
+        _require(value is None or (type(value) is int and value >= 0),
+                 name + " must be a nonnegative integer or NULL")
+    cached, total = u["cached_input_tokens"], u["input_tokens"]
+    _require(cached is None or total is None or cached <= total,
+             "cached_input_tokens exceeds input_tokens")
+
+
 def validate_usage(u):
     _require(set(u) == set(USAGE_FIELDS), "usage fields mismatch")
     _require(bool(u["attempt_id"]) and bool(u["subsystem"]) and bool(u["provider"]), "attempt/subsystem/provider required")
+    validate_usage_tokens(u)
     _require(u["billing_mode"] in BILLING_MODES, "bad billing_mode")
     _require(u["cost_status"] in COST_STATUSES, "bad cost_status")
     _require(_is_aware_iso(u["started_at"]), "started_at must be tz-aware ISO-8601")
     if u["cost_status"] == "unknown":
         _require(u["cost_usd"] is None, "unknown cost must be NULL, never 0")
     else:
-        _require(isinstance(u["cost_usd"], (int, float)) and u["pricing_version"],
-                 "known/estimated cost needs cost_usd and pricing_version")
+        cost = u["cost_usd"]
+        _require(type(cost) in (int, float) and cost >= 0 and
+                 (type(cost) is int or math.isfinite(cost)) and u["pricing_version"],
+                 "known/estimated cost needs finite nonnegative cost_usd and pricing_version")
     return u
 
 

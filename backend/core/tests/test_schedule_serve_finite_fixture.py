@@ -23,7 +23,7 @@ class ServeFixture(unittest.TestCase):
   run=subprocess.run([sys.executable,'-B',str(child),str(root)],cwd=root,env=env,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=35)
   self.assertEqual(run.returncode,0,run.stdout+run.stderr)
   result=json.loads((root/'result.json').read_text());self.assertTrue(result.get('ok'),result)
-  self.assertEqual(result['schema'],'41');self.assertEqual(result['normal_fake_acks'],2);self.assertEqual(result['unknown_fake_attempts'],1)
+  self.assertEqual(result['schema'],'42');self.assertEqual(result['normal_fake_acks'],2);self.assertEqual(result['unknown_fake_attempts'],1)
   # The actual unconfigured executable remains inert, on a separate fixture Store.
   default=root/'default';default.mkdir()
   clean={'PATH':'/usr/bin:/bin','PYTHONPATH':os.pathsep.join((str(app/'core'),str(app))),

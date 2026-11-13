@@ -34,7 +34,7 @@ test('UTF8 and CRLF split across chunks, multiline data and comments',async()=>{
 });
 
 test('actual U13 block store consumes exported U01 payload and respects successful terminal',async()=>{
- const {createBlockStore}=await import('../../../../U13/web/shared/genui-state.js');
+ const {createBlockStore}=await import('../../../web/shared/genui-state.js');
  const store=createBlockStore();
  const content='before\n```mimi-ui\n<Card><Text>hello</Text></Card>\n```\nafter';
  for await(const event of parseSSE(response([

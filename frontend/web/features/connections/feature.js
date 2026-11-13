@@ -1,9 +1,11 @@
+import {language} from '../../shared/i18n.js';
+const say = (zh, en) => language() === 'en' ? en : zh;
 // Keep the native settings renderer, fonts, habits, mascot and layout.
 // Only the five owned rows receive authoritative source facts and actions.
 export const SOURCE_ROWS = Object.freeze({c1: 'wecom', c2: 'zotero', c3: 'bilibili', c4: 'gmail', c5: 'calendar'});
 const states = new WeakMap();
 const fields = ['configured', 'healthy', 'enabled', 'full_ready'];
-const display = value => value === true ? '是' : value === false ? '否' : '未知';
+const display = value => value === true ? say('是', 'Yes') : value === false ? say('否', 'No') : say('未知', 'Unknown');
 
 function state(ctx) {
   if (!states.has(ctx)) states.set(ctx, {sources: new Map(), pending: new Map(), error: null, loading: false});
@@ -23,38 +25,41 @@ function paint(ctx, body) {
     const row = button.closest('.opt');
     if (!row) continue;
     const text = row.querySelector('.t');
-    const facts = document.createElement('span');
+    const facts = text.querySelector('[data-connections-facts]') || document.createElement('span');
     facts.dataset.connectionsFacts = source;
     const reason = s.error || status?.last_action_error || status?.reason;
     facts.textContent = `${present(status)}${reason ? ` · ${reason}` : ''}`;
     facts.setAttribute('role', 'status');
-    text.append(facts);
+    if (!facts.isConnected) text.append(facts);
     const target = status?.binding_target || status?.observed_target;
     if (target) {
-      const binding = document.createElement('span');
-      binding.textContent = `绑定：${target} · ${status.activation_scope || 'core_binding'}`;
-      text.append(binding);
+      const binding = text.querySelector('[data-connections-binding]') || document.createElement('span');
+      binding.dataset.connectionsBinding = '';
+      binding.textContent = `${say('绑定', 'Binding')}: ${target} · ${status.activation_scope || 'core_binding'}`;
+      if (!binding.isConnected) text.append(binding);
     }
     if (status?.last_verified) {
-      const time = document.createElement('span');
-      time.textContent = `来源观察：${status.last_verified}${status.fresh === false ? ' · 已过期' : ''}`;
-      text.append(time);
+      const time = text.querySelector('[data-connections-time]') || document.createElement('span');
+      time.dataset.connectionsTime = '';
+      time.textContent = `${say('来源观察', 'Last observed')}: ${status.last_verified}${status.fresh === false ? ` · ${say('已过期', 'Stale')}` : ''}`;
+      if (!time.isConnected) text.append(time);
     }
     if (status?.next_action) {
-      const repair = document.createElement('span');
+      const repair = text.querySelector('[data-connections-repair]') || document.createElement('span');
+      repair.dataset.connectionsRepair = '';
       repair.textContent = status.next_action;
-      text.append(repair);
+      if (!repair.isConnected) text.append(repair);
     }
     button.classList.toggle('on', status?.full_ready === true);
     button.dataset.operation = request?.operation || (status?.enabled === true ? 'disconnect' : 'connect');
-    button.textContent = pending ? '处理中…' : request ? '核对结果' : status?.enabled === true ? '停用' : '连接';
+    button.textContent = pending ? say('处理中…', 'Working…') : request ? say('核对结果', 'Check result') : status?.enabled === true ? say('停用', 'Disable') : say('连接', 'Connect');
     button.setAttribute('aria-label', `${button.textContent} ${source}`);
     button.setAttribute('aria-busy', String(Boolean(pending)));
     button.disabled = Boolean(pending); // Only while that exact action is in flight.
-    const refresh = document.createElement('button');
+    const refresh = row.querySelector('[data-act="connections-refresh"]') || document.createElement('button');
     refresh.className = 'mini'; refresh.dataset.act = 'connections-refresh';
-    refresh.dataset.id = button.dataset.id; refresh.textContent = '回读';
-    row.append(refresh);
+    refresh.dataset.id = button.dataset.id; refresh.textContent = say('回读', 'Refresh');
+    if (!refresh.isConnected) row.append(refresh);
   }
 }
 
@@ -112,7 +117,7 @@ export async function connect(payload, ctx) {
       if (receipt.status !== 'PASS' || !receipt.current) throw new Error(receipt.reason || '连接操作未成功');
       s.sources.set(source, receipt.current); s.pending.delete(source);
       ctx.emit('connections:receipt', receipt);
-      ctx.ui.toast(operation === 'disconnect' ? '已停用此绑定；第三方授权保留' : '绑定已回读');
+      ctx.ui.toast(operation === 'disconnect' ? say('已停用此绑定；第三方授权保留', 'Binding disabled; third-party authorization remains') : say('绑定已回读', 'Binding refreshed'));
       await load(ctx);
       return receipt;
     } catch (error) {
@@ -142,6 +147,9 @@ export default {
     const renderer = body => { original(body); paint(ctx, body); };
     ctx.prototype.set('settingsPanel', renderer);
     const stop = ctx.on('connections:reload', () => { void load(ctx).catch(error => ctx.ui.toast(error.message)); });
+    const doc = ctx.root.ownerDocument;
+    const localeChanged = () => { const body = ctx.slots['p-body']; if (body) paint(ctx, body); };
+    doc?.addEventListener?.('mimi:language', localeChanged);
     const timer = setInterval(() => {
       if (ctx.root.querySelector('button[data-act="connect"]')) void load(ctx).catch(error => ctx.ui.toast(error.message));
     }, 60000);
@@ -149,6 +157,7 @@ export default {
     await load(ctx).catch(error => ctx.ui.toast(error.message));
     return () => {
       stop();
+      doc?.removeEventListener?.('mimi:language', localeChanged);
       clearInterval(timer);
       if (ctx.prototype.get('settingsPanel') === renderer) ctx.prototype.set('settingsPanel', original);
       states.delete(ctx);

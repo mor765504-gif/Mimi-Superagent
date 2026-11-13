@@ -22,6 +22,10 @@ Each file runs in its own transaction and is recorded in `schema_migrations`
 with a checksum. Re-running is safe. Editing an already-applied file is refused:
 add a new migration instead.
 
+`--dry-run` uses only SELECT statements, including when `schema_migrations` is
+absent. An absent ledger means all migration files are pending. Inspection
+checks existing checksums without creating the ledger or committing migrations.
+
 `migrate.py` only picks up files matching `NNN_*.sql`, so editor backups and
 macOS AppleDouble files cannot be executed by accident.
 
@@ -38,7 +42,17 @@ executes the real consumer statements, never by reading the DDL.
 
 ## Testing
 
+Offline migration-runner contracts use a transactional fake connection.
+
+    python3 -m unittest db.tests.test_migrate_inspection -v
+
+The consumer-schema integration tests below require PostgreSQL.
+
     DATABASE_URL=... python3 -m unittest discover -s db/tests -v
 
 The tests build a throwaway schema, apply `000_core.sql` into it, and drop it
 afterwards. They never touch existing tables.
+
+## Compatibility boundary
+
+Canonical business writes belong to Core's SQLite interfaces. Existing PostgreSQL/API consumers and rollback needs remain supported until explicitly resolved. The ADR-001 reconstruction acceptance applies to its original data-loss scope. Historical cleanup guidance supplies no new migration or data-deletion authorization.

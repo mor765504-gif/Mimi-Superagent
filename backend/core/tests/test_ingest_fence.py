@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 """Content confirmations and source ordering, exclusively synthetic SQLite data."""
 import json
 import sqlite3
@@ -131,7 +132,7 @@ class IngestFenceTests(unittest.TestCase):
                 self.store.ingest(c.make_envelope(source,kind,kind,payload,at))
         self.assertEqual(projections._latest_attendance_codes(self.store.conn)[0][1]['text'], 'new')
         self.assertEqual(projections._latest_extracts(self.store.conn)[0][1]['text'], 'new')
-        ctx = ToolContext(lambda:open_reader(self.store.db_path), {})
+        ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, **trusted_tools())
         rows = _latest_google_rows(ctx)
         self.assertEqual(rows['email'][0][0]['text'], 'new')
         self.assertEqual(rows['email_extract'][0][0]['text'], 'new')

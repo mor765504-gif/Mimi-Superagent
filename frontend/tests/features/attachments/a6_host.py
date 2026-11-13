@@ -25,6 +25,7 @@ def main():
     p.add_argument('--credential-fd', type=int); p.add_argument('--context-length', type=int)
     p.add_argument('--c0-real-source', action='store_true')
     p.add_argument('--source-url')
+    p.add_argument('--local-links', action='store_true')
     p.add_argument('--dependency-root',type=Path,help='Explicit isolated installed dependencies, never project source')
     p.add_argument('--_child', action='store_true')
     a = p.parse_args()
@@ -71,64 +72,116 @@ def main():
     store=Store(state/'core.db',state/'blobs')
     core=CoreServiceHost(store,scopes={})
     core.material_staging_dir=str(stage)
-    app,close=build(core,root,state,model=model,provider=provider,base_url=base_url,credential=credential,
-                   context_length=128000 if fake else a.context_length)
+    if a.local_links:
+        # The older engineering host requests a retired unbound legacy tool scope.
+        # This browser journey needs no legacy tool access.
+        import deploy.mimi_cli.ui26_host as host_module
+        compose = host_module.compose
+        def no_legacy_scope(*args, **kwargs):
+            kwargs['legacy_scopes'] = []
+            return compose(*args, **kwargs)
+        host_module.compose = no_legacy_scope
+    try:
+        app,close=build(core,root,state,model=model,provider=provider,base_url=base_url,credential=credential,
+                       context_length=128000 if fake else a.context_length)
+    finally:
+        if a.local_links: host_module.compose = compose
     native_runtime=app.test_boundary['native']
     # Existing build() lacks a generic materials argument. This is solely test
     # host DI before HTTP startup; no route/native handler is replaced.
     app.services['attachments']=AttachmentMaterials(core,registry_root=state/'materials',
-        allowed_mimes=['text/plain','image/png'],message_reader=HermesMessageReader(native_runtime.client.open))
-    from adapters.link_intake.fetch import SecureFetcher
-    from adapters.share_intake.cache import SnapshotStore
-    from adapters.share_intake.link_host import LinkHost, supported_url
-    from adapters.share_intake.service import ShareIntake
-    from adapters.share_intake.release_authority import ShareAuthorityState, ShareReleaseAuthority, ShareReceiptJournal, make_download_context
-    from adapters.share_intake.download_server import make_http_handler
-    cache=SnapshotStore(state/'link-cache')
-    authority=ShareReleaseAuthority(ShareAuthorityState(state/'link-authority',principal=SCOPE[0]),store=cache,channels={})
-    journal=ShareReceiptJournal(state/'link-receipts')
-    guarded=make_download_context(cache,authority)
-    def authenticated_context(handler):
-        cookies=SimpleCookie(); cookies.load(handler.headers.get('Cookie',''))
-        token=cookies.get('ui26_test_session')
-        if not token or not secrets.compare_digest(token.value,app.test_boundary['token']): raise PermissionError('isolated_auth_required')
-        return guarded(handler)
-    downloads=ThreadingHTTPServer(('127.0.0.1',18266),make_http_handler(cache,b'a6-isolated-signing-secret-32bytes',download_context=authenticated_context))
-    thread=threading.Thread(target=downloads.serve_forever,daemon=True); thread.start()
-    class CorePort:
-        def service(self,domain,operation,args):
-            assert (domain,operation)==('materials','adopt_original')
-            return core.call(domain,dict(operation=operation,args=args),privileged=True)
-    class NoDelivery:
-        def send_card(self,*args,**kwargs): raise AssertionError('unauthorized sender dispatch')
-    transport=None
-    if a.c0_real_source:
-        from adapters.link_intake.providers.claude_artifact import _identity
-        if not supported_url(a.source_url) or _identity(a.source_url) is None: raise ValueError('supported public Claude Artifact URL required')
-        fetcher=SecureFetcher(stage)  # actual system resolver + pinned HTTP transport, no guard override
-        source_url=a.source_url
-    else:
-        from adapters.link_intake.tests.test_provider_claude_artifact import page, URL
-        from adapters.link_intake.tests.test_provider_chatgpt import Response, Transport
-        transport=Transport(); transport.responses.extend([Response(page()),Response(page())])
-        fetcher=SecureFetcher(stage,resolver=lambda *args:('93.184.216.34',),transport=transport)
-        source_url=URL
-    link_host=LinkHost(fetcher,CorePort(),store.blob_dir,state/'link-retained',release_authority=authority,receipt_journal=journal)
-    share=ShareIntake(cache,b'a6-isolated-signing-secret-32bytes','http://127.0.0.1:18266',None,
-        channels={'link':(NoDelivery(),'unauthorized-test-destination')},link_host=link_host,authority=authority)
-    class ObservedLinks(ShareIntakeMaterials):
-        def call(self,*args,**kwargs):
-            try: return super().call(*args,**kwargs)
-            except Exception:
+        allowed_mimes=['text/plain','image/png','text/html'],message_reader=HermesMessageReader(native_runtime.client.open))
+    downloads = thread = None
+    transport = None
+    local_mount = None
+    if a.local_links:
+        from server.shared.profiles_host import ProfilesHost
+        from assisthub_core.ui26_profiles import NativeReadback
+        from deploy.mimi_cli.mimi_enterprise_ownership import C1NativeSessionOwnership
+        from deploy.mimi_cli.mimi_link_features import mount_local_links
+        port = object()
+        facts = app.test_boundary['identity']
+        profiles = ProfilesHost(core, selectors={SCOPE:'browser'}, identity_for=lambda selector:facts if selector=='browser' else None,
+            scopes={SCOPE:dict(bindings={'mimi':'default'},config_revision='a6',native_port=port,clients={'default':native_runtime.client})})
+        service = profiles.services[SCOPE]
+        sessions = []
+        for index in (1, 2):
+            reservation=service.reserve('mimi','a6-local-'+str(index))
+            attempt=service.mark_native_attempt(port,reservation['route_id'],reservation['revision'])
+            route=service.complete_native(port,NativeReadback(attempt['route_id'],attempt['attempt_id'],attempt['native_sid'],'default','created'),attempt['revision'])
+            sid=route['native_sid']; native_runtime.db.create_session(sid,source='api_server',profile_name=SCOPE[1])
+            sessions.append(sid)
+        facts['allowed_sessions'] = list(dict.fromkeys([*facts['allowed_sessions'],*sessions]))
+        ownership = C1NativeSessionOwnership(profiles,native_runtime.db,*SCOPE)
+        fetch_stage=state/'local-fetch'; fetch_stage.mkdir(mode=0o700)
+        local_mount=mount_local_links(app,ownership=ownership,materials=app.services['attachments'],
+            stage_root=fetch_stage,retention_root=state/'local-retention',fake_ip_range='198.18.0.0/16')
+        link_call = local_mount.service.call
+        def observed_call(*args, **kwargs):
+            try: return link_call(*args, **kwargs)
+            except Exception as exc:
                 import traceback
-                (state/'link-error.txt').write_text(traceback.format_exc())
-                logging.exception('U09 a6 isolated link host failure')
+                frames = traceback.extract_tb(exc.__traceback__)
+                logging.error('local link error type=%s code=%s frame=%s:%s', type(exc).__name__,
+                    getattr(exc, 'code', ''), Path(frames[-1].filename).name, frames[-1].lineno)
                 raise
-    app.services['attachment_links']=ObservedLinks(share,bindings={(*SCOPE,'session-a'):'link'})
-    @app.route('GET','/api/features/u09-a6/source')
-    def source(request):
-        if not request.auth.get('authenticated'): return 401,{}
-        return dict(url=source_url,boundary='REAL_SECURE_FETCHER' if a.c0_real_source else 'CONTROLLED_PUBLIC_FETCH_TRANSPORT_FIXTURE')
+        local_mount.service.call = observed_call
+        @app.route('GET','/api/features/u09-a6/source')
+        def source(request):
+            if not request.auth.get('authenticated'): return 401,{}
+            return dict(url='https://www.iana.org/domains/reserved', sessions=sessions, boundary='REAL_IANA_C1')
+    else:
+        from adapters.link_intake.fetch import SecureFetcher
+        from adapters.share_intake.cache import SnapshotStore
+        from adapters.share_intake.link_host import LinkHost, supported_url
+        from adapters.share_intake.service import ShareIntake
+        from adapters.share_intake.release_authority import ShareAuthorityState, ShareReleaseAuthority, ShareReceiptJournal, make_download_context
+        from adapters.share_intake.download_server import make_http_handler
+        cache=SnapshotStore(state/'link-cache')
+        authority=ShareReleaseAuthority(ShareAuthorityState(state/'link-authority',principal=SCOPE[0]),store=cache,channels={})
+        journal=ShareReceiptJournal(state/'link-receipts')
+        guarded=make_download_context(cache,authority)
+        def authenticated_context(handler):
+            cookies=SimpleCookie(); cookies.load(handler.headers.get('Cookie',''))
+            token=cookies.get('ui26_test_session')
+            if not token or not secrets.compare_digest(token.value,app.test_boundary['token']): raise PermissionError('isolated_auth_required')
+            return guarded(handler)
+        downloads=ThreadingHTTPServer(('127.0.0.1',18266),make_http_handler(cache,b'a6-isolated-signing-secret-32bytes',download_context=authenticated_context))
+        thread=threading.Thread(target=downloads.serve_forever,daemon=True); thread.start()
+        class CorePort:
+            def service(self,domain,operation,args):
+                assert (domain,operation)==('materials','adopt_original')
+                return core.call(domain,dict(operation=operation,args=args),privileged=True)
+        class NoDelivery:
+            def send_card(self,*args,**kwargs): raise AssertionError('unauthorized sender dispatch')
+        transport=None
+        if a.c0_real_source:
+            from adapters.link_intake.providers.claude_artifact import _identity
+            if not supported_url(a.source_url) or _identity(a.source_url) is None: raise ValueError('supported public Claude Artifact URL required')
+            fetcher=SecureFetcher(stage)  # actual system resolver + pinned HTTP transport, no guard override
+            source_url=a.source_url
+        else:
+            from adapters.link_intake.tests.test_provider_claude_artifact import page, URL
+            from adapters.link_intake.tests.test_provider_chatgpt import Response, Transport
+            transport=Transport(); transport.responses.extend([Response(page()),Response(page())])
+            fetcher=SecureFetcher(stage,resolver=lambda *args:('93.184.216.34',),transport=transport)
+            source_url=URL
+        link_host=LinkHost(fetcher,CorePort(),store.blob_dir,state/'link-retained',release_authority=authority,receipt_journal=journal)
+        share=ShareIntake(cache,b'a6-isolated-signing-secret-32bytes','http://127.0.0.1:18266',None,
+            channels={'link':(NoDelivery(),'unauthorized-test-destination')},link_host=link_host,authority=authority)
+        class ObservedLinks(ShareIntakeMaterials):
+            def call(self,*args,**kwargs):
+                try: return super().call(*args,**kwargs)
+                except Exception:
+                    import traceback
+                    (state/'link-error.txt').write_text(traceback.format_exc())
+                    logging.exception('U09 a6 isolated link host failure')
+                    raise
+        app.services['attachment_links']=ObservedLinks(share,bindings={(*SCOPE,'session-a'):'link'})
+        @app.route('GET','/api/features/u09-a6/source')
+        def source(request):
+            if not request.auth.get('authenticated'): return 401,{}
+            return dict(url=source_url,boundary='REAL_SECURE_FETCHER' if a.c0_real_source else 'CONTROLLED_PUBLIC_FETCH_TRANSPORT_FIXTURE')
     server=create_server(app,18265)
     with os.fdopen(a.token_output_fd,'w') as fd: fd.write(app.test_boundary['token']+'\n')
     try:
@@ -136,7 +189,16 @@ def main():
         server.serve_forever()
     except KeyboardInterrupt: pass
     finally:
-        server.server_close(); downloads.shutdown(); downloads.server_close(); thread.join(5)
+        server.server_close()
+        if local_mount:
+            local_mount.close()
+            assert 'attachment_links' not in app.services
+            store.conn.execute('SELECT 1').fetchone()
+            remaining = list(fetch_stage.iterdir())
+            assert not remaining, 'local staged fetches remain'
+            (state/'local-cleanup.json').write_text(json.dumps(dict(service_removed=True,caller_store_open=True,staging_empty=True)))
+        if downloads:
+            downloads.shutdown(); downloads.server_close(); thread.join(5)
         rows=native_runtime.client.open('GET','/api/sessions/session-a/messages?limit=500&order=oldest')
         (state/'native-observation.json').write_text(json.dumps(dict(history=rows,agents=native_runtime.agent_checks,
             all_message_rows=[dict(row) for row in native_runtime.db._read_all('SELECT id,session_id,role FROM messages')],

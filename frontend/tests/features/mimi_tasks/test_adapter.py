@@ -21,7 +21,6 @@ class AdapterTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.store=Store(Path(self.tmp.name)/'core.db',Path(self.tmp.name)/'blobs')
-        self.store.conn.executescript((ROOT/'.local/backend/core/assisthub_core/ui26_schema_mimi_tasks.sql').read_text())
         core=TrackingCore({('alice','personal'):self.store},clock=lambda:NOW)
         self.app=App(ROOT,services={'ui26.task_core':core})
         self.app.set_auth_provider(lambda request:AUTH)

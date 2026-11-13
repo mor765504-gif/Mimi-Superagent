@@ -318,15 +318,42 @@ class CliSourceTest(unittest.TestCase):
 
 
 class CoreSocketSmokeTest(unittest.TestCase):
+    def test_cli_private_binding_reads_real_socket_and_denies_missing_or_revoked(self):
+        from assisthub_core.server import CoreServer
+        from core.tests.authority_fixture import client_for
+        with tempfile.TemporaryDirectory(dir='/tmp') as scratch:
+            root = Path(scratch)
+            server = CoreServer(root/'core.db', root/'blobs', root/'core.sock')
+            server.start()
+            try:
+                trusted = client_for(server)
+                env = {'ASSISTHUB_CORE_SOCKET': str(root/'core.sock')}
+                def invoke(reference, filename):
+                    with redirect_stdout(io.StringIO()) as out:
+                        code = cli.main(['--source', 'hermes', '--write', '--state', str(root/filename)],
+                            env=env, binding_ref=reference, identity=lambda p: (1, 1),
+                            hermes_reader=lambda path: [hermes_row(2, 1000, 50)])
+                    return code, out.getvalue()
+                code, output = invoke(trusted.binding_ref, 'accepted.json')
+                self.assertEqual(code, 0)
+                self.assertEqual(json.loads(output)['inserted'], 1)
+                server.tool_authority.revoke(trusted.binding_ref)
+                for reference in (None, trusted.binding_ref):
+                    with self.subTest(reference='missing' if reference is None else 'revoked'):
+                        self.assertEqual(invoke(reference, 'denied.json')[0], 2)
+                        self.assertFalse((root/'denied.json').exists())
+            finally:
+                server.stop()
+
     def test_bridge_into_core_is_visible_to_get_ai_cost(self):
         from assisthub_core import server as srv
-        from assisthub_core.core_protocol import CoreClient
+        from core.tests.authority_fixture import client_for
 
         tmp = Path(tempfile.mkdtemp(dir="/tmp"))
         server = srv.CoreServer(tmp / "core.db", tmp / "blobs", tmp / "core.sock")
         server.start()
         try:
-            client = CoreClient(tmp / "core.sock")
+            client = client_for(server)
             cli.run_pg([PG_ROW], client, True)
             cli.run_hermes([src([hermes_row(2, 1000, 50)])], client, tmp / "h.json", True)
             r = client.tool("get_ai_cost", {"since": "2026-01-01T00:00:00+00:00", "until": "2027-01-01T00:00:00+00:00",

@@ -148,7 +148,9 @@ class TestRenderGuard(unittest.TestCase):
 
         # UID filtering
         self.assertIn("meta skuid != 1002 accept", rules)
-        self.assertIn("ct state established,related accept", rules)
+        # DESIGN invariant 7 and IMPLEMENTATION S2.2 cover existing flows.
+        # A target-UID state-only accept would bypass current endpoint binding.
+        self.assertNotIn("ct state established,related accept", rules)
 
         # Proxy endpoints
         self.assertIn("meta l4proto tcp ip daddr 127.0.0.1 tcp dport 18084 accept", rules)
@@ -160,6 +162,20 @@ class TestRenderGuard(unittest.TestCase):
         # Drop and log
         self.assertIn("log prefix \"[assisthub-egress-blocked] \" group 0", rules)
         self.assertIn("drop", rules)
+
+    def test_endpoint_binding_applies_to_every_connection_state(self):
+        rules = render_guard(self.policy, self.binding)
+        self.assertNotIn('ct state', rules)
+        self.assertLess(rules.index('meta skuid != 1002 accept'), rules.index('meta l4proto'))
+        self.assertLess(rules.index('ip6 daddr ::1 udp dport 5353 accept'), rules.index('        drop'))
+        self.assertEqual(sum(line.endswith(' accept') for line in rules.splitlines()), 4)  # UID fast path + three exact endpoints
+        self.assertEqual(rules.count('        drop'), 1)
+        changed = dict(self.binding, proxy_endpoints=[dict(ip='::1', port=18085, protocol='tcp')])
+        replaced = render_guard(self.policy, changed)
+        self.assertNotIn('127.0.0.1 tcp dport 18084 accept', replaced)
+        self.assertIn('meta l4proto tcp ip6 daddr ::1 tcp dport 18085 accept', replaced)
+        self.assertIn('meta l4proto tcp ip daddr 10.0.0.5 tcp dport 9000 accept', replaced)
+        self.assertNotIn('flush ruleset', replaced)
 
     def test_render_unload_guard(self):
         unload = render_unload_guard()

@@ -88,7 +88,7 @@ class Element {
  addEventListener(name,fn) { this.listeners[name]=fn; }
  async fire(name) { if (!this.disabled) await this.listeners[name]?.(); }
 }
-const root = () => { const doc={createElement:tag=>new Element(tag,doc)}; return new Element('root',doc); };
+const root = () => { const doc={documentElement:{lang:'en'},listeners:{},addEventListener(k,f){this.listeners[k]=f},removeEventListener(k){delete this.listeners[k]},createElement:tag=>new Element(tag,doc)}; return new Element('root',doc); };
 test('mounted UI reports unknown and remount offers receipt reconciliation', async () => {
  const journal=store(); let calls=0, reads=0;
  const port={createTask:async()=>{calls++; return {receipt_id:'r'}},readReceipt:async()=>{if(++reads===1) throw Error('offline'); return readback();}};
@@ -178,3 +178,5 @@ test('mount waits for asynchronous recovery before enabling review', async () =>
  const prepare=r.children.at(-4); assert.equal(prepare.disabled,true); release(null);
  await new Promise(resolve=>setImmediate(resolve)); assert.equal(prepare.disabled,false);
 });
+
+test('language change during confirmation preserves draft and never resubmits',async()=>{let resolve,calls=0;const port={createTask:()=>{calls++;return new Promise(r=>resolve=r)},readReceipt:async()=>readback()},r=root(),m=mountMeetingActions(r,options(port,store()));const [select,assignee,deadline,prepare,confirm,another,status]=r.children.slice(-7);select.value='0';assignee.value='Alex';deadline.value='2026-11-30';await prepare.fire('click');const pending=confirm.fire('click');assert.equal(calls,1);assert.match(status.textContent,/not yet verified/);const doc=r.ownerDocument;doc.documentElement.lang='zh';doc.listeners['mimi:language']();assert.match(status.textContent,/尚未核实/);assert.equal(assignee.value,'Alex');assert.equal(deadline.value,'2026-11-30');assert.equal(r.children.at(-6),assignee);assert.equal(calls,1);resolve({receipt_id:'r'});await pending;assert.match(status.textContent,/任务已创建/);doc.documentElement.lang='en';doc.listeners['mimi:language']();assert.match(status.textContent,/Task created/);assert.equal(calls,1);m.dispose();assert.equal(doc.listeners['mimi:language'],undefined)});

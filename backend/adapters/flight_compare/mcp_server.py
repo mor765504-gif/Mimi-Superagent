@@ -156,15 +156,24 @@ class FlightTools:
             for resource in resources:self.client.travel('release_resource',dict(lease,resource=resource))
 
 def dispatch(request,tools):
+    if not isinstance(request,dict):
+        return {'jsonrpc':'2.0','id':None,'error':{'code':-32600,'message':'Invalid request'}}
+    if 'id' not in request:
+        return None
     method=request.get('method');params=request.get('params',{});rid=request.get('id')
+    if not isinstance(method,str):
+        return {'jsonrpc':'2.0','id':rid,'error':{'code':-32600,'message':'Invalid request'}}
+    if not isinstance(params,dict):
+        return {'jsonrpc':'2.0','id':rid,'error':{'code':-32602,'message':'Invalid params'}}
     if method=='initialize':result={'protocolVersion':'2025-03-26','capabilities':{'tools':{}},'serverInfo':{'name':'flight-compare','version':'1.0.0'}}
     elif method=='tools/list':result={'tools':tools.tool_specs()}
     elif method=='tools/call':
-        if params.get('name') not in {spec['name'] for spec in tools.tool_specs()}:
+        if not isinstance(params.get('arguments',{}),dict):
+            return {'jsonrpc':'2.0','id':rid,'error':{'code':-32602,'message':'Invalid params'}}
+        if not isinstance(params.get('name'),str) or params['name'] not in {spec['name'] for spec in tools.tool_specs()}:
             return {'jsonrpc':'2.0','id':rid,'error':{'code':-32602,'message':'Unknown tool'}}
         response=tools.call(params.get('name'),params.get('arguments',{}));result={'content':[{'type':'text','text':json.dumps(response,ensure_ascii=False)}],'isError':response['status']=='unavailable'}
     elif method=='ping':result={}
-    elif rid is None:return None
     else:return {'jsonrpc':'2.0','id':rid,'error':{'code':-32601,'message':'Unknown method'}}
     return {'jsonrpc':'2.0','id':rid,'result':result}
 

@@ -132,7 +132,7 @@ class Service:
     def status(self):
         cap = dict(self.refresh())
         cap['live_trading_enabled'] = self.live
-        cap['unknown_orders'] = len(self.ledger.unknown())
+        cap['unknown_orders'] = len(self.ledger.pending_reconciliation())
         cap['limits'] = {'max_single_order': str(risk.MAX_SINGLE_ORDER_USD),
                          'max_daily_order': str(risk.MAX_DAILY_ORDER_USD),
                          'symbols': sorted(risk.ALLOWED_SYMBOLS)}
@@ -308,16 +308,23 @@ class Service:
         return int(now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
 
     def reconcile(self):
-        """Resolve UNKNOWN rows by asking Binance for the client order id. Absence counts only once the
-        request's timestamp is past recvWindow, after which Binance can no longer accept it."""
-        for row in self.ledger.unknown():
+        """Look up unresolved sends, including crash remnants, using their original identity.
+
+        Only a completed transport failure records an upper bound on signing time.
+        A crash row's updated_at precedes signing and cannot prove expiry or absence.
+        """
+        for row in self.ledger.pending_reconciliation():
+            if not row['client_order_id']:
+                continue
             detail = json.loads(row['detail'] or '{}')
-            sent_by = int(detail.get('sent_by_ms') or row['updated_at'])
+            sent_by = detail.get('sent_by_ms')
             try:
                 o = self.executor.signed('GET', '/api/v3/order', {'symbol': row['symbol'],
                                                                    'origClientOrderId': row['client_order_id']})
             except BinanceError as exc:
-                if exc.code == -2013 and self.executor.now_ms() > sent_by + RECV_WINDOW + 5000:
+                if (exc.code == -2013 and row['status'] == 'UNKNOWN' and not row['binance_order_id']
+                        and sent_by is not None
+                        and self.executor.now_ms() > int(sent_by) + RECV_WINDOW + 5000):
                     self.ledger.update(row['request_id'], 'REJECTED', detail={'resolution': 'confirmed not placed'})
                 continue
             except Unknown:
@@ -337,12 +344,12 @@ class Service:
         request_id = uuid.uuid4().hex
         if not self.executor:
             return {'result': 'REJECTED', 'error': 'no executor key configured'}
-        if self.ledger.unknown():
+        if self.ledger.pending_reconciliation():
             self.reconcile()
         self.refresh(stocks=False)
         cap = self.cap
         ctx = {'security_blocked': cap.get('security_blocked', True) or bool(cap.get('error')),
-               'spot_trade': cap.get('spot_trade'), 'unknown_orders': len(self.ledger.unknown())}
+               'spot_trade': cap.get('spot_trade'), 'unknown_orders': len(self.ledger.pending_reconciliation())}
         errors = []
         try:
             info = self.reader.public('/api/v3/exchangeInfo', {'symbol': symbol}) if symbol in risk.ALLOWED_SYMBOLS else {}

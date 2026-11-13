@@ -34,7 +34,8 @@ test('native audit uses execution/fire identity and leaves missing accounting un
 
 function setup() {
   // Actual frozen prototype renderers, not duplicated UI implementation.
-  const source=fs.readFileSync(new URL('../../../../sources/workshop-panel.html',import.meta.url),'utf8');
+  const frozen=new URL('../../../../sources/workshop-panel.html',import.meta.url);
+  const source=fs.readFileSync(fs.existsSync(frozen)?frozen:new URL('../../../web/shell/prototype.js',import.meta.url),'utf8');
   const start=source.indexOf('function routinesHTML('),end=source.indexOf('function renderPanel()',start);
   const original=vm.runInNewContext(source.slice(start,end)+';({routinesHTML,runsHTML,poolsHTML})',{
     esc:s=>String(s??''),isSmall:()=>false,bot:id=>({name:id}),RUNS:[],SPARK:{},POOLS:[]});

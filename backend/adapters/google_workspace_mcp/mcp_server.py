@@ -208,8 +208,21 @@ def _result(msg_id, result):
     return {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
 
+def _error(msg_id, code, message):
+    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
+
+
 def handle_message(msg, skill, account="", read_only=False):
-    msg_id, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+    if not isinstance(msg, dict):
+        return _error(None, -32600, "request must be an object")
+    msg_id, method = msg.get("id"), msg.get("method")
+    if msg_id is not None and type(msg_id) not in (str, int, float):
+        return _error(None, -32600, "invalid request id")
+    if msg.get("jsonrpc", "2.0") != "2.0" or not isinstance(method, str) or not method:
+        return _error(msg_id, -32600, "invalid request")
+    params = msg.get("params", {})
+    if not isinstance(params, dict):
+        return _error(msg_id, -32602, "params must be an object")
     specs = [spec for spec in TOOL_SPECS if spec["name"] in READ_ONLY] if read_only else TOOL_SPECS
     if method == "initialize":
         return _result(msg_id, {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
@@ -219,7 +232,9 @@ def handle_message(msg, skill, account="", read_only=False):
             dict(spec, description="[%s] %s" % (account, spec["description"])) for spec in specs]
         return _result(msg_id, {"tools": tools})
     if method == "tools/call":
-        name, arguments = params.get("name"), dict(params.get("arguments") or {})
+        name, arguments = params.get("name"), params.get("arguments", {})
+        if not isinstance(name, str) or not isinstance(arguments, dict):
+            return _error(msg_id, -32602, "tool name must be a string and arguments must be an object")
         own = {BULK_SPEC["name"]: bulk_modify, TRASH_SPEC["name"]: trash}
         if (name not in SKILL_TOOLS and name not in own) or (read_only and name not in READ_ONLY):
             return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "unknown tool %r" % (name,)}}

@@ -1,0 +1,90 @@
+{
+  "base": "230b2758c0e6d42e73619f7cf5141ee555b5594e",
+  "files": [
+    {
+      "path": "adapters/lark_status/cli.py",
+      "sha256": "ee30a8a5b545eb9dceab89a4df2cb548760226dcbd0a6dacc704d93092591a62",
+      "baseline_sha256": "8f94864098f8f5860e7b7c3d156545b5fbeefcfeabb07a551a18f9c185c13586"
+    },
+    {
+      "path": "adapters/lark_status/state.py",
+      "sha256": "194f706ad7a4e7f03d46c830cfef2f0a7bc8ecd9779510ed190f248654d31726",
+      "baseline_sha256": "48a2c354b67e36523182f0d1de2bc99f8cd41f936bcd64d3dd44f0aa6d1d98a4"
+    },
+    {
+      "path": "adapters/tests/test_lark_effect_intents.py",
+      "sha256": "8a8bbbbb465e396fdd26451dcb0c1f384fa4563abe1ed181900b63a51eb25a24",
+      "baseline_sha256": null
+    },
+    {
+      "path": "adapters/link_intake/douyin_backend.py",
+      "sha256": "ec2fa18bdd52e03653aad9bc0bacb06a435245a3b8f8728a5a2aaa64ea019e77",
+      "baseline_sha256": "e4d3c7c616064f62b9ffa9ef43b8d1bdacea50591c2804fdbb2c7bb692138912"
+    },
+    {
+      "path": "adapters/link_intake/bilibili_opus.py",
+      "sha256": "aee967572d7bc12bc5f826f7cc3f938ae29ebb637f26ca241ee6359fa794fe93",
+      "baseline_sha256": "508998ddc88557c244afbc6bc1c971dc90dc66e32f576044432bf5d81278b4e1"
+    },
+    {
+      "path": "adapters/link_intake/media_backend.py",
+      "sha256": "37752e2befd022c2da2ebb09409f1dded0ca2514743fed4debcb3d034b765147",
+      "baseline_sha256": "9397d0edab333c6bd175f47bf009e2812992f297ab95550e019cc353d38182c2"
+    },
+    {
+      "path": "adapters/link_intake/providers/bilibili.py",
+      "sha256": "41703f232b24e99875b50ab3c6e7bf66e11ae5d7c820a304c95ea96397f33c74",
+      "baseline_sha256": "89b6fd6493ece839e03d22fcbd1f20d82e6cfc68b72a10282f3cbc6d3ce1f7d9"
+    },
+    {
+      "path": "adapters/link_intake/providers/tiktok.py",
+      "sha256": "d614adb538117c7f3839c1faccfef545e587987d6f2a7b9e6eebf1929497d3e5",
+      "baseline_sha256": "b379f9eba9c6ac274955ec8b4f4f3398efea9a0e035281b2ef41068ddb249d65"
+    },
+    {
+      "path": "adapters/link_intake/providers/xiaohongshu.py",
+      "sha256": "eb9999c4329bacd3165179dd5e64fd3431e2868681342df488ad638c9a9f9969",
+      "baseline_sha256": "253b99d1706001799a95f831c1ea402f1ae13af02a62ccd12f6f9b9d0bffaa2d"
+    },
+    {
+      "path": "adapters/link_intake/providers/reddit.py",
+      "sha256": "99be2b487fea6c711241fe3cde6c850cf0dc134fc0579d4b1b2b270a9b1cafbd",
+      "baseline_sha256": "50f63c8def69117e92a3f6e6fd2b621248ded0045bf9ff707439db76cf1e8343"
+    },
+    {
+      "path": "adapters/link_intake/tests/test_audit_link_fetch_boundaries.py",
+      "sha256": "970fcd74bc4fd398e99b69047e8a4b5c1bc08658737a51ff3c37fcb9b2584173",
+      "baseline_sha256": null
+    },
+    {
+      "path": "adapters/multimodal/wire.py",
+      "sha256": "be0e3c4c89f8e021ee87cb66e035ea4a4c94684a8311f14b2acfdd59eac6d461",
+      "baseline_sha256": "b9520192031aa3ab20da32e76f995f06bd372c8cd4c1e8fa71e9c2ee07c3d55f"
+    },
+    {
+      "path": "adapters/multimodal/jobs.py",
+      "sha256": "2417992a8f4ae19e404cd132c386eb8aab58ec18e70c0bfd729f3365f1d9de75",
+      "baseline_sha256": "4076e06af14da19ad8830d5e3c27dd3fc9fb3fc1385b87d9fac255f505803735"
+    },
+    {
+      "path": "adapters/multimodal/asr_coverage.py",
+      "sha256": "4821df55e8a153fe831e9d777e9640ec3e0973c8fc04cfb8f817271dbef3c44e",
+      "baseline_sha256": "d5d3455052179280922bad8af0cc1c4795f602b118d249c7dffa3dca29e662a6"
+    },
+    {
+      "path": "adapters/multimodal/providers/d03_asr_contract.py",
+      "sha256": "12bf0c70f47c4443221918ed539acbd9d25d3e59ef8c32a6fbc1c93464354c97",
+      "baseline_sha256": "22fed03cc3c97ca55be278d1a2c5466fb1b2cc53a8e573730b44f357170731ca"
+    },
+    {
+      "path": "adapters/multimodal/tests/test_d03_provider_adapters.py",
+      "sha256": "4ee19b8da5c5920f084bf96442582d8ce0de542d98b3092e52296f686505dd55",
+      "baseline_sha256": "588cf938bb471cc52534671e42b74b8ce14d6074be1afbf1020bf44d2644ccd7"
+    },
+    {
+      "path": "adapters/multimodal/tests/test_recovery_contracts.py",
+      "sha256": "3dd75f1d9098d91bf16ff9b08870783ad85ba987006cc8ca91d4dd32fb31d51d",
+      "baseline_sha256": null
+    }
+  ]
+}

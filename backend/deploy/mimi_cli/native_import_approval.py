@@ -17,6 +17,8 @@ import re
 import stat
 import threading
 import uuid
+from contextvars import ContextVar
+from deploy.mimi_cli.invocation_authority import import_operation
 
 from deploy.mimi_cli.enterprise_binding import CurrentPolicyProjection
 from assisthub_core.enterprise_auth.policy import Policy
@@ -49,6 +51,7 @@ class NativeImportApprovalPort:
         self.bindings, self.materials, self.provider = bindings, materials, provider
         self.action_verifier = action_verifier
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self._operation = ContextVar('finance_import_operation', default=None)
         self._requests = {}
         self._lock = threading.RLock()
 
@@ -70,12 +73,26 @@ class NativeImportApprovalPort:
             profile = source.native_profile()
             if current is None or current.binding != binding or not _key(upload_key) or not profile:
                 raise PermissionError('current_enterprise_session_required')
+            policy_check = CurrentPolicyProjection(source, binding, Policy, self.clock)
+            operation = self._operation.get()
+            if operation is None or not policy_check('enterprise_finance', operation, 'execute'):
+                raise PermissionError('current_finance_operation_denied')
+            check = lambda kind, key, action: (
+                policy_check('enterprise_finance', operation, 'execute') and policy_check(kind, key, action))
+            if not check('enterprise', 'context', 'read'):
+                raise PermissionError('current_enterprise_context_denied')
             from adapters.multimodal.ui26_materials import MaterialsError
             try:
                 row = self.materials._row((binding.principal, profile, binding.session), upload_key)
             except MaterialsError as exc:
                 raise PermissionError('current_original_unavailable') from exc
-            if row['status'] not in ('registered', 'bound') or not row['material_ref']:
+            if row['status'] == 'cancelled':
+                from adapters.multimodal.ui26_materials import accepted_finance_metadata
+                try:
+                    row=accepted_finance_metadata(self.materials,(binding.principal,profile,binding.session),upload_key,binding.customer)
+                except (ValueError,PermissionError,OSError) as exc:
+                    raise PermissionError('current_original_unavailable') from exc
+            elif row['status'] not in ('registered', 'bound') or not row['material_ref']:
                 raise PermissionError('current_original_unavailable')
             ref = json.loads(row['material_ref'])
             from adapters.capability_contracts import MaterialRef
@@ -86,15 +103,13 @@ class NativeImportApprovalPort:
                 raise PermissionError('current_pdf_original_required')
             native = dict(self.bindings._entries[selector][0])
             native_row = self.bindings.material_authority._grant(native)
-            check = CurrentPolicyProjection(source, binding, Policy, self.clock)
-            if not check('enterprise', 'context', 'read'):
-                raise PermissionError('current_enterprise_context_denied')
             identity = (binding.customer, binding.principal, profile, binding.session, binding.generation,
                         canonical(native), canonical(ref), row['bytes'])
             if expected is not None and identity != expected:
                 raise PermissionError('enterprise_original_changed')
             yield source, binding, native, native_row, ref, row['bytes'], check, identity
 
+    @import_operation('import_prepare')
     def prepare(self, selector, *, upload_key, request_key, pages):
         if (not _key(request_key) or type(pages) is not list or not pages or
                 any(type(p) is not int or p < 1 for p in pages) or pages != sorted(set(pages))):
@@ -155,6 +170,7 @@ class NativeImportApprovalPort:
         if blob is None or blob[0]!='application/pdf' or blob[1]!=size:
             raise PermissionError('current_original_adoption_required')
 
+    @import_operation('import_status')
     def rebind_status(self, selector, *, upload_key, request_key, pages):
         """Rebind current trusted metadata only; do not issue approval or parse.
 
@@ -167,6 +183,11 @@ class NativeImportApprovalPort:
             raise ValueError('invalid_import_request')
         with self._lock, self._current(selector,upload_key) as current:
             _,binding,_,_,ref,size,_,identity=current
+            from adapters.multimodal.ui26_materials import accepted_finance_metadata
+            row = self.materials._row((binding.principal,identity[2],binding.session),upload_key)
+            if row['status']=='cancelled':
+                accepted_finance_metadata(self.materials,(binding.principal,identity[2],binding.session),
+                    upload_key,binding.customer,request_key=request_key,pages=pages)
             self._validate_rebound_original(binding,identity,ref,size,upload_key,request_key,pages)
             for existing in self._requests.values():
                 if existing['identity'][:3]==identity[:3] and existing['request_key']==request_key:
@@ -220,6 +241,7 @@ class NativeImportApprovalPort:
         ticket = self.bindings.material_authority.processing._ticket(q['ticket'], pb)
         return ticket is not None and ticket['source_binding'] == native and 'release' in ticket['actions']
 
+    @import_operation('import_action_scope')
     def action_scope(self, selector, *, request_id, action):
         if action not in ('read', 'processing'):
             raise ValueError('invalid_finance_action')
@@ -284,12 +306,15 @@ class NativeImportApprovalPort:
                 row['state'] = 'AWAITING_PROCESSING' if kind == 'read' else 'APPROVED'
                 return self._result(row)
 
+    @import_operation('import_approve_read')
     def request_read(self, selector, *, request_id, authenticated_action):
         return self._approve(selector, request_id, 'read', authenticated_action)
 
+    @import_operation('import_approve_processing')
     def request_processing(self, selector, *, request_id, authenticated_action):
         return self._approve(selector, request_id, 'processing', authenticated_action)
 
+    @import_operation('import_status')
     def status(self, selector, *, request_id):
         with self._lock:
             row = self._record(selector, request_id)
@@ -310,6 +335,15 @@ class NativeImportApprovalPort:
     @contextmanager
     def effect_context(self, selector, *, request_id):
         """F02-P consumer executes parser and Store transaction inside this scope."""
+        token = self._operation.set('import_commit')
+        try:
+            with self._effect_context(selector, request_id=request_id) as context:
+                yield context
+        finally:
+            self._operation.reset(token)
+
+    @contextmanager
+    def _effect_context(self, selector, *, request_id):
         with self._lock:
             row = self._record(selector, request_id)
             if row['state'] != 'APPROVED':
@@ -322,3 +356,5 @@ class NativeImportApprovalPort:
                     raise PermissionError('current_native_approvals_required')
                 yield ImportContext(binding, native, ref, row['document_id'], row['pages'],
                                     row['read'], row['processing'], check)
+                if not check('enterprise_finance', 'import_commit', 'execute'):
+                    raise PermissionError('current_finance_operation_denied')

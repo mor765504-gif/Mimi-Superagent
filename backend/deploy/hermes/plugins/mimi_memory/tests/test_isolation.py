@@ -166,3 +166,16 @@ class RealIsolationBoundaryTests(RealMemoryCase):
             result = self.tool(p, 'recall', scope='shared:preferences')
         self.assertEqual(result['reason'], 'unavailable')
         self.assertNotIn('SYNTHETIC_FOREIGN', json.dumps(result))
+
+class NativeProfileScopeTests(MemoryCase):
+    def test_provider_uses_context_local_home(self):
+        from hermes_constants import set_hermes_home_override, reset_hermes_home_override
+        cls = self.provider_class()
+        with patch.dict('os.environ', {'HERMES_HOME': str(self.a)}):
+            token = set_hermes_home_override(str(self.b))
+            try:
+                provider = cls(self.core.factory)
+            finally:
+                reset_hermes_home_override(token)
+        self.assertEqual(provider._home, str(self.b))
+        self.assertTrue(provider.is_available())

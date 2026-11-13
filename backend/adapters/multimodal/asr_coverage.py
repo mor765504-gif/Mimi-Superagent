@@ -69,6 +69,12 @@ class SingleWavCoverageRunner(JobRunner):
                 or task.get('source_material_ref') is not None or
                 task.get('model_id') != 'qwen3-asr-flash'):
             raise CoverageUnavailable('single_original_sync_wav_only')
+        # A recovered attempt must use only its saved observation. Even direct
+        # callers of this runner cannot attest a prior result from today's input.
+        if self.store.load(task['attempt_id']) is not None:
+            self._coverage = None
+            return super()._start(task, binding, material_ref=material_ref, track_ids=track_ids,
+                asynchronous=asynchronous, max_result_bytes=max_result_bytes)
         self.store._check('dispatch')
         self.store._ctx['material_read_guard'].check(material_ref)
         raw = self.registry.content(material_ref)
@@ -88,22 +94,54 @@ class SingleWavCoverageRunner(JobRunner):
         finally:
             self._coverage = None
 
-    def _archive(self, job, meta, content):
-        coverage = self._coverage
-        if coverage is None:
-            # Existing recovery semantics remain; no unproven coverage is added.
-            return super()._archive(job, meta, content)
-        if (job.attempt_id != coverage['attempt'] or job.task_ref != coverage['task_ref']
-                or meta.get('material_ref') != coverage['original'] or
-                meta.get('binding_fingerprint') != coverage['provider_binding_sha256']):
-            raise CoverageUnavailable('archive_binding_mismatch')
-        try:
-            value = json.loads(content)
-            digest = hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
-                ensure_ascii=False, allow_nan=False).encode()).hexdigest()
-        except (ValueError, TypeError) as exc:
-            raise CoverageUnavailable('archive_result_invalid') from exc
-        # The normal _archive writes the artifact before saving both phase and
-        # this metadata. Crash before save cannot yield archived coverage.
-        meta['input_coverage'] = dict(coverage, completion_sha256=digest)
-        return super()._archive(job, meta, content)
+    def _save(self, job, meta):
+        # Commit the observed whole input and the exact returned result in the
+        # SAME durable update. Recovery uses JobRunner, not this live instance.
+        if self._coverage is not None and meta.get('phase') == 'result_pending':
+            coverage = self._coverage
+            if (job.attempt_id != coverage['attempt'] or job.task_ref != coverage['task_ref']
+                    or meta.get('material_ref') != coverage['original'] or
+                    meta.get('binding_fingerprint') != coverage['provider_binding_sha256']):
+                raise CoverageUnavailable('archive_binding_mismatch')
+            meta['input_coverage'] = dict(coverage, completion_sha256=_result_digest(meta['result']))
+        return super()._save(job, meta)
+
+
+def _result_digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
+        ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+
+
+def validate_saved_wav_coverage(store, job, meta, content):
+    """Validate an existing attestation; never reconstruct missing coverage.
+
+    The trusted ProcessingJobStore and its recovery guard establish metadata
+    provenance. Fresh source observation only checks that saved coverage still
+    matches, and cannot create an attestation for a legacy row.
+    """
+    try:
+        if type(store) is not ProcessingJobStore:
+            raise ValueError('trusted_store_required')
+        store._check('release')
+        coverage = meta['input_coverage']
+        ref = store.material_ref
+        store._ctx['material_read_guard'].check(ref)
+        registry = store._ctx['material_registry']
+        if (type(registry) is not MaterialRegistry or registry.state.guard is not store._raw.guard):
+            raise ValueError('trusted_registry_required')
+        observation = wav_input(registry.content(ref), ref)
+        expected = dict(version='host-wav-coverage/1', store_id=store._op.store_id,
+            attempt=job.attempt_id, task_ref=job.task_ref, original=ref.to_dict(),
+            provider_binding_sha256=meta['binding_fingerprint'], input=observation,
+            parts=[dict(start_frame=0, end_frame=observation['total_frames'],
+                        input_sha256=observation['source_sha256'])],
+            completion_sha256=_result_digest(meta['result']))
+        if (_result_digest(coverage) != _result_digest(expected)
+                or _result_digest(json.loads(content)) != _result_digest(meta['result'])
+                or job.state != 'succeeded' or job.model != 'qwen3-asr-flash'
+                or job.provider_job_id is not None or meta.get('asynchronous') is not False
+                or meta.get('track_ids') != [0] or meta.get('material_ref') != ref.to_dict()
+                or meta.get('source_material_ref') is not None or meta.get('derived_relation') is not None):
+            raise ValueError('coverage_binding_mismatch')
+    except (ValueError, TypeError, KeyError, AttributeError, CoverageUnavailable) as exc:
+        raise PermissionError('saved_wav_coverage_invalid') from exc

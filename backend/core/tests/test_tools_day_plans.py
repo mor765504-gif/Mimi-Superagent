@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 """Tool envelopes, brief formatting and the pending MCP integration seam."""
 import unittest
 from unittest.mock import patch
@@ -16,7 +17,7 @@ class DayPlanToolsTest(unittest.TestCase):
 
     def context(self, now=NOW):
         return registry.ToolContext(lambda: st.open_reader(self.store.db_path), {},
-                                    now=lambda: now, command=self.store.command)
+                                    now=lambda: now, command=self.store.command, **trusted_tools())
 
     def test_schedule_and_brief_contain_day_minutes_and_no_clock_blocks(self):
         task_id = self._seed_task('Synthetic work', 60, '2026-10-05T20:55:00+08:00')

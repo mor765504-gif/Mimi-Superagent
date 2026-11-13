@@ -1,67 +1,36 @@
-# Mimi · Product and technical overview
+# Mimi · Using the workspace
 
-Bring Mimi your questions, materials and tasks. Keep progress visible and outcomes grounded.
+> Current candidate: [scoped checks and known limitations](../PUBLICATION.md#current-candidate-and-known-limitations--当前候选与已知限制). The final combined source and Mac package are not frozen or accepted. Earlier results cover only the versions and journeys actually tested.
 
-> 2026-11-04 · Private integration. This guide describes product direction and scoped evidence, not a claim that every feature is live.
+![Mimi](../../frontend/web/assets/mimi/default.png)
 
-![Mimi](assets/mimi.png)
+[Install, configure and open Mimi](../OPERATIONS.md#macos-mimi-preparation). Mimi starts its own pinned Hermes kernel and Core and opens the same workspace in the Mac app. Configure a provider and an existing workspace during first use; the app signs in locally. A separate Hermes service is not needed.
 
-## The work Mimi is designed to support
+## Work with Mimi
 
-### Search & research
 
-Search for sources, read originals and keep evidence.
+<img src="../../frontend/web/assets/mimi/search.png" alt="Mimi" width="100">
 
-**Current scope:** One desktop-backend case verified; web path pending.
+**Conversation and research:** Open a conversation, ask a question and request search or source reading. Inspect the returned sources and citations. Network access and a configured provider are needed for online work.
 
-### Materials & memory
+<img src="../../frontend/web/assets/mimi/lit.png" alt="Mimi" width="100">
 
-Continue with files, references and preferences, with source and revision visibility.
+**Materials and memory:** Add or select material in the relevant workspace, then ask about it and inspect its source or revision. Identity, permissions and current availability govern access; a saved reference is not proof that its original is still accessible.
 
-**Current scope:** Components exist; complete user journeys pending.
+<img src="../../frontend/web/assets/mimi/workshop.png" alt="Mimi" width="100">
 
-### Tasks & workshop
+**Tasks and approvals:** Describe a goal in the conversation and inspect accepted tasks, progress, requests for information or approval, and returned results. Revisit the session to read its state. Approval alone is not an external delivery receipt.
 
-Break goals into tasks and inspect execution, waits, verification and delivery.
+<img src="../../frontend/web/assets/mimi/finance.png" alt="Mimi" width="100">
 
-**Current scope:** Native orchestration deployed; web intake unverified.
+**Finance and meetings:** In Enterprise finance, select or import materials, inspect revisions and ask questions; export is JSON. In Enterprise meetings, open a transcript, review minutes and confirm an action when available. Live incremental transcription has not been established. In the previously observed candidate the finance original viewer had a failure; later work still requires combined acceptance.
 
-### Finance & meetings
+<img src="../../frontend/web/assets/mimi/report.png" alt="Mimi" width="100">
 
-Trace figures to materials and create tasks after reviewing meeting notes.
+**Daily work, connections and specialist work:** Use the relevant workspace entries for briefs, research, links, calendar, connections or workshop work. Configure external services before using them, check authorization at the action and inspect receipts. Availability varies by configuration and current candidate; Google and other real external integrations are not generally accepted by the controlled connection tests.
 
-**Current scope:** Finance export is JSON; live incremental transcription unproven.
+Queued means accepted, running requires activity, and needs-you indicates missing input or approval. Check the actual result and receipt; failure, partial and unknown states remain distinct. On the previously observed workspace empty tool bubbles and narrow-screen overlap remain failures; see the linked limitations for the remaining acceptance work.
 
-### Daily work & connections
+## Data and maintenance
 
-Briefs, routines, mail and calendar with explicit next actions.
-
-**Current scope:** External actions require receipts; approval is not completion.
-
-### Specialist seats
-
-Enter maintenance, research and departmental work through clear role entries.
-
-**Current scope:** Connect default/maint first; other seats follow in scoped packages.
-
-## From input to outcome
-
-![Architecture](assets/architecture.svg)
-
-This is the intended integration: the browser and future Mac shell share one web UI. A trusted host owns identity and session routing. Core stores authoritative business state; Hermes uses configured models and tools. Outcomes return with receipts. The web search and orchestration paths still require live verification.
-
-## Reading interface states
-
-Queued means accepted by the system; running requires activity evidence. Needs you identifies missing information or approval. Completed requires an accepted outcome and the relevant receipt. Failed, partial and unknown remain distinct. Mascot expressions complement these labels.
-
-## Deployment and data
-
-The repository remains private. Initial web access uses an authenticated private connection. The Mac shell will reuse the backend without a second business database. Selected tools may send material to configured models or services. Zero-access inference remains a design goal; ordinary encryption or private deployment does not establish it.
-
-## What comes next
-
-![Delivery sequence](assets/roadmap.svg)
-
-Read back the baseline and inventory the interface, freeze interaction and API contracts, then verify real default/maint journeys. Expand feature packages with testing, localization and visual refinement in parallel. Start Mac adaptation once web contracts stabilize; finish with three-runner regression and installation, upgrade and rollback checks on the actual release package.
-
-See the [integration plan](INTEGRATION-PLAN.md) and [frontend design](FRONTEND-DESIGN.md).
+Selected material may be sent to configured models or tools. Ordinary encryption does not establish zero-access inference. The [operations guide](../OPERATIONS.md) covers provider changes, on-demand diagnosis, updates, same-home backup and restore, and optional tools. Cross-home or cross-user restore is unsupported. The Mac preparation app is ad hoc signed and not notarized; physical final-package acceptance is pending. The private repository and its old history remain private; any public source release uses a separately reviewed, independent sanitized export.

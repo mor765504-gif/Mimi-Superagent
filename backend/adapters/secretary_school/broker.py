@@ -15,6 +15,8 @@ from uuid import uuid4
 from assisthub_core.core_protocol import MAX_LINE_BYTES
 from .runtime import refused
 
+REQUEST_TIMEOUT_SECONDS = 300
+
 
 def _validate_student_input_response(result):
     """Observation receipts only; no business-effect or invented batch receipt."""
@@ -367,6 +369,37 @@ class _Server(socketserver.ThreadingUnixStreamServer):
     daemon_threads=False
     block_on_close=True
 
+    def __init__(self, *args, **kwargs):
+        self.connections = {}
+        self.connections_lock = threading.Lock()
+        self.draining = False
+        super().__init__(*args, **kwargs)
+
+    def get_request(self):
+        connection, address = super().get_request()
+        with self.connections_lock:
+            if self.draining:
+                connection.close()
+                raise OSError('broker_draining')
+            self.connections[connection] = time.monotonic() + REQUEST_TIMEOUT_SECONDS
+        return connection, address
+
+    def shutdown_request(self, request):
+        try:
+            super().shutdown_request(request)
+        finally:
+            with self.connections_lock:
+                self.connections.pop(request, None)
+
+    def drain_connections(self):
+        # Registration and draining share the lock, including accepts racing stop.
+        # Handlers retain ownership until completion and normal shutdown_request.
+        with self.connections_lock:
+            self.draining = True
+            for connection in tuple(self.connections):
+                try:connection.shutdown(socket.SHUT_RDWR)
+                except OSError:pass
+
 
 class _ExtractionPreparations:
     """Volatile handles tied to the held gateway and Core source, never a grant cache."""
@@ -587,29 +620,42 @@ class _ExtractionPreparations:
             return True
 
 
-def _read_initial_request(connection, *, allow_eof=False):
+def _read_initial_request(connection, *, allow_eof=False, deadline=None):
     """Read a first line without losing unsolicited SCM_RIGHTS to buffering."""
     import array
     raw=bytearray()
-    while len(raw)<=MAX_LINE_BYTES:
-        data,anc,flags,_=connection.recvmsg(1,socket.CMSG_SPACE(256),getattr(socket,'MSG_CMSG_CLOEXEC',0))
-        found=False
-        for level,kind,payload in anc:
-            found=True
-            if level==socket.SOL_SOCKET and kind==socket.SCM_RIGHTS:
-                fds=array.array('i')
-                fds.frombytes(payload[:len(payload)-(len(payload)%fds.itemsize)])
-                for fd in fds:
-                    try:os.close(fd)
-                    except OSError:pass
-        if found or flags&(socket.MSG_CTRUNC|socket.MSG_TRUNC):
-            raise PermissionError('unexpected_ancillary')
-        if not data:
-            if allow_eof and not raw:return b''
-            raise ValueError('invalid_request')
-        raw.extend(data)
-        if data==b'\n':return bytes(raw)
-    raise ValueError('invalid_request')
+    request_deadline = time.monotonic() + REQUEST_TIMEOUT_SECONDS
+    if deadline is not None:
+        request_deadline = min(deadline, request_deadline)
+    previous_timeout = connection.gettimeout()
+    try:
+        while len(raw)<=MAX_LINE_BYTES:
+            remaining = request_deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('school_request_deadline')
+            connection.settimeout(remaining)
+            data,anc,flags,_=connection.recvmsg(1,socket.CMSG_SPACE(256),getattr(socket,'MSG_CMSG_CLOEXEC',0))
+            found=False
+            for level,kind,payload in anc:
+                found=True
+                if level==socket.SOL_SOCKET and kind==socket.SCM_RIGHTS:
+                    fds=array.array('i')
+                    fds.frombytes(payload[:len(payload)-(len(payload)%fds.itemsize)])
+                    for fd in fds:
+                        try:os.close(fd)
+                        except OSError:pass
+            if found or flags&(socket.MSG_CTRUNC|socket.MSG_TRUNC):
+                raise PermissionError('unexpected_ancillary')
+            if time.monotonic() >= request_deadline:
+                raise TimeoutError('school_request_deadline')
+            if not data:
+                if allow_eof and not raw:return b''
+                raise ValueError('invalid_request')
+            raw.extend(data)
+            if data==b'\n':return bytes(raw)
+        raise ValueError('invalid_request')
+    finally:
+        connection.settimeout(previous_timeout)
 
 
 class _Handler(socketserver.StreamRequestHandler):
@@ -620,7 +666,9 @@ class _Handler(socketserver.StreamRequestHandler):
             if (peer != self.server.school_uid and peer != self.server.core_uid and
                     not (os.geteuid() == 0 and peer == 0)):
                 raise PermissionError('school_peer_required')
-            raw=_read_initial_request(self.connection)
+            with self.server.connections_lock:
+                deadline = self.server.connections[self.connection]
+            raw=_read_initial_request(self.connection, deadline=deadline)
             if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'): raise ValueError('invalid_request')
             request=json.loads(raw)
             if not isinstance(request,dict) or set(request)!={'tool','arguments','credential'}: raise ValueError('invalid_request')
@@ -696,18 +744,37 @@ class _Handler(socketserver.StreamRequestHandler):
                         if suspended is not None:
                             suspended.current()
                             self.connection.settimeout(max(.001,suspended.deadline-time.monotonic()))
-                        raw=_read_initial_request(self.connection,allow_eof=True)
+                        deadline = suspended.deadline if suspended is not None else source_deadline
+                        raw=_read_initial_request(self.connection,allow_eof=True,deadline=deadline)
                         if not raw:return
                         if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'):raise ValueError('invalid_material_control')
                         packet=json.loads(raw)
                         if (not isinstance(packet,dict) or set(packet)!={'tool','arguments','credential'} or
-                                packet['tool'] not in ('material_issue','material_revoke','manual_issue','native_selection_import','native_processing_resume','native_extraction_prepare','native_transcript_resolve')):
+                                packet['tool'] not in ('material_issue','ui26_asr_issue','material_revoke','manual_issue','native_selection_import','native_processing_resume','native_extraction_prepare','native_transcript_resolve')):
                             raise ValueError('invalid_material_control')
-                        if packet['tool']=='material_issue' and source_event is not None:
+                        if packet['tool'] in ('material_issue','ui26_asr_issue') and source_event is not None:
                             raise PermissionError('native_source_cannot_be_renewed')
                         if suspended is not None and packet['tool'] != 'native_processing_resume':
                             raise PermissionError('native_continuation_only_resume_or_close')
-                        if packet['tool'] == 'native_transcript_resolve':
+                        if packet['tool'] == 'ui26_asr_issue':
+                            # This typed operation exists only when the host has
+                            # explicitly installed the C1 ASR adapter. Core's
+                            # UI26 authority re-reads the journaled job and exact
+                            # original before issuing the held source binding.
+                            if getattr(self.server.broker, 'c1_asr_source_enabled', False) is not True:
+                                raise PermissionError('c1_asr_source_unconfigured')
+                            payload = packet['arguments']
+                            if (not isinstance(payload, dict) or set(payload) != {'challenge', 'selection'}
+                                    or payload['challenge'] != challenge or not isinstance(payload['selection'], dict)):
+                                raise PermissionError('c1_asr_selection_required')
+                            result = source.material_authority('ui26_asr_issue',
+                                dict(payload=payload, credential=packet['credential']))
+                            source_event = packet['credential']['claims']['event']
+                            refs = [payload['selection']['material_ref']]
+                            source_expires = packet['credential']['claims']['expires']
+                            source_deadline = time.monotonic() + max(0, source_expires-self.server.broker.verifier.clock())
+                            source_binding = result
+                        elif packet['tool'] == 'native_transcript_resolve':
                             from assisthub_core.core_protocol import CoreClient
                             args=packet['arguments']
                             if (source_event is None or source_binding is None or not isinstance(args,dict)
@@ -814,10 +881,7 @@ class BrokerServer:
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start()
 
     def stop(self):
-        with self.server.material_sources_lock:
-            for connection in tuple(self.server.material_sources):
-                try:connection.shutdown(socket.SHUT_RDWR)
-                except OSError:pass
+        self.server.drain_connections()
         self.server.broker.cancel()
         if self.thread:
             self.server.shutdown(); self.thread.join()
@@ -855,6 +919,28 @@ class MaterialSourceClient:
         result=json.loads(raw)
         if not isinstance(result,dict) or result.get('status')!='ok':raise ValueError('material_source_refused')
         return result['data']
+
+    @classmethod
+    def c1_asr(cls, path, signer, event, selection):
+        """Hold a Core-issued C1 ASR source on the real broker connection."""
+        client = cls.__new__(cls)
+        client.path=str(path); client.signer=signer; client.event=event
+        client.lock=threading.Lock(); client.close_lock=threading.Lock()
+        client.connection=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        client.connection.settimeout(2); client.incoming=None
+        try:
+            client.connection.connect(str(path)); client.incoming=client.connection.makefile('rb')
+            client._send('material_source',{}, {})
+            client.challenge=client._receive()
+            payload=dict(challenge=client.challenge,selection=selection)
+            credential=signer.issue(event,'ui26_asr_source_issue',payload)
+            client.expires_at=credential['claims']['expires']
+            client._send('ui26_asr_issue',payload,credential)
+            client.binding=client._receive()
+            return client
+        except BaseException:
+            client.close()
+            raise
 
     def revoke(self,event):
         with self.lock:

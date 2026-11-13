@@ -93,7 +93,7 @@ class HealthAndSchemaV2Test(unittest.TestCase):
     def test_registry_stub_is_unavailable_not_empty(self):
         from assisthub_core.tools.registry import ToolContext, call_tool
         r = call_tool("get_evidence", {}, ToolContext(reader=None, env={}))
-        self.assertEqual((r["status"], r["error"]), ("unavailable", "not_implemented"))
+        self.assertEqual((r["status"], r["error"]), ("unavailable", "current_host_authority_required"))
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 const [out,tokenFD,textFile,imageFile]=process.argv.slice(2);
 const linksOnly=process.argv.includes('--links-only');
+const localLinks=process.argv.includes('--local-links');
 const token=readFileSync(Number(tokenFD),'utf8').trim(),base='http://127.0.0.1:18265';
 const report={checks:[],served:{},boundary:'ACTUAL_CANDIDATE_NATIVE_WITH_EXPLICIT_HOST_DI_MODEL_AND_SOURCE_FIXTURES'};
 let socket;
@@ -31,7 +32,8 @@ try {
  await cdp('Page.navigate',{url:base+'/'});await until(()=>ev('window.ui26?.ready===true'),'normal boot');
  report.boot=await ev('({mounted:window.ui26.mounted,failed:window.ui26.failed,fixture:window.ui26.ctx.fixture})');
  const expected=await ev(`(async()=>{const {featureEntries}=await import('/web/shell/feature-registry.generated.js');return featureEntries.map(e=>e.id)})()`);
- check('normal bootstrap preserves complete candidate registry',()=>{assert.equal(report.boot.fixture,false);assert.deepEqual(report.boot.failed,[]);assert.deepEqual(report.boot.mounted,expected);});
+ if(localLinks) check('normal bootstrap mounts attachment feature',()=>{assert.equal(report.boot.fixture,false);assert.deepEqual(report.boot.failed,[]);assert.ok(report.boot.mounted.includes('attachments'));});
+ else check('normal bootstrap preserves complete candidate registry',()=>{assert.equal(report.boot.fixture,false);assert.deepEqual(report.boot.failed,[]);assert.deepEqual(report.boot.mounted,expected);});
  for(const file of ['web/features/attachments/feature.js','web/shared/materials/client.js','web/shared/materials/links.js','web/features/target_role/feature.js','web/shared/chat/send.js','web/shared/chat/session.js','web/shared/chat/stream.js','web/shell/runtime.js','web/shell/feature-registry.generated.js'])report.served[file]=sha(Buffer.from(await (await fetch(base+'/'+file)).arrayBuffer()));
  if(!linksOnly){
  await ev(`window.u09Errors=[];window.ui26.ctx.on('shell:error',e=>window.u09Errors.push({action:e.action,code:e.error?.code,message:e.error?.message}));window.ui26.ctx.dispatch('chat:open',{view:'mimi',session_id:'session-a'})`);
@@ -66,6 +68,77 @@ try {
  }
  // Separate capture/download from delivery. No apply/dismiss or model analysis.
  const source=await call('/api/features/u09-a6/source');report.source=source;
+ if(localLinks){
+  const [a,b]=source.sessions;
+  const items=()=>ev(`(async()=>{const {getAttachments}=await import('/web/features/attachments/feature.js');return getAttachments(window.ui26.ctx).items().map(x=>({request_key:x.request_key,status:x.status,session_id:x.session_id,material_ref:x.material_ref}));})()`);
+  const open=async sid=>{await ev(`window.ui26.ctx.dispatch('chat:open',{view:'mimi',session_id:${JSON.stringify(sid)}})`);};
+  const click=async selector=>{
+   const pt=await ev(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(!el)throw Error('missing '+${JSON.stringify(selector)});el.scrollIntoView({block:'center'});const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;const top=document.elementFromPoint(x,y);if(!r.width||!r.height||!(el===top||el.contains(top)))throw Error('element not visible '+${JSON.stringify(selector)});return {x,y}})()`);
+   await cdp('Input.dispatchMouseEvent',{type:'mousePressed',x:pt.x,y:pt.y,button:'left',clickCount:1});
+   await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',x:pt.x,y:pt.y,button:'left',clickCount:1});
+  };
+  const dismissOverview=async()=>{if(await ev(`!!document.querySelector('#mimi-overview[open]')`)) await click('#overview-enter');};
+  await dismissOverview();
+  const lookup=async(sid,key)=>call('/api/features/attachments/links/lookup',{session_id:sid,request_key:key});
+  await open(a);
+  await ev(`window.prompt=()=>${JSON.stringify(source.url)}`);
+  await until(()=>ev(`!!document.querySelector('.rs-nav[data-act="attachment-link"]')`),'sidebar link');
+  await click('.rs-nav[data-act="attachment-link"]');
+  await until(()=>ev(`!!document.querySelector('#menu [data-act="attachment-link-apply"]')`),'IANA local preview');
+  const first=await ev(`(()=>{const x=document.querySelector('#menu [data-act="attachment-link-apply"]');return {key:x.dataset.linkKey,sid:x.dataset.session,text:document.querySelector('#menu').innerText}})()`);
+  check('sidebar creates actual IANA preview in C1 session A',()=>{assert.equal(first.sid,a);assert.ok(first.text.includes('IANA'));assert.ok(first.text.includes(source.url));});
+  await cdp('Page.reload',{ignoreCache:true});await until(()=>ev('window.ui26?.ready===true'),'preview reload');
+  await dismissOverview();
+  await open(a);
+  await until(()=>ev(`!!document.querySelector('#menu [data-act="attachment-link-apply"]')`),'restored preview');
+  const restoredKey=await ev(`document.querySelector('#menu [data-act="attachment-link-apply"]').dataset.linkKey`);
+  check('reload restores preview using same key without refetch',()=>{assert.equal(restoredKey,first.key);assert.equal(report.requests.filter(x=>x.url.endsWith('/links/create')).length,1);});
+  assert.equal(await ev(`!!document.querySelector('#mimi-overview[open]')`),false);
+  await writeFile(path.join(out,'debug-visible.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png'})).data,'base64'),{flag:'wx'});
+  assert.equal(await ev(`(()=>{const m=document.querySelector('#menu'),b=m.querySelector('[data-act="attachment-link-apply"]'),r=b.getBoundingClientRect(),e=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return m.classList.contains('open')&&m.innerText.includes('IANA')&&(e===b||b.contains(e))})()`),true);
+  await writeFile(path.join(out,'visible-iana-preview.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png'})).data,'base64'),{flag:'wx'});
+  const viewport=await ev(`(()=>{const p=document.querySelector('[data-link-preview-scroll]'),buttons=[...document.querySelectorAll('#menu [data-act="attachment-link-apply"],#menu [data-act="attachment-link-dismiss"]')];return {width:innerWidth,height:innerHeight,scrollable:p.scrollHeight>p.clientHeight,buttons:buttons.map(b=>{const r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,e=document.elementFromPoint(x,y);return y>=0&&y<innerHeight&&(e===b||b.contains(e))})}})()`);
+  check('1000px viewport keeps both buttons accessible and preview scrollable',()=>{assert.equal(viewport.width,1440);assert.equal(viewport.height,1000);assert.equal(viewport.scrollable,true);assert.deepEqual(viewport.buttons,[true,true]);});
+  const scrollPoint=await ev(`(()=>{const r=document.querySelector('[data-link-preview-scroll]').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+  await cdp('Input.dispatchMouseEvent',{type:'mouseWheel',...scrollPoint,deltaY:350,deltaX:0});
+  await until(()=>ev(`document.querySelector('[data-link-preview-scroll]').scrollTop>0`),'preview scroll');
+  const buttonsAfterScroll=await ev(`([...document.querySelectorAll('#menu [data-act="attachment-link-apply"],#menu [data-act="attachment-link-dismiss"]')].map(b=>{const r=b.getBoundingClientRect(),e=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return e===b||b.contains(e)}))`);
+  check('mouse wheel scrolls preview without hiding actions',()=>assert.deepEqual(buttonsAfterScroll,[true,true]));
+  await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  const menuOpenAfterEscape=await ev(`document.querySelector('#menu').classList.contains('open')`);
+  check('Escape closes preview menu',()=>assert.equal(menuOpenAfterEscape,false));
+  await open(b); await open(a);
+  await until(()=>ev(`!!document.querySelector('#menu.open [data-act="attachment-link-apply"]')`),'preview after session return');
+  assert.equal(await ev(`document.querySelector('#menu [data-act="attachment-link-apply"]').dataset.linkKey`),first.key);
+  await click('#menu [data-act="attachment-link-apply"]');
+  await until(async()=> (await lookup(a,first.key)).status==='applied','apply');
+  await until(async()=> (await items()).some(x=>x.session_id===a&&x.status==='registered'),'attachment applied');
+  const applied=await lookup(a,first.key);
+  await open(b);
+  await ev(`window.prompt=()=>${JSON.stringify(source.url)}`);
+  const inB=await items();
+  check('session switch isolates A draft from B',()=>assert.ok(!inB.some(x=>x.session_id===a)));
+  await click('.rs-nav[data-act="attachment-link"]');
+  await until(()=>ev(`!!document.querySelector('#menu [data-act="attachment-link-dismiss"][data-session=${JSON.stringify(b)}]')`),'B preview');
+  const second=await ev(`document.querySelector('#menu [data-act="attachment-link-dismiss"]').dataset.linkKey`);
+  assert.notEqual(first.key,second);
+  await click('#menu [data-act="attachment-link-dismiss"]');
+  await until(async()=> (await lookup(b,second)).status==='dismissed','dismiss');
+  await open(a);
+  await cdp('Page.reload',{ignoreCache:true});await until(()=>ev('window.ui26?.ready===true'),'local reload');
+  await dismissOverview();
+  await open(a);
+  await until(async()=> (await items()).some(x=>x.session_id===a&&x.request_key===applied.upload_request_key),'applied restoration');
+  const restored=await items();
+  const original=await call('/api/features/attachments/original?'+new URLSearchParams({session_id:a,request_key:applied.upload_request_key}));
+  check('reload restores exact applied original and readback',()=>{assert.deepEqual(restored.find(x=>x.request_key===applied.upload_request_key).material_ref,applied.material_ref);assert.deepEqual(original.material_ref,applied.material_ref);assert.equal(sha(Buffer.from(original.content_base64,'base64')),applied.material_ref.sha256);});
+  const before=report.requests.filter(x=>x.url.endsWith('/links/create')).length;
+  assert.equal(before,2);
+  assert.equal((await lookup(b,second)).status,'dismissed');
+  check('apply, dismiss and reload do not repeat creation',()=>assert.equal(report.requests.filter(x=>x.url.endsWith('/links/create')).length,2));
+  await writeFile(path.join(out,'local-preview.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png'})).data,'base64'),{flag:'wx'});
+ } else {
  await ev(`window.ui26.ctx.dispatch('chat:open',{view:'mimi',session_id:'session-a'})`);
  report.link=await ev(`window.ui26.ctx.dispatch('attachment-link',{value:${JSON.stringify(source.url)},requested_outputs:[]})`);
  const originals=report.link.files.filter(f=>f.material_ref);assert.equal(originals.length,1,JSON.stringify(report.link));const original=originals[0];
@@ -78,6 +151,7 @@ try {
  report.previewDOM=await ev(`[...document.querySelectorAll('#menu a')].map(x=>({href:x.href,text:x.textContent}))`);
  check('actual U09 receipt renders a valid signed original link',()=>assert.ok(report.previewDOM.some(x=>x.href===valid)));
  await writeFile(path.join(out,'signed-preview.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png'})).data,'base64'),{flag:'wx'});
+ }
  report.status=report.checks.some(x=>x.status==='FAIL')?'FAIL':'PASS';
 }catch(error){report.status='FAIL';report.error=error.stack;}
 finally{if(socket)socket.close();await writeFile(path.join(out,'browser-report.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});}

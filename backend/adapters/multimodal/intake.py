@@ -193,6 +193,8 @@ def _type_gaps(material_ref, kind):
     accepted_mimes = {_MIMES[kind], "application/octet-stream"}
     if kind == "text":
         accepted_mimes.update(("text/markdown", "text/x-markdown"))
+    if kind == "webm":
+        accepted_mimes.add("audio/webm")
     if kind == "ogg":
         accepted_mimes.update(("audio/ogg", "video/ogg"))
     if kind in ('m4a','mp4'):

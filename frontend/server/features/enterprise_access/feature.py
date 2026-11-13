@@ -220,6 +220,22 @@ def _project(result, auth):
                 or not all(type(state) is str and state in _STATES for state in operations.values())):
             raise ApiError(502, 'INVALID_ACCESS_RESPONSE', 'Invalid enterprise context')
         projected['operations'] = dict(operations)
+    if 'permissions' in result:
+        permissions = result['permissions']
+        if type(permissions) is not dict:
+            raise ApiError(502, 'INVALID_ACCESS_RESPONSE', 'Invalid permissions')
+        projected['permissions'] = {}
+        if 'finance' in permissions:
+            finance = permissions['finance']
+            if type(finance) is not dict or any(type(k) is not str or not k or type(v) is not bool for k,v in finance.items()):
+                raise ApiError(502, 'INVALID_ACCESS_RESPONSE', 'Invalid finance permissions')
+            projected['permissions']['finance'] = dict(finance)
+        if 'meetings' in permissions:
+            meetings = permissions['meetings']
+            allowed = {'load_transcript','save_transcript','get_minutes','confirm_action','receipt','receipt_by_key','asr_archive_commit'}
+            if type(meetings) is not dict or not set(meetings) <= allowed or any(type(k) is not str or type(v) is not bool for k,v in meetings.items()):
+                raise ApiError(502, 'INVALID_ACCESS_RESPONSE', 'Invalid meeting permissions')
+            projected['permissions']['meetings'] = dict(meetings)
     # Other metadata has no frozen safe schema; do not forward nested secrets.
     return projected
 

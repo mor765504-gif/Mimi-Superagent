@@ -368,7 +368,24 @@ class Watcher:
     def _store(self, envelopes, *, locks=None):
         self._validate_locks(locks)
         for envelope in envelopes:
-            self.core.ingest(envelope)
+            try:
+                receipt = self.core.ingest(envelope)
+                contracts._require(isinstance(receipt, dict), "receipt must be an object")
+                contracts.validate_receipt(receipt)
+                contracts._require(receipt["status"] in contracts.SPOOL_RELEASABLE,
+                                   "metadata ingest not accepted")
+                contracts._nonblank(receipt["receipt_id"], "receipt_id")
+                contracts._require(contracts._is_aware_iso(receipt["recorded_at"]),
+                                   "invalid receipt recorded_at")
+                contracts._require(receipt["detail"] is None or isinstance(receipt["detail"], str),
+                                   "invalid receipt detail")
+                contracts._require(all(receipt[key] == envelope[key]
+                                       for key in ("idempotency_key", "content_hash")),
+                                   "metadata receipt identity mismatch")
+            except (contracts.ContractError, ValueError, TypeError, KeyError) as exc:
+                # A missing/unbound ACK may follow a durable commit. Leave the
+                # history checkpoint intact and replay the same source keys.
+                raise CoreUnavailable("metadata ingest ACK not confirmed") from exc
 
     def full_sync(self, *, locks=None):
         with self.writer_fence(locks=locks) as locks:
@@ -388,7 +405,6 @@ class Watcher:
             try:
                 changed, added, latest = self._changed_ids()
             except GoogleNotFound:  # the history id expired: start over from a full read
-                self.state.history_id = None
                 return self.full_sync(locks=locks)
             observed = self.now().isoformat()
             threads, fresh_uni = set(), []

@@ -1,4 +1,5 @@
 """I0 host lease lifecycle; real P1/socket/clock, synthetic seat declarations."""
+import os
 from pathlib import Path
 from dataclasses import replace
 import sqlite3
@@ -8,7 +9,8 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / '.local/backend'), str(Path(__file__).resolve().parent)]
+BACKEND=Path(os.environ.get('UI26_BACKEND', ROOT.parent/'backend')).resolve()
+sys.path[:0] = [str(BACKEND), str(Path(__file__).resolve().parent)]
 from role_candidate import RoleCandidate, SEAT_A
 from adapters.capability_contracts.ui26_dispatch import DispatchRejected
 

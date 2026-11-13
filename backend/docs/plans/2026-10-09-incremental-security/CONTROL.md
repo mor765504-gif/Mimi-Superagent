@@ -46,6 +46,6 @@ Acceptance DAG：A0 静态非干扰先行；A1/A2/A4 可独立离线执行；A3 
 
 用户将总控词交给执行 Agent 后，授权范围为离线代码施工、隔离测试、各自分支提交、集成候选与待审 PR。推 main、推部署分支、真实 VPS/Mac 变更、切换密钥或关闭公网 SSH 不在这个默认授权内。
 
-验收回执沿用仓库 `docs/architecture/REPOSITORY.md` 的 status/stage/expected/actual/evidence/suspected_class/reproducibility/downstream_impact。调度可 BLOCKED，必需验收未证明则 FAIL，原因写 NOT_RUN/UNKNOWN，不将环境缺口标成产品漏洞。相同失败两轮无新证据即停止该项，其他包继续。
+验收回执沿用仓库 [验证与回执规则](../../../AGENTS.md#verification-and-receipts) 的 status/stage/expected/actual/evidence/suspected_class/reproducibility/downstream_impact。未执行检查记 NOT_RUN，证据不足记 UNVERIFIED，实际执行后断言不成立记 FAIL。必需检查缺失时整体验收未完成。相同失败两轮无新证据只停止该局部重试 lane，独立包继续，goal blocked 工具遵循自身阈值。
 
 最低交付：可定位的 scoped diff、真实测试退出码、精确代码/环境基线、未覆盖项、逐包回滚。PREPARED、CODE_VERIFIED、RC_READY、CANARY_VERIFIED、PRODUCTION_ACCEPTED 分开报告。

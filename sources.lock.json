@@ -5,7 +5,8 @@
     "import_commit": "83989e3798333d7afe18d7c3253abbcabbc0053e",
     "repository": "mor765504-gif/Mimi-Superagent",
     "tooling_source_commit": "b2d614e7f2120359d9be310d7e5228ec10de6e9e",
-    "visibility": "public"
+    "historical_visibility_claim": "public",
+    "visibility_note": "Unverified historical metadata, superseded by private release repository decision."
   },
   "sources": {
     "backend": {
@@ -18,5 +19,51 @@
       "repo": "git@github.com:mor765504-gif/mimi-ui-integration-lab.git",
       "tree": "b7f7c80aeb2a34ba05b326610fa49882b07a4e81"
     }
+  },
+  "release_mapping": {
+    "repository": "mor765504-gif/assisthub",
+    "source_commit": "22d8ac928d87a8ca1b0ff4ea79f9e940d37daefe",
+    "layout": "paired",
+    "visibility": "private",
+    "path_mapping": {
+      "backend": ".",
+      "frontend": "frontend",
+      "mac": "mac",
+      "tools": "tools"
+    },
+    "scope": "private rebuild, tests, deploy, migrate and maintenance source; unrelated consolidated projects excluded",
+    "integration_baseline": "5d06e86955171b6d4254a4aa046f183281f73ace",
+    "production": "UNVERIFIED; source mapping is not deployment",
+    "previous_source_commit": "230b2758c0e6d42e73619f7cf5141ee555b5594e",
+    "promotion": "fixed canonical main delta from 230b; twelve exclusions and six documentation overlays preserved",
+    "scope_policy": "docs/SOURCE-PROMOTION.md",
+    "excluded_source_paths": [
+      "docs/reports/2026-11-11-audit/repository-index.json",
+      "docs/reports/2026-11-11-audit/coverage.json",
+      "docs/reports/2026-11-11-audit/proposals-audit.md",
+      "docs/reports/2026-11-11-audit/proposals-audit.json",
+      "docs/history/guidance-20261111/nested/original/research/research-os/docs/guides/codex-runtime-orchestration.md",
+      "docs/history/guidance-20261111/nested/original/projects/asli-video-pipeline/workflows/ENGINEERING.md",
+      "docs/history/guidance-20261111/nested/original/research/jeon/CONTROL.md",
+      "docs/history/guidance-20261111/nested/original/research/jeon/MASTER_PROMPT.md",
+      "docs/history/guidance-20261111/nested/original/research/research-os/CLAUDE.md",
+      "docs/history/guidance-20261111/nested/original/projects/asli-video-pipeline/workflows/ROUTER.md",
+      "docs/history/guidance-20261111/nested/original/research/jeon/AGENTS.md",
+      "docs/history/guidance-20261111/nested/original/research/jeon/README.md"
+    ],
+    "excluded_source_recovery": {
+      "repository": "mor765504-gif/assisthub",
+      "source_commit": "c291b6be25c9e2dadf644ea587efd2a514695669",
+      "method": "Exact canonical paths at fixed commit; local frozen sibling verified by SHA-256. Git identity and remote availability remain root-owned."
+    },
+    "documentation_overlays": [
+      "backend/docs/program/NEXT.md",
+      "frontend/AGENTS.md",
+      "backend/docs/reports/2026-11-11-audit/README.md",
+      "backend/docs/history/guidance-20261111/nested/README.md",
+      "backend/docs/history/guidance-20261111/nested/manifest.json",
+      "backend/docs/history/guidance-20261111/README.md"
+    ],
+    "scope_cleanup_commit": "4412af98b22d4be049403c4f86fc507fe359609d"
   }
 }

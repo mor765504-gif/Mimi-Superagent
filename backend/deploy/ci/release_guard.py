@@ -9,6 +9,7 @@ Contracts: ReleaseApprovalV1, ReleasePolicyV1.
 """
 import argparse
 import fnmatch
+import fcntl
 import hashlib
 import json
 import os
@@ -20,6 +21,8 @@ import tarfile
 import tempfile
 import time
 import zipfile
+import uuid
+from contextlib import contextmanager
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 SSH_NAMESPACE = "assisthub-release-v1"
@@ -345,7 +348,7 @@ def verify_and_unpack_artifact(
                     os.makedirs(os.path.dirname(target_path), exist_ok=True)
                     with zf.open(info) as src, open(target_path, "wb") as dst:
                         shutil.copyfileobj(src, dst)
-                    os.chmod(target_path, 0o644)
+                    os.chmod(target_path, 0o644 | (mode & 0o111))
 
     elif tarfile.is_tarfile(artifact_path):
         with tarfile.open(artifact_path, "r:*") as tf:
@@ -381,7 +384,7 @@ def verify_and_unpack_artifact(
                     if extracted is not None:
                         with open(target_path, "wb") as dst:
                             shutil.copyfileobj(extracted, dst)
-                    os.chmod(target_path, 0o644)
+                    os.chmod(target_path, 0o644 | (member.mode & 0o111))
     else:
         raise ValueError("unsupported artifact format (must be valid zip or tar)")
 
@@ -389,119 +392,174 @@ def verify_and_unpack_artifact(
 
 
 class NonceStore:
-    """Persistent storage for nonces with Compare-And-Swap (CAS) semantics.
+    """Durable nonce receipts. Unresolved effects require explicit reconciliation.
 
-    Prevents replay attacks, rejects concurrent runs on the same nonce,
-    and returns idempotent execution receipts upon identical retries.
+    The store lock serializes admission and receipt writes, including admissions
+    using different nonces for the same service. Age never transfers ownership.
     """
 
     def __init__(self, state_dir: str):
         self.nonces_dir = os.path.join(state_dir, "nonces")
         os.makedirs(self.nonces_dir, exist_ok=True)
+        self._attempts: Dict[str, str] = {}
+
+    @contextmanager
+    def _locked(self):
+        with open(os.path.join(self.nonces_dir, ".lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
 
     def _nonce_file(self, nonce: str) -> str:
         safe_name = re.sub(r"[^a-zA-Z0-9_\-]", "_", nonce)
         return os.path.join(self.nonces_dir, f"{safe_name}.json")
 
-    def lookup(self, nonce: str, payload_hash: str) -> Optional[Dict[str, Any]]:
-        """Look up existing nonce record.
-
-        Returns completed cached receipt if already executed.
-        Raises ValueError if replay attack detected.
-        Raises RuntimeError if concurrent execution is currently in progress.
-        Returns None if nonce is new.
-        """
-        nfile = self._nonce_file(nonce)
-        if not os.path.isfile(nfile):
-            return None
-
+    def _read(self, nfile: str) -> Optional[Dict[str, Any]]:
         try:
             with open(nfile, "r", encoding="utf-8") as f:
                 data = json.load(f)
-        except (json.JSONDecodeError, OSError):
-            return None
-
-        if data.get("payload_hash") != payload_hash:
-            raise ValueError(f"replay attack detected: nonce {nonce!r} was already used with different payload")
-
-        if data.get("status") == "COMPLETED":
+            if not isinstance(data, dict):
+                raise ValueError("nonce record must be an object")
             return data
-
-        if data.get("status") == "IN_PROGRESS":
-            reserved_at = data.get("reserved_at", 0)
-            if int(time.time()) - reserved_at < 300:
-                raise RuntimeError(f"concurrent execution in progress for nonce {nonce!r}")
-            # Stale lock: can be reclaimed
+        except FileNotFoundError:
             return None
+        except (ValueError, OSError) as exc:
+            raise RuntimeError(f"nonce receipt requires reconciliation: {nfile}") from exc
 
-        return None
-
-    def reserve(self, nonce: str, payload_hash: str, payload: Dict[str, Any]) -> None:
-        """Atomically reserve nonce prior to executing side-effects (CAS pattern)."""
-        nfile = self._nonce_file(nonce)
-        record = {
-            "nonce": nonce,
-            "payload_hash": payload_hash,
-            "commit_sha": payload["commit_sha"],
-            "actions": payload["actions"],
-            "service_ids": payload["service_ids"],
-            "status": "IN_PROGRESS",
-            "reserved_at": int(time.time()),
-        }
-
+    def _write(self, nfile: str, record: Dict[str, Any]) -> None:
+        fd, tmp = tempfile.mkstemp(prefix=".receipt-", dir=self.nonces_dir)
         try:
-            fd = os.open(nfile, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(record, f, indent=2)
-        except FileExistsError:
-            with open(nfile, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if data.get("payload_hash") != payload_hash:
-                raise ValueError(f"replay attack detected: nonce {nonce!r} was already used with different payload")
-            if data.get("status") == "COMPLETED":
-                return
-            reserved_at = data.get("reserved_at", 0)
-            if int(time.time()) - reserved_at < 300:
-                raise RuntimeError(f"concurrent execution in progress for nonce {nonce!r}")
-            # Overwrite stale reservation
-            tmp = f"{nfile}.tmp.{os.getpid()}"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(record, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(tmp, nfile)
+            dir_fd = os.open(self.nonces_dir, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
 
-    def finalize(
-        self,
-        nonce: str,
-        payload_hash: str,
-        payload: Dict[str, Any],
-        execution_result: Dict[str, Any],
-    ) -> Dict[str, Any]:
-        """Atomically finalize completed execution receipt for this nonce."""
-        nfile = self._nonce_file(nonce)
-        tmp = f"{nfile}.tmp.{os.getpid()}"
-        receipt = {
-            "nonce": nonce,
-            "payload_hash": payload_hash,
-            "commit_sha": payload["commit_sha"],
-            "actions": payload["actions"],
-            "service_ids": payload["service_ids"],
-            "status": "COMPLETED",
-            "completed_at": int(time.time()),
-            "execution": execution_result,
-        }
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(receipt, f, indent=2)
-        os.replace(tmp, nfile)
-        return receipt
+    def _check(self, data: Dict[str, Any], nonce: str, payload_hash: str) -> Dict[str, Any]:
+        if data.get("payload_hash") != payload_hash:
+            raise ValueError(f"replay attack detected: nonce {nonce!r} was already used with different payload")
+        if data.get("status") == "COMPLETED":
+            return data
+        raise RuntimeError(f"concurrent execution in progress or reconciliation required for nonce {nonce!r}")
+
+    def lookup(self, nonce: str, payload_hash: str) -> Optional[Dict[str, Any]]:
+        with self._locked():
+            data = self._read(self._nonce_file(nonce))
+            return self._check(data, nonce, payload_hash) if data is not None else None
+
+    def reserve(self, nonce: str, payload_hash: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Reserve once. Return a completed receipt if another caller won the race."""
+        with self._locked():
+            nfile = self._nonce_file(nonce)
+            data = self._read(nfile)
+            if data is not None:
+                return self._check(data, nonce, payload_hash)
+            for name in os.listdir(self.nonces_dir):
+                if not name.endswith(".json"):
+                    continue
+                other = self._read(os.path.join(self.nonces_dir, name))
+                if other is None:
+                    continue
+                affected_services = other.get("service_ids", payload["service_ids"])
+                if other.get("status") != "COMPLETED" and set(payload["service_ids"]).intersection(affected_services):
+                    raise RuntimeError(f"service execution in progress or reconciliation required for nonce {other.get('nonce')!r}")
+            attempt_id = uuid.uuid4().hex
+            record = {
+                "nonce": nonce,
+                "attempt_id": attempt_id,
+                "payload_hash": payload_hash,
+                "commit_sha": payload["commit_sha"],
+                "actions": payload["actions"],
+                "service_ids": payload["service_ids"],
+                "status": "IN_PROGRESS",
+                "reserved_at": int(time.time()),
+            }
+            self._write(nfile, record)
+            self._attempts[nonce] = attempt_id
+            return None
+
+    def _owned(self, nonce: str) -> Dict[str, Any]:
+        record = self._read(self._nonce_file(nonce))
+        attempt_id = self._attempts.get(nonce)
+        if (record is None or not attempt_id
+                or record.get("attempt_id") != attempt_id
+                or record.get("status") != "IN_PROGRESS"):
+            raise RuntimeError(f"nonce attempt ownership lost: {nonce!r}")
+        return record
+
+    def progress(self, nonce: str, execution_result: Dict[str, Any]) -> None:
+        with self._locked():
+            record = self._owned(nonce)
+            record["execution"] = execution_result
+            self._write(self._nonce_file(nonce), record)
+
+    def finalize(self, nonce: str, payload_hash: str, payload: Dict[str, Any],
+                 execution_result: Dict[str, Any]) -> Dict[str, Any]:
+        with self._locked():
+            receipt = self._owned(nonce)
+            if receipt["payload_hash"] != payload_hash:
+                raise ValueError("nonce payload hash mismatch at finalization")
+            receipt.update(status="COMPLETED", completed_at=int(time.time()), execution=execution_result)
+            self._write(self._nonce_file(nonce), receipt)
+            return receipt
 
     def release(self, nonce: str, error_msg: str) -> None:
-        """Release reservation upon execution failure so nonces are not poisoned."""
-        nfile = self._nonce_file(nonce)
-        if os.path.isfile(nfile):
-            try:
-                os.unlink(nfile)
-            except OSError:
-                pass
+        """Retain failure and partial effects. Re-execution needs reconciliation."""
+        with self._locked():
+            record = self._owned(nonce)
+            record.update(status="RECONCILE_REQUIRED", failed_at=int(time.time()), error=error_msg)
+            self._write(self._nonce_file(nonce), record)
+
+
+def _write_previous(path: str, target: str) -> None:
+    fd, tmp = tempfile.mkstemp(prefix=".previous-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(target)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _replace_pointer(path: str, target: str) -> None:
+    tmp = f"{path}.tmp.{uuid.uuid4().hex}"
+    try:
+        os.symlink(target, tmp)
+        os.replace(tmp, path)
+    finally:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+
+
+def _restart_with_pointer(path: str, target: str, unit: str,
+                          runner: Callable[[List[str]], Tuple[int, str]]) -> None:
+    original = os.readlink(path) if os.path.islink(path) else None
+    if os.path.lexists(path) and original is None:
+        raise ValueError(f"current release pointer must be a symlink: {path}")
+    _replace_pointer(path, target)
+    try:
+        code, out = runner(["restart", unit])
+        if code != 0:
+            raise RuntimeError(f"failed to restart {unit}: {out}")
+    except BaseException:
+        if original is None:
+            os.unlink(path)
+        else:
+            _replace_pointer(path, original)
+        raise
 
 
 def execute_release_action(
@@ -511,6 +569,7 @@ def execute_release_action(
     dry_run: bool = True,
     systemctl_runner: Optional[Callable[[List[str]], Tuple[int, str]]] = None,
     now: Optional[int] = None,
+    progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """Execute validated release actions strictly within designated bounds.
 
@@ -548,7 +607,19 @@ def execute_release_action(
 
         svc_result: Dict[str, Any] = {"unit": unit, "install_root": root, "steps": []}
 
+        results["services"][svc_id] = svc_result
         for act in actions:
+            results["pending"] = {"service_id": svc_id, "action": act}
+            if act in ("activate", "rollback") and not dry_run:
+                results["pending"]["original_current"] = (
+                    os.readlink(current_symlink) if os.path.islink(current_symlink) else None
+                )
+                results["pending"]["original_previous"] = None
+                if os.path.isfile(previous_file):
+                    with open(previous_file, "r", encoding="utf-8") as pf:
+                        results["pending"]["original_previous"] = pf.read()
+            if progress_callback:
+                progress_callback(results)
             if act == "status":
                 active_target = None
                 if os.path.islink(current_symlink):
@@ -592,23 +663,14 @@ def execute_release_action(
                 else:
                     if not os.path.isdir(target_release):
                         raise ValueError(f"cannot activate: release dir does not exist: {target_release}")
-                    # Save previous release
-                    if os.path.islink(current_symlink):
-                        old_target = os.path.realpath(current_symlink)
-                        with open(previous_file, "w", encoding="utf-8") as pf:
-                            pf.write(old_target)
+                    # The candidate must be visible to restart, but failure restores
+                    # current and leaves the last successful rollback pointer intact.
+                    old_target = os.readlink(current_symlink) if os.path.islink(current_symlink) else None
+                    old_release = os.path.realpath(current_symlink) if old_target is not None else None
+                    _restart_with_pointer(current_symlink, target_release, unit, runner)
+                    if old_release is not None and old_release != os.path.realpath(target_release):
+                        _write_previous(previous_file, old_release)
 
-                    # Atomic symlink replacement
-                    tmp_link = f"{current_symlink}.tmp.{os.getpid()}"
-                    if os.path.lexists(tmp_link):
-                        os.unlink(tmp_link)
-                    os.symlink(target_release, tmp_link)
-                    os.replace(tmp_link, current_symlink)
-
-                    # Restart service
-                    code, out = runner(["restart", unit])
-                    if code != 0:
-                        raise RuntimeError(f"failed to restart {unit}: {out}")
                     svc_result["steps"].append({
                         "action": "activate",
                         "status": "ACTIVATED",
@@ -631,15 +693,7 @@ def execute_release_action(
                     if not os.path.isdir(prev_target):
                         raise ValueError(f"previous target directory missing: {prev_target}")
 
-                    tmp_link = f"{current_symlink}.tmp.{os.getpid()}"
-                    if os.path.lexists(tmp_link):
-                        os.unlink(tmp_link)
-                    os.symlink(prev_target, tmp_link)
-                    os.replace(tmp_link, current_symlink)
-
-                    code, out = runner(["restart", unit])
-                    if code != 0:
-                        raise RuntimeError(f"failed to restart {unit} during rollback: {out}")
+                    _restart_with_pointer(current_symlink, prev_target, unit, runner)
                     svc_result["steps"].append({
                         "action": "rollback",
                         "status": "ROLLED_BACK",
@@ -647,7 +701,9 @@ def execute_release_action(
                         "unit_restart": "OK",
                     })
 
-        results["services"][svc_id] = svc_result
+            results.pop("pending", None)
+            if progress_callback:
+                progress_callback(results)
 
     return results
 
@@ -737,7 +793,9 @@ def process_release_guard(
         }
 
     # 4. Atomic reservation & execution (CAS pattern)
-    nonce_store.reserve(normalized["nonce"], payload_hash, normalized)
+    cached = nonce_store.reserve(normalized["nonce"], payload_hash, normalized)
+    if cached is not None:
+        return {"status": "IDEMPOTENT_RECEIPT", "cached": cached}
     try:
         exec_result = execute_release_action(
             normalized,
@@ -746,6 +804,7 @@ def process_release_guard(
             dry_run=False,
             systemctl_runner=systemctl_runner,
             now=now,
+            progress_callback=lambda result: nonce_store.progress(normalized["nonce"], result),
         )
 
         receipt = nonce_store.finalize(
@@ -757,8 +816,12 @@ def process_release_guard(
             "execution": exec_result,
             "receipt": receipt,
         }
-    except Exception as exc:
-        nonce_store.release(normalized["nonce"], str(exc))
+    except BaseException as exc:
+        # A finalization error may follow durable completion. Never overwrite it.
+        try:
+            nonce_store.release(normalized["nonce"], str(exc))
+        except Exception as receipt_error:
+            exc.add_note(f"failure receipt persistence: {receipt_error}")
         raise
 
 

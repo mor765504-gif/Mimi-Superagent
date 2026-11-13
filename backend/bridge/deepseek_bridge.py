@@ -6,10 +6,13 @@ keeps building OpenAI Responses requests unchanged.
 
 Semantics preserved for the callers' strict checks:
 - the returned response object reports the ORIGINAL request URL (geturl);
-- `model` echoes the requested logical role name (gpt-5.6-terra/sol/luna,
-  gpt-6-astra are roles here); the real backend is recorded in `id`
-  ("deepseek:<id>"), `provider_backend`, `provider_model_alias`, and
-  `provider_model_family`;
+- `model` echoes the requested logical role name for strict legacy callers.
+  `provider_requested_model` records the configured upstream alias, while
+  `provider_model_alias` and `provider_model_family` use only the reported model.
+  `provider_backend` is deepseek/<reported model>, or deepseek if unknown, so
+  the existing Core usage wrapper preserves unknown response identity;
+- usage retains the Responses dictionary shape, omitting unreported counts
+  (including details) so strict legacy parsers preserve unknown measurements;
 - strict json_schema -> response_format json_object + schema in the system
   message; callers still validate against the schema;
 - /v1/responses/input_tokens has no DeepSeek equivalent: we return the UTF-8
@@ -22,6 +25,7 @@ import io
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -31,11 +35,6 @@ DEFAULT_MODEL = 'deepseek-flash'
 MODEL_FAMILIES = {
     'deepseek-flash': 'DeepSeek V4.1 Flash',
 }
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
 
 
 class BridgedResponse(io.BytesIO):
@@ -120,17 +119,50 @@ def _safe_id(value) -> str:
     return 'deepseek:' + re.sub(r'[^A-Za-z0-9_.:-]', '', str(value or 'unknown'))[:180]
 
 
+def _usage_count(value):
+    if value is None:
+        return None
+    if type(value) is not int or value < 0:
+        raise ValueError('bridge_invalid_usage')
+    return value
+
+
+def _responses_usage(usage):
+    usage = usage or {}
+    prompt = _usage_count(usage.get('prompt_tokens'))
+    completion = _usage_count(usage.get('completion_tokens'))
+    cached = usage.get('prompt_cache_hit_tokens')
+    if cached is None:
+        cached = (usage.get('prompt_tokens_details') or {}).get('cached_tokens')
+    cached = _usage_count(cached)
+    reasoning = _usage_count((usage.get('completion_tokens_details') or {}).get('reasoning_tokens'))
+    result = {}
+    if prompt is not None:
+        result['input_tokens'] = prompt
+    if completion is not None:
+        result['output_tokens'] = completion
+    if prompt is not None and completion is not None:
+        result['total_tokens'] = prompt + completion
+    if cached is not None and prompt is not None:
+        if cached > prompt:
+            raise ValueError('bridge_invalid_usage')
+        result['input_tokens_details'] = {'cached_tokens': cached}
+    if reasoning is not None and completion is not None:
+        if reasoning > completion:
+            raise ValueError('bridge_invalid_usage')
+        result['output_tokens_details'] = {'reasoning_tokens': reasoning}
+    return result
+
+
 def to_responses_result(chat: dict, requested_model: str, backend_model: str) -> dict:
     choice = (chat.get('choices') or [{}])[0]
     message = choice.get('message') or {}
     text = message.get('content') or ''
     finish = choice.get('finish_reason')
     completed = finish == 'stop'
-    usage = chat.get('usage') or {}
-    prompt = int(usage.get('prompt_tokens') or 0)
-    completion = int(usage.get('completion_tokens') or 0)
-    cached = int(usage.get('prompt_cache_hit_tokens') or (usage.get('prompt_tokens_details') or {}).get('cached_tokens') or 0)
-    reasoning = int((usage.get('completion_tokens_details') or {}).get('reasoning_tokens') or 0)
+    reported_model = chat.get('model')
+    if not isinstance(reported_model, str) or not reported_model.strip():
+        reported_model = None
     return {
         'id': _safe_id(chat.get('id')),
         'object': 'response',
@@ -138,26 +170,49 @@ def to_responses_result(chat: dict, requested_model: str, backend_model: str) ->
         'incomplete_details': None if completed else {'reason': 'max_output_tokens' if finish == 'length' else str(finish)},
         'error': None,
         'model': requested_model,
-        'provider_backend': f'deepseek/{backend_model}',
-        'provider_model_alias': backend_model,
-        'provider_model_family': MODEL_FAMILIES.get(backend_model),
+        'provider_backend': f'deepseek/{reported_model}' if reported_model else 'deepseek',
+        'provider_requested_model': backend_model,
+        'provider_model_alias': reported_model,
+        'provider_model_family': MODEL_FAMILIES.get(reported_model),
         'output': [{
             'type': 'message', 'id': _safe_id(chat.get('id')) + ':msg', 'role': 'assistant',
             'status': 'completed' if completed else 'incomplete',
             'content': [{'type': 'output_text', 'text': text, 'annotations': []}],
         }],
         'output_text': text,
-        'usage': {
-            'input_tokens': prompt, 'output_tokens': completion, 'total_tokens': prompt + completion,
-            'input_tokens_details': {'cached_tokens': min(cached, prompt)},
-            'output_tokens_details': {'reasoning_tokens': min(reasoning, completion)},
-        },
+        'usage': _responses_usage(chat.get('usage')),
     }
 
 
 def upper_bound_input_tokens(count_body: dict) -> int:
     fields = {k: count_body.get(k) for k in ('model', 'input', 'text', 'reasoning', 'instructions') if k in count_body}
     return len(json.dumps(fields, ensure_ascii=False).encode('utf-8'))
+
+
+def _read_before_deadline(response, deadline):
+    """Bound successive urllib body reads by the remaining call budget.
+
+    HTTPResponse.read1 performs at most one underlying read. Resetting the
+    socket timeout before each read prevents slow trickles from renewing the
+    original per-operation timeout indefinitely. Injected openers retain their
+    own blocking-I/O contract.
+    """
+    raw = bytearray()
+    reader = getattr(response, 'read1', response.read)
+    while len(raw) < 4_000_001:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('ai_deadline_exceeded')
+        sock = getattr(getattr(getattr(response, 'fp', None), 'raw', None), '_sock', None)
+        if sock is not None:
+            sock.settimeout(remaining)
+        chunk = reader(4_000_001 - len(raw))
+        if not chunk:
+            break
+        raw.extend(chunk)
+    if time.monotonic() >= deadline:
+        raise TimeoutError('ai_deadline_exceeded')
+    return bytes(raw)
 
 
 class DeepSeekBridge:
@@ -170,13 +225,19 @@ class DeepSeekBridge:
         if not self.key:
             raise RuntimeError('DEEPSEEK_API_KEY_missing')
         self.host = urllib.parse.urlsplit(self.base).hostname
-        self._opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect).open
+        if opener is None:
+            from ai_transport import configured_opener
+            opener = configured_opener().open
+        self._opener = opener
 
     def handles(self, url: str) -> bool:
         path = urllib.parse.urlsplit(url).path.rstrip('/')
         return path.endswith('/responses') or path.endswith('/responses/input_tokens')
 
     def open(self, request, timeout=60):
+        from ai_transport import validate_timeout
+        timeout = validate_timeout(timeout)
+        deadline = time.monotonic() + timeout
         url = request.full_url
         path = urllib.parse.urlsplit(url).path.rstrip('/')
         body = json.loads(request.data or b'{}')
@@ -196,17 +257,22 @@ class DeepSeekBridge:
         if urllib.parse.urlsplit(req.full_url).hostname != self.host:
             raise RuntimeError('ai_destination_not_allowed')
         try:
-            with self._opener(req, timeout=max(timeout, 120)) as response:
-                raw = response.read(4_000_001)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('ai_deadline_exceeded')
+            with self._opener(req, timeout=min(timeout, remaining)) as response:
+                raw = _read_before_deadline(response, deadline)
         except urllib.error.HTTPError as exc:
             # Keep the status code (callers classify 429/5xx as retryable); drop provider body.
             code = 429 if exc.code == 402 else exc.code
             raise urllib.error.HTTPError(url, code, f'deepseek_http_{exc.code}', {}, None) from None
         result = to_responses_result(json.loads(raw), body.get('model', ''), self.model)
+        if time.monotonic() >= deadline:
+            raise TimeoutError('ai_deadline_exceeded')
         return BridgedResponse(json.dumps(result, ensure_ascii=False).encode(), url)
 
 
-def bridge_from_env():
+def bridge_from_env(opener=None):
     if os.environ.get('ASSISTHUB_AI_BACKEND', 'openai').lower() != 'deepseek':
         return None
-    return DeepSeekBridge()
+    return DeepSeekBridge(opener=opener)

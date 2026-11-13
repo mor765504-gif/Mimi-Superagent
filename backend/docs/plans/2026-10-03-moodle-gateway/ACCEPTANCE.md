@@ -44,9 +44,9 @@ A1至A5 可在隔离环境并行；需要相同账号或可写数据库时建立
 
 ## 3. 结果格式与非豁免项
 
-沿用 REPOSITORY.md 的 `status=PASS|FAIL, stage, expected, actual, evidence, suspected_class, reproducibility, downstream_impact`。证据附 RC、环境和观测时间。
+回执字段与检查状态按 [AGENTS 验证规则](../../../AGENTS.md#verification-and-receipts)执行，保留 `stage, expected, actual, evidence, suspected_class, reproducibility, downstream_impact`。证据附 RC、环境和观测时间。
 
-BLOCKED 是调度状态，验收结果仍是 FAIL/未验证；不能把 skipped 改成 PASS。fixture 缺失是 TEST_HARNESS，补齐后重跑；“与本次逻辑无关”不让必需节点自动变绿。第三方 README 的测试数、旧 PR 结果、浏览器访问成功不能替代本 RC 的实测。
+BLOCKED 仅表示局部调度状态。未执行检查记 NOT_RUN，证据不足记 UNVERIFIED，执行后断言不成立记 FAIL，必需检查缺失时整体验收保持未完成。fixture 缺失是 TEST_HARNESS，补齐后重跑；“与本次逻辑无关”不让必需节点自动变绿。第三方 README 的测试数、旧 PR 结果、浏览器访问成功不能替代本 RC 的实测。
 
 ## 4. 发布层次
 

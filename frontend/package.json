@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node tools/build-feature-registry.mjs",
     "start": "python3 tools/run-ui26.py",
-    "start:fixture": "python3 tools/run-ui26.py --backend .local/backend --state-root .local/ui26-demo --factory tests/integration/ui26/isolated_host.py --test-config --port 18261",
+    "start:fixture": "python3 tools/run-ui26.py --backend \"${UI26_BACKEND:-../backend}\" --state-root .local/ui26-demo --factory tests/integration/ui26/isolated_host.py --test-config --port 18261",
     "test": "node --test tests/integration/i0/*.test.mjs && python3 -m unittest discover -s tests/integration/i0 -p 'test_*.py'",
     "test:browser": "node tests/integration/i0/browser-check.mjs",
     "test:integration": "\"${UI26_PYTHON:-python3.11}\" -m unittest discover -s tests/integration/ui26 -p \"test_*.py\""

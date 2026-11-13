@@ -131,14 +131,18 @@ class SQLiteRepository:
                 conn.execute('INSERT INTO finance_documents VALUES (?,?)', (document_id, revision))
 
     def read_revision(self, document_id, revision):
-        import json
         with self._guard():
             if self.caller_owned and not self.store.conn.in_transaction:
                 raise RuntimeError('caller-owned mode requires an active transaction and writer lock')
-            row = self.store.conn.execute('SELECT cells_json FROM finance_revisions WHERE document_id=? AND revision=?', (document_id, revision)).fetchone()
-            if row is None:
-                raise KeyError(revision)
-            return json.loads(row[0])
+            return self._read_revision_locked(document_id, revision)
+
+    def _read_revision_locked(self, document_id, revision):
+        """Read on the existing connection while the caller holds the guard."""
+        import json
+        row = self.store.conn.execute('SELECT cells_json FROM finance_revisions WHERE document_id=? AND revision=?', (document_id, revision)).fetchone()
+        if row is None:
+            raise KeyError(revision)
+        return json.loads(row[0])
 
     def read_completed_evidence(self, document_id, revision, job_key=None):
         """Select exactly one completed sourced result for the current revision."""
@@ -152,7 +156,7 @@ class SQLiteRepository:
             if doc is None:
                 raise KeyError(document_id)
             require_current(doc[0], revision)
-            cells = self.read_revision(document_id, revision)
+            cells = self._read_revision_locked(document_id, revision)
             rows = conn.execute("SELECT job_key,document_id,revision,attempt,state,result_json FROM finance_jobs WHERE document_id=? AND revision=? AND state='complete'", (document_id, revision)).fetchall()
             if job_key is not None:
                 rows = [row for row in rows if row[0] == job_key]

@@ -82,6 +82,8 @@ def _deadlines_md(section, now):
     if section["status"] == "unavailable":
         return _unavailable(section, "作业")
     lines = []
+    if section.get("status") not in ("ok", "empty"):
+        lines.append("作业数据未知，暂不能确认 7 天内是否有未交作业")
     for e in section.get("overdue") or []:
         lines.append("<font color='red'>已过截止</font>　%s\n<font color='grey'>%s · %s</font>" % (
             e.get("title"), _due_words(e.get("due_at"), now), _status_words(e.get("submission_status"))))
@@ -89,7 +91,8 @@ def _deadlines_md(section, now):
         lines.append("%s\n<font color='grey'>%s · %s</font>" % (
             e.get("title"), _due_words(e.get("due_at"), now), _status_words(e.get("submission_status"))))
     if not lines:
-        lines.append("7 天内没有未交的作业")
+        lines.append("7 天内没有未交的作业" if not section.get("undated_count")
+                     else "已知截止时间的作业中，7 天内没有未交项")
     extra = []
     if section.get("later_count"):
         extra.append("更晚截止的还有 %d 项" % section["later_count"])
@@ -114,6 +117,8 @@ def _schedule_md(section, brief_date=None):
     if section["status"] == "unavailable":
         return _unavailable(section, "日程")
     lines = []
+    if section.get("status") not in ("ok", "empty"):
+        lines.append("日程数据未知，暂不能确认今天的安排")
     commitments = section.get("today_commitments", section.get("items")) or []
     for e in commitments:
         if brief_date is not None:
@@ -274,7 +279,7 @@ def _system_md(section):
         return _unavailable(section, "系统状态")
     problems = section.get("problems") or []
     if not problems:
-        return "各项正常"
+        return "各项正常" if section.get("status") in ("ok", "empty") else "系统状态未知"
     dots = {"yellow": "🟡", "red": "🔴"}
     return "\n".join("%s %s　%s" % (dots.get(p["color"], "⚪"), p["name"], p.get("reason") or "")
                      for p in problems)

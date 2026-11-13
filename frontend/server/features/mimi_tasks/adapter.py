@@ -99,8 +99,18 @@ class TasksAdapter:
 
     def command(self, operation, payload, identity):
         identity_key(identity)
+        task_session = None
+        if isinstance(payload, dict) and 'session_id' in payload:
+            if operation not in ('record_task', 'complete_task', 'reopen_task', 'snooze', 'reschedule_task', 'update_task') or not getattr(self.core, '_c1_inbox_enabled', False):
+                raise ApiError(400, 'INVALID_COMMAND', 'Session binding is unavailable')
+            payload = dict(payload)
+            task_session = payload.pop('session_id')
+            if not isinstance(task_session, str) or not task_session:
+                raise ApiError(400, 'INVALID_COMMAND', 'Session binding must be a nonempty string')
         if operation not in FIELDS or not isinstance(payload, dict) or set(payload) - FIELDS[operation]:
             raise ApiError(400, 'INVALID_COMMAND', 'Unknown command/fields; identity is host-bound')
+        if task_session is not None:
+            identity = dict(identity, _c1_task_session=task_session)
         if not isinstance(payload.get('request_key'), str) or not payload['request_key'].strip():
             raise ApiError(400, 'REQUEST_KEY_REQUIRED', 'Stable request_key required')
         changing = operation not in ('record_task', 'record_waiting') and not (

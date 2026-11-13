@@ -1,3 +1,19 @@
+import {translator} from '../../shared/i18n.js';
+const t=translator({
+ refreshed:['记忆已从当前权威刷新','Memory refreshed from the current authority'],loading:['正在读取记忆…','Loading memory…'],scope:['记入范围','Save to scope'],readonly:['当前范围不可写','Current scope is not writable'],refresh:['刷新记忆','Refresh memory'],title:['秘秘记得的事','What Mimi remembers'],hint:['不对的就删掉，她以后不会再用。','Delete anything incorrect so Mimi will no longer use it.'],empty:['暂时没有。','No memories yet.'],add:['让秘秘记一条','Add a memory'],remove:['删掉这条','Delete this memory'],saved:['记下','Saved'],prefix:['记住：','Remember: '],
+ busy:['上一条记忆操作仍在处理中','A memory operation is still in progress'],needRead:['请先刷新可读记忆范围','Refresh readable memory scopes first'],badLength:['记忆内容需为 1–500 个字符','Memory must be 1–500 characters'],changed:['该记忆已变化，请刷新后再删除','This memory changed; refresh before deleting'],noScope:['当前身份没有可写记忆范围','This identity has no writable memory scope'],deleted:['已删除，当前范围已刷新','Deleted; the current scope has been refreshed'],remembered:['已记住，当前范围已刷新','Saved; the current scope has been refreshed'],submitted:['操作已提交；当前读回不可用，请刷新确认','Submitted; current readback is unavailable. Refresh to confirm'],unknown:['操作结果未知，保留原请求；请刷新确认后重试','Outcome unknown; original request retained. Refresh before retrying'],readError:['当前记忆不可读取：','Memory is unavailable: '],notApplied:['操作未应用：','Not applied: '],uncertain:['操作结果未知：','Outcome unknown: '],retained:['；已保留输入，请核对当前记忆后重试','; input retained. Check current memory and retry'],retainedRefresh:['；保留输入，请刷新确认','; input retained. Refresh to confirm']
+});
+function statusCopy(value) {
+ const exact={'已删除，当前范围已刷新':'deleted','已记住，当前范围已刷新':'remembered','操作已提交；当前读回不可用，请刷新确认':'submitted','操作结果未知，保留原请求；请刷新确认后重试':'unknown'};
+ if(exact[value])return t(exact[value]);
+ const prefixes={'当前记忆不可读取：':'readError','操作未应用：':'notApplied','操作结果未知：':'uncertain'};
+ for(const [prefix,k] of Object.entries(prefixes)) if(value.startsWith(prefix)) {
+   let detail=value.slice(prefix.length), suffix='';
+   for(const [end,key] of [['；已保留输入，请核对当前记忆后重试','retained'],['；保留输入，请刷新确认','retainedRefresh']]) if(detail.endsWith(end)){detail=detail.slice(0,-end.length);suffix=t(key);break;}
+   return t(k)+detail+suffix;
+ }
+ return value;
+}
 const BASE = '/api/features/mimi_memory';
 const instances = new WeakMap();
 const escapeHTML = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -21,18 +37,34 @@ export function createMemoryController(ctx) {
       when: `${f.updated_at} · ${f.scope} · ${f.context_id} · v${f.version}`})));
     settingsPanel(element);
     const writable = scopes.filter(s => s.write);
-    element.insertAdjacentHTML('afterbegin', `<p class="d-p" role="status">${escapeHTML(status || (loaded ? '记忆已从当前权威刷新' : '正在读取记忆…'))}</p>` +
+    element.insertAdjacentHTML('afterbegin', `<p class="d-p" role="status" data-memory-status>${escapeHTML(status ? statusCopy(status) : t(loaded?'refreshed':'loading'))}</p>` +
       `<p class="d-p">${[...snapshots.values()].map(s => `${escapeHTML(s.scope)} · scope_revision ${escapeHTML(s.scope_revision)}`).join('<br>')}</p>` +
-      (writable.length ? `<label class="d-p">记入范围 <select data-memory-scope>${writable.map(s => `<option value="${escapeHTML(s.scope)}"${selected === s.scope ? ' selected' : ''}>${escapeHTML(s.scope)}</option>`).join('')}</select></label>` : '<p class="d-p">当前范围不可写</p>') +
-      '<button class="ghost" data-act="memory:refresh">刷新记忆</button>');
+      (writable.length ? `<label class="d-p"><span data-memory-label>${t('scope')}</span> <select data-memory-scope>${writable.map(s => `<option value="${escapeHTML(s.scope)}"${selected === s.scope ? ' selected' : ''}>${escapeHTML(s.scope)}</option>`).join('')}</select></label>` : `<p class="d-p" data-memory-readonly>${t('readonly')}</p>`) +
+      `<button class="ghost" data-act="memory:refresh">${t('refresh')}</button>`);
+    localize();
     // Controls stay present; permission errors remain real action responses.
   }
 
+  function localize() {
+    if (prototype.get('panelSub') !== 'memory') return;
+    const el=body(); if(!el) return;
+    const set=(selector,text)=>{const node=el.querySelector?.(selector);if(node)node.textContent=text;};
+    set('[data-memory-status]',status ? statusCopy(status) : t(loaded?'refreshed':'loading'));
+    set('[data-memory-label]',t('scope'));set('[data-memory-readonly]',t('readonly'));set('[data-act="memory:refresh"]',t('refresh'));
+    set('[data-act="add-mem"]',t('add'));
+    const title=ctx.slots?.['p-title']; if(title)title.textContent=t('title');
+    for(const button of el.querySelectorAll?.('[data-act="del-mem"]')||[]) button.setAttribute('aria-label',t('remove'));
+    for(const p of el.querySelectorAll?.('p.d-p')||[]) {
+      if(p.textContent==='不对的就删掉，她以后不会再用。'||p.dataset?.memoryHint!==undefined){p.dataset.memoryHint='';p.textContent=t('hint');}
+      if(p.textContent==='暂时没有。'||p.dataset?.memoryEmpty!==undefined){p.dataset.memoryEmpty='';p.textContent=t('empty');}
+    }
+    for(const small of el.querySelectorAll?.('.mem small')||[]) small.textContent=small.textContent.replace(/ (记下|Saved)$/, ' '+t('saved'));
+  }
   function render() { originalRender(); paint(); }
-  function show(text) { status = text; paint(); ctx.ui.toast(text); }
+  function show(text) { status = text; paint(); ctx.ui.toast(statusCopy(text)); }
 
   async function refresh() {
-    if (busy) throw new Error('上一条记忆操作仍在处理中');
+    if (busy) throw new Error(t('busy'));
     const token = ++generation;
     try {
       const result = await ctx.http(`${BASE}/scopes`);
@@ -56,13 +88,13 @@ export function createMemoryController(ctx) {
   }
 
   async function mutate(action, intent) {
-    if (busy) throw new Error('上一条记忆操作仍在处理中');
+    if (busy) throw new Error(t('busy'));
     busy = true;
     ++generation; // A prior refresh must not replace the post-write snapshot.
     const signature = JSON.stringify([action, intent]);
     if (!pending || pending.signature !== signature) {
       const snapshot = snapshots.get(intent.scope);
-      if (!snapshot) { busy = false; throw new Error('请先刷新可读记忆范围'); }
+      if (!snapshot) { busy = false; throw new Error(t('needRead')); }
       pending = {signature, action, body: {...intent, request_key: `ui26-memory:${key()}`,
         expected_scope_revision: snapshot.scope_revision}};
     }
@@ -101,7 +133,7 @@ export function createMemoryController(ctx) {
 
   async function remember(summary, scope = selected) {
     summary = summary.trim();
-    if (!summary || [...summary].length > 500) throw new Error('记忆内容需为 1–500 个字符');
+    if (!summary || [...summary].length > 500) throw new Error(t('badLength'));
     // A retry keeps both the subject and request key, including unknown writes.
     const subject = pending?.action === 'remember' && pending.body.summary === summary && pending.body.scope === scope
       ? pending.body.subject_key : `explicit:${key()}`;
@@ -115,7 +147,7 @@ export function createMemoryController(ctx) {
         const {request_key, expected_scope_revision, ...intent} = pending.body;
         return mutate('forget', intent);
       }
-      throw new Error('该记忆已变化，请刷新后再删除');
+      throw new Error(t('changed'));
     }
     try {
       return await mutate('forget', {scope:fact.scope, subject_key:fact.subject_key,
@@ -133,19 +165,19 @@ export function createMemoryController(ctx) {
   async function add(payload = {}) {
     if (typeof payload.value === 'string' && payload.value.trim()) return remember(payload.value, payload.scope || selected);
     if (!loaded) await refresh();
-    if (!selected) throw new Error('当前身份没有可写记忆范围');
+    if (!selected) throw new Error(t('noScope'));
     composing = true;
     const input = prototype.get('input');
     if (!globalThis.matchMedia?.('(min-width:1181px)').matches) prototype.call('closePanel');
-    input.value = '记住：'; prototype.call('grow'); input.focus(); input.setSelectionRange(3,3);
+    input.value = t('prefix'); prototype.call('grow'); input.focus(); input.setSelectionRange(input.value.length,input.value.length);
   }
 
   function submit(event) {
     if (!composing || event.target.id !== 'composer') return;
     const input = prototype.get('input'), draft = input.value;
-    if (!/^记住[：:]/.test(draft)) { composing = false; return; }
+    if (!/^(?:记住[：:]|Remember:\s*)/i.test(draft)) { composing = false; return; }
     event.preventDefault(); event.stopImmediatePropagation();
-    void remember(draft.replace(/^记住[：:]\s*/, '')).then(result => {
+    void remember(draft.replace(/^(?:记住[：:]|Remember:)\s*/i, '')).then(result => {
       if (result.receipt.applied === true || ['already_recorded','unchanged'].includes(result.receipt.reason)) {
         composing = false;
         if (input.value === draft) { input.value = ''; prototype.call('grow'); }
@@ -157,8 +189,11 @@ export function createMemoryController(ctx) {
   prototype.set('renderPanel', render);
   ctx.root.addEventListener('submit', submit, true);
   ctx.root.addEventListener('change', change);
+  const doc=ctx.root.ownerDocument, onLanguage=()=>localize();
+  doc?.addEventListener?.('mimi:language',onLanguage);
   return {open, add, remember, forget, refresh,
     dispose() {
+      doc?.removeEventListener?.('mimi:language',onLanguage);
       ++generation;
       ctx.root.removeEventListener('submit', submit, true); ctx.root.removeEventListener('change', change);
       if (prototype.get('renderPanel') === render) prototype.set('renderPanel', originalRender);

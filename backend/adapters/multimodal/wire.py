@@ -139,20 +139,46 @@ def append_env(args):
     print('PASS env_append')
 
 
+def _validate_host_extensions(config):
+    # This phase projects identity; it must not initialize stores or contact
+    # brokers to validate their configuration. Preserve all other host fields.
+    for key in ('free_quota_only_confirmed','material_authority_required'):
+        if key in config and type(config[key]) is not bool:
+            raise ValueError('host_boolean_required')
+    for key in ('mm_control_root','material_authority_broker',
+                'processing_authority_broker','asr_completion_socket'):
+        if key in config:
+            value=config[key]
+            if not isinstance(value,str) or not value.strip() or not Path(value).is_absolute() or '..' in Path(value).parts or '\x00' in value:
+                raise ValueError('host_absolute_path_required')
+    if config.get('material_authority_required') is True and not config.get('material_authority_broker'):
+        raise ValueError('material_authority_broker_required')
+    for key in ('profile_ref','host_ref','task_ref'):
+        if key in config and (not isinstance(config[key],str) or not config[key].strip()):
+            raise ValueError('host_processing_identity_required')
+    if 'processing_grant_ttl_s' in config:
+        from adapters.multimodal.production import ProcessingBrokerAuthority
+        ProcessingBrokerAuthority._Lifetime(config['processing_grant_ttl_s'])
+
+
 def host_config(args):
     runtime=json.loads(Path(args.runtime).read_text())
     path=Path(args.env).parent/'multimodal-host.json'
     # Preserve an explicit existing free-only attestation; never invent one.
-    confirmed=False
+    projection=dict(owner=runtime['owner'],chat=runtime['chat'],blob_root=args.state,
+                    free_quota_only_confirmed=False)
+    if not all(isinstance(runtime.get(k),str) and runtime[k].strip() for k in ('owner','chat')):
+        raise ValueError('runtime_identity_missing')
     if path.exists():
         info=regular(path)
         if info.st_uid not in (0,os.geteuid()) or info.st_mode & 0o027: raise ValueError('host_permissions')
         old=json.loads(path.read_text())
+        if not isinstance(old,dict): raise ValueError('host_object_required')
         if (old.get('owner'),old.get('chat'),old.get('blob_root'))!=(runtime['owner'],runtime['chat'],args.state):
             raise ValueError('host_identity_conflict')
-        confirmed=old.get('free_quota_only_confirmed') is True
-    content=json.dumps(dict(owner=runtime['owner'],chat=runtime['chat'],blob_root=args.state,
-                            free_quota_only_confirmed=confirmed),ensure_ascii=False,indent=2)+'\n'
+        _validate_host_extensions(old)
+        projection.update(old)
+    content=json.dumps(projection,ensure_ascii=False,indent=2)+'\n'
     if not path.exists():
         fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o640)
         with os.fdopen(fd,'w') as stream: stream.write(content); stream.flush(); os.fsync(stream.fileno())

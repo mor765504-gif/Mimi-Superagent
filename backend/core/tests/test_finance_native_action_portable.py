@@ -102,7 +102,10 @@ class PortableFinanceActionTests(unittest.TestCase):
         doc='upload-'+hashlib.sha256(stable.encode()).hexdigest()[:32]
         grant=Grant('customer','alice','reader','financial_document',doc,'write',
                     datetime.now(timezone.utc)+timedelta(minutes=5),False)
-        policy.replace(AuthoritySnapshot('alice',True,snapshot.grants+(grant,)))
+        from deploy.mimi_cli.enterprise_service import FINANCE
+        coarse = tuple(Grant('customer','alice','reader','enterprise_finance',op,'execute',
+            datetime.now(timezone.utc)+timedelta(minutes=5),False) for op in FINANCE)
+        policy.replace(AuthoritySnapshot('alice',True,snapshot.grants+(grant,)+coarse))
         native_source=self.server.services.material_authority.ui26_native_source
         provider=UI26FinanceTypedApprovalProvider(source=native_source,session_for=lambda _:source,
             signer_for=lambda _:self.signer,host_for=lambda _:'synthetic-host',store_epoch_for=lambda _:'synthetic-epoch')
@@ -147,6 +150,29 @@ class PortableFinanceActionTests(unittest.TestCase):
         processing=admit('import_approve_processing')
         self.assertNotEqual(packet['payload']['action_id'],processing['payload']['action_id'])
         self.assertEqual(approve('import_approve_processing',processing)['payload']['state'],'APPROVED')
+        # Coarse commit revoke preserves accepted pending approvals and zero effects.
+        admitted = snapshot.grants+(grant,)+coarse
+        policy.replace(AuthoritySnapshot('alice',True,tuple(g for g in admitted if g.object_id!='import_commit')))
+        effects=[]
+        with self.assertRaises(PermissionError):
+            with port.effect_context(native['selector'],request_id=rid):effects.append('parser')
+        self.assertEqual(effects,[])
+        self.assertEqual(port._requests[rid]['state'],'APPROVED')
+        policy.replace(AuthoritySnapshot('alice',True,admitted))
+        # An actual typed approval returns from its native provider after revoke.
+        # No proof/state/result is released and preparation is retained.
+        rid=rpc('import_prepare',dict(upload_key='upload1',request_key='wait-revoke',pages=[1]))['payload']['request_id']
+        packet=admit('import_approve_read')
+        request_read=provider.request_read
+        def returning_after_revoke(**kwargs):
+            proof=request_read(**kwargs)
+            policy.replace(AuthoritySnapshot('alice',True,tuple(g for g in admitted if g.object_id!='import_approve_read')))
+            return proof
+        provider.request_read=returning_after_revoke
+        with self.assertRaises(CoreError):approve('import_approve_read',packet)
+        self.assertEqual(port._requests[rid]['state'],'AWAITING_READ')
+        self.assertIsNone(port._requests[rid]['read'])
+        self.assertEqual(effects,[])
         policy.replace(AuthoritySnapshot('alice',False,snapshot.grants+(grant,)))
         with self.assertRaises(CoreError): rpc('import_status',dict(request_id=rid))
 

@@ -257,20 +257,16 @@ class _WriterLifetime:
                 if self.resources_released:
                     return
                 same_fd = self._same_lock_fd(store)
+                if store._lock_fd == self.lock_fd:
+                    store._lock_fd = -1
                 try:
-                    self.connection.close()
+                    store._close_resources(self.connection, self.lock_fd if same_fd else -1)
                 finally:
                     try:
                         fcntl.flock(self._owned_fd, fcntl.LOCK_UN)
                     finally:
-                        try:
-                            if same_fd:
-                                os.close(self.lock_fd)
-                        finally:
-                            os.close(self._owned_fd)
-                            self.resources_released = True
-                            if store._lock_fd == self.lock_fd:
-                                store._lock_fd = -1
+                        os.close(self._owned_fd)
+                        self.resources_released = True
 
         store.close = retire
 
@@ -917,7 +913,7 @@ def preflight_host_memory(db_path, blob_dir, *, adopt=False, authority_path=None
         _safe_control_path(path)
         if path.resolve() in reserved or Path(blob_dir).resolve() in (path.resolve(), *path.resolve().parents):
             raise ValueError('memory_control_inside_snapshot_target')
-    if db.is_symlink():
+    if db.is_symlink() or (db.exists() and db.stat().st_nlink != 1):
         raise ValueError('memory_database_alias_refused')
     present = [path.exists() for path in (authority_path, control_path)]
     if not any(present):
@@ -997,13 +993,22 @@ class MemoryService:
         _validate_arguments(operation, args)
         return self.call_bound(operation, args, owner_ref=grant['owner_ref'], scope=grant['scope'])
 
-    def bound_port(self, *, owner_ref, scope):
+    def bound_port(self, *, owner_ref, scope, invocation_authority=None, binding_ref=None):
         """Host-only closure: operation JSON can never select owner or scope."""
         if not _text(owner_ref) or not _text(scope):
             raise ValueError('memory_host_binding_required')
-        return lambda operation, args: self.call_bound(operation, args, owner_ref=owner_ref, scope=scope)
+        def permission(operation):
+            if invocation_authority is not None:
+                invocation_authority.require_tool(binding_ref, operation)
+        def port(operation, args):
+            return self.call_bound(operation, args, owner_ref=owner_ref, scope=scope,
+                                   invocation_permission=permission)
+        port._memory_service = self
+        port.invocation_authority = invocation_authority
+        port.binding_ref = binding_ref
+        return port
 
-    def call_bound(self, operation, args, *, owner_ref, scope):
+    def call_bound(self, operation, args, *, owner_ref, scope, invocation_permission=None):
         from .service_host import ServiceRejected, ServiceUnavailable
         if operation not in OPERATIONS:
             raise ContractError('unknown_memory_operation')
@@ -1015,6 +1020,7 @@ class MemoryService:
         receipt = None
         try:
             with guard.scope_fence(store=self.store, **binding) as decision:
+                if invocation_permission is not None: invocation_permission(operation)
                 now = self.clock()
                 if operation in WRITE_OPERATIONS:
                     if guard.authority.store is not self.store:

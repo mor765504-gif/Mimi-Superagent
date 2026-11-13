@@ -11,70 +11,136 @@ from typing import Optional, Tuple, Dict, Any
 
 from .contracts import (
     ORG_NAME,
-    INVITATION_ACCEPT_URL,
     InvitationReceipt,
 )
+
+
+def _select_transport(token: Optional[str]) -> Tuple[str, Optional[str]]:
+    """Resolve once per operation, preserving explicit and environment precedence."""
+    if token is not None:
+        return "http", token
+    auth_token = os.environ.get("GITHUB_ORG_TOKEN") or os.environ.get("GH_TOKEN")
+    return ("http", auth_token) if auth_token else ("gh", _cli_token())
+
+
+def _cli_token() -> str:
+    """Snapshot github.com CLI auth once, with its environment precedence."""
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        return token
+    try:
+        proc = subprocess.run(
+            ["gh", "auth", "token", "--hostname", "github.com"],
+            capture_output=True, text=True, timeout=10,
+            env={**os.environ, "GH_PROMPT_DISABLED": "1"},
+        )
+        return proc.stdout.strip() if proc.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def _redact_auth(value: Any, token: str) -> Any:
+    """Keep provider error content from echoing the selected credential."""
+    if isinstance(value, str):
+        return value.replace(token, "[REDACTED]") if token else value
+    if isinstance(value, dict):
+        return {key: _redact_auth(item, token) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_auth(item, token) for item in value]
+    return value
 
 
 def _call_github_api(
     endpoint: str,
     method: str = "GET",
     data: Optional[Dict[str, Any]] = None,
-    token: Optional[str] = None
+    token: Optional[str] = None,
+    *,
+    transport: Optional[str] = None,
 ) -> Tuple[int, Dict[str, Any]]:
-    """Perform a GitHub REST API call using urllib or gh cli fallback."""
-    auth_token = token or os.environ.get("GITHUB_ORG_TOKEN") or os.environ.get("GH_TOKEN")
-    
+    """Use one selected transport. Code 500 with outcome=unknown is inconclusive."""
+    if transport is None:
+        transport, token = _select_transport(token)
+    if transport == "gh":
+        return _call_gh_cli(endpoint, method, data, token=token)
+    if transport != "http" or not token or not token.strip():
+        return 400, {"message": "Selected HTTP transport requires a nonempty token"}
+
     url = f"https://api.github.com/{endpoint.lstrip('/')}"
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "Mimi-AssistHub-Inviter/1.0",
         "X-GitHub-Api-Version": "2022-11-28",
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
     }
-    if auth_token:
-        headers["Authorization"] = f"Bearer {auth_token}"
-
     body_bytes = json.dumps(data).encode("utf-8") if data is not None else None
     req = urllib.request.Request(url, data=body_bytes, headers=headers, method=method)
-
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
-            resp_data = json.loads(resp.read().decode("utf-8")) if resp.length != 0 else {}
-            return resp.status, resp_data
-    except urllib.error.HTTPError as e:
-        err_body = {}
+            raw = resp.read()
+            resp_data = json.loads(raw.decode("utf-8")) if raw else {}
+            if not isinstance(resp_data, dict):
+                raise ValueError("Expected a GitHub response object")
+            return resp.status, _redact_auth(resp_data, token)
+    except urllib.error.HTTPError as error:
         try:
-            err_body = json.loads(e.read().decode("utf-8"))
-        except Exception:
-            pass
-        return e.code, err_body
-    except Exception as e:
-        # Check if gh CLI fallback can be used if no token was directly passed
-        if not auth_token:
-            return _call_gh_cli(endpoint, method, data)
-        return 500, {"message": str(e)}
+            err_body = json.loads(error.read().decode("utf-8"))
+        except (ValueError, OSError):
+            err_body = {}
+        if not isinstance(err_body, dict):
+            err_body = {}
+        return error.code, _redact_auth(err_body, token)
+    except Exception:
+        return 500, {"message": "GitHub response could not be confirmed", "outcome": "unknown"}
 
 
 def _call_gh_cli(
     endpoint: str,
     method: str = "GET",
-    data: Optional[Dict[str, Any]] = None
+    data: Optional[Dict[str, Any]] = None,
+    *,
+    token: Optional[str] = None,
 ) -> Tuple[int, Dict[str, Any]]:
-    """Fallback to gh CLI if installed and authenticated."""
-    cmd = ["gh", "api", endpoint, "-X", method]
-    if data:
-        for k, v in data.items():
-            cmd.extend(["-F", f"{k}={v}"])
+    """Use existing github.com CLI authentication, without login or auth refresh.
+
+    The selected credential is pinned in GH_TOKEN for both calls. Included HTTP
+    headers provide definite rejection evidence. Unclassified CLI errors and lost
+    responses remain unknown. No retry or alternate transport is attempted.
+    """
+    if token is None:
+        token = _cli_token()
+    if not token or not token.strip():
+        return 400, {"message": "Existing github.com CLI authentication could not be resolved"}
+    cmd = ["gh", "api", endpoint, "--hostname", "github.com", "--include", "-X", method]
+    if data is not None:
+        cmd.extend(["--input", "-"])
+    cli_env = os.environ.copy()
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST"):
+        cli_env.pop(name, None)
+    cli_env["GH_TOKEN"] = token
+    cli_env["GH_PROMPT_DISABLED"] = "1"
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-        if proc.returncode == 0:
-            return 200, json.loads(proc.stdout) if proc.stdout else {}
-        else:
-            stderr = proc.stderr
-            code = 403 if "admin:org" in stderr or "403" in stderr else 400
-            return code, {"message": stderr}
-    except Exception as e:
-        return 500, {"message": str(e)}
+        proc = subprocess.run(
+            cmd, input=json.dumps(data) if data is not None else None,
+            capture_output=True, text=True, timeout=10, env=cli_env,
+        )
+        header, separator, body = proc.stdout.replace("\r\n", "\n").partition("\n\n")
+        status_line = header.splitlines()[0] if header else ""
+        parts = status_line.split()
+        if not separator or len(parts) < 2 or not parts[0].startswith("HTTP/"):
+            raise ValueError(proc.stderr or "CLI response lacks HTTP status")
+        status = int(parts[1])
+        result = json.loads(body) if body.strip() else {}
+        if not isinstance(result, dict):
+            raise ValueError("Expected a GitHub response object")
+        if proc.returncode and status < 400:
+            raise ValueError(proc.stderr or "CLI did not complete successfully")
+        return status, _redact_auth(result, token)
+    except FileNotFoundError:
+        return 400, {"message": "GitHub CLI executable was not found"}
+    except Exception:
+        return 500, {"message": "GitHub response could not be confirmed", "outcome": "unknown"}
 
 
 def invite_github_user(
@@ -82,17 +148,23 @@ def invite_github_user(
     org: str = ORG_NAME,
     token: Optional[str] = None
 ) -> InvitationReceipt:
-    """Invite a GitHub username to the specified organization."""
+    """Invite once using a transport selected before lookup.
+
+    UNKNOWN means the send may have taken effect. Callers must reconcile before
+    resubmitting. This bounded library has no durable receipt store or retry loop.
+    """
     now_iso = datetime.now(timezone.utc).isoformat()
+    accept_url = f"https://github.com/orgs/{org}/invitation"
+    transport, auth_token = _select_transport(token)
 
     # 1. Look up user by username to retrieve user ID
-    user_status, user_data = _call_github_api(f"users/{username}", token=token)
+    user_status, user_data = _call_github_api(f"users/{username}", token=auth_token, transport=transport)
     if user_status == 404:
         return InvitationReceipt(
             username=username,
             org=org,
             status="FAILED",
-            accept_url=INVITATION_ACCEPT_URL,
+            accept_url=accept_url,
             timestamp=now_iso,
             error_detail=f"GitHub 用户 @{username} 不存在，请核对主页链接。"
         )
@@ -101,7 +173,7 @@ def invite_github_user(
             username=username,
             org=org,
             status="FAILED",
-            accept_url=INVITATION_ACCEPT_URL,
+            accept_url=accept_url,
             timestamp=now_iso,
             error_detail=user_data.get("message", f"查询用户异常 (HTTP {user_status})")
         )
@@ -117,15 +189,31 @@ def invite_github_user(
         f"orgs/{org}/invitations",
         method="POST",
         data=payload,
-        token=token
+        token=auth_token,
+        transport=transport,
     )
 
-    if invite_status in (200, 201):
+    if (
+        invite_data.get("outcome") == "unknown"
+        or invite_status == 408
+        or invite_status >= 500
+        or invite_status < 200
+        or 202 <= invite_status < 400
+    ):
+        return InvitationReceipt(
+            username=username,
+            org=org,
+            status="UNKNOWN",
+            accept_url=accept_url,
+            timestamp=now_iso,
+            error_detail=invite_data.get("message", f"API 状态码: {invite_status}"),
+        )
+    elif invite_status in (200, 201):
         return InvitationReceipt(
             username=username,
             org=org,
             status="INVITED",
-            accept_url=INVITATION_ACCEPT_URL,
+            accept_url=accept_url,
             timestamp=now_iso
         )
     elif invite_status == 422:
@@ -138,14 +226,14 @@ def invite_github_user(
                 username=username,
                 org=org,
                 status="ALREADY_MEMBER",
-                accept_url=INVITATION_ACCEPT_URL,
+                accept_url=accept_url,
                 timestamp=now_iso
             )
         return InvitationReceipt(
             username=username,
             org=org,
             status="FAILED",
-            accept_url=INVITATION_ACCEPT_URL,
+            accept_url=accept_url,
             timestamp=now_iso,
             error_detail=f"{msg} ({err_str})".strip()
         )
@@ -155,7 +243,7 @@ def invite_github_user(
             username=username,
             org=org,
             status="SCOPE_REQUIRED",
-            accept_url=INVITATION_ACCEPT_URL,
+            accept_url=accept_url,
             timestamp=now_iso,
             error_detail=msg
         )
@@ -164,7 +252,7 @@ def invite_github_user(
             username=username,
             org=org,
             status="FAILED",
-            accept_url=INVITATION_ACCEPT_URL,
+            accept_url=accept_url,
             timestamp=now_iso,
             error_detail=invite_data.get("message", f"API 状态码: {invite_status}")
         )

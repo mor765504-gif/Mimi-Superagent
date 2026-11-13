@@ -32,12 +32,346 @@ jobs:
     defaults:
       run:
         shell: bash
-    timeout-minutes: 20
+    # Run 41784684510 was still progressing through required suites at the 20-minute limit.
+    timeout-minutes: 30
     steps:
+      - name: Prepare managed checkout before authentication is removed
+        timeout-minutes: 6
+        env:
+          CI_REPAIR_TOKEN: ${{ github.token }}
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set +x
+          python3 -B - <<'PY'
+          import base64
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+
+          # Shared offline proof contract (kept identical in bootstrap and verifier).
+          def collect_refs(git):
+              rows = git('for-each-ref', '--format=%(objectname) %(refname)').splitlines()
+              refs = []
+              for row in rows:
+                  oid, name = row.split(' ', 1)
+                  if not re.fullmatch(r'[0-9a-fA-F]{40}', oid) or not name.startswith('refs/'):
+                      raise ValueError('invalid ref')
+                  refs.append((oid, name))
+              unique = {oid for oid, _ in refs}
+              if len(refs) > 4096 or len(unique) > 1024:
+                  print('CHECKOUT_REF_LIMIT refs=' + str(len(refs)) + ' objects=' + str(len(unique)))
+                  raise ValueError('ref bound')
+              return refs
+
+
+          def object_proof(git, revisions):
+              def walk(category, roots, all_refs=False):
+                  if not roots and not all_refs:
+                      print('CHECKOUT_OBJECT_PROOF class=' + category + ' status=complete exit=0 missing=0')
+                      return True
+                  result = git('rev-list', '--objects', '--missing=print',
+                               *(['--all'] if all_refs else []), *dict.fromkeys(roots), raw=True)
+                  missing = sum(line.startswith(b'?') for line in result.stdout.splitlines())
+                  status = 'command-failed' if result.returncode else ('missing' if missing else 'complete')
+                  print('CHECKOUT_OBJECT_PROOF class=' + category + ' status=' + status +
+                        ' exit=' + str(result.returncode) + ' missing=' + str(missing))
+                  return result.returncode == 0 and missing == 0
+
+              if walk('all', revisions, all_refs=True):
+                  return
+              # Diagnostic walks do not weaken the authoritative --all proof above.
+              groups = {key: [] for key in ('requested_revisions', 'origin_heads',
+                                            'cached_pull_refs', 'tags', 'other')}
+              groups['requested_revisions'] = revisions
+              for oid, name in collect_refs(git):
+                  if name.startswith(('refs/remotes/pull/', 'refs/pull/', 'refs/remotes/origin/pull/')):
+                      key = 'cached_pull_refs'
+                  elif name.startswith('refs/remotes/origin/'):
+                      key = 'origin_heads'
+                  elif name.startswith('refs/tags/'):
+                      key = 'tags'
+                  else:
+                      key = 'other'
+                  groups[key].append(oid)
+              for key, roots in groups.items():
+                  walk(key, roots)
+              raise RuntimeError('offline object proof failed')
+          # End shared offline proof contract.
+
+          # Shared materialization diagnostics (kept identical in bootstrap and verifier).
+          REQUIRED_SCRIPTS = ('.github/scripts/ci_checkout_verify.py', '.github/scripts/ci_doc_route.py',
+                              '.github/scripts/test_ci_doc_route.py', '.github/scripts/run_required_tests.py')
+          SPARSE_KEYS = ('core.sparseCheckout', 'core.sparseCheckoutCone', 'index.sparse')
+
+
+          def sparse_state(git, root, label):
+              flags = []
+              fields = []
+              for scope, config in (('effective', None), ('common', root / '.git/config'),
+                                    ('worktree', root / '.git/config.worktree')):
+                  for key, name in zip(SPARSE_KEYS, ('sparse', 'cone', 'index')):
+                      args = ['config'] + (['--file', str(config)] if config else [])
+                      result = git(*args, '--bool', '--get', key, raw=True)
+                      if result.returncode not in (0, 1):
+                          raise RuntimeError('sparse config read failed')
+                      enabled = result.stdout.strip() == b'true'
+                      flags.append(enabled)
+                      fields.append(scope + '_' + name + '=' + str(int(enabled)))
+              entries = git('ls-files', '-t', '-z', raw=True)
+              if entries.returncode:
+                  raise RuntimeError('index read failed')
+              skipped = [entry[2:] for entry in entries.stdout.split(b'\0') if entry.startswith(b'S ')]
+              extension = git('config', '--bool', '--get', 'extensions.worktreeConfig', raw=True)
+              if extension.returncode not in (0, 1):
+                  raise RuntimeError('extension read failed')
+              fields.append('worktree_extension=' + str(int(extension.stdout.strip() == b'true')))
+              present = []
+              for name in REQUIRED_SCRIPTS:
+                  path = root / name
+                  readable = path.is_file() and path.resolve().is_relative_to(root) and os.access(path, os.R_OK)
+                  present.append(readable)
+              script_fields = ' '.join('script_' + key + '=' + str(int(value)) for key, value in
+                                       zip(('verify', 'route', 'route_test', 'suites'), present))
+              print('CHECKOUT_SPARSE_STATE stage=' + label + ' ' + ' '.join(fields) +
+                    ' skip_worktree=' + str(len(skipped)) + ' required_present=' + str(sum(present)) +
+                    ' required_total=' + str(len(present)) + ' ' + script_fields)
+              return any(flags) or bool(skipped), skipped, present
+          # End shared materialization diagnostics.
+
+          # Bootstrap is inline: a damaged sparse checkout may not contain any helper.
+          phase = 'scope'
+          try:
+              workspace = Path(os.environ['GITHUB_WORKSPACE'])
+              if not workspace.is_absolute() or workspace.resolve() != workspace or Path.cwd() != workspace:
+                  raise ValueError('workspace')
+              dotgit = workspace / '.git'
+              if dotgit.is_symlink():
+                  raise ValueError('symlink git directory')
+              if not dotgit.exists():
+                  print('CHECKOUT_PREPARE_FRESH')
+                  sys.exit(0)
+              if dotgit.is_symlink() or not dotgit.is_dir():
+                  raise ValueError('managed git directory required')
+              env = {k: v for k, v in os.environ.items()
+                     if not k.startswith('GIT_') and k not in ('CI_REPAIR_TOKEN',)}
+              env.update(GIT_TERMINAL_PROMPT='0', GIT_NO_LAZY_FETCH='1',
+                         GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+                         GIT_TRACE='0', GIT_TRACE_PACKET='0', GIT_CURL_VERBOSE='0')
+
+              def git(*args, auth=False, allowed=(0,), raw=False, input=None):
+                  child = env.copy()
+                  if auth:
+                      token = os.environ['CI_REPAIR_TOKEN']
+                      header = 'AUTHORIZATION: basic ' + base64.b64encode(
+                          ('x-access-token:' + token).encode()).decode()
+                      # Never write credentials to argv, URLs, files or repository config.
+                      settings = [('http.' + origin + '.extraheader', header),
+                                  ('credential.helper', ''), ('http.followRedirects', 'false'),
+                                  ('remote.origin.partialclonefilter', '')]
+                      child['GIT_CONFIG_COUNT'] = str(len(settings))
+                      for i, (key, value) in enumerate(settings):
+                          child['GIT_CONFIG_KEY_' + str(i)] = key
+                          child['GIT_CONFIG_VALUE_' + str(i)] = value
+                  else:
+                      # Git 2.43 may not implement GIT_NO_LAZY_FETCH. Deny every protocol too.
+                      child['GIT_ALLOW_PROTOCOL'] = ''
+                      args = ('-c', 'protocol.allow=never', *args)
+                  try:
+                      result = subprocess.run(['git', *args], cwd=workspace, env=child,
+                                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                              timeout=180, check=False, input=input)
+                  except subprocess.TimeoutExpired:
+                      result = subprocess.CompletedProcess([], 124, b'', b'')
+                  if raw:
+                      return result
+                  if result.returncode not in allowed:
+                      print('CHECKOUT_GIT_FAILED phase=' + phase + ' exit=' + str(result.returncode))
+                      raise RuntimeError('git failed')
+                  return result.stdout.decode().strip()
+
+              if Path(git('rev-parse', '--show-toplevel')).resolve() != workspace:
+                  raise ValueError('top level')
+              for flag in ('--absolute-git-dir', '--git-common-dir'):
+                  if (workspace / git('rev-parse', flag)).resolve() != dotgit:
+                      raise ValueError('external git directory')
+              if any((dotgit / name).is_symlink() for name in ('config', 'config.worktree', 'objects', 'refs', 'index', 'info')):
+                  raise ValueError('external metadata')
+              if (dotgit / 'objects/info/alternates').exists():
+                  raise ValueError('borrowed objects')
+              server = os.environ['GITHUB_SERVER_URL']
+              repo = os.environ['GITHUB_REPOSITORY']
+              if server != 'https://github.com' or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo):
+                  raise ValueError('repository identity')
+              expected = server + '/' + repo
+              for args in (('config', '--get-all', 'remote.origin.url'), ('remote', 'get-url', '--all', 'origin')):
+                  if git(*args) not in (expected, expected + '.git'):
+                      raise ValueError('origin mismatch')
+              origin = git('config', '--get', 'remote.origin.url')
+              # No other promisor may cause a fetch to another repository during recovery.
+              configs = git('config', '--get-regexp', r'remote\..*\.(promisor|partialclonefilter)$', allowed=(0, 1))
+              if any(not line.startswith(('remote.origin.promisor ', 'remote.origin.partialclonefilter '))
+                     for line in configs.splitlines()):
+                  raise ValueError('other partial remote')
+              partial = git('config', '--get', 'extensions.partialClone', allowed=(0, 1))
+              if partial and partial != 'origin':
+                  raise ValueError('other partial clone')
+              sparse, _, _ = sparse_state(git, workspace, 'before')
+              if not configs and not partial and not sparse:
+                  print('CHECKOUT_PREPARE_NOOP')
+                  sys.exit(0)
+              phase = 'refetch'
+              revisions = [git('rev-parse', '--verify', 'HEAD')]
+              for key in ('CI_BASE_SHA', 'CI_HEAD_SHA', 'GITHUB_SHA'):
+                  value = os.environ.get(key, '')
+                  if value:
+                      if not re.fullmatch(r'[0-9a-fA-F]{40}', value):
+                          raise ValueError('revision')
+                      revisions.append(value)
+              phase = 'cached-ref-enumeration'
+              cached = collect_refs(git)
+              cached_ids = list(dict.fromkeys(oid for oid, _ in cached))
+              print('CHECKOUT_HYDRATION_ROOTS requested=' + str(len(set(revisions))) +
+                    ' cached_refs=' + str(len(cached)) + ' cached_objects=' + str(len(cached_ids)))
+              phase = 'refetch'
+              fetch = ['fetch', '--refetch', '--no-filter', '--no-tags', '--no-recurse-submodules',
+                       '--no-auto-maintenance', '--no-write-commit-graph']
+              refspecs = ['origin', '+refs/heads/*:refs/remotes/origin/*',
+                          '+refs/tags/*:refs/tags/*', *dict.fromkeys(revisions + cached_ids)]
+              if git('rev-parse', '--is-shallow-repository') == 'true':
+                  # Establish full ancestry first; a refetch across a shallow boundary can
+                  # still omit blobs already associated with the old shallow tip.
+                  git('fetch', '--unshallow', '--no-filter', '--no-tags',
+                      '--no-recurse-submodules', '--no-auto-maintenance',
+                      '--no-write-commit-graph', *refspecs, auth=True)
+              git(*fetch, *refspecs, auth=True)
+              phase = 'offline-object-proof'
+              object_proof(git, revisions)
+              for revision in revisions:
+                  git('cat-file', '-e', revision + '^{commit}')
+              phase = 'clear-metadata'
+              # Only after successful full fetch AND object proof. Do not delete pack files.
+              for scope in ('--local', '--worktree'):
+                  if scope == '--worktree' and git('config', '--bool', '--get', 'extensions.worktreeConfig', allowed=(0, 1)) != 'true':
+                      continue
+                  for key in ('remote.origin.promisor', 'remote.origin.partialclonefilter', 'extensions.partialClone'):
+                      git('config', scope, '--unset-all', key, allowed=(0, 5))
+              phase = 'materialize'
+              # Both files must remain false even when checkout@v4 disables worktreeConfig.
+              # Force the disable operation to run even if worktree false masks common true.
+              git('-c', 'core.sparseCheckout=true', 'sparse-checkout', 'disable')
+              for config in (dotgit / 'config', dotgit / 'config.worktree'):
+                  if not config.exists():
+                      continue
+                  for key in SPARSE_KEYS:
+                      git('config', '--file', str(config), key, 'false')
+              _, skipped, _ = sparse_state(git, workspace, 'normalized-config')
+              if skipped:
+                  git('update-index', '--no-skip-worktree', '-z', '--stdin',
+                      input=b'\0'.join(skipped) + b'\0')
+              # Restore only absent required tracked scripts, without -f or source overwrite.
+              deleted = git('ls-files', '--deleted', '-z', raw=True)
+              if deleted.returncode:
+                  raise RuntimeError('deleted index read failed')
+              missing = set(deleted.stdout.split(b'\0'))
+              restore = [name.encode() for name in REQUIRED_SCRIPTS if name.encode() in missing]
+              if restore:
+                  git('checkout-index', '-z', '--stdin', input=b'\0'.join(restore) + b'\0')
+              dirty_sparse, _, readable = sparse_state(git, workspace, 'after')
+              tracked = git('ls-files', '-z', '--', *REQUIRED_SCRIPTS, raw=True)
+              if tracked.returncode:
+                  raise RuntimeError('required index read failed')
+              tracked_names = set(tracked.stdout.split(b'\0'))
+              if any(name.encode() in tracked_names and not present
+                     for name, present in zip(REQUIRED_SCRIPTS, readable)):
+                  raise RuntimeError('tracked required script unreadable')
+              if dirty_sparse:
+                  raise RuntimeError('sparse normalization incomplete')
+              print('CHECKOUT_PREPARE_REPAIRED')
+          except Exception:
+              # Fixed, bounded diagnostics; never echo a command, URL, config or token.
+              print('CHECKOUT_PREPARE_FAILED phase=' + phase, file=sys.stderr)
+              sys.exit(1)
+          PY
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           fetch-depth: 0  # flight_compare persona tests read a base commit with git show
+      - name: Verify complete checkout without authentication or lazy fetching
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 -B - <<'MATERIALIZATION'
+          import os
+          from pathlib import Path
+          import subprocess
+
+          # Shared materialization diagnostics (kept identical in bootstrap and verifier).
+          REQUIRED_SCRIPTS = ('.github/scripts/ci_checkout_verify.py', '.github/scripts/ci_doc_route.py',
+                              '.github/scripts/test_ci_doc_route.py', '.github/scripts/run_required_tests.py')
+          SPARSE_KEYS = ('core.sparseCheckout', 'core.sparseCheckoutCone', 'index.sparse')
+
+
+          def sparse_state(git, root, label):
+              flags = []
+              fields = []
+              for scope, config in (('effective', None), ('common', root / '.git/config'),
+                                    ('worktree', root / '.git/config.worktree')):
+                  for key, name in zip(SPARSE_KEYS, ('sparse', 'cone', 'index')):
+                      args = ['config'] + (['--file', str(config)] if config else [])
+                      result = git(*args, '--bool', '--get', key, raw=True)
+                      if result.returncode not in (0, 1):
+                          raise RuntimeError('sparse config read failed')
+                      enabled = result.stdout.strip() == b'true'
+                      flags.append(enabled)
+                      fields.append(scope + '_' + name + '=' + str(int(enabled)))
+              entries = git('ls-files', '-t', '-z', raw=True)
+              if entries.returncode:
+                  raise RuntimeError('index read failed')
+              skipped = [entry[2:] for entry in entries.stdout.split(b'\0') if entry.startswith(b'S ')]
+              extension = git('config', '--bool', '--get', 'extensions.worktreeConfig', raw=True)
+              if extension.returncode not in (0, 1):
+                  raise RuntimeError('extension read failed')
+              fields.append('worktree_extension=' + str(int(extension.stdout.strip() == b'true')))
+              present = []
+              for name in REQUIRED_SCRIPTS:
+                  path = root / name
+                  readable = path.is_file() and path.resolve().is_relative_to(root) and os.access(path, os.R_OK)
+                  present.append(readable)
+              script_fields = ' '.join('script_' + key + '=' + str(int(value)) for key, value in
+                                       zip(('verify', 'route', 'route_test', 'suites'), present))
+              print('CHECKOUT_SPARSE_STATE stage=' + label + ' ' + ' '.join(fields) +
+                    ' skip_worktree=' + str(len(skipped)) + ' required_present=' + str(sum(present)) +
+                    ' required_total=' + str(len(present)) + ' ' + script_fields)
+              return any(flags) or bool(skipped), skipped, present
+          # End shared materialization diagnostics.
+
+          root = Path(os.environ['GITHUB_WORKSPACE'])
+          if root.resolve() != root or Path.cwd() != root:
+              raise SystemExit(1)
+          env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')
+                 and k not in ('CI_REPAIR_TOKEN', 'GITHUB_TOKEN')}
+          env.update(GIT_TERMINAL_PROMPT='0', GIT_ALLOW_PROTOCOL='', GIT_NO_LAZY_FETCH='1',
+                     GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
+          def git(*args, raw=False):
+              result = subprocess.run(['git', '-c', 'protocol.allow=never', *args], cwd=root,
+                                      env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      timeout=30, check=False)
+              if raw:
+                  return result
+              if result.returncode:
+                  raise RuntimeError('diagnostic git failed')
+              return result.stdout.decode()
+          try:
+              sparse_state(git, root, 'after-checkout')
+          except Exception:
+              print('CHECKOUT_SPARSE_DIAGNOSTIC_FAILED')
+              raise SystemExit(1)
+          MATERIALIZATION
+          python3 -B .github/scripts/ci_checkout_verify.py
       - name: Determine documentation-only routing
         id: route
         env:
@@ -62,24 +396,36 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Test canonical CI pair runner
+        if: steps.route.outputs.full != 'false'
+        run: python3 .github/scripts/test_run_required_tests.py
       - name: Test documentation routing
         if: steps.route.outputs.full != 'false'
         run: python3 .github/scripts/test_ci_doc_route.py
-      - name: Check out accepted UI26 test dependency
+      - name: Check out pinned Hermes source for required Core authority closure
         if: steps.route.outputs.full != 'false'
         uses: actions/checkout@v4
         with:
-          repository: mor765504-gif/mimi-ui-integration-lab
-          ref: 1e9e47f43be13a103df52e544c2fa810c91683f7
-          path: .local/ui26-ci
-          ssh-key: ${{ secrets.UI26_CI_READ_KEY }}
+          repository: NousResearch/hermes-agent
+          ref: c07501ec411b5364e5b12b7258c25a6a4c758545
+          path: .local/hermes-core-ci
           persist-credentials: false
-      - name: Pair UI26 tests with this backend checkout
+      - name: Verify required Core native source fixture
         if: steps.route.outputs.full != 'false'
         run: |
-          test -f "$GITHUB_WORKSPACE/.local/ui26-ci/web/shared/genui/validate.mjs"
-          mkdir -p "$GITHUB_WORKSPACE/.local/ui26-ci/.local"
-          ln -s "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.local/ui26-ci/.local/backend"
+          test "$(git -C .local/hermes-core-ci rev-parse HEAD)" = c07501ec411b5364e5b12b7258c25a6a4c758545
+          test -f .local/hermes-core-ci/tools/mcp_tool_handlers.py
+      - name: Pair canonical frontend tests with this backend checkout
+        if: steps.route.outputs.full != 'false'
+        run: |
+          test -f "$GITHUB_WORKSPACE/frontend/server/shared/profiles_host.py"
+          test -f "$GITHUB_WORKSPACE/frontend/web/shared/genui/validate.mjs"
+          mkdir -p "$GITHUB_WORKSPACE/frontend/.local"
+          pair="$GITHUB_WORKSPACE/frontend/.local/backend"
+          if [[ ! -e "$pair" && ! -L "$pair" ]]; then
+            ln -s "$GITHUB_WORKSPACE" "$pair"
+          fi
+          test "$(cd "$pair" && pwd -P)" = "$(cd "$GITHUB_WORKSPACE" && pwd -P)"
       - uses: actions/setup-node@v4
         if: steps.route.outputs.full != 'false'
         with:
@@ -161,10 +507,37 @@ jobs:
             -r adapters/ebook_acquire/requirements.txt \
             -r adapters/share_intake/requirements.txt \
             -r adapters/link_intake/requirements-media.txt \
-            -r .github/requirements-ci.txt 2>&1 < /dev/null | tee "$dependency_log"
+            -r .github/requirements-ci.txt pytest==8.4.2 pytest-asyncio==0.26.0 av==14.2.0 2>&1 < /dev/null | tee "$dependency_log"
           dependency_exit=${PIPESTATUS[0]}
           set -e
           exit "$dependency_exit"
+      - name: Ensure required media tools
+        if: steps.route.outputs.full != 'false'
+        timeout-minutes: 5
+        env:
+          CI_MEDIA_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            if [[ "$CI_MEDIA_RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux ]]; then
+              sudo apt-get update
+              sudo env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends ffmpeg
+            else
+              echo '::error::Required media dependency missing: ffmpeg and ffprobe must be on PATH. Provision this runner outside the job; shared runner packages are not modified.'
+              exit 1
+            fi
+          fi
+          for tool in ffmpeg ffprobe; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "::error::Required media tool $tool is missing from PATH after readiness preparation."
+              exit 1
+            fi
+            if ! "$tool" -version; then
+              echo "::error::Required media tool $tool is not runnable. Repair the runner installation outside this job."
+              exit 1
+            fi
+          done
+          echo 'REQUIRED_MEDIA_READY'
       - name: Record finite system probe trust metadata
         if: steps.route.outputs.full != 'false'
         run: PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=core:. python -B adapters/secretary_school/tests/trusted_probe_fixture.py
@@ -172,13 +545,24 @@ jobs:
         if: steps.route.outputs.full != 'false'
         env:
           LINK12_NATIVE_CORE: '1'
-          UI26_LAB_ROOT: ${{ github.workspace }}/.local/ui26-ci
-          UI26_U13_ROOT: ${{ github.workspace }}/.local/ui26-ci
-          UI26_I0_ROOT: ${{ github.workspace }}/.local/ui26-ci
+          CI_CORE_HERMES_SOURCE_ROOT: ${{ github.workspace }}/.local/hermes-core-ci
+          CI_UI26_ROOT: ${{ github.workspace }}/frontend
+          UI26_LAB_ROOT: ${{ github.workspace }}/frontend
+          UI26_U13_ROOT: ${{ github.workspace }}/frontend
+          UI26_I0_ROOT: ${{ github.workspace }}/frontend
         run: |
           # Match hosted-runner file modes for synthetic service-permission fixtures.
           umask 0022
           python .github/scripts/run_required_tests.py
+      - name: Required Core pytest modules
+        if: steps.route.outputs.full != 'false'
+        env:
+          PYTHONPATH: .:core:frontend
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python -m pytest -q --strict-markers -o asyncio_default_fixture_loop_scope=function \
+            core/tests/test_ui26_native_turn_transport.py \
+            core/tests/test_ui26_owned_socket_recovery.py
 
   engineering:
     name: engineering (${{ matrix.os }})
@@ -197,10 +581,343 @@ jobs:
           - os: macos-latest
             self_hosted: '["self-hosted", "macOS", "ARM64", "assisthub-ci"]'
     steps:
+      - name: Prepare managed checkout before authentication is removed
+        timeout-minutes: 6
+        env:
+          CI_REPAIR_TOKEN: ${{ github.token }}
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set +x
+          python3 -B - <<'PY'
+          import base64
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+
+          # Shared offline proof contract (kept identical in bootstrap and verifier).
+          def collect_refs(git):
+              rows = git('for-each-ref', '--format=%(objectname) %(refname)').splitlines()
+              refs = []
+              for row in rows:
+                  oid, name = row.split(' ', 1)
+                  if not re.fullmatch(r'[0-9a-fA-F]{40}', oid) or not name.startswith('refs/'):
+                      raise ValueError('invalid ref')
+                  refs.append((oid, name))
+              unique = {oid for oid, _ in refs}
+              if len(refs) > 4096 or len(unique) > 1024:
+                  print('CHECKOUT_REF_LIMIT refs=' + str(len(refs)) + ' objects=' + str(len(unique)))
+                  raise ValueError('ref bound')
+              return refs
+
+
+          def object_proof(git, revisions):
+              def walk(category, roots, all_refs=False):
+                  if not roots and not all_refs:
+                      print('CHECKOUT_OBJECT_PROOF class=' + category + ' status=complete exit=0 missing=0')
+                      return True
+                  result = git('rev-list', '--objects', '--missing=print',
+                               *(['--all'] if all_refs else []), *dict.fromkeys(roots), raw=True)
+                  missing = sum(line.startswith(b'?') for line in result.stdout.splitlines())
+                  status = 'command-failed' if result.returncode else ('missing' if missing else 'complete')
+                  print('CHECKOUT_OBJECT_PROOF class=' + category + ' status=' + status +
+                        ' exit=' + str(result.returncode) + ' missing=' + str(missing))
+                  return result.returncode == 0 and missing == 0
+
+              if walk('all', revisions, all_refs=True):
+                  return
+              # Diagnostic walks do not weaken the authoritative --all proof above.
+              groups = {key: [] for key in ('requested_revisions', 'origin_heads',
+                                            'cached_pull_refs', 'tags', 'other')}
+              groups['requested_revisions'] = revisions
+              for oid, name in collect_refs(git):
+                  if name.startswith(('refs/remotes/pull/', 'refs/pull/', 'refs/remotes/origin/pull/')):
+                      key = 'cached_pull_refs'
+                  elif name.startswith('refs/remotes/origin/'):
+                      key = 'origin_heads'
+                  elif name.startswith('refs/tags/'):
+                      key = 'tags'
+                  else:
+                      key = 'other'
+                  groups[key].append(oid)
+              for key, roots in groups.items():
+                  walk(key, roots)
+              raise RuntimeError('offline object proof failed')
+          # End shared offline proof contract.
+
+          # Shared materialization diagnostics (kept identical in bootstrap and verifier).
+          REQUIRED_SCRIPTS = ('.github/scripts/ci_checkout_verify.py', '.github/scripts/ci_doc_route.py',
+                              '.github/scripts/test_ci_doc_route.py', '.github/scripts/run_required_tests.py')
+          SPARSE_KEYS = ('core.sparseCheckout', 'core.sparseCheckoutCone', 'index.sparse')
+
+
+          def sparse_state(git, root, label):
+              flags = []
+              fields = []
+              for scope, config in (('effective', None), ('common', root / '.git/config'),
+                                    ('worktree', root / '.git/config.worktree')):
+                  for key, name in zip(SPARSE_KEYS, ('sparse', 'cone', 'index')):
+                      args = ['config'] + (['--file', str(config)] if config else [])
+                      result = git(*args, '--bool', '--get', key, raw=True)
+                      if result.returncode not in (0, 1):
+                          raise RuntimeError('sparse config read failed')
+                      enabled = result.stdout.strip() == b'true'
+                      flags.append(enabled)
+                      fields.append(scope + '_' + name + '=' + str(int(enabled)))
+              entries = git('ls-files', '-t', '-z', raw=True)
+              if entries.returncode:
+                  raise RuntimeError('index read failed')
+              skipped = [entry[2:] for entry in entries.stdout.split(b'\0') if entry.startswith(b'S ')]
+              extension = git('config', '--bool', '--get', 'extensions.worktreeConfig', raw=True)
+              if extension.returncode not in (0, 1):
+                  raise RuntimeError('extension read failed')
+              fields.append('worktree_extension=' + str(int(extension.stdout.strip() == b'true')))
+              present = []
+              for name in REQUIRED_SCRIPTS:
+                  path = root / name
+                  readable = path.is_file() and path.resolve().is_relative_to(root) and os.access(path, os.R_OK)
+                  present.append(readable)
+              script_fields = ' '.join('script_' + key + '=' + str(int(value)) for key, value in
+                                       zip(('verify', 'route', 'route_test', 'suites'), present))
+              print('CHECKOUT_SPARSE_STATE stage=' + label + ' ' + ' '.join(fields) +
+                    ' skip_worktree=' + str(len(skipped)) + ' required_present=' + str(sum(present)) +
+                    ' required_total=' + str(len(present)) + ' ' + script_fields)
+              return any(flags) or bool(skipped), skipped, present
+          # End shared materialization diagnostics.
+
+          # Bootstrap is inline: a damaged sparse checkout may not contain any helper.
+          phase = 'scope'
+          try:
+              workspace = Path(os.environ['GITHUB_WORKSPACE'])
+              if not workspace.is_absolute() or workspace.resolve() != workspace or Path.cwd() != workspace:
+                  raise ValueError('workspace')
+              dotgit = workspace / '.git'
+              if dotgit.is_symlink():
+                  raise ValueError('symlink git directory')
+              if not dotgit.exists():
+                  print('CHECKOUT_PREPARE_FRESH')
+                  sys.exit(0)
+              if dotgit.is_symlink() or not dotgit.is_dir():
+                  raise ValueError('managed git directory required')
+              env = {k: v for k, v in os.environ.items()
+                     if not k.startswith('GIT_') and k not in ('CI_REPAIR_TOKEN',)}
+              env.update(GIT_TERMINAL_PROMPT='0', GIT_NO_LAZY_FETCH='1',
+                         GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+                         GIT_TRACE='0', GIT_TRACE_PACKET='0', GIT_CURL_VERBOSE='0')
+
+              def git(*args, auth=False, allowed=(0,), raw=False, input=None):
+                  child = env.copy()
+                  if auth:
+                      token = os.environ['CI_REPAIR_TOKEN']
+                      header = 'AUTHORIZATION: basic ' + base64.b64encode(
+                          ('x-access-token:' + token).encode()).decode()
+                      # Never write credentials to argv, URLs, files or repository config.
+                      settings = [('http.' + origin + '.extraheader', header),
+                                  ('credential.helper', ''), ('http.followRedirects', 'false'),
+                                  ('remote.origin.partialclonefilter', '')]
+                      child['GIT_CONFIG_COUNT'] = str(len(settings))
+                      for i, (key, value) in enumerate(settings):
+                          child['GIT_CONFIG_KEY_' + str(i)] = key
+                          child['GIT_CONFIG_VALUE_' + str(i)] = value
+                  else:
+                      # Git 2.43 may not implement GIT_NO_LAZY_FETCH. Deny every protocol too.
+                      child['GIT_ALLOW_PROTOCOL'] = ''
+                      args = ('-c', 'protocol.allow=never', *args)
+                  try:
+                      result = subprocess.run(['git', *args], cwd=workspace, env=child,
+                                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                              timeout=180, check=False, input=input)
+                  except subprocess.TimeoutExpired:
+                      result = subprocess.CompletedProcess([], 124, b'', b'')
+                  if raw:
+                      return result
+                  if result.returncode not in allowed:
+                      print('CHECKOUT_GIT_FAILED phase=' + phase + ' exit=' + str(result.returncode))
+                      raise RuntimeError('git failed')
+                  return result.stdout.decode().strip()
+
+              if Path(git('rev-parse', '--show-toplevel')).resolve() != workspace:
+                  raise ValueError('top level')
+              for flag in ('--absolute-git-dir', '--git-common-dir'):
+                  if (workspace / git('rev-parse', flag)).resolve() != dotgit:
+                      raise ValueError('external git directory')
+              if any((dotgit / name).is_symlink() for name in ('config', 'config.worktree', 'objects', 'refs', 'index', 'info')):
+                  raise ValueError('external metadata')
+              if (dotgit / 'objects/info/alternates').exists():
+                  raise ValueError('borrowed objects')
+              server = os.environ['GITHUB_SERVER_URL']
+              repo = os.environ['GITHUB_REPOSITORY']
+              if server != 'https://github.com' or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo):
+                  raise ValueError('repository identity')
+              expected = server + '/' + repo
+              for args in (('config', '--get-all', 'remote.origin.url'), ('remote', 'get-url', '--all', 'origin')):
+                  if git(*args) not in (expected, expected + '.git'):
+                      raise ValueError('origin mismatch')
+              origin = git('config', '--get', 'remote.origin.url')
+              # No other promisor may cause a fetch to another repository during recovery.
+              configs = git('config', '--get-regexp', r'remote\..*\.(promisor|partialclonefilter)$', allowed=(0, 1))
+              if any(not line.startswith(('remote.origin.promisor ', 'remote.origin.partialclonefilter '))
+                     for line in configs.splitlines()):
+                  raise ValueError('other partial remote')
+              partial = git('config', '--get', 'extensions.partialClone', allowed=(0, 1))
+              if partial and partial != 'origin':
+                  raise ValueError('other partial clone')
+              sparse, _, _ = sparse_state(git, workspace, 'before')
+              if not configs and not partial and not sparse:
+                  print('CHECKOUT_PREPARE_NOOP')
+                  sys.exit(0)
+              phase = 'refetch'
+              revisions = [git('rev-parse', '--verify', 'HEAD')]
+              for key in ('CI_BASE_SHA', 'CI_HEAD_SHA', 'GITHUB_SHA'):
+                  value = os.environ.get(key, '')
+                  if value:
+                      if not re.fullmatch(r'[0-9a-fA-F]{40}', value):
+                          raise ValueError('revision')
+                      revisions.append(value)
+              phase = 'cached-ref-enumeration'
+              cached = collect_refs(git)
+              cached_ids = list(dict.fromkeys(oid for oid, _ in cached))
+              print('CHECKOUT_HYDRATION_ROOTS requested=' + str(len(set(revisions))) +
+                    ' cached_refs=' + str(len(cached)) + ' cached_objects=' + str(len(cached_ids)))
+              phase = 'refetch'
+              fetch = ['fetch', '--refetch', '--no-filter', '--no-tags', '--no-recurse-submodules',
+                       '--no-auto-maintenance', '--no-write-commit-graph']
+              refspecs = ['origin', '+refs/heads/*:refs/remotes/origin/*',
+                          '+refs/tags/*:refs/tags/*', *dict.fromkeys(revisions + cached_ids)]
+              if git('rev-parse', '--is-shallow-repository') == 'true':
+                  # Establish full ancestry first; a refetch across a shallow boundary can
+                  # still omit blobs already associated with the old shallow tip.
+                  git('fetch', '--unshallow', '--no-filter', '--no-tags',
+                      '--no-recurse-submodules', '--no-auto-maintenance',
+                      '--no-write-commit-graph', *refspecs, auth=True)
+              git(*fetch, *refspecs, auth=True)
+              phase = 'offline-object-proof'
+              object_proof(git, revisions)
+              for revision in revisions:
+                  git('cat-file', '-e', revision + '^{commit}')
+              phase = 'clear-metadata'
+              # Only after successful full fetch AND object proof. Do not delete pack files.
+              for scope in ('--local', '--worktree'):
+                  if scope == '--worktree' and git('config', '--bool', '--get', 'extensions.worktreeConfig', allowed=(0, 1)) != 'true':
+                      continue
+                  for key in ('remote.origin.promisor', 'remote.origin.partialclonefilter', 'extensions.partialClone'):
+                      git('config', scope, '--unset-all', key, allowed=(0, 5))
+              phase = 'materialize'
+              # Both files must remain false even when checkout@v4 disables worktreeConfig.
+              # Force the disable operation to run even if worktree false masks common true.
+              git('-c', 'core.sparseCheckout=true', 'sparse-checkout', 'disable')
+              for config in (dotgit / 'config', dotgit / 'config.worktree'):
+                  if not config.exists():
+                      continue
+                  for key in SPARSE_KEYS:
+                      git('config', '--file', str(config), key, 'false')
+              _, skipped, _ = sparse_state(git, workspace, 'normalized-config')
+              if skipped:
+                  git('update-index', '--no-skip-worktree', '-z', '--stdin',
+                      input=b'\0'.join(skipped) + b'\0')
+              # Restore only absent required tracked scripts, without -f or source overwrite.
+              deleted = git('ls-files', '--deleted', '-z', raw=True)
+              if deleted.returncode:
+                  raise RuntimeError('deleted index read failed')
+              missing = set(deleted.stdout.split(b'\0'))
+              restore = [name.encode() for name in REQUIRED_SCRIPTS if name.encode() in missing]
+              if restore:
+                  git('checkout-index', '-z', '--stdin', input=b'\0'.join(restore) + b'\0')
+              dirty_sparse, _, readable = sparse_state(git, workspace, 'after')
+              tracked = git('ls-files', '-z', '--', *REQUIRED_SCRIPTS, raw=True)
+              if tracked.returncode:
+                  raise RuntimeError('required index read failed')
+              tracked_names = set(tracked.stdout.split(b'\0'))
+              if any(name.encode() in tracked_names and not present
+                     for name, present in zip(REQUIRED_SCRIPTS, readable)):
+                  raise RuntimeError('tracked required script unreadable')
+              if dirty_sparse:
+                  raise RuntimeError('sparse normalization incomplete')
+              print('CHECKOUT_PREPARE_REPAIRED')
+          except Exception:
+              # Fixed, bounded diagnostics; never echo a command, URL, config or token.
+              print('CHECKOUT_PREPARE_FAILED phase=' + phase, file=sys.stderr)
+              sys.exit(1)
+          PY
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Verify complete checkout without authentication or lazy fetching
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 -B - <<'MATERIALIZATION'
+          import os
+          from pathlib import Path
+          import subprocess
+
+          # Shared materialization diagnostics (kept identical in bootstrap and verifier).
+          REQUIRED_SCRIPTS = ('.github/scripts/ci_checkout_verify.py', '.github/scripts/ci_doc_route.py',
+                              '.github/scripts/test_ci_doc_route.py', '.github/scripts/run_required_tests.py')
+          SPARSE_KEYS = ('core.sparseCheckout', 'core.sparseCheckoutCone', 'index.sparse')
+
+
+          def sparse_state(git, root, label):
+              flags = []
+              fields = []
+              for scope, config in (('effective', None), ('common', root / '.git/config'),
+                                    ('worktree', root / '.git/config.worktree')):
+                  for key, name in zip(SPARSE_KEYS, ('sparse', 'cone', 'index')):
+                      args = ['config'] + (['--file', str(config)] if config else [])
+                      result = git(*args, '--bool', '--get', key, raw=True)
+                      if result.returncode not in (0, 1):
+                          raise RuntimeError('sparse config read failed')
+                      enabled = result.stdout.strip() == b'true'
+                      flags.append(enabled)
+                      fields.append(scope + '_' + name + '=' + str(int(enabled)))
+              entries = git('ls-files', '-t', '-z', raw=True)
+              if entries.returncode:
+                  raise RuntimeError('index read failed')
+              skipped = [entry[2:] for entry in entries.stdout.split(b'\0') if entry.startswith(b'S ')]
+              extension = git('config', '--bool', '--get', 'extensions.worktreeConfig', raw=True)
+              if extension.returncode not in (0, 1):
+                  raise RuntimeError('extension read failed')
+              fields.append('worktree_extension=' + str(int(extension.stdout.strip() == b'true')))
+              present = []
+              for name in REQUIRED_SCRIPTS:
+                  path = root / name
+                  readable = path.is_file() and path.resolve().is_relative_to(root) and os.access(path, os.R_OK)
+                  present.append(readable)
+              script_fields = ' '.join('script_' + key + '=' + str(int(value)) for key, value in
+                                       zip(('verify', 'route', 'route_test', 'suites'), present))
+              print('CHECKOUT_SPARSE_STATE stage=' + label + ' ' + ' '.join(fields) +
+                    ' skip_worktree=' + str(len(skipped)) + ' required_present=' + str(sum(present)) +
+                    ' required_total=' + str(len(present)) + ' ' + script_fields)
+              return any(flags) or bool(skipped), skipped, present
+          # End shared materialization diagnostics.
+
+          root = Path(os.environ['GITHUB_WORKSPACE'])
+          if root.resolve() != root or Path.cwd() != root:
+              raise SystemExit(1)
+          env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')
+                 and k not in ('CI_REPAIR_TOKEN', 'GITHUB_TOKEN')}
+          env.update(GIT_TERMINAL_PROMPT='0', GIT_ALLOW_PROTOCOL='', GIT_NO_LAZY_FETCH='1',
+                     GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
+          def git(*args, raw=False):
+              result = subprocess.run(['git', '-c', 'protocol.allow=never', *args], cwd=root,
+                                      env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      timeout=30, check=False)
+              if raw:
+                  return result
+              if result.returncode:
+                  raise RuntimeError('diagnostic git failed')
+              return result.stdout.decode()
+          try:
+              sparse_state(git, root, 'after-checkout')
+          except Exception:
+              print('CHECKOUT_SPARSE_DIAGNOSTIC_FAILED')
+              raise SystemExit(1)
+          MATERIALIZATION
+          python3 -B .github/scripts/ci_checkout_verify.py
       - name: Determine documentation-only routing
         id: route
         env:

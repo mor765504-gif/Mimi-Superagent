@@ -87,16 +87,34 @@ def _error(msg_id, code, message):
 
 
 def handle_message(msg, source):
-    msg_id, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+    if not isinstance(msg, dict):
+        return _error(None, -32600, "invalid request")
+    if "id" not in msg:
+        return None
+    msg_id, method, params = msg.get("id"), msg.get("method"), msg.get("params", {})
+    if not isinstance(method, str):
+        return _error(msg_id, -32600, "method must be a string")
+    if not isinstance(params, dict):
+        return _error(msg_id, -32602, "params must be an object")
     if method == "initialize":
         return _result(msg_id, {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
                                 "serverInfo": {"name": "ai-daily", "version": "0.1"}})
+    if method == "ping":
+        return _result(msg_id, {})
     if method == "tools/list":
         return _result(msg_id, {"tools": TOOL_SPECS})
     if method == "tools/call":
-        name, args = params.get("name"), params.get("arguments") or {}
+        name, args = params.get("name"), params.get("arguments", {})
+        if not isinstance(args, dict):
+            return _error(msg_id, -32602, "arguments must be an object")
         if name not in ("get_ai_daily", "search_ai_daily"):
             return _error(msg_id, -32602, "unknown tool %r" % (name,))
+        if name == "get_ai_daily":
+            valid = not (set(args) - {"date"}) and (args.get("date") is None or isinstance(args["date"], str))
+        else:
+            valid = set(args) == {"query"} and isinstance(args["query"], str)
+        if not valid:
+            return _error(msg_id, -32602, "invalid tool arguments")
         try:
             if name == "get_ai_daily":
                 response = get_ai_daily(source, args.get("date"))
@@ -109,8 +127,6 @@ def handle_message(msg, source):
                                     "isError": True})
         return _result(msg_id, {"content": [{"type": "text", "text": json.dumps(response, ensure_ascii=False)}],
                                 "isError": False})
-    if msg_id is None:
-        return None  # notifications (including notifications/initialized) get no answer
     return _error(msg_id, -32601, "method not found: %s" % method)
 
 

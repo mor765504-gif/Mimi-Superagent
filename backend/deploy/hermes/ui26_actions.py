@@ -45,6 +45,23 @@ def plain_block(block):
     return '\n\n'.join(lines)
 
 
+def plain_record(record):
+    if isinstance(record.get('segments'), list):
+        blocks = {b['block_id']: b for b in record['blocks']}
+        # JavaScript segment offsets count UTF-16 code units, including astral text.
+        content = record['content'].encode('utf-16-le', errors='surrogatepass')
+        parts = []
+        for segment in record['segments']:
+            source = content[segment['start'] * 2:segment['end'] * 2].decode('utf-16-le', errors='surrogatepass')
+            if segment['kind'] == 'ui':
+                text = plain_block(blocks[segment['block_id']])
+                parts.append(text + ('\n' if source.endswith('\n') else ''))
+            else:
+                parts.append(source)
+        return ''.join(parts)
+    return '\n\n'.join([record.get('text', '').strip(), *(plain_block(b) for b in record['blocks'])]).strip()
+
+
 class NativeSessionSender:
     """Concrete protocol adapter using U01's trusted authenticated request port.
 
@@ -133,10 +150,7 @@ class CoreActionService:
                 raise ActionError('ACTION_UNRESOLVED', 'Earlier action outcome must be reconciled first', 409)
             # Read the U13-owned persisted record under the SAME non-reentrant Core
             # lock. Calling blocks.get here would acquire Store._lock twice.
-            persisted = self.store.conn.execute(
-                'SELECT record_json FROM ui26_gu_messages WHERE owner_ref=? AND profile=? AND session_id=? AND message_id=?',
-                (*scope, payload['session_id'], payload['message_id'])).fetchone()
-            record = json.loads(persisted['record_json']) if persisted else None
+            record = self.blocks._read((*scope, payload['session_id']), payload['message_id'])
             block = next((b for b in (record or {}).get('blocks', []) if b['block_id'] == payload['block_id']), None)
             if not block:
                 raise ActionError('BLOCK_NOT_FOUND', 'Original UI block not found', 404)
@@ -196,7 +210,7 @@ class CoreActionService:
         if record is None:
             raise ActionError('BLOCK_NOT_FOUND', 'UI message not found', 404)
         return {'session_id': session_id, 'message_id': message_id,
-                'text': '\n\n'.join([record.get('text', '').strip(), *(plain_block(b) for b in record['blocks'])]).strip()}
+                'text': plain_record(record)}
 
     def channel_text(self, session_id, message_id, identity):
         """Channel adapter/U12 calls before its existing authorized send; no send here."""

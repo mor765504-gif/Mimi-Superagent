@@ -122,3 +122,7 @@ page numbers without rendering. Main XML is capped at 16 MiB, DTDs are refused,
 and extra header/footer/footnote parts are reported as unextracted. No archive
 is unpacked to disk, no external reference is followed, and no new dependency
 or provider is required.
+
+## Compatibility and evidence constraints
+
+Retain PostgreSQL and `/v1/attendance` compatibility while Core and other callers rely on them. Retirement requires consumer migration, observable replacement health and a viable rollback. Update class mappings and teaching-week seeds for a new class or term. Verified codes, resource-unreadable results and ambiguous extraction retain their distinct meanings. Historical deployment and external-document failures remain in the [dated area record](../docs/history/guidance-20261111/nested/original/docs/areas/attendance.md).

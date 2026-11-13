@@ -1,6 +1,81 @@
-# Mimi CLI installed memory foundation
+# Mimi CLI entries
 
-Run from the checkout with Python 3.11+:
+This component has two entry families with different configuration formats and
+ownership. Current integration, acceptance and deployment status lives only in
+[root NEXT](../../docs/program/NEXT.md). Source availability and local fixture
+checks do not establish final real-provider, native UI or production acceptance.
+
+## Mimi-owned product setup and runtime
+
+Use the product runtime's Python environment with the paired backend and frontend
+available. From a source checkout, put the repository root, `core/` and `frontend/`
+on `PYTHONPATH`; a release may instead map the backend under `backend/`.
+The runtime requires the pinned kernel's dependencies as well as the product's
+requirements. The harness does not create a Python environment or install them.
+
+```sh
+python -m deploy.mimi_cli.mimi_harness setup --state-root "$STATE_ROOT" --frontend-root "$FRONTEND_ROOT" --config "$PRODUCT_CONFIG"
+python -m deploy.mimi_cli.mimi_harness status --state-root "$STATE_ROOT" --frontend-root "$FRONTEND_ROOT" --config "$PRODUCT_CONFIG"
+python -m deploy.mimi_cli.mimi_harness start --state-root "$STATE_ROOT" --frontend-root "$FRONTEND_ROOT" --config "$PRODUCT_CONFIG" --port 18260
+```
+
+Set those variables to absolute paths: a private owned state directory, the paired
+frontend containing `server/app.py`, and the private product JSON configuration.
+This product JSON is not the foundation CLI's desired-config schema.
+`setup` verifies the official pinned kernel archive digest, prepares isolated
+kernel/tools, generates private local authority files and writes the initial
+product configuration. Optional `--kernel-source "$KERNEL_SOURCE"` additionally
+checks extracted bytes against the pinned source. Existing config/kernel/authority
+destinations refuse; setup is not an upgrade or repair command.
+
+New product configurations select the existing official DeepSeek route and
+`deepseek-flash`, with `default` and `ai-daily` profiles. Credentials and workspace
+are completed through the local setup page. Newly generated configurations enable
+the adopted GenUI v1.1 entry:
+
+```json
+{
+  "genui_flags": {
+    "incremental_rendering": true,
+    "local_streaming_interaction": true,
+    "motion": true
+  }
+}
+```
+
+Onboarding retains these fields. Ordinary `start` forwards the saved values through
+ProductRuntime to the frontend's `/api/context`; it does not rewrite old product
+configurations to enable them. Existing explicit false values remain disabled.
+Legacy missing keys remain false, and only literal JSON `true` enables a flag.
+The local streaming interaction also requires incremental rendering and its
+runtime capability prerequisites; reduced-motion preference takes priority over
+motion animation. These flags do not alter payload protocols or grant authority.
+
+`start` serves the local setup page until provider configuration is complete,
+then a relaunch starts the owned Core/native-kernel/UI composition. Use the private
+local-password file shown by the entry to sign in. `status` observes setup and
+configuration presence; its `runtime_ready=false` is deliberate and is not a live
+runtime health verdict. Runtime readiness requires successful startup and practical
+checks. Core retains canonical database authority; profiles, provider credentials
+and local authority files remain private runtime state.
+
+Existing installations move to the official route only through explicit migration:
+
+```sh
+python -m deploy.mimi_cli.mimi_harness migrate-official --state-root "$STATE_ROOT" --config "$PRODUCT_CONFIG" --credential-file "$OFFICIAL_CREDENTIAL_FILE" --expected-provider "$CURRENT_PROVIDER" --expected-model "$CURRENT_MODEL" --profiles default ai-daily
+```
+
+Migration checks the expected current provider/model, retains private recovery
+copies and projects only the selected supported profiles. Supported BYOK choices
+remain available; startup does not silently migrate them. A failed projection can
+leave durable migration intent and recovery files for explicit reconciliation or
+rollback. Keep the prior config, credential references and profile backups until
+that reconciliation completes; do not infer provider success from configuration.
+Neither this command nor setup is a full-product backup, restore or uninstall.
+
+## Installed foundation CLI
+
+Run from a trusted checkout or its installed distribution with Python 3.11+:
 
 ```sh
 python -m deploy.mimi_cli install --root /absolute/synthetic-root --config /absolute/desired.json
@@ -20,23 +95,27 @@ failures. Install and observation never extend expiry.
 
 Install creates private directories, config projections, an application payload
 and an inert user unit plan. Its source is the executing CLI's distribution root,
-so a rerun from the installed CLI works without the checkout. It packages only:
+so a rerun from the installed CLI works without the checkout. Exact payload
+allowlists and config-selected domain assets are defined in `payload.py`; the
+foundation includes:
 
 - `core/assisthub_core` Python and SQL code, excluding tests/caches/hidden paths.
 - Two required Core import assets: `travel/airport_timezones.json` and its
   `AIRPORT_DATA_LICENSE.txt`, copied unchanged.
-- The three Python files of `adapters/capability_contracts`, required by the native
+- The declared Python files of `adapters/capability_contracts`, required by the native
   memory provider; no adapter fixtures, accounts or other domain deployment code.
-- Eight CLI module files declared by `payload.CLI_FILES`, excluding tests.
-- Four unmodified native memory plugin files declared by `payload.PLUGIN_FILES`,
+- CLI module files declared by `payload.CLI_FILES`, excluding tests.
+- Unmodified native memory plugin files declared by `payload.PLUGIN_FILES`,
   in `app/deploy/hermes/plugins/mimi_memory` for the installed CLI and in the
   native profile's `plugins/mimi_memory` for actual Hermes discovery.
 
 Core, capability and plugin bytes are copied verbatim; there are no source patches,
 checkout symlinks, whole-repository copies, persona overlays, sessions, .env files,
 real profiles or credential harvesting. The external pinned Hermes interpreter/
-source is reused read-only, not copied into the payload. Other domain assets and
-release packaging remain later gates; this is the installed memory foundation.
+source is reused read-only, not copied into the payload. Config-selected domain
+payloads retain their own supported contracts; their
+presence alone does not prove runtime acceptance. Release packaging and native
+product entry acceptance remain separate from foundation installation.
 
 Owned projections:
 
@@ -106,28 +185,36 @@ Supported host/API/capability controls are the boundary. 0600 and common UID do 
 isolate a hostile same-UID process. The installed local probes exercise native
 remember/correct/forget, next-turn prompt refresh, stale CAS, missing/invalid
 startup/profile mappings, read-only grants, public-socket and cross-scope denials;
-fresh independent acceptance belongs to C1 after source freeze.
+fresh independent acceptance belongs to root on the fixed final candidate.
 
 D09 remains reader-first: minimum reader 1.1 only for capability_outcome-bearing
 responses; omission response1.0/source1.0/socketv1/capability/v1 unchanged. No writer
 cutover, shared version bump or global release acceptance occurs here.
 
-Domain manifests, public extraction, Linux/systemd, release update and recovery
-remain deferred. D08 recovery needs writer-fenced snapshots, declared consumer
+The foundation also exposes `update`, `backup` and `restore`; consult their
+`--help` for required scope arguments. Update uses a backup directory and bounded
+health/readback contracts; `--synthetic-core` is an explicit local test scope.
+Offline `backup --core-only` / `restore --core-only --offline` and `--core-lark`
+cover their declared bytes and consumers, not a running full-product recovery.
+Full operations remain gated by capability checks; unavailable consumers or
+activation must remain blocked/unverified. Do not treat an offline restore as
+permission to activate or resend. Linux/systemd and real external-writer
+acceptance remain separate. Recovery needs writer-fenced snapshots, declared consumer
 state and current-authority reconciliation/quarantine; existing expiries must not
 be extended. Accepted D14 fc71bf7c fixes the existing locked Lark state.json format:
 normal briefs[date] or date:targethash, brief_tests[chat_id], and
 brief_last_success[chat_id] only after nonblank message_id and revision. Pending
 records keep their original card/revision/chat/UUID, timezone-aware first_attempt_at
 and retry_deadline, with 0 < deadline-first <= 1 hour. Missing/future/rollback timing
-or now/last >= deadline refuses; retries change only outcome/at/receipt. Future
-backup/restore must retain exact times and quarantine unknown pending, with no
+or now/last >= deadline refuses; retries change only outcome/at/receipt.
+Backup/restore must retain exact times and quarantine unknown pending, with no
 startup resend or restore TTL extension. Missing legacy bodies remain
 unknown/reconcile, never regenerated/resend. Prior-date unknown is retained and
-does not block a new daily identity. Recovery can use this frozen format later;
-this package does not implement it or change the consumer.
+does not block a new daily identity. The bounded Core+Lark recovery entry uses
+its declared reconciliation/quarantine scope; it does not change that consumer
+format or authorize old-effect replay.
 This package creates no generic persistence, restored-egress authority or receipt
-replay. C1 owns reverts; never overwrite an older business database or remove user
+replay. Root owns reverts; never overwrite an older business database or remove user
 data while reversing generated code/config projections.
 
 ## Inventory-bound uninstall
@@ -142,31 +229,21 @@ writer or unresolved Core socket refuses. Unowned projection changes before the
 operation are allowed; changes during preflight/effects are revision conflicts.
 Directories and lock inodes remain; uninstall never recursively deletes the root.
 
-An explicit host-trusted ownership inventory is required outside the install root.
-The accepted installer saves only partial-failure inventory, not a successful
-ownership receipt. The five-path uninstall package cannot change that installer.
-From an independent trusted distribution matching the installed bytes, an
-administrator can capture immediately after successful installation:
+A host-trusted ownership inventory is required outside the install root.
+Successful install publishes the sibling `<root-name>.ownership.json` receipt;
+successful update refreshes it only after its verification gates. Pass that
+sibling explicitly with uninstall `--inventory`; omission refuses. Publication verifies
+applied projections and revisions under the install fence. Partial-failure
+`rollback-install.json` is a separate failure journal, not successful ownership or
+a data recovery manifest. Keep both kinds of evidence for reconciliation.
 
-```python
-import json
-from pathlib import Path
-from deploy.mimi_cli.config import load_config
-from deploy.mimi_cli.uninstall import capture_inventory
-
-root = Path('/absolute/synthetic-root')
-receipt = capture_inventory(root, load_config('/absolute/desired.json'))
-target = Path('/absolute/ownership.json')  # outside root; trusted private location
-target.write_text(json.dumps(receipt), encoding='utf-8')
-target.chmod(0o600)
-```
-
-Capture rejects edited/missing payload, mismatched owned projections, unresolved
-partial installs and source inside the installed root. It records only generated
-ownership, never unrelated runtime content or credential values. Do not backfill
-old ownership by hashing possibly edited installed source. C1's follow-up hook must
-capture/refresh the receipt at successful install/update; absence today is an
-explicit refusal, not inferred authority. An installed CLI can consume the external
+The installer revalidates prior authenticated ownership rather than blessing
+possibly edited installed bytes. Receipt conflicts, missing trusted ownership or
+unresolved partial installs require explicit reconciliation; do not backfill old
+ownership by hashing possibly edited source. Capture rejects edited/missing
+payload, mismatched owned projections, unresolved partial installs and source
+inside the installed root. It records generated ownership, never unrelated
+runtime content or credential values. An installed CLI can consume the external
 receipt and finishes its command before removing its own modules. Multi-file
 removal is not transactional; a late failure requires operator review. A retained
 projection already stripped of owned fields cannot be silently readopted/retried

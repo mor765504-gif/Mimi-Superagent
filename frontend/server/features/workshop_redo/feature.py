@@ -35,6 +35,12 @@ def register(app):
     def tasks(request):
         return call(request, 'workshop_redo.tasks', {})
 
+    @app.route('GET', PREFIX + '/request-status')
+    def request_status(request):
+        if set(request.query) != {'operation','task_id','request_key'} or any(len(v)!=1 or not v[0] for v in request.query.values()):
+            raise ApiError(400,'INVALID_REQUEST','Operation, task and request key required')
+        return call(request,'workshop_request_status',{k:v[0] for k,v in request.query.items()})
+
     def mutation(request, operation):
         if not isinstance(request.json, dict):
             raise ApiError(400, 'INVALID_REQUEST', 'Expected a JSON object')

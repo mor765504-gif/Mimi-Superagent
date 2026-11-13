@@ -1,10 +1,12 @@
+import {language} from '../../shared/i18n.js';
+const say = (zh, en) => language() === 'en' ? en : zh;
 // Original renderers, markup, mascot and responsive shell remain the UI.
 export const HABITS = Object.freeze({
   p1: 'off_peak_browsing_enabled',
   p2: 'auto_collect_follow_enabled',
   p3: 'proactive_suggestions_enabled',
 });
-const CONSUMERS = { bili_browse: '刷站', bili_collect: '收藏', bili_follow: '关注', proactive: '主动提议' };
+const CONSUMERS = { bili_browse: ['刷站', 'Browsing'], bili_collect: ['收藏', 'Collecting'], bili_follow: ['关注', 'Following'], proactive: ['主动提议', 'Suggestions'] };
 const states = new WeakMap();
 const DISPLAY_KEY = 'ui26.preferences.display.v1';
 
@@ -37,16 +39,16 @@ function themeApply(ctx, value) {
   const doc = documentOf(ctx);
   doc.documentElement.dataset.theme = value;
   doc.getElementById('theme-ico')?.setAttribute('href', value === 'dark' ? '#i-sun' : '#i-moon');
-  ctx.root.querySelector('[data-act="theme"]')?.setAttribute('aria-label', value === 'dark' ? '切到浅色' : '切到深色');
+  ctx.root.querySelector('[data-act="theme"]')?.setAttribute('aria-label', value === 'dark' ? say('切到浅色', 'Switch to light theme') : say('切到深色', 'Switch to dark theme'));
 }
 function statusText(ctx) {
   const s = state(ctx);
-  if (s.pending) return '正在保存习惯…';
-  if (s.error) return `习惯未保存：${s.error.message}。再次点击可重试。`;
-  if (!s.current) return '习惯尚未读取';
+  if (s.pending) return say('正在保存习惯…', 'Saving habits…');
+  if (s.error) return `${say('习惯未保存', 'Habits not saved')}: ${s.error.message}. ${say('再次点击可重试。', 'Click again to retry.')}`;
+  if (!s.current) return say('习惯尚未读取', 'Habits have not been loaded');
   const waiting = Object.keys(CONSUMERS).filter(name => s.current.consumers?.[name]?.version !== s.current.version);
-  const saved = s.current.version === 0 ? '默认习惯 v0' : `已保存 v${s.current.version}`;
-  return `${saved} · ${waiting.length ? `等待下次消费者读取（${waiting.map(name => CONSUMERS[name]).join('、')}）` : '消费者已读取此版本'}`;
+  const saved = s.current.version === 0 ? say('默认习惯 v0', 'Default habits v0') : `${say('已保存', 'Saved')} v${s.current.version}`;
+  return `${saved} · ${waiting.length ? `${say('等待下次消费者读取', 'Waiting for consumers to read this version')} (${waiting.map(name => say(...CONSUMERS[name])).join(', ')})` : say('消费者已读取此版本', 'Consumers have read this version')}`;
 }
 function paintStatus(ctx) {
   const s = state(ctx), doc = documentOf(ctx);
@@ -111,10 +113,12 @@ export default {
     const Observer = documentOf(ctx).defaultView?.MutationObserver;
     const observer = Observer && new Observer(() => paintStatus(ctx));
     observer?.observe(documentOf(ctx).getElementById('p-body') || ctx.root, { childList: true, subtree: true });
+    const localeChanged = () => { paintStatus(ctx); const dark = documentOf(ctx).documentElement.dataset.theme === 'dark'; ctx.root.querySelector('[data-act="theme"]')?.setAttribute('aria-label', dark ? say('切到浅色', 'Switch to light theme') : say('切到深色', 'Switch to dark theme')); };
+    documentOf(ctx).addEventListener?.('mimi:language', localeChanged);
     const unsubscribe = ctx.on('preferences:refresh', () => {
       void reload(ctx).catch(error => { s.error = error; paintStatus(ctx); });
     });
-    return () => { observer?.disconnect(); unsubscribe(); states.delete(ctx); };
+    return () => { documentOf(ctx).removeEventListener?.('mimi:language', localeChanged); observer?.disconnect(); unsubscribe(); states.delete(ctx); };
   },
   actions: {
     async pref(payload, ctx) {

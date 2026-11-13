@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install / activate / roll back the 秘秘 persona runtime (mimi_tavern) for the Hermes
-# profiles default, maint, link-intake. ai-daily is never touched.
+# profiles default, maint, link-intake, frugal, school. ai-daily is never touched.
 #
 #   sh deploy_persona.sh --artifact <build dir> --profiles "default maint link-intake" \
 #        --backup-dir <new dir> [--activate] [--source-ref <git sha>]
@@ -63,7 +63,8 @@ fi
 [ -n "$BACKUP" ] || { echo "--backup-dir is required" >&2; exit 2; }
 [ -e "$BACKUP" ] && { echo "backup dir exists, refusing to overwrite: $BACKUP" >&2; exit 1; }
 for p in $PROFILES; do
-  case "$p" in default|maint|link-intake|school) ;; *) echo "not a 秘秘 profile: $p" >&2; exit 2 ;; esac
+  # Keep this allowlist aligned with build.py CHARACTER_PROFILES.
+  case "$p" in default|maint|link-intake|frugal|school) ;; *) echo "not a 秘秘 profile: $p" >&2; exit 2 ;; esac
   [ -d "$(home_of "$p")" ] || { echo "profile home missing: $(home_of "$p")" >&2; exit 1; }
   [ -f "$ART/$p/bundle.json" ] || { echo "artifact lacks $p" >&2; exit 1; }
   if grep -q '^context:' "$(home_of "$p")/config.yaml" && ! grep -q 'engine: mimi_tavern' "$(home_of "$p")/config.yaml"; then

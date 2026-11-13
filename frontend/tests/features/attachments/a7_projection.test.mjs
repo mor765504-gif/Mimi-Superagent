@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import feature,{getAttachments} from '../../../web/features/attachments/feature.js';
-import {createRuntime} from '../../../.local/rc-a13-source/web/shell/runtime.js';
+import {createRuntime} from '../../../web/shell/runtime.js';
 const REF={source_ref:{surface:'ui26-attachments',session_id:'a',request_key:'k'},revision:'r',sha256:'a'.repeat(64),
  mime:'text/plain',original_name:'original.txt',blob_ref:'blob:test/original',fetched_at:'2026-10-26T00:00:00Z',locators:[],kind:'original'};
 const tick=()=>new Promise(r=>setImmediate(r));

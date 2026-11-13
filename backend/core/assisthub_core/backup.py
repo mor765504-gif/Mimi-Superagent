@@ -135,13 +135,40 @@ def _verify_manifest_blobs(blob_dir, manifest):
     return True
 
 
+def _verify_database_blobs(conn, manifest):
+    """Match the staged DB inventory and its persisted original references.
+
+    Later additive tables are optional for historical snapshots. Source-event
+    references predate those tables and are JSON rather than SQL foreign keys.
+    """
+    shas = {row[0] for row in conn.execute("SELECT sha256 FROM blobs")}
+    if shas != set(manifest["blobs"]):
+        return False
+    for (raw_refs,) in conn.execute("SELECT blob_refs_json FROM source_events"):
+        refs = json.loads(raw_refs)
+        if not isinstance(refs, list):
+            return False
+        if any(not isinstance(ref, dict) or not isinstance(ref.get("sha256"), str)
+               or ref["sha256"] not in shas for ref in refs):
+            return False
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for table, column in (("travel_materials", "blob_sha"),
+                          ("resource_artifacts", "blob_sha"),
+                          ("school_units", "blob_hash")):
+        if table in tables:
+            dependencies = {row[0] for row in conn.execute("SELECT %s FROM %s" % (column, table))}
+            if not dependencies <= shas:
+                return False
+    return True
+
+
 def restore(snapshot_dir, target_db_path, target_blob_dir):
     """Restore into new targets using SQLite's backup API.
 
     Return False for invalid snapshots, existing targets or copy failures.
-    Verify DB integrity, row counts and manifest blob hashes before publishing
-    the DB. Failed attempts remove only their own files; existing targets are
-    never overwritten. Unreferenced snapshot files are ignored.
+    Verify DB integrity, row counts, original dependencies and manifest blob
+    hashes before publishing any target. Failed attempts remove only their own
+    files; existing targets are never overwritten. Unreferenced snapshot files are ignored.
     """
     snapshot_dir = Path(snapshot_dir)
     target_db_path = Path(target_db_path)
@@ -179,7 +206,8 @@ def restore(snapshot_dir, target_db_path, target_blob_dir):
                     src.backup(dst)
                     dst.commit()
                     if (integrity_check(dst) != "ok"
-                            or row_counts(dst) != manifest.get("row_counts")):
+                            or row_counts(dst) != manifest.get("row_counts")
+                            or not _verify_database_blobs(dst, manifest)):
                         return False
                 finally:
                     dst.close()

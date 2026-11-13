@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import client_for
 """Tests for the Core socket server, exercised through the real
 core_protocol.CoreClient (the wire contract lanes actually use)."""
 import json
@@ -41,7 +42,7 @@ class ServerTestCase(unittest.TestCase):
         self.socket_path = os.path.join(self.tmp, "core.sock")
         self.server = srv.CoreServer(self.db_path, self.blob_dir, self.socket_path)
         self.server.start()
-        self.client = p.CoreClient(self.socket_path, timeout=5.0)
+        self.client = client_for(self.server,timeout=5.0)
 
     def tearDown(self):
         self.server.stop()
@@ -126,9 +127,10 @@ class ToolTest(ServerTestCase):
         self.assertEqual(cm.exception.code, "BAD_REQUEST")
 
     def test_registry_stub_is_unavailable_not_implemented(self):
-        result = self.client.tool("get_evidence")
-        self.assertEqual(result["status"], "unavailable")
-        self.assertEqual(result["error"], "not_implemented")
+        with mock.patch.object(srv.registry,'call_tool',side_effect=AssertionError('unmapped dispatch')):
+            with self.assertRaises(p.CoreError) as denied:self.client.tool('get_evidence')
+        self.assertEqual(denied.exception.code,'SERVICE_REJECTED')
+        self.assertIn('unmapped_tool',str(denied.exception))
 
     def test_tool_that_raises_is_unavailable_tool_error_not_internal(self):
         def _boom(name, args, ctx):

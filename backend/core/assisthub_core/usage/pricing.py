@@ -12,7 +12,10 @@ are still NOT reconciled against a live invoice, so every DeepSeek-priced
 record stays capped at "estimated" (see _UNCONFIRMED_PROVIDERS) until the
 controller confirms the numbers against a bill and removes the cap here.
 """
+import math
 from datetime import datetime, timezone
+
+from assisthub_core.contracts import validate_usage_tokens
 
 PRICING_VERSION = "usage-pricing-2026-09-30"
 
@@ -84,6 +87,7 @@ def price(record, table=None, unconfirmed=None):
     table = _TABLE if table is None else table
     unconfirmed = _UNCONFIRMED_PROVIDERS if unconfirmed is None else unconfirmed
 
+    validate_usage_tokens(record)
     out = dict(record)
     tokens_were_estimated = (record.get("raw_usage") or {}).get("estimated_from") is not None
     rates = _lookup(table, record.get("provider"), (record.get("requested_model"), record.get("response_model")))
@@ -99,12 +103,14 @@ def price(record, table=None, unconfirmed=None):
     if "peak" in rates and _is_peak(record.get("provider"), record.get("started_at")):
         rates = rates["peak"]
     cached_tokens = record.get("cached_input_tokens") or 0
-    billed_input = max(0, input_tokens - cached_tokens)
+    billed_input = input_tokens - cached_tokens
     cached_rate = rates["input"] if rates.get("cached_input") is None else rates["cached_input"]
     cost = (billed_input / 1_000_000.0) * rates["input"]
     cost += (cached_tokens / 1_000_000.0) * cached_rate
     cost += (output_tokens / 1_000_000.0) * rates["output"]
 
+    if not math.isfinite(cost) or cost < 0:
+        raise ValueError("calculated usage cost must be finite and nonnegative")
     out["cost_usd"] = round(cost, 8)
     out["pricing_version"] = PRICING_VERSION
     if tokens_were_estimated or record.get("provider") in unconfirmed:

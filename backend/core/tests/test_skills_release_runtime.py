@@ -16,7 +16,10 @@ from adapters.secretary_school.tests.test_skill_candidates import document, Scen
 class TrustedScenarioBoundsTests(unittest.TestCase):
     def test_outer_deadline_preserves_probe_diagnostics_and_replays_once(self):
         from assisthub_core.skills_release import runtime
-        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[2]) as directory:
+        # The probe must have trusted ancestors. A source checkout can live under
+        # a shared scratch root; that is correctly rejected by production code.
+        # Use an owned private fixture location without weakening that check.
+        with tempfile.TemporaryDirectory(prefix='mimi-scenario-probe-', dir=Path.home()) as directory:
             command = Path(directory) / 'probe'
             command.write_text('#!/bin/sh\nexit 1\n'); command.chmod(0o700)
             replayed = []

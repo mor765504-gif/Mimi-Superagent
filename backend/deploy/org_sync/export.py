@@ -20,9 +20,15 @@ import stat
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 MANIFEST = '.org-sync-manifest.json'
+# Resource bounds apply to source files, templates and generated artifact bytes.
+# Deliberately fixed here: untrusted export input cannot raise its own limits.
+MAX_FILE_BYTES = 16 * 1024 * 1024
+MAX_TOTAL_BYTES = 512 * 1024 * 1024
+MAX_TRACKED_FILES = 100000
 ROOTS = frozenset(('adapters', 'attendance', 'bridge', 'core', 'db', 'deploy',
                    'docs', 'engineering', 'finance', 'infra', 'ops',
                    'spec_examples', 'sre', 'tests', '.claude', '.github'))
@@ -32,7 +38,7 @@ TEXT_SUFFIXES = frozenset(('.py', '.pyi', '.js', '.mjs', '.cjs', '.ts', '.tsx', 
     '.json', '.jsonl', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.conf', '.sql',
     '.md', '.txt', '.rst', '.html', '.css', '.sh', '.bash', '.zsh', '.xml', '.svg',
     '.csv', '.tsv', '.service', '.timer', '.socket', '.caddy', '.list', '.patch',
-    '.fragment', '.example', '.sample', '.template', '.cs', '.lock', '.rules', '.env', '.path', '.mmd', '.mmd', '.nft', '.path'))
+    '.fragment', '.example', '.sample', '.template', '.cs', '.swift', '.lock', '.rules', '.env', '.path', '.mmd', '.mmd', '.nft', '.path'))
 EXCLUDES = (
     'deploy/org_sync/**', '.github/workflows/**', 'vps/**', '**/__pycache__/**', '**/*.pyc',
     '**/node_modules/**', '**/.git/**', '**/.env', '**/.env.*', '**/*.pem',
@@ -66,7 +72,7 @@ SECRET = re.compile(
     r'sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{15,})\b|'
     r'\beyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\b', re.I)
 ASSIGNMENT = re.compile(
-    r'''(?ix)(?:[\x22\x27]?(?:[a-z0-9_]*(?:api_key|api_secret|access_token|refresh_token|client_secret|password|passwd|authorization|auth_token|subscription_url)[a-z0-9_]*)[\x22\x27]?\s*[:=]\s*)([\x22\x27])([^\r\n\x22\x27]{8,})\1''')
+    r'''(?ix)(?<![a-z0-9_])(?:[\x22\x27]?(?:[a-z0-9_]*(?:api_key|api_secret|access_token|refresh_token|client_secret|password|passwd|authorization|auth_token|subscription_url)[a-z0-9_]*)[\x22\x27]?\s*[:=]\s*)([\x22\x27])([^\r\n\x22\x27]{8,})\1''')
 OPAQUE = re.compile(r'(?i)\b(?:bearer|basic)\s+[A-Za-z0-9_+/=-]{20,}|'
                     r'(?:postgres(?:ql)?|mysql|redis)://[^\s/]+:[^\s/@]+@')
 SUBSCRIPTION = re.compile(r'(?i)(?:https?://[^\s\x22\x27<>]+/(?:sub(?:scribe|scription)?|api/v1/client/subscribe)[/?][^\s\x22\x27<>]+|(?:ss|ssr|vmess|vless|trojan|hysteria2?)://[^\s\x22\x27<>]+)')
@@ -92,10 +98,12 @@ def digest(data):
 
 
 def safe_path(name):
-    if not isinstance(name, str) or not name or '\\' in name or any(ord(c)<32 for c in name):
+    if (not isinstance(name, str) or not name or '\\' in name or ':' in name or
+            any(ord(c) < 32 or ord(c) == 127 for c in name)):
         raise Refusal('unsafe path')
     p = PurePosixPath(name)
-    if p.is_absolute() or name != p.as_posix() or any(x in ('', '.', '..', '.git') for x in p.parts):
+    if (not p.parts or p.is_absolute() or name != p.as_posix() or
+            any(x in ('', '.', '..') or x.rstrip(' .').casefold() == '.git' for x in p.parts)):
         raise Refusal('unsafe path')
     return p
 
@@ -135,15 +143,63 @@ def email_example(value):
             host.endswith(('.example', '.invalid', '.test', '.example.edu', '.example.com', '.example.org')))
 
 
+def subscription_example(value):
+    """Only reserved/example hosts qualify; query fragments cannot grant an exception."""
+    try:
+        host = (urlsplit(value).hostname or '').lower().rstrip('.')
+    except ValueError:
+        return False
+    return (host in ('example.com', 'example.org', 'example.net', 'example.edu') or
+            host.endswith(('.example', '.invalid', '.test', '.example.com',
+                           '.example.org', '.example.net', '.example.edu')) or
+            bool(re.fullmatch(r'\$\{[a-z0-9_]+\}|<[a-z0-9_]+>|\{\{[a-z0-9_]+\}\}', host)))
+
+
 class Privacy:
     def __init__(self, policy):
+        if not isinstance(policy, dict):
+            raise Refusal('invalid privacy policy')
+        for key in ('allowed_homes', 'exclude_patterns', 'forbidden_patterns', 'forbidden_values',
+                    'public_attribution_emails', 'public_example_emails', 'public_network_addresses'):
+            values = policy.get(key, [])
+            if not isinstance(values, list) or any(not isinstance(v, str) or not v for v in values):
+                raise Refusal('invalid privacy policy list')
         self.policy = policy
         self.replacements = policy.get('replacements', {})
-        if any(not k or not isinstance(v, str) or k == v for k, v in self.replacements.items()):
+        if (not isinstance(self.replacements, dict) or
+                any(not isinstance(k, str) or not k or not isinstance(v, str) or k == v
+                    for k, v in self.replacements.items())):
             raise Refusal('invalid replacement policy')
+        binary = policy.get('public_binary_fixtures', {})
+        literals = policy.get('reviewed_synthetic_literals', {})
+        if not isinstance(binary, dict) or not isinstance(literals, dict):
+            raise Refusal('invalid exact-content policy')
+        for name, value in binary.items():
+            safe_path(name)
+            if not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value):
+                raise Refusal('invalid public fixture digest')
+        for name, values in literals.items():
+            safe_path(name)
+            if not isinstance(values, list) or any(not isinstance(v, str) or not v for v in values):
+                raise Refusal('invalid synthetic literal policy')
+        patterns = policy.get('replacement_patterns', [])
+        if (not isinstance(patterns, list) or
+                any(not isinstance(rule, dict) or not isinstance(rule.get('pattern'), str) or
+                    not isinstance(rule.get('replacement'), str) for rule in patterns)):
+            raise Refusal('invalid replacement pattern policy')
+        try:
+            for pattern in policy.get('forbidden_patterns', []):
+                re.compile(pattern)
+            for rule in patterns:
+                # Compile replacement backreferences too; their exceptions can
+                # contain private policy strings, even when the pattern is valid.
+                re.compile(rule['pattern']).sub(rule['replacement'], '')
+        except (re.error, IndexError):
+            raise Refusal('invalid privacy policy pattern') from None
         self.allowed_homes = set(policy.get('allowed_homes', ['/Users/Shared', '/Users/runner', '/Users/fixture', '/home/mimi', '/home/fixture']))
         self.source_repo = policy.get('source_repository', '')
-        if self.source_repo and not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', self.source_repo):
+        if (not isinstance(self.source_repo, str) or
+                self.source_repo and not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', self.source_repo)):
             raise Refusal('invalid source repository')
 
     def email_public(self, value):
@@ -207,7 +263,7 @@ class Privacy:
             if not example_value(m.group()) and not any(x in m.group().lower() for x in ('fixture', 'example', 'synthetic')):
                 raise Refusal('unknown auth identifier')
         for m in SUBSCRIPTION.finditer(credentials):
-            if not any(x in m.group().lower() for x in ('example.', '.invalid', '${', '<')):
+            if not subscription_example(m.group()):
                 raise Refusal('subscription URL')
         if any(m.group() not in self.allowed_homes for m in HOME.finditer(text)):
             raise Refusal('private home path')
@@ -232,13 +288,23 @@ def excluded(name, policy):
     return any(fnmatch.fnmatchcase(name, pat) for pat in patterns)
 
 
+def read_bounded(path):
+    if path.stat().st_size > MAX_FILE_BYTES:
+        raise Refusal('file size limit')
+    with path.open('rb') as stream:
+        data = stream.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise Refusal('file size limit')
+    return data
+
+
 def read_text(path, name):
     if path.suffix.lower() not in TEXT_SUFFIXES and path.name not in (
         'Dockerfile', 'Makefile', 'LICENSE', 'NOTICE', 'RUN', '.gitignore', '.dockerignore',
         '.gitattributes', 'LICENCE-ACL4SSR', 'COPYING', 'AUTHORS', 'requirements', '.env.example', 'Caddyfile', 'runcaihub-healthcheck', 'SHA256SUMS'):
         raise Refusal('unknown file type')
     try:
-        data = path.read_bytes()
+        data = read_bounded(path)
         if b'\0' in data or any(c < 9 or 13 < c < 32 for c in data):
             raise Refusal('nontext file')
         return data.decode('utf-8')
@@ -256,6 +322,8 @@ def tracked_paths(source, supplied=None):
                                 capture_output=True, check=True)
         names = result.stdout.decode('utf-8').split('\0')
         names = [n for n in names if n]
+    if len(names) > MAX_TRACKED_FILES:
+        raise Refusal('inventory count limit')
     if len(names) != len(set(names)):
         raise Refusal('duplicate tracked path')
     for name in names:
@@ -336,11 +404,31 @@ def export(source, destination, sha, progress, policy, names=None, source_date=N
             if subprocess.run(['git', '-C', str(source), *args], capture_output=True).returncode:
                 raise Refusal('source tracked files are not clean')
     paths = tracked_paths(source, names)
+    if any(PurePosixPath(name).parts[0] in ('backend', 'frontend') for name in paths):
+        raise Refusal('component-relative inventory required')
     if source_date is None and isinstance(progress, list) and names is None:
         source_date = subprocess.check_output(['git', '-C', str(source), 'show', '-s', '--format=%cI', sha], text=True).strip()
     # Excluded private snapshots are never read; included files are checked below.
     stage = Path(tempfile.mkdtemp(prefix='.org-sync-', dir=parent))
     counts = {'exported': 0, 'excluded': 0, 'sanitized': 0, 'templates': 0}
+    sizes = {}
+    total_size = 0
+
+    def write_artifact(name, data, mode=0o644):
+        nonlocal total_size
+        safe_path(name)
+        if len(data) > MAX_FILE_BYTES:
+            raise Refusal('file size limit')
+        new_size = total_size - sizes.get(name, 0) + len(data)
+        if new_size > MAX_TOTAL_BYTES:
+            raise Refusal('total size limit')
+        target = stage/name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        target.chmod(mode)
+        sizes[name] = len(data)
+        total_size = new_size
+
     try:
         for name in paths:
             stop_check()
@@ -355,7 +443,7 @@ def export(source, destination, sha, progress, policy, names=None, source_date=N
             f = checked_file(source, name)
             public_binary = policy.get('public_binary_fixtures', {}).get(name)
             if public_binary:
-                raw = f.read_bytes()
+                raw = read_bounded(f)
                 if digest(raw) != public_binary:
                     raise Refusal('public fixture hash changed')
                 # Binary exceptions are exact-content reviewed, never globs.
@@ -376,7 +464,7 @@ def export(source, destination, sha, progress, policy, names=None, source_date=N
                     if not example_value(match.group(2)):
                         refuse_match('ASSIGNMENT (unknown credential literal)', match)
                 for match in SUBSCRIPTION.finditer(credentials):
-                    if not any(x in match.group().lower() for x in ('example.', '.invalid', '${', '<')):
+                    if not subscription_example(match.group()):
                         refuse_match('SUBSCRIPTION', match)
                 text = privacy.sanitize(raw)
                 if name == 'adapters/flight_compare/tests/test_profile.py':
@@ -387,32 +475,23 @@ def export(source, destination, sha, progress, policy, names=None, source_date=N
                 privacy.scan(text, name)
                 counts['sanitized'] += int(text != raw)
                 data = text.encode('utf-8')
-            target = stage / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-            target.chmod(0o755 if f.stat().st_mode & 0o111 else 0o644)
+            write_artifact(name, data, 0o755 if f.stat().st_mode & 0o111 else 0o644)
             counts['exported'] += 1
         for name, template in sorted(REPLACED.items()):
-            text = (HERE/'templates'/template).read_text(encoding='utf-8')
+            text = read_text(checked_file(HERE, 'templates/'+template), template)
             privacy.scan(text)
-            target = stage/name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding='utf-8')
-            target.chmod(0o644)
+            write_artifact(name, text.encode('utf-8'))
             counts['templates'] += 1
         progress_text = privacy.sanitize(progress_document(progress, sha, source_date))
         privacy.scan(progress_text)
-        path = stage/'docs/program/SYNC_PROGRESS.md'
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(progress_text, encoding='utf-8')
-        report = stage/'docs/program/SYNC_REPORT.json'
-        report.write_bytes(canonical_json({'source_sha': sha, 'counts': counts}))
+        write_artifact('docs/program/SYNC_PROGRESS.md', progress_text.encode('utf-8'))
+        write_artifact('docs/program/SYNC_REPORT.json', canonical_json({'source_sha': sha, 'counts': counts}))
         files = {}
         for p in sorted(stage.rglob('*')):
             if not p.is_file():
                 continue
             name = p.relative_to(stage).as_posix()
-            raw = p.read_bytes()
+            raw = read_bounded(p)
             # Mandatory independent final pass over actual artifact bytes.
             if name not in policy.get('public_binary_fixtures', {}):
                 privacy.scan(raw.decode('utf-8'), name)
@@ -421,7 +500,7 @@ def export(source, destination, sha, progress, policy, names=None, source_date=N
         manifest = {'version': 1, 'source_sha': sha, 'files': files}
         payload = canonical_json(manifest)
         privacy.scan(payload.decode())
-        (stage/MANIFEST).write_bytes(payload)
+        write_artifact(MANIFEST, payload)
         validate_tree(stage)
         stop_check()
         # Never replace an existing artifact, even an empty destination directory.

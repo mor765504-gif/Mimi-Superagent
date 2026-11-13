@@ -27,9 +27,11 @@ _UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 class CorePort:
     def __init__(self, client, *, host_ctx, host_client=None, environ=None,
-                 job_enqueue=None):
+                 job_enqueue=None, authority=None):
         self.client, self.host_client = client, host_client
+        self.authority = authority
         self.host = {k: host_ctx[k] for k in ('owner_ref', 'account_ref', 'site_ref')}
+        self.task_scope = host_ctx.get('scope')
         self.chat_ref = host_ctx.get('chat_ref')
         if any(not isinstance(v, str) or not v for v in self.host.values()):
             raise ValueError('Host identity required')
@@ -96,6 +98,12 @@ class CorePort:
     def _read(self, tool, params):
         if tool not in READ_TOOLS:
             raise ValueError('Only named read tools allowed')
+        from assisthub_core.tools.authority import CoreAuthorityProxy
+        authority=self.authority or CoreAuthorityProxy(self.client.socket_path)
+        identity=authority.require(self.client.binding_ref, ('school',tool))
+        if (identity.principal != self.host['owner_ref'] or identity.account != self.host['account_ref'] or
+                (self.task_scope is not None and identity.task_scope != self.task_scope)):
+            raise PermissionError('moodle_current_binding_mismatch')
         self._identities(params)
         response = self.client.tool(tool, copy.deepcopy(dict(params, freshness='cached')))
         if not isinstance(response, dict) or response.get('status') not in ('ok','unknown','empty','unavailable'):

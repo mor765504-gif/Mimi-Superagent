@@ -1,6 +1,6 @@
 # 秘秘并行工程工作流 vNext：设计规范
 
-2026-10-27 路由更正：总控、施工、审查、验收、杂务和接续的模型、推理强度、服务档位均由总控按任务动态指定，无角色默认值。现行规则见 [工程执行原则](../../architecture/PRO_FIRST_ENGINEERING.md#4-current-orchestration)。下文原实验规模、阈值与已发生的结果不因此改写；它们不构成当前模型分配。
+2026-10-27 路由更正：总控、施工、审查、验收、杂务和接续的模型、推理强度、服务档位均由总控按任务动态指定，无角色默认值。现行规则见 [工程执行原则](../../../AGENTS.md#routing-recovery-and-continuity)。下文原实验规模、阈值与已发生的结果不因此改写；它们不构成当前模型分配。
 
 状态：DESIGN_APPROVED。用户已以“通过”批准；未实现、未跑性能实验、未改变现有权限。来源代号见 SOURCES.md。实施接线见 CONTROL.md、CONTRACTS.md 与 IMPLEMENTATION.md。
 

@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 """Offline I0 visibility/preflight contracts; no sockets/providers."""
 import copy
 import json
@@ -23,8 +24,10 @@ class VisibilityTests(unittest.TestCase):
             self.assertEqual(tools.EXPOSED_TOOLS.count(name), 1)
 
     def dispatcher(self, enabled):
-        d = mcp.CoreDispatcher('/synthetic/unused')
-        d.client.tool = lambda n, a: {'data': {'capabilities': {'moodle_gateway': enabled}}}
+        d = mcp.CoreDispatcher('/synthetic/unused',binding_ref='trusted-synthetic-ref')
+        d.client.tool_discovery = lambda: [n for n in mcp.EXPOSED_TOOLS if enabled or n not in TOOL_NAMES]
+        d.client.tool = lambda n,a: {'data': {'capabilities': {'moodle_gateway': enabled}}}
+        d.call = lambda n,a: d.client.tool(n,a)
         return d
 
     def names(self, dispatcher):
@@ -41,7 +44,8 @@ class VisibilityTests(unittest.TestCase):
         d=self.dispatcher(True)
         d.client.tool=Mock(return_value={'data':{'capabilities':{'moodle_gateway':True}}})
         self.names(d)
-        d.client.tool.assert_called_once_with('get_system_overview',{})
+        # Discovery uses the dedicated current-authority projection.
+        d.client.tool.assert_not_called()
         d.client.tool.reset_mock()
         mcp.handle_message({'id':2,'method':'tools/call','params':{'name':'get_tasks','arguments':{}}},d)
         d.client.tool.assert_called_once_with('get_tasks',{})
@@ -49,25 +53,24 @@ class VisibilityTests(unittest.TestCase):
     def test_unreachable_host_hides_tools_and_rejects_calls(self):
         d = self.dispatcher(True)
         d.client.tool = lambda *a: (_ for _ in ()).throw(RuntimeError('offline'))
+        d.client.tool_discovery=lambda: (_ for _ in ()).throw(RuntimeError('offline'))
         self.assertFalse(set(TOOL_NAMES) & self.names(d))
         for name in TOOL_NAMES:
             response=mcp.handle_message({'id':2,'method':'tools/call','params':{'name':name}},d)
-            self.assertEqual(response['error']['code'],-32602)
+            self.assertTrue(response['result']['isError'])
 
-    def test_unconfigured_old_and_non_boolean_hosts_hide_and_reject_five(self):
+    def test_current_discovery_hides_denied_tools_and_call_rechecks_core(self):
         from unittest.mock import Mock
-        for capabilities in ({}, {'moodle_gateway': False}, {'moodle_gateway': 'true'},
-                             {'moodle_gateway': 1}, {'moodle_gateway': None}):
-            with self.subTest(capabilities=capabilities):
-                d = self.dispatcher(False)
-                d.client.tool = Mock(return_value={'data': {'capabilities': capabilities}})
-                self.assertFalse(set(TOOL_NAMES) & self.names(d))
-                for name in TOOL_NAMES:
-                    response = mcp.handle_message({'id': 2, 'method': 'tools/call',
-                                                  'params': {'name': name}}, d)
-                    self.assertEqual(response['error']['code'], -32602)
-                self.assertTrue(all(call.args == ('get_system_overview', {})
-                                    for call in d.client.tool.call_args_list))
+        d=self.dispatcher(False)
+        d.client.tool_discovery=Mock(return_value=[n for n in mcp.EXPOSED_TOOLS if n not in TOOL_NAMES])
+        d.client.tool=Mock(side_effect=RuntimeError('current permission denied'))
+        self.assertFalse(set(TOOL_NAMES)&self.names(d))
+        d.client.tool_discovery.assert_called_once_with()
+        for name in TOOL_NAMES:
+            response=mcp.handle_message({'id':2,'method':'tools/call','params':{'name':name}},d)
+            self.assertTrue(response['result']['isError'])
+        self.assertEqual(d.client.tool.call_count,len(TOOL_NAMES))
+        d.client.tool_discovery.assert_called_once_with()
 
     def test_schemas_match_existing_gateway_and_legacy_hidden(self):
         from adapters.moodle_gateway.mcp_server import TOOLS
@@ -78,7 +81,7 @@ class VisibilityTests(unittest.TestCase):
 
     def test_overview_reports_host_binding_without_session(self):
         from datetime import datetime, timezone
-        ctx=registry.ToolContext(lambda:None,{},now=lambda:datetime.now(timezone.utc),moodle_gateway=object())
+        ctx=registry.ToolContext(lambda:None,{},now=lambda:datetime.now(timezone.utc),moodle_gateway=object(), **trusted_tools())
         with patch.object(registry,'_component_health_rows',return_value=[]), patch.object(registry,'_source_data_times',return_value={}), patch.object(registry,'_get_system_overview',return_value={'data':{}}):
             ctx.reader=lambda: type('Reader',(),{'close':lambda s:None})()
             self.assertIs(registry._dispatch_get_system_overview({},ctx)['data']['capabilities']['moodle_gateway'],True)

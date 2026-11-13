@@ -94,3 +94,22 @@ test('concurrent clicks during history load issue one command; stale refresh can
   assert.equal(posts,1);
   await s.controller.sync(true); assert.equal(s.controller.snapshot('s-a','71').version,2);
 });
+
+test('language repaint keeps pending feedback request and diagnostic detail', async()=>{
+  let posts=0;
+  const s=setup(async()=>({feedback:[row()]}));
+  const attrs={}; const note={textContent:''};
+  const button={dataset:{id:'ui-same',v:'up'},setAttribute:(k,v)=>{attrs[k]=v;},closest:()=>({querySelector:()=>note})};
+  s.controller = createFeedbackController({auth:{authenticated:true,principal:'a',profile:'p',allowed_sessions:['s-a']},
+    root:{querySelectorAll:()=>[button]},prototype:{get:n=>s.state[n]},ui:{toast:()=>{}},emit:()=>{},
+    http:async(url,options)=>{if(url.includes('/request?')) throw Error('diagnostic-原文'); if(!options)return {feedback:[row()]};posts++;throw Error('lost');}}, {requestKey:()=> 'same-key'});
+  globalThis.document={documentElement:{lang:'zh-CN'}};
+  try {
+    await s.controller.sync();await s.controller.rate({id:'ui-same',value:'up'});
+    assert.match(note.textContent,/保存结果待确认：diagnostic-原文/);
+    const command=s.controller.snapshot('s-a','71').command;
+    globalThis.document.documentElement.lang='en';s.controller.paint();
+    assert.equal(note.textContent,'Save outcome pending: diagnostic-原文');
+    assert.equal(s.controller.snapshot('s-a','71').command,command);assert.equal(posts,1);
+  } finally {delete globalThis.document;}
+});

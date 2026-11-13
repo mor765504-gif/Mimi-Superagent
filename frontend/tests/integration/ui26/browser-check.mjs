@@ -1,5 +1,5 @@
 // Actual candidate UI + actual app/Core/P5, with explicitly synthetic native HTTP.
-import { expectedFeatures, mountedExpression } from './expected_features.mjs';
+import { expectedFeatures, mountedExpression, registeredInventoryExpression, requiredMountedExpression } from './expected_features.mjs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile, readdir } from 'node:fs/promises';
@@ -11,7 +11,7 @@ const state=await mkdtemp(path.join('/tmp','u26-browser-'));
 const profile=await mkdtemp(path.join('/tmp','u26-chrome-'));
 const python=process.env.UI26_PYTHON||'/private/tmp/ui26-i0-a5-runtime/bin/python';
 const chrome=process.env.CHROME_BIN||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const processes=[],logs={},checks=[],exceptions=[],consoleErrors=[];
+const processes=[],logs={},checks=[],exceptions=[],consoleErrors=[],networkRequests=[];
 const childEnv=Object.fromEntries(['PATH','LANG','LC_ALL','TZ','TMPDIR'].filter(key=>process.env[key]).map(key=>[key,process.env[key]]));
 Object.assign(childEnv,{HOME:path.join(state,'home'),HERMES_HOME:path.join(state,'hermes'),PYTHONNOUSERSITE:'1',PYTHONDONTWRITEBYTECODE:'1'});
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -48,7 +48,7 @@ try{
  socket=new WebSocket(pages.find(p=>p.type==='page').webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',reject,{once:true});});
  let id=0;const pending=new Map();
- socket.addEventListener('message',event=>{const m=JSON.parse(event.data);if(m.id){const p=pending.get(m.id);pending.delete(m.id);if(p)m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result);}else if(m.method==='Runtime.exceptionThrown')exceptions.push(m.params.exceptionDetails);else if(m.method==='Runtime.consoleAPICalled'&&m.params.type==='error')consoleErrors.push(m.params.args.map(x=>x.value??x.description));});
+ socket.addEventListener('message',event=>{const m=JSON.parse(event.data);if(m.id){const p=pending.get(m.id);pending.delete(m.id);if(p)m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result);}else if(m.method==='Network.requestWillBeSent')networkRequests.push(m.params.request.url);else if(m.method==='Runtime.exceptionThrown')exceptions.push(m.params.exceptionDetails);else if(m.method==='Runtime.consoleAPICalled'&&m.params.type==='error')consoleErrors.push(m.params.args.map(x=>x.value??x.description));});
  cdp=(method,params={})=>new Promise((resolve,reject)=>{const key=++id;pending.set(key,{resolve,reject});socket.send(JSON.stringify({id:key,method,params}));});
  evaluate=async expression=>{const r=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
  await cdp('Runtime.enable');await cdp('Page.enable');await cdp('Network.enable');
@@ -66,17 +66,24 @@ try{
     if(!await evaluate("!document.querySelector('#mimi-overview').open && !document.querySelector('#app').inert"))throw Error('Overview did not release workspace');
   }
 
- await check('exact intended browser module set mounts together',mountedExpression(expected.browser));
+ await check('complete registered inventory: 28 browser / 30 server / 41 with aliases',registeredInventoryExpression(expected));
+ await check('ordinary cold boot mounts eight modules including Today',mountedExpression(['approval','attachments','groups','gu_actions','gu_renderer','notifications','target_role','mimi_today_brief']));
+ checks.push({name:'ordinary cold boot starts zero enterprise requests or bundles',status:networkRequests.some(url=>/\/api\/features\/enterprise_|\/web\/features\/enterprise_|\/web\/shell\/enterprise\.js/.test(url))?'FAIL':'PASS',actual:networkRequests.filter(url=>/\/api\/features\/enterprise_|\/web\/features\/enterprise_|\/web\/shell\/enterprise\.js/.test(url))});
  await check('original visual shell remains',`!!document.querySelector('#mimi-body') && !!document.querySelector('#composer')`);
+ // Use existing panel/Today entries to demand the owners, never preload them.
+ await evaluate(`window.ui26.ctx.dispatch('panel').then(()=>window.ui26.ctx.dispatch('nav-today')).then(()=>true)`);
+ await check('Today navigation mounts its required owners',requiredMountedExpression(['mimi_today_brief','mimi_tasks','mimi_goals','mimi_feed_source','mimi_feed_state']));
  await check('Today feed/tasks/goals coexist after owner render wrappers',`!!document.querySelector('[data-feed-source]') && !!document.querySelector('[data-mimi-goals]') && !!document.querySelector('[data-act="tracking-refresh"]')`);
  await writeFile(path.join(out,'initial-dom.html'),await evaluate('document.documentElement.outerHTML'));
  await shot('desktop-today.png');
  await evaluate(`window.ui26.ctx.dispatch('settings').then(()=>true)`);
  await delay(400); // Existing grid-column transition is 300 ms.
+ await check('settings navigation mounts its required owners',requiredMountedExpression(['connections','preferences']));
  await check('connections and preferences controls are jointly accessible',`!!document.querySelector('[data-act="connect"]') && !!document.querySelector('[data-act="pref"]')`);
  await check('expanded desktop settings panel is within the viewport',`(()=>{const r=document.querySelector('#panel').getBoundingClientRect();return r.width>200 && r.left>=0 && r.right<=innerWidth+1})()`);
  await shot('desktop-settings.png');
  await evaluate(`window.ui26.ctx.dispatch('view',{id:'org'}).then(()=>true)`);await delay(150);
+ await check('organization navigation mounts its required owners',requiredMountedExpression(['org_formal','org_actual']));
  await check('formal and actual organization controls coexist',`!!document.querySelector('[data-act="orgmode"][data-id="formal"]') && !!document.querySelector('[data-act="orgmode"][data-id="actual"]')`);
  await evaluate(`window.ui26.ctx.dispatch('orgmode',{id:'actual'}).then(()=>true)`);await delay(80);
  await shot('desktop-actual-org.png');
@@ -98,7 +105,7 @@ finally{
  for(const [name,log]of Object.entries(logs))await writeFile(path.join(out,name+'.log'),log);
  const sourceAfter=await sources();
  if(JSON.stringify(sourceBefore)!==JSON.stringify(sourceAfter))failure=(failure||'')+' source changed during browser verification';
- const report={boundary:'REAL_APP_CORE_P5_WITH_EXTERNAL_PROTOCOL_FIXTURES',childEnvironmentKeys:Object.keys(childEnv),sourceBefore,sourceAfter,checks,exceptions,consoleErrors,failure,state,profile};
+ const report={boundary:'REAL_APP_CORE_P5_WITH_EXTERNAL_PROTOCOL_FIXTURES',childEnvironmentKeys:Object.keys(childEnv),sourceBefore,sourceAfter,checks,exceptions,consoleErrors,networkRequests,failure,state,profile};
  await writeFile(path.join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
  console.log(JSON.stringify({checks,exceptions:exceptions.length,failure,out},null,2));
  if(failure||checks.some(x=>x.status==='FAIL')||exceptions.length||consoleErrors.length)process.exitCode=1;

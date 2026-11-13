@@ -2,6 +2,54 @@
 
 秘秘 / 工坊的独立 UI 对接工程。范围是原有 **36 项用户功能**：11 项已有能力接线，22 项补充逻辑，3 项新增领域能力；另设 1 条生成式 UI 注入线，共 **26 条施工线**。
 
+## Canonical source and paired exports
+
+This directory is the canonical frontend source in `assisthub`. The preserved
+`incoming/` snapshots are migration provenance. Historical UI26 guidance below
+retains its original evidence scope.
+
+From this directory, source-layout checks select the repository-root backend
+explicitly with `UI26_BACKEND=..`. Paired release exports retain the sibling
+`../backend` default. The explicit `--backend` argument to `tools/run-ui26.py`
+and `tools/run-ui26-model.py` works in both layouts. No backend copy or symlink
+is required.
+
+```sh
+npm run build
+npm test
+UI26_BACKEND=.. UI26_PYTHON=/absolute/path/to/python npm run start:fixture
+UI26_BACKEND=.. UI26_PYTHON=/absolute/path/to/python \
+  PYTHONPATH="$PWD:$PWD/..:$PWD/../core" npm run test:integration
+```
+
+Core memory preflight checks every state-directory ancestor. On a group-writable
+workspace, use `tools/run-ui26.py --backend .. --state-root /tmp/NEW_PRIVATE_STATE`
+with the same explicit factory/test arguments instead of the fixture script's
+workspace-local state directory.
+
+The private-state launch below was exercised with Python 3.12.16 and canonical
+schema42 using synthetic local bindings.
+
+```sh
+UI26_PYTHON=/absolute/path/to/python
+ui26_state_root="$(mktemp -d /tmp/mimi-ui26.XXXXXX)"
+"$UI26_PYTHON" tools/run-ui26.py --python "$UI26_PYTHON" \
+  --backend .. --state-root "$ui26_state_root" \
+  --factory tests/integration/ui26/isolated_host.py --test-config --port 18261
+```
+
+Use Python 3.11+ with `requirements.txt` installed. For feature checks, select
+this frontend with `UI26_U01_ROOT=$PWD UI26_U13_CANDIDATE=$PWD`, and include the
+frontend, selected backend and its `core/` in `PYTHONPATH`. D03 checks retain
+`D03_BACKEND_ROOT` and `D03_UI_ROOT`. MCP candidate fixtures validate the local
+canonical or paired layout and reject external candidate backend overrides.
+MCP baseline checks still require `MCP_BACKEND_ROOT` explicitly.
+
+The repository-root paired build/export launcher and lifecycle checker are owned
+by the integration package. In particular, `test_join_diagnostic.py` needs
+`tools/check_mcp_lifecycle.py` from that package. Frontend build success alone
+does not establish paired export, deployment or full product acceptance.
+
 ## 当前入口
 
 本批提交预置施工指导、路径归属、固定源引用和 Draft PR。**指导文件准备完成不等于功能实现、接通后端或验收通过。** 本批没有产品实现或生产部署。

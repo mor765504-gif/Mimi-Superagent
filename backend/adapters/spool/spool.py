@@ -25,7 +25,6 @@ import json
 import os
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
 
 from assisthub_core import contracts
@@ -230,7 +229,7 @@ class _SpoolManager:
         return self._lease("recovery", token)
 
     @contextmanager
-    def operation(self, *, token=None):
+    def operation(self, *, token=None, _admitted=False):
         thread = threading.get_ident()
         with self._transition():
             self._healthy()
@@ -238,7 +237,7 @@ class _SpoolManager:
             selected = token if token is not None else (ambient[-1] if ambient else None)
             if selected is not None:
                 self._validate(selected, "writer")
-            elif self._stopped:
+            elif self._stopped and not _admitted:
                 raise SpoolStopped("spool_stopped")
             self._inflight += 1
             self._threads[thread] = self._threads.get(thread, 0) + 1
@@ -250,6 +249,35 @@ class _SpoolManager:
                 with self._transition():
                     self._inflight -= 1
                     self._threads[thread] -= 1
+
+    @contextmanager
+    def publication(self, source):
+        """Serialize capacity observation through durable publication.
+
+        Nested inside operation(), so recovery and stop/join still fence the
+        entire write. Every writer uses this stable per-source kernel lock.
+        """
+        lock = self.root / (".spool-append-%s.lock" % source)
+        flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        created = False
+        try:
+            fd = os.open(str(lock), flags | os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o660)
+            created = True
+        except FileExistsError:
+            fd = os.open(str(lock), flags | os.O_RDONLY)
+        try:
+            if created:
+                os.fchmod(fd, 0o660)
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise InvalidLockToken("spool_publication_lock_not_regular")
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            current = lock.lstat()
+            if (info.st_dev, info.st_ino) != (current.st_dev, current.st_ino):
+                raise InvalidLockToken("spool_publication_lock_inode_changed")
+            yield
+        finally:
+            self.close_fd(fd)
 
     @property
     def stopped(self):
@@ -333,6 +361,7 @@ class FileSpool:
         self.max_files = max_files
         self.max_bytes = max_bytes
         self._last_error = None
+        self._submission_outcome = None
         self.manager = spool_manager(root)
         self.root = self.manager.root
         self.dir = self.root / source
@@ -357,7 +386,8 @@ class FileSpool:
     # -- public API -------------------------------------------------------
     def append(self, envelope, *, token=None):
         with self.manager.operation(token=token):
-            return self._append(envelope)
+            with self.manager.publication(self.source):
+                return self._append(envelope)
 
     def _append(self, envelope):
         """Durably append one envelope. Raises SpoolFull if over capacity;
@@ -401,6 +431,12 @@ class FileSpool:
         return final_path
 
     def drain(self, submit, timeout=None, limit=None, *, token=None):
+        """Drain with a per-callback wait budget when timeout is supplied.
+
+        Timed callbacks retain source/lifecycle leases until they actually
+        finish. A late durable ACK may release its original file after this
+        call returns. Active retries raise SpoolBusy through the same flock.
+        """
         with self.manager.operation(token=token):
             # The root SH fence permits collectors to append concurrently.
             # Serialize consumers per source, including direct library callers
@@ -419,11 +455,18 @@ class FileSpool:
                 current = lock.lstat()
                 if (info.st_dev, info.st_ino) != (current.st_dev, current.st_ino):
                     raise InvalidLockToken("spool_drain_lock_inode_changed")
-                return self._drain(submit, timeout, limit)
+                if timeout is not None:
+                    from .deadline import timed_drain
+                    # The timed worker owns this descriptor after successful
+                    # start, through callback completion and receipt handling.
+                    owned_fd, fd = fd, None
+                    return timed_drain(self, owned_fd, submit, timeout, limit)
+                return self._drain(submit, limit)
             finally:
-                self.manager.close_fd(fd)
+                if fd is not None:
+                    self.manager.close_fd(fd)
 
-    def _drain(self, submit, timeout, limit):
+    def _drain(self, submit, limit, *, cancelled=None, on_release=None):
         """Submit spooled envelopes oldest-first.
 
         Stops (keeping the current and all later files untouched) on the
@@ -432,7 +475,7 @@ class FileSpool:
         """
         released = 0
         for path in self._envelope_files():
-            if self.manager.stopped:
+            if self.manager.stopped or (cancelled is not None and cancelled.is_set()):
                 break
             if limit is not None and released >= limit:
                 break
@@ -446,22 +489,19 @@ class FileSpool:
                         if not chunk:
                             break
                         chunks.append(chunk)
-                    envelope = json.loads(b"".join(chunks).decode("utf-8"))
+                    original_bytes = b"".join(chunks)
+                    original_info = os.fstat(fd)
+                    envelope = json.loads(original_bytes.decode("utf-8"))
                     contracts.validate_envelope(envelope)
                 finally:
                     self.manager.close_fd(fd)
             except (OSError, ValueError, TypeError, KeyError) as exc:
                 self._last_error = "unreadable spool file %s: %s" % (path.name, exc)
                 break
+            original_key = envelope["idempotency_key"]
+            original_hash = envelope["content_hash"]
             try:
-                if timeout is not None:
-                    with ThreadPoolExecutor(max_workers=1) as pool:
-                        receipt = pool.submit(submit, envelope).result(timeout=timeout)
-                else:
-                    receipt = submit(envelope)
-            except FutureTimeoutError:
-                self._last_error = "submit timed out after %ss for %s" % (timeout, path.name)
-                break
+                receipt = submit(envelope)
             except Exception as exc:  # noqa: BLE001 - deliberately broad: any Core failure stops the drain
                 self.manager._healthy()
                 self._last_error = str(exc)
@@ -469,11 +509,16 @@ class FileSpool:
 
             try:
                 contracts.validate_receipt(receipt)
-                if (receipt["idempotency_key"] != envelope["idempotency_key"]
-                        or receipt["content_hash"] != envelope["content_hash"]):
+                if (receipt["idempotency_key"] != original_key
+                        or receipt["content_hash"] != original_hash):
                     raise ValueError("receipt identity/hash mismatch")
             except (ValueError, TypeError, KeyError) as exc:
                 self._last_error = "invalid receipt for %s: %s" % (path.name, exc)
+                break
+            current = path.lstat()
+            if ((current.st_dev, current.st_ino) != (original_info.st_dev, original_info.st_ino)
+                    or path.read_bytes() != original_bytes):
+                self._last_error = "spool file changed during submission: %s" % path.name
                 break
             status = receipt["status"]
             if status == "rejected":
@@ -487,6 +532,8 @@ class FileSpool:
             _fsync_path(self.dir, self.manager)
             released += 1
             self._last_error = None
+            if on_release is not None:
+                on_release()
         return released
 
     def status(self):
@@ -502,4 +549,5 @@ class FileSpool:
             "dead_letter": len(dead),
             "oldest_age_s": oldest_age_s,
             "last_error": self._last_error,
+            "submission_outcome": self._submission_outcome,
         }

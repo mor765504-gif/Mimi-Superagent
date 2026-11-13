@@ -5,7 +5,7 @@ import {createInterface} from 'node:readline';
 import feature from '../../../web/features/mimi_memory/feature.js';
 
 function bridge() {
-  const child=spawn('python3.11',['-u','tests/features/mimi_memory/retry_bridge.py'],{stdio:['pipe','pipe','inherit']});
+  const child=spawn(process.env.UI26_PYTHON || 'python3.11',['-u','tests/features/mimi_memory/retry_bridge.py'],{stdio:['pipe','pipe','inherit']});
   const pending=[];
   createInterface({input:child.stdout}).on('line',line=>{
     const {resolve,reject}=pending.shift();

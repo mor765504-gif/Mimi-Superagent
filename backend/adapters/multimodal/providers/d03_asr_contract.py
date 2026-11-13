@@ -69,7 +69,7 @@ def transcribe_segments(provider: ASRProvider, segments, *, max_segments: int,
                 start, end, text = item['start_s'], item['end_s'], item['text']
                 if (not isinstance(text, str) or not text.strip() or
                     not ((start is None and end is None) or
-                         (_number(start) and _number(end) and 0 <= start <= end <= segment.duration_s))):
+                         (_number(start) and _number(end) and 0 <= start < end <= segment.duration_s))):
                     raise ValueError('invalid_response')
                 values.append(dict(item))
             status = result.status

@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -454,19 +455,25 @@ def main() -> int:
         log(f"[*] 音频轨 {au.get('codecs')} {(au.get('bandwidth') or 0)//1000}kbps")
         tv = os.path.join(a.out, ".v.m4s")
         ta = os.path.join(a.out, ".a.m4s")
+        video_downloaded = False
         try:
             n1 = download(vs["baseUrl"], tv, a.cookie)
+            video_downloaded = True
             n2 = download(au["baseUrl"], ta, a.cookie)
             log(f"[*] 下载 {n1/1e6:.1f}MB + {n2/1e6:.1f}MB，合并中…")
             ok = mux(tv, ta, video_path)
+            ok = bool(ok and os.path.exists(video_path) and is_mp4(video_path))
         finally:
+            # Move the completed video before temporary-track cleanup. Keep the
+            # failed mux outcome; a silent track is only an extraction fallback.
+            if not ok and video_downloaded and is_mp4(tv):
+                fallback = os.path.join(a.out, "video_noaudio.mp4")
+                os.replace(tv, fallback)
+                log(f"[!] 合并失败，保留视频轨（无音频）：{fallback}")
+                log(f"抽帧：bash scripts/frames.sh {shlex.quote(fallback)} {shlex.quote(a.out)} auto")
             for t in (tv, ta):
                 if os.path.exists(t):
                     os.remove(t)
-        if not ok:
-            log("[!] 合并失败，只留视频轨：直接拷成 video_noaudio.mp4 供抽帧")
-            if os.path.exists(tv):
-                os.replace(tv, os.path.join(a.out, "video_noaudio.mp4"))
     elif how["mode"] == "durl":
         urls = [d.get("url") for d in pd["durl"] if d.get("url")]
         parts = []
@@ -526,7 +533,7 @@ def main() -> int:
         save_danmaku(cid, a.out)
     save_comments(aid, a.out, a.comments, a.cookie)
 
-    log("\n下一步：bash scripts/frames.sh <out>/video.mp4 <out> auto")
+    log(f"\n下一步：bash scripts/frames.sh {shlex.quote(video_path)} {shlex.quote(a.out)} auto")
     return 0
 
 

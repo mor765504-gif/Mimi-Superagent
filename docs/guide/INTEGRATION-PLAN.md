@@ -1,145 +1,114 @@
-# 秘秘全功能集成路线 / Mimi integration roadmap
+# 秘秘当前候选与验收 / Mimi candidate and acceptance
 
-2026-11-04 · Design and coordination baseline / 设计与编排基线。初稿之后已推进本地前端施工，当前实测范围见 [原生前端进展](NATIVE-FRONTEND-PROGRESS.md) / Local frontend implementation has since progressed; see the linked receipt. 生产尚未部署 / No production deployment.当前私有集成仓主线读回为 `7ed2a2ecfa87fd874e339b324308dfe3127ca04a`；此次文档提交不会改变旧测试基线。
+## 2026-11-10 successor implementation / 后续接线改造
 
-This delivery plans integration and provides an illustrated overview and interface proposal. It does not claim implementation, live model tests or deployment. Existing test baselines remain fixed.
+The user authorized implementation of the context/governance proposals against
+`1dd86db66894ecabcd518be1e5cb1aac8d9fc462`, the current `release/mimi-rc-20261105`
+source candidate. The focused [implementation record](../plans/2026-11-10-context-governance-wiring.md)
+links its scope and verification boundaries. This adds source changes and affected
+regressions; it does not replace the retained acceptance table below or mark RC5,
+physical Mac, final sanitized release or production deployment complete.
 
-## 1. 顺序与范围 / Sequence and scope
+Implemented: current-turn memory selection with source/budget reporting, existing
+P6 publication authority mounted in the same product Core and native Skill reads
+for the existing `default` and `ai-daily` profiles,
+source-bound upstream results required in downstream request evidence, and actual
+persona bundle/session observation with in-flight compression continuity. The
+finite installed payload contains the new modules. Memory storage authority,
+sharing policy, persona content, model and compression parameters are retained.
 
-**完整清点一次，先定交互与接口，再按真实用户闭环集成，每包同步测试，最后做整套回归。** 动效、美化、中英文和脱敏准备并行推进，不作为后端接线的串行前置条件。Mac bridge 提前设计，壳在 Web 契约稳定后实施。
+技能发布仍要求真实私有宿主配置、既有确认和场景验证；缺失配置明确 disabled。
+外部 process 对必需依赖输入的消费尚不支持，现于资源预留前明确等待能力，独立任务仍可运行。
+RC5 之后的工具全面按需检索、Skill 全面三级披露和人格内容“三步减法”未提前实施。
+源码测试、固定内核接口测试和未来现场验收继续分别记账；本次没有改写下表中的原始失败、
+未运行或设备受阻记录。
 
-**Inventory once, define interaction and interface contracts, integrate complete journeys, test every package, then regress the full candidate.** Motion, visual refinement, localization and sanitized-export preparation proceed in parallel. Design the Mac bridge early and implement the shell once web contracts stabilize.
+Updated 2026-11-05 (Asia/Shanghai). This is the single current acceptance table. Existing inventory and dated evidence remain linked, not replaced or relabelled as fresh testing.
 
-目标是同一套 Web 产品覆盖个人、资料、执行、部门与运维流程；Mac 壳复用它。非目标：重做已部署搜索与调度插件、另建 Core 数据库、默认放开公网或多用户、自动公开私有历史、以零访问目标阻塞已授权私有施工。
+用户最新目标：在现有成果上完成可实际使用、前后端匹配、完整界面与既有功能、中英文、Mac 候选及脱敏开源发布包。2026-11-05 05:35 +08 开始按 24 小时目标推进，目标截止 2026-11-06 05:35 +08。时间要求不改变通过标准；未运行、失败和受阻保留原状态。
 
-The goal is one web product across personal work, research, execution, departments and operations, reused by Mac. Do not rebuild deployed plugins, add a second Core database, implicitly enable public/multi-user access, publish private history or make zero-access research a prerequisite for private integration.
+Latest objective: complete the existing usable bilingual product, matching frontend/backend, complete existing features, a Mac candidate and an actually validated sanitized open-source package. The 24-hour target ends 2026-11-06 05:35 +08. A deadline is not evidence of acceptance.
 
-## 2. 已有工作与仍缺的证据 / Existing work and missing evidence
+## Candidate and inherited work / 候选与继承成果
 
-| 工作 / Work | 本次核对 / Evidence | 下一步 / Next |
-|---|---|---|
-| 搜索策略 / Search | `assisthub` README 记录 default 已安装，桌面后台单题成功；生产 gateway 搜索请求未独立取证 / Installed; one desktop-backend case, no gateway search receipt | 网页请求的策略标记、实际 search/extract、引用 / Web marker + real tools + citations |
-| 原生调度 / Orchestration | 部署记录保留 `production_api_intake=UNVERIFIED` / API intake unverified | 可信上下文、真实收单、依赖推进、结果回读 / Trusted context + intake + progression + readback |
-| live-host 设计 / Design | 原工作树草案基线 7ed2a2ec；default/maint 优先；工坊/部门另计 / Draft, initial profiles only | 作为接线基础，不当作全功能验收 / Reuse without broadening acceptance |
-| dualhost | b6687045 当前 Mac 短突发多项通过；异常重启 FAIL，后续四项 SKIP / Bounded Mac passes; abrupt recovery failed | 先判定测试宿主或产品启动链责任，修复后定向复验 / Determine ownership, fix, retest |
-| 发布导出 / Release export | 私有仓草稿 [PR #3](https://github.com/mor765504-gif/Mimi-Superagent/pull/3)，已有独立脱敏候选，仍未批准 / Existing independent candidate, unapproved | 复用导出器，补功能保全、视觉、素材与安装检查 / Reuse; close preservation, visuals, media, install gaps |
-| UI 视觉 / Visuals | live-host 工作树存在未提交共享文件修改及已有小尺寸角色图 / Uncommitted shared UI work and optimized role assets | 单 owner 合并，保留现有排布，避免整树提交 / One owner; incremental integration |
+- Primary repository: private `mor765504-gif/Mimi-Superagent`; integration branch `release/mimi-rc-20261105`.
+- Starting candidate: `a4ca6d4b22061a855dc4303f5ad31dcfb7a96ca4`, the unmerged meeting PR #10, including MCP PR #9 at `72f846aaf468fa57d1a68dafe88dcd722fa690d3`. Existing merged UI/material/motion/recovery work is retained.
+- Current runnable paired code baseline: `06f3bf4cec61f090cf7039920bf349ea8336f9cc` (RC3). Earlier `15dea3d6` evidence below stays historical. This monorepo SHA identifies both frontend and Core/host implementation. It includes the owned runtime/native task and approval fixes, mounted finance import/renewal, scoped context/memory/profiles and native cron, preferences/registry/target dispatch, workspace localization/presentation work, owned-socket recovery, Mac lifecycle/login/maintenance and exporter preparation. The running RC was upgraded from `6b3306c7` to this exact source with the same private data. This note does not change the tested source.
+- Not yet on that running baseline: the latest ASR/meeting-audio, typed link import, source inbox, native browser tool bridge/current-chat producer, Workshop delivery/flags, calendar/connection composition, meeting API-session compatibility, semantic finance composition and Mac tool-path completion packages. They remain isolated owner work until C0 combines them. UI regressions observed on RC2 are assigned to the existing workspace owner. Earlier valid evidence is preserved at its actual source, not attributed automatically to the later candidate.
+- `sources.lock.json` records the original import, not the complete current product version. Final delivery must identify the actual paired source, Hermes runtime/plugin version, configuration mode and included/excluded changes.
+- No production deployment or automatic PR merge. Keep original private history private; release uses the existing sanitized exporter into an independent history-free package. Publication review addresses the concrete final artifact.
 
-未逐个读取所有远程分支；仅核对相关草案、部署记录、dualhost 回执、当前开放 PR 和原会话末段。不据此宣称没有任何并行工作。仓库和部署状态分别记录。
+## Fixed decisions / 已定决定
 
-This is a bounded review of the relevant draft, deployment records, dualhost receipts, open PR and recent chat. It is not an exhaustive audit of every branch. Repository state and deployment state remain separate.
+刷站 / feed browsing → `ai-daily`; 文献 / literature → `default`; 转链接 / link conversion → sidebar. Reuse Core, Hermes, adapters, registry, assets and feature inventory. Page visibility never grants tool execution authority. Reducing model-visible tools does not substitute for invocation authorization.
 
-## 3. 施工 DAG 与验收 DAG / Build and acceptance DAGs
+## Current acceptance / 当前唯一验收表
 
-```mermaid
-flowchart TD
-  A[S0 基线与完整清点 / Baseline and inventory] --> B[S1 交互与接口 / Contracts]
-  A --> C[封面与双语内容 / Overview and bilingual content]
-  A --> R[恢复缺陷定责修复 / Recovery repair]
-  A --> X[复用 PR3 脱敏导出 / Reuse sanitized export]
-  B --> D[S2 default/maint 真实闭环 / Live journeys]
-  R --> D
-  B --> M[Mac bridge 设计 / Bridge design]
-  D --> E[S3 各功能包集成 / Feature packages]
-  D --> N[S4 Mac 壳 / Mac shell]
-  M --> N
-  C --> E
-  E --> P[最终导出安装包 / Final export and installer]
-  N --> P
-  X --> P
-  P --> T[对最终导出物三路回归 / Regress final export]
-  T --> F[S5 候选安装、升级、回滚 / Candidate verification]
-  F --> O[具名发布与维护 / Named release and maintenance]
-```
+| ID / Stage | Required observable result / 可观察出口 | Current status / 当前状态 | Owner and next action / 归属及下一步 |
+|---|---|---|---|
+| A1 / Stage 1 | Actual main workspace has consistent navigation, sessions, progress, approvals, results/errors/recovery and visible improvements using existing assets | RC3 actual new UI running: tool activity, responsive header, current Today and empty-workspace actions improved; original document cell viewer remains a separate open operation | C0 real UI receipt; cell-source owner repairs exact remaining flow |
+| A2 / Stage 1 | Browser-originated real conversation, search and dispatch enter intended backend/session; accepted progress, confirmations, citations/artifacts and terminal state return to same workspace | SCOPED REAL PASS at 6b3306c7: dialogue/search/extract, verified file-read job, parent/child manual approve/deny. RC2 15dea3d6 real DeepSeek read_file reply and original verified job/approval readback passed; approval-child exact-summary mismatch remains unverified/WAIT_INPUT | Recheck affected complete journeys on the final combined workspace; retain the failed exact-summary result |
+| A3 / Stage 1 | Reload, session switch and return preserve drafts/ownership/accepted jobs; late responses cannot overwrite selection; no accidental cancellation or duplicate business submission; approvals/results recover | SCOPED PASS: real late A reply, B draft/language and return/reload at 6b3306c7. Upgrade to 15dea3d6 and normal restart retained the same 13 native sessions, 2 tasks, 2 document revisions/import receipts and 3 approval IDs/statuses. Isolated registered-socket SIGKILL recovery passed | Final changed UI/source paths still need their affected recovery checks; old unregistered legacy sockets are not silently deleted |
+| A4 / Stage 1 | Home → finance → home; lazy UI release preserves accepted work and current authorization | RC3 actual new-document bilingual answers and two cited PDF reads passed. Old-document material-cell source buttons remain disabled after reauthorization; draft/language/reentry observed | Dedicated cell-source owner, preserving answer-digest viewer and current C1 authorization |
+| A5 / Stage 1 | Chinese/English operations/errors/states, preserved drafts, desktop/narrow/theme/reduced motion | RC3 actual desktop/narrow UI improved; source-owned public language switch preserves chat draft and a schedule edit in controlled actual App. Final combined state coverage remains scoped | C0 actual RC3 evidence; no arbitrary document.lang screenshot counted as language acceptance |
+| B1 / Stage 2 | Entire retained feature inventory maps to entry, backend, bilingual behavior, authorization and actual result | Implementation combined on RC3; 41-row actual engineering results recorded separately for C0 incorporation. Full acceptance remains OPEN for failed and uncovered operations | Resolve precise remaining runtime/UI/test setup failures, then record final per-feature results |
+| B2 / Stage 2 | Actual Codex, AGY and DSH execute same candidate; common operations cross-checked; other features divided | All three actual CLIs executed frozen 06f3bf4c; 36 planned steps recorded with zero required skips. Eight unresolved failures retained, with exact setup/browser/meeting causes under diagnosis | C0 fixture owners and actual CLI follow-up; no product model substitution or majority override |
+| C1 / Stage 3 | Same UI/backend in installable Mac app; launch/connect/reconnect/recovery, file operations, notifications and required system permissions verified on this Mac | PARTIAL: earlier shell physically opened/reconnected; preparation install/update/rollback, owned local login, strict ad hoc signature and same-home backup/restore passed. Current preparation validates GUI tool paths and real operations. Current physical Mac locked; no final app physical acceptance | Mac owner completes final exported-source package; C0 performs physical UI/file/notification/permission checks after manual unlock |
+| C2 / Stage 3 | Actual sanitized exported package fresh install/config/update/data retention/backup/restore/failure recovery | Actual 06f3 Git inventory/date export scanned successfully with 2,647 files and 7 matched guides; exact exported Mac package validation running. Earlier real 925 read-only restore failure fixed and retested in scoped patched package | Finish current exported package checks; cross-home migration unsupported; no source-history publication |
+| C3 / Stage 3 | Chinese/English illustrated overview, install/first setup/update/backup/recovery/troubleshooting/limits match delivered package; explicit maintenance operations | IN PROGRESS: existing bilingual guides and actual UI imagery retained; final version, install commands and limitations must match final artifact | Update existing guides only; no duplicate overall checklist or indefinite auto-maintenance |
 
-每条施工边同时带一条验收边：输入版本 → 实际操作 → 预期状态 → 权威回读 → 证据。每包验收失败只阻塞其消费者；共享身份、持久化或启动恢复缺陷阻塞依赖它的包。
+Pass Stage 1 and immediately deliver its real entry and evidence. Overall completion requires all retained scope and final artifacts, not PR/module/test counts.
 
-Every build dependency has an acceptance dependency: input revision → action → expected state → authoritative readback → evidence. A failed leaf blocks its consumers; shared identity, persistence or recovery defects block their dependent packages.
+## Ownership and dependencies / 归属与依赖
 
-| 包 / Package | 写集 owner / Owner | 出口条件 / Exit condition |
-|---|---|---|
-| S0 基线 / Baseline | C0 | 固定源 SHA、生产版本/模式、并行工作、容量与访问状态；完整映射表 / Fixed source and live versions, work inventory, capacity/access, coverage map |
-| S1 契约 / Contracts | I0 共享宿主；UX 内容 owner / Host owner and UX owner | 事件、状态、路由、身份、取消/重试、双语 ID 冻结；叶子 fixture 可运行 / Contracts frozen; fixtures usable |
-| S2 首个闭环 / First journeys | Host owner；U01 会话 owner | 登录→选席位→真实回复→刷新；搜索与派工各有证据；恢复通过 / Login, real replies, refresh, proven search/intake, recovery |
-| S3 全功能 / Features | 现有 Uxx owner，每包独立写集 / Existing Uxx owners | 个人、研究、审批/连接、工坊、部门逐包通过 / Each functional group accepted |
-| S4 Mac + 三路 / Mac + test runners | Mac owner；独立测试执行器 / Mac owner and independent runners | 同一候选的关键共同旅程通过；物理 Mac 行为单列 / Common journeys pass on one candidate; physical Mac evidence separate |
-| S5 发布 / Release | Release owner；C0 集成 | 最终导出物验证，安装/升级/回滚、中英材料、已知问题齐备 / Actual export tested; install/upgrade/rollback, docs and known issues ready |
+Existing vNext headless dispatch is reused. Three ready worktrees start at the same base; requested implementation model `gpt-6.1-terra`, effort `xhigh`, tier `default`. Host-reported settings are recorded separately from requested settings. No recursive workers or native subagent orchestration.
 
-全局 VNEXT 文件与全局 dispatch 路径在当前 Mac 缺失；旧 dualhost 有局部 dispatcher。正式施工前由总控恢复/核实适用规则和执行入口，不能声称三路 worker 已运行。本轮只进行了文档/设计准备与只读复核。
+- UI owner: frontend web/shell/styles/index and related UI checks. Reuse daily localization. No server/backend writes.
+- Runtime owner: backend, frontend server and assigned native/MCP fixtures. Reuse C2/C3/C4; preserve current authority and schema. No UI web/root packaging writes.
+- Release owner: root tooling/tests/docs (excluding this table), Mac shell and actual exporter/package preparation. No independent backend or frontend implementation.
+- C0: Git, source combination, this table, actual combined verification, final deliverables. Luna provides read-only floating acceptance at concrete checkpoints; findings return to the implementation owner.
 
-Global VNEXT/dispatch paths are absent on this Mac; the prior dualhost workspace has a local dispatcher. Verify the applicable controller rules and execution entry before construction. No three-runner execution is claimed here.
+Build dependencies: UI and runtime proceed together against existing contracts; release prepares shell/config/export concurrently. Combined workspace acceptance needs UI + runtime. Final Mac/export acceptance uses the same integrated candidate. Codex/AGY/DSH use fixed final inputs and separate state directories. Shared files have one writer.
 
-## 4. 清点表与交互范式 / Inventory and interaction conventions
+User correction: Mimi is a self-owned harness reusing Hermes kernel and Core, not a frontend requiring an independently configured Hermes service. The primary product command owns kernel startup, configuration, state, session/tool/scheduler composition and recovery. Existing live factory / external-host adapters remain compatibility inputs only. Runtime owner publishes the main entry contract in its handoff for Mac/root packaging. Model/provider configuration belongs to Mimi first-run setup; missing configuration is shown accurately and never replaced by fixture success.
 
-复用既有功能 ID、Uxx 工作线、ownership 和 P01–P17 宣传故事。不要把功能数、工作线数和运行时挂载数混为一个数量。
+## Verification and delivery discipline / 验证与交付
 
-Reuse existing feature IDs, Uxx ownership and P01–P17 stories. Feature counts, workline counts and runtime mount counts are different measures.
+During implementation run targeted local checks. At an integrated stage candidate run necessary full CI asynchronously alongside independent real UX/runtime acceptance. First classify a failure as product, environment, test harness, transient service or stale state. Repeat only with a new diagnosis/change; preserve prior failures. Do not weaken gates or make an unrelated CI failure stop every lane.
 
-每行字段 / Required columns：`feature_id, story_id, route, entry, layout, motion_trigger, states, actions, backend_contract, profile, authority, owner, locale_keys, evidence, current_gap, release_scope`。
+Each repair names acceptance ID, concrete blocker and close criterion. Keep original evidence at its exact version/scope; reuse only where applicable. Real provider calls, synthetic collaborators, physical-device checks and production claims are separate. An agent reviewing code is not evidence it executed tests.
 
-清点覆盖首页/总览、侧栏、聊天、资料/引用、任务/审批、工坊/组织、部门、设置/连接、登录/恢复；每个入口还要覆盖键盘焦点、空态、加载、权限拒绝、长文本、窄屏、深色和减少动效。
+Every delivery contains: (1) runnable entry and usable changes, (2) paired versions and included/excluded work, (3) actual screenshots/operation results/necessary records, (4) remaining blocker, impact and next action. Scoped deliverable source and receipts go to corresponding private GitHub PRs. Do not commit credentials, real sessions/databases or private raw logs. Maintenance means explicit update/diagnosis/recovery paths, not indefinite automatic execution.
 
-Cover overview, navigation, chat, materials/citations, tasks/approvals, workshop/organization, departments, settings/connections and login/recovery. Include keyboard focus, empty/loading/denied states, long text, narrow screens, dark mode and reduced motion.
+## Existing inventory and evidence / 既有清单与证据
 
-状态分三层：连接状态（未配置/连接中/在线/断线），任务状态（草稿/排队/执行/等用户/部分完成/完成/失败/取消/未知），角色表情（表现层）。层间不可互相冒充。取消区分“已请求”与“服务确认”；超时不代表失败；丢回执先查账再重试；刷新和换席位必须保留正确草稿及会话归属。
+- [Feature inventory](FRONTEND-INVENTORY.md), [motion inventory](FRONTEND-MOTION-INVENTORY.md), [frontend acceptance](../../frontend/docs/ACCEPTANCE.md).
+- [MCP scoped validation](../plans/2026-11-04-mcp-lifecycle/VALIDATION.md), [meeting scoped validation](../plans/2026-11-05-meetings-authority/VALIDATION.md).
+- [Illustrated Chinese overview](OVERVIEW.zh-CN.md), [English overview](OVERVIEW.en.md), [operations](../OPERATIONS.md), [中文运维](../OPERATIONS.zh-CN.md), [publication](../PUBLICATION.md).
+- [Private-history withdrawal boundary](../PRIVACY-WITHDRAWAL.md), [source backend current entry](../../backend/docs/program/NEXT.md).
 
-Separate connection, task and mascot states. Cancel requested is distinct from cancellation acknowledged. Timeout is not proof of failure; reconcile a lost receipt before retrying. Refresh and seat changes preserve the correct draft and session binding.
+Historical scope includes existing daily, research, memory/persona, external-action, finance/meeting, workshop/organization and client features. Existing zero-access research remains DESIGN_ONLY and does not expand this release. External actions retain their actual approval contract; testability never grants external sending.
 
-动效只由实际状态变化触发；按钮 120–160ms、抽屉 180–240ms 是初始设计建议，需实机调整。角色闲置不持续跳动；读长文和输入时静止；完成表情需真实完成事件；`prefers-reduced-motion` 下取消位移/缩放。英文换行、中文输入法组合态和读屏提示与中文同级验收。
 
-Motion follows actual state changes. Initial design targets are 120–160ms for controls and 180–240ms for drawers, subject to device checks. Avoid continuous mascot motion; keep it still during reading/input. Respect reduced motion. Test English wrapping, Chinese IME composition and screen-reader announcements equally.
+## Current concrete evidence / 当前具体证据
 
-## 5. 全功能工作包 / Functional packages
+- Hermes kernel: official commit c07501ec411b5364e5b12b7258c25a6a4c758545; archive SHA256 400f709e740521c52f78c5af8e1360016319b0d74d633ff7c70fddc473831ba2. Mimi supplies its own state, Core, native API, orchestration, invocation gate and frontend. There is no separate Hermes-service prerequisite.
+- Real provider source cb994e00: local login and C1-owned session creation returned HTTP 200; actual DeepSeek deepseek-flash streamed MIMI_READY to the original session, followed by assistant.completed/run.completed and verified native message IDs. A second actual web_search run returned Python official documentation and a citation. Its attempted web_extract was rejected as a private/internal URL; that extraction is not marked passed. Private raw state, credentials and complete provider transcripts are not published.
+- Source 3270c8cb: fresh private virtual environment, pip dependency check, installed CLI setup/start and original native tool-loop test passed. Progress endpoint returned the actual verified result summary; controlled model responses are explicitly distinct from real provider evidence.
+- CI subject-reentry repair ae25684 / paired 918523b1: local reproduction showed authenticated B context while the old document correctly waited on its recovery button. Test now verifies A retirement/clearance, clicks that button, waits for the new document and retains B readiness, queued-write isolation and false-context checks. Two isolated actual App/Core browser runs and 19 focused checks passed. The remote rerun is a separate pending result.
 
-| 包 / Group | 宣传故事 / Stories | 关键补齐 / Required work |
-|---|---|---|
-| 日常 / Daily | P01 简报 briefs；P17 例程 routines | 真来源、失败/部分状态、真实通知和准确完成表述 / Actual sources, partial/failure states, receipts |
-| 研究 / Research | P02 视频 video；P03 刷站 feeds；P04 搜索 search | 原文/时间/引用、去重与冲突、反馈；网页搜索 hook 取证 / Sources, citations, conflicts, feedback, web hook evidence |
-| 记忆与人设 / Memory | P06 持久记忆 memory；P07 人设 persona | 作用域、版本、撤销、过期；不能因换模型串资料 / Scope, revision, revocation, expiry, model continuity |
-| 外部操作 / External actions | P05 购物 shopping；P09 浏览器接管 takeover；P10 邮件/日历 mail/calendar | 明确批准、同会话交还、去重、真实订单/送达读回 / Approval, same-session handback, dedup and actual receipts |
-| 部门 / Departments | P11 财务 finance；P12 会议 meetings | 真 XLSX 或准确标 JSON；文件转录与直播能力分开 / Real XLSX or accurate JSON label; file vs live transcription |
-| 工坊 / Workshop | P13 组织 organization；P15 模型/配额 model/quota；P16 并行验收 execution | 配置目标清单、权限、独立验收、修复版本、交付 / Configured targets, authority, verification, repair and delivery |
-| 客户端 / Clients | P08 跨端 continuity | 浏览器/物理 Mac；手机和平板若列入发布范围须单独验收 / Browser and physical Mac; mobile/tablet require separate evidence |
-| 研究目标 / Research goal | P14 零访问 zero access | DESIGN_ONLY，独立路线，不阻塞此次私有集成 / Separate research track, not a private-integration blocker |
 
-刷站→ai-daily、文献→default、转链接新增侧栏仍是待决映射；保持清楚标注，先推进已明确的 default/maint，不偷偷决定其余席位权限。未来“所有功能完成”必须按发布范围逐项给证据，缺口不能仅靠移除入口关闭。
+- Real-browser baseline 289ec558: actual UI chat persisted; web_search and web_extract returned the official Python asyncio page. Declaring this host's verified fake-IP range via the existing kernel setting resolved extraction; this setting is host-specific, not a global allow-private switch. [Actual chat](workspace-20261105/real-chat.png), [actual unverified task recovery](workspace-20261105/real-managed-progress.png), [narrow dark layout](workspace-20261105/real-narrow-dark.png). The child tool failure and blocked unattended approval are retained as failures. The final consolidated real-browser runner was not rerun after consolidation; individual observed journeys remain the evidence.
+- Combined source 18cbacff: 65 root checks, build/base frontend checks, finance contract, and MCP node/projection/support/groups/authority passed. The browser join failed on an obsolete English revision label after localization. Source 4226b3c7 fixes that exact expectation, retains the selected revision/identity/resource assertions, and passed the actual App/Core controlled browser join plus 17 focused combined UI checks. Remote CI is tracked separately.
+- Mac source f439510 + 9147a5bc, paired 4226b3c7: owned service lifetime/reconnect, native local login and explicit recoverable configuration update implemented. Nine onboarding checks, four release checks and actual native login into a controlled ProductRuntime passed; assembled private preparation app passes strict ad hoc resource-signature verification. It is not notarized and is not the final sanitized app. C0's UI tool confirmed the Mac is locked; manual unlock was requested for physical file/notification/window acceptance. Independent work continues.
+- Actual export attempt from local Git commit 18cbacff (complete 5,364-entry Git tree inventory) is BLOCKED by one credential-signature and four unknown-literal scan hits. No exported candidate was accepted. The exporter owner is locating exact files and reviewing/sanitizing those concrete hits; final integrated source will be exported again with its authenticated inventory.
 
-Feed→ai-daily, literature→default and a new link-intake sidebar item remain unresolved mappings. Continue default/maint first. Do not silently assign other seats or close functional gaps by hiding their entries.
+## Running checkpoint 15dea3d6 / 当前可体验候选
 
-## 6. Codex / AGY / DSH 测试编排 / Test orchestration
+Current local entry: http://127.0.0.1:18280/login. The detached `15dea3d6` source serves the same private Mimi RC home; the original `6b3306c7` checkout and dated evidence remain preserved. [RC2 observations and exact limits](workspace-20261105/rc2-entry.md). The paired code and official Hermes pin are recorded there. Current preferences/registry/target selection and real native dialogue work; empty tool bubbles, the finance source-viewer binding and narrow-screen header remain actual failures. Stage 1 is not yet closed.
 
-三者是拟用的工程测试执行器。AGY 指 Antigravity，DSH 指 DeepSeek Harness；产品里 AGY 推理网关的离线测试不等于 AGY 已经当测试 agent 跑过。现有 runner 绑定未证明三者统一接通。
+Local full required checks passed on `15dea3d6`: root checks, paired build/base/finance contract and all MCP stages. The last remote run on `5ce75dd7` failed the meetings browser pointer check with `target obscured`; the local pass does not erase that remote failure. Work continues in parallel; the CI owner is making the exact hit/target/viewport diagnostic available in bounded logs before another changed-source run.
 
-These are intended engineering test runners. AGY is Antigravity and DSH is DeepSeek Harness. Offline AGY inference-gateway tests do not establish agent-based testing. The existing runner binding does not establish all three integrations.
+## RC3 runnable checkpoint / 可体验的 RC3
 
-1. 固定同一 candidate SHA、包 hash、用例 ID、预期结果、浏览器/OS/运行时版本；先核实三个 CLI 的可用模式和登录，不覆盖用户模型选择。 / Pin candidate, package hash, case IDs, expected outcomes and environments; verify runner availability without overriding explicit model choices.
-2. 各自独立 worktree、合成账号/会话/状态根和报告目录，源码只读；修复回到唯一 owner。不同执行器不共写一个数据库。 / Separate worktrees, synthetic identities, state roots and results; send fixes to one owner.
-3. 建议分工：Codex 主测契约/回归；AGY 主测交互/探索；DSH 主测长任务/恢复。分工依实际工具能力调整，不虚构浏览器能力。三者都跑共同关键旅程。 / Suggested emphasis: contracts, UX exploration and task recovery respectively, conditional on actual tools; all run critical common journeys.
-4. 共同旅程：登录与撤权；跨席位隔离；真实搜索；真实派工；断线/刷新；取消/重试；附件/引用；审批效果；中英切换；Mac 重连。真实 provider、外部效果和物理设备分别列证据。 / Shared cases cover authentication, isolation, search, dispatch, reconnect, cancellation, artifacts, approvals, localization and Mac recovery.
-5. 一份统一结果矩阵记录 PASS / FAIL / BLOCKED / NOT_RUN；分歧要复现和解释，不以多数投票或换执行器抹掉失败。 / Retain one results matrix; reproduce disagreements rather than majority-vote them away.
-
-回执字段 / Receipt fields：`candidate_sha, artifact_hash, runner, model_observed_or_unknown, environment, case_id, mode, expected, observed, status, evidence_path, failure_owner`。测试代码可以在工程施工中准备；真实模型、外发、支付和生产行为应按具体已授权范围执行，当前设计稿不自动扩大它们。
-
-验证层级 / Verification levels：静态与契约 → 隔离 Core/UI → 真实 provider → 物理设备 → 部署读回 → 生产用户旅程。各层分别验收，不能互相替代。
-
-## 7. Mac、发布与维护 / Mac, release and maintenance
-
-Mac bridge 约定连接建立/恢复、凭据存储、文件选择、麦克风权限、通知、快捷键、窗口恢复、深链和退出语义。UI 不持有基础设施密钥；壳不另起同一 Core 的第二个写者。框架沿用现有栈适配评估后决定，本稿不预先绑定 Electron/Tauri。
-
-Define connection recovery, credential storage, files, microphone permissions, notifications, shortcuts, window restoration, deep links and quit behavior. Avoid infrastructure keys in the UI and a second Core writer. Choose a shell framework after a compatibility spike rather than assuming one now.
-
-发布准备从 S0 并行启动：复用 PR #3 的独立导出器，检查前后端功能保全、配置模板、文档、素材元数据与许可、日志和诊断包、Git 历史隔离。测试最终导出物，不只测试私有工作树。中英 UI、总览、安装、升级、备份恢复、故障排查、已知限制和 release notes 同版维护。
-
-Prepare release export from S0 using PR #3. Check functional preservation, templates, documentation, media metadata/rights, diagnostics and history isolation. Test the actual exported package. Keep UI, overview, install/upgrade, backup/recovery, troubleshooting, limitations and release notes synchronized in both languages.
-
-安装验收包括全新机器、依赖检测、首次配置、升级保留数据、失败回滚、卸载保留/删除的明确选择，以及签名/公证和更新链在选定发行方式下的实测。发布后维护包括兼容矩阵、错误定位、脱敏诊断、备份恢复演练、回归清单和可回滚更新。公开发布前单独确认具体候选，不改变当前私有仓可见性。
-
-Verify clean installation, dependency checks, first-run setup, data-preserving upgrades, failed-upgrade rollback, explicit uninstall data choices and the signing/notarization/update path for the chosen distribution. Maintain compatibility, diagnostics, recovery drills and reversible updates. Public release is a separate decision for a named candidate.
-
-## 8. 证据索引 / Evidence index
-
-- [搜索策略部署与边界 / Search strategy](https://github.com/mor765504-gif/assisthub/blob/main/deploy/hermes/plugins/mimi_search_strategy/README.md)
-- [原生调度部署 / Native orchestration deployment](https://github.com/mor765504-gif/assisthub/blob/main/docs/reports/mimi-orchestration-v1-deployment.md)
-- [独立脱敏导出草稿 / Sanitized export draft](https://github.com/mor765504-gif/Mimi-Superagent/pull/3)
-- [隐私撤回与发布边界 / Publication boundary](https://github.com/mor765504-gif/Mimi-Superagent/blob/7ed2a2ecfa87fd874e339b324308dfe3127ca04a/docs/PRIVACY-WITHDRAWAL.md)
-- 本地只读来源 / Local sources: `Mimi-Superagent-live-host/docs/superpowers/specs/2026-11-03-mimi-ui-live-host-design.md`; `dualhost/control/HANDOFF.md`; `dualhost/control/receipts/desktop-attempt2-smoke.json`; `dualhost/integration/docs/validation/dualhost-20261103/PROMO-GAPS.md`. 这些原稿/回执未从原工作树搬入本交付 / Original drafts and receipts remain with their owners.
+Current running product source is frozen `06f3bf4cec61f090cf7039920bf349ea8336f9cc`, same UI/Core/kernel host, at http://127.0.0.1:18280/login. [Entry and exact limits](workspace-20261105/rc3-entry.md), [actual desktop](workspace-20261105/rc3-welcome-desktop.png), [actual narrow screen](workspace-20261105/rc3-welcome-narrow.png). Real provider delegation reached SATISFIED with valid/verified result, and new synthetic financial documents returned real bilingual answers/citations with PDF readback. The old document cell-source button is a separate observed failure and remains open. Actual Codex/AGY/DSH ran this same source; failed fixture, meeting and browser steps remain tracked individually, not majority-overridden. Stage1 and overall acceptance remain open until the named remaining checks close. Actual source export scanned successfully; current final Mac candidate validation is running, physical UI remains blocked by the locked Mac.

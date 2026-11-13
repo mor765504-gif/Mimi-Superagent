@@ -196,6 +196,30 @@ path.write_text(''.join(f'{kind}:{name}:{permissions}\\n'
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.acl.read_text(), before_acl)
 
+    def test_existing_exact_raw_grant_masked_read_repaired_or_refused(self):
+        for mask in ('---', '--x', '-w-', '-wx'):
+            for unrelated in ('---', 'r--'):
+                with self.subTest(mask=mask, unrelated=unrelated):
+                    self.calls.unlink(missing_ok=True)
+                    acl = ("user::rw-\nuser:assisthub-core:r--\t#effective:---\n"
+                           f"group::{unrelated}\nmask::{mask}\nother::---\n")
+                    self.acl.write_text(acl)
+                    before = self.snapshot()
+                    result = self.run_script(self.target)
+                    if unrelated == 'r--':
+                        self.assert_refused(result)
+                        self.assertEqual(self.acl.read_text(), acl)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        entries = self.acl_entries()
+                        self.assertEqual(entries['mask', ''], 'r' + mask[1:])
+                        self.assertEqual(entries['user', 'assisthub-core'], 'r--')
+                        self.assertEqual(entries['group', ''], unrelated)
+                        self.assertEqual(self.call_list(), [self.expected_call('r' + mask[1:])])
+                        self.assertEqual(self.run_script(self.target).returncode, 0)
+                        self.assertEqual(len(self.call_list()), 1)
+                    self.assertEqual(self.snapshot(), before)
+
     def test_acl_lookup_failure_closed(self):
         self.env["FIXTURE_ACL_ERROR"] = "1"
         self.assert_refused(self.run_script(self.target), exit_code=1)

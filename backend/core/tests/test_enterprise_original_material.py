@@ -12,6 +12,10 @@ class OriginalMaterialTests(unittest.TestCase):
 
     def test_unconfigured_original_never_opens(self):
         f=self.fixture
+        from assisthub_core.enterprise_auth.grants import Grant,AuthoritySnapshot
+        from datetime import datetime,timedelta,timezone
+        snapshot=f.authority.current()
+        f.authority.replace(AuthoritySnapshot(snapshot.principal,True,snapshot.grants+(Grant('customer','owner','owner','enterprise_finance','original_open','execute',datetime.now(timezone.utc)+timedelta(minutes=5),False),)))
         host=CoreClient(f.root/'host.sock')
         context=host.enterprise_access(f.native['selector'])
         self.assertEqual(context['operations']['original_open'],'unconfigured')
@@ -94,6 +98,8 @@ class ActualOriginalMaterialTests(unittest.TestCase):
         deadline=datetime.now(timezone.utc)+timedelta(minutes=20)
         grants=tuple(Grant('customer','owner','owner',kind,obj,action,deadline,False) for kind,obj,action in (
             ('enterprise','context','read'),('financial_document','doc','read'),('financial_document','doc','write')))
+        from deploy.mimi_cli.enterprise_service import FINANCE
+        grants += tuple(Grant('customer','owner','owner','enterprise_finance',op,'execute',deadline,False) for op in FINANCE)
         self.authority=FencedAuthorityPort(AuthoritySnapshot('owner',True,grants),self.server.notification_fence)
         self.bindings.register(self.native,customer='customer',principal='owner',session='session',generation=1,role='owner',authority=self.authority)
         payload={'binding':self.native,'material':self.ref,'action':'read','tool':'parse_document',

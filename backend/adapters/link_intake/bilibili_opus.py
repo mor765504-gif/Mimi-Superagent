@@ -305,8 +305,8 @@ class OpusLeaf:
                 current=select_url(url)
                 if current is None or current[1]!=source_id:raise ValueError('opus_redirect_identity_mismatch')
                 return open_transport(parent.fetcher.transport,url,addresses,deadline)
-        reader=SecureFetcher(self.fetcher.root,resolver=self.fetcher.resolver,transport=SameSource(),clock=self.fetcher.clock,
-            max_bytes=min(self.fetcher.max_bytes,MAX_PAGE),max_redirects=self.fetcher.max_redirects,deadline=self.fetcher.deadline)
+        reader=SecureFetcher(self.fetcher.root,resolver=self.fetcher.resolver, fake_ip_range=getattr(self.fetcher, 'fake_ip_range', None),transport=SameSource(),clock=self.fetcher.clock,
+            max_bytes=min(self.fetcher.max_bytes,MAX_PAGE),max_redirects=self.fetcher.max_redirects,deadline=self.fetcher.deadline,cancel_event=self.fetcher.cancel_event)
         reader.root_identity=self.fetcher.root_identity;os.close(reader._root_fd())
         request=Candidate('opus-internal','web','text/html',None,'locator:opus-internal',end)
         stage=reader.fetch(request,canonical)

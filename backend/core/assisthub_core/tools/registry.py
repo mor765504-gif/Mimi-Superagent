@@ -12,6 +12,8 @@ ctx attributes:
   ctx.memory(operation, args) -> host-bound guarded Context execution; no reader fallback
 """
 import json
+from contextvars import ContextVar
+_brief_selection = ContextVar("brief_selection", default=None)
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -54,13 +56,22 @@ class ToolContext:
     """``command(name, args, now)`` runs a task command through the single writer; only
     Core's server provides it, so read-only callers (tests, fixtures) cannot write."""
 
-    def __init__(self, reader, env, now=None, command=None, *, owner_ref="legacy", scope="shared", moodle_gateway=None, memory=None):
+    def __init__(self, reader, env, now=None, command=None, *, owner_ref="legacy", scope="shared", moodle_gateway=None, memory=None, authority=None, binding_ref=None):
+        self.authority, self.binding_ref = authority, binding_ref
         self.reader = reader
         self.env = env
         self.now = now or (lambda: datetime.now(timezone.utc))
+        from ..store import Store
+        from .authority import GuardedWriter
+        if isinstance(getattr(command, '__self__', None), Store) and authority is not None:
+            command = GuardedWriter(command.__self__, authority, binding_ref)
         self.command = command
         self.owner_ref = owner_ref
         self.scope = scope
+        service = getattr(memory, '_memory_service', None)
+        if service is not None and authority is not None:
+            memory = service.bound_port(owner_ref=owner_ref, scope=scope,
+                invocation_authority=authority, binding_ref=binding_ref)
         self.memory = memory
         self.moodle_gateway = moodle_gateway
 
@@ -124,10 +135,11 @@ def _dispatch_get_system_overview(args, ctx):
         data_times = _source_data_times(conn)
     finally:
         conn.close()
-    result = _get_system_overview(lambda: rows, IMPLEMENTED_TOOLS, now=ctx.now(), data_times=data_times)
-    result['data']['capabilities'] = {'moodle_gateway': ctx.moodle_gateway is not None}
+    result = _get_system_overview(lambda: rows, ctx.authority.tool_names(ctx.binding_ref, IMPLEMENTED_TOOLS), now=ctx.now(), data_times=data_times)
+    result['data']['capabilities'] = {'moodle_gateway': (ctx.moodle_gateway is not None and any(
+        n in ctx.authority.tool_names(ctx.binding_ref, IMPLEMENTED_TOOLS) for n in _moodle_gateway.TOOL_NAMES))}
     for name in _moodle_gateway.TOOL_NAMES:
-        result['data'].setdefault('tools', {})[name] = ctx.moodle_gateway is not None
+        result['data'].setdefault('tools', {})[name] = (ctx.moodle_gateway is not None and name in ctx.authority.tool_names(ctx.binding_ref, IMPLEMENTED_TOOLS))
     return result
 
 
@@ -247,14 +259,23 @@ def _command_dispatcher(name):
             if ctx.memory is None:
                 return make_tool_response(name, 'unavailable', now.isoformat(),
                                           error='memory_current_authority_unavailable')
+            from .authority import AuthorityDenied
+            if (getattr(ctx.memory, 'invocation_authority', None) is not ctx.authority or
+                    getattr(ctx.memory, 'binding_ref', None) != ctx.binding_ref):
+                raise AuthorityDenied('guarded_memory_writer_required')
             receipt = ctx.memory(name, args or {})
             return make_tool_response(name, 'ok', now.isoformat(), data=receipt, freshness_s=0)
         if ctx.command is None:
             return make_tool_response(name, "unavailable", now.isoformat(), error="no_writer_in_this_context")
+        from .authority import GuardedWriter, AuthorityDenied
+        if type(ctx.command) is not GuardedWriter or ctx.command.authority is not ctx.authority or ctx.command.reference != ctx.binding_ref:
+            raise AuthorityDenied('guarded_writer_required')
         try:
             if name in _cases.COMMANDS:
+                ctx.authority.require_tool(ctx.binding_ref, name)
                 receipt = ctx.command(name, args or {}, now, owner_ref=ctx.owner_ref, scope=ctx.scope)
             else:
+                ctx.authority.require_tool(ctx.binding_ref, name)
                 receipt = ctx.command(name, args or {}, now)
         except _tasks.TaskInputError as exc:
             return make_tool_response(name, "unavailable", now.isoformat(), error="bad_request: %s" % exc)
@@ -308,12 +329,57 @@ def _safe(fn):
         return None
 
 
+def _partial_brief(ctx, authorized):
+    # Each provider is gated before opening its own reader. No mixed canonical
+    # snapshot is loaded for this path; existing pure section builders are reused.
+    from . import brief
+    now = ctx.now()
+    def read(name, args=None):
+        if name not in authorized: return None
+        response = call_tool(name, args or {}, ctx)
+        return response if response['status'] != 'unavailable' else None
+    tasks = read('get_tasks'); waiting = read('get_waiting'); schedule = read('get_schedule', {'days':1})
+    actions = read('get_actions'); attendance = read('get_attendance')
+    overview = read('get_system_overview')
+    start, _ = local_day_bounds(now)
+    cost = read('get_ai_cost', {'since':(start-timedelta(days=1)).isoformat(),'until':start.isoformat()})
+    overrides = {}
+    def unavailable(section, permission):
+        overrides[section] = dict(status='unavailable', items=[], error='current_permission_required',
+                                 gaps=[section+': current '+permission+' permission unavailable'])
+    for section, permission in {'tasks':'get_tasks','waiting':'get_waiting','schedule':'get_schedule',
+            'actions':'get_actions','attendance':'get_attendance','system':'get_system_overview',
+            'ai_cost':'get_ai_cost'}.items():
+        if permission not in authorized: unavailable(section, permission)
+    # Canonical interpretation is a mixed source snapshot; do not load it under
+    # a partial source grant. Office uses its existing scoped inbox provider.
+    inbox = read('get_inbox')
+    for section in ('mail','drive'):
+        if inbox is not None: overrides[section] = inbox['data'][section]
+        else: unavailable(section, 'get_inbox')
+    unavailable('interpretation', 'mixed-source interpretation')
+    if 'get_moodle_assignments' not in authorized: unavailable('deadlines', 'get_moodle_assignments')
+    else:
+        overrides['deadlines'] = dict(status='unknown', items=[], gaps=['deadlines: canonical projection unavailable in partial snapshot'])
+    return brief.get_brief(now, None, attendance, overview, cost,
+        task_groups=tasks['data'] if tasks else None,
+        waiting_groups=waiting['data'] if waiting else None,
+        schedule=schedule['data'] if schedule else None, actions=actions,
+        ledger_ever_used=False, section_overrides=overrides)
+
+
 def _dispatch_get_brief(args, ctx):
+    from .authority import BRIEF_INPUTS
+    authorized = set(_brief_selection.get() or ())
+    if len(authorized) != len(BRIEF_INPUTS):
+        return _partial_brief(ctx, authorized)
     now = ctx.now()
     start_today, _ = local_day_bounds(now)
     yesterday = start_today - timedelta(days=1)
 
     try:
+        for dependency in authorized:
+            ctx.authority.require_tool(ctx.binding_ref, dependency)
         conn = ctx.reader()
         try:
             conn.execute("BEGIN")
@@ -424,7 +490,7 @@ def _gateway_dispatcher(name):
 _DISPATCH.update({name: _gateway_dispatcher(name) for name in _moodle_gateway.TOOL_NAMES})
 
 
-def call_tool(name, args, ctx):
+def _call_tool(name, args, ctx):
     if name in (*_cases.COMMANDS, "get_cases") and {"owner_ref", "scope"} & set(args or {}):
         return make_tool_response(name, "unavailable", ctx.now().isoformat(), error="host_bound_case")
     if name in (*_context.COMMANDS, "get_context") and {"owner_ref", "scope"} & set(args or {}):
@@ -443,3 +509,28 @@ def call_tool(name, args, ctx):
         if isinstance(exc, (ServiceRejected, ServiceUnavailable)):
             return make_tool_response(name, 'unavailable', ctx.now().isoformat(), error=str(exc))
         raise
+
+
+def call_tool(name, args, ctx):
+    from .authority import AuthorityDenied
+    try:
+        if ctx.authority is None:
+            raise AuthorityDenied('current_host_authority_required')
+        identity = ctx.authority.require_tool(ctx.binding_ref, name)
+        if (ctx.owner_ref, ctx.scope) != (identity.principal, identity.task_scope):
+            raise AuthorityDenied('tool_context_binding_mismatch')
+        if {'binding_ref', 'profile', 'role', '_meta'} & set(args or {}):
+            raise AuthorityDenied('authority_claim_in_business_arguments')
+        from .authority import BRIEF_INPUTS
+        release_inputs = ctx.authority.tool_names(ctx.binding_ref, BRIEF_INPUTS) if name == 'get_brief' else ()
+        token = _brief_selection.set(tuple(release_inputs)) if name == 'get_brief' else None
+        try:
+            result = _call_tool(name, args, ctx)
+        finally:
+            if token is not None: _brief_selection.reset(token)
+        for dependency in release_inputs:
+            ctx.authority.require_tool(ctx.binding_ref, dependency)
+        ctx.authority.require_tool(ctx.binding_ref, name)
+        return result
+    except AuthorityDenied as exc:
+        return make_tool_response(name, 'unavailable', ctx.now().isoformat(), error=str(exc))

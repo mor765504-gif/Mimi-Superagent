@@ -1,4 +1,9 @@
+from core.tests.authority_fixture import trusted_tools
 import sqlite3
+from types import SimpleNamespace
+from assisthub_core.tools.authority import GuardedWriter
+from assisthub_core.memory_service import _writer_fence
+import threading
 import unittest
 from datetime import datetime, timezone
 from assisthub_core import events, day_plans
@@ -48,8 +53,10 @@ class VersionSafety(unittest.TestCase):
                     self.assertEqual(self.db.execute('select * from events').fetchall(), before)
 
     def test_registry_envelopes_preserve_conflict_and_invalid_input(self):
+        auth=trusted_tools()
+        fixture=SimpleNamespace(_lock=threading.Lock(),command=lambda name,args,now:events.COMMANDS[name](self.db,args,now))
         context = registry.ToolContext(lambda: None, {}, now=lambda: NOW,
-            command=lambda name, args, now: events.COMMANDS[name](self.db, args, now))
+            command=GuardedWriter(fixture,auth['authority'],auth['binding_ref']), **auth)
         for value, status in ((1, 'ok'), (1.9, 'unavailable')):
             with self.subTest(value=value):
                 before = self.db.execute('select * from events').fetchall()
@@ -63,8 +70,10 @@ class VersionSafety(unittest.TestCase):
                 self.assertEqual(self.db.execute('select * from events').fetchall(), before)
 
     def test_registry_plan_conflict_envelope_keeps_rows_unchanged(self):
+        auth=trusted_tools()
+        fixture=SimpleNamespace(_lock=threading.Lock(),command=lambda name,args,now:events.COMMANDS[name](self.db,args,now))
         context = registry.ToolContext(lambda: None, {}, now=lambda: NOW,
-            command=lambda name, args, now: events.COMMANDS[name](self.db, args, now))
+            command=GuardedWriter(fixture,auth['authority'],auth['binding_ref']), **auth)
         args = {'task_id': 't', 'from_date': '2026-10-29', 'to_date': '2026-10-30',
                 'expected_plans': [{'plan_id': 'p', 'minutes': 20, 'plan_run_id': 'r',
                                     'status': 'planned', 'updated_at': 'b'}]}

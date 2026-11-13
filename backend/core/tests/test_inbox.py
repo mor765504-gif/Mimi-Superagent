@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 """Mail and Drive in the brief and get_inbox: what counts as worth showing, and that
 Core says 'unknown' rather than 'nothing' when the readers have never run."""
 import shutil
@@ -76,7 +77,7 @@ class GetInboxTest(unittest.TestCase):
 
     def ctx(self):
         db = self.tmp / "core.db"
-        return registry.ToolContext(reader=lambda: st.open_reader(db), env={}, now=lambda: NOW)
+        return registry.ToolContext(reader=lambda: st.open_reader(db), env={}, now=lambda: NOW, **trusted_tools())
 
     def test_latest_version_wins_and_brief_carries_both_sections(self):
         empty = registry.call_tool("get_inbox", {}, self.ctx())

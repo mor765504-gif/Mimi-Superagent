@@ -18,7 +18,7 @@ class ClockSample(Contract):
 
 def _overlap(left: str, right: str) -> bool:
     left, right = left.rstrip('/'), right.rstrip('/')
-    return left == right or left.startswith(right + '/') or right.startswith(left + '/')
+    return left == '.' or right == '.' or left == right or left.startswith(right + '/') or right.startswith(left + '/')
 
 
 LOCKFILES = frozenset(('package-lock.json', 'yarn.lock', 'pnpm-lock.yaml',

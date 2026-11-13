@@ -173,7 +173,7 @@ asyncio.run(OutboxConsumer(r/'spool',lambda:A(),notification_db_path=r/'db').pro
                 (root/'release').write_text('go')
                 self.assertEqual(sender.wait(timeout=8),0)
                 self.assertEqual(migration.wait(timeout=8),0)
-                self.assertEqual(json.loads((root/'migration-complete').read_text()),{'version':'41','rows_before_reservation':0})
+                self.assertEqual(json.loads((root/'migration-complete').read_text()),{'version':'42','rows_before_reservation':0})
                 self.assertEqual((root/'reservation').read_text(),mid)
             finally:
                 (root/'release').write_text('go')
@@ -190,7 +190,7 @@ asyncio.run(OutboxConsumer(r/'spool',lambda:A(),notification_db_path=r/'db').pro
             env={**os.environ,'PYTHONDONTWRITEBYTECODE':'1'};env.pop('ASSISTHUB_CORE_HOST_SOCKET',None)
             process=subprocess.run([sys.executable,'-B','-c',MIGRATION_AND_RESERVATION,str(root),mid],env=env,capture_output=True,text=True,timeout=8)
             self.assertEqual(process.returncode,0,process.stderr)
-            self.assertEqual(json.loads((root/'migration-complete').read_text()),{'version':'41','rows_before_reservation':0})
+            self.assertEqual(json.loads((root/'migration-complete').read_text()),{'version':'42','rows_before_reservation':0})
             self.assertEqual((root/'reservation').read_text(),mid)
             adapter=FakeAdapter()
             with patch.dict(os.environ,{'ASSISTHUB_WECOM_OWNER_USERID':'owner'},clear=True):

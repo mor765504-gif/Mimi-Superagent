@@ -223,7 +223,7 @@ class _SpoolManager:
         return self._lease("recovery", token)
 
     @contextmanager
-    def operation(self, *, token=None):
+    def operation(self, *, token=None, _admitted=False):
         thread = threading.get_ident()
         with self._transition():
             self._healthy()
@@ -231,7 +231,7 @@ class _SpoolManager:
             selected = token if token is not None else (ambient[-1] if ambient else None)
             if selected is not None:
                 self._validate(selected, "writer")
-            elif self._stopped:
+            elif self._stopped and not _admitted:
                 raise SpoolStopped("spool_stopped")
             self._inflight += 1
             self._threads[thread] = self._threads.get(thread, 0) + 1
@@ -243,6 +243,35 @@ class _SpoolManager:
                 with self._transition():
                     self._inflight -= 1
                     self._threads[thread] -= 1
+
+    @contextmanager
+    def publication(self, source):
+        """Serialize capacity observation through durable publication.
+
+        Nested inside operation(), so recovery and stop/join still fence the
+        entire write. Every writer uses this stable per-source kernel lock.
+        """
+        lock = self.root / (".spool-append-%s.lock" % source)
+        flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        created = False
+        try:
+            fd = os.open(str(lock), flags | os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o660)
+            created = True
+        except FileExistsError:
+            fd = os.open(str(lock), flags | os.O_RDONLY)
+        try:
+            if created:
+                os.fchmod(fd, 0o660)
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise InvalidLockToken("spool_publication_lock_not_regular")
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            current = lock.lstat()
+            if (info.st_dev, info.st_ino) != (current.st_dev, current.st_ino):
+                raise InvalidLockToken("spool_publication_lock_inode_changed")
+            yield
+        finally:
+            self.close_fd(fd)
 
     @property
     def stopped(self):
@@ -389,7 +418,8 @@ def append_envelope(spool_dir, source, envelope, *, token=None):
     _require(source == envelope["source"], "source must match envelope source")
     manager = spool_manager(spool_dir)
     with manager.operation(token=token):
-        return _append_envelope(manager, source, envelope)
+        with manager.publication(source):
+            return _append_envelope(manager, source, envelope)
 
 
 def _append_envelope(manager, source, envelope):

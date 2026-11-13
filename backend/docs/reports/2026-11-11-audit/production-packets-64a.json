@@ -1,0 +1,3800 @@
+{
+  "source": "64a7b420c869405ac4e57c51d04b1aa654862ca5",
+  "scope": "additive fixed source packets, original c3 coverage unchanged",
+  "global_audit_complete": false,
+  "packets": [
+    {
+      "packet": "adapters_p2",
+      "input_sha256": "7fee50e48affa8ba5e65474e0066f87d5720b9829e27f025d073d0666599f3cc",
+      "result_sha256": "a6c3d43b0cf62de5a4aab9d37e5e087de42a39812f2e86a009d8d704eead33e8",
+      "files": 20,
+      "lines": 7210,
+      "findings": 3
+    },
+    {
+      "packet": "adapters_p3",
+      "input_sha256": "58fa379deec616172089496b245982efb673cad356f09c848cfcbf75f845d112",
+      "result_sha256": "bc755a24ab7d6f6274e60f3548c73c5ef1596b4139be1d523e0eee759831b38f",
+      "files": 37,
+      "lines": 7328,
+      "findings": 2
+    },
+    {
+      "packet": "adapters_p4",
+      "input_sha256": "aa52935780330fcea1976e47a8e3fb0974076804b8a09712c84e99b9f97c29c3",
+      "result_sha256": "3f1b08784cc0ce1679160a488ac5d52f680c3b9d32f7adaeb0c00d0c69ecec89",
+      "files": 26,
+      "lines": 7225,
+      "findings": 2
+    },
+    {
+      "packet": "adapters_p5",
+      "input_sha256": "500af391ff01c4975998a6bac15e8e6a2c139919b4b80c3d1a091b42fd9ed867",
+      "result_sha256": "7cefa27a7f1c2558b82a7796c35bd583b7d444e95a7a7254782aa6a17ac3f7cb",
+      "files": 50,
+      "lines": 7412,
+      "findings": 5
+    },
+    {
+      "packet": "adapters_p6",
+      "input_sha256": "73ac4b63c8db6cb034d767003f2d814537565e07d52512999fdf1a16e8a67a31",
+      "result_sha256": "d1f55b7c340b325dbfdac2badc781e9662d89c45e721f43219226163e6805f1d",
+      "files": 31,
+      "lines": 7036,
+      "findings": 3
+    },
+    {
+      "packet": "adapters_p7",
+      "input_sha256": "bba4679b3ba933f828ab27cf11d5a3f361cff74dab6039076c070ffe0550163a",
+      "result_sha256": "bd552ad98fa9694b90796f194f359a5f1ea60231e04a56219131a16a050daaa9",
+      "files": 41,
+      "lines": 7494,
+      "findings": 7
+    },
+    {
+      "packet": "adapters_p8",
+      "input_sha256": "3bb500159baa87679128a5388fca2f784bb4494cd5df38f4d67b9ff13c9b9f60",
+      "result_sha256": "6e4b76de4f6ffd5754472435b38e0ad5b6f3ba5ceb0049b0c348e3665def9a5f",
+      "files": 10,
+      "lines": 1958,
+      "findings": 4
+    }
+  ],
+  "files": [
+    {
+      "path": "adapters/lark_status/cli.py",
+      "sha256": "8f94864098f8f5860e7b7c3d156545b5fbeefcfeabb07a551a18f9c185c13586",
+      "lines": 535,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          270
+        ],
+        [
+          271,
+          535
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/lark_status/views.py",
+      "sha256": "7451cd61eee313b0dc3f80cfd9bbc9bffc185b4f1347c225845d99d43bea713f",
+      "lines": 140,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          140
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/lark_status/wecom_markdown.py",
+      "sha256": "d2cdae6225d0b568cf387cc948e074c537092e1de01b8ded580c1a8cdb71e980",
+      "lines": 76,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          76
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/auxiliary_capture.py",
+      "sha256": "c447e3444545d61968b45ee856c580669968ae21fa480cd235011df016e82d55",
+      "lines": 150,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/bilibili_auxiliary.py",
+      "sha256": "efb934363a77a1f5856efbaf957e7a5062ec23efb057f5e9f91fd3db3a286064",
+      "lines": 92,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          92
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/bilibili_opus.py",
+      "sha256": "508998ddc88557c244afbc6bc1c971dc90dc66e32f576044432bf5d81278b4e1",
+      "lines": 347,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          200
+        ],
+        [
+          201,
+          347
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/douyin_backend.py",
+      "sha256": "e4d3c7c616064f62b9ffa9ef43b8d1bdacea50591c2804fdbb2c7bb692138912",
+      "lines": 382,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          240
+        ],
+        [
+          241,
+          382
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/douyin_signing.py",
+      "sha256": "d5347eb7fe87757857aa3190c715d8e5d2b799b84e2dbc4e9a1265922a71c2f9",
+      "lines": 40,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          40
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/instagram_content.py",
+      "sha256": "1267bc401a118fa270dde29b711afdb6363fed7f183d05c767bc4977661689b7",
+      "lines": 153,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          153
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/media_backend.py",
+      "sha256": "9397d0edab333c6bd175f47bf009e2812992f297ab95550e019cc353d38182c2",
+      "lines": 898,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          300
+        ],
+        [
+          301,
+          600
+        ],
+        [
+          601,
+          898
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/media_validate.py",
+      "sha256": "edda127caf0ad64e9c2c5e31be368eee7a74b425ef99e62eebb330d8ed0b7d8c",
+      "lines": 175,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          175
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/providers/bilibili.py",
+      "sha256": "89b6fd6493ece839e03d22fcbd1f20d82e6cfc68b72a10282f3cbc6d3ce1f7d9",
+      "lines": 432,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          240
+        ],
+        [
+          241,
+          432
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/providers/chatgpt.py",
+      "sha256": "60036a7e16471378db1de2765a917dd010c8e7e71d178a291a0b5905a2d30c88",
+      "lines": 1001,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          250
+        ],
+        [
+          251,
+          550
+        ],
+        [
+          551,
+          800
+        ],
+        [
+          801,
+          1001
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/providers/claude.py",
+      "sha256": "88fa1ee42433e8bc7090400002b583dc769e2c8471d8e2dd0ddd121bc5d3b07e",
+      "lines": 319,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          170
+        ],
+        [
+          171,
+          319
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/providers/claude_artifact.py",
+      "sha256": "5d7d8779e01f3e323debec73856c4a49958dab67ec6ae4d2655d28cbe1fb64a6",
+      "lines": 380,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          220
+        ],
+        [
+          221,
+          380
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/providers/douyin.py",
+      "sha256": "5a9104376f204ea78a05afc4b5809364a48a4e09bff8898b1de2efbf298a90ac",
+      "lines": 315,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          180
+        ],
+        [
+          181,
+          315
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/providers/gemini.py",
+      "sha256": "e72a3cf4f074a05039926d48224a21331d9b6667160be568a213a8b399bb0f26",
+      "lines": 488,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          250
+        ],
+        [
+          251,
+          488
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/providers/instagram.py",
+      "sha256": "abec0ea7873e129bf7e4be5b92e45929f1633c4631c938a5f8fa93407bb14f8d",
+      "lines": 336,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          180
+        ],
+        [
+          181,
+          336
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/providers/reddit.py",
+      "sha256": "50f63c8def69117e92a3f6e6fd2b621248ded0045bf9ff707439db76cf1e8343",
+      "lines": 706,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          240
+        ],
+        [
+          241,
+          480
+        ],
+        [
+          481,
+          706
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/providers/tiktok.py",
+      "sha256": "b379f9eba9c6ac274955ec8b4f4f3398efea9a0e035281b2ef41068ddb249d65",
+      "lines": 245,
+      "packet": "adapters_p2",
+      "reviewed_ranges": [
+        [
+          1,
+          245
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/providers/wechat.py",
+      "sha256": "72a251a83d101ee3e7a234deb6d3d8af3a59283716554af7095051d3aae456d5",
+      "lines": 473,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          473
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/providers/x.py",
+      "sha256": "04157492d925953b2f775009d57dd0f443d16b08bd79a730d92b671e93c21eae",
+      "lines": 474,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          177
+        ],
+        [
+          178,
+          474
+        ],
+        [
+          472,
+          474
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/providers/xiaohongshu.py",
+      "sha256": "253b99d1706001799a95f831c1ea402f1ae13af02a62ccd12f6f9b9d0bffaa2d",
+      "lines": 406,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          353
+        ],
+        [
+          1,
+          13
+        ],
+        [
+          354,
+          406
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/providers/youtube.py",
+      "sha256": "8fd16a9aae1373f6c93f8564ed0109088fb5e1453abc20801982d5fa14e590b2",
+      "lines": 432,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          432
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/reddit_content.py",
+      "sha256": "24fb621fbff0838fa5a898f861d78286bb15a65b53b345f6a3fe0cdc2677627b",
+      "lines": 185,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          15
+        ],
+        [
+          16,
+          185
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/tiktok_media.py",
+      "sha256": "ed1e6c6a3c853f0589733d4801a7ae186774ab21f90436a5a18746c5fc04dbe2",
+      "lines": 189,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          189
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/vendor/reddit/driver.py",
+      "sha256": "794fe31cb419229335f97cd2fe2274dd338754def8065fadb0b4dac188522e99",
+      "lines": 18,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          18
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/wechat_content.py",
+      "sha256": "b5e9c459506a8e979616cc16159f035d1a63f92f8bd8ddeddb53f18f7bbd01c0",
+      "lines": 154,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          123
+        ],
+        [
+          124,
+          154
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/x_content.py",
+      "sha256": "b2c11d022c35b57b66d4d782709a08cce5f6e1897a96ed8993ce6207ea8a658b",
+      "lines": 401,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          401
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/xhs_backend.py",
+      "sha256": "11a24a7318d00ea105c5b355e51dc2569f49e7befe13dcffb48a8836715af95f",
+      "lines": 170,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          68
+        ],
+        [
+          69,
+          170
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/link_intake/youtube_auxiliary.py",
+      "sha256": "e329403ea2fe07eb73dd02ff78cff9851f81dc23342a5265ea198cf0f180dd11",
+      "lines": 180,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          180
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/mimi_desk/api_ingress.py",
+      "sha256": "cf8064b40693c99cc9e53770c9da2d5763364736cd246ea9580b3c2bb36fd7bd",
+      "lines": 92,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          92
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/mimi_desk/client.py",
+      "sha256": "46fea71cd1e90cf42a17fe256f5396eedb479974dceaadf16620f06be5ad32c3",
+      "lines": 98,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          98
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/mimi_desk/ingress/__init__.py",
+      "sha256": "3f98041dba8f199ee074d92a8117c52682500f1a6026bb4a74e11d84edb0ac17",
+      "lines": 71,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          28
+        ],
+        [
+          29,
+          71
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/mimi_desk/mcp_server.py",
+      "sha256": "1be8d0c4dde6795697c7021b37b7128fd44aaa8eacdbe1a788f07662e013cdfa",
+      "lines": 153,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          153
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/mimi_desk/snapshot_check.py",
+      "sha256": "64b37e5e013ac859172ba63e73bf16209d763efd3d3355ae1f131376e503b551",
+      "lines": 42,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          42
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/moodle_gateway/__init__.py",
+      "sha256": "3017996fe30a47e33e410e203b4d312bbe172869fb3a20060d1e44ab70a902bf",
+      "lines": 16,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          16
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/moodle_gateway/contract.py",
+      "sha256": "8983c1a5768e4829340708ecc58812d9b9048fd4ef8a05492434911cb027be6e",
+      "lines": 358,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          246
+        ],
+        [
+          247,
+          358
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/moodle_gateway/core_mcp.py",
+      "sha256": "1c016b9daea0b1c5663b774c01f4e201ac7b81eceb2516576f56aacb159e2c2b",
+      "lines": 14,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          14
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/moodle_gateway/deployment.py",
+      "sha256": "7822b3a2f68701c5b24ca3d841e6691f8013f2b21d85897e448a6f15a0eebedb",
+      "lines": 183,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          183
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/moodle_gateway/lark_transport.py",
+      "sha256": "d2fbc57b55b0a4096585c78a4e731a0d71b519ced0530f6f384035be6cfb9adf",
+      "lines": 78,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          78
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/moodle_gateway/mcp_server.py",
+      "sha256": "121902d7e8c023998cf3da324efffeae480e7d378decd9a674a9728397401173",
+      "lines": 164,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          113
+        ],
+        [
+          114,
+          164
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/moodle_gateway/packager.py",
+      "sha256": "64723f93e7a557b5ff8fc853164a9e67b45806398a5320f06b88640e2d3a1e39",
+      "lines": 170,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          170
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/moodle_gateway/pdf_text.py",
+      "sha256": "16497a94ca342f6a2bf810d9be069c8b5262e3c39591918ca2cd8173d4d2ab20",
+      "lines": 141,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          141
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/moodle_gateway/volumes.py",
+      "sha256": "b91edd7cfd6236816986c123a13c209ad8f1d0c6123e71307f58e80e14e2a2c5",
+      "lines": 36,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          36
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/asr.py",
+      "sha256": "4b04953c9c3d833358e22d1be02f49a95f19989d68e17f3f82310e1cb2f5e10b",
+      "lines": 501,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          102
+        ],
+        [
+          103,
+          501
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/asr_coverage.py",
+      "sha256": "d5d3455052179280922bad8af0cc1c4795f602b118d249c7dffa3dca29e662a6",
+      "lines": 109,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          101
+        ],
+        [
+          102,
+          109
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/asr_filetrans_coverage.py",
+      "sha256": "d1814a3f52d20dc547ecc1f60364e97e37aa3363c03958dbeb79d6f427b45a08",
+      "lines": 126,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          126
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/delegated_sender.py",
+      "sha256": "cd44d67b9d106cbc00b9e9b5defa4906a36eb7111872a7ba87cb540a491094bf",
+      "lines": 90,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          90
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/documents.py",
+      "sha256": "2b767489127bb587888d577429ddcc24d3d09a697dcae66dd27fc2bb86ea3a7a",
+      "lines": 331,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          276
+        ],
+        [
+          277,
+          331
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/filetrans_wire.py",
+      "sha256": "90cc003176148b0dad36f39f596b6a360f29b2516226e006dae61d71456a0f96",
+      "lines": 200,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          200
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/guard_port.py",
+      "sha256": "5b4022d241bdfbab98f7dcb3d8da41e9bc4b7dd2d2a529cae2208e023e0e6aaa",
+      "lines": 279,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          245
+        ],
+        [
+          246,
+          279
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/host.py",
+      "sha256": "256e609e655020c813296cad21bcd698e5600f28aa42d9ccb597269d0dbff92f",
+      "lines": 152,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          152
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/jobs.py",
+      "sha256": "4076e06af14da19ad8830d5e3c27dd3fc9fb3fc1385b87d9fac255f505803735",
+      "lines": 356,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          314
+        ],
+        [
+          315,
+          356
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/mcp_server.py",
+      "sha256": "00e8051319530101c8d5145ab2b2ad66c42e3ae36df068c4fe58925df079aeb1",
+      "lines": 214,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          214
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/media.py",
+      "sha256": "6c9297390ed34a460b21fbae5e78e75f6815998238f9b45ce742237124025e95",
+      "lines": 255,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          255
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/ocr.py",
+      "sha256": "827f23efdc690776487f4ca266162cd8876f210353b1b164995863aafda68bf3",
+      "lines": 17,
+      "packet": "adapters_p3",
+      "reviewed_ranges": [
+        [
+          1,
+          17
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/pdf_ocr.py",
+      "sha256": "ec033847cbcda93688a8fe3b23c52807903bd7eb41f4f0784f82daa201fdb878",
+      "lines": 319,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          319
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/production.py",
+      "sha256": "10575775f59142cdc622081f3ae6270110ca56f8c8bf09f852bbd1738bd5e0a3",
+      "lines": 1556,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          520
+        ],
+        [
+          521,
+          1040
+        ],
+        [
+          1041,
+          1556
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/providers/bailian.py",
+      "sha256": "83899304c947367c31d235ade04c97c83f990d6426710cea9970f163b988fefc",
+      "lines": 471,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          471
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/providers/d03_asr_contract.py",
+      "sha256": "22fed03cc3c97ca55be278d1a2c5466fb1b2cc53a8e573730b44f357170731ca",
+      "lines": 80,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          80
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/providers/d03_local_registry.py",
+      "sha256": "1e95a83130f1ff5835b3f9b7bdef31ab10df2f5a53a5074728712597f8f7ddeb",
+      "lines": 54,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          54
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/providers/qwen_local.py",
+      "sha256": "bb9389aae3f67a2150cb7d8d46b9342edef8bc37b98a95c30b431e8764ae0b53",
+      "lines": 105,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          105
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/r4_wire.py",
+      "sha256": "4828e0924d0c45723bdadfd5aea3569d1d3ee04de6f1ba95d73c832be1b2310b",
+      "lines": 84,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          84
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/timeline.py",
+      "sha256": "5c26f80f09d5f3b851c06a85739c37307be0f4d72bf35a025545743e4aec27f3",
+      "lines": 188,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          188
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/ui26_asr.py",
+      "sha256": "0683831cad66f85de6e1146081049e3681daeeb48269f6beb860dde247291d67",
+      "lines": 270,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          270
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/ui26_materials.py",
+      "sha256": "dbbe42dc05ca658c7a15c0187f482d07c56f4882100158eda1395a1cf99f118f",
+      "lines": 922,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          460
+        ],
+        [
+          461,
+          922
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/video.py",
+      "sha256": "ea7a65a78f172feb8cae1d9c6f0d4a22b19003358722562241887bf2ec1377e5",
+      "lines": 290,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          290
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/vision.py",
+      "sha256": "dec35ed01a972eb906a594ac5051315e0143b6b3e0f48e85312c2a5f7632e9bb",
+      "lines": 500,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          500
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/multimodal/wire.py",
+      "sha256": "b9520192031aa3ab20da32e76f995f06bd372c8cd4c1e8fa71e9c2ee07c3d55f",
+      "lines": 219,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          219
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/notify/factory.py",
+      "sha256": "260712dcd859f711a86cd845828bddff16d0d72353f74278c504b06fcc4191a4",
+      "lines": 50,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          50
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/notify/lark.py",
+      "sha256": "37cc820e6bb7837d630faa9eb11faab2df04e1c562d14e84df9db278d6cfbaea",
+      "lines": 53,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          53
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/notify/outbox.py",
+      "sha256": "89c83f13075f45641ac0d7e8df5f35b8c78d5511dd2aa470dbd2b208e33f1cb8",
+      "lines": 180,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          180
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/notify/receipts.py",
+      "sha256": "435c72b5777ca76aa5a5460f74b36dc89c4eeb5b6dfd9725367aea499912affe",
+      "lines": 88,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          88
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/notify/ui26_notifications.py",
+      "sha256": "2e71a87bb8f7706fa3ac16e7b61f99f3dc80679c68d78ef4ec57b2521c827864",
+      "lines": 389,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          389
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/notify/webhook.py",
+      "sha256": "f4418b28282153d66e16718788c1ec523e23e8f3bd850be81fa04bc02b840f3e",
+      "lines": 245,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          245
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/official_sources/catalog.py",
+      "sha256": "d3562cf20f7889b054f232b66aff1dd78b347e5f9e086bf2c82a752b96b92317",
+      "lines": 317,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          317
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/official_sources/changes.py",
+      "sha256": "1e673ef944a0a4459bbbf2d019e5b1e3c18b517827a23d374276f60fac0a9539",
+      "lines": 171,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          171
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/official_sources/mcp_server.py",
+      "sha256": "f8623631d2dcc7aa917c8e2349ce96fa13c45ad5286e2a4e8f105aa13e902e46",
+      "lines": 53,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          53
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/official_sources/normalize.py",
+      "sha256": "27db52f8942f49dcef0a53c98eb87fd88fe029b8df260e8bc40d5681563eba4c",
+      "lines": 150,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/ops_bridge/cli.py",
+      "sha256": "50bea9d151f0fbcd21f5c20f4282e448e132457189d69e8af69dcdb7fd04e350",
+      "lines": 119,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          119
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/ops_bridge/mapping.py",
+      "sha256": "a68185ff994c8b6ca1ee82207fc7cd65f0959b2044bfac316f6bf0c1f75f8f93",
+      "lines": 90,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          90
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/p34_host/assisthub_p34_host.py",
+      "sha256": "d54ae0dda82adb1f470b56f24736b9e1e5c8282f9852c2862f5cb53391be838e",
+      "lines": 262,
+      "packet": "adapters_p4",
+      "reviewed_ranges": [
+        [
+          1,
+          262
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/p34_host/documents.py",
+      "sha256": "d347449215f889b4e95441a4c6fb4e97efec9d6b10bb064040ac771a8d571522",
+      "lines": 363,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          300
+        ],
+        [
+          301,
+          363
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/p34_host/http.py",
+      "sha256": "306b51f88ad02e492b9f5ee9a24ffce12e81a2b9edbe376c45826a2500950489",
+      "lines": 182,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          182
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/p34_host/ingress.py",
+      "sha256": "e125a4a958a4b825b7392dbd73e06989a6e9c477421ab081482e35fb9d2dcc17",
+      "lines": 204,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          204
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/p34_host/launcher.py",
+      "sha256": "d57b2f06a3e6fbb25ec98cf1f0735eae965e92e118879331abfc17bd0ec2876b",
+      "lines": 31,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          31
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/p34_host/private.py",
+      "sha256": "c7bad44f40d71fbed6c53823f0140716f164fe0dae469ea842ea7bfbe11fe5b7",
+      "lines": 68,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          68
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/p34_host/research.py",
+      "sha256": "c01c814cb1e72d3d609a39ae25f67518d84258801732a81c6e5cb61be0b84e17",
+      "lines": 73,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          73
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/p34_host/sources.py",
+      "sha256": "61767791bec98e8a247b592146927d3ce747280f164d25613ac7de80df79d4b7",
+      "lines": 91,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          91
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/public_research/contracts.py",
+      "sha256": "9c0df718a1004257bb1a2fa51788ef11625ded7654b5e71fba1924a7a2400648",
+      "lines": 62,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          62
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/public_research/core_port.py",
+      "sha256": "fa63e6fc0fbf7cc33d4b1b764886e0a9a44d8b0ab24272037f819189e9d3c999",
+      "lines": 44,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          44
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/public_research/evidence.py",
+      "sha256": "ea50437ac4756316251fccc88040a5b4237185f70d50b7b8d0e98fedb116702a",
+      "lines": 84,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          84
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/public_research/github.py",
+      "sha256": "6a943970d72b16835502ff6927f816bbd76606a272332154ce859117d49ef7c0",
+      "lines": 142,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          142
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/public_research/intelligence.py",
+      "sha256": "a79a46a262aa4324a0daa72312383559f876945dbd27fc806fa6b0754f76272b",
+      "lines": 48,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          48
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/public_research/mcp_server.py",
+      "sha256": "5ab11ef46d4fddccd0b679177d1231cd3f903e2c60d71e3e5ded451b2079520c",
+      "lines": 75,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          75
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/public_research/service.py",
+      "sha256": "e3fe786b9765128958a6e6d61b8d80ec57383f5a959662722841a8b27f31543e",
+      "lines": 72,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          72
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/public_research/web.py",
+      "sha256": "c5b148a1b8ff276f5a18b0ba551f371041561733edcc5f97c1462b58cf8c97ae",
+      "lines": 83,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          83
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/research_export/bundle.py",
+      "sha256": "d9bd152452df02ef8cee89ac669b8a671ef8525b58b2de0539754d9f6d169350",
+      "lines": 313,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          300
+        ],
+        [
+          301,
+          313
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/research_export/mcp_server.py",
+      "sha256": "315a8c8dfbe07ddba0dbe4b8cdec25a22f8876d0a48151e7c248fda0431fd23b",
+      "lines": 268,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          268
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/research_export/refs.py",
+      "sha256": "05f60d6e65e5100e0fa2957908c6a1a0db04100cbf34a9a33fca3948f1dfb61f",
+      "lines": 77,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          77
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/resources/download.py",
+      "sha256": "12ad256228ba489690199ca5fdd936eede31fc0615363fd90aea5184c4aab4ad",
+      "lines": 237,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          237
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/resources/epub_verify.py",
+      "sha256": "9bd5d60647669d62c027e62e32e6bd127fa5d24837c94abb3cdc67f67d4a9ea7",
+      "lines": 174,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          174
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/resources/mcp_bootstrap.py",
+      "sha256": "566acb78a28e833dd3e0ec574a99c4be33da94e97b58ff17aa2451456d2c75c2",
+      "lines": 56,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          56
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/resources/mcp_stdio.py",
+      "sha256": "0990a29f836a37ac64bfb6db76d142fb9ed823f76850be330f50c3a7ffa6d7c2",
+      "lines": 32,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          32
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/resources/pdf_verify.py",
+      "sha256": "3eb9311d4adcc79c644c274537cd6b7a47d7184942c9b1442a2bfb3a58d723fc",
+      "lines": 205,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          205
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/resources/safe_paths.py",
+      "sha256": "f97c9ce59d82f58763df952f4dc811765c0e53a520b1d365a9527a7211e419d2",
+      "lines": 68,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          68
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/scholar_raw/mcp_server.py",
+      "sha256": "7dcf9d0202c30680325d8266e12dabb78f5a5c7060d546c997920b2be121af6b",
+      "lines": 193,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          193
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/cache.py",
+      "sha256": "1b07bcc9eff1d161783c8f7ed4be77db32b5e405f0db7f947a9b3412708f7ffc",
+      "lines": 88,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          88
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/evidence.py",
+      "sha256": "cf6b549fa4cbccee64b4b1f87dc31351acb23a7e221a15966417819a8cb71f59",
+      "lines": 171,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          171
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/extract.py",
+      "sha256": "d932980bebcd16ee53d465e8209601e3ea2b8a69e458053cba9ecd1f8ac0d659",
+      "lines": 258,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          258
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/host_web.py",
+      "sha256": "e8c294c910cdb284596d5f4a639d64d295d9f160f4148e8627c13d11979ec955",
+      "lines": 155,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          155
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/mcp_server.py",
+      "sha256": "0a43af06e516ecf5ff506ca061d0244eaa5f5cd971df1cfbc33ad4ab0bf4d12a",
+      "lines": 104,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          104
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/occurrence.py",
+      "sha256": "8df80ec1f45117010033e52ff9e16967ad19a901cef019e3297ffaded64365b1",
+      "lines": 47,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          47
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/providers/__init__.py",
+      "sha256": "da69aa88812f15178d77c2e6c16d63f715dbc9c236b3118cf163badc30f9ab7a",
+      "lines": 9,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          9
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/providers/_academic.py",
+      "sha256": "1d6fe93988f82460a6b05643b8e53807052b921bf083f3953a7426fae73cbfb0",
+      "lines": 132,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          132
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/providers/_common.py",
+      "sha256": "e55a9c65722c975929aa4caee27ae3a0a110fb35335bfd6de7c82477b9579f72",
+      "lines": 105,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          105
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/providers/crossref.py",
+      "sha256": "39dacba5b10fbbecce46f7aade390adde01650f7e27da4975c16b2a0afbfe268",
+      "lines": 52,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          52
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/providers/ddg_html.py",
+      "sha256": "16b3864aa9e97fa7b1b586d940f69ad28124fea39b7a4a1772484aa1c9b33901",
+      "lines": 60,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          60
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/providers/direct_stub.py",
+      "sha256": "3a70fb6200a1551aef1bb65fe53ccfe16c237e58a1e60cb2101b79a4cdc9c9d0",
+      "lines": 19,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          19
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/providers/native_http.py",
+      "sha256": "c638abd7407a562b906dbb77bc54463f690010c67b4bdf2660e89a74ec49c2a6",
+      "lines": 128,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          128
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/providers/openalex.py",
+      "sha256": "822126223b6b26be018253f59716f6aa6da39d17d2e086418d2a62a726455002",
+      "lines": 67,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          67
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/providers/openrouter_web.py",
+      "sha256": "6cd1f869c83e01d67c567092fbe3e1c0bb6eb19f0d05fceab34e9f4ce3c3f9e6",
+      "lines": 90,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          90
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/ranking.py",
+      "sha256": "9b53f40877032101b367dd468efbe7386a6ee057c96d1fdf1924c5a8649b562c",
+      "lines": 111,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          111
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/search_evidence/service.py",
+      "sha256": "41c5a005746702c1438e02fee4a040f4699e2f37c9a766af3350605ada966d68",
+      "lines": 172,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          172
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/__init__.py",
+      "sha256": "4a00c503010e4b2343d57180a7eced166f1b56023ffea0c6ddaaf90e05e12bf4",
+      "lines": 8,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          8
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/admin_cases.py",
+      "sha256": "95d380f31046af71420d9b43b2676ebeb04a0316148bdb15a766bf47461deed7",
+      "lines": 64,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          64
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/broker.py",
+      "sha256": "0d061586016b65b4ddafcee21837b2d0e51a58b0951206ef15df741ed7e5a318",
+      "lines": 988,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          300
+        ],
+        [
+          301,
+          450
+        ],
+        [
+          451,
+          600
+        ],
+        [
+          601,
+          750
+        ],
+        [
+          751,
+          900
+        ],
+        [
+          901,
+          988
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/deadline_mapping.py",
+      "sha256": "0eecc7faf99fc5dfe40b46ed60136c8f5b986369cd7b4c29cfea0a9ffda3fa66",
+      "lines": 163,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          163
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/delegated_completion.py",
+      "sha256": "b787caa43a3d17f2299a42d57fa08b6bb04fc35c9babd79c68a18cf5c2367178",
+      "lines": 165,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          165
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/discovery.py",
+      "sha256": "a286d7db23f5e45109ad732be151c42bf4ad791949236cc0d7397e99b2ac83de",
+      "lines": 150,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/document_consumer.py",
+      "sha256": "a4c700a2b6a73d8b1280bd05129a6c256e48bccb58bd0ee59fcc27c58c8aaf31",
+      "lines": 441,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          300
+        ],
+        [
+          301,
+          441
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/document_port.py",
+      "sha256": "5fa5deb1335a214cb587528ef1a8cb632a5280ff9e21fe39668468848d6ebfab",
+      "lines": 420,
+      "packet": "adapters_p5",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          300
+        ],
+        [
+          301,
+          420
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/ics_provider.py",
+      "sha256": "ed2d792ca99ef119d9f97718b3dc42005c5dc9625cdc3b8b30f5882c3a915c55",
+      "lines": 358,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          220
+        ],
+        [
+          221,
+          358
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/identity.py",
+      "sha256": "de0de6f6ca0388f27b327355dc6fba4f95ffbb73b388a841af82d3f5c4bc0016",
+      "lines": 74,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          74
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/manual_consumer.py",
+      "sha256": "80897d33d05f1e3095b3805221a2503c12726040572a0bb30b9c2bf2bcce763e",
+      "lines": 198,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          198
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/manual_port.py",
+      "sha256": "3902113334850fe7b27a3ab3985f7e203a8ec939be35bf97aa278d39bc14bae5",
+      "lines": 253,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          253
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/manual_provider.py",
+      "sha256": "cbb6ba90a35e1d068dae7d007a9c54f225fec7a123f9b47a493862cc3ed4193a",
+      "lines": 42,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          42
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/mcp_server.py",
+      "sha256": "8eda8ba49f72221586df05f33e5017ae613b0821b4660c0e4558750ba14196e6",
+      "lines": 154,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          154
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/native_selection.py",
+      "sha256": "b5856599144fdb1c9e54e4a2962f27cbbcf012367f59298a44b917d4a932a589",
+      "lines": 274,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          274
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/notes.py",
+      "sha256": "53cdd65f20e840a95661469b748a3d926516eccf5a7428b91e32e83a663dbfd9",
+      "lines": 114,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          114
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/preflight.py",
+      "sha256": "304f903a8c3524f31e0c72b4027c39b6e23ad5c879792ca3a7c5e5159bae3e87",
+      "lines": 846,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          220
+        ],
+        [
+          221,
+          440
+        ],
+        [
+          441,
+          660
+        ],
+        [
+          661,
+          846
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/provider.py",
+      "sha256": "090dc59bec27f48606a8657f66f2dd57cdf703f81eeb0c80c9b45c2bfe932c3a",
+      "lines": 278,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          278
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/publisher.py",
+      "sha256": "80945b3b620c613c1cee6419827f1e8d7bea1856105e0e6c44da530a4730e289",
+      "lines": 222,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          222
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/reader.py",
+      "sha256": "2bad0254c96844ef7540ac2d2063a7414e0ffda918ff69388c8e685d67a5b082",
+      "lines": 172,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          172
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/school_commands.py",
+      "sha256": "4fdaa5dd17e029931a9b732294b42a87276b76e450a1b13bf5172e8043ee186b",
+      "lines": 74,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          74
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/school_moodle.py",
+      "sha256": "34c5f87d94dc6a49af58a8b917469027e602a3e0f6cc10c2417a803ff310e083",
+      "lines": 198,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          198
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/service.py",
+      "sha256": "6b57189266975dc915493fd2e45a312640bdd5039c63e30e63b4d9c6b5602169",
+      "lines": 1070,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          220
+        ],
+        [
+          221,
+          440
+        ],
+        [
+          441,
+          660
+        ],
+        [
+          661,
+          850
+        ],
+        [
+          851,
+          1070
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_school/skills.py",
+      "sha256": "8eee30ab614aa1d51fd8316df7accb7d8158e02913008fc9016a313810158ab8",
+      "lines": 140,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          140
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/secretary_tick/cli.py",
+      "sha256": "6362aabf3fd8765bce5accfb9431f0e39054a38263f08e0f9bf9db78e93bff78",
+      "lines": 84,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          84
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/__main__.py",
+      "sha256": "bd4c851ef4beaddfd44ab0fd23d90d3b5d38d7b169126444a2b60de494cfa6d7",
+      "lines": 101,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          101
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/analyzer.py",
+      "sha256": "58bf39dc2db20610cc4086bbe002139c981b55c53f631cf18ec1369fcfc45212",
+      "lines": 281,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          281
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/article_runtime.py",
+      "sha256": "b10281cfff349c91bf1fb11277f949566f196acd633e988ba1ae54cff192c434",
+      "lines": 20,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          20
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/av_content.py",
+      "sha256": "ed998961a0549e7d9683e91f50bbcd39aa5628843d3f6b303a6d1d3965d553bf",
+      "lines": 40,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          40
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/cache.py",
+      "sha256": "06786862f519134c2e7d9a58eb2492fd318a878aff76731bdd59963da395a63d",
+      "lines": 242,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          242
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/cards.py",
+      "sha256": "9f544c88b62cafb731cab04aa853a2718bf783eb62717be24342fe2b29cbb1b9",
+      "lines": 130,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          130
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/content_export.py",
+      "sha256": "eef00f91af8f116730ff9fd1ca847db3ad598efba6e1093fbd326f9dc78dcf53",
+      "lines": 207,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          207
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/contracts.py",
+      "sha256": "cbb7caf8a68bf996c8b5f0141d731f3b0b92c4f3539b18ca2792d9ccf442068d",
+      "lines": 166,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          166
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/core_manual_consumer.py",
+      "sha256": "bab54ce25e410471991fafca7f9218a09569b250240d295b6c3f5c1ee5650b9e",
+      "lines": 97,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          97
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/delivery_recovery.py",
+      "sha256": "969ce655d45de2c22a7a6dff6629e2ff3491488a2dbba2e7d6414c7ab7bd5e04",
+      "lines": 169,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          169
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/document_deriver.py",
+      "sha256": "e2ad757aac40bccb5770c5dcd33fd43ff05053b785a188a6c44269dc77efd8a2",
+      "lines": 243,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          243
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/douyin_host.py",
+      "sha256": "7f5eb530ac715bc68114bfbe6fe76cc8a6e45a9d3a9126347d0ed91fb127ae9d",
+      "lines": 155,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          155
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/download_server.py",
+      "sha256": "c4c074acc3d22b059f33fec7e75a1a1f2cccac42f055f41dddf1446a11be0618",
+      "lines": 266,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          266
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/extractor.py",
+      "sha256": "85ab568376d6983f58e601ea61ad1e0de8bb8e26739503541d9275db22efb841",
+      "lines": 368,
+      "packet": "adapters_p6",
+      "reviewed_ranges": [
+        [
+          1,
+          200
+        ],
+        [
+          201,
+          368
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/link_host.py",
+      "sha256": "99c752d637aa82a1b69746fcfdbb867a480551b501d827d853aeb4baf87490e6",
+      "lines": 706,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          300
+        ],
+        [
+          301,
+          400
+        ],
+        [
+          401,
+          500
+        ],
+        [
+          501,
+          600
+        ],
+        [
+          601,
+          700
+        ],
+        [
+          701,
+          706
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/manual_selection.py",
+      "sha256": "a21fa0a21eb6c47860db12a6e23cf9038c0cb984550b5a6c882c57461cd688d3",
+      "lines": 119,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          119
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/mcp_server.py",
+      "sha256": "62b9f42fffae67dfa71387f442ca861110a6c04434adb14e365b3e77c17f8861",
+      "lines": 107,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          107
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/original_adopter.py",
+      "sha256": "fe5dd0fedb7cca99bd3369accf4f3f84efa9faa0f26e2c4177914a0acfd499e6",
+      "lines": 238,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          238
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/public_input.py",
+      "sha256": "83de134e6a55a7919e0f384575be83a6b908a873fd3924942f28ee761b7c2db2",
+      "lines": 36,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          36
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/release_authority.py",
+      "sha256": "8efe7ee4a652d761ad1b4530d5d72ce3cbd7801a722bebd48294dcf499ea53af",
+      "lines": 441,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          300
+        ],
+        [
+          301,
+          400
+        ],
+        [
+          401,
+          441
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/service.py",
+      "sha256": "9bddf4e9f5463fd5523b14269f1083ef9eb285a45c1df6a6b37e26a66a82a7bc",
+      "lines": 607,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          300
+        ],
+        [
+          301,
+          400
+        ],
+        [
+          401,
+          500
+        ],
+        [
+          501,
+          600
+        ],
+        [
+          601,
+          607
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/share_intake/signer.py",
+      "sha256": "233ee3c51847ba4bc9d7973928856e2c152c0108d4e83f1d7dbc83e96370a736",
+      "lines": 42,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          42
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/subscriptions/ingest.py",
+      "sha256": "8aecba495c26562db4f8623331cd3534da0bcdb991674f84235f484885514a17",
+      "lines": 35,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          35
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/subscriptions/mcp_server.py",
+      "sha256": "63a99a9e3e525ef365aa7a3355fb7d89a417ed90185948feb34fad258957441b",
+      "lines": 44,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          44
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/subscriptions/reminder.py",
+      "sha256": "759e980b44498cfe08af759d543ad974affaec9400eb44878285fbfded7e239b",
+      "lines": 108,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          108
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/ui26_connections.py",
+      "sha256": "8b0d758302e71f2e9779364cb0f459b3ee39548c5df4385ec587b67639d53cc2",
+      "lines": 531,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          300
+        ],
+        [
+          301,
+          400
+        ],
+        [
+          401,
+          500
+        ],
+        [
+          501,
+          531
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/usage_bridge/cli.py",
+      "sha256": "58daf56ecbfeb58fc98098d39ff45e4776cc324061484fae6950128b88b52cd4",
+      "lines": 131,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          131
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/usage_bridge/hermes.py",
+      "sha256": "ac73ab7a65d5fa75de7e34af7d1c93301c2c684aa270d93596a9f05d5d58b859",
+      "lines": 230,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          230
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/usage_bridge/mapping.py",
+      "sha256": "c112d23d07e4fa91955d367d8862495ed151102dafbba4e7eae9a0759b4db0f1",
+      "lines": 105,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          105
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/web_search/tools.py",
+      "sha256": "a3dc8eb77954c8decb2926a48f09cb3f332a12d5af605d18993bc560f46283e7",
+      "lines": 22,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          22
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/web_search/transport.py",
+      "sha256": "233768d51e0c9e95d954f1da432b3bb20c091ba67be69473cb5035c2d123681b",
+      "lines": 272,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          272
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/workbuddy/__init__.py",
+      "sha256": "e082fddc276e476f1be83b5badd4f91e420941778e3a5b6fbe0d1f7b5cd1e09b",
+      "lines": 14,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          14
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/workbuddy/actions.py",
+      "sha256": "ff5811bd2b5a57b20a6e32bbb3d94540b2cf85d53e62758308a7cab59219fcc8",
+      "lines": 227,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          227
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/workbuddy/auth.py",
+      "sha256": "0185df81e1448ffe8ea0cb5711bbdda1fab1dcfe408486ffa9ee017b1d2d6223",
+      "lines": 296,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          296
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "adapters/workbuddy/client.py",
+      "sha256": "ee8dde12aa7f3ca970d09f898236cd4a7035a891e31ca0e9447974ba318e91b6",
+      "lines": 109,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          109
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/api/attendance_api.py",
+      "sha256": "0479079dc44919369af248bc373f17b5205fc0e6e8121355ffa1a1843e88badf",
+      "lines": 123,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          123
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/deploy/deploy.sh",
+      "sha256": "d04561766af00df6dc05da1febe48025d20065b28fdd578a8bb46e8c4471f612",
+      "lines": 47,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          47
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/extractor/attendance/calendar_provider.py",
+      "sha256": "8eab49faecacde948c2b6067f634ba0b236e0e041550aa2a02473bd3bfc1b7ec",
+      "lines": 103,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          103
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/extractor/attendance/documents.py",
+      "sha256": "fb3b63eddfd86bfa0d6ebab130146f190fbcea66273d4679d82508a9064849f3",
+      "lines": 76,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          76
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/extractor/attendance/docx_map.py",
+      "sha256": "ddfa9e9d25a2c6d8d38e3f2dfaf2e3d57e888d18d556c802dca000d2bb5d77ea",
+      "lines": 110,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          110
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/extractor/attendance/moodle_assignments.py",
+      "sha256": "d8c8765ca5a83e5954d0630bce69a60d3987ec815a2c0c93f754f8b3584619a8",
+      "lines": 43,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          43
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/extractor/attendance/query.py",
+      "sha256": "af20e60e6f381837e60b560c62ce05b93f3c5cd54227b3ff0d7a79f63d18069a",
+      "lines": 168,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          168
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/extractor/attendance/text_parser.py",
+      "sha256": "8a73697a2b95cf5247d17f85b0121ae152ab1fdb570ad9dc382cd8708c1be132",
+      "lines": 70,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          70
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/extractor/attendance/validate.py",
+      "sha256": "395ac1ffd3cd4fb72fe77d5c627e161f5f9205574f550e05e2782d16ecf89327",
+      "lines": 289,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          289
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/extractor/attendance/vision.py",
+      "sha256": "78b7ed546a49b3039aa8a8cd017556d4a5b022a5dd4c4da7364197ff2a4a08c1",
+      "lines": 277,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          277
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/migrations/012_attendance_codes.sql",
+      "sha256": "130c642216362232a1c8515db31c4bace8f6bab6f1ec3bd5a99296328c976c8c",
+      "lines": 184,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          184
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/migrations/013_my_attendance_codes.sql",
+      "sha256": "75c72d63aceabda35e50362db9ca173f90d8122e0bc2b6ab93f87973b4c4ec68",
+      "lines": 31,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          31
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/migrations/014_s2_2026_sem_break.sql",
+      "sha256": "b2e9efdbba5ac8cd56689e80246cb1cd0374cb7e766f2dd5b56e5031048646c9",
+      "lines": 11,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          11
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/assignment_titles.mjs",
+      "sha256": "272bbbc4f6fbe4c378935e4d9a065686ad7e1e47c172d471149e04088f689d10",
+      "lines": 36,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          36
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/attendance_capture.mjs",
+      "sha256": "8d16e46335072495850d4244e23ce88767076f40e91899e605c0b72033bb57f4",
+      "lines": 332,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          300
+        ],
+        [
+          301,
+          332
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/attendance_helpers.mjs",
+      "sha256": "a665166b9fea9e24a40c645fe4767e12df696fae9c68106bd96510f7b429b917",
+      "lines": 184,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          184
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/attendance_watch.mjs",
+      "sha256": "356c887d4fea37063bdaa41ab1721bed3f70b29df9132fe86eadbdfbf85944d4",
+      "lines": 126,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          126
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/calendar.mjs",
+      "sha256": "a890a242227e01d7da432e8c7d8ffdbb722e4ad84168fd99b34a4d4bcc2a7867",
+      "lines": 85,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          85
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/collector.mjs",
+      "sha256": "f887d5c15fa389cff91cf16033a95204cd57cddf647487d4c743740d14ec7370",
+      "lines": 317,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          300
+        ],
+        [
+          301,
+          317
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/gateway/assignment.mjs",
+      "sha256": "1c74d81a0232531875b03b2f0082f2160cf2cc471c1720df26a5f3ac719ca194",
+      "lines": 462,
+      "packet": "adapters_p7",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          200
+        ],
+        [
+          201,
+          300
+        ],
+        [
+          301,
+          400
+        ],
+        [
+          401,
+          462
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/gateway/catalog.mjs",
+      "sha256": "cab37e6a5aa176fa4f61887bba776b4059c1d91cb0a26537e08663f0212bc582",
+      "lines": 261,
+      "packet": "adapters_p8",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          261
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/gateway/changes.mjs",
+      "sha256": "0de3b71b0c6b095cda53b4faef0dc400734e05896ffc7fe619703e3264342802",
+      "lines": 162,
+      "packet": "adapters_p8",
+      "reviewed_ranges": [
+        [
+          1,
+          162
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/gateway/cli.mjs",
+      "sha256": "02ab9f4e3e1b2f46bfa0fa58c9003d0918f6cb8b856d0a815b5632e67ad01843",
+      "lines": 292,
+      "packet": "adapters_p8",
+      "reviewed_ranges": [
+        [
+          1,
+          150
+        ],
+        [
+          151,
+          292
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/gateway/content.mjs",
+      "sha256": "48db2207f988138def232325fd86b2be8e7fa1504cb94be275ab9b8949be7626",
+      "lines": 195,
+      "packet": "adapters_p8",
+      "reviewed_ranges": [
+        [
+          1,
+          100
+        ],
+        [
+          101,
+          195
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/gateway/contracts.mjs",
+      "sha256": "9330dc0f03683f042399ef4a0676f9c6e768f032e6bd813c4c6e4c9177e9dc37",
+      "lines": 184,
+      "packet": "adapters_p8",
+      "reviewed_ranges": [
+        [
+          1,
+          184
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/gateway/files.mjs",
+      "sha256": "9882f4e78f143fd89774486e6fb414db7dc99cbd2c8fd531cbe6579b994d8769",
+      "lines": 226,
+      "packet": "adapters_p8",
+      "reviewed_ranges": [
+        [
+          1,
+          120
+        ],
+        [
+          121,
+          226
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/gateway/sync_bridge.mjs",
+      "sha256": "d568a324d21b63f6f9b407a05dec0c1c317fafa57237e96415bbb767fc27c434",
+      "lines": 342,
+      "packet": "adapters_p8",
+      "reviewed_ranges": [
+        [
+          1,
+          120
+        ],
+        [
+          121,
+          240
+        ],
+        [
+          241,
+          342
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/gateway/wire_cli.mjs",
+      "sha256": "43bc3c7ad022c7c6e041de9f6ed9bb26e9d0f3d44fd08fd9820ace5c08e31bfd",
+      "lines": 131,
+      "packet": "adapters_p8",
+      "reviewed_ranges": [
+        [
+          1,
+          131
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/lean_mapping.mjs",
+      "sha256": "10d2a0b92a363fee858f9c26949e17637e32831f9fa22365b9fac256a8d1f312",
+      "lines": 90,
+      "packet": "adapters_p8",
+      "reviewed_ranges": [
+        [
+          1,
+          90
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    },
+    {
+      "path": "attendance/moodle/login_monitor.mjs",
+      "sha256": "27fcad4ca5e3c9e8b95bed3460ccdf3d59c45ac5a1647f7b0b917f59aacb79a0",
+      "lines": 75,
+      "packet": "adapters_p8",
+      "reviewed_ranges": [
+        [
+          1,
+          75
+        ]
+      ],
+      "method": "delegated full source semantic read; Root verified bytes and declared range completeness",
+      "runtime_acceptance": "NOT_RUN at audit snapshot"
+    }
+  ],
+  "findings": [
+    {
+      "packet": "adapters_p2",
+      "id": "AP2-01",
+      "title": "Configured fake-IP range makes every media worker exit at argument validation",
+      "severity": "P2",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p2",
+      "id": "AP2-02",
+      "title": "Ordinary Lark status sends can lose intent before durable state and replay with a new identity",
+      "severity": "P1",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p2",
+      "id": "AP2-03",
+      "title": "Fetcher clones drop the supplied cancellation event",
+      "severity": "P2",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p3",
+      "id": "AP3-01",
+      "title": "同步 WAV 在 result_pending 恢复后丢失 whole-input coverage，原生 transcript completion 持续被拒绝",
+      "severity": "P2",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p3",
+      "id": "AP3-02",
+      "title": "XHS host_ctx 依赖注入解析成功后原件校验固定拒绝",
+      "severity": "P2",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p4",
+      "id": "ADP4-F01",
+      "title": "Manual wire host phase discards extended host bindings",
+      "severity": "P2",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p4",
+      "id": "ADP4-F02",
+      "title": "Candidate ASR accepts zero-length timed segments rejected by timeline",
+      "severity": "P2",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p5",
+      "id": "AP5-01",
+      "title": "Existing pending/running research requests cannot resume through the service entry",
+      "severity": "MEDIUM",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p5",
+      "id": "AP5-02",
+      "title": "Broker stop does not close initial or ordinary client sockets before joining non-daemon handlers",
+      "severity": "MEDIUM",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p5",
+      "id": "AP5-03",
+      "title": "Scholar raw reads whole provider responses without byte or absolute elapsed bounds",
+      "severity": "MEDIUM",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p5",
+      "id": "AP5-04",
+      "title": "Legacy research export follows symlink ancestors despite its profile-only path contract",
+      "severity": "MEDIUM",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p5",
+      "id": "AP5-05",
+      "title": "Malformed RPC input escapes the legacy MCP request loops and ends the process",
+      "severity": "MEDIUM",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p6",
+      "id": "adapters_p6-F1",
+      "title": "Event applicability compares local ISO strings across differing UTC offsets",
+      "severity": "P2",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p6",
+      "id": "adapters_p6-F2",
+      "title": "Timezone-naive created_at escapes GC metadata recovery and shuts down daemon upkeep",
+      "severity": "P2",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p6",
+      "id": "adapters_p6-F3",
+      "title": "A stalled response write retains the only download permit indefinitely",
+      "severity": "P2",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p7",
+      "id": "F01",
+      "title": "Explicit empty proposal selection applies recommended proposals",
+      "severity": "HIGH",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p7",
+      "id": "F02",
+      "title": "Content reversion does not reactivate superseded attendance evidence",
+      "severity": "HIGH",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p7",
+      "id": "F03",
+      "title": "Own-code query can report superseded evidence as verified",
+      "severity": "HIGH",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p7",
+      "id": "F04",
+      "title": "Browser attendance capture failures still advance successful watcher health",
+      "severity": "MEDIUM",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p7",
+      "id": "F05",
+      "title": "DOCX compressed-byte limit leaves XML and media expansion unbounded",
+      "severity": "MEDIUM",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p7",
+      "id": "F06",
+      "title": "Malformed valid JSON terminates Share Intake MCP stdio service",
+      "severity": "MEDIUM",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p7",
+      "id": "F07",
+      "title": "WorkBuddy token work can outlive final action approval check",
+      "severity": "MEDIUM",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p8",
+      "id": "AP8-F1",
+      "title": "Production collector leaves HTTP attendance snapshot storage unbound",
+      "severity": "high",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p8",
+      "id": "AP8-F2",
+      "title": "Forum cross-discussion links retain the original authority identity",
+      "severity": "high",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p8",
+      "id": "AP8-F3",
+      "title": "Wire catalog retains resolved chunk-budget gaps after replay completes",
+      "severity": "medium",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    },
+    {
+      "packet": "adapters_p8",
+      "id": "AP8-F4",
+      "title": "Wire change scans have no asset-fetch port for enumerated dependencies",
+      "severity": "medium",
+      "classification": "SOURCE_INFERRED at fixed audit snapshot"
+    }
+  ],
+  "reference_findings_separate": true
+}

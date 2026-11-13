@@ -30,5 +30,5 @@ def register(app):
         app.route('GET',PREFIX+'/'+operation)(handler(operation,query=True))
     for operation in ('upload','cancel','bind'):
         app.route('POST',PREFIX+'/'+operation)(handler(operation))
-    for operation in ('create','apply','dismiss'):
+    for operation in ('create','apply','dismiss','lookup'):
         app.route('POST',PREFIX+'/links/'+operation)(handler(operation,links=True))

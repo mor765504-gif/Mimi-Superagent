@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 """Synthetic context scopes and v17 migration; no production state."""
 import sqlite3
 import tempfile
@@ -28,6 +29,44 @@ class ContextScopeTests(unittest.TestCase):
 
     def read(self, owner='alice', scope='shared', **kw):
         return context.get_context(self.store.conn, owner_ref=owner, scope=scope, **kw)
+
+    def test_metadata_correction_replay_cas_and_scope(self):
+        for owner, scope in (("alice", "shared"), ("bob", "shared"), ("alice", "working:t")):
+            first = self.write(owner, scope, domain="old", source_ref="old")["context"]
+            args = dict(domain="new", source_ref="new", request_key="correction", expected_version=1)
+            corrected = self.write(owner, scope, **args)
+            self.assertTrue(corrected["applied"])
+            self.assertEqual(corrected["context"]["version"], 2)
+            replay = self.write(owner, scope, **args)
+            self.assertEqual(replay["reason"], "already_recorded")
+            self.assertEqual(replay["context"], corrected["context"])
+            conflict = self.write(owner, scope, **dict(args, domain="other"))
+            self.assertEqual(conflict["reason"], "idempotency_conflict")
+            stale = self.write(owner, scope, **dict(args, request_key="stale"))
+            self.assertEqual(stale["reason"], "version_conflict")
+            self.assertEqual(self.read(owner, scope), [corrected["context"]])
+            self.assertEqual([tuple(row) for row in self.store.conn.execute(
+                "SELECT command, version FROM context_events WHERE context_id=? ORDER BY id",
+                (first["context_id"],))], [("create", 1), ("update", 2)])
+
+    def test_metadata_correction_through_memory_service_preserves_scope_cas(self):
+        from assisthub_core.memory_service import MemoryService, bind_host_memory
+        service = MemoryService(self.store, {"rw": dict(owner_ref="alice", scope="work", read=True, write=True)},
+                                lambda: NOW, recovery_guard=bind_host_memory(self.store, provision=True))
+        args = dict(subject_key="subject", summary="same", domain="old", source_ref="old",
+                    expected_version=0, expected_scope_revision="0", request_key="create")
+        service.call("upsert_context", args, "rw")
+        update = dict(args, domain="new", source_ref="new", expected_version=1,
+                      expected_scope_revision="1", request_key="correct")
+        corrected = service.call("upsert_context", update, "rw")
+        self.assertTrue(corrected["applied"])
+        snapshot = service.call("get_memory_snapshot", {}, "rw")
+        self.assertEqual(snapshot["facts"], [corrected["context"]])
+        self.assertEqual(snapshot["scope_revision"], "2")
+        self.assertEqual(service.call("upsert_context", update, "rw")["reason"], "already_recorded")
+        stale = service.call("upsert_context", dict(update, request_key="stale", expected_version=2), "rw")
+        self.assertEqual(stale["reason"], "version_conflict")
+        self.assertEqual(service.call("get_memory_snapshot", {}, "rw"), snapshot)
 
     def test_two_owners_same_subject_are_isolated(self):
         self.write()
@@ -236,7 +275,7 @@ class ContextScopeTests(unittest.TestCase):
 
     def test_registry_rejects_model_bindings_on_reads_and_writes(self):
         ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW,
-                          self.store.command, owner_ref='alice', scope='shared')
+                          self.store.command, owner_ref='alice', scope='shared', **trusted_tools(principal='alice', scope='shared'))
         for name in ('get_context', 'upsert_context', 'close_context'):
             for binding in ('owner_ref', 'scope'):
                 with self.subTest(name=name, binding=binding):
@@ -252,7 +291,7 @@ class ContextScopeTests(unittest.TestCase):
                                recovery_guard=bind_host_memory(self.store, provision=True))
         ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW,
                           self.store.command, owner_ref='alice', scope='working:t',
-                          memory=memory.bound_port(owner_ref='alice', scope='working:t'))
+                          memory=memory.bound_port(owner_ref='alice', scope='working:t'), **trusted_tools(principal='alice', scope='working:t'))
         r = call_tool('upsert_context', {'subject_key':'s', 'summary':'fixture'}, ctx)
         self.assertTrue(r['data']['applied'])
         self.assertEqual(len(call_tool('get_context', {}, ctx)['data']['items']), 1)
@@ -261,7 +300,7 @@ class ContextScopeTests(unittest.TestCase):
     def test_legacy_registry_writer_callback_cannot_bypass_memory_guard(self):
         def legacy_command(name, args, now):
             return self.store.command(name, args, now)
-        ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW, legacy_command)
+        ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW, legacy_command, **trusted_tools())
         response = call_tool('upsert_context', {'subject_key':'old', 'summary':'fixture'}, ctx)
         self.assertEqual(response['status'], 'unavailable')
         self.assertEqual(response['error'], 'memory_current_authority_unavailable')
@@ -686,7 +725,7 @@ class ContextWithdrawalTests(unittest.TestCase):
                                recovery_guard=bind_host_memory(self.store, provision=True))
         ctx = ToolContext(lambda:open_reader(self.store.db_path), {}, lambda:NOW,
                           self.store.command, owner_ref='alice',
-                          memory=memory.bound_port(owner_ref='alice', scope='shared'))
+                          memory=memory.bound_port(owner_ref='alice', scope='shared'), **trusted_tools(principal='alice'))
         for field in ('owner_ref', 'scope'):
             response = call_tool('withdraw_context', {'subject_key':'subject',field:'bob'}, ctx)
             self.assertEqual(response['error'], 'host_bound_context')

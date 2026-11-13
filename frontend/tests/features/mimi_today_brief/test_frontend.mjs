@@ -32,7 +32,7 @@ test('real renderer keeps dates, native IDs, source times, different schedule se
 });
 test('unknown, stale, missing and explicit empty remain distinct',()=>{
   let m=model();m.feed={status:'unavailable',as_of:time,error:'offline'};m.goals={status:'unknown',as_of:time};m.tasks={status:'unknown',as_of:time};
-  let html=todayHTML(m);assert.ok(html.includes('新内容 unknown'));assert.ok(html.includes('待办 unknown'));assert.ok(html.includes('offline'));assert.ok(!html.includes('没有新内容'));
+  let html=todayHTML(m);assert.ok(html.includes('新内容未知'));assert.ok(html.includes('待办未知'));assert.ok(html.includes('offline'));assert.ok(!html.includes('没有新内容'));
   m.feed={status:'empty',as_of:time,unread_count:0,items:[]};html=todayHTML(m);assert.ok(html.includes('0 条新内容'));assert.ok(html.includes('没有新内容'));
 });
 test('mounted actions navigate stable IDs, retain conflicts, refresh after actual domain receipts, clean up',async()=>{
@@ -102,4 +102,11 @@ test('form retry keeps record request key when Core write succeeds but readback 
     assert.equal(requests.length,2);assert.ok(requests[0].request_key);
     assert.equal(requests[0].request_key,requests[1].request_key);
   } finally {globalThis.FormData=NativeFormData;dispose();}
+});
+
+
+test('Mimi session binding refreshes Today after initial bootstrap',async()=>{
+ const {ctx,body,events,calls}=context();const dispose=await feature.mount(ctx);const before=calls.filter(x=>x.path?.endsWith('/today')).length;
+ ctx.model={...model(),date:'2026-11-05'};events.get('chat:session')({view:'mimi',session_id:'new-session'});await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls.filter(x=>x.path?.endsWith('/today')).length,before+1);assert.match(body.innerHTML,/2026-11-05/);dispose();
 });

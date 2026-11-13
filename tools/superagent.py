@@ -14,11 +14,28 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def backend_root(root):
+    """Select the canonical layout only from its explicit, validated lock marker."""
+    lock = root / "sources.lock.json"
+    data = json.loads(lock.read_text()) if lock.is_file() else {}
+    canonical = data.get("canonical")
+    if canonical is not None:
+        if canonical.get("layout") != "canonical" or canonical.get("path_mapping") != {
+                "backend": ".", "frontend": "frontend", "mac": "mac"}:
+            raise ValueError("Invalid canonical source path mapping")
+        if (root / "backend").exists() or (root / "backend").is_symlink():
+            raise ValueError("Canonical source contains a duplicate backend")
+        return root
+    if (root / "core/assisthub_core").exists():
+        raise ValueError("Canonical source requires explicit sources.lock.json marker")
+    return root / "backend"
+
+
 def layout(root):
-    frontend, backend = root / "frontend", root / "backend"
+    frontend, backend = root / "frontend", backend_root(root)
     for path in (frontend / "package.json", backend / "core/assisthub_core"):
         if not path.exists():
-            raise ValueError(f"缺少配套源码：{path}；请先完成 sources.lock.json 指定的双源导入。")
+            raise ValueError(f"Missing paired source: {path}")
     return frontend, backend
 
 
@@ -26,13 +43,20 @@ def prepare(root):
     frontend, backend = layout(root)
     local = frontend / ".local"
     if local.is_symlink() or (local.exists() and not local.is_dir()):
-        raise ValueError(f"保留用户路径，不写入或替换：{local}")
+        raise ValueError(f"Preserving user path: {local}")
     link = local / "backend"
+    if backend == root:
+        # Canonical callers pass the backend explicitly. Never link the private
+        # repository into frontend/.local or into a release distribution.
+        if link.exists() or link.is_symlink():
+            raise ValueError(f"Canonical layout requires removing obsolete link: {link}")
+        print("READY canonical backend at repository root", flush=True)
+        return frontend, backend
     if link.is_symlink():
         if link.resolve() != backend.resolve():
-            raise ValueError(f"保留用户路径，不替换已有软链：{link}")
+            raise ValueError(f"Preserving user path: {link}")
     elif link.exists():
-        raise ValueError(f"保留用户路径，不覆盖：{link}")
+        raise ValueError(f"Preserving user path: {link}")
     else:
         local.mkdir(exist_ok=True)
         link.symlink_to("../../backend", target_is_directory=True)
@@ -42,6 +66,15 @@ def prepare(root):
 
 def sources(root):
     path = root / "sources.lock.json"
+    if not path.exists():
+        marker = root / "release-layout.json"
+        expected = {"format_version": 1, "layout": "paired",
+                    "path_mapping": {"backend": "backend", "frontend": "frontend", "mac": "mac"}}
+        if marker.is_symlink() or not marker.is_file() or json.loads(marker.read_text()) != expected:
+            raise ValueError("Missing source lock or validated release-layout.json")
+        layout(root)
+        print("Paired release distribution. Source provenance is retained in the private export report.")
+        return expected
     try:
         data = json.loads(path.read_text())
         if data["format_version"] != 1:
@@ -54,6 +87,11 @@ def sources(root):
                 raise ValueError("invalid source object ID")
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise ValueError(f"无效或缺失的来源锁：{path}") from error
+    if "canonical" in data:
+        backend_root(root)  # Validate the binding before showing historical pins.
+        print("canonical source: " + data["canonical"]["repository"] +
+              " (backend=., frontend=frontend, mac=mac)")
+        print("Historical import pins follow. Current release provenance uses the frozen source SHA.")
     for name in ("backend", "frontend"):
         source = data["sources"][name]
         print(f"{name}: {source['repo']} @ {source['ref']} (import tree {source['tree']})")
@@ -110,7 +148,8 @@ def check(root, python):
     run(["npm", "run", "build"], cwd=frontend, env=env)
     run(["npm", "test"], cwd=frontend, env=env)
     run([executable, "-B", str(smoke), "-v"], cwd=frontend, env=env)
-    print("PASS 构建、前端基础测试与 D03 金融配套检查；不代表生产验收。")
+    run([executable, "-B", str(root / "tools/check_mcp_lifecycle.py")], cwd=root, env=env)
+    print("PASS 构建、前端基础测试、D03 金融配套与 MCP 必跑门禁；不代表生产验收。")
 
 
 def launch(root, args):
@@ -137,7 +176,7 @@ def launch(root, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("prepare", help="建立安全的配套后端软链")
+    commands.add_parser("prepare", help="验证源码布局并准备配套运行路径")
     commands.add_parser("sources", help="显示 sources.lock.json 中的导入基线")
     check_parser = commands.add_parser("check", help="构建、基础测试与跨边界金融检查")
     default_python = os.environ.get("UI26_PYTHON", sys.executable)

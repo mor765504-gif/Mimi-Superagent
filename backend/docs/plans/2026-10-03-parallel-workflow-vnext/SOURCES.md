@@ -9,7 +9,7 @@
 | 代号 | 文件 | 本次用途 |
 |---|---|---|
 | R1 | AGENTS.md | 并行写集、主控合并权、验收隔离、边界与禁止项 |
-| R2 | docs/architecture/REPOSITORY.md | 现行控制模型、Build/Acceptance DAG、RC证据复用和任务失败分类 |
+| R2 | [原仓库控制（收敛前来源）](../../history/guidance-20261111/original/docs/architecture/REPOSITORY.md) | 原文保留控制模型、Build/Acceptance DAG、RC证据复用和任务失败分类的历史口径 |
 | R3 | docs/architecture/LEAN_CORE.md | 工程系统不得成为第二个产品Core，产品单写者与人格边界 |
 | R4 | docs/plans/2026-10-03-mimi-expansion/DELIVERY.md，§8/§9 | 有限验收状态、接线缺口与后续部署记录；§9为后写的运行记录，不能把§8的未部署状态当当前结论 |
 | R5 | .github/workflows/vps-run.yml | 已有workflow级concurrency，不假称完全没有部署互斥 |

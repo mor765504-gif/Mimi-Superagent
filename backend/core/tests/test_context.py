@@ -1,3 +1,4 @@
+from core.tests.authority_fixture import trusted_tools
 """Context registry: one row per subject, request_key replay, close keeps history, the v6 ->
 v7 migration with existing data, and the tools through the registry."""
 import shutil
@@ -45,6 +46,34 @@ class ContextTest(unittest.TestCase):
         same = self.cmd("upsert_context", 2, subject_key="cuhk_exchange", summary="网申已提交", importance="high")
         self.assertEqual((same["applied"], same["reason"]), (False, "unchanged"))
 
+    def test_metadata_only_corrections_persist_and_advance_history(self):
+        for field in ("domain", "source", "source_ref"):
+            with self.subTest(field=field):
+                first = self.cmd("upsert_context", subject_key=field, summary="same", **{field: "old"})
+                corrected = self.cmd("upsert_context", 1, subject_key=field, summary="same",
+                                     expected_version=1, **{field: "new"})
+                self.assertTrue(corrected["applied"])
+                self.assertEqual(corrected["context"][field], "new")
+                self.assertEqual(corrected["context"]["version"], 2)
+                self.assertEqual(corrected["context"]["created_at"], first["context"]["created_at"])
+                self.assertNotEqual(corrected["context"]["updated_at"], first["context"]["updated_at"])
+                self.assertEqual(self.history(first["context"]["context_id"]), ["create", "update"])
+
+    def test_metadata_effective_defaults_and_domain_coalesce(self):
+        for index, defaults in enumerate(({}, {"domain": None, "source": None, "source_ref": None},
+                                          {"domain": "", "source": "", "source_ref": ""})):
+            with self.subTest(defaults=defaults):
+                args = dict(subject_key=str(index), summary="same")
+                self.cmd("upsert_context", **args, domain="keep", source="custom", source_ref="old")
+                corrected = self.cmd("upsert_context", **args, **defaults)
+                self.assertTrue(corrected["applied"])
+                item = corrected["context"]
+                self.assertEqual((item["domain"], item["source"], item["source_ref"], item["version"]),
+                                 ("keep", "hermes", None, 2))
+                again = self.cmd("upsert_context", **args, **defaults)
+                self.assertEqual(again["reason"], "unchanged")
+                self.assertEqual(again["context"], item)
+
     def test_a_repeated_request_key_is_not_applied_twice(self):
         args = {"subject_key": "phone", "summary": "iPhone 16 Pro 已售出", "request_key": "share-intake:si_1:p1"}
         first = self.cmd("upsert_context", **args)
@@ -85,7 +114,7 @@ class ContextTest(unittest.TestCase):
                                 recovery_guard=bind_host_memory(self.store, provision=True))
         ctx = registry.ToolContext(reader=lambda: st.open_reader(self.tmp / "core.db"), env={},
                                    now=lambda: NOW, command=self.store.command,
-                                   memory=service.bound_port(owner_ref='legacy', scope='shared'))
+                                   memory=service.bound_port(owner_ref='legacy', scope='shared'), **trusted_tools())
         self.assertEqual(registry.call_tool("get_context", {}, ctx)["status"], "empty")
         resp = registry.call_tool("upsert_context", {"subject_key": "plan", "summary": "转向博士申请",
                                                      "lifecycle": "stable", "importance": "high"}, ctx)

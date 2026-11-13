@@ -66,3 +66,34 @@ class ResearchSocketTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(['cancelled'], result['coverage']['gaps'])
         self.assertEqual(0, self.server.store.conn.execute('SELECT count(*) FROM research_results').fetchone()[0])
         self.assertEqual(1, self.server.store.conn.execute('SELECT count(*) FROM research_attempt_usage').fetchone()[0])
+
+    async def test_socket_pending_recovery_claims_original_generation_once(self):
+        from adapters.public_research.web import public_arguments
+        port = self.mcp.service.persistence
+        eid = port.create_research_request(
+            'research_public', 'trusted-event', public_arguments({'question': 'release'}))['execution_id']
+        result = self.data(await self.call('research_public', {'question': 'release'}))
+        self.assertEqual(eid, result['execution_id'])
+        self.assertEqual('ok', result['status'])
+        self.assertEqual(result, self.data(await self.call('research_public', {'question': 'release'})))
+        self.assertEqual(1, len(self.executor.requests))
+        row = self.server.store.conn.execute(
+            'SELECT generation FROM research_requests WHERE execution_id=?', (eid,)).fetchone()
+        self.assertEqual(1, row[0])
+
+    async def test_socket_running_recovery_stale_cas_preserves_unknown_usage(self):
+        from adapters.public_research.web import public_arguments
+        port = self.mcp.service.persistence
+        eid = port.create_research_request(
+            'research_public', 'trusted-event', public_arguments({'question': 'release'}))['execution_id']
+        attempt = port.begin_attempt(eid)
+        port.record_usage_refs(eid, usage_refs=['original-usage'], **attempt)
+        result = self.data(await self.call('research_public', {'question': 'release'}))
+        self.assertEqual(eid, result['execution_id'])
+        self.assertEqual('unknown', result['status'])
+        self.assertEqual(['running'], result['unknowns'])
+        self.assertEqual([], self.executor.requests)
+        self.assertTrue(port.attempt_active(eid, **attempt))
+        refs = self.server.store.conn.execute(
+            'SELECT usage_refs_json FROM research_attempt_usage WHERE execution_id=?', (eid,)).fetchone()[0]
+        self.assertEqual(['original-usage'], json.loads(refs))

@@ -15,7 +15,7 @@ description: 维护秘秘的酒馆式人物架构与角色卡。用户要求制�
 
 ## 开始时读什么
 
-1. 项目现行AGENTS.md与docs/areas/secretary.md，确认本次是否允许写入或部署。
+1. 项目现行 [AGENTS](../../../AGENTS.md)、[NEXT](../../../docs/program/NEXT.md) 与 [组件领域约束](../../../adapters/README.md#retained-integration-boundaries)，确认本次写集与部署授权。
 2. docs/plans/2026-09-25-persona-runtime.md，若已被正式版本替代，沿现行索引找继任方案。
 3. deploy/hermes/persona/card.json、profiles.json、runtime.yaml及本次相关ROLE/skills。
 4. 与本次问题有关的、经润授权使用的失败案例和最新评测报告。

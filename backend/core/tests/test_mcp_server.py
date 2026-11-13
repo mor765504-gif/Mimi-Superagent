@@ -86,6 +86,67 @@ class HandleMessageTest(unittest.TestCase):
         self.assertEqual(payload, response)
 
 
+class MalformedBoundaryTest(unittest.TestCase):
+    def test_bad_shapes_never_dispatch_or_echo_input(self):
+        secret = "synthetic-secret-marker"
+        dispatcher = FakeDispatcher({})
+        messages = [[], None, 1, secret, True]
+        messages += [
+            {"id": 1, "method": "tools/call", "params": value}
+            for value in ([], None, 1, secret, True)
+        ]
+        messages += [
+            {"id": 1, "method": "tools/call", "params": {
+                "name": "record_task", "arguments": value}}
+            for value in ([], None, 1, secret, True)
+        ]
+        messages += [{"id": 1, "method": "tools/call", "params": {"name": [secret]}},
+                     {"id": {"secret": secret}, "method": "tools/list"},
+                     {"id": 1, "method": [secret]}]
+        for message in messages:
+            with self.subTest(message=message):
+                result = srv.handle_message(message, dispatcher)
+                self.assertIn(result["error"]["code"], (-32600, -32602))
+                self.assertNotIn(secret, json.dumps(result))
+        self.assertEqual(dispatcher.calls, [])
+
+    def test_valid_nested_arrays_are_passed_intact(self):
+        dispatcher = FakeDispatcher({"sync_timetable": {"ok": True}})
+        arguments = {"my_classes": [{"course_code": "C", "groups": [1, 2]}]}
+        result = srv.handle_message({"id": 1, "method": "tools/call", "params": {
+            "name": "sync_timetable", "arguments": arguments}}, dispatcher)
+        self.assertFalse(result["result"]["isError"])
+        self.assertEqual(dispatcher.calls, [("sync_timetable", arguments)])
+
+    def test_stdio_invalid_then_valid_survives(self):
+        # Use a fresh actual interpreter and stdin/stdout, with synthetic fixtures.
+        with tempfile.TemporaryDirectory() as tmp:
+            fixtures = Path(tmp) / "fixtures.json"
+            fixtures.write_text("{}")
+            env = dict(os.environ, ASSISTHUB_MCP_FIXTURES=str(fixtures),
+                       PYTHONDONTWRITEBYTECODE="1")
+            invalid = [(json.dumps(value), -32600)
+                       for value in ([], None, 1, "synthetic-secret-marker", True)]
+            invalid.append(('{"synthetic-secret-marker":', -32700))
+            for value in ([], None, 1, "synthetic-secret-marker", True):
+                invalid.append((json.dumps({"id": 1, "method": "tools/call", "params": value}), -32602))
+                invalid.append((json.dumps({"id": 1, "method": "tools/call", "params": {
+                    "name": "record_task", "arguments": value}}), -32602))
+            lines = []
+            for item, _ in invalid:
+                lines.extend([item, json.dumps({"id": 9, "method": "initialize"})])
+            proc = subprocess.run([sys.executable, "-m", "assisthub_core.tools.mcp_server"],
+                                  input="\n".join(lines) + "\n", text=True,
+                                  capture_output=True, env=env, cwd=str(CORE_DIR), timeout=15)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("synthetic-secret-marker", proc.stdout + proc.stderr)
+        replies = [json.loads(line) for line in proc.stdout.splitlines()]
+        self.assertEqual(len(replies), len(lines))
+        for index, (_, expected_code) in enumerate(invalid):
+            self.assertEqual(replies[index * 2]["error"]["code"], expected_code)
+            self.assertEqual(replies[index * 2 + 1]["result"]["protocolVersion"], srv.PROTOCOL_VERSION)
+
+
 class FixtureDispatcherTest(unittest.TestCase):
     def test_returns_validated_fixture(self):
         envelope = c.make_tool_response("get_attendance", "empty", NOW, data={"week": 4, "courses": []})
@@ -277,7 +338,7 @@ class SubprocessRoundTripCoreTest(unittest.TestCase):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def _run(self, requests, env_extra=None):
-        env = dict(os.environ, ASSISTHUB_CORE_SOCKET=self.sock_path, PYTHONDONTWRITEBYTECODE="1")
+        env = dict(os.environ, ASSISTHUB_MCP_BINDING_REF="synthetic-private-reference", ASSISTHUB_CORE_SOCKET=self.sock_path, PYTHONDONTWRITEBYTECODE="1")
         env.pop("ASSISTHUB_MCP_FIXTURES", None)
         env.update(env_extra or {})
         stdin_data = "".join(json.dumps(r) + "\n" for r in requests)
@@ -300,6 +361,33 @@ class SubprocessRoundTripCoreTest(unittest.TestCase):
         payload = json.loads(responses[0]["result"]["content"][0]["text"])
         self.assertEqual(payload, envelope)
         self.assertFalse(responses[0]["result"]["isError"])
+
+    def test_invalid_arguments_never_reach_core_and_nested_arrays_survive(self):
+        envelope = c.make_tool_response("get_source_health", "ok", NOW, data={"sources": {}})
+        calls = []
+
+        def handler(request):
+            calls.append(request)
+            return p.make_response(request["id"], envelope)
+
+        server = _FakeCoreServer(self.sock_path, handler)
+        arguments = {"nested": [{"values": [1, 2, None]}]}
+        requests = [
+            {"id": 1, "method": "tools/call", "params": {
+                "name": "get_source_health", "arguments": value}}
+            for value in ([], None, 1, True, "synthetic-secret-marker")
+        ]
+        requests.append({"id": 2, "method": "tools/call", "params": {
+            "name": "get_source_health", "arguments": arguments}})
+        try:
+            responses = self._run(requests)
+        finally:
+            server.close()
+        self.assertEqual([r["error"]["code"] for r in responses[:-1]], [-32602] * 5)
+        self.assertFalse(responses[-1]["result"]["isError"])
+        self.assertNotIn("synthetic-secret-marker", json.dumps(responses))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["args"]["args"], arguments)
 
     def test_tools_call_over_subprocess_with_no_core_is_unavailable(self):
         # no server bound to self.sock_path at all

@@ -341,11 +341,17 @@ class TestNonceStoreAndReplay(unittest.TestCase):
             self.store.reserve("nonce-concurrent", "hash-abc", self.payload)
         self.assertIn("concurrent execution in progress", str(ctx.exception))
 
-    def test_failed_execution_releases_reservation(self):
+    def test_failed_execution_preserves_reconciliation_receipt(self):
         self.store.reserve("nonce-fail", "hash-abc", self.payload)
         self.store.release("nonce-fail", "execution error")
-        # After release, nonce is clean and can be reserved again
-        self.assertIsNone(self.store.lookup("nonce-fail", "hash-abc"))
+        # Failed effects retain their identity and block automatic re-execution.
+        with self.assertRaisesRegex(RuntimeError, "reconciliation required"):
+            self.store.lookup("nonce-fail", "hash-abc")
+        with open(self.store._nonce_file("nonce-fail")) as f:
+            record = json.load(f)
+        self.assertEqual(record["status"], "RECONCILE_REQUIRED")
+        self.assertEqual(record["error"], "execution error")
+        self.assertTrue(record["attempt_id"])
 
 
 class TestExecutionWorkflow(unittest.TestCase):

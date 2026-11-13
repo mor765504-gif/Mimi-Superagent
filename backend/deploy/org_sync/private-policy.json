@@ -242,11 +242,22 @@
     "润：": "用户："
   },
   "reviewed_synthetic_literals": {
+    "deploy/mimi_cli/tests/test_mimi_harness_onboarding.py": [
+      "'OPENAI_API_KEY=\"explicit\"\\n'"
+    ],
+    "deploy/mimi_cli/tests/test_c1_finance_source_retention.py": [
+      "'password':'local-test-password'",
+      "password:'local-test-password'"
+    ],
     "adapters/capability_contracts/mapping.py": [
       "'needs_authorization': 'unavailable'"
     ],
     "adapters/capability_contracts/tests/test_contracts.py": [
       "'needs_authorization': 'unavailable'"
+    ],
+    "adapters/multimodal/tests/support/native_pin/gateway/run_inbound.py": [
+      "moa-virtual-provider",
+      "\"api_key\": \"moa-virtual-provider\""
     ],
     "adapters/multimodal/ui26_asr.py": [
       "'needs_authorization': 'needs_authorization'"
@@ -371,6 +382,43 @@
       "obfs-pass-0123456789",
       "postgres://app:Pg-pass-2026@",
       "sk-abcdefghijklmnopqrstuvwx"
+    ],
+    "deploy/hermes/plugins/mimi_orchestration/tests/test_gateway.py": [
+      "api_key='isolated-provider-fixture'",
+      "'api_key':'isolated-provider-fixture'"
+    ],
+    "deploy/mimi_cli/tests/test_normal_turn.py": [
+      "'Authorization':'native-token'"
+    ],
+    "deploy/mimi_cli/tests/test_private_native_headers.py": [
+      "'Authorization':'native-token'"
+    ],
+    "deploy/mimi_cli/tests/test_profile_http.py": [
+      "_api_key='default-synthetic-key-12345'",
+      "'Authorization':'Bearer default-synthetic-key-12345'",
+      "Bearer default-synthetic-key-12345",
+      "Bearer maint-synthetic-key-12345"
+    ],
+    "frontend/tests/integration/i0/test_host.py": [
+      "'Authorization': 'Bearer browser-claim'"
+    ],
+    "deploy/hermes/test_ui26_native_turn.py": [
+      "'Authorization':'Bearer synthetic'",
+      "'api_key':'isolated-provider-fixture'",
+      "Bearer synthetic-profile-key-32"
+    ],
+    "deploy/mimi_cli/tests/test_mimi_enterprise_context.py": [
+      "'password':'local-test-password'",
+      "password:'local-test-password'"
+    ],
+    "deploy/mimi_cli/tests/test_mimi_product_runtime.py": [
+      "'Authorization':'Bearer wrong'"
+    ],
+    "deploy/mimi_cli/tests/test_mimi_setup_web.py": [
+      "'password': 'local-password-test'"
+    ],
+    "deploy/mimi_cli/tests/test_ui26_profile_transport.py": [
+      "'Authorization':'Bearer synthetic'"
     ]
   },
   "source_repository": "mor765504-gif/assisthub",

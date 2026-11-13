@@ -3,6 +3,7 @@
 The caller must fence ownership and generation with each effect; this engine
 alone does not implement C-B authority or make takeover atomic.
 """
+import asyncio
 import math
 import os
 from copy import deepcopy
@@ -21,6 +22,8 @@ class BrowserEngine:
         self._browser = browser
         self._playwright = playwright
         self._closed = False
+        self._closing = False
+        self._close_lock = asyncio.Lock()
         self._close_error = None
 
     @classmethod
@@ -48,7 +51,7 @@ class BrowserEngine:
             raise
 
     def _require_open(self):
-        if self._closed:
+        if self._closing or self._closed:
             raise RuntimeError('browser session closed')
 
     async def navigate(self, url):
@@ -74,22 +77,31 @@ class BrowserEngine:
         await self._page.keyboard.press(key)
 
     async def close(self):
-        if self._closed:
-            if self._close_error is not None:
-                raise RuntimeError('browser cleanup outcome unresolved') from self._close_error
-            return
-        # Mark closed before cleanup to prevent effects after partial failure.
-        self._closed = True
-        errors = []
-        for resource, method in ((self._context, 'close'), (self._browser, 'close'), (self._playwright, 'stop')):
-            if resource is not None:
+        # Fence effects immediately, but retain ownership until each awaited
+        # cleanup confirms completion. No detached cleanup outlives the caller.
+        self._closing = True
+        async with self._close_lock:
+            errors = []
+            for attribute, method in (('_context', 'close'), ('_browser', 'close'), ('_playwright', 'stop')):
+                resource = getattr(self, attribute)
+                if resource is None:
+                    continue
                 try:
                     await getattr(resource, method)()
+                except asyncio.CancelledError as exc:
+                    # The interrupted resource and all later resources remain
+                    # owned for the next close under the same lifecycle.
+                    self._close_error = exc
+                    raise
                 except Exception as exc:
                     errors.append(exc)
-        if errors:
-            self._close_error = errors[0]
-            raise errors[0]
+                else:
+                    setattr(self, attribute, None)
+            self._closed = all(resource is None for resource in
+                               (self._context, self._browser, self._playwright))
+            self._close_error = errors[0] if errors else None
+            if errors:
+                raise errors[0]
 
 
 # The engine and the C-B authority are separate ports. The authority must hold

@@ -267,8 +267,8 @@ class CoreDispatcher:
     unreachable or erroring is never silently swallowed -- it comes back as a proper
     `unavailable` tool response with isError set, never treated as a healthy empty result."""
 
-    def __init__(self, socket_path, timeout=10.0):
-        self.client = CoreClient(socket_path, timeout=timeout)
+    def __init__(self, socket_path, timeout=10.0, *, binding_ref=None):
+        self.client = CoreClient(socket_path, timeout=timeout, binding_ref=binding_ref)
 
     def moodle_gateway_enabled(self):
         # Read public host capability state; never load runtime/auth files here.
@@ -282,7 +282,7 @@ class CoreDispatcher:
         try:
             # Gateway downloads may take 120 s; stay below Hermes's 300 s limit.
             # A per-call client keeps ordinary tools and discovery at their default.
-            client = (CoreClient(self.client.socket_path, timeout=240.0)
+            client = (CoreClient(self.client.socket_path, timeout=240.0, binding_ref=self.client.binding_ref)
                       if name in MOODLE_TOOLS else self.client)
             return client.tool(name, arguments or {})
         except CoreUnavailable:
@@ -326,7 +326,7 @@ def build_dispatcher():
     if not socket_path:
         raise RuntimeError(
             "ASSISTHUB_CORE_SOCKET must be set (or ASSISTHUB_MCP_FIXTURES for tests/offline)")
-    return CoreDispatcher(socket_path)
+    return CoreDispatcher(socket_path, binding_ref=os.environ.get("ASSISTHUB_MCP_BINDING_REF"))
 
 
 # ---- JSON-RPC 2.0 / MCP stdio framing --------------------------------------
@@ -340,28 +340,54 @@ def _error(msg_id, code, message):
 
 
 def visible_tools(dispatcher):
-    # Legacy calls do not need discovery; only optional calls and list do.
-    enabled = isinstance(dispatcher, CoreDispatcher) and dispatcher.moodle_gateway_enabled()
-    return tuple(name for name in EXPOSED_TOOLS if enabled or name not in MOODLE_TOOLS)
+    if isinstance(dispatcher, CoreDispatcher):
+        try:
+            authorized = set(dispatcher.client.tool_discovery())
+            return tuple(n for n in EXPOSED_TOOLS if n in authorized)
+        except Exception:
+            return ()
+    return tuple(n for n in EXPOSED_TOOLS if n not in MOODLE_TOOLS)
 
 
 def handle_message(msg, dispatcher):
     """One JSON-RPC request -> a response dict, or None for a notification (no ``id``)."""
+    if not isinstance(msg, dict):
+        return _error(None, -32600, "invalid request")
     msg_id = msg.get("id")
     method = msg.get("method")
-    params = msg.get("params") or {}
+    if (not isinstance(method, str) or
+            type(msg_id) not in (str, int, float, type(None))):
+        return _error(None, -32600, "invalid request")
+    params = msg.get("params", {})
+    if not isinstance(params, dict):
+        return _error(msg_id, -32602, "params must be an object")
+    if method == "tools/call":
+        if not isinstance(params.get("name"), str):
+            return _error(msg_id, -32602, "tool name must be a string")
+        if "arguments" in params and not isinstance(params["arguments"], dict):
+            return _error(msg_id, -32602, "arguments must be an object")
 
     if method == "initialize":
         return _result(msg_id, {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
                                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION}})
     if method == "notifications/initialized":
         return None
+    if method == 'tools/call' and params.get('name') == '__host_binding_proof':
+        if not isinstance(dispatcher, CoreDispatcher):
+            return _error(msg_id, -32602, 'host_binding_unavailable')
+        try:
+            from .authority import CoreAuthorityProxy
+            proof = CoreAuthorityProxy(dispatcher.client.socket_path).proof(
+                dispatcher.client.binding_ref, params.get('arguments', {}).get('nonce'))
+            return _result(msg_id, {'content':[{'type':'text','text':json.dumps({'proof':proof})}], 'isError':False})
+        except Exception:
+            return _error(msg_id, -32602, 'host_binding_unavailable')
     if method == "tools/list":
         visible = set(visible_tools(dispatcher))
         return _result(msg_id, {"tools": [s for s in TOOL_SPECS if s["name"] in visible]})
     if method == "tools/call":
         name = params.get("name")
-        if name not in EXPOSED_TOOLS or (name in MOODLE_TOOLS and name not in visible_tools(dispatcher)):
+        if name not in EXPOSED_TOOLS:
             return _error(msg_id, -32602, "unknown tool %r" % (name,))
         try:
             response = dispatcher.call(name, params.get("arguments"))

@@ -6,6 +6,7 @@ No migrations, polling threads, network calls or database opens on import.
 """
 import hashlib
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -49,6 +50,8 @@ class RoutineService:
         self.store, self.conn, self.providers = store, store.conn, providers
         self.bindings = {(b['provider'], b['job_id']): dict(b) for b in bindings}
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self._terminal_subscribers = set()
+        self._terminal_subscriber_lock = threading.RLock()
         for b in bindings:
             ZoneInfo(b['timezone'])
 
@@ -74,8 +77,11 @@ class RoutineService:
         row = self.conn.execute('SELECT state_json FROM ui26_routines WHERE provider=? AND job_id=?', key).fetchone()
         return json.loads(row[0]) if row else {'version': 0, 'guard': None, 'prompt': None, 'last_viewed_at': None}
 
-    def _save(self, key, state):
+    def _save_locked(self, key, state):
         self.conn.execute('INSERT INTO ui26_routines VALUES (?,?,?) ON CONFLICT(provider,job_id) DO UPDATE SET state_json=excluded.state_json', (*key, encoded(state)))
+
+    def _save(self, key, state):
+        self._save_locked(key, state)
         self.conn.commit()
 
     def _source(self, key):
@@ -140,25 +146,77 @@ class RoutineService:
                 return dict(state['native_history'])
             raise RoutineError('UNKNOWN_OPERATION', 'Unknown native observation', 400)
 
+    def subscribe_terminal(self, callback):
+        """Subscribe to committed terminal records; returns a synchronous cleanup.
+
+        Callbacks receive only (provider, job_id, run_id), and must re-read the
+        source. Unsubscribe waits for an in-flight callback. Callback exceptions
+        propagate after the commit; replaying the same terminal event retries it.
+        """
+        if not callable(callback):
+            raise ValueError('terminal_callback_required')
+        with self._terminal_subscriber_lock:
+            self._terminal_subscribers.add(callback)
+        def unsubscribe():
+            with self._terminal_subscriber_lock:
+                self._terminal_subscribers.discard(callback)
+        return unsubscribe
+
+    def _publish_terminal(self, provider, job_id, run_id):
+        with self._terminal_subscriber_lock:
+            for callback in tuple(self._terminal_subscribers):
+                callback(provider, job_id, run_id)
+
+    def _enqueue_terminal_locked(self, key, run_id):
+        """Use only current native binding and active C1 route; caller owns Store lock."""
+        if not self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mimi_inbox_routine_pending'").fetchone():
+            return False
+        provider, job_id = key
+        added = False
+        binding = self.bindings[key]
+        for principal in binding.get('principals', ()):
+            cursor = self.conn.execute(
+                "INSERT OR IGNORE INTO mimi_inbox_routine_pending(provider,job_id,run_id,principal,profile,session_id,seat_id,generation) "
+                "SELECT ?,?,?,?,?,?,?,r.authorization_generation FROM ui26_profile_routes r "
+                "WHERE r.principal=? AND r.core_profile=? AND r.effective_native_sid=? "
+                "AND r.bot_id=? AND r.state='active' AND r.hermes_profile='default'",
+                (provider, job_id, run_id, principal, binding.get('profile'), binding.get('session_id'),
+                 binding.get('seat_id'), principal, binding.get('profile'), binding.get('session_id'), binding.get('seat_id')))
+            added = added or cursor.rowcount > 0
+        return added
+
     def record_terminal(self, provider, job_id, run_id, status, terminal_at, result_ref=None):
-        """Trusted host event ingress; duplicates do not count, failure counts too."""
+        """Atomically persist source, current-bound pending rows and history state."""
         key = (provider, job_id)
         if key not in self.bindings or not isinstance(run_id, str) or not run_id or status not in ('succeeded', 'failed', 'cancelled'):
             raise RoutineError('INVALID_TERMINAL', 'Explicit source and terminal run identity required', 400)
         stamp = iso(terminal_at)
         with self.store._lock:
-            existing = self.conn.execute('SELECT job_id,status,result_ref FROM ui26_routine_runs WHERE provider=? AND run_id=?', (provider, run_id)).fetchone()
-            if existing:
-                if tuple(existing) != (job_id, status, result_ref):
-                    raise RoutineError('TERMINAL_CONFLICT', 'Run identity already has a different terminal result')
-                return False
-            self.conn.execute('INSERT INTO ui26_routine_runs VALUES (?,?,?,?,?,?)', (*key, run_id, stamp, status, result_ref))
-            state = self._load(key)
-            if 'native_history' in state:
-                state['native_history']['complete'] = False
-                self._save(key, state)
-            self.conn.commit()
-            return True
+            self.conn.execute('BEGIN IMMEDIATE')
+            try:
+                existing = self.conn.execute('SELECT job_id,status,result_ref FROM ui26_routine_runs WHERE provider=? AND run_id=?', (provider, run_id)).fetchone()
+                if existing:
+                    if tuple(existing) != (job_id, status, result_ref):
+                        raise RoutineError('TERMINAL_CONFLICT', 'Run identity already has a different terminal result')
+                    inserted = False
+                else:
+                    self.conn.execute('INSERT INTO ui26_routine_runs VALUES (?,?,?,?,?,?)', (*key, run_id, stamp, status, result_ref))
+                    inserted = True
+                # Replay repairs the historical source-only crash window. The
+                # unique key leaves delivered and pending existing rows intact.
+                repaired = self._enqueue_terminal_locked(key, run_id)
+                if inserted or repaired:
+                    state = self._load(key)
+                    if 'native_history' in state:
+                        state['native_history']['complete'] = False
+                        self._save_locked(key, state)
+                self.conn.commit()
+            except BaseException:
+                self.conn.rollback()
+                raise
+        # Publish only after COMMIT and after the non-reentrant Store lock.
+        self._publish_terminal(provider, job_id, run_id)
+        return inserted
 
     def _view(self, key, b, state, source):
         runs = self._runs(key)

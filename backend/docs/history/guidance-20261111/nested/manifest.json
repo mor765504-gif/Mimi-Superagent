@@ -1,0 +1,73 @@
+{
+  "date": "2026-11-11",
+  "audit_baseline": "c3e056288c7093af8f883533dcc2184ef86a90c0",
+  "capture": "pre-edit working-tree bytes; no Git or remote operation",
+  "files": [
+    {
+      "source": "docs/areas/attendance.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/attendance.md",
+      "sha256": "6d45edc0056029f91256ac981a43693e82176cb3198961e8fc3fe00c8297c43d",
+      "bytes": 3972,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/core.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/core.md",
+      "sha256": "9c0997b45ddb878639f6b458bd632f67c08071d59020f6bfb6c946072ae459f1",
+      "bytes": 4460,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/finance.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/finance.md",
+      "sha256": "946160558d1fc40ff670f1e1e80c58e203edd35cf5ec2b49c7fb8b2c809efe8c",
+      "bytes": 2563,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/google.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/google.md",
+      "sha256": "9f312de90e24368005b1ddb54bbd62b74f6aa98b3369ad89651290b7af964ea3",
+      "bytes": 7822,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/infra.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/infra.md",
+      "sha256": "f85186a79eec200adc10306dddfa329d298e4d13d13b54093121d5ff551ace6f",
+      "bytes": 3982,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/ingest.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/ingest.md",
+      "sha256": "52048d91860341849924af607e06dc623a647362281420e991a6753634f7ad61",
+      "bytes": 2949,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/legacy.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/legacy.md",
+      "sha256": "31bfbc48053e80e3224a70b7656242f400d5189206b0209d047a45d56858292d",
+      "bytes": 3067,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/secretary.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/secretary.md",
+      "sha256": "106a0828083d93fba9de6b1aee9b0fbe480fdb1eca98c227e1d36cdf5bfe8903",
+      "bytes": 8893,
+      "disposition": "removed"
+    },
+    {
+      "source": "docs/areas/sre.md",
+      "archive": "docs/history/guidance-20261111/nested/original/docs/areas/sre.md",
+      "sha256": "256bb8416c698770b6ecb187f84e5b3ef173a49ef7c8c733641fd80f85460066",
+      "bytes": 5504,
+      "disposition": "removed"
+    }
+  ],
+  "release_scope": "Nine product area originals retained for component maintenance references.",
+  "canonical_manifest": "https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/history/guidance-20261111/nested/manifest.json",
+  "source_commit": "c291b6be25c9e2dadf644ea587efd2a514695669"
+}

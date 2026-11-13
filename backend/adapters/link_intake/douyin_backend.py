@@ -320,9 +320,9 @@ class DouyinBackend:
             import os
             os.close(self.fetcher._root_fd())
             transport=self.transport_factory(guest)
-            page_fetcher=SecureFetcher(self.fetcher.root,resolver=self.fetcher.resolver,transport=transport,
+            page_fetcher=SecureFetcher(self.fetcher.root,resolver=self.fetcher.resolver, fake_ip_range=getattr(self.fetcher, 'fake_ip_range', None),transport=transport,
                 clock=self.fetcher.clock,max_bytes=min(self.fetcher.max_bytes,2*1024*1024),
-                max_redirects=self.fetcher.max_redirects,deadline=self.fetcher.deadline)
+                max_redirects=self.fetcher.max_redirects,deadline=self.fetcher.deadline,cancel_event=self.fetcher.cancel_event)
             # Cloning policy must not turn a replaced pathname into a newly
             # trusted directory. Every child read/write retains the host inode.
             page_fetcher.root_identity=self.fetcher.root_identity

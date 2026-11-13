@@ -13,6 +13,8 @@ function mounted(http) {
  const unmount=feature.mount(ctx),store=getRenderer(ctx);
  values.THREADS.mimi.push({session_id:'rotated',message_id:'native-42',stream_message_id:'wire'});
  finish(store);store.bindIdentity(binding);
+ // Synthetic trusted Core projection for queue tests, separate from browser completion.
+ store.restore(store.snapshot(binding.session_id,binding.message_id),{provenance:'core'});
  return {ctx,store,toasts,unmount,restore:r=>callbacks.get('genui:restore')(r)};
 }
 function revision(store,n,value) {
@@ -62,27 +64,44 @@ test('awaitable U13 dispatch settles only after canonical readback and propagate
  m.unmount();assert.throws(()=>feature.actions['genui:restore'](saved,m.ctx),/not mounted/);
 });
 
-test('C0 producer probe: unchanged U14 event queue releases before asynchronous Core readback',async()=>{
- let saved,readDone;
- const putVersions=[];
+test('U14 control queue waits for dispatched canonical readback before the next write',async()=>{
+ let saved;
+ const putBodies=[],reads=[],dispatches=[];
  const m=mounted(async(url,options)=>{
   if(options?.method==='PUT'){
-   putVersions.push(options.body.expected_version);
-   if(putVersions.length===2)throw Object.assign(Error('State revision conflict'),{status:409});
+   putBodies.push(options.body);
+   assert.equal(url,'/api/features/gu_renderer/state');
+   assert.equal(options.body.expected_version,putBodies.length-1);
+   saved=revision(m.store,putBodies.length,options.body.value);
    return {record:saved};
   }
-  return new Promise(resolve=>readDone=()=>resolve({record:saved}));
+  assert.equal(url,'/api/features/gu_renderer/blocks?session_id=rotated&message_id=native-42');
+  return new Promise(resolve=>reads.push(()=>resolve({record:saved})));
  });
- saved=revision(m.store,1,4);
+ // Runtime dispatch invokes the registered action and returns its settlement.
+ m.ctx.dispatch=(name,payload)=>{
+  dispatches.push({name,payload});
+  assert.equal(name,'genui:restore');
+  return feature.actions[name](payload,m.ctx);
+ };
  const unmount=actionsFeature.mount(m.ctx);
  const payload={dataset:{sessionId:'rotated',messageId:'native-42',blockId:'ui_0',name:'h',act:'gu:slider',stateRevision:'0'},value:4};
- await actionsFeature.actions['gu:slider'](payload,m.ctx);
+ const first=actionsFeature.actions['gu:slider'](payload,m.ctx);
+ const second=actionsFeature.actions['gu:slider']({...payload,value:5},m.ctx);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(putBodies.length,1);assert.equal(reads.length,1);
  assert.equal(m.store.snapshot('rotated','native-42').blocks[0].state_revision,0);
- await assert.rejects(actionsFeature.actions['gu:slider']({...payload,value:5},m.ctx),/State revision conflict/);
- assert.deepEqual(putVersions,[0,0]);
- console.log(JSON.stringify({producer_probe:'unchanged U14 queues PUTs without awaiting U13 readback',compatibility:'FAIL',expected_versions:putVersions,http_boundary:'scripted protocol fixture; not live Core',required_change:'await ctx.dispatch("genui:restore",saved.record)'}));
- readDone();await new Promise(resolve=>setTimeout(resolve,0));
+ reads[0]();await first;await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(putBodies.length,2);assert.equal(reads.length,2);
  assert.equal(m.store.snapshot('rotated','native-42').blocks[0].state_revision,1);
+ reads[1]();await second;
+ assert.deepEqual(putBodies.map(p=>p.expected_version),[0,1]);
+ assert.deepEqual(putBodies.map(p=>p.value),[4,5]);
+ for(const body of putBodies)assert.deepEqual({...body,value:0,expected_version:0},
+  {session_id:'rotated',message_id:'native-42',block_id:'ui_0',name:'h',value:0,expected_version:0});
+ assert.deepEqual(dispatches.map(d=>d.payload),[{session_id:'rotated',message_id:'native-42'},{session_id:'rotated',message_id:'native-42'}]);
+ assert.equal(m.store.snapshot('rotated','native-42').blocks[0].state_revision,2);
+ assert.equal(m.store.snapshot('rotated','native-42').blocks[0].state.h,5);
  unmount();m.unmount();
 });
 

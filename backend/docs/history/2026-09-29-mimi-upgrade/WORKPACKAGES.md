@@ -42,7 +42,7 @@
 
 **Read first:**
 - AGENTS.md
-- docs/architecture/REPOSITORY.md
+- [仓库控制历史来源（收敛前固定版本）](https://github.com/mor765504-gif/assisthub/blob/3ad762278e002662c77991df3c0da4df1316bda8/docs/architecture/REPOSITORY.md)
 - docs/architecture/LEAN_CORE.md
 - docs/SERVER_STATE.md
 - area/frugal evidence and current code

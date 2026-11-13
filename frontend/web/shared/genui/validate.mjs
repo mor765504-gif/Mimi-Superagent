@@ -4,7 +4,7 @@ import { GU_CAT, CATALOG_VERSION } from './catalog.js';
 let raw=''; for await(const chunk of process.stdin) raw+=chunk;
 try {
  const req=JSON.parse(raw||'{}');
- if(req.operation==='catalog') console.log(JSON.stringify({catalog_version:CATALOG_VERSION,tags:GU_CAT}));
+ if(req.operation==='catalog') console.log(JSON.stringify({catalog_version:CATALOG_VERSION,tags:GU_CAT,validator_version:'genui-v1.1-absolute-1',capabilities:{absoluteChecklist:true}}));
  else {
   const store=createBlockStore();
   if(req.record) store.restore(req.record,{provenance:'core'});

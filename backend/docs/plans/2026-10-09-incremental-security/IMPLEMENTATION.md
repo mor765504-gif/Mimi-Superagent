@@ -30,7 +30,7 @@
 
 - [ ] 读取当前 main、准备分支、#249、ops/mimi-deploy、state/vps 的 SHA；核对相关 open PR、脏 worktree 和在途 CI，不取消现有任务。
 - [ ] 固定本轮施工基线和路径 owner；main 前进时只按 diff/依赖更新，不 reset/rebase 他人分支。
-- [ ] 读取 AGENTS.md、infra/AGENTS.md、docs/architecture/REPOSITORY.md 及相关模块；确认当前生产使用的二进制版本，而不是网上 latest。
+- [ ] 读取 AGENTS.md、infra/AGENTS.md、AGENTS.md 及相关模块；确认当前生产使用的二进制版本，而不是网上 latest。
 - [ ] 建立三条远程分支对应的本地独立 worktree；已存在的 worktree 先检查，不覆盖。
 - [ ] 把必需现场输入保持为明确阻塞状态；先启动能在离线环境完成的工作，不要求先购买/登录新服务。
 

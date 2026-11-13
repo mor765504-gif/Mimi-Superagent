@@ -16,7 +16,7 @@
 
 依用户 2026-10-27 决定，总控、施工、审查、验收、杂务和接续的模型、推理强度、服务档位均不预设，由总控按任务明确指定并记入原任务/attempt。C0、T1-Core / T1-MM / T1-Ingest、I0 保留原职责；施工使用无头 `codex exec`，`features.multi_agent=false`，不用 Codex 原生 `spawn_agent` 编排。每个就绪包一个 worker，按 DAG、写集 ownership 与实际容量并行；共享 Core 接线仍由 I0 单一 owner 处理。审查和验收保持产品源码只读，权限不从模型名推导。
 
-配额、可用性或上下文边界触发接续时，显式选择后继的模型、推理强度和服务档位，或沿用该 run 已显式登记的后继选择，不使用固定替代型号。总控约 300k 当前上下文交接，模型容量要求更早时提前；保持单一任务状态、原 owner、deadline、累计预算和唯一集成权威。例行命令与状态采集交确定性程序。完整规则见 [PRO_FIRST_ENGINEERING](../../architecture/PRO_FIRST_ENGINEERING.md#4-current-orchestration)；仓库发布不证明外部控制平面已执行这些设置。
+配额、可用性或上下文边界触发接续时，显式选择后继的模型、推理强度和服务档位，或沿用该 run 已显式登记的后继选择，不使用固定替代型号。总控约 300k 当前上下文交接，模型容量要求更早时提前；保持单一任务状态、原 owner、deadline、累计预算和唯一集成权威。例行命令与状态采集交确定性程序。完整规则见 [PRO_FIRST_ENGINEERING](../../../AGENTS.md#routing-recovery-and-continuity)；仓库发布不证明外部控制平面已执行这些设置。
 
 运行时唯一可变账本：分支 `codex/vnext18-c0-20261018` 的 `work/vnext18/STATE.json`，由 C0 维护；同目录 `README.md` 是其只读投影。当前 owner、attempt、head、CI、阻塞和证据位置以该账本为准，本页不复制这些易变字段。计划编制只读该目录 README、STATE 的 `packages / build_dag / acceptance_dag / requirements / gates`，以及用户提供素材的第五至七节；本页 PR 表只保留带日期映射。
 

@@ -256,19 +256,29 @@ def sync_timetable(conn, args, now):
             # a cancelled projection stays cancelled: the user dropped that class on
             # purpose. `rebuild` is the explicit way to undo a bad projection run.
             seen = conn.execute(
-                "SELECT status FROM events WHERE request_key = ?", (request_key,)).fetchone()
-            if clash or (seen and not (rebuild and seen[0] == "cancelled")):
+                "SELECT event_id,status,source,kind FROM events WHERE request_key = ?", (request_key,)).fetchone()
+            if clash or (seen and not (rebuild and seen[1] == "cancelled"
+                                      and seen[2] == "timetable" and seen[3] == "SEMI_FIXED")):
                 skipped += 1
                 continue
-            if seen:
-                conn.execute("DELETE FROM events WHERE request_key = ?", (request_key,))
-            _events.record_event(conn, {
+            event_args = {
                 "title": "%s %s" % (course, activity), "kind": "SEMI_FIXED", "source": "timetable",
                 "starts_at": start.isoformat(),
                 "ends_at": (start + timedelta(minutes=ASSUMED_CLASS_MINUTES)).isoformat(),
                 "notes": "按过去 %d/%d 周的规律推断（每周%s %s）；时长按 %d 分钟估"
                          % (hits, total, "一二三四五六日"[weekday], when.strftime("%H:%M"), ASSUMED_CLASS_MINUTES),
-                "request_key": request_key}, now)
+                "request_key": request_key}
+            if seen:
+                # Reactivate the same identity. Historical tracking and request
+                # receipts retain their references; the new version invalidates
+                # handled markers bound to the old cancelled projection.
+                conn.execute(
+                    "UPDATE events SET status='confirmed',starts_at=?,ends_at=?,notes=?,"
+                    "version=version+1,updated_at=? WHERE event_id=?",
+                    (_utc(start), _utc(start + timedelta(minutes=ASSUMED_CLASS_MINUTES)),
+                     event_args["notes"], _utc(now), seen[0]))
+            else:
+                _events.record_event(conn, event_args, now)
             created += 1
     return {"applied": True, "reason": None, "created": created, "unchanged": skipped,
             "patterns": len(patterns)}

@@ -64,7 +64,7 @@ u1 手机、iPad 用 `.conf`（节点写在 `[Proxy]`）时，走代理的流量
 
 实测：东莞移动直连（绕过 Clash）按订阅解析，HK-REALITY-V4 / HK-HY2 / AI 三条 / KR-AI 各 10/10，出口 HK/KR 正确；IPv6 节点 0/10（该宽带无 IPv6）。u1 手机导入订阅后火箭（握手版本 26.7.11）31/31 认证通过、访问正常；切到 rules.conf 后 u1-ai 身份有流量（AI 走韩国）。未验证：u1 iPad 仍在用旧 `.conf`（家里 IP 仍有少量握手被拒）；u2 设备。
 
-VPS 状态（含本页各项）此后每分钟同步到 assisthub 分支 `state/vps`，见 `docs/areas/sre.md`。
+VPS 状态（含本页各项）此后每分钟同步到 assisthub 分支 `state/vps`，见 [SRE 私有镜像边界](../../sre/README.md#private-state-mirror-and-authority)。
 
 ## 尚未完成
 

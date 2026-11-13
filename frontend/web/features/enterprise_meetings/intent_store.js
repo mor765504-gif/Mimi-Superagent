@@ -1,8 +1,13 @@
 // Shared by all controllers on the same origin. Keep resolved records as tombstones.
 export function createMeetingIntentStore({indexedDB = globalThis.indexedDB, databaseName = 'mimi-meeting-intents'} = {}) {
   if (!indexedDB || typeof indexedDB.open !== 'function') throw new Error('IndexedDB required for meeting intent recovery');
-  let opening;
+  let opening, connection, closing=false, leases=0, transactions=0;
+  const closed=new WeakSet();
+  function closeDB(db){if(db&&!closed.has(db)){closed.add(db);db.close();}}
+  function drain(){if(closing && !leases && !transactions){closeDB(connection);connection=null;}}
+  function retain(){if(closing)throw Error('Meeting intent store closed');leases++;let released=false;return ()=>{if(released)return;released=true;leases--;drain();};}
   function database() {
+    if(closing && !leases)return Promise.reject(Error('Meeting intent store closed'));
     if (!opening) {
       opening = new Promise((resolve, reject) => {
         let request, blocked = false;
@@ -14,8 +19,9 @@ export function createMeetingIntentStore({indexedDB = globalThis.indexedDB, data
         request.onblocked = () => { blocked = true; reject(new Error('IndexedDB open blocked')); };
         request.onsuccess = () => {
           const db = request.result;
-          if (blocked) { db.close(); return; }
-          db.onversionchange = () => { db.close(); opening = undefined; };
+          if (blocked || (closing && !leases)) { closeDB(db); reject(Error('Meeting intent store closed')); return; }
+          connection=db;
+          db.onversionchange = () => { closing=true;closeDB(db);connection=null; };
           resolve(db);
         };
       }).catch(error => { opening = undefined; throw error; });
@@ -23,8 +29,9 @@ export function createMeetingIntentStore({indexedDB = globalThis.indexedDB, data
     return opening;
   }
   async function transaction(mode, operation) {
-    const db = await database();
-    return new Promise((resolve, reject) => {
+    transactions++;
+    try{const db = await database();
+    return await new Promise((resolve, reject) => {
       let tx, result;
       try {
         tx = db.transaction('intents', mode);
@@ -36,9 +43,11 @@ export function createMeetingIntentStore({indexedDB = globalThis.indexedDB, data
         if (tx) { try { tx.abort(); } catch {} }
         reject(error);
       }
-    });
+    });}finally{transactions--;drain();}
   }
   return {
+    retain,
+    close(){closing=true;drain();},
     getItem(key) {
       return transaction('readonly', (store, done) => {
         const request = store.get(key);

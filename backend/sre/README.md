@@ -13,7 +13,7 @@ Live patrol adds to the `problems` list that `agent/alerts.py` turns into Lark c
 - Core's stored schema version must match `SCHEMA_VERSION` parsed from deployed `contracts.py`; unreadable versions report unknown.
 - Read-only SQLite `quick_check` runs hourly, caching its result in `$SRE_STATE_HOME/quick_check.json` (default `/var/lib/sre-state/quick_check.json`). Check errors retry next minute and alert after three consecutive errors.
 
-Overview and operating notes: [docs/areas/sre.md](../docs/areas/sre.md).
+Historical operating observations and rollback commands are preserved in the [dated area archive](../docs/history/guidance-20261111/nested/original/docs/areas/sre.md).
 
 Offline agent overlay (no Core release or migration)
 
@@ -151,3 +151,9 @@ rollback preserving `publish.py` and unrelated state files, rejection of inherit
 avoids reading host profile `.env` files in that test; production reads them
 for redaction as described above. Consumer archive tests use
 a fake adapter; they do not prove live WeCom delivery or Linux UID access.
+
+## Private state mirror and authority
+
+`state/vps` retains its specifically authorized private mirror scope, including Hermes session Markdown, memories and persona state. Only the VPS publisher writes this branch with its dedicated key. This exception does not authorize other private content or public export. Server secret values are replaced by `<secret>` in the authorized conversation exports. Configuration scanning rejects secret matches, retains salted HMAC change indicators and records refused filenames. Keep branch visibility and the original consumer scope.
+
+Loopback node probes establish server-side paths only. L1 operations remain daemon allowlisted and approval-gated. Approval codes are delivered directly to the owner, single-use, ten-minute expiry, invalidated after three errors. L2 code/routing and L3 credential/network/data operations remain outside that agent's tool authority. Persona content cannot expand it. Retain action receipts, audit state and the rollback boundaries above. Dated deployment observations in the archive do not establish current service health.

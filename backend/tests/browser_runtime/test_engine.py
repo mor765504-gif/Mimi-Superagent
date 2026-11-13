@@ -93,8 +93,10 @@ class EngineTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await self.engine.close()
         self.browser.close.assert_awaited_once()
-        with self.assertRaisesRegex(RuntimeError, 'cleanup outcome unresolved'):
+        with self.assertRaisesRegex(RuntimeError, '^cleanup$'):
             await self.engine.close()
+        self.assertEqual(self.context.close.await_count, 2)
+        self.browser.close.assert_awaited_once()
         with self.assertRaises(RuntimeError):
             await self.engine.click(1, 1)
         self.page.mouse.click.assert_not_awaited()

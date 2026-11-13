@@ -1,0 +1,5 @@
+af5aa0e53073cd0b0724ff9de0ca2d784120fa9c3f76fd1c7a5b787e62e3da96  Mimi-Source-4cd7e0c2.tar.gz
+c8250b151b8c1c7b156c17d52126f071851381d3056f41aca726bf2abe3a9acf  Mimi-Mac-4cd7e0c2.tar.gz
+1bebf643d044e91262ed2b248cc4ac7a4725db92f7d779543eb2fdc53e07adbf  Mimi.app/Contents/MacOS/Mimi
+98ca6e8d81f0e9b5af2cd1d5f5de28a61f62e408381c0e54901ea8d9b2df150b  release-manifest.json
+24da41fe8b493968a5d42e1eaf75f7c121257974a77b17a92770d112a41ea8ed  START-HERE.md

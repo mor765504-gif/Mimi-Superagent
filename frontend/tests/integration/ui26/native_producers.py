@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[3]
-BACKEND=ROOT/'.local/backend'
+BACKEND=Path(os.environ.get('UI26_BACKEND', ROOT.parent/'backend')).resolve()
 sys.path[:0]=[str(ROOT),str(BACKEND),str(BACKEND/'core'),str(BACKEND/'deploy/hermes')]
 
 

@@ -37,3 +37,13 @@ test('known validation errors surface and unauthorized identities do not copy or
  const denied=createActionController({getBlock:block,authorize:()=>false,submit:()=>assert.fail('sent'),lookup:()=>assert.fail('read'),writeText:()=>assert.fail('copied')});
  await assert.rejects(denied.click(payload('c')),/无权/);
 });
+
+import {resizeApp} from '../../../web/features/gu_actions/actions.js';
+test('App height bridge checks active source, sandbox and bounded finite height',()=>{
+ const source={},frame={contentWindow:source,style:{},getAttribute:()=> 'allow-scripts'};
+ const root={querySelectorAll:()=>[frame]};
+ assert.equal(resizeApp({source:{},data:{gu:'h',h:100}},root),false);
+ assert.equal(resizeApp({source,data:{gu:'h',h:Infinity}},root),false);
+ assert.equal(resizeApp({source,data:{gu:'h',h:1000}},root),true);assert.equal(frame.style.height,'640px');
+ frame.getAttribute=()=> 'allow-scripts allow-same-origin';assert.equal(resizeApp({source,data:{gu:'h',h:100}},root),false);
+});

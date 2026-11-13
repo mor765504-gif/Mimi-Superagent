@@ -1,0 +1,102 @@
+{
+  "observed_at": "2026-11-10T17:43Z",
+  "scope": "existing installed modules; isolated home; no production config or gateway restart; not candidate77c deployment or production UI intake",
+  "exit_code": 0,
+  "events": [
+    {
+      "stage": "isolated_config_ready",
+      "source_head": "UNKNOWN",
+      "parent_provider": "deepseek-official",
+      "parent_model": "deepseek-flash",
+      "child_provider": "deepseek-official",
+      "child_model": "deepseek-flash",
+      "isolated_capacity": 1,
+      "installed_source": true,
+      "native_env_loader_redirected": true,
+      "production_capacity": 1,
+      "secrets_copied_to_disk": false
+    },
+    {
+      "stage": "gateway_ready",
+      "elapsed": 10.322,
+      "mode": "minimal",
+      "source_head": "UNKNOWN",
+      "driver_scheduling_calls": 0,
+      "provider_mocked": false,
+      "capacity": 1,
+      "configured_main": "deepseek-flash",
+      "configured_provider": "deepseek-official",
+      "configured_child": "deepseek-flash",
+      "configured_child_provider": "deepseek-official",
+      "same_host_recovery": false
+    },
+    {
+      "stage": "user_turn_completed",
+      "elapsed": 17.983,
+      "label": "minimal-A-to-C",
+      "reply_present": true,
+      "tasks": [
+        {
+          "node": "A",
+          "revision": 1,
+          "generation": 1,
+          "disposition": "SATISFIED",
+          "waiting_reason": null,
+          "phase": "TERMINAL"
+        },
+        {
+          "node": "C",
+          "revision": 1,
+          "generation": 1,
+          "disposition": "OPEN",
+          "waiting_reason": null,
+          "phase": "RUNNING"
+        }
+      ]
+    },
+    {
+      "stage": "minimal_real_trace_pass",
+      "elapsed": 19.249,
+      "tasks": [
+        {
+          "node": "A",
+          "revision": 1,
+          "generation": 1,
+          "disposition": "SATISFIED",
+          "waiting_reason": null,
+          "phase": "TERMINAL"
+        },
+        {
+          "node": "C",
+          "revision": 1,
+          "generation": 1,
+          "disposition": "SATISFIED",
+          "waiting_reason": null,
+          "phase": "TERMINAL"
+        }
+      ],
+      "mode": "minimal",
+      "source_head": "UNKNOWN",
+      "driver_scheduling_calls": 0,
+      "provider_mocked": false,
+      "capacity": 1,
+      "configured_main": "deepseek-flash",
+      "configured_provider": "deepseek-official",
+      "configured_child": "deepseek-flash",
+      "configured_child_provider": "deepseek-official",
+      "same_host_recovery": false,
+      "A_verified": true,
+      "C_verified": true,
+      "C_automatic_after_A": true,
+      "user_messages": 1,
+      "observed_child_models": [
+        "deepseek-flash"
+      ]
+    },
+    {
+      "stage": "driver_exit",
+      "elapsed": 19.278,
+      "success": true
+    }
+  ]
+}

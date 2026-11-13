@@ -71,7 +71,7 @@
    - 单包大小限制：`max_artifact_size_bytes`
    - 累计解压大小限制：`max_extracted_size_bytes`
    - 最大文件数量限制：`max_file_count`
-5. **非 root 执行**: 解包以标准文件权限 (0644 / 0755) 写入目标目录，绝不赋予 setuid/setgid。
+5. **权限边界**: 普通文件使用 `0644 | (archive_mode & 0111)`，保留原来的执行位，剥离组/其他用户写权限以及 setuid/setgid/sticky。目录沿用受控创建权限。
 6. **无自带脚本执行**: 严禁执行工件中自带的安装脚本、钩子、动态模块或 systemd unit 文件。
 
 ---
@@ -81,6 +81,12 @@
 - 每个 `nonce` 记录于 `<state_dir>/nonces/<nonce>.json`。
 - **重试幂等**: 若同一 `nonce` 且签名载荷哈希完全一致，直接返回已记录的幂等回执，不重复执行破坏性步骤。
 - **重放攻击防御**: 若同一 `nonce` 携带不同载荷，立即抛出 `ValueError` 告警并拒绝执行。
+- 每次预留生成持久 `attempt_id`，保留 `reserved_at`，进度及完成写入必须匹配原 owner。文件锁仅串行化准入和回执写入，原子替换及 fsync 保全回执。
+- `IN_PROGRESS` 永不过期回收。失败保留为 `RECONCILE_REQUIRED`，记录错误、已完成步骤、未决动作及动作前的 `current` / `previous`。同一服务的其他 nonce 也受未决记录阻挡。不同服务可独立准入。
+- 损坏、旧版无 attempt ID 或未知状态的记录需要调和。原 owner 晚完成仍可完成原 receipt。完成与准入之间的竞态直接返回完成回执。
+- 调和由 root 显式处理。先确认原执行者与其子进程/服务 job 已停止，并核对真实服务、指针和已发生副作用，再保留原记录、错误及证据作出终态决定。仅等待 300 秒、换 nonce 或确认客户端退出都不足以授权重执行。程序不会自动重试未知副作用。
+- 上述准入保证属于 `process_release_guard` 正常入口及同一受控 `state_dir`。低层 `execute_release_action` 供持有准入权的调用方使用，调用方承担串行化和恢复责任。部署需停用旧执行者后协调切换，旧版本不识别这些新回执语义。
+
 
 ---
 
@@ -120,5 +126,7 @@ python3 deploy/ci/release_guard.py \
   "nonce": "rollback-20261009-001"
 }
 ```
-执行后，`release_guard.py` 将原子性地把 `current` 软链接切换回上一版本目标并重启服务。
+激活时先暂时切换 `current` 供重启加载，重启成功后才原子提交 `previous` 为原 current。重复激活同一 current 保留原 previous。重启返回失败或抛异常时恢复原 current（包括原先不存在的情况），previous 保持原值。回滚重启失败同样恢复原 current。
+
+此恢复只涉及文件指针。服务可能已经产生效果，超时、进程崩溃或回执/指针持久化失败仍须调和，失败请求保留 nonce。成功后以新的已授权尝试继续须先完成未决调和。旧版本已损坏的 previous 需依原始证据修复。Git 撤销源码不撤销服务效果或恢复历史指针。
 此外，主人的交互式 SSH/root 通道随时保持畅通，可直接进行带外干预与应急恢复。

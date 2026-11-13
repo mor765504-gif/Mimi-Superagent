@@ -2,7 +2,7 @@
 const clone=value=>structuredClone(value);
 const keyOf=e=>JSON.stringify([e.session_id,e.message_id,e.block_id,e.action_key]);
 export function enabled(b) {
- return b?.actions_enabled===true && b.valid===true && b.closed===true && b.status==='complete';
+ return b?.action_ready!==false && b?.actions_enabled===true && b.valid===true && b.closed===true && b.status==='complete';
 }
 export function actionKind(action) {
  const kinds=['turn','copy'].filter(k=>action?.[k]!=null);
@@ -71,4 +71,74 @@ export function resizeApp(event,root) {
  if(!frame || frame.getAttribute('sandbox')!=='allow-scripts') return false;
  const height=Math.min(640,Math.max(48,Math.ceil(event.data.h)));
  frame.style.height=height+'px';return true;
+}
+
+// Scheduling metadata only. Draft values remain owned by the U13 store.
+export function createControlQueue({write}) {
+ const pending=new Map(), idle=[];
+ let active=null, timer=null, paused=null, disposed=false;
+ function settleIdle() {
+  if(active||pending.size)return;
+  for(const waiter of idle.splice(0))waiter.resolve();
+ }
+ function stop(error) {
+  paused=error;
+  for(const item of pending.values())for(const w of item.waiters)w.reject(error);
+  pending.clear();
+  for(const waiter of idle.splice(0))waiter.reject(error);
+ }
+ function pump() {
+  clearTimeout(timer);timer=null;
+  if(active||paused||disposed)return;
+  const now=Date.now();
+  const ready=[...pending].find(([,item])=>item.at<=now);
+  if(!ready) {
+   if(pending.size)timer=setTimeout(pump,Math.max(0,Math.min(...[...pending.values()].map(x=>x.at))-now));
+   else settleIdle();
+   return;
+  }
+  const [name,item]=ready;pending.delete(name);active=item;
+  Promise.resolve().then(()=>{
+   if(disposed)throw paused;
+   return write(item.value);
+  }).then(result=>{
+   for(const w of item.waiters)w.resolve(result);
+   active=null;pump();
+  },error=>{
+   for(const w of item.waiters)w.reject(error);
+   active=null;if(!disposed)stop(error);
+  });
+ }
+ return {
+  get paused(){return paused},
+  enqueue(name,value,delay=0) {
+   if(disposed||paused)return Promise.reject(paused||Error('UI queue unmounted'));
+   const previous=pending.get(name);
+   const promise=new Promise((resolve,reject)=>{
+    pending.set(name,{value,at:Date.now()+delay,waiters:[...(previous?.waiters||[]),{resolve,reject}]});
+   });
+   pump();return promise;
+  },
+  flush() {
+   if(paused||disposed)return Promise.reject(paused||Error('UI queue unmounted'));
+   for(const item of pending.values())item.at=0;
+   const promise=new Promise((resolve,reject)=>idle.push({resolve,reject}));pump();return promise;
+  },
+  resume(){if(!disposed)paused=null},
+  dispose(){
+   if(disposed)return;
+   disposed=true;clearTimeout(timer);timer=null;
+   // Retire only unsent work and barriers. The issued write keeps its own result.
+   stop(Object.assign(Error('UI queue unmounted'),{code:'AUTH_RETIRED'}));
+  },
+ };
+}
+
+export function recordText(record) {
+ if(Array.isArray(record.segments)) {
+  return record.segments.map(segment=>segment.kind==='ui'
+   ? plainBlock(record.blocks.find(b=>b.block_id===segment.block_id))+(record.content.slice(segment.start,segment.end).endsWith('\n')?'\n':'')
+   : record.content.slice(segment.start,segment.end)).join('');
+ }
+ return [record.text||'',...(record.blocks||[]).map(plainBlock)].filter(Boolean).join('\n\n');
 }

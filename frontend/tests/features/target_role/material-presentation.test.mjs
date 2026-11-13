@@ -1,9 +1,9 @@
 // Real frozen U09 controller/runtime plus tested U01 helper; no product monkeypatch.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRuntime} from '../../../.local/u01-material-final-v2/web/shell/runtime.js';
-import feature,{getAttachments} from '../../../.local/u01-material-final-v2/web/features/attachments/feature.js';
-import {materialPrefix,createMaterialPresentation} from '../../../.local/u01-material-final-v2/web/features/target_role/material-presentation.js';
+import {createRuntime} from '../../../web/shell/runtime.js';
+import feature,{getAttachments} from '../../../web/features/attachments/feature.js';
+import {materialPrefix,createMaterialPresentation} from '../../../web/features/target_role/material-presentation.js';
 import {readFileSync} from 'node:fs';
 const red=JSON.parse(readFileSync(new URL('./evidence/material-presentation/red/browser-report.json',import.meta.url)));
 const content=red.nativeHistory.data.find(x=>x.role==='user').content;

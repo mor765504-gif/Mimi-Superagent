@@ -8,7 +8,7 @@
 
 本轮只发布工程指导。收到使用本入口的施工指令后，可进行仓库内实现、隔离测试和 PR 集成；不因此获得 VPS 部署、服务重启、生产数据库变更、登录凭据修改或真实外发授权。无可用登录态时，继续离线实现并精确标出 live gate，不能声称已接通 Monash。
 
-必读顺序：根目录 `AGENTS.md` → `docs/architecture/REPOSITORY.md` → `docs/architecture/LEAN_CORE.md` → 本文件 → [DESIGN](DESIGN.md) → [IMPLEMENTATION](IMPLEMENTATION.md) → [ACCEPTANCE](ACCEPTANCE.md)。最新队列仍是 `docs/program/NEXT.md`；本目录只规定这个项目，不建立第二个全局队列。
+必读顺序：[根 AGENTS](../../../AGENTS.md#ownership-implementation-and-integration) → `docs/architecture/LEAN_CORE.md` → 本文件 → [DESIGN](DESIGN.md) → [IMPLEMENTATION](IMPLEMENTATION.md) → [ACCEPTANCE](ACCEPTANCE.md)。最新队列仍是 `docs/program/NEXT.md`；本目录只规定这个项目，不建立第二个全局队列。
 
 ## 已核查基线与纠错
 

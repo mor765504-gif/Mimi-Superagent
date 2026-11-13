@@ -88,6 +88,11 @@ class Ledger:
     def unknown(self):
         return self._q("SELECT * FROM orders WHERE status='UNKNOWN' ORDER BY created_at")
 
+    def pending_reconciliation(self):
+        """Include durable pre-response states left behind by a crashed sender."""
+        return self._q("SELECT * FROM orders WHERE status IN ('APPROVED', 'SUBMITTED', 'UNKNOWN') "
+                       "ORDER BY created_at")
+
     def used_since(self, since_ms):
         return self._q('SELECT amount FROM orders WHERE created_at>=? AND status IN %s' % _ACTIVE_SQL, (since_ms,))
 

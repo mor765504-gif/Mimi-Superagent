@@ -188,6 +188,7 @@ try:
  native=source.material_authority('issue',{'payload':payload,'credential':signer.issue(event(),'material_issue',payload)})
  until=datetime.now(timezone.utc)+timedelta(minutes=10)
  grants=tuple(Grant('customer','owner','owner',kind,obj,action,until,False) for kind,obj,action in (('enterprise','context','read'),('financial_document','doc','read'),('financial_document','doc','write'),('financial_document','doc','export')))
+ grants += tuple(Grant('customer','owner','owner','enterprise_finance',op,'execute',until,False) for op in __import__('deploy.mimi_cli.enterprise_service',fromlist=['FINANCE']).FINANCE)
  authority=FencedAuthorityPort(AuthoritySnapshot('owner',True,grants),server.notification_fence)
  bindings.register(native,customer='customer',principal='owner',session='session',generation=1,role='owner',authority=authority)
  payload={'binding':native,'material':ref,'action':'read','tool':'parse_document','arguments':{'material_ref':ref}}
@@ -417,6 +418,7 @@ try:
  native=source.material_authority('issue',{'payload':payload,'credential':signer.issue(event(),'material_issue',payload)})
  until=datetime.now(timezone.utc)+timedelta(minutes=10)
  grants=tuple(Grant('customer','owner','owner',kind,obj,action,until,False) for kind,obj,action in (('enterprise','context','read'),('financial_document','doc','read'),('financial_document','doc','write'),('financial_document','doc','export')))
+ grants += tuple(Grant('customer','owner','owner','enterprise_finance',op,'execute',until,False) for op in __import__('deploy.mimi_cli.enterprise_service',fromlist=['FINANCE']).FINANCE)
  authority=FencedAuthorityPort(AuthoritySnapshot('owner',True,grants),server.notification_fence)
  bindings.register(native,customer='customer',principal='owner',session='session',generation=1,role='owner',authority=authority)
  payload={'binding':native,'material':ref,'action':'read','tool':'parse_document','arguments':{'material_ref':ref}}
@@ -648,6 +650,7 @@ finally:source.close();server.stop()
                 try:
                     snap=f.authority.current();deadline=datetime.now(timezone.utc)+timedelta(minutes=10)
                     extras=tuple(Grant('customer','owner','owner','financial_document','doc',action,deadline,False) for action in ('read','write'))
+                    extras += tuple(Grant('customer','owner','owner','enterprise_finance',op,'execute',deadline,False) for op in ('revision_status','revision_resume'))
                     f.authority.replace(AuthoritySnapshot('owner',True,snap.grants+extras))
                     called=[];f.service.finance_key=lambda c,d:c+':'+d
                     f.service.finance_revision_selector=lambda cells:called.append('producer')

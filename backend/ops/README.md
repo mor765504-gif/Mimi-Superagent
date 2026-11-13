@@ -46,3 +46,7 @@ Secrets: `/etc/runcaihub/secrets/ops-alerts.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRA
 Sandbox: runs as `assisthub` with only `CAP_DAC_READ_SEARCH`, read-only filesystem; secrets, the Moodle browser profile and WhatsApp auth are not visible.
 
 Rollback: `systemctl disable --now assisthub-ops-probe.timer` (tables are additive; nothing else depends on them).
+
+## Legacy consumers and retirement
+
+Keep PostgreSQL/API consumers, backup and rollback paths until their actual callers have migrated and replacement health is observable. Core attendance reads and legacy ops/usage bridges require explicit compatibility checks. WhatsApp may resume only after durable storage before acknowledgment and in-process reconnect are established. Preserve its image, session and original evidence. Runtime snapshots in `vps/` supply provenance. Unique branch/tag/local-only assets require recovery and consumer checks before retirement. The [legacy area archive](../docs/history/guidance-20261111/nested/original/docs/areas/legacy.md) retains original inventories and outstanding historical observations.

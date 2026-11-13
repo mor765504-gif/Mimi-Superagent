@@ -1,20 +1,20 @@
 # 并行工程工作流 vNext（2026-10-03 工程工具）：稳定计划
 
-2026-10-27 路由更正：总控、施工、审查、验收、杂务和接续的模型、推理强度、服务档位均由总控按任务动态指定，无角色默认值。现行规则见 [工程执行原则](../../architecture/PRO_FIRST_ENGINEERING.md#4-current-orchestration)。下文原实验规模、阈值与已发生的结果不因此改写；它们不构成当前模型分配。
+2026-10-27 路由更正：总控、施工、审查、验收、杂务和接续的模型、推理强度、服务档位均由总控按任务动态指定，无角色默认值。现行规则见 [工程执行原则](../../../AGENTS.md#routing-recovery-and-continuity)。下文原实验规模、阈值与已发生的结果不因此改写；它们不构成当前模型分配。
 
 状态（2026-10-19 更正）：**P0–P9 已合入仓库范围；真实宿主接线与生产启用未证明**。原 2026-10-03 的 DESIGN_APPROVED / GUIDANCE_READY、未施工标签已过时。按 `engineering/parallel_control` 提交历史、[组件 README](../../../engineering/parallel_control/README.md) 和[2026-10-04 交付记录](DELIVERY.md#final-code-delivery-p2p9--2026-10-04-c0-handed-to-claude-code)，P1–P7 库、P8 CLI/入口、P9 合成故障验收与 dry-run 已施工；原基线 `dd7a6131` 的 207/207 不作为当前实测。未绑定宿主仍为 OBSERVE_ONLY，强制控制为 ADVISORY，真实 launcher/多会话生命周期、pilot 与生产有独立未闭合门槛。
 
-当前唯一入口见 [NEXT](../../program/NEXT.md)；本页是工程工具的稳定计划，与 [vNext18 产品修复 run](../2026-10-18-vnext18/CONTROL.md) 区分。下文保留原 2026-10-03 设计、授权阶段和阈值作为历史；当前角色、无头派工通道与约 300k 交接规则以 [2026-10-27 动态编排](../../architecture/PRO_FIRST_ENGINEERING.md#4-current-orchestration)为准。
+当前唯一入口见 [NEXT](../../program/NEXT.md)；本页是工程工具的稳定计划，与 [vNext18 产品修复 run](../2026-10-18-vnext18/CONTROL.md) 区分。下文保留原 2026-10-03 设计、授权阶段和阈值作为历史；当前角色、无头派工通道与约 300k 交接规则以 [2026-10-27 动态编排](../../../AGENTS.md#routing-recovery-and-continuity)为准。
 
 批准对象：`Mimi_Parallel_Workflow_vNext_2026-10-03.zip`，SHA256 `772d64e2c716bcc7ddad0df4536066b8d5ddc05a38aa2db8104b20b61fda94de`。原设计观察基线为 `4799e426`；本轮仓库核对基线为 `fe8b90d98acf74004cdf4c1926c981809491065a`。启动必须重新读取最新 main，禁止回退到上述版本。
 
 ## 1. 入口与边界
 
-阅读顺序：根 `AGENTS.md`、`README.md`、`docs/architecture/REPOSITORY.md`、`docs/architecture/LEAN_CORE.md`、`docs/program/NEXT.md`，然后本文件、[已批准设计](WORKFLOW.md)、[接口约定](CONTRACTS.md)、[施工计划](IMPLEMENTATION.md)、[验收与对照](VALIDATION.md)。[来源](SOURCES.md)保留原访问范围；[启动提示词](MASTER_PROMPT.txt)只是入口。
+阅读顺序：[根 AGENTS](../../../AGENTS.md#ownership-implementation-and-integration)、`README.md`、`docs/architecture/LEAN_CORE.md`、`docs/program/NEXT.md`，然后本文件、[已批准设计](WORKFLOW.md)、[接口约定](CONTRACTS.md)、[施工计划](IMPLEMENTATION.md)、[验收与对照](VALIDATION.md)。[来源](SOURCES.md)保留原访问范围；[启动提示词](MASTER_PROMPT.txt)只是入口。
 
 这是开发侧工程工具，不是秘秘产品的新 Core、路由器或人物记忆。保留 DS/Qwen 运行时分工、Core 单写者和唯一 persona。原 2026-10-03 盘点时 `engineering/parallel_control/` 尚不存在；2026-10-19 更正：该目录已实现上述仓库范围，后续核实当前 launcher/hooks 时只补真实缺口，不搬入生产业务代码。禁止整套迁移 Agent 平台、采购 GPU、训练模型或扩展其他产品线。
 
-现有 `AGENTS/REPOSITORY` 继续约束正在运行的工程；本计划不让尚未验证的控制器接管当前施工。验收通过后，由 P8 将已经成立的长期规则写回原文档，不提前宣称 lease、热切换或目标侧锁已启用。
+现有 `AGENTS.md` 继续约束正在运行的工程；本计划不让尚未验证的控制器接管当前施工。验收通过后，由 P8 将已经成立的长期规则写回原文档，不提前宣称 lease、热切换或目标侧锁已启用。
 
 ## 2. 固定决策
 

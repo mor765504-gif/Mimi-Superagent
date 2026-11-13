@@ -19,12 +19,12 @@ test('owner actions receive original payload, override fixture, and duplicate ac
   await assert.rejects(app.mount({ id: 'mimi_tasks' }, 'mimi_tasks'), /Duplicate feature/);
 });
 
-test('unmounted normal actions reject; explicit fixture permits original behavior', async () => {
+test('unmounted actions reject in normal and fixture mode without fake effects', async () => {
   const app = runtime();
   await assert.rejects(app.ctx.dispatch('track'), { code: 'FEATURE_UNAVAILABLE' });
   assert.equal(await app.ctx.route('track', {}), true);
   assert.equal(await app.ctx.route('panel', {}), false);
-  assert.equal(await runtime(true).ctx.route('track', {}), false);
+  assert.equal(await runtime(true).ctx.route('track', {}), true);
   assert.equal(await runtime(true).ctx.route('unmapped-action', {}), true);
   assert.throws(()=>{app.ctx.fixture=true},TypeError);
 });
@@ -122,13 +122,14 @@ test('mount and actions share a scoped context; dispose releases subscriptions e
   app.dispose(); assert.equal(cleanupCalls, 1);
 });
 
-test('registry discovers existing feature.js only in declared workline order', async () => {
+test('registry preserves declared order including explicit server-only descriptors', async () => {
   const temp = await mkdtemp(path.resolve('.local/registry-'));
   try {
-    for (const dir of ['docs/worklines', 'web/shell', 'web/features/second', 'web/features/first', 'web/features/rogue']) await mkdir(path.join(temp, dir), { recursive: true });
+    for (const dir of ['contracts/common', 'docs/worklines', 'web/shell', 'web/features/second', 'web/features/first', 'web/features/rogue']) await mkdir(path.join(temp, dir), { recursive: true });
     await writeFile(path.join(temp, 'docs/worklines/index.json'), JSON.stringify({ lines: [{ id: 'U01', feature_id: 'first' }, { id: 'U02', feature_id: 'absent' }, { id: 'U03', feature_id: 'second' }] }));
+    await writeFile(path.join(temp, 'contracts/common/feature-lifecycle.json'), JSON.stringify({bootstrap:['first'],features:[{id:'first',owner:'U01',aliases:[],dependencies:[],actions:[],views:['first'],lifetime:'session',declaration:'browser'},{id:'absent',owner:'U02',aliases:[],dependencies:[],actions:[],views:[],lifetime:'session',declaration:'server-only'},{id:'second',owner:'U03',aliases:[],dependencies:[],actions:[],views:['second'],lifetime:'view',declaration:'browser'}]}));
     for (const name of ['first', 'second', 'rogue']) await writeFile(path.join(temp, `web/features/${name}/feature.js`), 'export default {}');
-    assert.deepEqual((await buildRegistry(temp)).map(x => x.id), ['first', 'second']);
+    assert.deepEqual((await buildRegistry(temp)).map(x => x.id), ['first', 'absent', 'second']);
     const generated = await readFile(path.join(temp, 'web/shell/feature-registry.generated.js'), 'utf8');
     assert.ok(generated.includes('import("/web/features/first/feature.js")'));
     assert.ok(!generated.includes('rogue'));

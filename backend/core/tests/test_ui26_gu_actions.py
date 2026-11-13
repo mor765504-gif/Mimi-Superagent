@@ -8,11 +8,13 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 LAB = Path(os.environ['UI26_LAB_ROOT'])
 U13 = Path(os.environ['UI26_U13_ROOT'])
 sys.path.insert(0, str(ROOT / 'core'))
+sys.path.insert(0,str(LAB))
 from assisthub_core.store import Store
 from assisthub_core.chat_feedback import HermesMessageAuthorizer
 
@@ -55,11 +57,16 @@ class ActionTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = Path(self.tmp.name)
         self.store = Store(self.path / 'core.sqlite', self.path / 'blobs')
-        self.store.conn.executescript((U13 / '.local/backend/core/assisthub_core/ui26_schema_gu_renderer.sql').read_text())
-        self.store.conn.executescript((ROOT / 'core/assisthub_core/ui26_schema_gu_actions.sql').read_text())
+        # Store owns registered migrations in both source and installed payloads.
+        self.store.conn.execute('SELECT record_json FROM ui26_gu_messages LIMIT 0')
+        self.store.conn.execute('SELECT state_revision FROM ui26_gu_blocks LIMIT 0')
+        self.store.conn.execute('SELECT status FROM ui26_gu_actions LIMIT 0')
         self.native_history = NativeHistoryFixture()
         self.authorizer = HermesMessageAuthorizer(self.native_history)
         self.blocks = b.CoreBlockRepository(self.store, b.NativeRenderer(U13 / 'web/shared/genui/validate.mjs'), self.authorizer)
+        renderer_patch = patch.object(self.blocks.renderer, 'call', wraps=self.blocks.renderer.call)
+        render = renderer_patch.start()
+        self.addCleanup(renderer_patch.stop)
         self.seq = 0
         self.identity = {'authenticated': True, 'principal': 'owner', 'profile': 'private', 'allowed_sessions': ['s1']}
         self.calls = []
@@ -80,9 +87,9 @@ class ActionTests(unittest.TestCase):
         self.observe('assistant.completed', {'content': self.content})
         pending = self.observe('run.completed', {})
         self.assertIsNone(pending['message_id'])
-        self.assertFalse(pending['blocks'][0]['actions_enabled'])
-        self.assertIn('<Button turn=', pending['blocks'][0]['raw_markup'])
-        self.assertEqual(pending['blocks'][0]['actions'], {})
+        self.assertEqual(pending['blocks'], [])
+        self.assertEqual(pending['projection']['status'], 'pending')
+        self.assertEqual(pending['content'], self.content)
         for message_id in (WIRE_MESSAGE, NATIVE_MESSAGE):
             self.assertIsNone(self.blocks.get('s1', message_id, self.identity))
         self.assertEqual(self.store.conn.execute('SELECT count(*) FROM ui26_gu_messages').fetchone()[0], 0)
@@ -92,8 +99,22 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.observe('chat:identity', {'origin_session_id': 's1', 'stream_message_id': WIRE_MESSAGE,
                                      'message_id': NATIVE_MESSAGE, 'native_identity': 'verified'})
-        record = self.blocks.get('s1', NATIVE_MESSAGE, self.identity)
+        render.assert_not_called()
+        self.assertEqual(self.store.conn.execute('SELECT count(*) FROM ui26_gu_messages').fetchone()[0], 0)
+        # Materialization uses the real authenticated GET mount and canonical
+        # renderer. Observing native SSE facts alone never compiles UI markup.
+        from server.app import App, Request
+        app = App(root=U13, services={'gu_renderer': self.blocks})
+        app.set_auth_provider(lambda request: self.identity)
+        load('u14_renderer_mount', U13 / 'server/features/gu_renderer/feature.py').register(app)
+        code, result = app.handle(Request('GET', '/api/features/gu_renderer/blocks',
+                                        {'session_id': ['s1'], 'message_id': [NATIVE_MESSAGE]}, {}))
+        self.assertEqual(code, 200)
+        record = result['record']
+        render.assert_called_once()
+        self.assertEqual(record['projection']['status'], 'ready')
         self.assertEqual(record['message_id'], NATIVE_MESSAGE)
+        self.assertIn('<Button turn=', record['blocks'][0]['raw_markup'])
         self.assertTrue(record['blocks'][0]['actions_enabled'])
         self.assertIsNone(self.blocks.get('s1', WIRE_MESSAGE, self.identity))
         self.assertGreater(len(self.native_history.calls), 0)

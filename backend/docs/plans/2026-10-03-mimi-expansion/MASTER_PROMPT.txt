@@ -3,7 +3,7 @@
 先读：
 AGENTS.md
 README.md
-docs/architecture/REPOSITORY.md
+AGENTS.md
 docs/architecture/LEAN_CORE.md
 docs/plans/2026-10-03-mimi-expansion/CONTROL.md
 然后按入口读取DESIGN、IMPLEMENTATION、PROVIDERS_AUTH、ACCEPTANCE和原Moodle四份指导。

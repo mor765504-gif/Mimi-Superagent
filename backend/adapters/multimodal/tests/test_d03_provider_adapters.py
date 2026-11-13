@@ -23,6 +23,7 @@ class Driver:
 class AdapterTests(unittest.TestCase):
     def test_direct_results_validate_segments_without_resubmitting(self):
         invalid = [({'bad': 'value'},), ('bad',),
+                   ({'start_s': 1, 'end_s': 1, 'text': 'x'},),
                    ({'start_s': 0, 'end_s': 1, 'text': ' '},),
                    ({'start_s': False, 'end_s': 1, 'text': 'x'},),
                    ({'start_s': 0, 'end_s': float('nan'), 'text': 'x'},),

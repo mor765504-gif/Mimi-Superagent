@@ -324,5 +324,75 @@ class SecurityPolicyTests(unittest.TestCase):
         self.assertEqual(status, "UPSTREAM_TLS_UNVERIFIED")
 
 
+class OverlayOwnershipTests(unittest.TestCase):
+    def test_stripped_reapply_rejects_unchanged_or_changed_policy_without_mutation(self):
+        first = apply_security_overlay(sample_current_config(), sample_policy(), strip_metadata=True)
+        original = copy.deepcopy(first)
+        for changed in (False, True):
+            policy = sample_policy()
+            if changed:
+                policy['blocked_cidrs'] = ['192.0.2.0/24']
+                policy['management_exceptions'] = []
+                policy['strict'] = None
+            with self.assertRaisesRegex(ValueError, 'ownership unavailable'):
+                apply_security_overlay(first, policy, strip_metadata=True)
+            self.assertEqual(first, original)
+
+    def test_disabled_copy_preserves_published_overlay(self):
+        for stripped in (False, True):
+            first = apply_security_overlay(sample_current_config(), sample_policy(), strip_metadata=stripped)
+            result = apply_security_overlay(first, sample_policy(False), strip_metadata=True)
+            self.assertEqual(first, result)
+            self.assertIsNot(first['route']['rules'], result['route']['rules'])
+
+    def test_marked_replace_removes_only_owned_rules_and_strict_inbound(self):
+        base = sample_current_config()
+        first = apply_security_overlay(base, sample_policy())
+        for change in ('remove', 'replace'):
+            policy = sample_policy()
+            policy['management_exceptions'] = []
+            policy['blocked_cidrs'] = ['192.0.2.0/24']
+            if change == 'remove':
+                policy['strict'] = None
+            else:
+                policy['strict']['inbound_tag'] = 'new-strict'
+                policy['strict']['listen_port'] = 19000
+            result = apply_security_overlay(first, policy)
+            self.assertEqual(result, apply_security_overlay(base, policy))
+            self.assertEqual(apply_security_overlay(result, policy), result)
+            self.assertEqual(first, apply_security_overlay(base, sample_policy()))
+
+    def test_reused_user_inbound_is_retained_and_ambiguity_reported(self):
+        base = sample_current_config()
+        strict = sample_policy()['strict']
+        base['inbounds'].append(dict(type='mixed', tag=strict['inbound_tag'],
+                                     listen=strict['listen_ip'], listen_port=strict['listen_port']))
+        first = apply_security_overlay(base, sample_policy())
+        policy = sample_policy()
+        policy['strict'] = None
+        with self.assertRaisesRegex(ValueError, 'strict inbound ownership unavailable'):
+            apply_security_overlay(first, policy)
+        self.assertEqual(first, apply_security_overlay(base, sample_policy()))
+
+    def test_user_rule_that_looks_generated_is_preserved_with_explicit_error(self):
+        base = sample_current_config()
+        base['route']['rules'].insert(0, dict(inbound=['mixed-in'], ip_cidr=['10.0.0.0/8'], action='reject'))
+        original = copy.deepcopy(base)
+        with self.assertRaisesRegex(ValueError, 'rebuild from original baseline'):
+            apply_security_overlay(base, sample_policy())
+        self.assertEqual(base, original)
+
+    def test_owned_inbound_with_user_reference_requires_decision(self):
+        first = apply_security_overlay(sample_current_config(), sample_policy())
+        first['route']['rules'].append(dict(inbound=['security-strict-in'], outbound='direct'))
+        with self.assertRaisesRegex(ValueError, 'referenced by user rules'):
+            apply_security_overlay(first, sample_policy())
+
+    def test_strip_cleans_all_internal_markers(self):
+        result = apply_security_overlay(sample_current_config(), sample_policy(), strip_metadata=True)
+        for item in result['inbounds'] + result['route']['rules']:
+            self.assertNotIn('_security_policy_v1', item)
+
+
 if __name__ == '__main__':
     unittest.main()

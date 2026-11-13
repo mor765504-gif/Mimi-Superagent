@@ -9,6 +9,9 @@ class Element {
  constructor(doc) { this.ownerDocument=doc; this.children=[]; this.dataset={}; this.textContent=''; }
  append(...nodes) { for (const n of nodes) {n.parent=this; this.children.push(n);} }
  setAttribute() {}
+ removeAttribute() {}
+ pause() {}
+ load() {}
  querySelectorAll() { return []; }
  remove() { if (this.parent) this.parent.children=this.parent.children.filter(x=>x!==this); }
 }
@@ -210,7 +213,7 @@ test('unavailable finance storage does not block meeting producer',async()=>{
  ctx.on=(name,fn)=>{listeners.add(fn);return ()=>listeners.delete(fn)};
  ctx.emit=(name,detail)=>{events.push(detail); for(const fn of listeners)fn(detail)};
  ctx.http=async()=>({version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'available',browser:'unconfigured'}});
- const stop=startEnterpriseProducer(ctx); await new Promise(r=>setImmediate(r));
+ const stop=startEnterpriseProducer(ctx,{domains:['enterprise_finance','enterprise_meetings']}); await new Promise(r=>setImmediate(r));
  assert.ok(texts(ctx.root).some(t=>t.includes('财务存储不可用')));
  assert.ok(texts(ctx.root).some(t=>t.includes('打开转录'))); assert.equal(events.length,0); stop();
 });
@@ -244,8 +247,8 @@ test('operation metadata gates individual actions while basic routes remain usab
  const operations={list_materials:'available',get_revision:'available',revise:'available',answer:'unconfigured',export:'paused',load_transcript:'available',save_transcript:'available',get_minutes:'unconfigured',confirm_action:'unconfigured'};
  ctx.on=(name,fn)=>{listeners.add(fn);return ()=>listeners.delete(fn)};
  ctx.emit=(name,detail)=>{events.push(detail);for(const fn of listeners)fn(detail)};
- ctx.http=async(path,options)=>{requests.push(path);return path.includes('enterprise_access')?{version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'available',browser:'unconfigured'},operations}:{ok:true}};
- const stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));
+ ctx.http=async(path,options)=>{requests.push(path);return path.includes('enterprise_access')?{version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'available',browser:'unconfigured'},permissions:{finance:{list_materials:true,get_revision:true,revise:true,answer:true,export:true},meetings:{load_transcript:true,save_transcript:true,get_minutes:true,confirm_action:true}},operations}:{ok:true}};
+ const stop=startEnterpriseProducer(ctx,{domains:['enterprise_finance','enterprise_meetings']});await new Promise(r=>setImmediate(r));
  const config=events.find(x=>x.id==='enterprise_finance').config;
  await config.materials.list();await config.materials.read({document_id:'d',revision:'r'});await config.materials.revise({});
  await assert.rejects(config.answers.ask({question:'x',revision:'r'}),/answer: unconfigured/);
@@ -269,7 +272,7 @@ test('legacy context without operations keeps the existing finance port behavior
  ctx.root.ownerDocument.defaultView={sessionStorage:{getItem(){return null},setItem(){},removeItem(){}}};
  ctx.on=(name,fn)=>{listeners.add(fn);return ()=>listeners.delete(fn)};
  ctx.emit=(name,detail)=>{events.push(detail);for(const fn of listeners)fn(detail)};
- ctx.http=async(path)=>{requests.push(path);return path.includes('enterprise_access')?{version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'unconfigured',browser:'unconfigured'}}:{outcome:'unknown'}};
+ ctx.http=async(path)=>{requests.push(path);return path.includes('enterprise_access')?{version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'available',meetings:'unconfigured',browser:'unconfigured'},permissions:{finance:{answer:true}}}:{outcome:'unknown'}};
  const stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));
  await events.find(x=>x.id==='enterprise_finance').config.answers.ask({question:'q',revision:'r'});
  assert.ok(requests.includes('/api/features/enterprise_finance/answer'));stop();
@@ -310,19 +313,19 @@ test('meeting loader binds actions to matching saved revision and stable proposa
 
 test('normal meeting producer exposes gated C-M ports after opening a transcript',async()=>{
  const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');
- const ctx=setup(), doc=ctx.root.ownerDocument, events=[], listeners=new Set(), requests=[];
+ const ctx=setup(), doc=ctx.root.ownerDocument, events=[], listeners=new Set(), requests=[];ctx.auth={principal:'p',profile:'profile'};
  const create=doc.createElement; doc.createElement=tag=>{const el=create(tag);el.tag=tag;el.handlers={};el.addEventListener=(name,fn)=>{el.handlers[name]=fn};return el;};
  const operations={load_transcript:'available',save_transcript:'available',get_minutes:'available',confirm_action:'available',receipt:'available',receipt_by_key:'paused'};
  ctx.on=(_n,fn)=>{listeners.add(fn);return ()=>listeners.delete(fn)};
  ctx.emit=(_n,value)=>{events.push(value);for(const fn of listeners)fn(value)};
- ctx.http=async(path,options)=>{requests.push([path,options?.body]);return path.endsWith('/context')?{version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'unconfigured',meetings:'available',browser:'unconfigured'},operations}:{version:'c-m/1.0',outcome:'success',reason:null,payload:{receipt_id:'r'}};};
- const stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));
+ ctx.http=async(path,options)=>{requests.push([path,options?.body]);return path.endsWith('/context')?{version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'unconfigured',meetings:'available',browser:'unconfigured'},generation:1,permissions:{meetings:{load_transcript:true,save_transcript:true,get_minutes:true,confirm_action:true,receipt:true,receipt_by_key:true}},operations}:{version:'c-m/1.0',outcome:'success',reason:null,payload:{receipt_id:'r'}};};
+ const stop=startEnterpriseProducer(ctx,{domains:['enterprise_meetings']});await new Promise(r=>setImmediate(r));
  const find=(node,tag)=>node.tag===tag?node:node.children.map(x=>find(x,tag)).find(Boolean);
  find(ctx.root,'input').value='transcript';find(ctx.root,'form').handlers.submit({preventDefault(){}});
  const config=events.find(e=>e.id==='enterprise_meetings').config;
  assert.equal(typeof config.loadMeetingActions,'function'); assert.equal(config.transcriptId,'transcript');
  await config.transcripts.load({transcript_id:'transcript'});
- assert.deepEqual(requests.at(-1),['/api/features/enterprise_meetings/load',{transcript_id:'transcript'}]);
+ assert.deepEqual(requests.at(-2),['/api/features/enterprise_meetings/load',{transcript_id:'transcript'}]); assert.equal(requests.at(-1)[0],'/api/features/enterprise_access/context');
  assert.ok(!requests.some(([p])=>p.endsWith('/confirm'))); stop();
 });
 
@@ -342,7 +345,7 @@ test('trusted watch plus both named ports enables bound status and terminal disc
  const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');const ctx=setup(),events=[],listeners=new Set();let finishPoll,finishStatus,stop;
  ctx.root.ownerDocument.defaultView={sessionStorage:{getItem(){return null},setItem(){},removeItem(){}}};ctx.on=(_n,fn)=>{listeners.add(fn);return()=>listeners.delete(fn)};
  ctx.emit=(name,detail)=>{events.push({name,detail});for(const fn of listeners)fn(detail);if(name==='enterprise:scope-changed')stop()};
- const context={version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',generation:1,watch_available:true,capabilities:{finance:'available',meetings:'unconfigured',browser:'unconfigured'},operations:{revision_status:'available',revision_resume:'available'}};
+ const context={version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',generation:1,watch_available:true,capabilities:{finance:'available',meetings:'unconfigured',browser:'unconfigured'},permissions:{finance:{revision_status:true,revision_resume:true}},operations:{revision_status:'available',revision_resume:'available'}};
  ctx.http=async(path)=>{if(path.endsWith('/context'))return context;if(path.endsWith('/watch/open'))return {version:'enterprise-watch/1',type:'snapshot',watch_id:'a'.repeat(32),stream_epoch:'e',sequence:0,context};if(path.endsWith('/watch/poll'))return new Promise(r=>finishPoll=r);if(path.endsWith('/revision/status'))return new Promise(r=>finishStatus=r);if(path.endsWith('/watch/close'))return {};throw Error(path)};
  stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));const config=events.find(x=>x.detail?.id==='enterprise_finance').detail.config;assert.deepEqual(config.recoveryScope,{customer:'c',principal:'p',session:'s',generation:1});assert.equal(typeof config.materials.revisionResume,'function');
  const pending=config.materials.revisionStatus({document_id:'d',revision:'2',request_key:'k'});await new Promise(r=>setImmediate(r));finishPoll({version:'enterprise-watch/1',type:'invalidate',stream_epoch:'e',sequence:1,reason:'revoked'});await new Promise(r=>setImmediate(r));finishStatus({version:'c-f/1.0',outcome:'success',reason:null,payload:{document_id:'d',revision:'2',request_key:'k',attempt:1,state:'UNKNOWN',evidence_digest:null}});await assert.rejects(pending,/身份已改变/);assert.ok(events.some(x=>x.name==='enterprise:scope-changed'));
@@ -371,13 +374,14 @@ test('152 live identity scope remains available while either recovery port is ab
   const stop=startEnterpriseProducer(ctx);await new Promise(r=>setImmediate(r));const config=events.find(x=>x.detail?.id==='enterprise_finance').detail.config;assert.deepEqual(config.intentScope,{customer:'c',principal:'p',session:'s',generation:7});assert.equal(config.recoveryScope,null);assert.equal(config.materials.revisionStatus,undefined);assert.equal(config.materials.revisionResume,undefined);stop();
  }
 });
-test('normal enterprise producer configures browser from independent scoped context',async()=>{
- const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');const ctx=setup(),events=[],calls=[];ctx.root.ownerDocument.defaultView={sessionStorage:{getItem(){return null},setItem(){},removeItem(){}}};ctx.on=()=>()=>{};ctx.emit=(name,detail)=>events.push({name,detail});
- const context={version:'enterprise-context/1',session_id:'session',customer_id:'customer',principal_id:'principal',capabilities:{finance:'unconfigured',meetings:'unconfigured',browser:'unconfigured'}};
- ctx.http=async(path,options)=>{calls.push([path,options?.body]);if(path.endsWith('/enterprise_access/context'))return context;if(path.endsWith('/browser_runtime/context'))return {version:'browser-ui/1',session_id:'session',availability:'available'};throw Error('unexpected')};
- const stop=startEnterpriseProducer(ctx);for(let i=0;i<10&&!events.some(x=>x.detail?.id==='browser_runtime');i++)await new Promise(r=>setImmediate(r));const event=events.find(x=>x.detail?.id==='browser_runtime');assert.ok(event);assert.equal(typeof event.detail.config.mountBrowser,'function');assert.equal(typeof event.detail.config.browser.open,'function');assert.deepEqual(calls.find(x=>x[0].endsWith('/browser_runtime/context'))[1],{session_id:'session'});assert.ok(!calls.some(x=>x[0].endsWith('/browser_runtime/open')));stop();
+test('browser producer selects authorized current chat without enterprise context',async()=>{
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');const ctx=setup(),events=[],calls=[];
+ ctx.auth={authenticated:true,principal:'p',profile:'default',allowed_sessions:['session']};ctx.prototype={get:()=> 'mimi'};ctx.dispatch=async()=>({session_id:'session'});ctx.on=()=>()=>{};ctx.emit=(name,detail)=>events.push({name,detail});
+ ctx.http=async(path,options)=>{calls.push([path,options?.body]);if(path.endsWith('/browser_runtime/context'))return {version:'browser-ui/1',session_id:'session',availability:'available'};throw Error('unexpected')};
+ const stop=startEnterpriseProducer(ctx,{domains:['browser_runtime']});for(let i=0;i<50&&!events.some(x=>x.detail?.config?.browser);i++)await new Promise(r=>setImmediate(r));const event=events.find(x=>x.detail?.config?.browser);assert.ok(event);assert.equal(typeof event.detail.config.mountBrowser,'function');assert.equal(typeof event.detail.config.browser.open,'function');assert.deepEqual(calls.find(x=>x[0].endsWith('/browser_runtime/context'))[1],{session_id:'session'});assert.ok(!calls.some(x=>x[0].includes('enterprise_access')||x[0].endsWith('/browser_runtime/open')));stop();
 });
 test('browser context arriving after producer disposal cannot configure a mount',async()=>{
- const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');const ctx=setup(),events=[];let finish;ctx.root.ownerDocument.defaultView={sessionStorage:{getItem(){return null},setItem(){},removeItem(){}}};ctx.on=()=>()=>{};ctx.emit=(name,detail)=>events.push({name,detail});ctx.http=path=>path.endsWith('/enterprise_access/context')?Promise.resolve({version:'enterprise-context/1',session_id:'s',customer_id:'c',principal_id:'p',capabilities:{finance:'unconfigured',meetings:'unconfigured',browser:'unconfigured'}}):new Promise(r=>finish=r);
- const stop=startEnterpriseProducer(ctx);for(let i=0;i<10&&!finish;i++)await new Promise(r=>setImmediate(r));assert.equal(typeof finish,'function');stop();finish({version:'browser-ui/1',session_id:'s',availability:'available'});await new Promise(r=>setImmediate(r));assert.ok(!events.some(x=>x.detail?.id==='browser_runtime'));
+ const {startEnterpriseProducer}=await import('../../web/shell/enterprise.js');const ctx=setup(),events=[];let finish;
+ ctx.auth={authenticated:true,principal:'p',profile:'default',allowed_sessions:['s']};ctx.prototype={get:()=> 'mimi'};ctx.dispatch=async()=>({session_id:'s'});ctx.on=()=>()=>{};ctx.emit=(name,detail)=>events.push({name,detail});ctx.http=()=>new Promise(r=>finish=r);
+ const stop=startEnterpriseProducer(ctx,{domains:['browser_runtime']});for(let i=0;i<50&&!finish;i++)await new Promise(r=>setImmediate(r));assert.equal(typeof finish,'function');stop();finish({version:'browser-ui/1',session_id:'s',availability:'available'});await new Promise(r=>setImmediate(r));assert.ok(!events.some(x=>x.detail?.config?.browser));
 });

@@ -39,7 +39,7 @@ class ASRMaterialAuthority:
         row = dict(found)
         ref = MaterialRef.from_dict(json.loads(row['material_ref']))
         ref.validate()
-        if (ref.kind != 'original' or ref.mime not in ('audio/wav', 'audio/x-wav', 'audio/mpeg', 'audio/flac', 'audio/ogg') or
+        if (ref.kind != 'original' or ref.mime not in ('audio/wav', 'audio/x-wav', 'audio/mpeg', 'audio/flac', 'audio/ogg', 'audio/webm') or
                 ref.source_ref != dict(surface='ui26-attachments', session_id=session_id,
                                        request_key=row['upload_request_key']) or
                 ref.revision != row['upload_request_key']):

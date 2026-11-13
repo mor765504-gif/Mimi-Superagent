@@ -7,10 +7,35 @@ export function createLinks(client,session) {
     if(typeof id!=='string'||!id)throw new Error('链接操作缺少原始会话');
     return session(id);
   }
+  const pending=new Map();
+  function requestKey(id,text) {
+    const slot='mimi-link:'+JSON.stringify([id,text]);
+    let key=pending.get(slot);
+    try { key=key||globalThis.localStorage?.getItem(slot); } catch {}
+    if(!key) { key=crypto.randomUUID(); pending.set(slot,key); try {globalThis.localStorage?.setItem(slot,key);} catch {} }
+    try {
+      const index='mimi-link-index:'+id;
+      const keys=JSON.parse(globalThis.localStorage?.getItem(index)||'[]');
+      if(Array.isArray(keys)&&!keys.includes(key))globalThis.localStorage?.setItem(index,JSON.stringify([...keys,key]));
+    } catch {}
+    return key;
+  }
   return {
+    restore: async(id) => {
+      id=receiptSession(id);
+      let keys=[];try {keys=JSON.parse(globalThis.localStorage?.getItem('mimi-link-index:'+id)||'[]');} catch {}
+      if(!Array.isArray(keys))return [];
+      const receipts=await Promise.allSettled(keys.filter(k=>typeof k==='string').map(request_key=>
+        client.link('lookup',{session_id:id,request_key}).then(value=>scopedReceipt(value,id))));
+      return receipts.filter(x=>x.status==='fulfilled').map(x=>x.value);
+    },
+    localAction: async(operation,request_key,id) => {
+      id=receiptSession(id);
+      return scopedReceipt(await client.link(operation,{session_id:id,request_key}),id);
+    },
     create: async(text,requested_outputs=[]) => {
       const session_id=session();
-      return scopedReceipt(await client.link('create',{session_id,text,requested_outputs}),session_id);
+      return scopedReceipt(await client.link('create',{session_id,request_key:requestKey(session_id,text),text,requested_outputs}),session_id);
     },
     apply: async(snapshot_id,proposal_set_hash,session_id,proposal_ids=null) => {
       session_id=receiptSession(session_id);

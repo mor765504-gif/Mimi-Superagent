@@ -17,11 +17,53 @@ Writes Core's schedule (timed commitments and all-day work, the next 14 days) on
    ```bash
    cd /opt/assisthub-lean/current && sudo PYTHONPATH=core:. python3 -m adapters.gcal_projection.auth start --client-secret /etc/assisthub-core/gcal-client.json --pending /root/gcal-pending.json
    ```
-4. Run `finish` and paste the full address from the browser. The input is not echoed. It writes the credentials (0600) and creates the calendar "秘书（AssistHub）", then prints `ASSISTHUB_GCAL_CALENDAR_ID=...`.
+4. Run `finish` and paste the full address from the browser. The input is not echoed. It durably records the exchanged credentials in the private pending file, writes the credentials (0600) and creates the calendar "秘书（AssistHub）", then prints `ASSISTHUB_GCAL_CALENDAR_ID=...`.
    ```bash
    cd /opt/assisthub-lean/current && sudo PYTHONPATH=core:. python3 -m adapters.gcal_projection.auth finish --pending /root/gcal-pending.json --out /etc/assisthub-core/gcal-credentials.json
    ```
 5. Put that id in `/etc/assisthub-core/gcal.env` (see `deploy/systemd/gcal.env.example`). Make the credentials readable by the service with `chgrp assisthub` and `chmod 640`.
+
+### Recover authorization
+
+Keep the original pending and credential paths. `finish` resumes a saved token exchange
+without asking for the OAuth URL again. A definite calendar rejection or a token-refresh
+failure before creation can resume with the same command. Each explicit invocation makes
+one attempt. Pending files without a deadline retain that absence. Any explicitly supplied
+original `expires_at` is preserved and enforced for new effects.
+
+A definite OAuth rejection is saved as `oauth_rejected`. Run `finish` again and supply the
+corrected redirected URL/code at the hidden prompt. Lost exchange responses and interrupted
+exchanges remain `exchange_unknown` and require reconciliation. An unusable successful OAuth
+response is recorded separately as `exchange_invalid`, with its reason and any received
+refresh credential retained privately. Those outcomes remain fenced from automatic replay.
+
+An interrupted creation, timeout, ambiguous HTTP response or malformed success response
+leaves a durable `calendar_unknown` receipt. Ordinary `finish` stops there. After identifying
+the intended existing calendar, supply its exact ID explicitly using the same files.
+
+```bash
+sudo PYTHONPATH=core:. python3 -m adapters.gcal_projection.auth finish --pending /root/gcal-pending.json --out /etc/assisthub-core/gcal-credentials.json --existing-calendar-id 'CALENDAR_ID'
+```
+
+Recovery authenticates with the original bound OAuth client/refresh credential and reads only
+the supplied calendar and its calendar-list entry. The credential output path and client,
+secret, refresh token, token endpoint and granted scope set must match the saved binding.
+Readback requires the matching ID, owner access, a secondary calendar, the original name
+`秘书（AssistHub）` and timezone `Asia/Kuala_Lumpur`. Read failures and mismatches retain the
+unknown receipt. Both target readback endpoints accept `calendar.app.created`. Google defines
+that scope for app-created secondary calendars. [Calendar metadata](https://developers.google.com/workspace/calendar/api/v3/reference/calendars/get), [calendar-list entry](https://developers.google.com/workspace/calendar/api/v3/reference/calendarList/get), [scope definitions](https://developers.google.com/workspace/calendar/api/auth)
+
+Successful resolution records the selected calendar separately and retains the original
+unknown attempt and original deadline when present. Read-only resolution remains available
+after expiry. The original create effect remains unknown. Retrying a completed receipt returns
+its saved ID. A locally observed expiry before the POST is recorded as `not_sent`, retaining
+its original deadline and attempt history.
+
+Pending remains 0600 after completion and contains secret material and attempt history.
+Writes use atomic replacement, file and directory fsync, and adjacent 0600 `.lock` files to
+serialize local invocations. Preserve those files through recovery. `start` protects an
+existing receipt from overwrite. Expired and unresolved receipts remain available for
+reconciliation, with their original authority unchanged.
 
 ## Run
 ```bash

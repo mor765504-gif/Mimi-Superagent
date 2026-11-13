@@ -32,9 +32,20 @@ class PublicResearchService:
             raise ValueError("unknown_operation")
         request = self.persistence.create_research_request(operation, request_key, args)
         eid = request["execution_id"]
-        if not request["created"]:
+        try:
+            # Generation zero has never acquired an attempt, so no provider call
+            # could have started through this service. Claim it once, including
+            # after a crash between durable request creation and begin_attempt.
+            # Never advance an existing running generation: even missing usage
+            # references cannot prove that its provider request was unsent.
+            attempt = self.persistence.begin_attempt(eid, expected_generation=0)
+        except ValueError as error:
+            if str(error) != "stale_attempt":
+                raise
+            # Running/UNKNOWN needs reconciliation of the original attempt and
+            # its possible billed effects by the recovery owner. This entry has
+            # no proof of non-dispatch, and must preserve the saved result too.
             return self.persistence.read_research_result(eid)
-        attempt = self.persistence.begin_attempt(eid)
         if not self.persistence.attempt_active(eid, **attempt):
             return self.persistence.read_research_result(eid)
         try:

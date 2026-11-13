@@ -56,47 +56,100 @@ def _record(state, now, kind, outcome, message_id=None, detail=None, as_of=None)
                                 "message_id": message_id, "detail": detail, "snapshot_as_of": as_of})
 
 
-def _deliver_current(state, lark, chat_id, current_card, as_of, now):
-    """Update the current card in place; send one only when there is none or Lark says the
-    old one can no longer be updated. Returns 'ok', 'unknown' or 'rejected'."""
-    ref = state["current"]
-    if ref:
-        try:
-            lark.update_card(ref["message_id"], current_card)
-            _record(state, now, "current_update", "ok", ref["message_id"], as_of=as_of)
-            return "ok"
-        except LarkUnknown as exc:
-            _record(state, now, "current_update", "unknown", ref["message_id"], str(exc), as_of)
+def _status_intent(kind, chat_id, body, uuid, as_of, now, **facts):
+    return dict(kind=kind, chat_id=chat_id, card=body, uuid=uuid, as_of=as_of,
+                first_attempt_at=now.isoformat(), at=now.isoformat(),
+                retry_deadline=(now + BRIEF_RETRY_WINDOW).isoformat(),
+                outcome="pending", had_unknown=False, **facts)
+
+
+def _send_status_intent(state, lark, store, chat_id, pending, now, started, *, fresh=False):
+    # A persisted pending row may have reached the provider before process exit.
+    # An unbound legacy pending row cannot acquire a new target or retry clock.
+    if (pending.get("chat_id") != chat_id or not _nonblank(pending.get("uuid"))
+            or not isinstance(pending.get("card"), dict) or not pending["card"]):
+        return "unknown", None
+    effective_now = now + timedelta(seconds=max(0, time.monotonic() - started))
+    if _brief_retry_reason(pending, effective_now):
+        return "unknown", None
+    if not fresh:
+        pending["had_unknown"] = True
+        pending.setdefault("first_unknown", {"at": pending["at"],
+                                             "detail": "persisted_attempt_without_durable_receipt"})
+    pending["at"] = effective_now.isoformat()
+    pending["outcome"] = "pending"
+    # Both the exact request and its ambiguity survive a crash in send_card.
+    store.save(state)
+    effective_now = now + timedelta(seconds=max(0, time.monotonic() - started))
+    if _brief_retry_reason(pending, effective_now):
+        return "unknown", None
+    try:
+        mid = lark.send_card(pending["card"], to="chat:" + pending["chat_id"],
+                             dedupe_key=pending["uuid"])
+    except LarkUnknown as exc:
+        pending.setdefault("first_unknown", {"at": pending["at"], "detail": str(exc)})
+        pending.update(outcome="unknown", had_unknown=True, detail=str(exc))
+        _record(state, effective_now, pending["kind"], "unknown", None, str(exc), pending["as_of"])
+        return "unknown", None
+    except LarkRejected as exc:
+        # Rejection of this retry cannot disprove an earlier remote acceptance.
+        outcome = "unknown" if pending["had_unknown"] else "rejected"
+        pending.update(outcome=outcome, detail=str(exc), last_attempt_outcome="rejected")
+        _record(state, effective_now, pending["kind"], "rejected", None, str(exc), pending["as_of"])
+        return outcome, None
+    pending.update(outcome="ok", message_id=mid)
+    _record(state, effective_now, pending["kind"], "ok", mid, as_of=pending["as_of"])
+    return "ok", mid
+
+
+def _deliver_current(state, lark, chat_id, current_card, as_of, now, *, store, started):
+    """PATCH an existing message; durably bind any new-message effect first."""
+    pending = state.get("pending_current")
+    fresh = pending is None
+    if fresh:
+        ref = state["current"]
+        if ref:
+            try:
+                lark.update_card(ref["message_id"], current_card)
+                _record(state, now, "current_update", "ok", ref["message_id"], as_of=as_of)
+                return "ok"
+            except LarkUnknown as exc:
+                _record(state, now, "current_update", "unknown", ref["message_id"], str(exc), as_of)
+                return "unknown"
+            except LarkRejected as exc:
+                _record(state, now, "current_update", "rejected", ref["message_id"], str(exc), as_of)
+                if not exc.replaceable:
+                    return "rejected"
+        # Legacy v1 logged UNKNOWN without its body/target/clock. Preserve that
+        # evidence outside the bounded delivery log instead of inventing a send.
+        unknown, resolved = [], set()
+        for row in reversed(state["deliveries"]):
+            if row.get("kind") not in ("current_send", "current_replace"):
+                continue
+            identity = (row["kind"], row.get("snapshot_as_of"))
+            if row.get("outcome") == "ok":
+                resolved.add(identity)
+            elif row.get("outcome") == "unknown" and identity not in resolved:
+                unknown.append(row)
+        if unknown:
+            state["pending_current"] = {"outcome": "unknown", "legacy_deliveries": unknown}
+            store.save(state)
             return "unknown"
-        except LarkRejected as exc:
-            _record(state, now, "current_update", "rejected", ref["message_id"], str(exc), as_of)
-            if not exc.replaceable:
-                return "rejected"
-    kind = "current_replace" if ref else "current_send"
-    try:
-        message_id = lark.send_card(current_card, to="chat:"+chat_id, dedupe_key=_uuid(kind, chat_id, as_of or ""))
-    except LarkUnknown as exc:
-        _record(state, now, kind, "unknown", None, str(exc), as_of)
-        return "unknown"
-    except LarkRejected as exc:
-        _record(state, now, kind, "rejected", None, str(exc), as_of)
-        return "rejected"
-    state["current"] = {"message_id": message_id, "sent_at": now.isoformat()}
-    _record(state, now, kind, "ok", message_id, as_of=as_of)
-    return "ok"
+        kind = "current_replace" if ref else "current_send"
+        pending = _status_intent(kind, chat_id, current_card,
+                                 _uuid(kind, chat_id, as_of or ""), as_of, now)
+        state["pending_current"] = pending
+    outcome, mid = _send_status_intent(state, lark, store, chat_id, pending, now, started, fresh=fresh)
+    if outcome == "ok":
+        state["current"] = {"message_id": mid, "sent_at": pending["first_attempt_at"]}
+    if outcome in ("ok", "rejected"):
+        state["pending_current"] = None
+    return outcome
 
 
-def _deliver_notification(state, lark, chat_id, pending, now):
-    try:
-        message_id = lark.send_card(pending["card"], to="chat:"+chat_id, dedupe_key=pending["uuid"])
-    except LarkUnknown as exc:
-        _record(state, now, "notify", "unknown", None, str(exc), pending["as_of"])
-        return "unknown"
-    except LarkRejected as exc:
-        _record(state, now, "notify", "rejected", None, str(exc), pending["as_of"])
-        return "rejected"
-    _record(state, now, "notify", "ok", message_id, as_of=pending["as_of"])
-    return "ok"
+def _deliver_notification(state, lark, chat_id, pending, now, *, store, started, fresh=False):
+    outcome, _ = _send_status_intent(state, lark, store, chat_id, pending, now, started, fresh=fresh)
+    return outcome
 
 
 def run_once(core, lark, store, chat_id, now=None):
@@ -104,33 +157,53 @@ def run_once(core, lark, store, chat_id, now=None):
     lark = as_notifier(lark, chat_id=chat_id)
     if is_wecom(lark):
         return _run_wecom_status(core, lark, store, now)
+    started = time.monotonic()
     now = now or datetime.now(timezone.utc)
+    if not isinstance(now, datetime) or now.utcoffset() is None:
+        return {"action": "recovery_blocked", "blocked": True, "detail": "retry_host_time_invalid"}
     with store.locked():
         state = store.load()
         reason = store.recovery_check(state, chat_id, now, kind='current', lark=lark)
         if reason:
             return {'action':'recovery_blocked','blocked':True,'detail':reason}
+        # Recover the frozen current send before rendering newer Core data. A
+        # successful replay restores its reference, then normal PATCH can resume.
+        recovered_current = None
+        if state.get("pending_current") is not None:
+            outcome = _deliver_current(state, lark, chat_id, None, None, now,
+                                       store=store, started=started)
+            store.save(state)
+            if outcome != "ok":
+                recovered_current = outcome
         snapshot = fetch_snapshot(core, now)
-        if snapshot["available"] and is_older(snapshot["as_of"], state["last_as_of"]):
+        # Pending notifications must still reconcile when Core repeats an as_of
+        # whose current-card PATCH was already durably saved before notification.
+        if (snapshot["available"] and is_older(snapshot["as_of"], state["last_as_of"])
+                and state["pending_notification"] is None):
             return {"action": "stale_skipped", "as_of": snapshot["as_of"], "last_as_of": state["last_as_of"]}
 
         current_card, notification, transitions, colours = plan(snapshot, state["notified"], now)
         summary = {"as_of": snapshot["as_of"], "available": snapshot["available"],
                    "transitions": [(t["key"], t["from"], t["to"]) for t in transitions]}
 
-        summary["current"] = _deliver_current(state, lark, chat_id, current_card, snapshot["as_of"], now)
+        # Never PATCH older content just to reconcile a pending notification.
+        stale = snapshot["available"] and is_older(snapshot["as_of"], state["last_as_of"])
+        summary["current"] = (recovered_current or ("stale_skipped" if stale else
+            _deliver_current(state, lark, chat_id, current_card, snapshot["as_of"], now,
+                             store=store, started=started)))
         if summary["current"] == "ok" and snapshot["available"]:
             state["last_as_of"] = snapshot["as_of"]
 
-        # a notification whose delivery was unknown is retried first with the same uuid,
-        # so Lark's one-hour dedupe keeps it from arriving twice
         pending = state["pending_notification"]
-        if pending is None and notification is not None:
-            pending = {"uuid": _uuid("notify", chat_id, snapshot["as_of"] or "",
-                                     json.dumps(summary["transitions"])),
-                       "card": notification, "as_of": snapshot["as_of"], "colours": colours}
+        fresh = pending is None
+        if fresh and notification is not None:
+            pending = _status_intent("notify", chat_id, notification,
+                _uuid("notify", chat_id, snapshot["as_of"] or "", json.dumps(summary["transitions"])),
+                snapshot["as_of"], now, colours=colours)
+            state["pending_notification"] = pending
         if pending is not None:
-            summary["notification"] = _deliver_notification(state, lark, chat_id, pending, now)
+            summary["notification"] = _deliver_notification(state, lark, chat_id, pending, now,
+                store=store, started=started, fresh=fresh)
             state["pending_notification"] = pending if summary["notification"] == "unknown" else None
             if summary["notification"] == "ok":
                 state["notified"] = dict(state["notified"] or {}, **pending["colours"])
@@ -453,7 +526,8 @@ def _dry_run(snapshot, now, notified=None):
             "transitions": transitions, "snapshot": snapshot}
 
 
-def main(argv=None, env=None, core=None, lark=None):
+def main(argv=None, env=None, core=None, lark=None, *, binding_ref=None):
+    # Only trusted host assembly supplies binding_ref; Core rechecks it per call.
     env = os.environ if env is None else env
     parser = argparse.ArgumentParser(prog="python -m adapters.lark_status")
     parser.add_argument("--send", action="store_true", help="deliver to Lark and update the state file")
@@ -490,7 +564,7 @@ def main(argv=None, env=None, core=None, lark=None):
     if core is None and not socket_path:
         print("ASSISTHUB_CORE_SOCKET is not set", file=sys.stderr)
         return 2
-    core = core or CoreClient(socket_path)
+    core = core or CoreClient(socket_path, binding_ref=binding_ref)
     if args.brief and not args.send:
         print(json.dumps(brief.render_brief(fetch_brief(core), now), ensure_ascii=False, indent=1))
         return 0

@@ -91,6 +91,26 @@ class MaterialAdoptTests(unittest.TestCase):
         self.assertEqual((Path(self.store.blob_dir)/digest).read_bytes(), PDF)
         self.assertFalse(path.exists())
 
+    def test_prepared_capability_rejects_path_reassignment_and_changed_bytes(self):
+        from dataclasses import FrozenInstanceError
+        from assisthub_core.store import MaterialAdoptError
+        self.stage()
+        prepared = self.store.prepare_original(self.staging, staged_name='fixture',
+            declared_mime='application/pdf', original_name='synthetic', source_ref={'fixture':'synthetic'})
+        self.addCleanup(prepared.close)
+        alternate = Path(self.store.blob_dir)/'replacement'
+        alternate.write_bytes(b'X'*len(PDF))
+        with self.assertRaises(FrozenInstanceError): prepared.path = str(alternate)
+        Path(prepared.path).write_bytes(b'X'*len(PDF))
+        with self.store._lock:
+            self.store.conn.execute('BEGIN IMMEDIATE')
+            try:
+                with self.assertRaisesRegex(MaterialAdoptError,'prepared_original_changed'):
+                    self.store._publish_prepared_locked(prepared)
+            finally: self.store.conn.execute('ROLLBACK')
+        self.assertEqual(0,self.store.conn.execute('SELECT count(*) FROM blobs').fetchone()[0])
+        self.assertFalse((Path(self.store.blob_dir)/hashlib.sha256(PDF).hexdigest()).exists())
+
     def test_large_file_reads_are_bounded_and_no_put_blob(self):
         data = PDF + b'x' * (9*1024*1024)
         self.stage(data)

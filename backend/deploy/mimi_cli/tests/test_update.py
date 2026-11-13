@@ -1,4 +1,5 @@
 """Actual installed synthetic Core updates and bounded ownership failure probes."""
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -20,7 +21,27 @@ class UpdateTests(unittest.TestCase):
         from deploy.mimi_cli.tests.test_b15_composition import evidence
         from deploy.mimi_cli.tests.test_recovery import FullRecoveryTests
         self.target = self.base/'restored'
-        return dict(lifecycle_ports=FullRecoveryTests.ports(self), composition_evidence=evidence())
+        from assisthub_core.server import _RecoveryTargetStore
+        from assisthub_core.memory_service import preflight_host_memory, bind_host_memory
+        from deploy.mimi_cli.recovery import _memory_contract
+        ports = FullRecoveryTests.ports(self)
+        memory = ports['memory']
+        domain_fence = memory.snapshot_fence
+
+        @contextmanager
+        def current_memory_fence(**kwargs):
+            # Domain ports remain contract fakes. Core uses its real current
+            # authority, opened lazily after ingress is fenced by backup_full.
+            db, blobs = self.root/'data/core.sqlite3', self.root/'data/blobs'
+            self.assertFalse(preflight_host_memory(db, blobs))
+            with _RecoveryTargetStore(db, blobs) as store:
+                bind_host_memory(store, provision=False)
+                memory.core_contract = _memory_contract()
+                with domain_fence(**kwargs) as ticket:
+                    yield ticket
+
+        memory.snapshot_fence = current_memory_fence
+        return dict(lifecycle_ports=ports, composition_evidence=evidence())
 
     def test_failed_real_child_health_rolls_back_owned_leaves_retaining_new_db_write(self):
         from deploy.mimi_cli.update import update, observe_update_health
@@ -122,7 +143,7 @@ class UpdateTests(unittest.TestCase):
         def fail(path, *args):
             nonlocal calls
             calls += 1
-            if calls>=2:
+            if calls>=3:  # preflight, switch, then receipt publication
                 raise ValueError('synthetic_writer_fence_failure')
             with _lock(path,*args):
                 yield
@@ -153,6 +174,126 @@ class UpdateTests(unittest.TestCase):
                 self.assertEqual(json.loads((self.root/name).read_text()),json.loads(data))
             else:
                 self.assertEqual((self.root/name).read_bytes(),data)
+
+    def test_schema_change_after_snapshot_refuses_switch_without_migration_or_restore(self):
+        from deploy.mimi_cli.update import update, _snapshot_core
+        from assisthub_core import contracts
+        receipt = self.receipt.read_bytes()
+        def changed_schema(root, destination):
+            snapshot = _snapshot_core(root, destination)
+            with self.db() as conn:
+                conn.execute("UPDATE schema_meta SET value=? WHERE key='schema_version'",
+                             (str(contracts.SCHEMA_VERSION+1),))
+                conn.execute("INSERT INTO update_probe VALUES ('after-snapshot')")
+            return snapshot
+        with patch('deploy.mimi_cli.update._snapshot_core', side_effect=changed_schema), \
+                patch('deploy.mimi_cli.update.apply_install', side_effect=AssertionError('stale switch')):
+            report = update(self.root, self.config, self.backup, synthetic_core=True)
+        self.assertEqual(report['reason'], 'core_source_schema_changed', report)
+        self.assertFalse(report['switched'])
+        self.assertFalse(report['migration_attempted'])
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+        with self.db() as conn:
+            self.assertEqual(conn.execute('SELECT value FROM update_probe').fetchall(),
+                             [('before',), ('after-snapshot',)])
+            self.assertEqual(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0],
+                             str(contracts.SCHEMA_VERSION+1))
+
+    def test_snapshot_child_owns_core_writer_fence_and_core_still_refuses_unbound_backup(self):
+        from deploy.mimi_cli.update import _snapshot_core, _run_installed
+        direct = self.process([sys.executable, '-c', """
+import sys
+from assisthub_core.backup import snapshot
+snapshot(*sys.argv[1:])
+""", str(self.root/'data/core.sqlite3'), str(self.root/'data/blobs'),
+            str(self.base/'unbound-backup')], installed=True)
+        self.assertNotEqual(direct.returncode, 0)
+        self.assertIn('memory_current_authority_unavailable', direct.stderr)
+        self.assertFalse((self.base/'unbound-backup').exists())
+        def probe(root, script, *args, **kwargs):
+            # Insert a competing real writer attempt in the installed snapshot
+            # process after binding, before the actual Core snapshot call.
+            script = script.replace('    manifest=snapshot(', """
+    import subprocess
+    competitor=subprocess.run([sys.executable,'-c',
+        'import sys; from assisthub_core.store import Store; Store(*sys.argv[1:])',
+        str(db),str(blobs)],capture_output=True,text=True,timeout=5)
+    assert competitor.returncode != 0, competitor.stdout
+    assert 'WriterLockError' in competitor.stderr, competitor.stderr
+    assert guard.status()['authority_state']=='current'
+    manifest=snapshot(""")
+            return _run_installed(root, script, *args, **kwargs)
+        with patch('deploy.mimi_cli.update._run_installed', side_effect=probe):
+            report = _snapshot_core(self.root,self.backup)
+        self.assertTrue(report['counts_match'])
+        self.assertTrue(report['blobs_match'])
+
+    def test_actual_installed_update_preserves_authority_and_expired_memory(self):
+        from assisthub_core.memory_service import host_memory_paths
+        result = self.process([sys.executable, '-c', """
+import sys
+from assisthub_core.server import _RecoveryTargetStore
+from assisthub_core.memory_service import bind_host_memory
+with _RecoveryTargetStore(sys.argv[1],sys.argv[2]) as store:
+    bind_host_memory(store,provision=False)
+    store.command('upsert_context',dict(subject_key='expired',summary='keep expiry',
+        valid_until='2020-01-01T00:00:00Z'),owner_ref='synthetic-owner',scope='work:synthetic')
+""", str(self.root/'data/core.sqlite3'), str(self.root/'data/blobs')], installed=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        controls = {p:p.read_bytes() for p in host_memory_paths(self.root/'data/core.sqlite3')}
+        with self.db() as conn:
+            before = conn.execute('SELECT * FROM context_items').fetchall()
+        result = self.cli('update', '--synthetic-core', installed=True)
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        self.assertEqual({p:p.read_bytes() for p in controls}, controls)
+        with self.db() as conn, sqlite3.connect(self.backup/'core.db') as snapshot:
+            self.assertEqual(conn.execute('SELECT * FROM context_items').fetchall(), before)
+            self.assertEqual(snapshot.execute('SELECT * FROM context_items').fetchall(), before)
+        self.assertEqual({p.name for p in self.backup.iterdir()}, {'core.db','blobs','manifest.json'})
+
+    def test_actual_installed_update_refuses_missing_mismatched_and_quarantined_authority(self):
+        from assisthub_core.memory_service import host_memory_paths
+        db = self.root/'data/core.sqlite3'
+        authority, control = host_memory_paths(db)
+        originals = {p:p.read_bytes() for p in (authority,control)}
+        before, receipt = self.owned_bytes(), self.receipt.read_bytes()
+        cases = ('missing_authority','missing_control','missing_both','malformed_authority',
+                 'foreign_store','mismatched_epoch','quarantined','reconciling','quiescing')
+        for case in cases:
+            with self.subTest(case=case):
+                for p, raw in originals.items():
+                    p.write_bytes(raw)
+                if case.startswith('missing'):
+                    for p in ((authority,control) if case=='missing_both' else
+                              (authority,) if case=='missing_authority' else (control,)):
+                        p.unlink()
+                elif case == 'malformed_authority':
+                    authority.write_text('{}')
+                else:
+                    p = authority if case in ('foreign_store','mismatched_epoch') else control
+                    value = json.loads(p.read_text())
+                    if case == 'foreign_store':
+                        value['store_id'] = str(self.base/'foreign.db')
+                    elif case == 'mismatched_epoch':
+                        value['authority_epoch'] = 'foreign-epoch'
+                    else:
+                        value['state'] = case.upper()
+                        value['recovery_id'] = 'preserve-recovery'
+                    p.write_text(json.dumps(value))
+                controls = {p:p.read_bytes() if p.exists() else None for p in originals}
+                db_before = db.read_bytes()
+                result = self.cli('update','--synthetic-core',installed=True)
+                report = json.loads(result.stdout)
+                self.assertNotEqual(result.returncode,0,report)
+                self.assertEqual(report['phase'],'backup',report)
+                self.assertFalse(report['switched'],report)
+                self.assertFalse(self.backup.exists(),report)
+                self.assertEqual({p:p.read_bytes() if p.exists() else None for p in originals}, controls)
+                self.assertEqual(db.read_bytes(),db_before)
+                self.assertEqual(self.owned_bytes(),before)
+                self.assertEqual(self.receipt.read_bytes(),receipt)
+        for p, raw in originals.items():
+            p.write_bytes(raw)
 
     def test_actual_installed_cli_synthetic_core_update(self):
         original = self.receipt.read_bytes()

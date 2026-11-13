@@ -166,6 +166,10 @@ class HostPolicy:
                 and rows[0].get('summary') == expected)
 
     def authorize_context(self, turn, agent):
+        ref = getattr(turn, 'ui26_turn_ref', None)
+        if ref is not None:
+            from ui26_native_turn import validate_ref
+            validate_ref(self.runner, ref)
         src = getattr(turn, 'source', None)
         message = getattr(turn, 'inbound_message_id', None)
         if src is None or not message or not getattr(src, 'user_id', None):
@@ -195,7 +199,7 @@ class HostPolicy:
             metadata = dict(source=source, transport_profile=transport_profile_of(src), runtime_profile=profile,
                             session_key=turn.session_key, session_id=turn.session_id,
                             inbound_message_id=str(message), principal_ref=principal, scope_ref=scope,
-                            cwd=getattr(agent, 'session_cwd', None) or os.getcwd())
+                            cwd=getattr(agent, 'session_cwd', None) or (None if ref is not None else os.getcwd()), ui26_turn_ref=ref)
             with self.host_db._lock:
                 if self.host_db._conn.in_transaction:
                     raise RuntimeError('PERSISTENCE_FAILED: host transaction active')
@@ -203,13 +207,13 @@ class HostPolicy:
                     self.host_db._conn.execute(
                         'INSERT INTO mimi_gateway_scopes VALUES (?,?) ON CONFLICT(scope_key) DO UPDATE SET metadata=excluded.metadata',
                         (_identity([principal, scope]), json.dumps(metadata)))
-        return dict(principal_ref=principal, scope_ref=scope,
+        return dict(principal_ref=principal, scope_ref=scope, ui26_turn_ref=ref,
                     origin_event_id=_identity(namespace + ['event', str(src.chat_id), str(message)]))
 
-    def schedule_restore(self, key):
+    def schedule_restore(self, key, ui26_turn_ref=None):
         if self.host_db is None or key in self.restore_tasks or time.monotonic() < self.retry_after.get(key, 0):
             return
-        job = asyncio.get_running_loop().create_task(self._restore_scope(key))
+        job = asyncio.get_running_loop().create_task(self._restore_scope(key, ui26_turn_ref))
         self.restore_tasks[key] = job
         def done(future):
             self.restore_tasks.pop(key, None)
@@ -222,14 +226,14 @@ class HostPolicy:
         job.add_done_callback(done)
 
     async def restore_accepted(self, store):
-        keys = {(t['principal_ref'], t['scope_ref']) for t in store.all('tasks') if t['disposition'] == 'OPEN'}
-        for key in keys:
-            if key not in self.parents:
-                self.schedule_restore(key)
+        for task in store.all('tasks'):
+            key = (task['principal_ref'], task['scope_ref'])
+            if task['disposition'] == 'OPEN' and key not in self.parents:
+                self.schedule_restore(key, task.get('ui26_turn_ref'))
         if self.restore_tasks:
             await asyncio.gather(*list(self.restore_tasks.values()))
 
-    async def _restore_scope(self, key):
+    async def _restore_scope(self, key, ui26_turn_ref=None):
         with self.host_db._lock:
             row = self.host_db._conn.execute('SELECT metadata FROM mimi_gateway_scopes WHERE scope_key=?',
                                             (_identity(list(key)),)).fetchone()
@@ -238,6 +242,8 @@ class HostPolicy:
             self.retry_after[key] = time.monotonic() + 30
             return
         metadata = json.loads(row[0])
+        # Accepted task authority is immutable; latest scope metadata is only a locator.
+        metadata['ui26_turn_ref'] = ui26_turn_ref
         try:
             # Use the gateway executor and its context propagation. No model turn.
             rebuilt = await self.runner._run_in_executor_with_context(self._rebuild_parent, metadata, key)
@@ -254,6 +260,18 @@ class HostPolicy:
         self.retry_after[key] = time.monotonic() + 30
 
     def _rebuild_parent(self, metadata, key):
+        original_session_id = metadata['session_id']
+        descriptor = None
+        if metadata.get('ui26_turn_ref') is not None:
+            from ui26_native_turn import validate_ref
+            descriptor = validate_ref(self.runner, metadata['ui26_turn_ref'])
+            metadata = dict(metadata)
+            metadata['session_id'] = descriptor['effective_native_sid']
+            metadata['inbound_message_id'] = descriptor['event_id']
+            if metadata['source'].get('chat_id') != descriptor['route_id']:
+                return None
+            if not metadata.get('cwd'):
+                return None
         from gateway.session import SessionSource, SessionContext, build_session_context_prompt
         from gateway.run_turn_runner import TurnRunner
         from gateway.run import _load_gateway_config, _current_max_iterations, _platform_config_key
@@ -266,7 +284,7 @@ class HostPolicy:
         source = self.runner._restored_source(SimpleNamespace(
             origin=SessionSource.from_dict(metadata['source']), transport_profile=metadata.get('transport_profile')))
         if source is not None and identity_of(source) is None and not self.runner.config.multiplex_profiles:
-            resolve_identity(source, runner=self.runner)
+            resolve_identity(source, runner=self.runner, **(dict(transport_profile=metadata.get('transport_profile')) if descriptor is not None else {}))
         if source is None or _profile_name(source) != metadata.get('runtime_profile') or not self.runner._resume_owner_authorized(metadata['session_key'], source):
             return None
         namespace = [source.platform.value, transport_profile_of(source), _profile_name(source), source.scope_id]
@@ -277,8 +295,14 @@ class HostPolicy:
         # Verify original parent exists; never reinterpret another user's latest
         # SessionEntry.origin as authority for this accepted task.
         parent_db = self.runner.session_store._db_for_key(metadata['session_key'])
-        if parent_db is None or parent_db.get_session(metadata['session_id']) is None:
+        if parent_db is None or parent_db.get_session(original_session_id) is None or parent_db.get_session(metadata['session_id']) is None:
             return None
+        if descriptor is not None:
+            from ui26_native_turn import reconcile_current_head
+            descriptor = reconcile_current_head(self.runner, metadata['ui26_turn_ref'], parent_db)
+            metadata['session_id'] = descriptor['effective_native_sid']
+            if parent_db.get_session(metadata['session_id']) is None:
+                return None
         source.message_id = metadata['inbound_message_id']
         session_context = SessionContext(source, list(self.runner.adapters), {},
             session_key=metadata['session_key'], session_id=metadata['session_id'])
@@ -286,6 +310,11 @@ class HostPolicy:
             stack.enter_context(self.runner._profile_scope_for_source(source))
             stack.enter_context(self.runner._session_env_scope(session_context))
             stack.enter_context(scoped_current_session_id(metadata['session_id']))
+            if metadata.get('ui26_turn_ref') is not None:
+                from ui26_native_turn import configured_cwd
+                current_cwd = configured_cwd(load_config_readonly())
+                if not current_cwd or Path(current_cwd).resolve() != Path(metadata['cwd']).resolve():
+                    return None
             cwd_token = set_session_cwd(metadata['cwd'])
             stack.callback(reset_session_cwd, cwd_token)
             approval_token = set_current_session_key(metadata['session_key'])
@@ -302,7 +331,8 @@ class HostPolicy:
             ctx = SimpleNamespace(source=source, session_key=metadata['session_key'],
                 session_id=metadata['session_id'], inbound_message_id=metadata['inbound_message_id'],
                 user_config=user_config, AIAgent=AIAgent, enabled_toolsets=enabled, disabled_toolsets=disabled,
-                context_prompt=build_session_context_prompt(session_context), channel_prompt='')
+                context_prompt=build_session_context_prompt(session_context), channel_prompt='',
+                ui26_turn_ref=metadata.get('ui26_turn_ref'))
             factory = TurnRunner(local_runner, ctx)
             reasoning = local_runner._resolve_session_reasoning_config(
                 source=source, session_key=ctx.session_key, model=model)
@@ -313,18 +343,18 @@ class HostPolicy:
             parent.session_cwd = metadata['cwd']
             return ctx, parent, settings, copy_context()
 
-    def _resolve(self, task):
+    def _resolve_common(self, task):
         bound = self.parents.get((task.get('principal_ref'), task.get('scope_ref')))
         if bound is None:
             key = (task.get('principal_ref'), task.get('scope_ref'))
-            self.schedule_restore(key)
+            self.schedule_restore(key, task.get('ui26_turn_ref'))
             return None, self.restore_reasons.get(key, 'WAIT_CAPABILITY')
         turn, parent, settings, context = bound
         rule = settings.get('execution_profiles', {}).get(task.get('execution_profile_ref'))
         if not isinstance(rule, dict) or rule.get('source_profile') != _profile_name(turn.source):
             return None, 'WAIT_CAPABILITY'
         env = settings.get('environments', {}).get(task.get('environment_ref'))
-        cwd = getattr(parent, 'session_cwd', None) or os.getcwd()
+        cwd = getattr(parent, 'session_cwd', None) or (None if task.get('ui26_turn_ref') is not None else os.getcwd())
         if not isinstance(env, dict) or not cwd or not env.get('cwd'):
             return None, 'WAIT_ENVIRONMENT'
         if Path(cwd).resolve() != Path(env['cwd']).resolve():
@@ -332,6 +362,16 @@ class HostPolicy:
         capacities = settings.get('resource_capacities', {})
         if not capacities or any(not isinstance(v, int) or isinstance(v, bool) or v < 1 for v in capacities.values()):
             return None, 'WAIT_RESOURCE'
+        return (turn, parent, settings, context, rule, capacities, str(Path(cwd).resolve())), None
+
+    def _resolve(self, task):
+        resolved, reason = self._resolve_common(task)
+        if reason:
+            return None, reason
+        turn, parent, settings, context, rule, capacities, cwd = resolved
+        # An external profile is never a fallback to native model execution.
+        if rule.get('executor_ref') is not None:
+            return None, 'WAIT_CAPABILITY'
         # Preserve configured native delegation routing, with inherited model only
         # when the existing delegation config deliberately inherits the parent.
         cfg = dict((getattr(turn, 'user_config', {}) or {}).get('delegation') or {})
@@ -344,11 +384,70 @@ class HostPolicy:
             return None, 'WAIT_RESOURCE'
         return (turn, parent, cfg, capacity, capacities, context), None
 
+    def _current_external_scope(self, binding, executor_ref):
+        bound = self.parents.get((binding.get('principal_ref'), binding.get('scope_ref')))
+        check = getattr(self.runner, '_mimi_execution_authorize', None)
+        if bound is None or not callable(check):
+            return False
+        turn = bound[0]
+        if (binding.get('native_profile_ref') != _profile_name(turn.source)
+                or binding.get('native_session_key') != turn.session_key):
+            return False
+        try:
+            ref = binding.get('ui26_turn_ref')
+            if ref is not None:
+                from ui26_native_turn import validate_ref
+                validate_ref(self.runner, ref)
+            elif not self.runner._resume_owner_authorized(turn.session_key, turn.source):
+                return False
+            return check(binding, executor_ref) is True
+        except Exception:
+            return False
+
+    def _external_binding(self, task, resolved):
+        turn, parent, settings, context, rule, capacities, cwd = resolved
+        catalog = getattr(self.runner, '_mimi_execution_catalog', None)
+        name = rule.get('executor_ref')
+        profile = catalog.processes.get(name) if catalog is not None else None
+        if profile is None:
+            return {'status': 'WAIT_CAPABILITY'}
+        if profile.cwd != cwd:
+            return {'status': 'WAIT_ENVIRONMENT'}
+        claims = task.get('resource_claims', {})
+        if type(claims.get(profile.resource_key)) is not int or claims[profile.resource_key] < 1:
+            return {'status': 'WAIT_RESOURCE'}
+        value = dict(profile.descriptor(), ui26_turn_ref=task.get('ui26_turn_ref'),
+                     resource_claims=dict(claims), resource_capacities=dict(capacities),
+                     native_session_key=turn.session_key, native_profile_ref=_profile_name(turn.source))
+        if not self._current_external_scope(dict(task, **value), name):
+            return {'status': 'WAIT_CAPABILITY'}
+        return value
+
+    def authorize_external(self, binding, executor_ref):
+        # Recheck current authority; config/identity rotation cannot widen a pinned attempt.
+        resolved, reason = self._resolve_common(binding)
+        if reason or resolved[4].get('executor_ref') != executor_ref:
+            return False
+        value = self._external_binding(binding, resolved)
+        return ('status' not in value and all(binding.get(k) == value[k] for k in
+            ('backend_kind', 'executor_ref', 'executor_revision', 'execution_kind',
+             'native_session_key', 'native_profile_ref')))
+
+    def authorize_inference(self, binding, executor_ref):
+        catalog = getattr(self.runner, '_mimi_execution_catalog', None)
+        return bool(catalog is not None and executor_ref in catalog.inference
+                    and self._current_external_scope(binding, executor_ref))
+
     def resolve_binding(self, task):
+        common, reason = self._resolve_common(task)
+        if reason:
+            return {'status': reason}
+        if common[4].get('executor_ref') is not None:
+            return self._external_binding(task, common)
         resolved, reason = self._resolve(task)
         if reason:
             return {'status': reason}
-        return {'resource_capacities': dict(resolved[4]), 'native_session_key': resolved[0].session_key, 'native_profile_ref': _profile_name(resolved[0].source)}
+        return {'ui26_turn_ref': task.get('ui26_turn_ref'), 'resource_capacities': dict(resolved[4]), 'native_session_key': resolved[0].session_key, 'native_profile_ref': _profile_name(resolved[0].source)}
 
     def read_native_receipt(self, binding, delegation_id):
         # Source locator was injected by this host, never supplied by tool JSON.
@@ -377,6 +476,7 @@ class HostPolicy:
         if reason:
             raise ValueError(reason)
         turn, parent, cfg, capacity, _, context = resolved
+        ref = binding.get('ui26_turn_ref')
         recovery = binding.get('recovery_context')
         refs = binding.get('context_refs', [])
         child_context = context.copy()
@@ -385,7 +485,8 @@ class HostPolicy:
                     context=json.dumps({'context_refs': refs, 'recovery_context': recovery}, ensure_ascii=False),
                     credentials_cfg=cfg, max_async_children=capacity,
                     session_key=turn.session_key, origin_ui_session_id=turn.session_id,
-                    origin_session_id=turn.session_id, scope_context=child_context)
+                    origin_session_id=turn.session_id, scope_context=child_context,
+                    ui26_turn_ref=ref, ui26_runner=self.runner)
 
 
 class GatewayService:
@@ -400,10 +501,13 @@ class GatewayService:
         if self.closed or (not self.accepting and method in ('submit_plan', 'resume_task')):
             return rejected(args, 'CAPABILITY_UNAVAILABLE:intake_disabled')
         # The trusted host resolves scope/authorization from the actual native turn, not tool JSON.
-        ctx = self.policy.authorize_context(turn, agent)
+        try:
+            ctx = await asyncio.to_thread(self.policy.authorize_context, turn, agent)
+        except Exception:
+            return rejected(args, 'WAIT_CAPABILITY:current_authority')
         if not isinstance(ctx, dict) or not all(ctx.get(k) for k in ('principal_ref', 'scope_ref', 'origin_event_id')):
             return rejected(args, 'SCOPE_MISMATCH')
-        ctx = {k: ctx[k] for k in ('principal_ref', 'scope_ref', 'origin_event_id')}
+        ctx = {k: ctx[k] for k in ('principal_ref', 'scope_ref', 'origin_event_id', 'ui26_turn_ref') if k in ctx}
         ctx['writer_epoch'] = self.runtime.writer_epoch
         return getattr(self.runtime, method)(ctx, **args)
 
@@ -463,7 +567,22 @@ async def start_gateway(runner):
         input_bridge.read_events = adapter.read_events
     adapter.input_adapter = input_bridge
     bridge.input_bridge = input_bridge
-    runtime.adapter = adapter
+    from .executor_router import ExecutorRouter
+    from .process_bridge import ProcessBridge
+    catalog = getattr(runner, '_mimi_execution_catalog', None)
+    process_bridge = getattr(runner, '_mimi_process_bridge', None)
+    process_adapter = None
+    if process_bridge is not None or (catalog is not None and catalog.processes):
+        if process_bridge is None:
+            process_bridge = ProcessBridge(loop, catalog.processes, policy.authorize_external)
+            runner._mimi_process_bridge = process_bridge
+        else:
+            # Keep live handles across writer takeover; never silently rebind argv.
+            process_bridge.authorize = policy.authorize_external
+        process_adapter = NativeExecutor(host_db._conn, process_bridge, runtime.record_native_event,
+                                         input_adapter=process_bridge, lock=host_db._lock)
+    runner._mimi_inference_ports = catalog.inference_ports(policy.authorize_inference) if catalog else {}
+    runtime.adapter = ExecutorRouter(store, adapter, process_adapter)
     policy.runtime = runtime
     await policy.restore_accepted(store)
     await adapter.replay_events()

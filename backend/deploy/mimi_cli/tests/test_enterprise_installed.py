@@ -71,7 +71,9 @@ try:
     native=source.material_authority('issue',{'payload':payload,'credential':signer.issue(event(),'material_issue',payload)})
     def grants(until):
         return tuple(Grant('customer','owner','owner',kind,obj,action,until,False) for kind,obj,action in (
-           ('enterprise','context','read'),('financial_document','doc','read'),('financial_document','doc','write')))
+           ('enterprise','context','read'),('financial_document','doc','read'),('financial_document','doc','write'))) + tuple(
+            Grant('customer','owner','owner','enterprise_finance',op,'execute',until,False)
+            for op in __import__('deploy.mimi_cli.enterprise_service',fromlist=['FINANCE']).FINANCE)
     authority=FencedAuthorityPort(AuthoritySnapshot('owner',True,grants(datetime.now(timezone.utc)+timedelta(minutes=20))),server.notification_fence)
     bindings.register(native,customer='customer',principal='owner',session='session',generation=1,role='owner',authority=authority)
     payload={'binding':native,'material':ref,'action':'read','tool':'parse_document','arguments':{'material_ref':ref}}
@@ -88,14 +90,18 @@ try:
     assert host.enterprise_access(native['selector'])['operations']['original_open']=='unconfigured'
     def call(op,args,selector=None):return host.call('enterprise_finance',dict(selector=selector or native['selector'],operation=op,args=args))['payload']
     cell=dict(document_id='doc',revision='r1',**citation,text='42',verification_status='unverified')
-    call('revise',dict(document_id='doc',expected=None,revision='r1',cells=[cell]))
+    second_citation=dict(page=1,table=1,row=2,column=1)
+    second_cell=dict(document_id='doc',revision='r1',**second_citation,text='7',verification_status='unverified')
+    call('revise',dict(document_id='doc',expected=None,revision='r1',cells=[cell,second_cell]))
     repo=SQLiteRepository(server.store);job=begin_processing(repo,'job','customer:doc','r1')
     complete_sourced_processing(repo,'job',job['attempt'],'customer:doc','r1',[
-      dict(id='f',payload=dict(value='42',currency='USD',unit='one',period='2025'),sources=[dict(cell,document_id='customer:doc')])])
+      dict(id='f',payload=dict(value='42',currency='USD',unit='one',period='2025'),sources=[dict(cell,document_id='customer:doc')]),
+      dict(id='g',payload=dict(value='7',currency='USD',unit='one',period='2025'),sources=[dict(second_cell,document_id='customer:doc')])])
     call('answer',dict(question='Revenue?',revision='r1'))
+    initial_digest=server.store.conn.execute('SELECT digest FROM finance_answer_bindings WHERE revision=?',('r1',)).fetchone()[0]
     def register(proc=processing):
         return service.register_original(native['selector'],document_id='doc',revision='r1',citation=citation,
-          material=ref,read_query=read,processing_query=proc,registry=registry)
+          material=ref,read_query=read,processing_query=proc,registry=registry,evidence_digest=initial_digest)
     def denied(fn):
         try:fn()
         except (CoreError,PermissionError,ValueError,TypeError):return
@@ -121,6 +127,26 @@ try:
     item=call('original_open',args);assert item['locator']=={'kind':'page','page':1}
     assert (item['size'],item['sha256'])==(len(pdf),hashlib.sha256(pdf).hexdigest())
     stream=owned_stream(item)
+    # A different fact selection for the same revision must not retarget the
+    # previously opened handle; the new citation is pinned to its own digest.
+    old_record=service._original_mappings[(native['selector'],'doc','r1',tuple(citation.values()))]
+    old_digest=old_record['digest']
+    service.finance_selector=lambda c,p,q,r:dict(document_id='doc',fact_ids=['f','g'])
+    call('answer',dict(question='Both?',revision='r1'))
+    import json
+    rows=server.store.conn.execute('SELECT digest,binding_json FROM finance_answer_bindings WHERE revision=?',('r1',)).fetchall()
+    wide=[digest for digest,raw in rows if json.loads(raw)['fact_ids']==['f','g']]
+    assert len(wide)==1 and wide[0]!=old_digest
+    service.register_original(native['selector'],document_id='doc',revision='r1',citation=second_citation,
+      material=ref,read_query=read,processing_query=processing,registry=registry,evidence_digest=wide[0])
+    with bindings.session_context(native['selector']) as context:
+        b=context[1]; allow=lambda *_:True
+        denied(lambda:service._original_evidence(b,allow,'doc','r1',tuple(second_citation.values()),old_digest))
+        denied(lambda:service._original_evidence(b,lambda *_:False,'doc','r1',tuple(citation.values()),old_digest))
+    second=call('original_open',dict(document_id='doc',revision='r1',citation=second_citation))
+    assert base64.b64decode(call('original_read',dict(handle=second['handle'],offset=0,length=262144))['data_base64'])==pdf
+    assert call('original_release',{'handle':second['handle']})=={'released':True}
+    service.finance_selector=lambda c,p,q,r:dict(document_id='doc',fact_ids=['f'])
     result=call('original_read',dict(handle=item['handle'],offset=0,length=262144))
     assert base64.b64decode(result['data_base64'])==pdf
     assert call('original_release',{'handle':item['handle']})=={'released':True}

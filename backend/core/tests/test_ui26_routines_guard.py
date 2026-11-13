@@ -95,6 +95,84 @@ class RoutineTests(unittest.TestCase):
             fn()
         self.assertEqual(caught.exception.code,code)
 
+    def test_terminal_subscriber_reads_committed_row_retries_and_unsubscribes(self):
+        seen = []
+        def receive(provider, job_id, run_id):
+            with self.store._lock:
+                row = self.store.conn.execute(
+                    'SELECT status FROM ui26_routine_runs WHERE provider=? AND job_id=? AND run_id=?',
+                    (provider, job_id, run_id)).fetchone()
+            seen.append((provider, job_id, run_id, row[0]))
+        unsubscribe = self.service.subscribe_terminal(receive)
+        self.assertTrue(self.run_event(1))
+        self.assertFalse(self.run_event(1))
+        self.assertEqual(seen, [('hermes', 'native-1', '1', 'succeeded')] * 2)
+        unsubscribe()
+        unsubscribe()
+        self.assertTrue(self.run_event(2))
+        self.assertEqual(len(seen), 2)
+
+    def test_process_kill_between_source_and_pending_rolls_back(self):
+        import signal
+        import subprocess
+        import sys
+        from assisthub_core.ui26_profiles import NativeReadback
+        from deploy.mimi_cli.mimi_inbox_sources import install_routine_locked
+        from server.shared.profiles_host import ProfilesHost
+        port=object()
+        host=ProfilesHost(SimpleNamespace(store=self.store),selectors={('alice','private'):'owner'},
+            identity_for=lambda _: AUTH,scopes={('alice','private'):dict(bindings={'mimi':'default'},
+            config_revision='1',native_port=port,clients={'default':object()})})
+        routes=host.services[('alice','private')]
+        reserved=routes.reserve('mimi','kill-route');attempt=routes.mark_native_attempt(port,reserved['route_id'],reserved['revision'])
+        route=routes.complete_native(port,NativeReadback(attempt['route_id'],attempt['attempt_id'],attempt['native_sid'],'default','created'),attempt['revision'])
+        self.binding.update(session_id=route['native_sid'],seat_id='mimi')
+        self.service.bindings[('hermes','native-1')].update(session_id=route['native_sid'],seat_id='mimi')
+        with self.store._lock:
+            install_routine_locked(self.store.conn)
+            state=self.service._load(('hermes','native-1'))
+            state['native_history']={'complete':True,'native_completed':0}
+            self.service._save(('hermes','native-1'),state)
+        db,blobs=self.store.db_path,self.store.blob_dir
+        self.store.close()
+        child = r"""
+import os, signal, sys
+from assisthub_core.store import Store
+from assisthub_core.ui26_routines import RoutineService
+store=Store(sys.argv[1],sys.argv[2])
+binding=dict(provider='hermes',job_id='native-1',principals=['alice'],profile='private',session_id=sys.argv[3],seat_id='mimi',timezone='UTC')
+service=RoutineService(store,{},[binding])
+def die(*args): os.kill(os.getpid(),signal.SIGKILL)
+service._enqueue_terminal_locked=die
+service.record_terminal('hermes','native-1','kill-run','succeeded','2026-01-01T00:00:00+00:00','result')
+"""
+        try:
+            result=subprocess.run([sys.executable,'-c',child,db,blobs,route['native_sid']],capture_output=True,timeout=10)
+        finally:
+            self.open_store()
+        self.assertEqual(result.returncode,-signal.SIGKILL,result.stderr.decode(errors='replace'))
+        with self.store._lock:
+            self.assertIsNone(self.store.conn.execute("SELECT 1 FROM ui26_routine_runs WHERE run_id='kill-run'").fetchone())
+            self.assertIsNone(self.store.conn.execute("SELECT 1 FROM mimi_inbox_routine_pending WHERE run_id='kill-run'").fetchone())
+            self.assertTrue(self.service._load(('hermes','native-1'))['native_history']['complete'])
+        from unittest.mock import patch
+        observed=[]
+        remove=self.service.subscribe_terminal(lambda *event: observed.append(event))
+        with patch.object(self.service,'_save_locked',side_effect=RuntimeError('state write failed')):
+            with self.assertRaisesRegex(RuntimeError,'state write failed'):
+                self.service.record_terminal('hermes','native-1','kill-run','succeeded',self.now,'result')
+        with self.store._lock:
+            self.assertFalse(self.store.conn.in_transaction)
+            self.assertIsNone(self.store.conn.execute("SELECT 1 FROM ui26_routine_runs WHERE run_id='kill-run'").fetchone())
+            self.assertIsNone(self.store.conn.execute("SELECT 1 FROM mimi_inbox_routine_pending WHERE run_id='kill-run'").fetchone())
+            self.assertTrue(self.service._load(('hermes','native-1'))['native_history']['complete'])
+        self.assertEqual(observed,[])
+        self.assertTrue(self.service.record_terminal('hermes','native-1','kill-run','succeeded',self.now,'result'))
+        self.assertEqual(observed,[('hermes','native-1','kill-run')]);remove()
+        with self.store._lock:
+            self.assertEqual(self.store.conn.execute("SELECT COUNT(*) FROM mimi_inbox_routine_pending WHERE run_id='kill-run'").fetchone()[0],1)
+            self.assertFalse(self.service._load(('hermes','native-1'))['native_history']['complete'])
+
     def test_pause_readback_restart_undo(self):
         paused = self.command(mode='pause')
         self.assertFalse(paused['enabled'])
