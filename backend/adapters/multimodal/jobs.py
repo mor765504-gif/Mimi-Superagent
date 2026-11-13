@@ -256,6 +256,9 @@ class JobRunner:
             return _cap('unknown', job, gaps=('job_store_unavailable',))
 
     def _archive(self, job, meta, content):
+        if job.model == 'qwen3-asr-flash' and 'input_coverage' in meta:
+            from .asr_coverage import validate_saved_wav_coverage
+            validate_saved_wav_coverage(self.store, job, meta, content)
         ref = None
         if len(content) > meta['max_result_bytes']:
             return self._view(job, meta, gaps=('result_too_large',))

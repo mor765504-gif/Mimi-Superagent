@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 import fcntl
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -216,8 +217,9 @@ class MediaBackend:
             raise MediaError('output_invalid')
         if not 0<info.st_size<=self.max_bytes:raise MediaError('media_too_large')
 
-    def run(self,url,source,task,*,deadline=None):
+    def run(self,url,source,task,*,deadline=None,cancel_event=None):
         safe_url(url)
+        if cancel_event is not None and cancel_event.is_set():raise FetchError('request_cancelled')
         if source not in EXTRACTORS:raise MediaError('extractor_not_allowed')
         # No shell. Own process group contains node/ffmpeg and all download threads.
         deadline=min(deadline-20,time.monotonic()+self.timeout) if deadline is not None else time.monotonic()+self.timeout
@@ -234,19 +236,30 @@ class MediaBackend:
             group_killed=True
         try:
             while process.poll() is None:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise FetchError('request_cancelled')
                 if time.monotonic()>=deadline:failure='timeout';break
                 sizes=[p.lstat().st_size for p in task.rglob('*') if p.is_file() and not p.is_symlink()]
                 if any(size>self.max_bytes for size in sizes) or sum(sizes)>3*self.max_bytes+1024*1024:
                     failure='media_too_large';break
                 time.sleep(min(.05,max(0,deadline-time.monotonic())))
             if failure:kill_group()
-            try:
-                # An exited parent can leave descendants holding stdout open.
-                output=process.communicate(timeout=max(0,deadline-time.monotonic()))[0]
-            except subprocess.TimeoutExpired as exc:
-                failure=failure or 'timeout'
-                kill_group()
-                output=exc.output or b''
+            # Keep observing cancellation even after the leader exits while a
+            # descendant still owns stdout. Cleanup targets this owned session.
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise FetchError('request_cancelled')
+                try:
+                    output=process.communicate(timeout=min(.05,max(0,deadline-time.monotonic())))[0]
+                    break
+                except subprocess.TimeoutExpired as exc:
+                    if time.monotonic()<deadline:continue
+                    failure=failure or 'timeout'
+                    kill_group()
+                    output=exc.output or b''
+                    break
+            if cancel_event is not None and cancel_event.is_set():
+                raise FetchError('request_cancelled')
             # Never allow child output to grow without bound (only finite JSON receipts).
             if len(output)>65536:raise MediaError('worker_protocol_invalid')
             try:result=json.loads(output)
@@ -294,7 +307,7 @@ class MediaStageFetcher(SecureFetcher):
     """Use the frozen fetch/adopt contract for already-acquired host-owned bytes."""
     def __init__(self, fetcher):
         super().__init__(fetcher.root,resolver=fetcher.resolver, fake_ip_range=getattr(fetcher, 'fake_ip_range', None),transport=fetcher.transport,
-            clock=fetcher.clock,max_bytes=fetcher.max_bytes,max_redirects=fetcher.max_redirects,deadline=fetcher.deadline)
+            clock=fetcher.clock,max_bytes=fetcher.max_bytes,max_redirects=fetcher.max_redirects,deadline=fetcher.deadline,cancel_event=fetcher.cancel_event)
         self.root_identity=fetcher.root_identity
         self._captures=fetcher._captures
         self._post_bindings=fetcher._post_bindings
@@ -375,6 +388,20 @@ class MediaProvider:
             return can_handle(url)
         return self.provider.can_handle(url)
 
+    def _run_backend(self,url,task):
+        run=self.backend.run
+        options={'deadline':self.fetcher.deadline}
+        # Inspect the actual injected port, not its inheritance: older subclasses
+        # override run without cancellation support. Decide before calling it;
+        # a TypeError from inside run may follow effects and must never retry.
+        try:parameters=inspect.signature(run).parameters
+        except (TypeError,ValueError):parameters={}
+        cancel=parameters.get('cancel_event')
+        if (cancel is not None and cancel.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD,inspect.Parameter.KEYWORD_ONLY)
+                or any(p.kind==inspect.Parameter.VAR_KEYWORD for p in parameters.values())):
+            options['cancel_event']=self.fetcher.cancel_event
+        return run(url,self.source,task,**options)
+
     def resolve(self,url,host_ctx):
         if not self.can_handle(url):raise MediaError('unsupported_platform')
         self.fallback_resolution=None;self.fallback_validations={};self.fallback_descriptions={}
@@ -394,8 +421,9 @@ class MediaProvider:
             except Exception as exc:
                 source_error=exc;self.source_content_missing=True
         try:
+            self.fetcher._check_deadline()
             with self.backend.task() as task:
-                result=self.backend.run(url,self.source,task,deadline=self.fetcher.deadline)
+                result=self._run_backend(url,task)
                 self.phases.extend(result['phases'])
                 now=self.fetcher.clock();end=(now+timedelta(minutes=30)).isoformat()
                 manifest=result['captured_manifest']
@@ -432,6 +460,7 @@ class MediaProvider:
                 self.resolution.validate();self.representation=result['representation']
                 return self.resolution
         except Exception as error:
+            self.fetcher._check_deadline()
             exc=error if isinstance(error,MediaError) else MediaError(failure_reason(error),str(error))
             self.phases.extend(exc.phases)
             if not exc.phases:self.phases.append(dict(backend='ytdlp',phase='extract',status='failed',reason=exc.reason))
@@ -459,8 +488,9 @@ class MediaProvider:
                  and not a['asset_id'].startswith(('quote_','article_'))]
         if len(targets)!=1:return resolution
         try:
+            self.fetcher._check_deadline()
             with self.backend.task() as task:
-                result=self.backend.run(url,self.source,task,deadline=self.fetcher.deadline)
+                result=self._run_backend(url,task)
                 self.phases.extend(result['phases'])
                 metadata=json.loads((task/'metadata.json').read_text())
                 bound_source_identity(metadata,self.source,resolution.source_id,url,expected_media_id=targets[0].get('media_id'))
@@ -481,6 +511,7 @@ class MediaProvider:
                 self.fallback_resolution=resolution;leaf._resolved_content=(resolution,parsed)
                 return resolution
         except Exception as exc:
+            self.fetcher._check_deadline()
             self.phases.append(dict(backend='ytdlp',phase='source_video',status='unavailable',reason=failure_reason(exc)))
             return resolution
 
@@ -890,7 +921,7 @@ def worker(url,source,task,max_bytes,deadline,ffmpeg,ffprobe,fake_ip_range=None)
 if __name__=='__main__':
     # -m executes as __main__; the TikTok companion must share these exception types.
     sys.modules['adapters.link_intake.media_backend']=sys.modules[__name__]
-    if len(sys.argv)!=9 or sys.argv[1]!='--worker':raise SystemExit(2)
+    if len(sys.argv) not in (9,10) or sys.argv[1]!='--worker':raise SystemExit(2)
     _,_,url,source,task,limit,deadline,ffmpeg,ffprobe,*extra=sys.argv
     if len(extra)>1: raise ValueError('worker_arguments_invalid')
     result=worker(url,source,Path(task),int(limit),float(deadline),ffmpeg,ffprobe,extra[0] if extra else None)

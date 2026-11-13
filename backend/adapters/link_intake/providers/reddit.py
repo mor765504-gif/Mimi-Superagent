@@ -591,7 +591,7 @@ class RedditProvider:
         page_fetcher = SecureFetcher(fetcher.root, resolver=fetcher.resolver, fake_ip_range=getattr(fetcher, 'fake_ip_range', None),
                                      transport=fetcher.transport, clock=fetcher.clock,
                                      max_bytes=min(PAGE_MAX_BYTES, fetcher.max_bytes),
-                                     max_redirects=fetcher.max_redirects,deadline=fetcher.deadline)
+                                     max_redirects=fetcher.max_redirects,deadline=fetcher.deadline,cancel_event=fetcher.cancel_event)
         if page_fetcher.root_identity != fetcher.root_identity:
             raise FetchError('staging_changed')
         page_url = target.canonical
@@ -671,7 +671,7 @@ class RedditProvider:
         scope=host_ctx.get('reddit_comment_scope','loaded_snapshot')
         page_url=target.canonical.rstrip('/')+'.json?raw_json=1&limit=100&depth=10'
         reader=SecureFetcher(fetcher.root,resolver=fetcher.resolver, fake_ip_range=getattr(fetcher, 'fake_ip_range', None),transport=fetcher.transport,clock=clock,
-            max_bytes=min(PAGE_MAX_BYTES,fetcher.max_bytes),max_redirects=fetcher.max_redirects,deadline=fetcher.deadline)
+            max_bytes=min(PAGE_MAX_BYTES,fetcher.max_bytes),max_redirects=fetcher.max_redirects,deadline=fetcher.deadline,cancel_event=fetcher.cancel_event)
         if reader.root_identity!=fetcher.root_identity:raise FetchError('staging_changed')
         stage=reader.fetch(Candidate('inspect_reddit','web','application/json',None,'locator:inspection',end.isoformat()),page_url)
         try:

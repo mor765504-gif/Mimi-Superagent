@@ -225,7 +225,7 @@ class BilibiliProvider:
         wrapper = _ResolutionTransport(fetcher.transport, api_url=url if api else None)
         reader = SecureFetcher(fetcher.root, resolver=fetcher.resolver, fake_ip_range=getattr(fetcher, 'fake_ip_range', None), transport=wrapper,
                                clock=fetcher.clock, max_bytes=min(fetcher.max_bytes, PAGE_LIMIT),
-                               max_redirects=min(fetcher.max_redirects, 5),deadline=fetcher.deadline)
+                               max_redirects=min(fetcher.max_redirects, 5),deadline=fetcher.deadline,cancel_event=fetcher.cancel_event)
         if reader.root_identity != fetcher.root_identity:
             raise BilibiliResolutionError('bilibili_resolution_fetch_failed')
         probe = Candidate('resolution-page', 'web', 'application/json' if api else 'text/html',

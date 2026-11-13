@@ -1,12 +1,24 @@
-> Private release source snapshot from assisthub `230b2758c0e6d42e73619f7cf5141ee555b5594e`. Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). Root-owned live-parent/A→C evidence belongs to c3, with report-model stream UNKNOWN, and is not a fresh test of this source.
+> Private release source snapshot from assisthub `22d8ac928d87a8ca1b0ff4ea79f9e940d37daefe`. Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). Root-owned live-parent/A→C evidence belongs to c3, with report-model stream UNKNOWN, and is not a fresh test of this source.
 
 # Mimi 当前状态与工作入口
 
-核对日期：2026-11-11。此处是唯一动态项目状态入口；稳定工程规则见根 AGENTS。下方旧章节保留各自日期、原验收范围与失败，不把历史记录自动升级为当前实现或部署。当前全量目标仍在执行。
+核对日期：2026-11-13。此处是唯一动态项目状态入口；稳定工程规则见根 AGENTS。下方旧章节保留各自日期、原验收范围与失败，不把历史记录自动升级为当前实现或部署。当前全量目标仍在执行。
 
 <a id="current-20261111"></a>
 
+## 2026-11-13 接续检查点
+
+[本轮固定范围记录](../reports/2026-11-11-audit/continuation-20261113.md)保留原失败。PR465 的7c固定required媒体回归已修并经Root107项通过，Chrome仍保留10秒上限并补有界诊断（Root39项通过）；broker/research按保存hash恢复集成，Root36项通过。固定e19 hosted required、两平台engineering、extract和installed均PASS；product仍为真实Chrome启动门禁FAIL，补阶段诊断继续查因，不报全CI通过。
+
+923固定产物2721文件共享代码复制与17服务UID导入通过，未切换生产；原零推理clone因context authority路径绑定冲突失败；后续私有同路径923读回已实际PASS：Core/原生range值30、标签30 小时、revision1、完整状态及10秒稳定读回一致，零新增推理/重发。原状态/源码/旧失败/计数/UNKNOWN保全。收尾聚合FAIL保留，限定原因是两个正常再生成的runtime binding/socket ledger改变；其余静态authority、setup和凭据不变，详见记录。旧profile选择与90秒前台窗口仍待实际答复。其他已恢复写集继续独立审阅，不报告全量完成。
+
+
 ## 最新检查点补充（2026-11-11，固定源与线上分开）
+
+- PR464 已正常合并，main `230b2758c0e6d42e73619f7cf5141ee555b5594e` 的树等于已测提交 `774bb96f4f88b5219413d757854b4b78aeec5ffb`。该 head required、Linux/macOS engineering/extract、installed/product 均PASS；本地main镜像clean快进。产品精确晋级5533映射/6overlay/12排除已推送并核对远端1c353eda，三平台及paired CI通过；Context and approved skills一项旧启动fixture缺setup marker失败，单列修复中，最终发布仍另计。
+- 新64a [真实流式→下一轮观察](../reports/2026-11-11-audit/genui-stream-turn-observations.md)：流式原生25→30、零预览副作用、Core ACK revision1已观察。U14阶段有出站请求缺可信UI能力提示，被测试守卫拦截并保留unknown；独立source/installed native闭包随后证明原产品hook已接，标题辅助请求也会呈现同样文本/无能力块，原现场请求归属因无调用栈仍UNVERIFIED。验收器需按真实调用来源区分，未改产品注入。刷新后文字30但range值25已由父subtree完成stamp延后发布修复；Root4项及独立48种中断/重试、29Node检查通过，真实浏览器修复读回仍待执行。仅一次官方HTTP200，原始观察器URL错误及后续失败均保留，不报完整链路PASS。
+- 新[适配器恢复批次](../reports/2026-11-11-audit/adapter-recovery-batch-observations.md)17文件已独立审阅并组装，Root关键反例7项PASS，Lark新增19项PASS；安装及线上接受另计。新增132份生产源文件全文审阅已完成，p2–p8合计215份/45663行已按[固定hash与区间](../reports/2026-11-11-audit/production-packets-64a.json)核验；原c3覆盖不改写。新19条SOURCE_INFERRED及1条参考观察进入七个独立复现/修复写集，未触碰停止的原tests-audit路径。
+- 最新生产只读观察确认两处缺失mail配置引用来自UID988的CI遗留进程，生产mail-state/spool/share根已确定；生产仍旧Core18，未切换。五个旧profile路由的显式例外决定已单独询问，Core切换准备不等待该决定。
 
 - 实验仓[PR463](https://github.com/mor765504-gif/assisthub/pull/463)已正常合并，远端main为 `c50c425d28c2f12d3de526fc66666c631666229f`，树与固定已测源 `64a7b420c869405ac4e57c51d04b1aa654862ca5` 相同，本地主镜像已clean快进。64a required及两平台engineering（42932130106）、两平台extract（42932136040）、installed（42932142560）均PASS；product42932092893同SHA第二次PASS。第一次Chrome启动超时失败保留，未改变10秒边界或声称找到冷启动根因。旧5e socket失败已由efaacbe4修复，原数值/反例另见[代次证据](../reports/2026-11-11-audit/socket-generation-observations.md)。合并不触发生产部署。
 - GenUI7bf 已本地合入；新安装三开关默认开启。4521168a修复历史选择节点重复替换，Root正常入口浏览器复验选区、底部、历史锚点、会话切换、晚到布局、输入框高度变化及来流期间位置保持通过；特定pending-patch竞态的cursor证据不足仍UNVERIFIED；[固定观察与早期采样失败](../reports/2026-11-11-audit/genui-selection-observations.md)分开保留。实际shell/U01/scroll性能harness已提交并推送 `fa80b49d4a5ca202ac3d1a4bc41ed4563fed2fb4`，876文件冻结预检通过；最终六组原生性能等待新前台窗口，旧acfb结果仍仅限旧版。
@@ -32,7 +44,7 @@
 | VPS磁盘/CI长尾 | 7b762aa2：已结束job克隆导致空间耗尽；root清理三个完整克隆，增加有界owned checkout回收 | 原Linux UID探测失败已保留；修复后实机UID988的20项通过。实际Linux extraction12/12和installed5/5通过，两个checkout回读已不存在 | runner已恢复online；Core/gateway保持active；服务UID文件fsync/读回与DBquick_check通过，未称生产业务请求已全部复验 |
 | 真实Git产物 | 固定2f43328c及后续c3e05628各自默认政策导出2686文件，不使用policy覆盖 | c3产物外116模块、schema42/30features、HTTP鉴权/任务目标幂等/撤权/重开通过；旧561文件11步离线CLI仍只属2f候选 | 私有候选SEALED_UNAPPROVED，未部署；VPS c3源文件字节不变，子进程生成11个pycache保留后转为只读安装树验证 |
 | GenUI v1.1已采用四包 | 独立分支02963441及后续closure；A/B/C/D单写，尚未整体接受 | D新固定App负载6组event→DOM p95为14.3–18.1ms、active-job p95为1.1–3.5ms；各102事件齐全，预览键盘/拖动及App持续实例有实际证据 | 6组原生rAF间隔均多次patch；实际main.js→ProductRuntime完成模型fixture回合但Core确认409身份冲突；另队列dispose未结算。A/B/C继续修，用户已选当前M6/12核16GiB为交付基准；M2仅为未验证兼容目标，物理IME/触摸仍未验 |
-| 全量审计/提案处置 | [Core](../reports/2026-11-11-audit/core-audit.md)、[runtime](../reports/2026-11-11-audit/runtime-audit.md)、[提案](https://github.com/mor765504-gif/assisthub/blob/230b2758c0e6d42e73619f7cf5141ee555b5594e/docs/reports/2026-11-11-audit/proposals-audit.md) | 固定源码子范围按coverage列明全文/结构/未查；不是对整个仓库或所有当前修复版本的自动验收 | adapters、CLI其余实现/测试、部署/依赖及其他有效方案继续分包；未知部署不补为已上线 |
+| 全量审计/提案处置 | [Core](../reports/2026-11-11-audit/core-audit.md)、[runtime](../reports/2026-11-11-audit/runtime-audit.md)、[提案](https://github.com/mor765504-gif/assisthub/blob/22d8ac928d87a8ca1b0ff4ea79f9e940d37daefe/docs/reports/2026-11-11-audit/proposals-audit.md) | 固定源码子范围按coverage列明全文/结构/未查；不是对整个仓库或所有当前修复版本的自动验收 | adapters、CLI其余实现/测试、部署/依赖及其他有效方案继续分包；未知部署不补为已上线 |
 
 独立后续证据（2026-11-11 04:45+08）：CI修复 `a7e65f0b` 已在固定验证分支通过 hosted Linux/macOS extraction各12项和Linux installed5项，零skip，目录回收明确记为供应商VM teardown待执行；自托管清理边界未改。c3产品CI与两平台engineering各231项通过；完整required已结束FAIL：Core缺旧UI pin中的ProfilesHost、School旧metadata假设各1项；School实际receipt边界已修，CI canonical配对修复继续独立验证，不报全CI通过。
 

@@ -382,6 +382,46 @@ class MCPGateRunner(unittest.TestCase):
 
 
 
+    def chrome_record(self):
+        return {'code':'CHROME_STARTUP_TIMEOUT','phase':'wait_devtools','pid':123,
+                'returncode':None,'port_state':'missing','elapsed_ms':10000,'timeout_ms':10000,
+                'stderr':{'state':'sampled','size_bytes':10000,'sampled_bytes':8192,'markers':['sandbox']}}
+
+    def test_chrome_diagnostic_reaches_hosted_output_preserves_failure(self):
+        import contextlib, io
+        record=self.chrome_record()
+        record['stderr']['markers']=['devtools_listening']
+        console=io.StringIO()
+        script="print('MCP_CHROME_DIAGNOSTIC ' + " + repr(json.dumps(record)) + "); raise SystemExit(17)"
+        with contextlib.redirect_stdout(console):
+            code=self.runner.run_stage('conversation',[sys.executable,'-c',script],5,
+                root=self.root,env=dict(os.environ),output=self.root)
+        self.assertEqual(code,17)
+        self.assertIn('Chrome startup: ',console.getvalue())
+        self.assertIn('CHROME_STARTUP_TIMEOUT',console.getvalue())
+        self.assertIn('devtools_listening',console.getvalue())
+        self.assertNotIn('PASS MCP',console.getvalue())
+
+    def test_chrome_diagnostic_rejects_content_unknown_shapes_and_unbounded_values(self):
+        import copy
+        path=self.root/'chrome.log'
+        valid=self.chrome_record()
+        cases=[]
+        for key,value in [('phase','SECRET'),('pid',True),('returncode','SECRET'),('port_state',[]),
+                          ('elapsed_ms',float('nan')),('timeout_ms',-1),('extra','SECRET'),('code',{})]:
+            record=copy.deepcopy(valid);record[key]=value;cases.append(record)
+        for key,value in [('markers',['SECRET']),('markers',[{}]),('sampled_bytes',8193),('state','SECRET')]:
+            record=copy.deepcopy(valid);record['stderr'][key]=value;cases.append(record)
+        for record in cases:
+            with self.subTest(record=record):
+                path.write_text('MCP_CHROME_DIAGNOSTIC '+json.dumps(record)+'\n')
+                self.assertIsNone(self.runner.chrome_diagnostic(path))
+        path.write_text('MCP_CHROME_DIAGNOSTIC '+json.dumps(valid)+'\n')
+        self.assertEqual(json.loads(self.runner.chrome_diagnostic(path)),valid)
+        link=self.root/'linked.log';link.symlink_to(path)
+        self.assertIsNone(self.runner.chrome_diagnostic(link))
+
+
 class CanonicalScaffoldCLI(unittest.TestCase):
     setUp = ScaffoldCLI.setUp
     write = ScaffoldCLI.write

@@ -153,6 +153,96 @@ def join_diagnostic(path):
     return json.dumps(fallback, separators=(',', ':')) if fallback else None
 
 
+def chrome_diagnostic(path):
+    """Forward a bounded schema, never Chrome stderr or arbitrary fixture text."""
+    keys = {'code', 'phase', 'pid', 'returncode', 'port_state', 'elapsed_ms', 'timeout_ms', 'stderr'}
+    markers = {'sandbox', 'profile_lock', 'devtools_listening', 'crash', 'shared_memory', 'dbus'}
+    def integer(value, low, high):
+        return type(value) is int and low <= value <= high
+    try:
+        if path.is_symlink() or path.parent.is_symlink():
+            return None
+        with path.open('rb') as stream:
+            stream.seek(0, 2)
+            stream.seek(max(0, stream.tell() - 65536))
+            lines = stream.read(65536).splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        prefix = b'MCP_CHROME_DIAGNOSTIC '
+        if not line.startswith(prefix) or len(line) > 2048:
+            continue
+        try:
+            data = json.loads(line[len(prefix):])
+            if type(data) is not dict or set(data) != keys:
+                continue
+            if data['code'] not in ('CHROME_STARTUP_TIMEOUT', 'CHROME_EXITED', 'CHROME_PORT_INVALID') or data['phase'] != 'wait_devtools':
+                continue
+            if data['port_state'] not in ('missing', 'empty', 'invalid', 'read_error'):
+                continue
+            if not (data['pid'] is None or integer(data['pid'], 1, 2**31-1)):
+                continue
+            if not (data['returncode'] is None or integer(data['returncode'], -255, 2**32-1)):
+                continue
+            if any(not integer(data[k], 0, 86400000) for k in ('elapsed_ms', 'timeout_ms')):
+                continue
+            err = data['stderr']
+            if type(err) is not dict or set(err) != {'state', 'size_bytes', 'sampled_bytes', 'markers'}:
+                continue
+            if err['state'] not in ('unavailable', 'sampled'):
+                continue
+            if not integer(err['size_bytes'], 0, 2**63-1) or not integer(err['sampled_bytes'], 0, min(8192, err['size_bytes'])):
+                continue
+            if type(err['markers']) is not list or len(err['markers']) > len(markers) or any(type(m) is not str or m not in markers for m in err['markers']):
+                continue
+            return json.dumps(data, separators=(',', ':'))
+        except (ValueError, TypeError, KeyError):
+            continue
+    return None
+
+
+def chrome_phases(path):
+    """Only fixed Linux launch-phase facts may reach hosted CI output."""
+    def num(n, high=2**63-1):
+        return type(n) is int and 0 <= n <= high
+    def process(p, child=False):
+        keys={'state','role','wait','cpu_ticks','threads','start_ticks','rss_pages','flags','profile_matches'}
+        if type(p) is not dict or set(p) != keys | ({'pid'} if child else set()): return False
+        return (p['state'] in ('R','S','D','Z','T','t','I','X','P','other')
+                and p['role'] in ('browser','shell','zygote','gpu','renderer','utility','other')
+                and p['wait'] in ('futex','poll','child','other')
+                and all(num(p[k]) for k in ('cpu_ticks','threads','start_ticks','rss_pages'))
+                and type(p['profile_matches']) is bool and num(p['flags'],31) and (not child or num(p['pid'],2**31-1)))
+    try:
+        if path.is_symlink() or path.parent.is_symlink(): return None
+        with path.open('rb') as stream:
+            stream.seek(0,2); stream.seek(max(0,stream.tell()-65536))
+            lines=stream.read(65536).splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        prefix=b'MCP_CHROME_PHASES '
+        if not line.startswith(prefix) or len(line)>16384: continue
+        try:
+            d=json.loads(line[len(prefix):])
+            if type(d) is not dict or set(d)!={'pid','outcome','samples','child_scope'}: continue
+            if not num(d['pid'],2**31-1) or d['outcome'] not in ('ready','invalid','exited','timeout') or d['child_scope']!='main_thread_direct': continue
+            if type(d['samples']) is not list or not 1<=len(d['samples'])<=4: continue
+            valid=True
+            for row in d['samples']:
+                if type(row) is not dict or set(row)!={'elapsed_ms','observation','profile_bits','main','children','children_truncated'}:
+                    valid=False; break
+                if not num(row['elapsed_ms'],86400000) or not num(row['profile_bits'],31) or row['observation'] not in ('observed','unavailable','identity_changed'):
+                    valid=False; break
+                if row['main'] is not None and not process(row['main']): valid=False; break
+                if type(row['children_truncated']) is not bool or type(row['children']) is not list or len(row['children'])>8 or any(not process(c,True) for c in row['children']):
+                    valid=False; break
+            if valid: return json.dumps(d,separators=(',',':'))
+        except (ValueError,TypeError,KeyError):
+            continue
+    return None
+
+
 def python_tracebacks(path):
     """Report fixed exception names and known stack locations, never log values."""
     files = (
@@ -251,10 +341,14 @@ def run_stage(name, command, timeout, *, root, env, output):
             except ProcessLookupError:
                 pass
             code = 124
+    phases = chrome_phases(log)
+    if phases: print('  Chrome phases: ' + phases, flush=True)
     if code:
         print(f'FAIL MCP {name} (exit {code}); local log: {log}', flush=True)
         first, recent = failure_context(log)
         print('  first meaningful: ' + (first or 'unclassified failure; inspect private local log'), flush=True)
+        chrome = chrome_diagnostic(log)
+        if chrome: print('  Chrome startup: ' + chrome, flush=True)
         hit = hit_diagnostic(log)
         if hit: print('  hit diagnostic: ' + hit, flush=True)
         if name == 'join':

@@ -15,6 +15,8 @@ from uuid import uuid4
 from assisthub_core.core_protocol import MAX_LINE_BYTES
 from .runtime import refused
 
+REQUEST_TIMEOUT_SECONDS = 300
+
 
 def _validate_student_input_response(result):
     """Observation receipts only; no business-effect or invented batch receipt."""
@@ -367,6 +369,37 @@ class _Server(socketserver.ThreadingUnixStreamServer):
     daemon_threads=False
     block_on_close=True
 
+    def __init__(self, *args, **kwargs):
+        self.connections = {}
+        self.connections_lock = threading.Lock()
+        self.draining = False
+        super().__init__(*args, **kwargs)
+
+    def get_request(self):
+        connection, address = super().get_request()
+        with self.connections_lock:
+            if self.draining:
+                connection.close()
+                raise OSError('broker_draining')
+            self.connections[connection] = time.monotonic() + REQUEST_TIMEOUT_SECONDS
+        return connection, address
+
+    def shutdown_request(self, request):
+        try:
+            super().shutdown_request(request)
+        finally:
+            with self.connections_lock:
+                self.connections.pop(request, None)
+
+    def drain_connections(self):
+        # Registration and draining share the lock, including accepts racing stop.
+        # Handlers retain ownership until completion and normal shutdown_request.
+        with self.connections_lock:
+            self.draining = True
+            for connection in tuple(self.connections):
+                try:connection.shutdown(socket.SHUT_RDWR)
+                except OSError:pass
+
 
 class _ExtractionPreparations:
     """Volatile handles tied to the held gateway and Core source, never a grant cache."""
@@ -587,29 +620,42 @@ class _ExtractionPreparations:
             return True
 
 
-def _read_initial_request(connection, *, allow_eof=False):
+def _read_initial_request(connection, *, allow_eof=False, deadline=None):
     """Read a first line without losing unsolicited SCM_RIGHTS to buffering."""
     import array
     raw=bytearray()
-    while len(raw)<=MAX_LINE_BYTES:
-        data,anc,flags,_=connection.recvmsg(1,socket.CMSG_SPACE(256),getattr(socket,'MSG_CMSG_CLOEXEC',0))
-        found=False
-        for level,kind,payload in anc:
-            found=True
-            if level==socket.SOL_SOCKET and kind==socket.SCM_RIGHTS:
-                fds=array.array('i')
-                fds.frombytes(payload[:len(payload)-(len(payload)%fds.itemsize)])
-                for fd in fds:
-                    try:os.close(fd)
-                    except OSError:pass
-        if found or flags&(socket.MSG_CTRUNC|socket.MSG_TRUNC):
-            raise PermissionError('unexpected_ancillary')
-        if not data:
-            if allow_eof and not raw:return b''
-            raise ValueError('invalid_request')
-        raw.extend(data)
-        if data==b'\n':return bytes(raw)
-    raise ValueError('invalid_request')
+    request_deadline = time.monotonic() + REQUEST_TIMEOUT_SECONDS
+    if deadline is not None:
+        request_deadline = min(deadline, request_deadline)
+    previous_timeout = connection.gettimeout()
+    try:
+        while len(raw)<=MAX_LINE_BYTES:
+            remaining = request_deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('school_request_deadline')
+            connection.settimeout(remaining)
+            data,anc,flags,_=connection.recvmsg(1,socket.CMSG_SPACE(256),getattr(socket,'MSG_CMSG_CLOEXEC',0))
+            found=False
+            for level,kind,payload in anc:
+                found=True
+                if level==socket.SOL_SOCKET and kind==socket.SCM_RIGHTS:
+                    fds=array.array('i')
+                    fds.frombytes(payload[:len(payload)-(len(payload)%fds.itemsize)])
+                    for fd in fds:
+                        try:os.close(fd)
+                        except OSError:pass
+            if found or flags&(socket.MSG_CTRUNC|socket.MSG_TRUNC):
+                raise PermissionError('unexpected_ancillary')
+            if time.monotonic() >= request_deadline:
+                raise TimeoutError('school_request_deadline')
+            if not data:
+                if allow_eof and not raw:return b''
+                raise ValueError('invalid_request')
+            raw.extend(data)
+            if data==b'\n':return bytes(raw)
+        raise ValueError('invalid_request')
+    finally:
+        connection.settimeout(previous_timeout)
 
 
 class _Handler(socketserver.StreamRequestHandler):
@@ -620,7 +666,9 @@ class _Handler(socketserver.StreamRequestHandler):
             if (peer != self.server.school_uid and peer != self.server.core_uid and
                     not (os.geteuid() == 0 and peer == 0)):
                 raise PermissionError('school_peer_required')
-            raw=_read_initial_request(self.connection)
+            with self.server.connections_lock:
+                deadline = self.server.connections[self.connection]
+            raw=_read_initial_request(self.connection, deadline=deadline)
             if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'): raise ValueError('invalid_request')
             request=json.loads(raw)
             if not isinstance(request,dict) or set(request)!={'tool','arguments','credential'}: raise ValueError('invalid_request')
@@ -696,7 +744,8 @@ class _Handler(socketserver.StreamRequestHandler):
                         if suspended is not None:
                             suspended.current()
                             self.connection.settimeout(max(.001,suspended.deadline-time.monotonic()))
-                        raw=_read_initial_request(self.connection,allow_eof=True)
+                        deadline = suspended.deadline if suspended is not None else source_deadline
+                        raw=_read_initial_request(self.connection,allow_eof=True,deadline=deadline)
                         if not raw:return
                         if len(raw)>MAX_LINE_BYTES or not raw.endswith(b'\n'):raise ValueError('invalid_material_control')
                         packet=json.loads(raw)
@@ -832,10 +881,7 @@ class BrokerServer:
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start()
 
     def stop(self):
-        with self.server.material_sources_lock:
-            for connection in tuple(self.server.material_sources):
-                try:connection.shutdown(socket.SHUT_RDWR)
-                except OSError:pass
+        self.server.drain_connections()
         self.server.broker.cancel()
         if self.thread:
             self.server.shutdown(); self.thread.join()

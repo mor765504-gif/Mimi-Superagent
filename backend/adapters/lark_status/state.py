@@ -272,8 +272,13 @@ def _aware(value):
 
 
 def protected_state(state):
+    # Old receipts retain their exact field set. New intent rows join the same
+    # frozen-state contract, including detection of their deletion or addition.
+    fields = ('current', 'pending_notification', 'notified', 'last_as_of')
+    if 'pending_current' in state:
+        fields += ('pending_current',)
     return dict(fields={key:dict(present=key in state,digest=recovery_digest(state.get(key)))
-                        for key in ('current','pending_notification','notified','last_as_of')},
+                        for key in fields},
                 briefs={key:recovery_digest(value) for key,value in state.get('briefs',{}).items()},
                 brief_tests={key:recovery_digest(value) for key,value in state.get('brief_tests',{}).items()})
 

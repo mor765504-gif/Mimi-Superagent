@@ -15,6 +15,8 @@ import json
 import os
 import re
 import stat
+import threading
+from weakref import WeakKeyDictionary
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from ..contracts import Candidate, LinkResolution, safe_url, instant, LINK_TTL_SECONDS, SHARE_TTL_SECONDS
@@ -274,6 +276,10 @@ def _title(value):
 class XiaohongshuProvider:
     def __init__(self, fetcher=None, locators=None, *, clock=None):
         self.fetcher = fetcher; self.locators = locators; self.clock = clock
+        # Invocation-scoped resolutions retain their own trusted dependencies.
+        # Weak keys release contexts when the consumer releases its resolution.
+        self._contexts = WeakKeyDictionary()
+        self._context_lock = threading.RLock()
 
     def can_handle(self, url):
         try: _input(url); return True
@@ -297,7 +303,7 @@ class XiaohongshuProvider:
         guard = _PageTransport(fetcher.transport)
         reader = SecureFetcher(fetcher.root, resolver=fetcher.resolver, fake_ip_range=getattr(fetcher, 'fake_ip_range', None), transport=guard, clock=clock,
                                max_bytes=min(fetcher.max_bytes,PAGE_LIMIT), max_redirects=fetcher.max_redirects,
-                               deadline=fetcher.deadline)
+                               deadline=fetcher.deadline,cancel_event=fetcher.cancel_event)
         if reader.root_identity != fetcher.root_identity: raise ProviderResolutionError('unavailable')
         inspection = Candidate('inspect_page','web','text/html',None,'locator:inspection',deadline.isoformat())
         stage = None
@@ -322,8 +328,10 @@ class XiaohongshuProvider:
             candidates = tuple(Candidate(cid,kind,mime,final_id+'-'+cid+'.'+extension,
                                 locators.issue(raw,end.isoformat()),end.isoformat())
                                for cid,kind,mime,raw,extension,end in rows)
-            return LinkResolution('xiaohongshu',final_id,final_canonical,'web',_title(note.get('title')),
+            result = LinkResolution('xiaohongshu',final_id,final_canonical,'web',_title(note.get('title')),
                                   None,None,'public',start.isoformat(),snapshot.isoformat(),candidates)
+            self._remember_context(result,fetcher,clock,None)
+            return result
         except (ProviderResolutionError, FetchError) as error:
             # Observed HTTP evidence passes through as the very same FetchError.
             if isinstance(error, FetchError) and error.http_status is None:
@@ -368,29 +376,47 @@ class XiaohongshuProvider:
         result.validate();fetcher.bind_capture(candidates[0],final_url,stage)
         parsed['acquisition_gaps']=list(dict.fromkeys(acquisition_gaps))
         self._resolved_content=(result,parsed)
+        self._remember_context(result,fetcher,reader.clock,parsed)
         return result
 
+    def _remember_context(self,resolution,fetcher,clock,parsed):
+        with self._context_lock:
+            self._contexts[resolution]=(fetcher,clock,parsed)
+
+    def _original_context(self,resolution):
+        with self._context_lock:
+            context=self._contexts.get(resolution)
+        if context is not None:
+            fetcher,clock,parsed=context
+            if clock()>=instant(resolution.expires_at):raise ProviderResolutionError('unavailable')
+            return fetcher,parsed
+        # Constructor injection remains sufficient for rehydrated resolutions.
+        # A new compatibility instance has no authority to infer a staging root.
+        if isinstance(self.fetcher,SecureFetcher):return self.fetcher,None
+        raise ProviderResolutionError('unavailable')
+
     def describe_candidates(self,resolution):
-        if getattr(self,'_resolved_content',(None,))[0]==resolution:
-            roles={a['candidate_id']:a['role'] for a in self._resolved_content[1]['assets']}
-        else:roles={}
+        with self._context_lock:
+            context=self._contexts.get(resolution)
+        parsed=context[2] if context is not None else None
+        roles={a['candidate_id']:a['role'] for a in parsed['assets']} if parsed else {}
         return {c.candidate_id:dict(asset_id=c.candidate_id,role='evidence' if c.candidate_id=='original_page' else roles.get(c.candidate_id,'content'),priority=100)
             for c in resolution.candidates}
 
     def describe_original(self,resolution,candidate,stage):
         if candidate.candidate_id!='original_page':return None
         if candidate not in resolution.candidates or resolution.source!='xiaohongshu':raise ValueError('xhs_original_binding_invalid')
-        description=original_completeness(_read(self.fetcher,stage),resolution.source_id)
-        captured=getattr(self,'_resolved_content',(None,None))
-        if captured[0]==resolution and captured[1]['source_snapshot_sha256']==stage.sha256:
-            description['missing_reasons']+=captured[1].get('acquisition_gaps',[])
+        fetcher,parsed=self._original_context(resolution)
+        description=original_completeness(_read(fetcher,stage),resolution.source_id)
+        if parsed is not None and parsed['source_snapshot_sha256']==stage.sha256:
+            description['missing_reasons']+=parsed.get('acquisition_gaps',[])
         return description
 
     def validate_original(self, resolution, candidate, stage):
         """Bounded read-only parse of actual final HTML; no refetch or mutation."""
         try:
             if (type(resolution) is not LinkResolution or type(candidate) is not Candidate
-                    or type(stage) is not VerifiedStage or not isinstance(self.fetcher,SecureFetcher)):
+                    or type(stage) is not VerifiedStage):
                 raise ProviderResolutionError('unavailable')
             resolution.validate(); candidate.validate()
             canonical, identifier, _ = _input(resolution.canonical_url)
@@ -400,7 +426,8 @@ class XiaohongshuProvider:
                     or candidate.candidate_id != 'original_page' or candidate.kind != 'web'
                     or candidate.mime != 'text/html' or candidate.original_name != identifier+'-original_page.html'):
                 raise ProviderResolutionError('unavailable')
-            _note(_read(self.fetcher,stage),identifier)
+            fetcher,_=self._original_context(resolution)
+            _note(_read(fetcher,stage),identifier)
         except ProviderResolutionError: raise
         except Exception: raise ProviderResolutionError('unavailable') from None
         return None

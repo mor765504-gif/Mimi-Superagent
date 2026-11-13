@@ -1,0 +1,35 @@
+{
+  "provenance": "Synthetic model markup and authenticated Core block from root-record-after-reload.json. Content reconstructed by adding its original mimi-ui fence, no model text changes. Original UI observation retained in root evidence. Opaque session/run/stream IDs are replaced consistently with fixed fixture labels; markup and numeric state remain unchanged.",
+  "observed_reload_value": "25",
+  "record": {
+    "message_id": "2",
+    "run_id": "fixture-history-run",
+    "terminal": "completed",
+    "final_received": true,
+    "session_id": "fixture-history-session",
+    "stream_message_id": "fixture-history-stream",
+    "native_identity": "verified",
+    "presentation_key": "[\"fixture-history-session\",[\"fixture-history-run\",\"fixture-history-stream\"]]",
+    "content_generation": 0,
+    "failure": null,
+    "content": "```mimi-ui\n<Card title=\"面板确认\" sub=\"下一轮只返回 hours 与 mode\">\n<Slider name=\"hours\" label=\"小时\" min=\"0\" max=\"100\" step=\"1\" value=\"25\" unit=\" 小时\"/>\n<Choice name=\"mode\" label=\"模式\" options=\"轻量|完整\" value=\"轻量\"/>\n<Actions><Button primary turn=\"确认所选：下一轮只返回一个 JSON 对象，字段仅为 hours 和 mode，值必须从本次动作附带的“当前控件状态”JSON 中准确读取，不要输出任何其他文字。\">确认所选</Button></Actions>\n</Card>\n<App height=\"96\"><p>面板已确认</p></App>\n```\n",
+    "blocks": [
+      {
+        "block_id": "ui_0",
+        "raw_markup": "<Card title=\"面板确认\" sub=\"下一轮只返回 hours 与 mode\">\n<Slider name=\"hours\" label=\"小时\" min=\"0\" max=\"100\" step=\"1\" value=\"25\" unit=\" 小时\"/>\n<Choice name=\"mode\" label=\"模式\" options=\"轻量|完整\" value=\"轻量\"/>\n<Actions><Button primary turn=\"确认所选：下一轮只返回一个 JSON 对象，字段仅为 hours 和 mode，值必须从本次动作附带的“当前控件状态”JSON 中准确读取，不要输出任何其他文字。\">确认所选</Button></Actions>\n</Card>\n<App height=\"96\"><p>面板已确认</p></App>\n",
+        "state": {
+          "__cl": {},
+          "hours": 30,
+          "mode": "轻量"
+        },
+        "committed_state": {
+          "__cl": {},
+          "hours": 30,
+          "mode": "轻量"
+        },
+        "state_revision": 1,
+        "catalog_version": "mimi-ui/1"
+      }
+    ]
+  }
+}

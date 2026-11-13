@@ -343,13 +343,21 @@ export function* guMorphWork(a,b,ops,observe=()=>{}){
  const record=(phase,node,n=1,reason)=>{ops[phase]=(ops[phase]||0)+n;observe({phase,at:performance.now(),render_key:node?.dataset?.renderKey,count:n,reason});};
  // srcdoc and iframe attributes are immutable for the lifetime of this anchor.
  if(a.tagName==='IFRAME')return;
+ // A stamp certifies the entire subtree. A superseding render may abandon this
+ // generator at any yield, so invalidate before mutation and publish only after
+ // all descendants finish. Otherwise a retry can skip a partially updated Card.
+ if(a.hasAttribute('data-render-stamp')){a.removeAttribute('data-render-stamp');record('set',a);record('update',a);}
+ const finishStamp=()=>{
+  const stamp=b.getAttribute('data-render-stamp');
+  if(stamp!==null){a.setAttribute('data-render-stamp',stamp);record('set',a);record('update',a);}
+ };
  const protectedValue=composing.has(a)||pointing.has(a)||a.ownerDocument?.activeElement===a;
  for(const {name}of [...a.attributes])if(!b.hasAttribute(name)&&!['data-gu-enter','data-genui-motion'].includes(name)&&!(a.dataset.guResize==='true'&&['style','data-gu-resize'].includes(name))&&!(protectedValue&&['value','checked'].includes(name))){a.removeAttribute(name);record('set',a);record('update',a);}
- for(const {name,value}of [...b.attributes])if(a.getAttribute(name)!==value&&!(protectedValue&&['value','checked'].includes(name))){a.setAttribute(name,value);record('set',a);record('update',a);}
+ for(const {name,value}of [...b.attributes])if(name!=='data-render-stamp'&&a.getAttribute(name)!==value&&!(protectedValue&&['value','checked'].includes(name))){a.setAttribute(name,value);record('set',a);record('update',a);}
  if(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'){
   if(!protectedValue&&a.value!==b.value){a.value=b.value;record('value',a);}
   if(!protectedValue&&a.checked!==b.checked){a.checked=b.checked;record('value',a);}
-  if(a.tagName!=='SELECT')return;
+  if(a.tagName!=='SELECT'){finishStamp();return;}
  }
  const identity=n=>n.nodeType===1?(n.dataset.renderKey||n.dataset.k):undefined;
  const same=(x,y)=>x.nodeType===y.nodeType&&(x.nodeType!==1||(x.tagName===y.tagName&&identity(x)===identity(y)));
@@ -378,6 +386,7 @@ export function* guMorphWork(a,b,ops,observe=()=>{}){
   if(node.nodeType===1&&(node.tagName==='IFRAME'||node.querySelector?.('iframe')))observe({phase:'app_unmount',at:performance.now(),render_key:identity(node),reason:'source_or_visibility_changed'});
   record('remove',node,(yield* countNodes(node)));record('detach',node);node.remove();
  }
+ finishStamp();
 }
 
 export { createMarkupParser, guEval, guParse, guCheck, guInit, guScope, guBuild, guHTML, guPlainText, guMorph, guR, guDoc, guV, guN };

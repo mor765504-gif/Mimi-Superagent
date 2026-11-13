@@ -35,6 +35,6 @@ jobs:
             python -B -m unittest discover -s tests -p "$suite" -v || exit "$?"
           done
       - name: Build and check canonical sources
-        run: python -B tools/superagent.py check
+        run: MCP_CHROME_PHASE_PROBE=1 python -B tools/superagent.py check
       - name: Check fixture HTTP boundary
         run: python -B tools/smoke_fixture.py

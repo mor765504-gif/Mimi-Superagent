@@ -244,3 +244,142 @@ class MCPIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(0, self.store.conn.execute('SELECT count(*) FROM research_results').fetchone()[0])
         refs = self.store.conn.execute('SELECT usage_refs_json FROM research_attempt_usage').fetchone()[0]
         self.assertEqual(['usage-attempt'], json.loads(refs))
+
+    async def test_crash_after_create_recovers_original_id_after_restart(self):
+        from adapters.public_research.web import public_arguments
+        eid = self.core.create_research_request(
+            'research_public', 'trusted-message', public_arguments({'question': 'q'}))['execution_id']
+        self.store.close()
+        self.store = Store(Path(self.tmp.name) / 'core.db', Path(self.tmp.name) / 'blobs')
+        self.core = ResearchService(self.store, 'hidden-owner', 'hidden-profile')
+        self.service.persistence = self.core
+        result = self.data(await self.call('research_public', {'question': 'q'}))
+        self.assertEqual('ok', result['status'])
+        self.assertEqual(eid, result['execution_id'])
+        self.assertEqual([eid], [r.execution_id for r in self.fake.requests])
+        self.assertEqual(result, self.data(await self.call('research_public', {'question': 'q'})))
+        self.assertEqual(1, len(self.fake.requests))
+        row = self.store.conn.execute('SELECT generation, request_key FROM research_requests').fetchone()
+        self.assertEqual((1, 'trusted-message'), tuple(row))
+
+    async def test_running_crash_never_replays_or_overwrites_unknown_usage(self):
+        from adapters.public_research.web import public_arguments
+        for refs in (None, [], ['original-usage']):
+            with self.subTest(refs=refs):
+                key = 'crashed-' + str(refs)
+                eid = self.core.create_research_request(
+                    'research_public', key, public_arguments({'question': 'q'}))['execution_id']
+                attempt = self.core.begin_attempt(eid)
+                if refs is not None:
+                    self.core.record_usage_refs(eid, usage_refs=refs, **attempt)
+                before = tuple(self.store.conn.execute(
+                    'SELECT * FROM research_attempt_usage WHERE execution_id=?', (eid,)).fetchone())
+                self.store.close()
+                self.store = Store(Path(self.tmp.name) / 'core.db', Path(self.tmp.name) / 'blobs')
+                self.core = ResearchService(self.store, 'hidden-owner', 'hidden-profile')
+                self.service.persistence = self.core
+                for _ in range(2):
+                    result = self.data(await self.call('research_public', {'question': 'q'}, key))
+                    self.assertEqual(eid, result['execution_id'])
+                    self.assertEqual('unknown', result['status'])
+                    self.assertEqual(['running'], result['unknowns'])
+                    self.assertNotIn('usage_refs', result)
+                self.assertEqual([], self.fake.requests)
+                self.assertTrue(self.core.attempt_active(eid, **attempt))
+                after = tuple(self.store.conn.execute(
+                    'SELECT * FROM research_attempt_usage WHERE execution_id=?', (eid,)).fetchone())
+                self.assertEqual(before, after)
+
+    async def test_pending_generation_cas_loser_never_calls_provider(self):
+        from adapters.public_research.web import public_arguments
+        eid = self.core.create_research_request(
+            'research_public', 'trusted-message', public_arguments({'question': 'q'}))['execution_id']
+        begin = self.core.begin_attempt
+        winner = []
+        def race(execution_id, expected_generation=0):
+            winner.append(begin(execution_id, expected_generation))
+            return begin(execution_id, expected_generation)
+        with patch.object(self.core, 'begin_attempt', side_effect=race) as claim:
+            result = self.data(await self.call('research_public', {'question': 'q'}))
+        self.assertEqual(1, claim.call_count)
+        self.assertEqual('unknown', result['status'])
+        self.assertEqual([], self.fake.requests)
+        self.assertTrue(self.core.attempt_active(eid, **winner[0]))
+
+    async def test_cancelled_pending_and_completed_unknown_never_replay(self):
+        from adapters.public_research.web import public_arguments
+        for state in ('cancelled', 'complete'):
+            eid = self.core.create_research_request(
+                'research_public', state, public_arguments({'question': 'q'}))['execution_id']
+            if state == 'cancelled':
+                self.core.cancel_research_request(eid)
+                expected = self.core.read_research_result(eid)
+            else:
+                attempt = self.core.begin_attempt(eid)
+                expected = {'execution_id': eid, 'status': 'unknown', 'unknowns': ['running']}
+                self.core.record_research_result(eid, result=expected, **attempt)
+            result = self.data(await self.call('research_public', {'question': 'q'}, state))
+            # A completed UNKNOWN is a saved result, even if its unknowns happen
+            # to mention running. It must remain byte-for-byte equivalent.
+            self.assertEqual(expected, result)
+        self.assertEqual([], self.fake.requests)
+
+    async def test_pending_recovery_retains_input_and_current_authority_checks(self):
+        from adapters.public_research.web import public_arguments
+        eid = self.core.create_research_request(
+            'research_public', 'trusted-message', public_arguments({'question': 'q'}))['execution_id']
+        self.assertIn('error', await self.call('research_public', {'question': 'q'}, None))
+        self.assertIn('error', await self.call('research_public', {'question': 'changed'}))
+        self.assertEqual([], self.fake.requests)
+        row = self.store.conn.execute('SELECT state, generation FROM research_requests WHERE execution_id=?', (eid,)).fetchone()
+        self.assertEqual(('pending', 0), tuple(row))
+        result = self.data(await self.call('research_public', {'question': 'q'}))
+        self.assertEqual(eid, result['execution_id'])
+        self.assertEqual('ok', result['status'])
+
+    async def test_pending_owned_github_rechecks_authorization(self):
+        from adapters.public_research.service import github_arguments
+        args = {'repo': 'org/project', 'scope': 'owned'}
+        eid = self.core.create_research_request(
+            'inspect_github', 'trusted-message', github_arguments(args))['execution_id']
+        self.service.github = GitHubAdapter(self.http, allowlist=[], environ={})
+        result = self.data(await self.call('inspect_github', args))
+        self.assertEqual(eid, result['execution_id'])
+        self.assertEqual('unknown', result['status'])
+        self.assertEqual([], self.http.calls)
+        self.assertEqual([], self.fake.requests)
+
+    async def test_provider_crash_windows_preserve_original_attempt_without_replay(self):
+        for crash_stage in ('after_provider_call', 'after_usage_write'):
+            with self.subTest(crash_stage=crash_stage):
+                def crash_after_call(request):
+                    raise RuntimeError('isolated fixture crash after provider call')
+                self.fake.respond = crash_after_call if crash_stage == 'after_provider_call' else answer
+                if crash_stage == 'after_usage_write':
+                    with patch.object(self.core, 'record_research_result',
+                                      side_effect=RuntimeError('isolated fixture crash before result')):
+                        with self.assertRaises(RuntimeError):
+                            await self.call('research_public', {'question': 'q'}, crash_stage)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        await self.call('research_public', {'question': 'q'}, crash_stage)
+                eid = self.fake.requests[-1].execution_id
+                before = tuple(self.store.conn.execute(
+                    'SELECT * FROM research_attempt_usage WHERE execution_id=?', (eid,)).fetchone())
+                self.assertEqual(None if crash_stage == 'after_provider_call' else '["usage-attempt"]', before[-1])
+                calls = len(self.fake.requests)
+                self.store.close()
+                self.store = Store(Path(self.tmp.name) / 'core.db', Path(self.tmp.name) / 'blobs')
+                self.core = ResearchService(self.store, 'hidden-owner', 'hidden-profile')
+                self.service.persistence = self.core
+                self.fake.respond = answer
+                result = self.data(await self.call('research_public', {'question': 'q'}, crash_stage))
+                self.assertEqual(eid, result['execution_id'])
+                self.assertEqual('unknown', result['status'])
+                self.assertEqual(['running'], result['unknowns'])
+                self.assertEqual(calls, len(self.fake.requests))
+                after = tuple(self.store.conn.execute(
+                    'SELECT * FROM research_attempt_usage WHERE execution_id=?', (eid,)).fetchone())
+                self.assertEqual(before, after)
+                self.assertIsNone(self.store.conn.execute(
+                    'SELECT * FROM research_results WHERE execution_id=?', (eid,)).fetchone())
