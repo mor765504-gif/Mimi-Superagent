@@ -3,8 +3,9 @@
  * All dependencies are host-bound, never selected by Moodle content.
  */
 import { resolve, dirname, basename, join } from 'node:path';
-import { realpath } from 'node:fs/promises';
+import { mkdir, realpath } from 'node:fs/promises';
 import { parse, serialize } from 'parse5';
+import { bindPrivateStaging, storeWebSnapshot, fetchAsset as defaultFetchAsset, readStagedEvidence } from './files.mjs';
 import { ObjectRef } from './contracts.mjs';
 import { createTransport as defaultTransport } from './transport.mjs';
 import { listCatalog } from './catalog.mjs';
@@ -219,7 +220,7 @@ export async function captureHttpTargets(transport,pool,targets,options={}) {
     }
     for(const discussion of groups.values()) if(allowed(discussion)) await persist(target,discussion,discussion.posts);
   }
-  return {...stats,currentWeek:options.currentWeek ?? null};
+  return {...stats,outcome:stats.unreadable && stats.outcome==='ok'?'partial':stats.outcome,currentWeek:options.currentWeek ?? null};
 }
 const httpCalendarRevisions=new WeakMap();
 
@@ -247,10 +248,17 @@ export function contentTransport(transport,scope,objects,{persistSnapshot,now=Da
     try {url=new URL(args.url ?? object.url);if(url.origin!==base.origin || !url.pathname.startsWith(base.pathname) || url.username || url.password) throw Error();}catch{return failure('g5-object','denied','invalid_object_route');}
     const path=url.pathname.slice(base.pathname.length),match=path.match(/^mod\/(page|book|folder|url|forum)\/(view|discuss)\.php$/);
     if(!match) return failure('g5-object','unavailable','object_route_unavailable');
+    if(match[1]!==object.module_type || (match[2]==='view' && String(url.searchParams.get('id'))!==String(object.cmid ?? object.object_ref.object_id))) return failure('g5-object','denied','object_route_mismatch');
+    if(match[2]==='discuss') {
+      const listing=await listHttpDiscussions(transport,{courseId:object.course_id ?? object.object_ref.course_id,
+        object_ref:object.object_ref,forumUrl:object.url,module_instance_id:object.module_instance_id});
+      if(!complete(listing)) return failure('g5-object','unavailable','discussion_membership_unverified');
+      if(!listing.data.discussions.some(d=>String(d.id)===url.searchParams.get('d'))) return failure('g5-object','denied','discussion_membership_mismatch');
+    }
     const named=match[2]==='discuss'&&match[1]==='forum'?'discussion':match[1],params=Object.fromEntries([...url.searchParams].map(([k,v])=>[k,Number(v)]));
     const r=await transport.read(named,params);if(!complete(r)) return r;
     if(!persistSnapshot) return failure('g5-object','unavailable','snapshot_storage_unbound');
-    try {const fetched_at=new Date(now()).toISOString(),blob_ref=await persistSnapshot(r.data.html,args.object_ref,url.href,fetched_at);return result('g5-object',{...r.data,url:url.href,fetched_at,blob_ref});}catch{return failure('g5-object','unavailable','snapshot_storage_failed');}
+    try {const fetched_at=new Date(now()).toISOString(),stored=await persistSnapshot(r.data.html,args.object_ref,url.href,fetched_at);return result('g5-object',{...r.data,url:url.href,fetched_at,blob_ref:typeof stored==='string'?stored:stored.blob_ref,...(typeof stored==='object'?{evidence_ref:stored}:{})});}catch{return failure('g5-object','unavailable','snapshot_storage_failed');}
   }};
 }
 async function canonicalDirectory(path) {
@@ -261,12 +269,23 @@ async function canonicalDirectory(path) {
     return join(await canonicalDirectory(dirname(absolute)),basename(absolute));
   }
 }
-export function createSyncBridge({env=process.env,log=console.error,browserScrape,browserResult=()=>null,scope,createTransport=defaultTransport,getTransport,catalog=listCatalog,readObject=defaultReadObject,fetchAsset,readAssetBytes,persistSnapshot,saveSnapshot,assignmentSpooler,shadowAppend,limits={},staging,attendancePool,captureEnabled=env.ATTENDANCE_CAPTURE_ENABLED!=='false',watchEnabled=env.ATTENDANCE_WATCH_ENABLED!=='false'}={}) {
+export function createSyncBridge({env=process.env,log=console.error,browserScrape,browserResult=()=>null,scope,createTransport=defaultTransport,getTransport,catalog=listCatalog,readObject=defaultReadObject,fetchAsset=defaultFetchAsset,readAssetBytes=readStagedEvidence,persistSnapshot,saveSnapshot,assignmentSpooler,shadowAppend,limits={},staging,attendancePool,captureEnabled=env.ATTENDANCE_CAPTURE_ENABLED!=='false',watchEnabled=env.ATTENDANCE_WATCH_ENABLED!=='false'}={}) {
   let mode=transportMode(env,log);
   const productionDir=env.ASSISTHUB_SPOOL_DIR,shadowDir=env.MOODLE_SHADOW_SPOOL_DIR;
   if(mode==='shadow' && (!shadowDir || !productionDir || resolve(shadowDir)===resolve(productionDir))) {log('moodle_shadow_spool_invalid');mode='browser';}
   const hostScope=scope ?? {site_ref:env.MOODLE_GATEWAY_SITE_REF,account_ref:env.MOODLE_GATEWAY_ACCOUNT_REF,url:env.MOODLE_URL ?? 'https://learning.monash.edu/my/courses.php'};
-  let bound;let latest=null;
+  let bound;let latest=null;let stagingPromise;
+  const storage=async()=>staging ?? (stagingPromise ??= (async()=>{
+    if(!env.MOODLE_GATEWAY_EXPORT_DIR) throw Error('snapshot_storage_unbound');
+    await mkdir(env.MOODLE_GATEWAY_EXPORT_DIR,{recursive:true,mode:0o700});
+    return bindPrivateStaging(env.MOODLE_GATEWAY_EXPORT_DIR);
+  })());
+  const assetStorage=async()=>staging ?? (fetchAsset===defaultFetchAsset ? storage() : undefined);
+  const snapshotPort=persistSnapshot ?? (async(html,reference,url,fetched_at)=>{
+    const proof=await storeWebSnapshot(await storage(),{source_ref:reference,url,fetched_at,cmid:reference.kind==='course_module'?Number(reference.object_id):null,module_instance_id:null},html,limits);
+    if(!proof.blob_ref) throw Error('snapshot_storage_failed');
+    return proof;
+  });
   const transport=async()=>bound ??=Promise.resolve().then(()=>getTransport?getTransport():createTransport({authStateRef:env.MOODLE_GATEWAY_AUTH_STATE_REF,baseUrl:env.MOODLE_GATEWAY_BASE_URL,policy:{siteRef:hostScope.site_ref,accountRef:hostScope.account_ref}}));
   const writeShadow=async entries=>{
     // Runtime realpath catches aliasing via symlinks. Injected test ports use
@@ -276,14 +295,21 @@ export function createSyncBridge({env=process.env,log=console.error,browserScrap
     if(paths[0]===paths[1]) {mode='browser';throw Error('shadow_spool_alias');}
     await shadowAppend(shadowDir,entries);
   };
-  const readTransport=async()=>contentTransport(await transport(),hostScope,latest?.objects ?? [],{persistSnapshot});
+  const readTransport=async()=>contentTransport(await transport(),hostScope,latest?.objects ?? [],{persistSnapshot:snapshotPort});
   const httpCapture=async(_context,pool,targets,options={})=>{
     const t=await readTransport();
     if(mode==='shadow') {
       // No production pool or persistDiscussion can reach HTTP shadow.
       const records=[];
-      const stats=await captureHttpTargets(t,null,targets,{...options,readObject,listDiscussions:listHttpDiscussions,persistDiscussion:async(meta,discussion,posts)=>{
-        for(const post of posts) {const built=await attendanceRecords(t,meta,discussion,post,{fetchAsset,readAssetBytes,limits,staging});records.push({scope_key:`attendance:${meta.courseId}`,object_ref:meta.object_ref,sha256:built.post.contentSha256,content:{post:built.post,assets:built.assets.map(a=>({...a,bytes:a.bytes?Buffer.from(a.bytes).toString('base64'):null}))}});}
+      const stats=await captureHttpTargets(t,null,targets,{...options,readObject,listDiscussions:listHttpDiscussions,persistDiscussion:async(meta,discussion,posts,stats)=>{
+        for(const post of posts) {
+          const built=await attendanceRecords(t,meta,discussion,post,{fetchAsset,readAssetBytes,limits,staging:await assetStorage()});
+          stats.posts++;
+          stats.unreadable+=built.assets.filter(a=>a.fetchStatus==='unreadable').length;
+          stats.images+=built.assets.filter(a=>a.kind==='moodle_image' && a.fetchStatus==='fetched').length;
+          records.push({scope_key:`attendance:${meta.courseId}`,object_ref:meta.object_ref,sha256:built.post.contentSha256,
+            content:{post:built.post,assets:built.assets.map(a=>({...a,bytes:a.bytes?Buffer.from(a.bytes).toString('base64'):null}))}});
+        }
       }});
       if(records.length) await writeShadow(records.map(c=>moodleChangeEnvelopeArgs(c,new Date(options.now ?? Date.now()).toISOString())));
       return stats;
@@ -299,7 +325,7 @@ export function createSyncBridge({env=process.env,log=console.error,browserScrap
     },
     capture:async(context,pool,targets,options)=>{
       const { captureAttendanceTargets }=await import('../attendance_capture.mjs');
-      return captureAttendanceTargets(context,pool,targets,{...options,transport:await readTransport(),httpCapture:captureHttpTargets,readObject,listDiscussions:listHttpDiscussions,fetchAsset,readAssetBytes,limits,staging});
+      return captureAttendanceTargets(context,pool,targets,{...options,transport:await readTransport(),httpCapture:captureHttpTargets,readObject,listDiscussions:listHttpDiscussions,fetchAsset,readAssetBytes,limits,staging:await assetStorage()});
     },
   }:{};
   return {get mode(){return mode;},watcherDeps,async scrape(page) {
@@ -334,7 +360,7 @@ export function createSyncBridge({env=process.env,log=console.error,browserScrap
       }
       if(captureEnabled && !watchEnabled && attendancePool) {
         const { captureAttendanceTargets }=await import('../attendance_capture.mjs');
-        counts.attendance=await captureAttendanceTargets(null,attendancePool,latest.targets,{transport:await readTransport(),httpCapture:captureHttpTargets,readObject,listDiscussions:listHttpDiscussions,fetchAsset,readAssetBytes,limits,staging});
+        counts.attendance=await captureAttendanceTargets(null,attendancePool,latest.targets,{transport:await readTransport(),httpCapture:captureHttpTargets,readObject,listDiscussions:listHttpDiscussions,fetchAsset,readAssetBytes,limits,staging:await assetStorage()});
       }
       return {...counts,coursesData:latest.courses};
     }catch(error){if(legacy!==undefined && (mode==='shadow'||error.message==='shadow_spool_alias')){log('moodle_shadow_failed');return legacy;}throw error;}

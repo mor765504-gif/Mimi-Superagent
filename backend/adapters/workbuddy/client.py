@@ -13,6 +13,9 @@ class Endpoint:
     url: str
     encode: Callable
     decode: Callable
+    # Host-owned inverse projection of encoded send data to text/target/workdir_ref.
+    # None means the request already uses the internal semantic representation.
+    request_effect: Callable | None = None
 
     def __repr__(self):
         return 'Endpoint(<host-owned>)'
@@ -56,7 +59,9 @@ class WorkBuddyClient:
             return _result('needs_authorization', gap='scope_authorization_required')
         return _result('ok')
 
-    def _call(self, operation, parameters):
+    def _call(self, operation, parameters, *, before_send=None):
+        if operation == 'send' and before_send is None:
+            return _result('needs_authorization', gap='approval_unavailable')
         ready = self.preflight(operation)
         if ready.status != 'ok':
             return ready
@@ -64,8 +69,17 @@ class WorkBuddyClient:
         scope = SCOPE_INVOKE if operation in ('send', 'cancel') else SCOPE_READ
         try:
             token = self._tokens.access_token(scope)
+            headers = {'Authorization': 'Bearer ' + token}
+            data = endpoint.encode(parameters)
+            # Token locks, refresh and host encoding must finish before approval is checked.
+            if operation == 'send':
+                project_effect = getattr(endpoint, 'request_effect', None)
+                effect = project_effect(data) if project_effect is not None else data
+                denied = before_send(effect)
+                if denied is not None:
+                    return denied
             response = self._transport.request(endpoint.method, endpoint.url,
-                headers={'Authorization': 'Bearer ' + token}, data=endpoint.encode(parameters))
+                                               headers=headers, data=data)
             if response.status_code >= 500:
                 return _result('unknown', gap='provider_response_unknown')
             data = endpoint.decode(response.body)
@@ -104,6 +118,10 @@ class WorkBuddyClient:
 
     def _send_message(self, text, *, target, workdir_ref):
         return self._call('send', {'text': text, 'target': target, 'workdir_ref': workdir_ref})
+
+    def _send_approved_message(self, text, *, target, workdir_ref, before_send):
+        return self._call('send', {'text': text, 'target': target, 'workdir_ref': workdir_ref},
+                          before_send=before_send)
 
     def _request_cancel(self, provider_job_id):
         return self._call('cancel', {'provider_job_id': provider_job_id})

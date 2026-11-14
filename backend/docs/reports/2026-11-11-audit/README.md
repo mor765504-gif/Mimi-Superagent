@@ -1,6 +1,6 @@
 # Fixed-source release evidence
 
-This private release maps assisthub `22d8ac928d87a8ca1b0ff4ea79f9e940d37daefe` into the paired layout. These reports retain their individual audit candidates, observation dates, original failures and incomplete coverage. Current source-state facts are maintained by root in canonical NEXT. [Fixed NEXT](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/program/NEXT.md)
+This private release maps assisthub `71662538bc6368b42fa486ea05ffdc983f2e9d60` into the paired layout. These reports retain their individual audit candidates, observation dates, original failures and incomplete coverage. Current source-state facts are maintained by root in canonical NEXT. [Fixed NEXT](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/program/NEXT.md)
 
 ## Product evidence retained
 

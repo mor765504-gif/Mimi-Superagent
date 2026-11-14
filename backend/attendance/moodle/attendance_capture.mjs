@@ -118,28 +118,37 @@ async function upsertPost(client, meta, post) {
   return result.rows[0].id;
 }
 
-// Insert an asset version; identical (url, locator, sha) is a no-op touch.
+// Activate the observed asset version while retaining historical rows and attempts.
 // A new sha for the same (post, locator) supersedes older versions (test J).
 // A resulting fetched+pending row wakes the extractor: pg_notify inside the
 // caller's transaction is delivered on COMMIT. The row is the durable queue;
 // the notification is only a hint.
 export async function upsertAsset(client, asset) {
+  // The caller owns the transaction. Serialize versions through their post,
+  // including a previously seen hash becoming current again.
+  await client.query("SELECT id FROM attendance_posts WHERE id=$1 FOR UPDATE", [asset.postId]);
   const inserted = await client.query(
     `INSERT INTO attendance_assets(post_id,teaching_period,course_code,source_kind,source_url,locator,week_hint,week_hint_source,
        mime,bytes,sha256,byte_length,fetch_status,fetch_error,extraction_status)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-     ON CONFLICT(source_url,locator,sha256) DO UPDATE SET last_seen_at=now(),week_hint=COALESCE(EXCLUDED.week_hint,attendance_assets.week_hint),
-       extraction_status=CASE WHEN attendance_assets.extraction_status='resource_unreadable' AND EXCLUDED.fetch_status='fetched' THEN 'pending' ELSE attendance_assets.extraction_status END
+     ON CONFLICT(source_url,locator,sha256) DO UPDATE SET last_seen_at=now(),week_hint=EXCLUDED.week_hint,week_hint_source=EXCLUDED.week_hint_source,
+       fetch_status=EXCLUDED.fetch_status,fetch_error=EXCLUDED.fetch_error,
+       bytes=COALESCE(EXCLUDED.bytes,attendance_assets.bytes),mime=COALESCE(EXCLUDED.mime,attendance_assets.mime),
+       byte_length=COALESCE(EXCLUDED.byte_length,attendance_assets.byte_length),
+       extraction_status=CASE WHEN attendance_assets.extraction_status IN ('superseded','resource_unreadable')
+         OR attendance_assets.week_hint IS DISTINCT FROM EXCLUDED.week_hint
+         OR attendance_assets.week_hint_source IS DISTINCT FROM EXCLUDED.week_hint_source
+         THEN EXCLUDED.extraction_status ELSE attendance_assets.extraction_status END
      RETURNING id, (xmax = 0) AS inserted, fetch_status, extraction_status`,
     [asset.postId, asset.period, asset.courseCode, asset.kind, asset.url, asset.locator, asset.weekHint, asset.weekHintSource,
       asset.mime || null, asset.bytes || null, asset.sha || "", asset.bytes ? asset.bytes.length : null,
       asset.fetchStatus, asset.fetchError || null, asset.fetchStatus === "fetched" ? "pending" : "resource_unreadable"],
   );
   const { id, inserted: isNew, fetch_status: fetchStatus, extraction_status: extractionStatus } = inserted.rows[0];
-  if (isNew && asset.sha) {
+  if (asset.sha || asset.fetchStatus === "unreadable") {
     await client.query(
       `UPDATE attendance_assets SET extraction_status='superseded'
-       WHERE post_id=$1 AND locator=$2 AND id<>$3 AND sha256<>'' AND extraction_status<>'superseded'`,
+       WHERE post_id=$1 AND locator=$2 AND id<>$3 AND extraction_status<>'superseded'`,
       [asset.postId, asset.locator, id],
     );
   }
@@ -179,8 +188,10 @@ async function captureDiscussion(page, pool, meta, discussion, stats, injected =
         const textPayload = JSON.stringify({ text: post.text, tables: post.tables });
         await upsertAsset(client, { ...base, postId, kind: "moodle_text", url: postUrl, locator: "body",
           bytes: Buffer.from(textPayload), mime: "application/json", sha: sha256(textPayload), fetchStatus: "fetched" });
+        const observedLocators = ["body"];
         for (const img of selectContentImages(post.images)) {
           const locator = imageLocator(img);
+          observedLocators.push(locator);
           const got = injected.fetchImage ? await injected.fetchImage(img) : await fetchImage(page, img);
           if (got.error) stats.unreadable += 1; else stats.images += 1;
           const r = await upsertAsset(client, { ...base, postId, kind: "moodle_image", url: img.src.replace(/tokenpluginfile\.php\/[0-9a-f]+\//, "tokenpluginfile.php/<token>/"),
@@ -189,9 +200,18 @@ async function captureDiscussion(page, pool, meta, discussion, stats, injected =
           if (r.isNew) stats.newAssets += 1;
         }
         for (const doc of linkedDocuments(post.links)) {
+          observedLocators.push(`${doc.kind}:${doc.fileId || ""}`);
           await upsertAsset(client, { ...base, postId, kind: "linked_document", url: doc.href.split("#")[0], locator: `${doc.kind}:${doc.fileId || ""}`,
             sha: "", fetchStatus: "fetched" });
         }
+        // The complete post snapshot also proves previously listed resources
+        // were removed. Retain their rows while retiring their current support.
+        await client.query(
+          `UPDATE attendance_assets SET extraction_status='superseded'
+           WHERE post_id=$1 AND source_kind IN ('moodle_text','moodle_image','linked_document')
+             AND locator<>ALL($2::text[]) AND extraction_status<>'superseded'`,
+          [postId, observedLocators],
+        );
         await client.query("COMMIT");
         stats.posts += 1;
       } catch (error) {
@@ -316,7 +336,7 @@ export async function captureAttendanceTargets(context, pool, targets, options =
     if (ownPage) await page.close();
   }
   stats.courses = courses.size;
-  return { ...stats, currentWeek, errors: stats.errors.slice(0, 5) };
+  return { ...stats, outcome: stats.errors.length || stats.unreadable ? "partial" : "ok", currentWeek, errors: stats.errors.slice(0, 5) };
 }
 
 // Compatibility wrapper: one discovery + one scan with the legacy policy.
@@ -325,7 +345,7 @@ export async function captureAttendance(context, pool, courses) {
   try {
     const targets = await discoverAttendanceTargets(page, courses);
     const stats = await captureAttendanceTargets(context, pool, targets, { page });
-    return { ...stats, errors: [...targets.errors, ...stats.errors].slice(0, 5) };
+    return { ...stats, outcome: targets.errors.length ? "partial" : stats.outcome, errors: [...targets.errors, ...stats.errors].slice(0, 5) };
   } finally {
     await page.close();
   }

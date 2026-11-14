@@ -110,7 +110,9 @@ export async function runAttendanceWatchLoop({
           page, now: startedAt, currentWeek, calendar, calendarRevision, lastCaptured,
           shouldCapture: (ctx) => shouldCaptureDiscussionRealtime({ ...ctx, weekHint: ctx.currentWeek == null ? null : ctx.weekHint, activeMs: config.activeMs, previousMs: config.previousMs }),
         });
-        const captureOutcome = stats.outcome && stats.outcome !== "ok" && stats.outcome !== "empty" ? stats.outcome : targets.outcome === "partial" ? "partial" : "ok";
+        const incomplete = targets.outcome === "partial" || targets.errors?.length || stats.errors?.length || stats.unreadable;
+        const captureOutcome = stats.outcome && stats.outcome !== "ok" && stats.outcome !== "empty"
+          ? stats.outcome : incomplete ? "partial" : "ok";
         if (captureOutcome === "ok") lastSuccess = new Date(now()).toISOString();
         report(captureOutcome, {
           last_success: lastSuccess, current_week: currentWeek, calendar_reason: calendarWeek.reason, calendar_revision: calendarRevision, discussions: stats.discussions || 0,

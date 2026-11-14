@@ -29,6 +29,7 @@ const assignmentSpooler = createAssignmentSpooler({
 });
 let latestBrowserResult = null;
 const syncBridge = createSyncBridge({
+  env: { ...process.env, MOODLE_GATEWAY_EXPORT_DIR: process.env.MOODLE_GATEWAY_EXPORT_DIR || "/data/gateway-staging" },
   browserScrape: scrape, browserResult: () => latestBrowserResult, saveSnapshot, assignmentSpooler, attendancePool: pool, captureEnabled, watchEnabled,
   shadowAppend: async (dir, entries) => {
     const mod = await import("./lean_spool.mjs");

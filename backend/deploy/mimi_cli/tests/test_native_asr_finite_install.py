@@ -4,7 +4,7 @@ from deploy.mimi_cli.payload import payload, STUDENT_FILES, DISTRIBUTION_FILES
 
 class InstalledFinite(unittest.TestCase):
  def test_native_factory_proposed_schema_and_bridge_exact(self):
-  self.assertEqual(len(STUDENT_FILES),173)
+  self.assertEqual(len(STUDENT_FILES),178)
   repo=Path(importlib.import_module('deploy.mimi_cli.payload').__file__).resolve().parents[2]
   with tempfile.TemporaryDirectory(prefix='i257-') as d:
    root=Path(d).resolve();plan=payload(root/'install','synthetic')

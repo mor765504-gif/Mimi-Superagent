@@ -10,7 +10,7 @@ CORE_ASSETS = ('travel/airport_timezones.json', 'travel/AIRPORT_DATA_LICENSE.txt
 CAPABILITY_FILES = ('__init__.py', 'models.py', 'mapping.py')
 
 
-# Frozen accepted 173-source Student inventory; current invocation dependencies are separate.
+# Explicit 178-source Student inventory including the native gateway import closure.
 # Static distribution paths, not runtime-discovered authority or a private manifest dependency.
 STUDENT_FILES = (
     'adapters/__init__.py',
@@ -85,6 +85,9 @@ STUDENT_FILES = (
     'adapters/secretary_school/turn_auth.py',
     'adapters/spool/__init__.py',
     'adapters/spool/spool.py',
+    'attendance/moodle/assignment_titles.mjs',
+    'attendance/moodle/attendance_helpers.mjs',
+    'attendance/moodle/calendar.mjs',
     'attendance/moodle/gateway/assignment.mjs',
     'attendance/moodle/gateway/catalog.mjs',
     'attendance/moodle/gateway/changes.mjs',
@@ -93,8 +96,10 @@ STUDENT_FILES = (
     'attendance/moodle/gateway/contracts.mjs',
     'attendance/moodle/gateway/cookie_jar.mjs',
     'attendance/moodle/gateway/files.mjs',
+    'attendance/moodle/gateway/sync_bridge.mjs',
     'attendance/moodle/gateway/transport.mjs',
     'attendance/moodle/gateway/wire_cli.mjs',
+    'attendance/moodle/lean_mapping.mjs',
     'core/assisthub_core/__init__.py',
     'core/assisthub_core/actions.py',
     'core/assisthub_core/admin_cases.py',

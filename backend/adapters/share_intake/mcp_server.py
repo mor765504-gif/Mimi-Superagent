@@ -58,7 +58,16 @@ def _result(msg_id, result):
 
 
 def handle_message(msg, client, channel="secretary"):
-    msg_id, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+    if not isinstance(msg, dict):
+        return _error(None, -32600, "invalid request")
+    msg_id = msg.get("id")
+    if isinstance(msg_id, bool) or not isinstance(msg_id, (str, int, float, type(None))):
+        return _error(None, -32600, "invalid request id")
+    method, params = msg.get("method"), msg.get("params", {})
+    if msg.get("jsonrpc", "2.0") != "2.0" or not isinstance(method, str) or not method:
+        return _error(msg_id, -32600, "invalid request")
+    if not isinstance(params, dict):
+        return _error(msg_id, -32602, "params must be an object")
     if method == "initialize":
         return _result(msg_id, {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
                                 "serverInfo": {"name": "share-intake", "version": "1"}})
@@ -66,9 +75,12 @@ def handle_message(msg, client, channel="secretary"):
         return _result(msg_id, {"tools": TOOL_SPECS})
     if method == "tools/call":
         name = params.get("name")
-        if name not in OPS:
+        if not isinstance(name, str) or name not in OPS:
             return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "unknown tool %r" % (name,)}}
-        args = dict(params.get("arguments") or {})
+        arguments = params.get("arguments", {})
+        if not isinstance(arguments, dict):
+            return _error(msg_id, -32602, "arguments must be an object")
+        args = dict(arguments)
         if name in ("share_intake_create", "link_intake_create"):
             args["channel"] = channel  # which window's bot sends the cards: fixed per Hermes profile
         try:
@@ -83,6 +95,10 @@ def handle_message(msg, client, channel="secretary"):
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": "method not found"}}
 
 
+def _error(msg_id, code, message):
+    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
+
+
 def serve(client, in_stream=None, out_stream=None, channel="secretary"):
     in_stream = in_stream if in_stream is not None else sys.stdin
     out_stream = out_stream if out_stream is not None else sys.stdout
@@ -90,9 +106,11 @@ def serve(client, in_stream=None, out_stream=None, channel="secretary"):
         if not line.strip():
             continue
         try:
-            response = handle_message(json.loads(line), client, channel)
-        except ValueError:
-            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
+            msg = json.loads(line)
+        except (ValueError, RecursionError):
+            response = _error(None, -32700, "parse error")
+        else:
+            response = handle_message(msg, client, channel)
         if response is not None:
             out_stream.write(json.dumps(response, ensure_ascii=False) + "\n")
             out_stream.flush()

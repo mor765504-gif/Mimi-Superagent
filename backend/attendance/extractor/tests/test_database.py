@@ -73,6 +73,17 @@ class PipelineDatabaseTests(unittest.TestCase):
             (post_id, course, locator, week, png, sha, fetch, 'pending' if fetch == 'fetched' else 'resource_unreadable',
              None if fetch == 'fetched' else 'image_fetch_failed:403')).fetchone()['id']
 
+    def extracted_source(self, course, key, week, png):
+        """Synthetic prior extraction with the same provenance as real facts."""
+        pid = self.post(course, key, f'Week {week} fixture attendance', week)
+        aid = self.image(pid, course, png, week, locator=f'fixture:{key}')
+        self.conn.execute("UPDATE attendance_assets SET extraction_status='extracted', attempts=1, extracted_at=now() WHERE id=%s", (aid,))
+        self.conn.execute("""INSERT INTO attendance_extraction_runs(asset_id,attempt,model,outcome,raw_output)
+                             VALUES(%s,1,NULL,'fixture_prior_extraction','{"synthetic":true}')""", (aid,))
+        return self.conn.execute("""SELECT a.id, a.source_url, a.sha256, p.post_url
+                                    FROM attendance_assets a JOIN attendance_posts p ON p.id=a.post_id
+                                    WHERE a.id=%s""", (aid,)).fetchone()
+
     def codes(self, course):
         return self.conn.execute('SELECT * FROM attendance_codes WHERE course_code=%s ORDER BY tutorial_group', (course,)).fetchall()
 
@@ -270,9 +281,13 @@ class PipelineDatabaseTests(unittest.TestCase):
         now = datetime(2026, 10, 3, tzinfo=timezone.utc)  # week 9
         summary = run_once(self.conn, vision, fetcher=lambda url: None, now=now)
         self.assertEqual(summary['assets'].get('skipped:past_week'), 1)
+        # The skipped asset remains skipped. The historical fact was verified
+        # earlier from separate, still-current evidence for that historical week.
+        source = self.extracted_source('MGM3782', 'gc-prior-extraction', 7, tiny_png(106))
         self.conn.execute("""INSERT INTO attendance_codes(teaching_period,course_code,week,activity_type,tutorial_group,class_date,attendance_code,
-                             confidence,status,source_kind,raw_extraction_json)
-                             VALUES('S2 2026','MGM3782',7,'Tutorial','3','2026-09-08','HIST7',1,'verified','moodle_image','{}')""")
+                             confidence,status,source_kind,raw_extraction_json,source_post_url,source_asset_url,source_asset_id,source_asset_sha256)
+                             VALUES('S2 2026','MGM3782',7,'Tutorial','3','2026-09-08','HIST7',1,'verified','moodle_image','{}',%s,%s,%s,%s)""",
+                          (source['post_url'], source['source_url'], source['id'], source['sha256']))
         result = get_my_attendance_codes(self.conn, 7, now=now)
         mine = next(c for c in result['courses'] if c['course_code']=='MGM3782')
         self.assertEqual((result['week'], result['current_week'], result['model_calls']), (7, 9, 0))
@@ -280,6 +295,15 @@ class PipelineDatabaseTests(unittest.TestCase):
         self.assertEqual(vision.calls, [])
         row = self.conn.execute('SELECT extraction_status, extraction_error FROM attendance_assets WHERE id=%s', (aid,)).fetchone()
         self.assertEqual((row['extraction_status'], row['extraction_error']), ('superseded', 'skipped:past_week'))
+        # A historical-week read still requires live support. Retiring that
+        # support must preserve the fact and receipts while removing verification.
+        self.conn.execute("UPDATE attendance_assets SET extraction_status='superseded' WHERE id=%s", (source['id'],))
+        stale = get_my_attendance_codes(self.conn, 7, now=now)
+        stale_mine = next(c for c in stale['courses'] if c['course_code']=='MGM3782')
+        self.assertEqual((stale['week'], stale['current_week'], stale['model_calls']), (7, 9, 0))
+        self.assertEqual((stale_mine['state'], stale_mine['attendance_code']), ('extraction_ambiguous', None))
+        self.assertEqual(self.codes('MGM3782')[0]['attendance_code'], 'HIST7')
+        self.assertEqual(vision.calls, [])
 
     def test_open_moodle_login_alert_is_surfaced_until_resolved(self):
         from attendance.query import get_my_attendance_codes, render_table
@@ -301,12 +325,15 @@ class PipelineDatabaseTests(unittest.TestCase):
         self.assertIsNone(get_my_attendance_codes(self.conn, 8)['moodle_login_alert'])
 
     def test_my_attendance_codes_view_only_returns_my_verified_groups(self):
+        sources = {}
         def code(course, group, value, status='verified', week=7):
+            source = self.extracted_source(course, f'view-{course}-{group}', week, tiny_png(120 + len(sources)))
+            sources[(course, group)] = source
             self.conn.execute(
                 """INSERT INTO attendance_codes(teaching_period,course_code,week,activity_type,tutorial_group,class_date,attendance_code,
-                     confidence,status,source_kind,raw_extraction_json)
-                   VALUES('S2 2026',%s,%s,'Tutorial',%s,'2026-09-10',%s,1,%s,'moodle_image','{}')""",
-                (course, week, group, value, status))
+                     confidence,status,source_kind,raw_extraction_json,source_post_url,source_asset_url,source_asset_id,source_asset_sha256)
+                   VALUES('S2 2026',%s,%s,'Tutorial',%s,'2026-09-10',%s,1,%s,'moodle_image','{}',%s,%s,%s,%s)""",
+                (course, week, group, value, status, source['post_url'], source['source_url'], source['id'], source['sha256']))
         code('MKW1120', '10', '77REK')
         code('MKW1120', '12', 'Z3M2F')
         code('MKW1120', '20', 'YZ2M2')
@@ -318,6 +345,13 @@ class PipelineDatabaseTests(unittest.TestCase):
                          [('MGM3782', '3', 'UZ4Z4'), ('MKW1120', '10', '77REK')])
         comment = self.conn.execute("SELECT obj_description('attendance_codes'::regclass) AS c").fetchone()['c']
         self.assertIn('my_attendance_codes', comment)
+        self.conn.execute("UPDATE attendance_assets SET extraction_status='superseded' WHERE id=%s", (sources[('MKW1120', '10')]['id'],))
+        current = self.conn.execute('SELECT course_code, tutorial_group, attendance_code FROM my_attendance_codes WHERE week=7 ORDER BY course_code').fetchall()
+        self.assertEqual([(r['course_code'], r['tutorial_group'], r['attendance_code']) for r in current], [('MGM3782', '3', 'UZ4Z4')])
+        self.conn.execute("UPDATE attendance_codes SET source_asset_sha256='fixture-mismatched-hash' WHERE course_code='MGM3782' AND tutorial_group='3'")
+        self.assertEqual(self.conn.execute('SELECT * FROM my_attendance_codes WHERE week=7').fetchall(), [])
+        self.assertEqual(self.conn.execute('SELECT count(*) AS n FROM attendance_codes').fetchone()['n'], 6)
+
 
 
 class DirectUrlTests(unittest.TestCase):

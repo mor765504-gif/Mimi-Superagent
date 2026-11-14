@@ -120,7 +120,7 @@ test("T4: resource_unreadable row refetched into pending wakes once", async () =
 test("T4: upsert returns the resulting fetch and extraction status", async () => {
   const client = fakeClient({ id: 1, inserted: true, fetch_status: "fetched", extraction_status: "pending" });
   await upsertAsset(client, asset());
-  assert.match(client.calls[0].sql, /RETURNING id, \(xmax = 0\) AS inserted, fetch_status, extraction_status/);
+  assert.match(client.calls.find(c => /INSERT INTO attendance_assets/.test(c.sql)).sql, /RETURNING id, \(xmax = 0\) AS inserted, fetch_status, extraction_status/);
 });
 
 test('G5 injected HTTP forum failure is an error while other forums continue', async () => {

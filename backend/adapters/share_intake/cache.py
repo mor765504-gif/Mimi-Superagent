@@ -212,7 +212,9 @@ class SnapshotStore:
                 try:
                     meta = json.loads((path / "meta.json").read_text(encoding="utf-8"))
                     created = datetime.fromisoformat(meta["created_at"])
-                except (OSError, ValueError, KeyError, TypeError):
+                    if created.tzinfo is None:
+                        raise ValueError("created_at must include a timezone")
+                except (OSError, ValueError, KeyError, TypeError, RecursionError):
                     created = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
                 expired = now - created >= SNAPSHOT_TTL
                 if not expired:

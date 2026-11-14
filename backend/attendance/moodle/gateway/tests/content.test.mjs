@@ -95,7 +95,7 @@ test('first read auth failure is not empty and missing content container is part
 });
 test('EvidenceRef maps through actual capability/v1 MaterialRef type',async () => {
   const {readObject}=await api(); const result=await readObject(fakeTransport({'page:904':page('page',`${baseUrl}mod/page/view.php?id=904`)}),ref('page',904));
-  const check=spawnSync(`${homedir()}/.hermes/hermes-agent/venv/bin/python`,['-c','import json,sys; from adapters.capability_contracts import moodle_evidence_ref_to_material_ref; print(json.dumps([moodle_evidence_ref_to_material_ref(e).to_dict() for e in json.load(sys.stdin)]))'],{input:JSON.stringify(result.evidence),encoding:'utf8',env:{...process.env,PYTHONDONTWRITEBYTECODE:'1',PYTHONPATH:'core:.'}});
+  const check=spawnSync(process.env.ATTENDANCE_TEST_PYTHON ?? `${homedir()}/.hermes/hermes-agent/venv/bin/python`,['-c','import json,sys; from adapters.capability_contracts import moodle_evidence_ref_to_material_ref; print(json.dumps([moodle_evidence_ref_to_material_ref(e).to_dict() for e in json.load(sys.stdin)]))'],{input:JSON.stringify(result.evidence),encoding:'utf8',env:{...process.env,PYTHONDONTWRITEBYTECODE:'1',PYTHONPATH:'core:.'}});
   assert.equal(check.status,0,check.stderr); const materials=JSON.parse(check.stdout); assert.equal(materials.length,1); assert.equal(materials[0].blob_ref,result.evidence[0].blob_ref);
 });
 

@@ -428,7 +428,8 @@ class ShareIntake:
         if refusal:
             return {"status": "refused", "reason": refusal, "message": self.REFUSALS[refusal], "results": []}
         by_id = {p["proposal_id"]: p for p in pset["proposals"]}
-        ids = list(proposal_ids) if proposal_ids else [p["proposal_id"] for p in pset["proposals"] if p["recommended"]]
+        ids = (list(proposal_ids) if proposal_ids is not None else
+               [p["proposal_id"] for p in pset["proposals"] if p["recommended"]])
         if any(i not in by_id for i in ids):
             return {"status": "refused", "reason": "unknown_ids", "message": self.REFUSALS["unknown_ids"], "results": []}
         if any(not by_id[i]["applicable"] for i in ids):

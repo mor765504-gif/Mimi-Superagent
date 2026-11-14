@@ -100,6 +100,7 @@ def send_message(approved, text, *, target, workdir_ref, approval_port, job_stor
             or not all(isinstance(value, str) and value.strip() for value in (text, target, workdir_ref))
             or not isinstance(approved.get('action_id'), str) or not approved['action_id']):
         return _failure('failed', 'invalid_text_payload')
+    approved = dict(approved)  # Keep the original action and expiry across host callbacks.
     expiry = approved['expires_at']
     if type(expiry) not in (int, float) or not math.isfinite(expiry):
         return _failure('needs_authorization', 'approval_invalid')
@@ -127,22 +128,42 @@ def send_message(approved, text, *, target, workdir_ref, approval_port, job_stor
         ready = client.preflight('send')
         if ready.status != 'ok':
             return ready
-        # Token refresh and waiting for the action lock may outlive the approval.
-        try:
-            latest = approval_port.verify(approved['action_id'], digest)
-            if (not isinstance(latest, Mapping) or latest.get('approved') is not True
-                    or latest.get('binding_hash') != digest or latest.get('expires_at') != expiry
-                    or latest.get('kind') not in ('explicit', 'standing') or clock() >= expiry):
-                return _failure('needs_authorization', 'approval_invalid')
-        except Exception:
-            return _failure('needs_authorization', 'approval_unavailable')
+
+        def verify_dispatch(parameters):
+            try:
+                if not isinstance(parameters, Mapping) or set(parameters) != {'text', 'target', 'workdir_ref'}:
+                    return _failure('needs_authorization', 'approval_binding_mismatch')
+                actual_digest = message_body_hash(parameters['text'], parameters['target'],
+                                                  parameters['workdir_ref'], expiry)
+                if actual_digest != digest:
+                    return _failure('needs_authorization', 'approval_binding_mismatch')
+                latest = approval_port.verify(approved['action_id'], digest)
+                if (not isinstance(latest, Mapping) or latest.get('approved') is not True
+                        or latest.get('binding_hash') != digest or latest.get('expires_at') != expiry
+                        or latest.get('kind') not in ('explicit', 'standing') or clock() >= expiry):
+                    return _failure('needs_authorization', 'approval_invalid')
+            except Exception:
+                return _failure('needs_authorization', 'approval_unavailable')
+            return None
+
+        denied = verify_dispatch(dict(text=text, target=target, workdir_ref=workdir_ref))
+        if denied is not None:
+            return denied
         attempt_id = uuid.uuid4().hex
         job = ProviderJob(approved['action_id'], attempt_id, None, 'workbuddy', None, 'unknown', (), ())
         attempt = Attempt(approved['action_id'], job, expected_artifact_refs=tuple(expected))
         with job_store.attempt_lock(attempt_id):
             job_store.save(attempt)  # Before external I/O; a crash here is an unknown submission.
             try:
-                result = client._send_message(text, target=target, workdir_ref=workdir_ref)
+                dispatch = getattr(client, '_send_approved_message', None)
+                if dispatch is not None:
+                    result = dispatch(text, target=target, workdir_ref=workdir_ref,
+                                      before_send=verify_dispatch)
+                else:
+                    # Older injected clients own their internals. Check at their public port boundary.
+                    result = verify_dispatch(dict(text=text, target=target, workdir_ref=workdir_ref))
+                    if result is None:
+                        result = client._send_message(text, target=target, workdir_ref=workdir_ref)
             except Exception:
                 result = _failure('unknown', 'provider_response_unknown')
             message_id = result.data.get('message_id') if isinstance(result.data, Mapping) else None

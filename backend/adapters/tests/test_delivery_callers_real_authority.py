@@ -82,6 +82,10 @@ class RealAuthorityFixture(unittest.TestCase):
         class Connection:
             def __init__(self):
                 self.output = io.BytesIO()
+                self.timeouts = []
+
+            def settimeout(self, timeout):
+                self.timeouts.append(timeout)
 
             def makefile(self, *args, **kwargs):
                 return io.BytesIO(('GET ' + path + ' HTTP/1.0\r\n'
@@ -98,6 +102,7 @@ class RealAuthorityFixture(unittest.TestCase):
         with patch.object(download_server, 'download_response',
                           side_effect=AssertionError('legacy fallback')):
             handler(connection, ('127.0.0.1', 1234), object())
+        self.assertEqual(connection.timeouts, [download_server.DOWNLOAD_WRITE_TIMEOUT_S])
         return connection.output.getvalue()
 
     def assert_http(self, path, status, *, context=None):
