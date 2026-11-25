@@ -42,9 +42,13 @@ def memory_payload_digest(operation: str, payload: dict, *, owner_ref: str, scop
     """
     fields = {'subject_key': payload['subject_key']}
     if operation == 'upsert_context':
-        fields.update(summary=payload['summary'], domain=None, lifecycle='active',
-                      importance='medium', valid_until=None,
-                      source='hermes:mimi_memory', source_ref=None)
+        fields.update(summary=payload['summary'],
+                      domain=payload.get('domain') or None,
+                      lifecycle=payload.get('lifecycle') or 'active',
+                      importance=payload.get('importance') or 'medium',
+                      valid_until=payload.get('valid_until') or None,
+                      source=payload.get('source') or 'hermes:mimi_memory',
+                      source_ref=payload.get('source_ref') or None)
     revision = payload.get('expected_scope_revision')
     normalized = dict(operation=operation, payload=fields,
                       expected_version=payload.get('expected_version'),

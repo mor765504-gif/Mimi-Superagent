@@ -114,6 +114,27 @@ EDITS = [('        gateway_session_key, key_err = self._parse_session_key_header
   'cwd=ui26_native_turn.cwd or "") if ui26_native_turn else {}))  # ui26-native-turn-v1\n')]
 
 
+MEMORY_CALL = '            return provider.handle_tool_call(tool_name, args, **kwargs)'
+MEMORY_CALL_WITH_EVIDENCE = """            if provider.name == 'mimi_memory' and tool_name in ('mimi_memory_remember', 'mimi_memory_recall'):
+                from ui26_message_identity import memory_evidence_for  # ui26-memory-evidence-v1
+                evidence = memory_evidence_for(self)
+                if evidence is not None:
+                    kwargs['memory_evidence'] = evidence
+            return provider.handle_tool_call(tool_name, args, **kwargs)"""
+
+
+def patch_memory_manager(source):
+    if '# ui26-memory-evidence-v1' in source:
+        if source.count(MEMORY_CALL_WITH_EVIDENCE) != 1 or source.count('# ui26-memory-evidence-v1') != 1:
+            raise ValueError('changed_native_memory_evidence_seam')
+        return source
+    if source.count(MEMORY_CALL) != 1:
+        raise ValueError('missing_native_memory_evidence_seam')
+    updated = source.replace(MEMORY_CALL, MEMORY_CALL_WITH_EVIDENCE, 1)
+    compile(updated, 'agent/memory_manager.py', 'exec')
+    return updated
+
+
 def unpatch(source):
     if MARK not in source:
         return source
@@ -147,10 +168,16 @@ def install(root):
     source = patched_source(path.read_text())
     runs_path = root / 'gateway/platforms/api_server_runs.py'
     runs = patched_runs_source(runs_path.read_text())
+    manager_path = root / 'agent/memory_manager.py'
+    manager = patch_memory_manager(manager_path.read_text())
+    identity = Path(__file__).with_name('ui26_message_identity.py').read_text()
+    compile(identity, 'ui26_message_identity.py', 'exec')
     helper = Path(__file__).with_name('ui26_native_turn.py').read_text()
     compile(helper, 'ui26_native_turn.py', 'exec')
     path.write_text(source)
     runs_path.write_text(runs)
+    manager_path.write_text(manager)
+    (root / 'ui26_message_identity.py').write_text(identity)
     (root / 'ui26_native_turn.py').write_text(helper)
 
 

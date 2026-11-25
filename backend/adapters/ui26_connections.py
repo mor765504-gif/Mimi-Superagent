@@ -20,6 +20,31 @@ from urllib.error import HTTPError, URLError
 
 SOURCE_IDS = ('wecom', 'zotero', 'bilibili', 'gmail', 'calendar')
 STALE_AFTER_S = 300
+CONNECTION_STATES = (
+    'UNCONFIGURED',
+    'AUTH_REQUIRED',
+    'AUTHORIZED',
+    'EXPIRED',
+    'REVOKED',
+    'ERROR',
+    'DISABLED',
+)
+OFFICIAL_SHARED_AUTH_PROVIDERS = {
+    'google': frozenset({'gmail', 'calendar'}),
+}
+MANUAL_FALLBACK_URLS = {
+    'wecom': 'mimi://settings/connections/wecom',
+    'zotero': 'mimi://settings/connections/zotero',
+    'bilibili': 'mimi://settings/connections/bilibili',
+    'gmail': 'mimi://settings/connections/google',
+    'calendar': 'mimi://settings/connections/google',
+    'tencent_docs': 'mimi://settings/connections/tencent_docs',
+    'tencent_cos': 'mimi://settings/connections/tencent_cos',
+    'feishu': 'mimi://settings/connections/feishu',
+    'github': 'mimi://settings/connections/github',
+    'youtube': 'mimi://settings/connections/youtube',
+    'web_search': 'mimi://settings/connections/web_search',
+}
 REPAIR_HINTS = {
     'wecom': '在宿主核对当前 profile 的机器人凭据与原有 Hermes 网关，然后重试连接。',
     'zotero': '在宿主选择可读的 Zotero 文献库；本入口保持只读，然后回读。',
@@ -529,3 +554,172 @@ class ConnectionService:
             if not status['full_ready'] or permission not in status['permissions']:
                 raise ConnectionError(status['reason'] or 'source_not_executable', 403)
             return self.sources[scope][source], status
+
+
+def _epoch_from_iso(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except ValueError:
+        return None
+
+
+def get_connection_status(
+    provider_id,
+    *,
+    service=None,
+    identity=None,
+    registry=None,
+    disabled=False,
+    shared_auth_provider=None,
+    manual_fallback_url=None,
+):
+    """Return SEAM-04 shared auth state query for a provider.
+
+    Shared auth is merged ONLY when the upstream provider officially supports
+    shared auth scopes (OFFICIAL_SHARED_AUTH_PROVIDERS), while preserving
+    separate per-consumer receipts and manual fallback paths.
+    """
+    if not isinstance(provider_id, str) or not provider_id.strip():
+        raise ValueError('provider_id_invalid')
+    fallback = manual_fallback_url if manual_fallback_url is not None else MANUAL_FALLBACK_URLS.get(provider_id)
+    records = registry if isinstance(registry, dict) else {}
+    own = records.get(provider_id) if isinstance(records.get(provider_id), dict) else {}
+    receipt_ref = own.get('receipt_ref')
+    last_verified_at = _epoch_from_iso(own.get('last_verified_at'))
+
+    if disabled:
+        return {
+            'provider_id': provider_id,
+            'state': 'DISABLED',
+            'receipt_ref': receipt_ref,
+            'manual_fallback_url': fallback,
+            'last_verified_at': last_verified_at,
+        }
+
+    if service is not None and identity is not None and provider_id in SOURCE_IDS:
+        try:
+            scope = service._scope(identity, provider_id, 'read')
+            with service.store._lock:
+                status = service._status(scope, provider_id)
+            ts = _epoch_from_iso(status.get('last_verified'))
+            reason = str(status.get('reason') or '')
+            if status.get('full_ready') is True:
+                state = 'AUTHORIZED'
+            elif 'revoked' in reason:
+                state = 'REVOKED'
+            elif 'expired' in reason:
+                state = 'EXPIRED'
+            elif status.get('configured') is not True:
+                state = 'UNCONFIGURED'
+            elif status.get('authorized') is not True:
+                state = 'AUTH_REQUIRED'
+            else:
+                state = 'ERROR'
+            return {
+                'provider_id': provider_id,
+                'state': state,
+                'receipt_ref': receipt_ref or status.get('binding_target'),
+                'manual_fallback_url': fallback,
+                'last_verified_at': ts if ts is not None else last_verified_at,
+            }
+        except ConnectionError as exc:
+            err_state = 'AUTH_REQUIRED' if exc.status in (401, 403) else 'ERROR'
+            return {
+                'provider_id': provider_id,
+                'state': err_state,
+                'receipt_ref': receipt_ref,
+                'manual_fallback_url': fallback,
+                'last_verified_at': last_verified_at,
+            }
+
+    state = own.get('state') if own.get('state') in CONNECTION_STATES else 'UNCONFIGURED'
+    # Official-only shared auth merge when consumer is not directly authorized/revoked.
+    if (
+        state in ('UNCONFIGURED', 'AUTH_REQUIRED')
+        and isinstance(shared_auth_provider, str)
+        and provider_id in OFFICIAL_SHARED_AUTH_PROVIDERS.get(shared_auth_provider, ())
+    ):
+        upstream = records.get(shared_auth_provider)
+        if isinstance(upstream, dict) and upstream.get('official_shared_auth') is True:
+            upstream_state = upstream.get('state')
+            if upstream_state in ('AUTHORIZED', 'EXPIRED', 'REVOKED'):
+                state = upstream_state
+                if receipt_ref is None and isinstance(upstream.get('receipt_ref'), str):
+                    receipt_ref = f"{provider_id}:{upstream['receipt_ref']}"
+                if last_verified_at is None:
+                    last_verified_at = _epoch_from_iso(upstream.get('last_verified_at'))
+
+    return {
+        'provider_id': provider_id,
+        'state': state,
+        'receipt_ref': receipt_ref,
+        'manual_fallback_url': fallback,
+        'last_verified_at': last_verified_at,
+    }
+
+
+def merge_provider_auth(
+    registry,
+    *,
+    source_provider,
+    target_provider,
+    shared_provider,
+    official_support=False,
+    consumer_receipt_ref=None,
+):
+    """Merge auth across providers ONLY when officially supported, keeping separate receipts."""
+    if not isinstance(registry, dict):
+        raise ValueError('auth_registry_invalid')
+    allowed = OFFICIAL_SHARED_AUTH_PROVIDERS.get(shared_provider, ())
+    if not official_support or source_provider not in allowed or target_provider not in allowed:
+        raise ValueError('shared_auth_not_officially_supported')
+    source_rec = registry.get(source_provider)
+    if not isinstance(source_rec, dict) or source_rec.get('state') != 'AUTHORIZED':
+        raise ValueError('source_provider_not_authorized')
+    source_receipt = source_rec.get('receipt_ref')
+    target_receipt = consumer_receipt_ref or f"{target_provider}:{source_receipt or 'shared'}"
+    if source_receipt is not None and target_receipt == source_receipt:
+        target_receipt = f"{target_provider}:{source_receipt}"
+    now_ts = utcnow().timestamp()
+    registry[shared_provider] = {
+        'state': 'AUTHORIZED',
+        'official_shared_auth': True,
+        'receipt_ref': source_receipt,
+        'last_verified_at': source_rec.get('last_verified_at', now_ts),
+    }
+    registry[target_provider] = {
+        'state': 'AUTHORIZED',
+        'shared_auth_provider': shared_provider,
+        'receipt_ref': target_receipt,
+        'manual_fallback_url': MANUAL_FALLBACK_URLS.get(target_provider),
+        'last_verified_at': source_rec.get('last_verified_at', now_ts),
+    }
+    return registry[target_provider]
+
+
+def revoke_provider_auth(registry, provider_id, *, shared_provider=None, revoke_shared=False):
+    """Mark provider (and optionally officially shared consumers) REVOKED while keeping receipts."""
+    if not isinstance(registry, dict):
+        raise ValueError('auth_registry_invalid')
+    targets = [provider_id]
+    if revoke_shared and isinstance(shared_provider, str) and shared_provider in OFFICIAL_SHARED_AUTH_PROVIDERS:
+        if shared_provider in registry and isinstance(registry[shared_provider], dict):
+            registry[shared_provider] = dict(registry[shared_provider], state='REVOKED')
+        for member in OFFICIAL_SHARED_AUTH_PROVIDERS[shared_provider]:
+            if member not in targets and isinstance(registry.get(member), dict):
+                targets.append(member)
+    for target in targets:
+        existing = registry.get(target) if isinstance(registry.get(target), dict) else {}
+        registry[target] = dict(
+            existing,
+            state='REVOKED',
+            manual_fallback_url=existing.get('manual_fallback_url') or MANUAL_FALLBACK_URLS.get(target),
+        )
+    return registry[provider_id]

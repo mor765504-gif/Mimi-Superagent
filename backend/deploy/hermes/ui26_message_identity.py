@@ -3,8 +3,12 @@
 I0 applies patched_sources() to an isolated pinned Hermes source tree and copies
 this module to its root. No import side effects, installation or runtime patching.
 """
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+import hashlib
 import json
+import re
 
 MARK = '# ui26-chat-identity-v1'
 META = 'ui26_chat_identity_v1'
@@ -77,6 +81,168 @@ def project_identity(message):
         or not all(isinstance(link.get(k), str) and link[k] for k in ('origin_session_id','run_id','stream_message_id'))):
         return {}
     return {'native_message_identity':dict(link)}
+
+
+# Opaque Core source_ref, containing only the operation, native row, span and
+# a commitment. Authority always comes from the current signed native route.
+_MEMORY_ORIGIN = 'ui26_signed_user_source_v1'
+_MEMORY_EVIDENCE = ContextVar('ui26_current_memory_evidence', default=None)
+_MEMORY_REF = re.compile(
+    r'mimi-native-user:v1:(turn_[0-9a-f]{32})\.([1-9][0-9]{0,18})\.'
+    r'([0-9a-f]{1,8})-([0-9a-f]{1,3})\.([0-9a-f]{64})'
+)
+
+
+def user_text_digest(body):
+    """Only ordinary text in the signed native request can anchor a memory."""
+    value = (body.get('message') or body.get('input')) if isinstance(body, dict) else None
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return hashlib.sha256(value.encode()).hexdigest()
+    except UnicodeEncodeError:
+        # Hermes may sanitize an unpaired surrogate before persisting this message.
+        return None
+
+
+@contextmanager
+def memory_evidence_scope(agent, binding):
+    """Unsigned/nested calls mask the parent; unrelated Python contexts share no capability."""
+    port = NativeMessageEvidence(agent, binding) if binding is not None else None
+    token = _MEMORY_EVIDENCE.set(port)
+    try:
+        yield port
+    finally:
+        _MEMORY_EVIDENCE.reset(token)
+
+
+def memory_evidence_for(manager):
+    port = _MEMORY_EVIDENCE.get()
+    if (port is not None and getattr(port.agent, '_memory_manager', None) is manager
+            and port.binding.is_current()):
+        return port
+    return None
+
+
+class NativeMessageEvidence:
+    """Read only one exact SessionDB user row, through an admitted UI26 operation."""
+
+    def __init__(self, agent, binding):
+        self.agent = agent
+        self.binding = binding
+
+    def _current(self, profile):
+        if _MEMORY_EVIDENCE.get() is not self or not self.binding.is_current():
+            return None
+        descriptor = self.binding.validate()
+        if (descriptor['operation_id'] == self.binding.operation_id
+                and (descriptor['principal'], descriptor['core_profile']) == tuple(self.binding.scope)
+                and descriptor['hermes_profile'] == profile
+                and descriptor['effective_native_sid'] == self.agent.session_id
+                and descriptor['state'] == 'admitted'):
+            return descriptor
+        return None
+
+    def _row(self, row_id, source):
+        # A source may have been hidden, compacted, edited or deleted since capture.
+        # Use the existing, profile-bound native database; never open a path from a ref.
+        row = self.agent._session_db._read_one(
+            "SELECT m.id,m.session_id,m.content,m.display_metadata FROM messages m JOIN sessions s ON s.id=m.session_id "
+            "WHERE m.id=? AND m.session_id IN (?,?) AND m.role='user' AND m.active=1 AND m.compacted=0 "
+            "AND COALESCE(m.display_kind,'')='' AND s.source='api_server' "
+            "AND (s.user_id IS NULL OR s.user_id IN (?,?)) "
+            "AND (s.profile_name IS NULL OR s.profile_name IN (?,?))",
+            (row_id, source['native_sid'], source['effective_native_sid'], source['principal'],
+             self.binding.owner, source['core_profile'], source['hermes_profile']))
+        if row and isinstance(row['content'], str):
+            return row
+        return None
+
+    def _bind_source(self, row, source):
+        # Reuse the native row's display metadata, without writing plaintext or
+        # creating another transcript. This marker associates the specific signed
+        # operation with its actual admitted row, even if Core/agent restarts.
+        marker = {'operation_id': source['operation_id'], 'text_digest': self.binding.user_text_digest}
+        def mark(conn):
+            current = conn.execute(
+                "SELECT display_metadata FROM messages WHERE id=? AND session_id=? "
+                "AND role='user' AND active=1 AND compacted=0 AND COALESCE(display_kind,'')='' AND content=?",
+                (row['id'], row['session_id'], row['content'])).fetchone()
+            if current is None:
+                return False
+            metadata = json.loads(current['display_metadata'] or '{}')
+            if not isinstance(metadata, dict):
+                return False
+            if _MEMORY_ORIGIN in metadata:
+                return metadata[_MEMORY_ORIGIN] == marker
+            metadata[_MEMORY_ORIGIN] = marker
+            conn.execute('UPDATE messages SET display_metadata=? WHERE id=?',
+                         (json.dumps(metadata), row['id']))
+            return True
+        return self.agent._session_db._execute_write(mark)
+
+    @staticmethod
+    def _ref(owner_ref, scope, summary, source, row, start, length):
+        operation = source['operation_id']
+        fields = [owner_ref, scope, summary, source['principal'], source['core_profile'],
+                  source['hermes_profile'], source['route_id'], operation,
+                  row['session_id'], row['id'], row['content'], start, length]
+        seal = hashlib.sha256(json.dumps(fields, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()
+        return f"mimi-native-user:v1:{operation}.{row['id']}.{start:x}-{length:x}.{seal}"
+
+    def capture(self, *, owner_ref, scope, profile, summary, source_quote=None):
+        from agent.context_compressor import _DB_PERSISTED_MARKER
+        source = self._current(profile)
+        message = getattr(self.agent, '_ui26_user_message', None)
+        identity = getattr(self.agent, '_ui26_identity_context', None)
+        quote = summary if source_quote is None else source_quote
+        if (source is None or not self.binding.user_text_digest or not isinstance(identity, dict)
+                or identity.get('origin_session_id') != source['native_sid']
+                or not isinstance(message, dict) or message.get('role') != 'user'
+                or not message.get(_DB_PERSISTED_MARKER) or type(message.get('_row_id')) is not int
+                or not isinstance(quote, str) or not quote.strip() or len(quote) > 500):
+            return None
+        row = self._row(message['_row_id'], source)
+        if (row is None or row['session_id'] != self.agent.session_id
+                or hashlib.sha256(row['content'].encode()).hexdigest() != self.binding.user_text_digest):
+            return None
+        start = row['content'].find(quote)
+        if (start < 0 or start > 0xffffffff or row['content'].find(quote, start + 1) >= 0
+                or not self._bind_source(row, source)
+                or self._current(profile) is None):
+            return None
+        return self._ref(owner_ref, scope, summary, source, row, start, len(quote))
+
+    def resolve(self, *, owner_ref, scope, profile, source_ref, summary):
+        match = _MEMORY_REF.fullmatch(source_ref) if isinstance(source_ref, str) else None
+        if not match or self._current(profile) is None:
+            return None
+        operation, number, offset, size, _ = match.groups()
+        row_id, start, length = int(number), int(offset, 16), int(size, 16)
+        if not (1 <= row_id < 2**63 and 1 <= length <= 500):
+            return None
+        source = self.binding.client.call(self.binding.scope, 'validate', operation_id=operation)
+        if (source['operation_id'] != operation or source['hermes_profile'] != profile
+                or (source['principal'], source['core_profile']) != tuple(self.binding.scope)):
+            return None
+        row = self._row(row_id, source)
+        if (row is None or start + length > len(row['content'])
+                or self._ref(owner_ref, scope, summary, source, row, start, length) != source_ref):
+            return None
+        content = row['content']
+        metadata = json.loads(row['display_metadata'] or '{}')
+        if (not isinstance(metadata, dict) or metadata.get(_MEMORY_ORIGIN) != {
+                'operation_id': operation, 'text_digest': hashlib.sha256(content.encode()).hexdigest()}):
+            return None
+        # Preserve nearby qualifications, negations and the full ordinary short turn.
+        left = max(0, min(start - (700 - length) // 2, len(content) - 700))
+        result = dict(role='user', verification='excerpt_matched', excerpt=content[left:left + 700],
+                      matched_quote=content[start:start + length])
+        # Recheck origin and requester after reading. A revoked route cannot release old text.
+        self.binding.client.call(self.binding.scope, 'validate', operation_id=operation)
+        if self._current(profile) is None or self._row(row_id, source) != row:
+            return None
+        return result
 
 
 def _edit(source, edits, filename):

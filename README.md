@@ -4,7 +4,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-> Current candidate, not a finished release. The merged RC and source-promotion work do not establish installation or production acceptance. See [publication boundaries](docs/PUBLICATION.md) and the authoritative [current project state](https://github.com/mor765504-gif/assisthub/blob/71662538bc6368b42fa486ea05ffdc983f2e9d60/docs/program/NEXT.md).
+> Current candidate, not a finished release. The merged RC and source-promotion work do not establish installation or production acceptance. See [publication boundaries](docs/PUBLICATION.md) and the authoritative [current project state](https://github.com/mor765504-gif/assisthub/blob/8225a72744ce1d6a79a55505433ec2a887a04544/docs/program/NEXT.md).
 
 ![Mimi](frontend/web/assets/mimi/default.png)
 

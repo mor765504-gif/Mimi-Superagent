@@ -1,12 +1,39 @@
-> Private release source snapshot from assisthub `71662538bc6368b42fa486ea05ffdc983f2e9d60`. Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). Root-owned live-parent/A→C evidence belongs to c3, with report-model stream UNKNOWN, and is not a fresh test of this source.
+> Private release source snapshot from assisthub `8225a72744ce1d6a79a55505433ec2a887a04544`. Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). Root-owned live-parent/A→C evidence belongs to c3, with report-model stream UNKNOWN, and is not a fresh test of this source.
 
 # Mimi 当前状态与工作入口
 
-核对日期：2026-11-14。此处是唯一动态项目状态入口；稳定工程规则见根 AGENTS。下方旧章节保留各自日期、原验收范围与失败，不把历史记录自动升级为当前实现或部署。当前全量目标仍在执行。
+核对日期：2026-11-25（保留下方 2026-11-14 及更早历史章节）。此处是唯一动态项目状态入口；稳定工程规则见根 AGENTS。下方旧章节保留各自日期、原验收范围与失败，不把历史记录自动升级为当前实现或部署。当前全量目标仍在执行。
+
+## 2026-11-25 VNext15 · Mimi D0 收敛检查点
+
+- **施工指引与集成分支**：固定指引 `bbd4bcb0a2f470188dfeec007a1e01d05762b46e`（`docs-vnext15-release-convergence-20261124`），集成分支 `integration/vnext15-rc-20261124`（已快进同步至 `origin/integration/vnext15-rc-20261124`；`main` 未改动，未建立 Tag/Release，未推送/修改 `Mimi-Superagent`）。
+- **代码收敛候选 SHA**：`5025d3a3d05d9886a3f150b580111e229fc7c810`（12/12 工作包全部集成并完成 I0 接缝串联，相对基线 RC `f92a12d02`）：
+  - 包合并与 I0 提交：`W06`（`9817c8614` + `dc6c656ec`）、`W01`（`9c7bb976d` + I0 `e41eeb8ef`）、`W03`（`36b17a609`）、`W05`（`6527cd03a` + `e10ce657d` + I0 `1ce88850f`）、`W08`（`00dc19c5e` + I0 `1ce88850f`）、`W02`（`8efe6c9f4`）、`W10`（`724a0b8b3` + I0 `b2833cbb8`）、`S01`（`eb3a6c6b4` + I0 `b2833cbb8`）、`S02`（`8a83b8ac7` + I0 `b2833cbb8`）、`W07`（`3eda8af0d` + I0 `de5c28e33`）、`W09`（`819453881` + I0 `de5c28e33`）、`W04`（`20f06d812` + I0 `5025d3a3d`）。
+  - 单一权威账本：`.build/gb4-t429u-control-20261122-0050HKT/state.sqlite3`（`W01`–`W10`、`S01`、`S02` 全部 `INTEGRATION_READY`，`active_claims=0`，`V15-I0-R2` 保持原状未伪造尝试）。
+- **严格分层结论（严禁混为一谈）**：
+  - `CODE_INTEGRATED`：**12/12 完成**（`SEAM-01`..`SEAM-05` 接缝串联、提取门禁 `--cli-gate` 578 源 / 585 编译文件与包内单测/组件测试全部通过）。
+  - `RC_ACCEPTED`：**`UNVERIFIED`**（不声明整包 RC 已验收通过；零 `PRODUCT_DEFECT`，但受外部前置条件与实时消费限制存在明确缺口）。
+  - `PRODUCTION_ACCEPTED`：**`NOT_RUN`**（未触发任何生产部署或切换）。
+- **Terra Fast（`gpt-6.1-terra` / `service_tier="priority"`）只读独立验收与 C0 非沙盒闭包（`5025d3a3d`）**：
+  - 四席只读回执均已入账（结论均为诚实 `UNVERIFIED`，零 `PRODUCT_DEFECT`）：`T01`（`ev:v15-t01-final-5025d3a3`，`A01/A02/A05`）、`T02`（`ev:v15-t02-final-5025d3a3`，`A03/A04`）、`T03`（`ev:v15-t03-final-5025d3a3`，`A06/A07/A08` 83/83 单元通过 + 宿主机 `node v26.13.0` 与 `/Applications/ego lite.app` `0.6.3.17` 真实发现）、`T04`（`ev:v15-t04-final-5025d3a3`，`A09` Swift `typecheck` 0 + Python 24/24 + `bun test` 25/25；`A10` 7/7；`A11` 合成提取 578 文件，`check_public_extract` 维持 `RC=UNACCEPTED`）。
+  - **C0 非沙盒复验关闭全部环境误报**：在允许本地 Socket 绑定且依赖齐全（`venv-py312` + `venv-w05`、`HERMES_SOURCE`/`MIMI_HERMES_SOURCE`/`MIMI_TEST_HERMES_SOURCE` 指向 `hermes-c07501ec`、`MIMI_TEST_HERMES_PYTHON` 指向 `venv-py312`）的非沙盒宿主机上重跑全部受 Terra 沙盒阻塞套件：`test_backend_ops`、`test_mimi_kernel_heartbeat`（7/7）、`test_seam03`、`test_transport`、`test_evidence`、`test_native_http`（17/17）、`test_public_extract`、`test_school_input_closure`（以上 8 个非 `installed` 套件共 96 项，含 48 subtests）及完整 `test_installed.py`（6/6，含 `InstalledNotificationPayloadTests` 2/2 与 `InstalledConsumerTests` 4/4），合计 102/102 全 PASS；`venv-w05` 隐私网关与独立 CLI 18+6=24/24 PASS；目录外合成提取（578 文件）+ `python -m deploy.mimi_cli chat --help` PASS。
+- **诚实未关闭项（待单独授权/凭证/外部环境后补齐）**：
+  - `BLOCKED_BUDGET`：未配置 `DEEPSEEK_API_KEY`，`A01` 真实付费模型端到端对话、`A03` 真实付费模型自然度对照、`A05` 真实外部 provider wire 脱敏抓包均未发起真实计费请求。
+  - `NOT_RUN` / `UNVERIFIED`：宿主机缺少 `@botiverse/oar` 可执行档与真实登录态（`A07` 真实外部 OAR 委托未运行）；未执行真实交互式 Mac `WKWebView` 窗口、真实 EgoLite 登录会话及真实第三方 OAuth/MCP/付费调用闭环（`A06`/`A08`/`A09`/`A10`/`A11`）。
+- **配对发布仓 `Mimi-Superagent` 晋级就绪状态（未执行）**：
+  - 已只读核对 `sources.lock.json` 仍锁定历史提交 `71662538bc6368b42fa486ea05ffdc983f2e9d60`（12 条 `excluded_source_paths`、6 条 `documentation_overlays`、`visibility="private"`、`layout="paired"`）；待正式授权后方可按此锁定规则从本集成分支发起独立小 PR 晋级，本收敛轮次严禁改动 `Mimi-Superagent`。
+- **回滚命令（不触碰 `main`）**：
+  - 整分支回退至本轮基线 RC：`git branch -f integration/vnext15-rc-20261124 f92a12d02`（远端如需回退须单独授权，禁止未经授权 force-push）。
 
 <a id="current-20261111"></a>
 
 ## 2026-11-14 接续检查点
+
+实验仓[PR467](https://github.com/mor765504-gif/assisthub/pull/467)于2026-11-13 20:13:30 UTC正常合并为`71662538bc6368b42fa486ea05ffdc983f2e9d60`。Root核对文件树`0f9d845eff37e395636633573ca1b81d6aeee988`与已测`6a42da662629246f970f92e7c3d36df2f52506c1`完全一致；固定6a的required、两平台engineering、两平台extract、installed Student、product均PASS。clean main镜像已快进；本次合并没有部署生产。产品仓已于北京时间 11 月 14 日 14:55 合并 [PR #23](https://github.com/mor765504-gif/Mimi-Superagent/pull/23)，`main` 为 `b6d3fcaafb90ea9840ebd4ebe3394a8c81bdade4`。[来源锁](https://github.com/mor765504-gif/Mimi-Superagent/blob/b6d3fcaafb90ea9840ebd4ebe3394a8c81bdade4/sources.lock.json)指向 `71662538`，产品文件树与五项 PR 检查通过的 `176dd86e` 一致。产品主线推送检查及源仓主线推送检查的独立结果见[当日记录](../reports/2026-11-11-audit/continuation-20261114.md#product-source-promotion)。
+
+本次晋级的生产切换为 `NOT_RUN`，尚待生产停稳备份、切换和真实写入后的恢复核验。GenUI 完整前台流程为 `UNVERIFIED`，上次官方模型调用返回 HTTP 402，未到达 U14；M6 实机六场景为 `NOT_RUN`。
+
+本仓库既有`CI_RUNNER_MODE`已由self-hosted临时改为github-hosted并回读确认，用于自托管连续基础设施失败期间的备用路由；不改变测试或保护规则。此前ENOSPC有原日志；6a自动installed失败只观察到checkout阶段中断且日志不可取得，具体原因仍UNKNOWN。恢复self-hosted前需实际核对其容量与checkout运行状况，原值已保留。没有用历史环境失败覆盖托管检查结果。
 
 [当日固定证据](../reports/2026-11-11-audit/continuation-20261114.md)：PR465正常合入main22d（树等于全套CI已通过的305），生产未切换。新e19实际UID994迁移18→42/48blobs/School/旧socket通过，旧18直读42仍不兼容。
 
@@ -65,7 +92,7 @@ Root另完成e19→cf8兼容Core42的实际隔离新写入/重开预检：真实
 | VPS磁盘/CI长尾 | 7b762aa2：已结束job克隆导致空间耗尽；root清理三个完整克隆，增加有界owned checkout回收 | 原Linux UID探测失败已保留；修复后实机UID988的20项通过。实际Linux extraction12/12和installed5/5通过，两个checkout回读已不存在 | runner已恢复online；Core/gateway保持active；服务UID文件fsync/读回与DBquick_check通过，未称生产业务请求已全部复验 |
 | 真实Git产物 | 固定2f43328c及后续c3e05628各自默认政策导出2686文件，不使用policy覆盖 | c3产物外116模块、schema42/30features、HTTP鉴权/任务目标幂等/撤权/重开通过；旧561文件11步离线CLI仍只属2f候选 | 私有候选SEALED_UNAPPROVED，未部署；VPS c3源文件字节不变，子进程生成11个pycache保留后转为只读安装树验证 |
 | GenUI v1.1已采用四包 | 独立分支02963441及后续closure；A/B/C/D单写，尚未整体接受 | D新固定App负载6组event→DOM p95为14.3–18.1ms、active-job p95为1.1–3.5ms；各102事件齐全，预览键盘/拖动及App持续实例有实际证据 | 6组原生rAF间隔均多次patch；实际main.js→ProductRuntime完成模型fixture回合但Core确认409身份冲突；另队列dispose未结算。A/B/C继续修，用户已选当前M6/12核16GiB为交付基准；M2仅为未验证兼容目标，物理IME/触摸仍未验 |
-| 全量审计/提案处置 | [Core](../reports/2026-11-11-audit/core-audit.md)、[runtime](../reports/2026-11-11-audit/runtime-audit.md)、[提案](https://github.com/mor765504-gif/assisthub/blob/71662538bc6368b42fa486ea05ffdc983f2e9d60/docs/reports/2026-11-11-audit/proposals-audit.md) | 固定源码子范围按coverage列明全文/结构/未查；不是对整个仓库或所有当前修复版本的自动验收 | adapters、CLI其余实现/测试、部署/依赖及其他有效方案继续分包；未知部署不补为已上线 |
+| 全量审计/提案处置 | [Core](../reports/2026-11-11-audit/core-audit.md)、[runtime](../reports/2026-11-11-audit/runtime-audit.md)、[提案](../reports/2026-11-11-audit/proposals-audit.md) | 固定源码子范围按coverage列明全文/结构/未查；不是对整个仓库或所有当前修复版本的自动验收 | adapters、CLI其余实现/测试、部署/依赖及其他有效方案继续分包；未知部署不补为已上线 |
 
 独立后续证据（2026-11-11 04:45+08）：CI修复 `a7e65f0b` 已在固定验证分支通过 hosted Linux/macOS extraction各12项和Linux installed5项，零skip，目录回收明确记为供应商VM teardown待执行；自托管清理边界未改。c3产品CI与两平台engineering各231项通过；完整required已结束FAIL：Core缺旧UI pin中的ProfilesHost、School旧metadata假设各1项；School实际receipt边界已修，CI canonical配对修复继续独立验证，不报全CI通过。
 
@@ -254,3 +281,4 @@ D0.3 先前有界进展见 [C0 V55](https://github.com/mor765504-gif/assisthub/b
 [memory-readme]: https://github.com/mor765504-gif/assisthub/blob/12f1e29d93054e84f0dbc9b4ae8993281874e6ff/deploy/hermes/plugins/mimi_memory/README.md
 [legacy-next]: https://github.com/mor765504-gif/assisthub/blob/12f1e29d93054e84f0dbc9b4ae8993281874e6ff/docs/program/NEXT.md
 [legacy-carried]: https://github.com/mor765504-gif/assisthub/blob/12f1e29d93054e84f0dbc9b4ae8993281874e6ff/docs/program/NEXT.md#9-carried-over-from-the-2026-09-29-programme
+

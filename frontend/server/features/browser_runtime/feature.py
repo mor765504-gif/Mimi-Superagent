@@ -66,3 +66,28 @@ def register(app):
         return result
     for op in ('context','open','status','frame','takeover','release','renew','input','disconnect'):
         app.route('POST','/api/features/browser_runtime/'+op)(lambda request,op=op:run(request,op))
+
+    def run_handoff(request, action):
+        auth=request.auth
+        if not auth.get('authenticated') or not text(auth.get('principal')) or not text(auth.get('profile')):
+            raise ApiError(401,'AUTH_REQUIRED','Trusted identity required')
+        b=request.json
+        if request.query or type(b) is not dict: bad()
+        if not text(b.get('handoff_id')) or not text(b.get('session_id')): bad()
+        if not set(b).issubset({'handoff_id','session_id','request_key','user_confirmed'}): bad()
+        if not authorize_session(app,auth,b['session_id']): raise ApiError(403,'BROWSER_DENIED','Browser access denied')
+        service=app.services.get('browser_runtime')
+        if service is None: raise ApiError(503,'BROWSER_UNAVAILABLE','Browser service unavailable')
+        call_payload={'session_id':b['session_id'],'handoff_id':b['handoff_id']}
+        if action=='handoff_resume':
+            call_payload['user_confirmed']=bool(b.get('user_confirmed',True))
+        try:
+            res=service.call(action,call_payload,deepcopy(auth))
+        except Exception as e:
+            status=getattr(e,'status',None); code=getattr(e,'code',None)
+            if type(status) is int and isinstance(code,str): raise ApiError(status,code,'Browser handoff failed') from None
+            raise ApiError(503,'BROWSER_UNAVAILABLE','Browser service unavailable') from None
+        return res
+
+    app.route('POST','/api/features/browser_runtime/handoff/resume')(lambda request:run_handoff(request,'handoff_resume'))
+    app.route('POST','/api/features/browser_runtime/handoff/cancel')(lambda request:run_handoff(request,'handoff_cancel'))

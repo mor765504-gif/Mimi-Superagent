@@ -169,3 +169,83 @@ def build_evidence_pack(task_ref, candidates, policy, *, host_ctx) -> EvidencePa
               'complete' if policy.get('checked_within_scope') is True else 'unknown')
     return EvidencePack(task_ref, tuple(items), tuple(conflicts), tuple(missing),
                         {'status': status, 'scope': policy['scope']}, host_ctx.get('as_of'))
+
+
+def assess_citation_readback(pack, *, url=None, quote=None, keep_params=()):
+    """Verify citations and optional verbatim quotes strictly against an EvidencePack.
+
+    Returns evidence strength matched to actual readback coverage:
+    - 'verified_full': body-read evidence item(s) match (and quote matches if given),
+      zero conflicts/missing items, and coverage.status == 'complete'.
+    - 'verified_partial': body-read evidence item(s) match (and quote matches if given),
+      but coverage is partial/unknown or gaps exist.
+    - 'conflicted': matching item(s) exist, but source revision conflicts affect the pack/URL.
+    - 'snippet_only': no verified read item matches, only body_unread/discovery gap exists.
+    - 'unverified': no verified read item or quote match supports the assertion.
+    """
+    if isinstance(pack, Mapping):
+        pack = EvidencePack.from_dict(dict(pack))
+    elif not isinstance(pack, EvidencePack):
+        raise ValueError('invalid_evidence_pack')
+
+    target_url = canonical_url(url, keep_params=keep_params) if url is not None else None
+    norm_quote = normalized_text(quote) if isinstance(quote, str) and quote.strip() else None
+    if quote is not None and norm_quote is None:
+        raise ValueError('invalid_quote')
+
+    matching_items = []
+    for item in pack.items:
+        item_url = item.material_ref.source_ref.get('url')
+        if target_url is not None:
+            try:
+                if canonical_url(item_url, keep_params=keep_params) != target_url:
+                    continue
+            except ValueError:
+                continue
+        if norm_quote is not None and norm_quote not in normalized_text(item.excerpt):
+            continue
+        matching_items.append(item)
+
+    relevant_conflicts = [
+        c for c in pack.conflicts
+        if target_url is None or c.get('canonical_url') in (None, target_url)
+    ]
+    unread_for_target = False
+    for gap in pack.missing_items:
+        if gap.get('code') != 'body_unread':
+            continue
+        if target_url is None:
+            unread_for_target = True
+            break
+        gap_url = (gap.get('source_ref') or {}).get('url')
+        if gap_url:
+            try:
+                if canonical_url(gap_url, keep_params=keep_params) == target_url:
+                    unread_for_target = True
+                    break
+            except ValueError:
+                pass
+
+    coverage_status = pack.coverage.get('status', 'unknown')
+    if not matching_items:
+        strength = 'snippet_only' if (unread_for_target and norm_quote is None) else 'unverified'
+    elif relevant_conflicts:
+        strength = 'conflicted'
+    elif coverage_status == 'complete' and not pack.missing_items and not pack.conflicts:
+        strength = 'verified_full'
+    else:
+        strength = 'verified_partial'
+
+    return {
+        'strength': strength,
+        'verified': strength in ('verified_full', 'verified_partial'),
+        'citation_urls': sorted({
+            item.material_ref.source_ref.get('url')
+            for item in matching_items
+            if isinstance(item.material_ref.source_ref.get('url'), str)
+        }),
+        'matched_locators': [dict(item.locator) for item in matching_items if item.locator is not None],
+        'coverage_status': coverage_status,
+        'gaps': list(pack.missing_items),
+        'conflicts': list(relevant_conflicts),
+    }

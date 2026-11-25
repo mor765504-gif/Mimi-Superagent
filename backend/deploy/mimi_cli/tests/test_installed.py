@@ -641,6 +641,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'deploy/hermes/plugins/mimi_orchestration/executor_router.py',
             'deploy/hermes/plugins/mimi_orchestration/process_bridge.py',
             'deploy/hermes/plugins/mimi_orchestration/inference_port.py',
+            'deploy/hermes/plugins/mimi_orchestration/oar_adapter.py',
             'deploy/mimi_cli/mimi_execution.py',
             'deploy/hermes/plugins/mimi_orchestration/plugin.yaml',
             'deploy/hermes/plugins/mimi_orchestration/runtime.py',
@@ -721,6 +722,13 @@ class InstalledConsumerTests(unittest.TestCase):
             'deploy/hermes/plugins/mimi_tavern/engine.py',
             'deploy/hermes/plugins/mimi_tavern/state.py',
             'deploy/hermes/plugins/mimi_tavern/lorebook.py',
+            'deploy/hermes/plugins/mimi_tavern/expression.py',
+            'deploy/hermes/plugins/mimi_tavern/interaction.py',
+            'deploy/hermes/plugins/mimi_tavern/memory_port.py',
+            'deploy/hermes/privacy_gateway/__init__.py',
+            'deploy/hermes/privacy_gateway/adapters.py',
+            'deploy/hermes/privacy_gateway/gateway.py',
+            'deploy/hermes/privacy_gateway/seam01.py',
             'deploy/hermes/plugins/mimi_capabilities/plugin.yaml',
             'deploy/hermes/plugins/mimi_capabilities/policy.py',
             'deploy/hermes/plugins/mimi_capabilities/__init__.py',
@@ -835,7 +843,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'deploy/hermes/plugins/mimi_skills/__init__.py',
             'deploy/hermes/plugins/mimi_skills/plugin.yaml',
             'deploy/hermes/plugins/mimi_skills/README.md',
-            # CLI_FILES (11)
+            # CLI_FILES (15)
             'deploy/mimi_cli/__init__.py',
             'deploy/mimi_cli/__main__.py',
             'deploy/mimi_cli/config.py',
@@ -847,6 +855,10 @@ class InstalledConsumerTests(unittest.TestCase):
             'deploy/mimi_cli/update.py',
             'deploy/mimi_cli/recovery.py',
             'deploy/mimi_cli/capabilities.py',
+            'deploy/mimi_cli/backend_ops.py',
+            'deploy/mimi_cli/console.py',
+            'deploy/mimi_cli/chat_cli.py',
+            'deploy/mimi_cli/hosted_metering.py',
             # PLUGIN_FILES memory source copies (5)
             'deploy/hermes/plugins/mimi_memory/projection.py',
             'deploy/hermes/plugins/mimi_memory/__init__.py',
@@ -854,7 +866,7 @@ class InstalledConsumerTests(unittest.TestCase):
             'deploy/hermes/plugins/mimi_memory/provider.py',
             'deploy/hermes/plugins/mimi_memory/plugin.yaml',
         )
-        self.assertEqual(len(app_members), 566)
+        self.assertEqual(len(app_members), 578)
         self.assertEqual(len(set(app_members)), len(app_members))
         expected={self.root/'app'/name:REPO/name for name in app_members}
         profile_members=(

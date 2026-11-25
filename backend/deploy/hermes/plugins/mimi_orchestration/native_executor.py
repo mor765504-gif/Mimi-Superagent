@@ -90,7 +90,9 @@ class NativeExecutor:
         await self.bridge.reconcile(attempt_id, row)
         row = self._row(attempt_id)
         phase = row["phase"]
-        if phase.startswith("WAIT_"):
+        if phase in ("WAIT_USER", "WAIT_AUTH"):
+            pass
+        elif phase.startswith("WAIT_"):
             phase = "NOT_STARTED"
         elif phase != "TERMINAL" and row["native_ref"]["instance_id"] != self.bridge.instance_id:
             phase = "UNKNOWN"
@@ -101,6 +103,27 @@ class NativeExecutor:
         if self.input_adapter is None:
             return {"status": "CONFLICT", "error": "CAPABILITY_UNAVAILABLE: input adapter"}
         return await self.input_adapter.deliver(delivery_id, native_ref, input, basis)
+
+    async def nudge(self, attempt_id, native_ref, payload):
+        row = self._row(attempt_id)
+        if row is None or row["native_ref"] != native_ref:
+            return {"status": "UNKNOWN", "error": "NATIVE_BINDING_MISMATCH"}
+        if row["phase"] == "TERMINAL":
+            return {"status": "TARGET_ENDED", "native_ref": native_ref}
+        bridge_nudge = getattr(self.bridge, "nudge", None)
+        if callable(bridge_nudge):
+            return await bridge_nudge(attempt_id, native_ref, payload)
+        if self.input_adapter is not None:
+            delivery_id = (payload or {}).get("delivery_id") or f"nudge:{attempt_id}:{(payload or {}).get('nudge_seq', 1)}"
+            basis = (payload or {}).get("basis") or row["content"].get("basis")
+            msg = {
+                "message_id": f"nudge:{(payload or {}).get('nudge_seq', 1)}",
+                "kind": "continuation_nudge",
+                "content_ref": dict(payload or {}),
+                "seq": (payload or {}).get("nudge_seq", 1),
+            }
+            return await self.input_adapter.deliver(delivery_id, native_ref, msg, basis)
+        return {"status": "CAPABILITY_UNAVAILABLE", "error": "NUDGE_UNAVAILABLE"}
 
     async def request_stop(self, attempt_id, native_ref, stop_id):
         row = self._row(attempt_id)
@@ -127,7 +150,7 @@ class NativeExecutor:
         return row["native_ref"]
 
     def waiting(self, attempt_id, status):
-        self._write("UPDATE mimi_native_bindings SET phase=? WHERE attempt_id=? AND phase IN ('BOUND','STOPPING')", (status, attempt_id))
+        self._write("UPDATE mimi_native_bindings SET phase=? WHERE attempt_id=? AND phase IN ('BOUND','STOPPING','RUNNING')", (status, attempt_id))
 
     def event(self, attempt_id, kind, evidence, fact_id=None):
         row = self._row(attempt_id)
@@ -148,7 +171,13 @@ class NativeExecutor:
                                  kind=kind, evidence_ref=event_id, **evidence)
                     self.connection.execute("INSERT INTO mimi_native_events(event_id,attempt_id,native_seq,payload) VALUES(?,?,?,?)",
                                             (event_id, attempt_id, seq, _json(event)))
-                    phase = {"execution_started": "RUNNING", "execution_finished": "TERMINAL", "execution_error": "UNKNOWN"}.get(kind)
+                    phase = {
+                        "execution_started": "RUNNING",
+                        "execution_finished": "TERMINAL",
+                        "execution_error": "UNKNOWN",
+                        "waiting_user": "WAIT_USER",
+                        "waiting_auth": "WAIT_AUTH",
+                    }.get(kind)
                     if phase:
                         if row["phase"] == "TERMINAL":
                             phase = "TERMINAL"

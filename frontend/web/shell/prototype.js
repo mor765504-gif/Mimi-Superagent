@@ -122,7 +122,7 @@ function settingsPanel(B){
  $('#p-title').textContent='设置与连接';
  B.innerHTML=`<div class="d-h" style="margin-top:6px">连接</div>${CONNECT.map(c=>`<div class="opt"><span class="t"><b>${esc(c.name)}</b><span>${esc(c.desc)}</span></span><button class="mini ${c.on?'on':''}" data-act="connect" data-id="${c.id}">${c.on?'已连接':'连接'}</button></div>`).join('')}<div class="d-h">字体</div><div class="fonts">${FONTS.map(f=>`<button class="font-opt" data-act="font" data-id="${f.id}" aria-pressed="${FONT===f.id}" style="font-family:${f.css}"><b>${esc(f.name)}</b><span>秘秘在呢 Aa 123</span></button>`).join('')}</div><div class="d-h">秘秘的习惯</div>${PREFS.map(p=>`<div class="opt"><span class="t"><b>${esc(p.name)}</b>${p.desc?`<span>${esc(p.desc)}</span>`:''}</span><button class="switch" role="switch" data-act="pref" data-id="${p.id}" aria-checked="${p.on}" aria-label="${esc(p.name)}"></button></div>`).join('')}<div class="t-foot"><button data-act="memory">秘秘记得的事 · ${MEMORY.length}</button></div>`; updateSettingsCopy() }
 /* 宽屏：秘秘默认不开右栏，只留对话 */
-function applyCalm(){ const A=$('#app').classList; A.toggle('calm',isWide()&&isMimiView()&&!mimiOpen); syncPanelBtn() }
+function applyCalm(){ const A=$('#app').classList; A.toggle('calm',isWide()&&isMimiView()&&!mimiOpen); A.toggle('slim-home',!ctx.fixture&&isMimiView()); syncPanelBtn() }
 function showPanelWide(){ if(!isWide()) { openPanel(); return } if(isMimiView()) mimiOpen=true; else setLayout('no-panel',false); applyCalm() }
 function renderAttach(){ $('#attach').innerHTML=attached.map((a,i)=>`<span class="chip">${a.quote?ic('quote','ico s'):''}${esc(a.name)}<button type="button" data-act="unattach" data-i="${i}" aria-label="移除 ${esc(a.name)}">${ic('close','ico s')}</button></span>`).join(''); $('#comp').classList.toggle('has-text',!!input.value.trim()||attached.length>0) }
 let recT=0, recS=0;
@@ -383,15 +383,28 @@ function renderList(){
  const tile=(act,id,icon,name,n,hot,current)=>`<button class="rs-tile" data-act="${act}"${id?` data-id="${id}"`:''} aria-current="${current}" aria-label="${name}${n?'，'+n:''}"><svg class="ico"><use href="#${icon}"/></svg><span class="n${hot?' hot':''}">${n||''}</span><span class="l">${name}</span></button>`;
  const running=TASKS.filter(t=>t.at<5).length, unread=FEED.filter(f=>f.unread).length;
  const inTasks=view==='g1'||view==='c0'||panelSub==='workers';
+ const en=document.documentElement.lang.startsWith('en');
+ const talks=[...SIDES.map(x=>chat(x.id,x.name,x.t)),...GROUPS.filter(g=>g.id!=='g1').map(g=>chat(g.id,g.name,g.t))];
+ if(!ctx.fixture){
+  let h=`<div class="rs-tiles slim-tiles">${tile('nav-today','','i-nav-today',shellText('today'),todo.length,true,view==='mimi'&&mimiOpen)}${tile('view',grp('g1')?'g1':'c0','i-nav-tasks',shellText('tasks'),running,false,inTasks)}</div>`;
+  if(inTasks){
+   h+=`<div class="rs-subs">${grp('g1')?`<button class="rs-sub" data-act="view" data-id="c0" aria-current="${view==='c0'&&panelSub!=='workers'}"><b>${esc(bot("c0").name)}</b></button>`:''}<button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${L('Worker 尚未连接','Workers not connected')}</b><span class="s">${L('状态不可用','Status unavailable')}</span></span></button></div>`;
+  }
+  h+=`<button class="rs-nav" type="button" data-open-capabilities><svg class="ico"><use href="#i-gear"/></svg>${en?'Capabilities':'能力中心'}</button>`;
+  if(talks.length) h+=`<div class="rs-when">${en?'Recent conversations':'最近对话'}</div>`+talks.join('');
+  const secondaryOpen=['a1','a2','org'].includes(view);
+  h+=`<details class="rs-more" data-slim-more${secondaryOpen?' open':''}><summary>${en?'More workspaces':'更多入口'}</summary><div class="rs-more-body"><div class="rs-tiles">${tile('view','a1','i-nav-find',shellText('discover'),unread,false,view==='a1')}${tile('view','a2','i-nav-lib',shellText('library'),0,false,view==='a2')}</div><button class="rs-nav" data-act="view" data-id="org" aria-current="${view==='org'}"><svg class="ico"><use href="#i-org"/></svg>${shellText('organization')}</button><button class="rs-nav" data-act="attachment-link"><svg class="ico"><use href="#i-file"/></svg>${en?'Collect link':'收取链接'}</button></div></details>`;
+  $('#list').innerHTML=h;
+  return;
+ }
  let h=`<div class="rs-tiles">${tile('nav-today','','i-nav-today',shellText('today'),todo.length,true,view==='mimi'&&mimiOpen)}${tile('view',grp('g1')?'g1':'c0','i-nav-tasks',shellText('tasks'),running,false,inTasks)}${tile('view','a1','i-nav-find',shellText('discover'),unread,false,view==='a1')}${tile('view','a2','i-nav-lib',shellText('library'),0,false,view==='a2')}</div>`;
  if(inTasks){
   const run=WORKERS.filter(w=>w.st==='run').length;
   h+=`<div class="rs-subs">${grp('g1')?`<button class="rs-sub" data-act="view" data-id="c0" aria-current="${view==='c0'&&panelSub!=='workers'}"><b>${esc(bot("c0").name)}</b></button>`:''}<button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${ctx.fixture?L(`${WORKERS.length} 个 worker`,`${WORKERS.length} workers`):L('Worker 尚未连接','Workers not connected')}</b><span class="s">${ctx.fixture?L(`${run} 在跑`,`${run} running`):L('状态不可用','Status unavailable')}</span></span></button></div>`;
  }
  h+=`<button class="rs-nav" data-act="view" data-id="org" aria-current="${view==='org'}"><svg class="ico"><use href="#i-org"/></svg>${shellText('organization')}</button>`;
- h+=`<button class="rs-nav" data-act="attachment-link"><svg class="ico"><use href="#i-file"/></svg>${document.documentElement.lang.startsWith('en')?'Collect link':'收取链接'}</button>`;
- const talks=[...SIDES.map(x=>chat(x.id,x.name,x.t)),...GROUPS.filter(g=>g.id!=='g1').map(g=>chat(g.id,g.name,g.t))];
- if(talks.length) h+=`<div class="rs-when">${document.documentElement.lang.startsWith('en')?'Recent conversations':'最近对话'}</div>`+talks.join('');
+ h+=`<button class="rs-nav" data-act="attachment-link"><svg class="ico"><use href="#i-file"/></svg>${en?'Collect link':'收取链接'}</button>`;
+ if(talks.length) h+=`<div class="rs-when">${en?'Recent conversations':'最近对话'}</div>`+talks.join('');
  $('#list').innerHTML=h;
 }
 function renderHead(){
@@ -1115,6 +1128,8 @@ const languageChanged=()=>{
  for(const [selector,key] of [['[data-act="nav-today"] .l','today'],['.rs-tile[data-id="g1"] .l','tasks'],['.rs-tile[data-id="c0"] .l','tasks'],['.rs-tile[data-id="a1"] .l','discover'],['.rs-tile[data-id="a2"] .l','library']]) {const el=$('#list '+selector);if(el)el.textContent=shellText(key);}
  const org=$('#list [data-id="org"]');if(org){const node=[...org.childNodes].find(n=>n.nodeType===3);if(node)node.data=shellText('organization');}
  const link=$('#list [data-act="attachment-link"]');if(link){const node=[...link.childNodes].find(n=>n.nodeType===3);if(node)node.data=en?'Collect link':'收取链接';}
+ const capNav=$('#list [data-open-capabilities]');if(capNav){const node=[...capNav.childNodes].find(n=>n.nodeType===3);if(node)node.data=en?'Capabilities':'能力中心';}
+ const moreSum=$('#list .rs-more > summary');if(moreSum)moreSum.textContent=en?'More workspaces':'更多入口';
  const recent=$('#list .rs-when');if(recent)recent.textContent=en?'Recent conversations':'最近对话';
 };
 queueMicrotask(updateShellChrome);

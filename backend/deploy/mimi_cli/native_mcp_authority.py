@@ -19,6 +19,22 @@ import threading
 _gates = {}
 _lock = threading.RLock()
 _current = contextvars.ContextVar('native_host_context', default=None)
+_disabled_servers = set()
+_disabled_tools = set()
+
+
+def set_disabled_capabilities(*, servers=(), tools=()):
+    """Configure disabled MCP servers/tools that MUST reject before transport."""
+    with _lock:
+        _disabled_servers.clear()
+        _disabled_servers.update(s for s in servers if isinstance(s, str) and s)
+        _disabled_tools.clear()
+        _disabled_tools.update(tuple(t) for t in tools if isinstance(t, (tuple, list)) and len(t) == 2)
+
+
+def is_capability_disabled(server, tool):
+    with _lock:
+        return server in _disabled_servers or (server, tool) in _disabled_tools
 
 
 def install(authority, current_reference, raw_pairs):
@@ -54,9 +70,13 @@ def _resolve_gate():
 
 
 def require(server, tool, expected=None):
+    if is_capability_disabled(server, tool):
+        raise AuthorityDenied('capability_disabled')
     authority, reference, pairs= _resolve_gate()
     capability=pairs.get((server,tool))
     if capability is None: raise AuthorityDenied('native_tool_unmapped')
+    if is_capability_disabled(capability[0], capability[1]):
+        raise AuthorityDenied('capability_disabled')
     ref=reference()
     if expected is not None and ref!=expected: raise AuthorityDenied('native_host_binding_changed')
     authority.require(ref,capability)

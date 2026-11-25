@@ -11,6 +11,10 @@ from .status import status
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Mimi local foundation; service activation is a later gate.')
     commands = parser.add_subparsers(dest='command', required=True)
+    backend = commands.add_parser('backend', help='Headless, currently authorized Core operations.')
+    backend.add_argument('backend_args', nargs=argparse.REMAINDER)
+    chat = commands.add_parser('chat', help='Standalone natural-language CLI.')
+    chat.add_argument('chat_args', nargs=argparse.REMAINDER)
     setup = commands.add_parser('install')
     setup.add_argument('--root', type=Path, required=True)
     setup.add_argument('--config', type=Path, required=True)
@@ -52,6 +56,12 @@ def main(argv=None):
                          help='Explicit current-host authorization of NEW daily Briefs only; no effects.')
     restore.add_argument('--host-config', type=Path)
     args = parser.parse_args(argv)
+    if args.command == 'backend':
+        from .backend_ops import main as backend_main
+        return backend_main(args.backend_args)
+    if args.command == 'chat':
+        from .chat_cli import main as chat_main
+        return chat_main(args.chat_args)
     if args.command == 'backup':
         if args.core_lark and (args.lark_state is None or not args.lark_chat_id):
             parser.error('--core-lark backup requires --lark-state and --lark-chat-id')

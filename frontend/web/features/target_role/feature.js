@@ -1,9 +1,13 @@
 import {conversationTarget} from './conversations.js';
 import {ChatSender} from '../../shared/chat/send.js';
 import {CHAT_BASE, chatError} from '../../shared/chat/session.js';
+import {createFeedbackTurnQueue} from '../../shared/chat/feedback-context.js';
 import {createDrafts} from './drafts.js';
 import {createMaterialPresentation} from './material-presentation.js';
 const mounted = new WeakMap();
+export function pendingFeedbackForSession(ctx, sessionId) {
+  return mounted.get(ctx)?.feedbackQueue?.pendingFor(sessionId) || [];
+}
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const english = () => globalThis.document?.documentElement?.lang?.startsWith('en');
 const words = (zh, en) => english() ? en : zh;
@@ -104,7 +108,8 @@ function project(ctx, session, redraw = false) {
     const hero=thread?.querySelector('.hero');
     if(hero && !projected.length){
       const en=english();hero.classList.add('workspace-welcome');
-      hero.innerHTML=`<img src="/web/assets/mimi/default.png" width="124" height="108" alt=""><b>${en?'What would you like to work on?':'今天想推进什么？'}</b><span>${en?'Start with a message. Follow progress, decisions and results in this session.':'从一条消息开始，在同一会话里查看进度、待确认事项和结果。'}</span><div class="welcome-actions"><button type="button" data-workspace-focus>${en?'Write a message':'写消息'}</button><button type="button" data-act="nav-today">${en?'Today & tasks':'今天与任务'}</button><button type="button" data-act="chat:sessions">${en?'Sessions':'切换会话'}</button></div>`;
+      const mascot=typeof ctx.prototype?.get==='function' ? ctx.prototype.call('dango','idle',96,88) : '';
+      hero.innerHTML=`${mascot}<b>${en?'What would you like to work on?':'今天想推进什么？'}</b><span>${en?'Start with a message. Connect tools on demand and track progress in one place.':'从一条消息开始；按需启用工具与服务，在同一会话里跟进进展与结果。'}</span><div class="welcome-actions"><button type="button" data-workspace-focus>${en?'Write a message':'写消息'}</button><button type="button" data-open-capabilities>${en?'Capabilities':'能力中心'}</button><button type="button" data-act="chat:sessions">${en?'Sessions':'切换会话'}</button></div>`;
     }
     const nodes = [...(thread?.querySelectorAll('.mine,.grp .bub') || [])];
     const materialPresentations=[];
@@ -142,7 +147,9 @@ function project(ctx, session, redraw = false) {
     let toolbar = thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]');
     if (!toolbar && thread) { toolbar=thread.ownerDocument.createElement('div');toolbar.className='stamp';toolbar.dataset.chatToolbar='';thread.parentElement.insertBefore(toolbar,thread); }
     if(toolbar?.dataset) toolbar.dataset.status=session.status || 'idle';
-    if(toolbar) toolbar.innerHTML=`<span role="status">${esc(statusLabel(session.status))}${session.error?' · '+esc(session.error):''}${session.target?' · '+esc(session.target.seat_id):''}${session.run_id?' · '+esc(session.run_id):''}</span> <button data-act="chat:recover">${words('回读','Refresh')}</button> <button data-act="chat:sessions">${words('会话','Sessions')}</button> <button data-act="chat:new">${words('新会话','New session')}</button>`;
+    const queuedCount = s.feedbackQueue?.pendingFor(session.session_id)?.length || 0;
+    const showRunDetail = session.status && session.status !== 'idle' && session.status !== 'completed';
+    if(toolbar) toolbar.innerHTML=`<span role="status">${esc(statusLabel(session.status))}${session.error?' · '+esc(session.error):''}${session.target?' · '+esc(session.target.seat_id):''}${showRunDetail && session.run_id?' · '+esc(session.run_id):''}</span>${queuedCount?` <span class="feedback-queued-pill" data-feedback-queued>${words(`待随下轮附带 ${queuedCount} 条反馈`,`${queuedCount} feedback queued`)}</span>`:''} <button data-act="chat:recover">${words('回读','Refresh')}</button> <button data-act="chat:sessions">${words('会话','Sessions')}</button> <button data-act="chat:new">${words('新会话','New session')}</button>`;
     const subtitle=ctx.slots.ident?.querySelector('small');if(subtitle)subtitle.textContent=`${statusLabel(session.status)} · ${session.session_id}`;
     ctx.emit('chat:projection',{view,session_id:session.session_id,messages:allProjected,status:session.status});
     for(const presentation of materialPresentations)s.presentMaterials(presentation);
@@ -218,7 +225,7 @@ export default {
   if(!ctx.fixture){ctx.prototype.set('GROUPS',[]);ctx.prototype.set('SIDES',[]);ctx.prototype.call('renderList');}
   const style=ctx.root.ownerDocument?.createElement?.('style');
   if(style){style.textContent=`[data-chat-tool-activity]{font-size:13px;white-space:normal;max-width:100%;color:var(--ink-2)}[data-chat-tool-activity] summary{cursor:pointer;font-weight:600}[data-chat-tool-activity] pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;font:inherit;margin:4px 0 8px}`;ctx.root.ownerDocument.head?.append(style);}
-  const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),mappingStatus:'loading',sessionList:[],initialPending:true,selectionGeneration:0,publishingSelection:null,restoreFlight:null,outgoing:new Map(),disposed:false};mounted.set(ctx,s);
+  const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),mappingStatus:'loading',sessionList:[],initialPending:true,selectionGeneration:0,publishingSelection:null,restoreFlight:null,outgoing:new Map(),feedbackQueue:createFeedbackTurnQueue(),disposed:false};mounted.set(ctx,s);
   s.presentMaterials=createMaterialPresentation(ctx);
   s.draftStore=createDrafts(ctx.root.ownerDocument?.defaultView?.sessionStorage,ctx.auth);
   s.sender=new ChatSender({http:ctx.http,emit:(name,event)=>{
@@ -226,6 +233,7 @@ export default {
    if(name==='chat:accepted'){
     // Clear only the unchanged composer for the captured view/session.
     const captured=s.outgoing.get(session);const current=s.bindings.get(getView(ctx));
+    if(captured?.feedbackToken)s.feedbackQueue.commitAccepted(captured.feedbackToken);
     if(captured && s.composerSession===captured.session_id)s.draftStore.sync(captured.session_id,input(ctx).value);
     const cleared=captured && s.draftStore.accepted(captured.session_id,captured.draft_id,captured.revision,event.text);
     if(cleared && captured?.view===getView(ctx) && current && s.sender.get(current.session_id)===session && input(ctx).value===event.text){input(ctx).value='';ctx.prototype.call('grow');}
@@ -250,6 +258,10 @@ export default {
    ctx.on('groups:history',p=>{const x=s.sender.get(s.bindings.get(p.view)?.session_id || p.session_id);x.restore(p);ctx.emit('chat:history',{...p,messages:x.messages});project(ctx,x,true);}),
    ctx.on('chat:refresh',p=>void safely(async()=>{const x=await s.sender.recover(p.session_id);project(ctx,x);})),
    ctx.on('org:registry-unavailable',()=>{s.targets=[];}),
+   ctx.on('chat_feedback:receipt',r=>{if(s.feedbackQueue.recordRatingReceipt(r)){const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));}}),
+   ctx.on('chat:feedback-note',p=>{if(s.feedbackQueue.recordNote(p||{})){const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));}}),
+   ctx.on('auth:stale',()=>s.feedbackQueue.clear()),
+   ctx.on('auth:retired',()=>s.feedbackQueue.clear()),
    ctx.on('shell:ready',()=>{s.booted=true;const view=getView(ctx),b=s.bindings.get(view);if(b)ctx.emit('chat:session',{view,session_id:s.sender.get(b.session_id).session_id});})];
   try{
    s.profileMode=ctx.hostFeatures?.includes('mimi_profiles')===true;
@@ -306,8 +318,9 @@ export default {
    try{material=await ctx.dispatch('attachments:prepare-send',{session_id:b.session_id});}
    catch(error){if(error.code!=='FEATURE_UNAVAILABLE')throw error;}
    const quotes=[p.quote,...(material?.quotes||[]).map(q=>q.text)].filter(Boolean).join('\n');
-   s.outgoing.set(x,{view,text:p.value,...draft});
-   const done=s.sender.send({session_id:b.session_id,text:p.value,...selected,...(group?.kind==='group'?{group_id:group.group_id,group_expected_version:group.version}:{}),attachments:material?.attachments || p.attachments || [],quote:quotes});
+   const feedbackCapture=s.feedbackQueue.captureForNextTurn(x.session_id,quotes);
+   s.outgoing.set(x,{view,text:p.value,feedbackToken:feedbackCapture.token,...draft});
+   const done=s.sender.send({session_id:b.session_id,text:p.value,...selected,...(group?.kind==='group'?{group_id:group.group_id,group_expected_version:group.version}:{}),attachments:material?.attachments || p.attachments || [],quote:feedbackCapture.quote});
    project(ctx,x);
    try{
     const result=await done;

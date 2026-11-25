@@ -8,7 +8,7 @@ const hasID=v=>v!==null&&v!==undefined&&v!=='';
 export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false,authoritative= !onDirty,observe=()=>{}}={}) {
   const internal=new WeakMap();let authEpoch=0,authorized=true,eventSeq=0,compileSeq=0;
   function meta(m){
-    if(!internal.has(m))internal.set(m,{parser:createIncrementalParser(),content:'',generation:0,syntax:new Map(),drafts:new Map(),editSeq:0,dirty:true,core:false,version:0,work:null});
+    if(!internal.has(m))internal.set(m,{parser:createIncrementalParser(),content:'',generation:0,syntax:new Map(),drafts:new Map(),editSeq:0,draftVersion:0,dirty:true,core:false,version:0,work:null});
     return internal.get(m);
   }
   const emit=(m,reason='update',start=0)=>{
@@ -66,7 +66,7 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
     for(const b of extracted.blocks){
       yield;
       const prior=old.get(b.block_id);
-      const signature=JSON.stringify([b.raw_markup,b.closed,m.failure,m.terminal,m.final_received,m.message_id,m.native_identity,authoritative||x.core,x.editSeq,prior?.state_revision]);
+      const signature=JSON.stringify([b.raw_markup,b.closed,m.failure,m.terminal,m.final_received,m.message_id,m.native_identity,authoritative||x.core,x.editSeq,x.draftVersion,prior?.state_revision]);
       if(append&&x.syntax.get(b.block_id)?.signature===signature){nextBlocks.push(prior);continue;}
       const status=m.failure || (m.terminal==='completed' && m.final_received && b.closed?'complete':m.terminal==='completed'?'incomplete':'streaming');
       let syntax=x.syntax.get(b.block_id);
@@ -90,7 +90,7 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
         if(!edit.conflict){if(edit.type==='Checklist')state.__cl[name]=[...edit.value];else state[name]=edit.value;}
       }
       const block=drafts.size?yield* compileBlockWork({...fields,core_confirmed:fields.core_confirmed&&!conflict,state},syntax.parsed):base;
-      block.committed_state=base.state;
+      block.committed_state=drafts.size?base.state:structuredClone(base.state);
       for(const [name,edit]of drafts)if(edit.conflict&&block.controls[name]){block.controls[name].conflict=true;block.controls[name].local_interactive=false;}
       if(drafts.size){
         block.draft_state=Object.fromEntries([...drafts].map(([name,e])=>[name,structuredClone(e.value)]));
@@ -177,16 +177,27 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
     if(!trusted) {m.terminal=null;m.final_received=false;}
     if(prior&&provenance==='native-history') {
       m.terminal=prior.terminal;m.failure=prior.failure;m.final_received=prior.final_received;
+      if(prior.native_identity==='verified'&&m.native_identity!=='verified'&&(m.message_id==null||String(m.message_id)===prior.message_id)){m.native_identity=prior.native_identity;m.message_id=prior.message_id;}
       m.blocks=prior.blocks;m.last_seq=prior.last_seq;
     }
     if(prior&&provenance==='core'&&Number.isInteger(prior.last_seq)&&(!Number.isInteger(m.last_seq)||m.last_seq<prior.last_seq)) {
       m.content=prior.content;m.final_received=prior.final_received;m.terminal=prior.terminal;
       m.failure=prior.failure;m.last_seq=prior.last_seq;
     }
-    m.blocks=(m.blocks||[]).map(b=>({block_id:b.block_id,state:b.state,state_revision:b.state_revision,catalog_version:b.catalog_version}));
+    const normalizeBlock=(b,fromPrior)=>{
+      const committed=structuredClone((fromPrior||provenance!=='core'||b.draft_state!==undefined||b.draft_conflicts!==undefined||b.state===undefined||(b.state_revision??0)===0)?(b.committed_state??b.state):b.state);
+      return {block_id:b.block_id,committed_state:committed,state:structuredClone(committed),state_revision:b.state_revision,catalog_version:b.catalog_version};
+    };
+    m.blocks=(m.blocks||[]).map(b=>normalizeBlock(b,Boolean(prior&&provenance==='native-history')));
     if(prior) {
       // A late history read must not roll a newer persisted control revision back.
-      m.blocks=m.blocks.map(b=>{const old=prior.blocks.find(o=>o.block_id===b.block_id);return old?.state_revision>b.state_revision?old:b});
+      m.blocks=m.blocks.map(b=>{
+        const old=prior.blocks.find(o=>o.block_id===b.block_id);
+        return (old?.state_revision??0)>(b.state_revision??0)?normalizeBlock(old,true):b;
+      });
+      if(provenance==='core'&&!m.blocks.length&&prior.blocks.length&&m.content===prior.content) {
+        m.blocks=prior.blocks.map(b=>normalizeBlock(b,true));
+      }
       messages.delete(prior);
       for(const [k,v]of aliases)if(v===prior)aliases.delete(k);
       m.stream_message_id ??= prior.stream_message_id;
@@ -271,6 +282,7 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
       if(JSON.stringify(value)!==JSON.stringify(edit.value)){conflicts.push(edit.name);continue;}
       edits.delete(edit.name);cleared.push(edit.name);
     }
+    if(cleared.length)now.x.draftVersion++;
     emit(now.m,'ack');return {cleared,conflicts};
   }
   function invalidateAuthority(){

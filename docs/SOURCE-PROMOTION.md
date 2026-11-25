@@ -1,6 +1,6 @@
 # Private release source promotion
 
-The release is a selected paired view of canonical assisthub at `71662538bc6368b42fa486ea05ffdc983f2e9d60`. The reviewed scope-cleanup baseline is `4412af98b22d4be049403c4f86fc507fe359609d`, mapped from `c291b6be25c9e2dadf644ea587efd2a514695669`. Root owns Git identity checks, reconciliation and integration. Historical import pins in `sources.lock.json` remain separate from the release mapping.
+The release is a selected paired view of canonical assisthub at `8225a72744ce1d6a79a55505433ec2a887a04544`. The reviewed scope-cleanup baseline is `4412af98b22d4be049403c4f86fc507fe359609d`, mapped from `c291b6be25c9e2dadf644ea587efd2a514695669`. Root owns Git identity checks, reconciliation and integration. Historical import pins in `sources.lock.json` remain separate from the release mapping.
 
 ## Selection
 
@@ -38,7 +38,7 @@ The whole-repository audit `coverage.json` is distinct from organization-observa
 
 ## Recovery
 
-The fixed canonical source preserves each excluded artifact at its original path. The original cleanup recovery pin remains c291 in the source lock. In the assigned local environment, `../frozen-c291b6be` supplies those bytes, while `../frozen-main-71662538` supplies the current paired source. A root-approved restore copies only the requested path back to its mapped destination, verifies its recorded hash and reconciles the exclusion declaration and references. Restore replaced release summaries/manifests from the same fixed source where appropriate. Keep the release NEXT wrapper and existing release-specific differences.
+The fixed canonical source preserves each excluded artifact at its original path. The original cleanup recovery pin remains c291 in the source lock. In the assigned local environment, `../frozen-c291b6be` supplies those bytes, while `../frozen-main-8225a727` supplies the current paired source. A root-approved restore copies only the requested path back to its mapped destination, verifies its recorded hash and reconciles the exclusion declaration and references. Restore replaced release summaries/manifests from the same fixed source where appropriate. Keep the release NEXT wrapper and existing release-specific differences.
 
 The cleanup preserves earlier attempt receipts under their original identities. Their mapping counts describe those candidates. Root applies the source-lock exclusions and declared overlays when verifying the cleaned candidate. Product installation, provider and production acceptance retain their existing evidence boundaries.
 
@@ -67,3 +67,7 @@ The source lock retains the twelve exclusions, six documentation overlays, priva
 The paired source maps canonical main `71662538bc6368b42fa486ea05ffdc983f2e9d60`, Root-verified tree `0f9d845eff37e395636633573ca1b81d6aeee988`, equal to tested `6a42da662629246f970f92e7c3d36df2f52506c1`. The precise 22d delta includes attendance source/query/reuse, DOCX and share/research/WorkBuddy boundaries, finite installer dependencies and accepted fixture alignment. The twelve explicit exclusions, six documentation overlays, private scope, historical import pins, independent product assets and original failed evidence are preserved. Source NEXT retains its sole current-ledger authority and the release copy remains a fixed snapshot.
 
 Local mapping, changed paths, hashes, affected paired/installed evidence and rollback are under `.local/release-promotion-716/`. Root owns publication and integration. Full product, native M6, provider and production acceptance retain their declared evidence boundaries.
+
+## Fixed 8225a727 promotion
+
+The paired source maps canonical main `8225a72744ce1d6a79a55505433ec2a887a04544` (via assisthub PR #475), verified tree `d5a679f6c4fe11e4ac594c0eed05da1c5fad8c01`, tree-identical to locally CI-tested `4d03ec946fad1b2f5fda277d0853de43afd96684`. The delta from `71662538` delivers VNext15 · Mimi D0 convergence (`W01`–`W10`, `S01`, `S02` and `SEAM-01`..`SEAM-05`), including standalone NL CLI, privacy gateway, continuous orchestration dispatch, persona subtraction, SEAM-03 memory/search recall, CN/Global capability catalog, OAR adapter, EgoLite handoff runtime, slim UI26 home with lazy browser handoff, hosted metering, and video/link intake skills. The twelve explicit exclusions, six documentation overlays, private scope, historical import pins, independent release assets and original failed evidence are preserved. Status boundaries remain `CODE_INTEGRATED` (12/12), `RC_ACCEPTED` (`UNVERIFIED`: absent `DEEPSEEK_API_KEY` -> `BLOCKED_BUDGET`, missing host `@botiverse/oar` binary, unrun live desktop/OAuth flows), and `PRODUCTION_ACCEPTED` (`NOT_RUN`).

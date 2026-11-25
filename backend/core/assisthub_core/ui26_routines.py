@@ -5,7 +5,9 @@ Call record_terminal only from a verified provider terminal event consumer.
 No migrations, polling threads, network calls or database opens on import.
 """
 import hashlib
+import hmac
 import json
+import re
 import threading
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -59,19 +61,105 @@ class RoutineService:
         return aware(self.clock())
 
     def _binding(self, payload, identity):
-        if not identity.get('authenticated') or not identity.get('principal'):
+        if not isinstance(identity, dict) or not identity.get('authenticated') or not identity.get('principal'):
             raise RoutineError('AUTH_REQUIRED', 'Trusted host identity required', 401)
+        if not isinstance(payload, dict):
+            raise RoutineError('INVALID_REQUEST', 'Object payload required', 400)
         key = (payload.get('provider'), payload.get('job_id'))
         b = self.bindings.get(key)
         if not b or identity['principal'] not in b['principals']:
             raise RoutineError('ROUTINE_FORBIDDEN', 'Routine is outside this identity', 403)
         if b.get('profile') and identity.get('profile') != b['profile']:
             raise RoutineError('ROUTINE_FORBIDDEN', 'Routine profile mismatch', 403)
-        if b.get('seat_id') and b['seat_id'] not in identity.get('allowed_seats', []):
+        seats = identity.get('allowed_seats')
+        if b.get('seat_id') and (not isinstance(seats, (list, tuple, set, frozenset)) or b['seat_id'] not in seats):
             raise RoutineError('ROUTINE_FORBIDDEN', 'Routine seat is outside this identity', 403)
-        if b.get('session_id') and b['session_id'] not in identity.get('allowed_sessions', []):
+        sessions = identity.get('allowed_sessions')
+        if b.get('session_id') and (not isinstance(sessions, (list, tuple, set, frozenset)) or b['session_id'] not in sessions):
             raise RoutineError('ROUTINE_FORBIDDEN', 'Routine session is outside this identity', 403)
         return key, b
+
+    def read_authorized_result(self, payload, identity):
+        """Strictly read-only, non-mutating authorized routine result read.
+
+        Re-checks current host identity against the routine binding, verifies the
+        run in ui26_routine_runs has terminal status == 'succeeded' and non-empty
+        result_ref, reads the full body via providers[provider].read_result, and
+        validates any bound SHA-256 digest. Never writes pending_views,
+        last_viewed_at, prompts, grants, or personal memory.
+        """
+        if not isinstance(payload, dict):
+            raise RoutineError('INVALID_REQUEST', 'Object payload required', 400)
+        run_id = payload.get('run_id')
+        if not isinstance(run_id, str) or not run_id:
+            raise RoutineError('INVALID_REQUEST', 'run_id required', 400)
+        with self.store._lock:
+            key, b = self._binding(payload, identity)
+            for field, expected_value in (
+                ('principal', identity['principal']),
+                ('profile', identity.get('profile')),
+                ('seat_id', b.get('seat_id')),
+                ('session_id', b.get('session_id')),
+                ('owner', b.get('owner')),
+            ):
+                if field in payload and payload[field] is not None:
+                    if not isinstance(payload[field], str) or payload[field] != expected_value:
+                        raise RoutineError('ROUTINE_FORBIDDEN', f'Routine {field} mismatch', 403)
+            row = self.conn.execute(
+                'SELECT run_id,terminal_at,status,result_ref FROM ui26_routine_runs '
+                'WHERE provider=? AND job_id=? AND run_id=?',
+                (*key, run_id),
+            ).fetchone()
+            if not row:
+                raise RoutineError('RESULT_UNAVAILABLE', 'No recorded run for this routine', 404)
+            run = dict(zip(('run_id', 'terminal_at', 'status', 'result_ref'), row))
+            if run['status'] != 'succeeded':
+                raise RoutineError('RESULT_UNAVAILABLE', 'Routine run did not succeed', 409)
+            if not isinstance(run['result_ref'], str) or not run['result_ref'].strip():
+                raise RoutineError('RESULT_UNAVAILABLE', 'No recorded result for this run', 404)
+            if 'result_ref' in payload and payload['result_ref'] is not None:
+                if not isinstance(payload['result_ref'], str) or payload['result_ref'] != run['result_ref']:
+                    raise RoutineError('RESULT_CONFLICT', 'Routine result reference mismatch', 409)
+            provider = self.providers.get(key[0])
+            if provider is None:
+                raise RoutineError('RESULT_UNAVAILABLE', 'Routine provider is not bound', 503)
+            result = provider.read_result(key[1], run['result_ref'])
+            if not isinstance(result, dict) or not isinstance(result.get('text'), str):
+                raise RoutineError('RESULT_UNAVAILABLE', 'Result did not load', 502)
+            if result.get('result_ref') is not None and result.get('result_ref') != run['result_ref']:
+                raise RoutineError('RESULT_CONFLICT', 'Provider result reference mismatch', 409)
+            actual_sha256 = hashlib.sha256(result['text'].encode('utf-8')).hexdigest()
+            expected_digests = []
+            for digest_key in ('expected_sha256', 'content_sha256', 'sha256'):
+                if digest_key in payload and payload[digest_key] is not None:
+                    expected_digests.append(payload[digest_key])
+            if '@sha256:' in run['result_ref']:
+                _, ref_digest = run['result_ref'].rsplit('@sha256:', 1)
+                expected_digests.append(ref_digest)
+            if result.get('sha256') is not None:
+                expected_digests.append(result['sha256'])
+            for expected in expected_digests:
+                if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected):
+                    raise RoutineError('RESULT_TAMPERED', 'Invalid routine result SHA-256 digest', 409)
+                if not hmac.compare_digest(actual_sha256, expected):
+                    raise RoutineError('RESULT_TAMPERED', 'Routine result SHA-256 digest mismatch', 409)
+            return {
+                'provider': key[0],
+                'job_id': key[1],
+                'run_id': run['run_id'],
+                'status': run['status'],
+                'terminal_at': run['terminal_at'],
+                'result_ref': run['result_ref'],
+                'text': result['text'],
+                'sha256': actual_sha256,
+                'name': b.get('name'),
+                'owner': b.get('owner'),
+                'seat_id': b.get('seat_id'),
+                'profile': b.get('profile'),
+                'session_id': b.get('session_id'),
+                'principal': identity['principal'],
+                'result': dict(result),
+            }
 
     def _load(self, key):
         row = self.conn.execute('SELECT state_json FROM ui26_routines WHERE provider=? AND job_id=?', key).fetchone()

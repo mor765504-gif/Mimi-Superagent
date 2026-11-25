@@ -18,6 +18,16 @@ export function present(status) {
 
 function paint(ctx, body) {
   const s = state(ctx);
+  if (body?.ownerDocument?.createElement && !body.querySelector?.('[data-connections-cap-entry]')) {
+    const firstOpt = body.querySelector?.('.opt');
+    if (firstOpt?.parentNode) {
+      const capEntry = body.ownerDocument.createElement('div');
+      capEntry.className = 'opt';
+      capEntry.dataset.connectionsCapEntry = '';
+      capEntry.innerHTML = `<span class="t"><b>${say('能力目录与认证队列', 'Capability Catalog & Auth Queue')}</b><span>${say('国内 / 国际双预设 · 五列快选与恢复', 'CN / Global presets · 5-column quick select')}</span></span><button type="button" class="mini" data-open-capabilities>${say('打开能力中心', 'Capabilities')}</button>`;
+      firstOpt.parentNode.insertBefore(capEntry, firstOpt);
+    }
+  }
   for (const button of body.querySelectorAll('button[data-act="connect"]')) {
     const source = SOURCE_ROWS[button.dataset.id];
     if (!source) continue;

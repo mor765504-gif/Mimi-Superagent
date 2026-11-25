@@ -1,0 +1,4 @@
+# Isolated evaluation ONLY. No global runtime or installer dependency changes.
+# Fixed upstream source: piighost 2.1.1; MIT. Presidio Analyzer 2.2.366; MIT per release metadata.
+piighost @ git+https://github.com/Athroniaeth/piighost.git@cbe0d5aad53c659a1affe601ca254cbb7c7beaf1
+presidio-analyzer==2.2.366

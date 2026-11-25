@@ -102,8 +102,17 @@ class MimiContextEngine(ContextCompressor):
         self._persona_home: Optional[Path] = None
         self._bundle: Optional[Bundle] = None
         self._persona: Optional[PersonaSession] = None
+        self._memory_port: Optional[Any] = None
         self.last_report: Optional[Dict[str, Any]] = None
         self._warned: set = set()
+
+    def set_memory_port(self, port: Optional[Any]) -> None:
+        self._memory_port = port
+        if self._persona is not None:
+            from .memory_port import adapt_memory_port
+            self._persona.memory_port, self._persona.memory_bound = adapt_memory_port(port)
+            self._persona.expression_selector.memory_port = self._persona.memory_port
+            self._persona.expression_learner.memory_port = self._persona.memory_port
 
     @property
     def name(self) -> str:
@@ -137,7 +146,9 @@ class MimiContextEngine(ContextCompressor):
         # sees disk updates; compression during a pending turn keeps its bundle.
         bundle = Bundle.load(bundle_path)
         previous = self._persona
-        if (kwargs.get("boundary_reason") == "compression" and previous is not None
+        port = kwargs.get("memory_port") or kwargs.get("memory_provider") or self._memory_port
+        compacted = kwargs.get("boundary_reason") == "compression"
+        if (compacted and previous is not None
                 and previous.home == home and previous.bundle.source_kind == "bundle_file"
                 and previous.bundle.profile_id == bundle.profile_id
                 and (previous.ws is not None
@@ -147,6 +158,7 @@ class MimiContextEngine(ContextCompressor):
             # transplant its side state into a newly loaded bundle or another profile.
             from .state import state_path, save_state
             previous.session_id = session_id
+            previous.compacted = True
             previous.path = state_path(home, session_id)
             save_state(previous.path, previous.state)
             return
@@ -158,7 +170,10 @@ class MimiContextEngine(ContextCompressor):
             planner_call=_planner_call(float(rt.get("timeout_seconds", 12)),
                                        int(rt.get("max_output_tokens", 320)),
                                        float(rt.get("temperature", 0.2))),
-            log=logger.warning)
+            log=logger.warning,
+            memory_port=port,
+            memory_scope=kwargs.get("memory_scope"),
+            compacted=compacted)
 
     def on_session_reset(self) -> None:
         self.last_report = None

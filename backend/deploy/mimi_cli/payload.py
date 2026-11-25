@@ -4,7 +4,8 @@ from pathlib import Path
 from .config import safe_path
 
 CLI_FILES = ('__init__.py', '__main__.py', 'config.py', 'doctor.py', 'install.py',
-             'status.py', 'payload.py', 'uninstall.py', 'update.py', 'recovery.py', 'capabilities.py')
+             'status.py', 'payload.py', 'uninstall.py', 'update.py', 'recovery.py', 'capabilities.py',
+             'backend_ops.py', 'console.py', 'chat_cli.py', 'hosted_metering.py')
 PLUGIN_FILES = ('__init__.py', 'core_port.py', 'provider.py', 'projection.py', 'plugin.yaml')
 CORE_ASSETS = ('travel/airport_timezones.json', 'travel/AIRPORT_DATA_LICENSE.txt')
 CAPABILITY_FILES = ('__init__.py', 'models.py', 'mapping.py')
@@ -390,6 +391,13 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'deploy/hermes/plugins/mimi_tavern/engine.py',
     'deploy/hermes/plugins/mimi_tavern/state.py',
     'deploy/hermes/plugins/mimi_tavern/lorebook.py',
+    'deploy/hermes/plugins/mimi_tavern/expression.py',
+    'deploy/hermes/plugins/mimi_tavern/interaction.py',
+    'deploy/hermes/plugins/mimi_tavern/memory_port.py',
+    'deploy/hermes/privacy_gateway/__init__.py',
+    'deploy/hermes/privacy_gateway/adapters.py',
+    'deploy/hermes/privacy_gateway/gateway.py',
+    'deploy/hermes/privacy_gateway/seam01.py',
     'deploy/hermes/plugins/mimi_capabilities/plugin.yaml',
     'deploy/hermes/plugins/mimi_capabilities/policy.py',
     'deploy/hermes/plugins/mimi_capabilities/__init__.py',
@@ -453,6 +461,7 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'deploy/hermes/plugins/mimi_orchestration/executor_router.py',
     'deploy/hermes/plugins/mimi_orchestration/process_bridge.py',
     'deploy/hermes/plugins/mimi_orchestration/inference_port.py',
+    'deploy/hermes/plugins/mimi_orchestration/oar_adapter.py',
     'deploy/mimi_cli/mimi_execution.py',
     'deploy/hermes/plugins/mimi_orchestration/contracts.py',
     'deploy/hermes/plugins/mimi_orchestration/input_adapter.py',

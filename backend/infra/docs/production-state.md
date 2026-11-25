@@ -1,5 +1,7 @@
 # 当前生产状态
 
+> **最新增量更新（2026-11-23 16:22 +08:00）**：生产代理面已演进为三机协同架构（`115.42.60.253` CMI 入口 → `103.69.128.18` 香港主出口 / `38.147.163.24` 韩国隐蔽中转），并完成故障注入验收与隐蔽加固，详见文末 [2026-11-23 增量节](#2026-11-23-三机协同架构故障注入与隐蔽加固) 及 [完整证据记录](../../docs/evidence/2026-11-23-three-node-proxy-hardening-acceptance.md)。以下早期章节按历史快照保留。
+
 文档整理日期：2026-09-21。最后可追溯的生产发布：**2026-09-21 10:02:59 HKT（UTC+08:00）**。本页重建已记录状态，本次没有登录 VPS/Mac、读取运行配置或重新执行生产探针。
 
 ## 证据与版本
@@ -65,6 +67,18 @@ u1 手机、iPad 用 `.conf`（节点写在 `[Proxy]`）时，走代理的流量
 实测：东莞移动直连（绕过 Clash）按订阅解析，HK-REALITY-V4 / HK-HY2 / AI 三条 / KR-AI 各 10/10，出口 HK/KR 正确；IPv6 节点 0/10（该宽带无 IPv6）。u1 手机导入订阅后火箭（握手版本 26.7.11）31/31 认证通过、访问正常；切到 rules.conf 后 u1-ai 身份有流量（AI 走韩国）。未验证：u1 iPad 仍在用旧 `.conf`（家里 IP 仍有少量握手被拒）；u2 设备。
 
 VPS 状态（含本页各项）此后每分钟同步到 assisthub 分支 `state/vps`，见 [SRE 私有镜像边界](../../sre/README.md#private-state-mirror-and-authority)。
+
+## 2026-11-23 三机协同架构、故障注入与隐蔽加固
+
+最后现场验证时间：**2026-11-23 16:22 +08:00**（详见 [验收与加固记录](../../docs/evidence/2026-11-23-three-node-proxy-hardening-acceptance.md)；私有密钥、密码、UUID 与完整订阅 URL 不入库）。
+
+- **已安装 / 已启用 / 已验证（服务端三机）**：
+  - `115.42.60.253`（香港 CMI 前置入口，Ubuntu 24.04，`sing-box 1.14.0`，BBR + `fq`）：`tcp-443-in` SNI 分流仅放行 `www.logitech.com -> 127.0.0.1:8445`（空 SNI / `example.com` / `www.apple.com` / `sslip.io` 均拒绝零证书泄露）；`hy2-in`（UDP 443 + `20000-40000` 跳跃，Salamander 混淆，LE 证书有效期至 `2027-02-20`）；`cmi-failover.timer`（45s，`AccuracySec=5s`）active；`sing-box` DNS 为 DoH，系统 DNS 为 `8.8.8.8 / 1.1.1.1`；SSH 仅公钥；`config.json` 权限 `600`。
+  - `103.69.128.18`（香港主业务 + 出口机）：新增 `hk-relay-in`（`127.0.0.1:18446`，`www.icloud.com` + `h2mux + padding`，仅允许 `115.42.60.253/32`）；`reality-in` 收敛至 `127.0.0.1:8445` 且 UFW 已删除公网 `8445/tcp`；`kr-failover.timer` active；`config.json` 权限 `600`。
+  - `38.147.163.24`（韩国隐蔽 BGP 中转，Debian 12，`sing-box 1.14.0`）：`nftables` 默认 drop，仅放行 `37943/tcp` 与 `{103.69.128.18, 115.42.60.253} -> 443/tcp`（非白名单外部 IP 实测静默超时）；分流 `KR_TEST`（`102.134.41.154`，低并发 Claude）与 `KR_MAIN`（`102.134.41.81`，高并发 ChatGPT/OpenAI）；`sing-box` DNS 为 DoH；SSH 仅公钥；`config.json` 权限 `600`。
+- **已发布（订阅面）**：`u1–u4, u7–u9` 共 7 用户 42 份订阅已原子发布到 `/srv/runcaihub-subscriptions/`；`HK-*`/`KR-*` 指向 `115`（REALITY SNI=`www.logitech.com`），`LEGACY-*` 指向 `103`（自动容灾备线）；`fallback` 周期已收紧至 `60s`；全系 Google/Gemini、OpenAI 静态 CDN、DeepSeek、X/Grok 走 HK，`ab.chatgpt.com` REJECT；模板、全部 42 份订阅及本机脚本中已彻底清除 `38.147.163.24`（`0` 命中）。
+- **已验证（u1 Mac Clash Verge Rev，2026-11-23 16:22 +08）**：`HK-HY2` `24.7 ms`、`HK-REALITY` `27.3 ms`、`KR-REALITY` `208.7 ms`、`KR-HY2` `215.7 ms`、`LEGACY` `73.0 ms`；E2E Google 204 TTFB `75.4 ms`、Gemini TTFB `239.9 ms`、GitHub TTFB `160.6 ms`、Claude TTFB `740.0 ms`（出口 `102.134.41.154 KR`）、ChatGPT TTFB `1800.5 ms`（出口 `102.134.41.81 KR`）；服务端故障注入（隔离 `103` `62.4s` 切直出 / `34.0s` 切回、停 `38` `44.9s` 切直连 KR / `39.2s` 切回、50s 防振荡 `0` 次）及 `daily-cloudcode-pa.googleapis.com` `15/15` 均通过。
+- **已知瓶颈与未验证项**：`115` 宿主机/链路实测存在 ~10–25% 丢包与 ~20.7 Mbps 并发上限（`HK-HY2` 跑满 `17.3 Mbps`）；u1 Mac / iPhone Shadowrocket 实机验收（`UNVERIFIED`）、`u2–u9` 外部设备刷新（`NOT_RUN`）、`AI-CLAUDE` 并入 `KR-AUTO` 后的 `60s` 停机复测（`NOT_RUN`）、`103` 源站 IP 是否从普通用户订阅彻底隐身（待用户拍板）以及 `sing-box 1.16` 内联 ACME 迁移均待后续推进。
 
 ## 尚未完成
 

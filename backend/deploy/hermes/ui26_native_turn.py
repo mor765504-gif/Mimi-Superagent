@@ -20,10 +20,14 @@ class NativeBinding:
     owner: str
     runner: object
     stream_head: str | None = None
+    user_text_digest: str | None = None
 
     @property
     def reference(self):
         return dict(scope=list(self.scope), operation_id=self.operation_id)
+
+    def is_current(self):
+        return _CURRENT.get() is self
 
     def validate(self):
         return self.client.call(self.scope, 'validate', operation_id=self.operation_id)
@@ -77,7 +81,9 @@ async def admit(adapter, request, profile):
     descriptor = await asyncio.to_thread(client.call, scope, 'admit', envelope=envelope,
         native_sid=sid, hermes_profile=profile, method=request.method, path=actual,
         body=base64.b64encode(body).decode('ascii'))
-    return NativeBinding(client, scope, descriptor['operation_id'], adapter._ui26_native_owner, adapter.gateway_runner)
+    from ui26_message_identity import user_text_digest
+    return NativeBinding(client, scope, descriptor['operation_id'], adapter._ui26_native_owner,
+                         adapter.gateway_runner, user_text_digest=user_text_digest(parsed))
 
 
 def validate_ref(runner, ref):
@@ -139,12 +145,14 @@ def executor_context(binding, profile, db=None):
 
 @contextmanager
 def conversation(binding, turn, agent):
-    if binding is None:
-        yield
-        return
-    from mimi_orchestration.gateway import gateway_turn
-    with operation_scope(binding), gateway_turn(binding.runner, turn, agent):
-        yield
+    from ui26_message_identity import memory_evidence_scope
+    with memory_evidence_scope(agent, binding):
+        if binding is None:
+            yield
+            return
+        from mimi_orchestration.gateway import gateway_turn
+        with operation_scope(binding), gateway_turn(binding.runner, turn, agent):
+            yield
 
 
 async def release(ctx, terminal=None):

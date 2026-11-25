@@ -139,8 +139,8 @@ def dependency_report(runtime):
         p=subprocess.run([path,flag],env=env,capture_output=True,text=True,timeout=15)
         lines=(p.stdout+'\n'+p.stderr).strip().splitlines()
         result['tools'][name]={'available':p.returncode==0,'path':path,'version':lines[0] if lines else None}
-    for name,path in {'Google Chrome':'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','Chromium':'/Applications/Chromium.app/Contents/MacOS/Chromium'}.items():
-        result['browser_apps'][name]={'path':path,'executable':os.access(path,os.X_OK)}
+    for name,path in {'EgoLite':'/Applications/ego lite.app/Contents/MacOS/ego lite','Google Chrome':'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','Chromium':'/Applications/Chromium.app/Contents/MacOS/Chromium'}.items():
+        result['browser_apps'][name]={'path':path,'executable':os.access(path,os.X_OK) or (name=='EgoLite' and Path('/Applications/ego lite.app').is_dir())}
     if runtime:
         py=Path(runtime).expanduser().absolute()
         if not py.is_file() or not os.access(py,os.X_OK): raise ValueError('runtime_python_missing')

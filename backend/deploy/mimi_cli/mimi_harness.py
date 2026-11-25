@@ -41,9 +41,11 @@ def _ignore(directory, names):
 
 def setup(state_root, frontend_root, config_path, kernel_source):
     root = private_dir(state_root)
-    frontend = Path(frontend_root).resolve(strict=True)
-    if not (frontend/'server/app.py').is_file():
-        raise ValueError('frontend_root_missing_server_app')
+    frontend = None
+    if frontend_root is not None:
+        frontend = Path(frontend_root).resolve(strict=True)
+        if not (frontend/'server/app.py').is_file():
+            raise ValueError('frontend_root_missing_server_app')
     config_path = Path(config_path).expanduser().absolute()
     if config_path.exists() or (root/'kernel').exists() or (root/'authority').exists():
         raise ValueError('setup_destination_exists_use_status')
@@ -104,7 +106,7 @@ def setup(state_root, frontend_root, config_path, kernel_source):
         for name in ('kernel', 'native-tools', 'authority'):
             os.rename(stage/name, root/name)
             moved.append(root/name)
-        _write_private(root/'mimi-setup.json', json.dumps({'version':1,'kernel_commit':COMMIT,'frontend_root':str(frontend)})+'\n')
+        _write_private(root/'mimi-setup.json', json.dumps({'version':1,'kernel_commit':COMMIT,'frontend_root':str(frontend) if frontend is not None else None})+'\n')
     except BaseException:
         if config_created:
             config_path.unlink(missing_ok=True)
@@ -122,7 +124,7 @@ def status(state_root, frontend_root, config_path):
     root = Path(state_root).expanduser().resolve()
     result = {'setup': (root/'mimi-setup.json').is_file(), 'kernel': (root/'kernel'/'run_agent.py').is_file(),
               'native_tools': (root/'native-tools'/'native-prepared.json').is_file(),
-              'frontend': (Path(frontend_root)/'server/app.py').is_file(), 'missing': []}
+              'frontend': (Path(frontend_root)/'server/app.py').is_file() if frontend_root else False, 'missing': []}
     try:
         configured = Onboarding(root, config_path).status()['configured']
     except (ValueError, OSError):
@@ -137,6 +139,8 @@ def status(state_root, frontend_root, config_path):
 
 def start(state_root, frontend_root, config_path, port):
     import signal
+    if frontend_root is None:
+        raise ValueError('frontend_root_required_for_web_server')
     root = private_dir(state_root)
     frontend = Path(frontend_root).expanduser().resolve(strict=True)
     config = Path(config_path).expanduser().absolute()
@@ -200,9 +204,11 @@ def main():
     commands=parser.add_subparsers(dest='command', required=True)
     for name in ('setup','status','start'):
         sub=commands.add_parser(name)
-        sub.add_argument('--state-root', required=True); sub.add_argument('--frontend-root', required=True); sub.add_argument('--config', required=True)
+        sub.add_argument('--state-root', required=True); sub.add_argument('--frontend-root', required=False, default=None); sub.add_argument('--config', required=True)
         if name=='setup': sub.add_argument('--kernel-source')
         if name=='start': sub.add_argument('--port', type=int, default=18260)
+    chat = commands.add_parser('chat', help='Standalone natural-language CLI without requiring frontend.')
+    chat.add_argument('chat_args', nargs=argparse.REMAINDER)
     migration = commands.add_parser('migrate-official')
     migration.add_argument('--state-root', required=True)
     migration.add_argument('--config', required=True)
@@ -212,6 +218,9 @@ def main():
     migration.add_argument('--profiles', nargs='+', required=True, choices=['default', 'ai-daily'])
     args=parser.parse_args()
     try:
+        if args.command=='chat':
+            from .chat_cli import main as chat_main
+            return chat_main(args.chat_args)
         if args.command=='migrate-official':
             from .mimi_onboarding import Onboarding
             service = Onboarding(args.state_root, args.config)
