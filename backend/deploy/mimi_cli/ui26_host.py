@@ -277,6 +277,7 @@ def prepare_native_sources(root):
                 planned[path] = (staged/path).read_text()
     planned['gateway/platforms/api_server.py'] = native_turn.patched_source(planned['gateway/platforms/api_server.py'])
     planned['gateway/platforms/api_server_runs.py'] = native_turn.patched_runs_source(planned['gateway/platforms/api_server_runs.py'])
+    planned['agent/memory_manager.py'] = native_turn.patch_memory_manager((root/'agent/memory_manager.py').read_text())
     planned['ui26_native_turn.py'] = Path(native_turn.__file__).with_name('ui26_native_turn.py').read_text()
     for path, source in planned.items():
         compile(source, path, 'exec')

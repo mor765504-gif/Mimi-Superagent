@@ -109,6 +109,8 @@ class ProductRuntime:
         orchestration.setdefault('environments', {}).setdefault('work', {})['cwd'] = str(workspace)
         orchestration.setdefault('execution_profiles', {}).setdefault('inherit', {'source_profile':'default'})
         orchestration.setdefault('resource_capacities', {}).setdefault('cpu', 1)
+        if 'quiet_hours' in config:
+            orchestration['quiet_hours'] = config['quiet_hours']
         plugins = projection.setdefault('plugins', {})
         enabled = plugins.setdefault('enabled', [])
         if not isinstance(enabled, list): raise ValueError('native_plugins_enabled_list_required')
@@ -269,7 +271,8 @@ class ProductRuntime:
             self.kernel = MimiKernel(host='127.0.0.1', port=port, api_key=bearer, owner='owner',
                 core_socket=root/'turn.sock', lineage_socket=root/'lineage.sock', socket_recovery=recovery,
                 execution_catalog=execution_catalog,
-                execution_authorize=authority_gate(self.core.tool_authority, self.invocation.reference))
+                execution_authorize=authority_gate(self.core.tool_authority, self.invocation.reference),
+                restore_heartbeat=True)
             self._async(self.kernel.start())
             from server.live_factory import build
             origin = 'http://127.0.0.1:'+str(port)
@@ -656,8 +659,12 @@ class ProductRuntime:
                     return True
                 except Exception:
                     return False
-            chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-            browser = OwnedBrowser(authorize_browser, executable=str(chrome) if chrome.is_file() else None)
+            from adapters.browser_runtime.engine import discover_executable
+            browser_executable = discover_executable()
+            if browser_executable is None:
+                chrome = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
+                browser_executable = str(chrome) if chrome.is_file() else None
+            browser = OwnedBrowser(authorize_browser, executable=browser_executable)
             app.services['browser_runtime'] = browser
             browser_prior_cleanup = self.ui_cleanup
             def cleanup_browser():

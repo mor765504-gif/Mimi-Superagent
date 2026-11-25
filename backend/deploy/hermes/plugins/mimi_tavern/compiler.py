@@ -105,9 +105,85 @@ def depth_index(messages: Sequence[Message], depth: int, floor: int) -> int:
     return natural[-depth]
 
 
-def _block(slot: str, parts: List[str]) -> Message:
+def _block(slot: str, parts: List[str], *, include_header: bool = True) -> Message:
     body = "\n\n".join(p for p in parts if p)
-    return {"role": "user", "content": f"<{RUNTIME_TAG} slot=\"{slot}\">\n{RUNTIME_HEADER}\n{body}\n</{RUNTIME_TAG}>"}
+    header = f"{RUNTIME_HEADER}\n" if include_header else ""
+    return {"role": "user", "content": f"<{RUNTIME_TAG} slot=\"{slot}\">\n{header}{body}\n</{RUNTIME_TAG}>"}
+
+
+_HEADING_ONLY_RE = re.compile(r"^\s*#{1,6}\s+[^\n]+\s*$")
+_CJK_SPACE_RE = re.compile(r"(?<=[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef])\s+|\s+(?=[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef])")
+
+
+def _norm_content(text: str) -> str:
+    collapsed = re.sub(r"\s+", " ", (text or "").strip())
+    return _CJK_SPACE_RE.sub("", collapsed)
+
+
+def _is_heading_only(text: str) -> bool:
+    return bool(_HEADING_ONLY_RE.match(text or ""))
+
+
+def _subtract_redundant(
+    candidates: List[Candidate],
+    state_lines: List[StateLine],
+    system_text: str,
+) -> Tuple[List[Candidate], List[StateLine], List[str]]:
+    """Persona subtraction: drop candidates duplicating static system text or earlier
+    candidates, deduplicate state lines, and drop dangling section headings."""
+    norm_sys = _norm_content(system_text)
+    seen_norms: set[str] = set()
+    kept: List[Candidate] = []
+    subtracted: List[str] = []
+
+    for c in candidates:
+        norm = _norm_content(c.content)
+        if not norm:
+            subtracted.append(c.id)
+            continue
+        if (norm_sys and norm in norm_sys) or norm in seen_norms:
+            subtracted.append(c.id)
+            continue
+        seen_norms.add(norm)
+        kept.append(c)
+
+    # Deduplicate state lines while preserving order and required=True.
+    dedup_lines: List[StateLine] = []
+    line_idx: Dict[str, int] = {}
+    for line in state_lines:
+        norm = _norm_content(line.text)
+        if not norm:
+            continue
+        if norm in line_idx:
+            if line.required:
+                dedup_lines[line_idx[norm]].required = True
+            continue
+        line_idx[norm] = len(dedup_lines)
+        dedup_lines.append(line)
+
+    return kept, dedup_lines, subtracted
+
+
+def _drop_dangling_headings(kept: List[Candidate], subtracted: List[str]) -> List[Candidate]:
+    """Remove heading-only entries (e.g. style-00, mode-maint-head) if no sibling body remains."""
+    non_headings = [c for c in kept if not _is_heading_only(c.content)]
+    by_slot: Dict[str, List[Candidate]] = {}
+    for c in non_headings:
+        by_slot.setdefault(c.slot, []).append(c)
+
+    final: List[Candidate] = []
+    for c in kept:
+        if _is_heading_only(c.content):
+            prefix = c.id.rsplit("-", 1)[0] + "-" if "-" in c.id else ""
+            siblings = [
+                s for s in by_slot.get(c.slot, [])
+                if (not prefix or s.id.startswith(prefix) or c.slot == "scene_facet")
+            ]
+            if not siblings:
+                subtracted.append(c.id)
+                continue
+        final.append(c)
+    return final
 
 
 def _append_system(msg: Message, text: str) -> None:
@@ -204,13 +280,17 @@ def compile_request(request_messages: List[Message], candidates: List[Candidate]
         return None
     if request_tokens is None:
         request_tokens = sum(est(_text_of(m)) for m in request_messages)
-    budgeted = apply_budget(candidates, state_lines, limits, request_tokens, est)
+    prefix = static_prefix_len(request_messages)
+    system_text = "\n".join(_text_of(m) for m in request_messages[:prefix]) if prefix else ""
+    sub_candidates, sub_lines, subtracted = _subtract_redundant(candidates, state_lines, system_text)
+    sub_candidates = _drop_dangling_headings(sub_candidates, subtracted)
+    budgeted = apply_budget(sub_candidates, sub_lines, limits, request_tokens, est)
     if budgeted is None:
         return None
     kept, lines, report = budgeted
+    kept = _drop_dangling_headings(kept, subtracted)
 
     msgs = [copy.deepcopy(m) for m in request_messages]
-    prefix = static_prefix_len(msgs)
     by_slot: Dict[str, List[Candidate]] = {}
     for c in sorted(kept, key=lambda c: (c.insertion_order, c.id)):
         by_slot.setdefault(c.slot, []).append(c)
@@ -224,7 +304,8 @@ def compile_request(request_messages: List[Message], candidates: List[Candidate]
 
     # Resolve positions against the ORIGINAL indices, then insert from the back so earlier
     # indices stay valid. Ties keep slot order: anchor, facet, state.
-    inserts: List[Tuple[int, int, Message]] = []
+    # Emit RUNTIME_HEADER only on the earliest runtime block so it is not repeated per slot.
+    raw_inserts: List[Tuple[int, int, str, List[str]]] = []
     if by_slot.get("examples"):
         # Card-level examples under the card header, then window examples under the window's own.
         shared = [c.content for c in by_slot["examples"] if c.kind == "example"]
@@ -234,19 +315,23 @@ def compile_request(request_messages: List[Message], candidates: List[Candidate]
             sections.append("\n\n---\n\n".join(([examples_header] if examples_header else []) + shared))
         if window:
             sections.append("\n\n---\n\n".join(([window_examples_header] if window_examples_header else []) + window))
-        inserts.append((prefix, 0, _block("examples", sections)))
+        raw_inserts.append((prefix, 0, "examples", sections))
     anchor = by_slot.get("core_anchor", [])
     if anchor:
-        inserts.append((depth_index(msgs, core_anchor_depth, prefix), 1,
-                        _block("core_anchor", [c.content for c in anchor])))
+        raw_inserts.append((depth_index(msgs, core_anchor_depth, prefix), 1,
+                            "core_anchor", [c.content for c in anchor]))
     facet = by_slot.get("scene_facet", [])
     if facet:
-        inserts.append((depth_index(msgs, facet_depth, prefix), 2,
-                        _block("scene_facet", [c.content for c in facet])))
+        raw_inserts.append((depth_index(msgs, facet_depth, prefix), 2,
+                            "scene_facet", [c.content for c in facet]))
     post = by_slot.get("post_history", [])
     if lines or post:
-        inserts.append((legal_tail_index(msgs), 3,
-                        _block("turn_state", [c.content for c in post] + ["\n".join(l.text for l in lines)])))
+        raw_inserts.append((legal_tail_index(msgs), 3,
+                            "turn_state", [c.content for c in post] + ["\n".join(l.text for l in lines)]))
+    inserts: List[Tuple[int, int, Message]] = []
+    ordered_forward = sorted(raw_inserts, key=lambda t: (t[0], t[1]))
+    for rank, (idx, order, slot_name, parts) in enumerate(ordered_forward):
+        inserts.append((idx, order, _block(slot_name, parts, include_header=(rank == 0))))
     positions = {}
     for idx, order, block in sorted(inserts, key=lambda t: (t[0], t[1]), reverse=True):
         msgs.insert(idx, block)
@@ -256,6 +341,8 @@ def compile_request(request_messages: List[Message], candidates: List[Candidate]
         "slots": {slot: [c.id for c in cs] for slot, cs in by_slot.items() if cs},
         "positions": positions,
         "state_lines": len(lines),
+        "subtracted": subtracted,
+        "header_deduped": len(inserts) > 1,
     })
     return CompiledRequest(messages=msgs, report=report)
 

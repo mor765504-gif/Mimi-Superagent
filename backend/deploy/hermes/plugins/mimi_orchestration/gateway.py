@@ -50,6 +50,7 @@ NODE = {
                             'description': 'Map configured resource keys to positive units, e.g. {"workspace-slots":1}. The host owns actual capacities.'},
         'retry_policy_ref': {'type': 'string', 'description': 'Existing native retry policy reference; omit to inherit the current native policy. No extra retry loop.'},
         'priority': {'type': 'integer', 'description': 'Optional scheduling priority; does not expand resource or tool authority.'},
+        'deadline': {'type': 'number', 'description': 'Optional epoch timestamp deadline; preserved across restart/recovery and never extended.'},
     }, 'required': ['node_key', 'goal', 'context_refs', 'result_rule', 'execution_profile_ref', 'environment_ref', 'resource_claims'],
     'additionalProperties': False,
 }
@@ -141,6 +142,17 @@ def _profile_name(source):
     return identity.runtime_profile if identity is not None else (source.profile or 'default')
 
 
+def _ui26_native_turn():
+    try:
+        import ui26_native_turn
+        return ui26_native_turn
+    except ModuleNotFoundError as exc:
+        if exc.name != 'ui26_native_turn':
+            raise
+        from deploy.hermes import ui26_native_turn
+        return ui26_native_turn
+
+
 class HostPolicy:
     """Concrete policy from trusted profile config and native ingress context.
 
@@ -168,8 +180,7 @@ class HostPolicy:
     def authorize_context(self, turn, agent):
         ref = getattr(turn, 'ui26_turn_ref', None)
         if ref is not None:
-            from ui26_native_turn import validate_ref
-            validate_ref(self.runner, ref)
+            _ui26_native_turn().validate_ref(self.runner, ref)
         src = getattr(turn, 'source', None)
         message = getattr(turn, 'inbound_message_id', None)
         if src is None or not message or not getattr(src, 'user_id', None):
@@ -263,8 +274,7 @@ class HostPolicy:
         original_session_id = metadata['session_id']
         descriptor = None
         if metadata.get('ui26_turn_ref') is not None:
-            from ui26_native_turn import validate_ref
-            descriptor = validate_ref(self.runner, metadata['ui26_turn_ref'])
+            descriptor = _ui26_native_turn().validate_ref(self.runner, metadata['ui26_turn_ref'])
             metadata = dict(metadata)
             metadata['session_id'] = descriptor['effective_native_sid']
             metadata['inbound_message_id'] = descriptor['event_id']
@@ -298,8 +308,7 @@ class HostPolicy:
         if parent_db is None or parent_db.get_session(original_session_id) is None or parent_db.get_session(metadata['session_id']) is None:
             return None
         if descriptor is not None:
-            from ui26_native_turn import reconcile_current_head
-            descriptor = reconcile_current_head(self.runner, metadata['ui26_turn_ref'], parent_db)
+            descriptor = _ui26_native_turn().reconcile_current_head(self.runner, metadata['ui26_turn_ref'], parent_db)
             metadata['session_id'] = descriptor['effective_native_sid']
             if parent_db.get_session(metadata['session_id']) is None:
                 return None
@@ -311,8 +320,7 @@ class HostPolicy:
             stack.enter_context(self.runner._session_env_scope(session_context))
             stack.enter_context(scoped_current_session_id(metadata['session_id']))
             if metadata.get('ui26_turn_ref') is not None:
-                from ui26_native_turn import configured_cwd
-                current_cwd = configured_cwd(load_config_readonly())
+                current_cwd = _ui26_native_turn().configured_cwd(load_config_readonly())
                 if not current_cwd or Path(current_cwd).resolve() != Path(metadata['cwd']).resolve():
                     return None
             cwd_token = set_session_cwd(metadata['cwd'])
@@ -396,8 +404,7 @@ class HostPolicy:
         try:
             ref = binding.get('ui26_turn_ref')
             if ref is not None:
-                from ui26_native_turn import validate_ref
-                validate_ref(self.runner, ref)
+                _ui26_native_turn().validate_ref(self.runner, ref)
             elif not self.runner._resume_owner_authorized(turn.session_key, turn.source):
                 return False
             return check(binding, executor_ref) is True
@@ -554,7 +561,10 @@ async def start_gateway(runner):
         bridge = HermesNativeBridge(loop, policy.resolve_native, receipt_reader=policy.read_native_receipt)
         runner._mimi_native_bridge = bridge
     runtime = Runtime(store, None, writer_epoch=epoch, resolve_binding=policy.resolve_binding,
-                      verifiers=getattr(policy, 'verifiers', None), notify=getattr(policy, 'notify', None))
+                      verifiers=getattr(policy, 'verifiers', None), notify=getattr(policy, 'notify', None),
+                      quiet_hours=config.get('quiet_hours'),
+                      recovery_cooldown=config.get('recovery_cooldown', 0.5),
+                      max_zero_progress_retries=config.get('max_zero_progress_retries', 3))
     adapter = NativeExecutor(host_db._conn, bridge, runtime.record_native_event, lock=host_db._lock)
     from .input_adapter import InputAdapter
     input_bridge = bridge.input_bridge

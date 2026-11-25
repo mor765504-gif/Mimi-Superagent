@@ -53,6 +53,35 @@ export class ChatSession {
       if (name === 'assistant.delta') message.content += p.delta || '';
       if (name === 'assistant.completed') { message.content = p.content ?? ''; message.complete = true; }
     }
+    if (name === 'tool.status') {
+      const callId = String(p.call_id || `${rid}:tool`);
+      const toolName = String(p.tool || '');
+      let message = this.assistants.get(JSON.stringify([rid, mid])) ||
+        [...this.messages].reverse().find(m => m.run_id === rid && m.role === 'assistant');
+      if (!message) {
+        const wireId = mid ?? `${rid}:assistant`;
+        message = {
+          message_id: null, native_identity: 'pending', stream_message_id: wireId,
+          local_key: `${rid}:${wireId}`, presentation_key: `${rid}:${wireId}`, id: `${rid}:${wireId}`,
+          origin_session_id: this.run_origin_session_id, session_id: this.session_id,
+          run_id: rid, role: 'assistant', content: '', status: 'running', target: this.target, tool_calls: [],
+        };
+        this.messages.push(message);
+        this.assistants.set(JSON.stringify([rid, wireId]), message);
+      }
+      if (!Array.isArray(message.tool_calls)) message.tool_calls = [];
+      if (!message.tool_calls.some(c => c.id === callId)) {
+        message.tool_calls.push({ id: callId, function: { name: toolName, arguments: '' } });
+      }
+      if (p.status === 'ok' || p.status === 'failed') {
+        const summary = p.status === 'failed'
+          ? `ERROR: ${p.error || 'failed'}`
+          : (p.result !== undefined ? (typeof p.result === 'string' ? p.result : JSON.stringify(p.result)) : 'ok');
+        const existing = this.messages.find(m => m.role === 'tool' && m.session_id === this.session_id && m.tool_call_id === callId);
+        if (existing) existing.content = summary;
+        else this.messages.push({ role: 'tool', session_id: this.session_id, run_id: rid, tool_call_id: callId, name: toolName, content: summary });
+      }
+    }
     this.identity(p.native_message_identity);
     this.identity(p.native_user_message_identity, 'user');
     let status = name.startsWith('run.') ? name.slice(4) : null;

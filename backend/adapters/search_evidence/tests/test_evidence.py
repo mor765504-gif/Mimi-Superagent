@@ -212,6 +212,52 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 mod.canonical_url(url)
 
+    async def test_citation_readback_strength_matches_actual_evidence(self):
+        mod = load(self, 'evidence')
+        extract = load(self, 'extract')
+        url = 'https://example.org/policy'
+        full_row = await self.candidate(b'<p>Alpha policy requires sign-off.</p>', url=url)
+        full_pack = self.pack([full_row], checked_within_scope=True)
+
+        ok = mod.assess_citation_readback(full_pack, url=url, quote='Alpha policy requires sign-off.')
+        self.assertEqual(ok['strength'], 'verified_full')
+        self.assertTrue(ok['verified'])
+        self.assertEqual(ok['citation_urls'], [url])
+        self.assertEqual(ok['matched_locators'], [{'kind': 'paragraph', 'paragraph': 1}])
+
+        # Unsupported quote must remain unverified even when the page itself was read.
+        bad_quote = mod.assess_citation_readback(full_pack, url=url, quote='Never stated in source')
+        self.assertEqual(bad_quote['strength'], 'unverified')
+        self.assertFalse(bad_quote['verified'])
+
+        # Partial read (truncated body) cannot claim verified_full.
+        ctx = host()
+        ctx['budget']['max_output_chars'] = 18
+        partial_read = await extract.read(url, 'policy', {}, host_ctx=ctx,
+                                          fetch_port=Fetch(b'<p>Alpha policy.</p><p>Beta rule.</p>', final_url=url))
+        partial_pack = self.pack([partial_read.to_dict()['data']], checked_within_scope=True)
+        partial = mod.assess_citation_readback(partial_pack, url=url, quote='Alpha policy.')
+        self.assertEqual(partial['strength'], 'verified_partial')
+        self.assertTrue(partial['verified'])
+
+        # Unread snippet cannot claim verified citation or verified quote.
+        snippet_pack = self.pack([{'url': url, 'snippet': 'Alpha policy snippet'}])
+        snippet_only = mod.assess_citation_readback(snippet_pack, url=url)
+        self.assertEqual(snippet_only['strength'], 'snippet_only')
+        self.assertFalse(snippet_only['verified'])
+        snippet_quote = mod.assess_citation_readback(snippet_pack, url=url, quote='Alpha policy snippet')
+        self.assertEqual(snippet_quote['strength'], 'unverified')
+        self.assertFalse(snippet_quote['verified'])
+
+        # Conflicting revisions on same URL must report conflicted.
+        conflict_pack = self.pack([
+            await self.candidate(b'<p>Version one.</p>', url=url),
+            await self.candidate(b'<p>Version two.</p>', url=url),
+        ], checked_within_scope=True)
+        conflicted = mod.assess_citation_readback(conflict_pack, url=url, quote='Version one.')
+        self.assertEqual(conflicted['strength'], 'conflicted')
+        self.assertFalse(conflicted['verified'])
+
 
 class RankingTests(unittest.TestCase):
     def test_private_material_object_requires_plugin_permission_even_with_public_outer_row(self):

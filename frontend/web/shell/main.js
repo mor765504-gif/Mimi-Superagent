@@ -3,6 +3,7 @@ import { http } from '../shared/http.js';
 import { createRuntime } from './runtime.js';
 import { mountPrototype } from './prototype.js';
 import { createEnterpriseSurface } from './enterprise-surface.js';
+import { mountCapabilityCenter } from './capability-center.js';
 import { featureEntries, bootstrap } from './feature-registry.generated.js';
 
 const root = document.querySelector('#app');
@@ -37,9 +38,9 @@ try {
   const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true, entries:featureEntries, hostFeatures:context.features || [], genuiFlags:context.genui_flags,
     onAuthRetired(){document.querySelector('#menu')?.replaceChildren();showRecovery('auth');},
     ui: { toast, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
-  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {};
-  addEventListener('pagehide', () => { stopped = true; offScope(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
-  runtime.ctx.on('auth:retired',()=>{stopped=true;offScope();stopEnterprise();stopSurface();});
+  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, capabilityCenter = null, browserHandoff = null;
+  addEventListener('pagehide', () => { stopped = true; offScope(); offHandoffDemand(); capabilityCenter?.dispose?.(); browserHandoff?.dispose?.(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
+  runtime.ctx.on('auth:retired',()=>{stopped=true;offScope();offHandoffDemand();capabilityCenter?.dispose?.();browserHandoff?.dispose?.();stopEnterprise();stopSurface();});
   runtime.ctx.on('auth:stale',()=>{
     let bar=document.querySelector('#authority-stale');if(bar)return;
     bar=document.createElement('div');bar.id='authority-stale';bar.className='authority-stale';bar.setAttribute('role','alert');
@@ -65,6 +66,29 @@ try {
     } catch(error) {if(token===epoch){runtime.deactivate(id);toast(error.message);}}
   };
   stopSurface = createEnterpriseSurface(runtime.ctx,{open,close(){retire();demand=null;}});
+  capabilityCenter = mountCapabilityCenter(runtime.ctx);
+  let browserHandoffPromise = null;
+  const pendingHandoffs = [];
+  offHandoffDemand = runtime.ctx.on('browser:handoff', payload => {
+    if (stopped || browserHandoff) return;
+    pendingHandoffs.push(payload);
+    if (!browserHandoffPromise) {
+      browserHandoffPromise = import('../shared/browser_runtime/handoff.js')
+        .then(({ mountBrowserHandoff }) => {
+          if (stopped) return;
+          offHandoffDemand();
+          browserHandoff = mountBrowserHandoff(runtime.ctx);
+          while (pendingHandoffs.length) {
+            try { browserHandoff.controller.requestHandoff(pendingHandoffs.shift()); } catch (e) { toast(e.message); }
+          }
+        })
+        .catch(error => {
+          pendingHandoffs.length = 0;
+          browserHandoffPromise = null;
+          toast(error.message);
+        });
+    }
+  });
   if (!context.fixture) document.querySelector('.mebtn .who b').textContent = context.auth.profile?.display_name || '访客';
   const banner = document.createElement('div'); banner.className = 'shell-mode'; banner.setAttribute('role', 'status');
   const updateBanner = () => { banner.textContent = shellText(context.fixture ? 'fixture' : 'candidate'); };

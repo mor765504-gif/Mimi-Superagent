@@ -6,19 +6,291 @@ quiet evidence releases reservations; notification delivery is independent.
 """
 import asyncio
 import copy
+from datetime import datetime, time as dt_time, timezone
+import hashlib
+import hmac
+import json
+import math
+import re
 import sqlite3
 import time
+from urllib.parse import parse_qs, unquote, urlsplit
 import uuid
+from zoneinfo import ZoneInfo
 from .contracts import ContractError, canonical, claims, response, stable_id
+
+
+class ResultCapsuleError(ContractError):
+    """Raised when a ResultCapsule body is missing or fails SHA-256 verification."""
+
+
+_STOP_GATE_WAIT_REASONS = frozenset({
+    'waiting_user', 'WAIT_USER',
+    'waiting_auth', 'WAIT_AUTH', 'AUTH_REQUIRED',
+    'cancelled', 'CANCELLED',
+    'WAIT_HOLD',
+    'RECEIPT_CONFLICT',
+})
+_STOP_GATE_REPAIR_KINDS = frozenset({
+    'waiting_user', 'waiting_auth', 'auth_required', 'routine_auth_required',
+    'cancelled', 'result_verification_failed', 'result_verifier_unavailable',
+    'result_basis_unresolved', 'failed_acceptance', 'acceptance_failed',
+    'invalid_priority', 'executor_required_input_unsupported', 'executor_preflight_failed',
+    'deadline_exceeded', 'zero_progress_limit_exceeded', 'result_capsule_invalid',
+})
+_RECOVERABLE_REPAIR_KINDS = frozenset({'terminal_result_unresolved', 'premature_stop', 'stranded'})
+_PREMATURE_STOP_STATUSES = frozenset({'STOPPED_PREMATURELY', 'PREMATURE_STOP', 'TURN_INCOMPLETE', 'STRANDED'})
+
+
+def _ui26_native_turn():
+    try:
+        import ui26_native_turn
+        return ui26_native_turn
+    except ModuleNotFoundError as exc:
+        if exc.name != 'ui26_native_turn':
+            raise
+        from deploy.hermes import ui26_native_turn
+        return ui26_native_turn
+
+
+def _in_quiet_hours_window(now_ts, quiet_hours):
+    """Evaluate quiet hours without affecting internal state transitions or durability."""
+    if quiet_hours is None:
+        return False
+    if callable(quiet_hours):
+        return bool(quiet_hours(now_ts))
+    now_dt = datetime.fromtimestamp(float(now_ts), tz=timezone.utc)
+    if isinstance(quiet_hours, (tuple, list)) and len(quiet_hours) == 3 and isinstance(quiet_hours[0], str):
+        start_s, end_s, zone = quiet_hours
+        start_t = dt_time.fromisoformat(start_s)
+        end_t = dt_time.fromisoformat(end_s)
+        if start_t.tzinfo is not None or end_t.tzinfo is not None:
+            raise ValueError('quiet hours must be local wall times')
+        local_t = now_dt.astimezone(ZoneInfo(zone)).time()
+        return (start_t <= local_t < end_t) if start_t < end_t else ((local_t >= start_t or local_t < end_t) if start_t > end_t else False)
+    if isinstance(quiet_hours, dict):
+        zone = quiet_hours.get('timezone') or 'UTC'
+        local_dt = now_dt.astimezone(ZoneInfo(zone))
+        if 'start' in quiet_hours and 'end' in quiet_hours:
+            return _in_quiet_hours_window(now_ts, (str(quiet_hours['start']), str(quiet_hours['end']), zone))
+        for span in quiet_hours.get('spans', ()):
+            if isinstance(span, (list, tuple)) and len(span) == 2:
+                start_h, end_h = int(span[0]), int(span[1])
+                if (start_h <= local_dt.hour < end_h) if start_h < end_h else ((local_dt.hour >= start_h or local_dt.hour < end_h) if start_h > end_h else False):
+                    return True
+    return False
+
+
+def extract_and_verify_result_capsule(event, *, capsule_reader=None, require_capsule=False):
+    """Verify ResultCapsule body + sha256 against result_ref; fail closed on missing body or mismatch."""
+    if not isinstance(event, dict):
+        if require_capsule:
+            raise ResultCapsuleError('RESULT_CAPSULE_MISSING_BODY')
+        return None
+    receipt = event.get('receipt') if isinstance(event.get('receipt'), dict) else {}
+    capsule_raw = (
+        event.get('result_capsule')
+        if 'result_capsule' in event
+        else event.get('capsule')
+        if 'capsule' in event
+        else receipt.get('result_capsule')
+        if 'result_capsule' in receipt
+        else receipt.get('capsule')
+    )
+    inline_keys = ('body', 'content', 'sha256', 'content_sha256', 'expected_sha256')
+    has_capsule = (
+        capsule_raw is not None
+        or any(k in event for k in inline_keys)
+        or any(k in receipt for k in inline_keys)
+        or capsule_reader is not None
+        or require_capsule
+    )
+    if not has_capsule:
+        return None
+    if capsule_raw is not None:
+        if hasattr(capsule_raw, 'to_dict') and callable(capsule_raw.to_dict):
+            cap = dict(capsule_raw.to_dict())
+        elif isinstance(capsule_raw, dict):
+            cap = dict(capsule_raw)
+        else:
+            raise ResultCapsuleError('RESULT_CAPSULE_INVALID')
+    else:
+        cap = {}
+    for source_map in (receipt, event):
+        for key in ('result_ref', 'body', 'content', 'text', 'sha256', 'content_sha256', 'expected_sha256'):
+            if key not in cap and key in source_map and source_map[key] is not None:
+                cap[key] = source_map[key]
+    event_ref = event.get('result_ref')
+    cap_ref = cap.get('result_ref')
+    if event_ref and cap_ref and cap_ref != event_ref:
+        raise ResultCapsuleError('RESULT_CAPSULE_REF_MISMATCH')
+    result_ref = cap_ref or event_ref
+    if not isinstance(result_ref, str) or not result_ref.strip():
+        raise ResultCapsuleError('RESULT_CAPSULE_REF_REQUIRED')
+    body = cap.get('body') if 'body' in cap else cap.get('content') if 'content' in cap else cap.get('text')
+    expected_sha = cap.get('sha256') or cap.get('content_sha256') or cap.get('expected_sha256')
+    if body is None and callable(capsule_reader):
+        try:
+            loaded = capsule_reader(result_ref, copy.deepcopy(event))
+        except ResultCapsuleError:
+            raise
+        except Exception as exc:
+            raise ResultCapsuleError(f'RESULT_CAPSULE_UNAVAILABLE:{type(exc).__name__}') from exc
+        if isinstance(loaded, str):
+            body = loaded
+        elif isinstance(loaded, dict):
+            if loaded.get('result_ref') and loaded.get('result_ref') != result_ref:
+                raise ResultCapsuleError('RESULT_CAPSULE_REF_MISMATCH')
+            body = loaded.get('body') if 'body' in loaded else loaded.get('content') if 'content' in loaded else loaded.get('text')
+            if expected_sha is None:
+                expected_sha = loaded.get('sha256') or loaded.get('content_sha256') or loaded.get('expected_sha256')
+    if not isinstance(body, str) or body == '':
+        raise ResultCapsuleError('RESULT_CAPSULE_MISSING_BODY')
+    actual_sha = hashlib.sha256(body.encode('utf-8')).hexdigest()
+    if not isinstance(expected_sha, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', expected_sha):
+        raise ResultCapsuleError('RESULT_CAPSULE_SHA256_MISSING')
+    if not hmac.compare_digest(actual_sha, expected_sha.lower()):
+        raise ResultCapsuleError('RESULT_CAPSULE_SHA256_MISMATCH')
+    if '@sha256:' in result_ref:
+        _, ref_digest = result_ref.rsplit('@sha256:', 1)
+        if not re.fullmatch(r'[0-9a-fA-F]{64}', ref_digest) or not hmac.compare_digest(actual_sha, ref_digest.lower()):
+            raise ResultCapsuleError('RESULT_CAPSULE_SHA256_MISMATCH')
+    return {
+        'result_ref': result_ref,
+        'body': body,
+        'sha256': actual_sha,
+        'byte_length': len(body.encode('utf-8')),
+    }
+
+
+_ROUTINE_KINDS = ('routine_result', 'mimi_routine_result/1', 'routine_evidence')
+_ROUTINE_ALLOWED_KEYS = frozenset({
+    'kind', 'type', 'provider', 'job_id', 'run_id', 'result_ref',
+    'expected_sha256', 'content_sha256', 'sha256',
+    'principal', 'profile', 'seat_id', 'session_id', 'owner',
+})
+_ROUTINE_FORBIDDEN_KEYS = frozenset({
+    'text', 'body', 'content', 'authenticated', 'allowed_seats', 'allowed_sessions', 'routine_producer',
+})
+
+
+def _dict_is_routine_candidate(value):
+    return isinstance(value, dict) and (
+        value.get('kind') in _ROUTINE_KINDS
+        or value.get('type') in _ROUTINE_KINDS
+        or ('kind' not in value and 'type' not in value and {'provider', 'job_id', 'run_id'} <= value.keys())
+    )
+
+
+def _parse_routine_ref(value):
+    if isinstance(value, str):
+        raw = value.strip()
+        if raw.startswith('routine://'):
+            parsed = urlsplit(raw)
+            provider = unquote(parsed.netloc)
+            parts = [unquote(part) for part in parsed.path.lstrip('/').split('/') if part]
+            if not provider or len(parts) != 2 or parsed.fragment:
+                raise ContractError('ROUTINE_REF_INVALID')
+            data = {'kind': 'mimi_routine_result/1', 'provider': provider, 'job_id': parts[0], 'run_id': parts[1]}
+            if parsed.query:
+                try:
+                    query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True)
+                except ValueError as exc:
+                    raise ContractError('ROUTINE_REF_INVALID') from exc
+                for k, vals in query.items():
+                    if k not in _ROUTINE_ALLOWED_KEYS or k in ('kind', 'type', 'provider', 'job_id', 'run_id') or len(vals) != 1:
+                        raise ContractError('ROUTINE_REF_INVALID')
+                    data[k] = vals[0]
+            value = data
+        elif raw.startswith('routine:'):
+            rest = raw[len('routine:'):]
+            if rest.lstrip().startswith('{'):
+                try:
+                    value = json.loads(rest)
+                except ValueError as exc:
+                    raise ContractError('ROUTINE_REF_INVALID') from exc
+                if not isinstance(value, dict):
+                    raise ContractError('ROUTINE_REF_INVALID')
+            else:
+                digest = None
+                if '@sha256:' in rest:
+                    rest, digest = rest.rsplit('@sha256:', 1)
+                parts = rest.split(':', 2)
+                if len(parts) != 3 or any(not p for p in parts):
+                    raise ContractError('ROUTINE_REF_INVALID')
+                value = {'kind': 'mimi_routine_result/1', 'provider': parts[0], 'job_id': parts[1], 'run_id': parts[2]}
+                if digest is not None:
+                    value['expected_sha256'] = digest
+        elif raw.startswith('{'):
+            try:
+                loaded = json.loads(raw)
+            except ValueError:
+                return None
+            if not _dict_is_routine_candidate(loaded):
+                return None
+            value = loaded
+        else:
+            return None
+    elif not _dict_is_routine_candidate(value):
+        return None
+    if not isinstance(value, dict):
+        raise ContractError('ROUTINE_REF_INVALID')
+    if _ROUTINE_FORBIDDEN_KEYS & value.keys() or set(value) - _ROUTINE_ALLOWED_KEYS:
+        raise ContractError('ROUTINE_REF_INVALID')
+    if 'kind' in value and value['kind'] not in _ROUTINE_KINDS:
+        raise ContractError('ROUTINE_REF_INVALID')
+    if 'type' in value and value['type'] not in _ROUTINE_KINDS:
+        raise ContractError('ROUTINE_REF_INVALID')
+    out = {'kind': 'mimi_routine_result/1'}
+    for key in ('provider', 'job_id', 'run_id'):
+        item = value.get(key)
+        if not isinstance(item, str) or not item.strip() or '\0' in item:
+            raise ContractError('ROUTINE_REF_INVALID')
+        out[key] = item
+    for key in ('result_ref', 'principal', 'profile', 'seat_id', 'session_id', 'owner'):
+        if key in value and value[key] is not None:
+            item = value[key]
+            if not isinstance(item, str) or not item.strip() or '\0' in item:
+                raise ContractError('ROUTINE_REF_INVALID')
+            out[key] = item
+    digests = []
+    for key in ('expected_sha256', 'content_sha256', 'sha256'):
+        if key in value and value[key] is not None:
+            item = value[key]
+            if not isinstance(item, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', item):
+                raise ContractError('ROUTINE_REF_INVALID')
+            digests.append(item.lower())
+    if 'result_ref' in out and '@sha256:' in out['result_ref']:
+        _, ref_digest = out['result_ref'].rsplit('@sha256:', 1)
+        if not re.fullmatch(r'[0-9a-f]{64}', ref_digest):
+            raise ContractError('ROUTINE_REF_INVALID')
+        digests.append(ref_digest)
+    if len(set(digests)) > 1:
+        raise ContractError('ROUTINE_REF_INVALID')
+    if digests:
+        out['expected_sha256'] = digests[0]
+    return out
 
 
 class Runtime:
     def __init__(self, store, adapter, *, writer_epoch, resolve_binding,
-                 verifiers=None, notify=None, interval=1.0, action_timeout=5.0, batch_size=32):
+                 verifiers=None, notify=None, interval=1.0, action_timeout=5.0, batch_size=32,
+                 routine_verifier=None, clock=None, quiet_hours=None,
+                 recovery_cooldown=0.5, max_zero_progress_retries=3,
+                 capsule_reader=None, require_result_capsule=False):
         if interval <= 0 or action_timeout <= 0 or batch_size <= 0:
             raise ValueError('positive pump bounds required')
+        if recovery_cooldown < 0 or max_zero_progress_retries < 0:
+            raise ValueError('non-negative recovery bounds required')
         self.store, self.adapter, self.writer_epoch = store, adapter, writer_epoch
         self.resolve_binding, self.verifiers, self.notify = resolve_binding, verifiers or {}, notify
+        self.routine_verifier = routine_verifier
+        self.capsule_reader = capsule_reader
+        self.require_result_capsule = bool(require_result_capsule)
+        self._now = clock if callable(clock) else time.time
+        self.quiet_hours = quiet_hours
+        self.recovery_cooldown = float(recovery_cooldown)
+        self.max_zero_progress_retries = int(max_zero_progress_retries)
         self.interval, self.action_timeout, self.batch_size = interval, action_timeout, batch_size
         self._loop = self._runner = None
         self._wake = asyncio.Event()
@@ -64,11 +336,22 @@ class Runtime:
             reason = str(exc)
             return response(request_id, 'CONFLICT' if 'CONFLICT' in reason else 'REJECTED', waiting_reason=reason)
 
-    def _action(self, kind, key, **payload):
+    def _action(self, kind, key, *, due=0, **payload):
         action_id = stable_id(kind, key)
         if not self.store.get('actions', action_id):
             self.store.put('actions', action_id, dict(action_id=action_id, kind=kind, state='PENDING',
-                           due=0, payload=payload, created=time.time()))
+                           due=due, payload=payload, created=self._now()))
+        return action_id
+
+    def _schedule_pending_action(self, kind, key, *, due=0, **payload):
+        action_id = stable_id(kind, key)
+        existing = self.store.get('actions', action_id)
+        if existing is None:
+            self.store.put('actions', action_id, dict(action_id=action_id, kind=kind, state='PENDING',
+                           due=due, payload=payload, created=self._now()))
+        elif existing.get('state') == 'DONE':
+            existing.update(state='PENDING', due=due, payload=payload)
+            self.store.put('actions', action_id, existing)
         return action_id
 
     def submit_plan(self, ctx, request_id, decision_revision, nodes, edges):
@@ -78,21 +361,38 @@ class Runtime:
                 raise ContractError('DEPENDENCY_INVALID')
             mapping = {key: uuid.uuid4().hex for key in keys}
             tasks = {}
-            for node in nodes:
+            now = self._now()
+            for idx, node in enumerate(nodes):
                 for field in ('goal', 'context_refs', 'result_rule', 'execution_profile_ref', 'environment_ref', 'resource_claims'):
                     if field not in node:
                         raise ContractError('MISSING_' + field)
                 if type(node.get('priority', 0)) is not int:
                     raise ContractError('PRIORITY_INVALID')
+                deadline = node.get('deadline')
+                if deadline is not None:
+                    if type(deadline) not in (int, float) or not math.isfinite(deadline) or deadline <= 0:
+                        raise ContractError('DEADLINE_INVALID')
+                    deadline = float(deadline)
+                max_retries = node.get('max_zero_progress_retries')
+                if max_retries is not None and (type(max_retries) is not int or max_retries < 0):
+                    raise ContractError('RETRY_LIMIT_INVALID')
+                cooldown = node.get('recovery_cooldown')
+                if cooldown is not None and (type(cooldown) not in (int, float) or not math.isfinite(cooldown) or cooldown < 0):
+                    raise ContractError('COOLDOWN_INVALID')
+                if not isinstance(node['context_refs'], (list, tuple)):
+                    raise ContractError('CONTEXT_REFS_INVALID')
+                for ref in node['context_refs']:
+                    _parse_routine_ref(ref)
                 rule = node['result_rule']
                 if not isinstance(rule, dict) or rule.get('kind') not in ('artifact_contract', 'native_check', 'core_readback', 'c0_judgement') or not rule.get('name'):
                     raise ContractError('RESULT_RULE_INVALID')
                 task_id = mapping[node['node_key']]
                 tasks[task_id] = dict(copy.deepcopy(node), task_id=task_id,
                     principal_ref=ctx['principal_ref'], scope_ref=ctx['scope_ref'], ui26_turn_ref=copy.deepcopy(ctx.get('ui26_turn_ref')), revision=1,
-                    generation=0, current_attempt=None, disposition='OPEN', stop_requested=False,
+                    generation=0, current_attempt=None, original_attempt_id=None, disposition='OPEN', stop_requested=False,
                     dependencies=[], resource_claims=claims(node['resource_claims']), waiting_reason=None,
-                    created=time.time(), resume_requested=False, result_id=None)
+                    deadline=deadline, zero_progress_count=0, nudge_count=0, cooldown_until=0.0,
+                    created=now + idx * 1e-6, last_progress_at=now, resume_requested=False, result_id=None)
             for edge in edges:
                 upstream = mapping.get(edge['upstream'], edge['upstream'])
                 downstream = mapping.get(edge['downstream'], edge['downstream'])
@@ -101,7 +401,7 @@ class Runtime:
                 source = tasks.get(upstream) or self._task(ctx, upstream)
                 revision = edge.get('required_revision', 1)
                 gate = edge.get('result_gate', 'result_verified')
-                if revision != source['revision'] or gate not in ('result_verified', 'result_available'):
+                if revision != source['revision'] or gate not in ('result_verified', 'result_available', 'result_capsule'):
                     raise ContractError('DEPENDENCY_INVALID')
                 tasks[downstream]['dependencies'].append(dict(task_id=upstream, required_revision=revision, result_gate=gate))
             visiting, visited = set(), set()
@@ -118,6 +418,7 @@ class Runtime:
             for key, task in tasks.items():
                 visit(key)
                 self.store.put('tasks', key, task)
+                self._ensure_routine_inputs(task)
             self._action('advance', request_id)
             return mapping, 1
         return self._command(ctx, request_id, dict(command='submit_plan', decision_revision=decision_revision, nodes=nodes, edges=edges), apply)
@@ -149,12 +450,25 @@ class Runtime:
             rule = amendment.get('result_rule', task['result_rule'])
             if not isinstance(rule, dict) or rule.get('kind') not in ('artifact_contract', 'native_check', 'core_readback', 'c0_judgement') or not rule.get('name'):
                 raise ContractError('RESULT_RULE_INVALID')
+            if 'context_refs' in amendment:
+                if not isinstance(amendment['context_refs'], (list, tuple)):
+                    raise ContractError('CONTEXT_REFS_INVALID')
+                for ref in amendment['context_refs']:
+                    _parse_routine_ref(ref)
+            for ref_key in ('content_ref', 'source_ref'):
+                if ref_key in amendment:
+                    _parse_routine_ref(amendment[ref_key])
             task['revision'] += 1
             for key in ('goal', 'context_refs', 'result_rule'):
                 if key in amendment:
                     task[key] = amendment[key]
-            task.update(disposition='CANCELLED' if task['stop_requested'] else 'OPEN', result_id=None)
+            task.update(disposition='CANCELLED' if task['stop_requested'] else 'OPEN', result_id=None,
+                        zero_progress_count=0, nudge_count=0, cooldown_until=0.0, last_progress_at=self._now())
+            if task.get('waiting_reason') in ('waiting_user', 'WAIT_USER', 'WAIT_INPUT', 'waiting_auth', 'WAIT_AUTH'):
+                task['waiting_reason'] = None
+                task['repair_needed'] = None
             self._input(task, message_id, 'amendment', amendment)
+            self._ensure_routine_inputs(task)
             self.store.put('tasks', task_id, task)
             self._invalidate_dependents(task_id)
             self._action('advance', request_id)
@@ -174,6 +488,7 @@ class Runtime:
         def apply():
             task = self._task(ctx, task_id)
             self._public_message_id(message_id)
+            _parse_routine_ref(content_ref)
             self._input(task, message_id, 'context', content_ref)
             self._action('advance', request_id)
             return {'task_id': task_id, 'message_id': message_id}, task['revision']
@@ -183,7 +498,7 @@ class Runtime:
     def _public_message_id(message_id):
         if not isinstance(message_id, str) or not message_id:
             raise ContractError('MESSAGE_ID_INVALID')
-        if message_id.startswith('dependency:'):
+        if message_id.startswith(('dependency:', 'routine:')):
             raise ContractError('MESSAGE_ID_RESERVED')
 
     def stop_task(self, ctx, request_id, task_id, expected_generation, reason):
@@ -204,7 +519,11 @@ class Runtime:
             task = self._task(ctx, task_id)
             if task['revision'] != expected_revision:
                 raise ContractError('REVISION_CONFLICT')
-            task.update(resume_requested=True)
+            task.update(resume_requested=True, zero_progress_count=0, nudge_count=0, cooldown_until=0.0,
+                        last_progress_at=self._now())
+            if task.get('waiting_reason') in ('waiting_user', 'WAIT_USER', 'waiting_auth', 'WAIT_AUTH', 'AUTH_REQUIRED', 'WAIT_INPUT', 'WAIT_PROVIDER', 'RECONCILING'):
+                task['waiting_reason'] = None
+                task['repair_needed'] = None
             # Stop intent survives until reconciliation proves old execution quiet.
             if not task['current_attempt']:
                 task.update(stop_requested=False, disposition='OPEN')
@@ -289,7 +608,8 @@ class Runtime:
                     or (source['principal_ref'], source['scope_ref']) != (task['principal_ref'], task['scope_ref'])
                     or result.get('task_id') != source['task_id']
                     or result.get('attempt_id') != source['current_attempt']
-                    or not result['valid'] or (edge['result_gate'] == 'result_verified' and not result['verified'])):
+                    or not result['valid']
+                    or (edge['result_gate'] in ('result_verified', 'result_capsule') and not result['verified'])):
                 return None
             source_attempt = self.store.get('attempts', result['attempt_id'])
             if not source_attempt or source_attempt.get('task_id') != source['task_id'] or not source_attempt.get('native_ref'):
@@ -300,11 +620,110 @@ class Runtime:
                 return None  # A pre-upgrade user row cannot impersonate internal evidence.
             deps[source['task_id']] = result['result_id']
         required = [i['message_id'] for i in self.store.all('inputs') if i['task_id'] == task['task_id'] and i['kind'] == 'amendment']
+        for item in self.store.all('inputs'):
+            if item['task_id'] == task['task_id'] and item['kind'] == 'context':
+                try:
+                    if _parse_routine_ref(item.get('content_ref')) is not None and item['message_id'] not in required:
+                        required.append(item['message_id'])
+                except ContractError:
+                    return None
+        for message_id, norm in self._context_routine_refs(task):
+            if norm is None:
+                return None
+            old = self.store.get('inputs', stable_id(task['task_id'], message_id))
+            if old and (old.get('kind') != 'routine_evidence' or old.get('content_ref') != norm or old.get('content') != norm):
+                return None
+            if message_id not in required:
+                required.append(message_id)
         # A satisfied dependency is a scheduling fact, not proof that the child
         # saw its result. Its source-bound input uses the same native inbox and
         # final-request/response evidence as an explicit user amendment.
         required.extend(self._dependency_message_id(source, result) for source, result in sorted(deps.items()))
         return dict(task_revision=task['revision'], dependency_results=deps, required_input_ids=required)
+
+    @staticmethod
+    def _routine_message_id(task_id, norm):
+        return 'routine:' + stable_id(task_id, canonical(norm))
+
+    def _context_routine_refs(self, task):
+        refs = []
+        seen = set()
+        for raw in task.get('context_refs', ()) or ():
+            try:
+                norm = _parse_routine_ref(raw)
+            except ContractError:
+                return [(None, None)]
+            if norm is None:
+                continue
+            message_id = self._routine_message_id(task['task_id'], norm)
+            if message_id not in seen:
+                seen.add(message_id)
+                refs.append((message_id, norm))
+        return refs
+
+    def _ensure_routine_inputs(self, task):
+        for message_id, norm in self._context_routine_refs(task):
+            if message_id is None:
+                continue
+            if self.store.get('inputs', stable_id(task['task_id'], message_id)):
+                continue
+            self._input(task, message_id, 'routine_evidence', norm)
+
+    def _routine_refs_for_message(self, task, message_id):
+        if message_id.startswith('routine:'):
+            for mid, norm in self._context_routine_refs(task):
+                if mid == message_id and norm is not None:
+                    return [norm]
+            return []
+        item = self.store.get('inputs', stable_id(task['task_id'], message_id))
+        if not item:
+            return []
+        refs = []
+        if item.get('kind') == 'context':
+            norm = _parse_routine_ref(item.get('content_ref'))
+            if norm is not None:
+                refs.append(norm)
+        elif item.get('kind') == 'amendment':
+            amendment = item.get('amendment', item.get('content'))
+            if isinstance(amendment, dict):
+                for field in ('content_ref', 'source_ref'):
+                    if field in amendment:
+                        norm = _parse_routine_ref(amendment[field])
+                        if norm is not None:
+                            refs.append(norm)
+        return refs
+
+    def _routine_envelopes_valid(self, task, request_event, required_ids):
+        expected_by_msg = {}
+        for mid in required_ids:
+            try:
+                refs = self._routine_refs_for_message(task, mid)
+            except ContractError:
+                return False
+            if refs:
+                expected_by_msg[mid] = refs
+        if not expected_by_msg:
+            return True
+        envelopes = request_event.get('routine_envelopes')
+        if not isinstance(envelopes, list):
+            return False
+        delivery_ids = set(request_event.get('delivery_ids', []))
+        for mid, refs in expected_by_msg.items():
+            matched = [e for e in envelopes if isinstance(e, dict) and e.get('message_id') == mid]
+            if len(matched) != len(refs):
+                return False
+            for ref, env in zip(refs, matched):
+                if (env.get('delivery_id') not in delivery_ids
+                        or env.get('provider') != ref['provider']
+                        or env.get('job_id') != ref['job_id']
+                        or env.get('run_id') != ref['run_id']
+                        or not isinstance(env.get('result_ref'), str) or not env['result_ref'].strip()
+                        or ('result_ref' in ref and env['result_ref'] != ref['result_ref'])
+                        or not isinstance(env.get('sha256'), str) or not re.fullmatch(r'[0-9a-f]{64}', env['sha256'])
+                        or ('expected_sha256' in ref and env['sha256'] != ref['expected_sha256'])
+                        or not isinstance(env.get('envelope_sha256'), str) or not re.fullmatch(r'[0-9a-f]{64}', env['envelope_sha256'])):
+                    return False
+        return True
 
     @staticmethod
     def _dependency_message_id(task_id, result_id):
@@ -313,30 +732,51 @@ class Runtime:
     @staticmethod
     def _dependency_input_matches(item, source, result):
         content = item.get('content_ref')
-        return (item.get('kind') == 'dependency_result' and isinstance(content, dict)
+        if not (item.get('kind') == 'dependency_result' and isinstance(content, dict)
                 and item.get('content') == content
                 and all(content.get(key) == value for key, value in dict(
                     kind='mimi_dependency_result/1', task_id=source['task_id'],
                     task_revision=source['revision'], result_id=result['result_id'],
                     attempt_id=result['attempt_id'], receipt_id=result['receipt_id'],
-                    result_ref=result['result_ref']).items()))
+                    result_ref=result['result_ref']).items())):
+            return False
+        if content.get('content_status') == 'verified_capsule' or 'sha256' in content or 'body' in content:
+            body = content.get('body')
+            sha = content.get('sha256')
+            if not isinstance(body, str) or body == '' or not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{64}', sha):
+                return False
+            if not hmac.compare_digest(hashlib.sha256(body.encode('utf-8')).hexdigest(), sha):
+                return False
+        return True
 
     def _ensure_dependency_inputs(self, task, basis):
         """Persist source evidence through the existing immutable logical inbox.
 
         Only the current, same-scope result selected by _basis can be routed.
-        Native summaries are evidence, never fresh task instructions. A result
-        with only an artifact reference is labelled honestly for later readback.
-        Verification is frozen *at handoff*, not claimed as an evergreen grant.
+        When a ResultCapsule or capsule_reader is present, verify sha256 and
+        persist the full verified body (never only result_ref), failing closed on
+        missing body or digest mismatch.
         """
+        edge_by_upstream = {e['task_id']: e for e in task.get('dependencies', ())}
         for upstream_id, result_id in sorted(basis['dependency_results'].items()):
             message_id = self._dependency_message_id(upstream_id, result_id)
-            if self.store.get('inputs', stable_id(task['task_id'], message_id)):
+            existing = self.store.get('inputs', stable_id(task['task_id'], message_id))
+            if existing:
+                if existing.get('content_ref', {}).get('content_status') == 'verified_capsule':
+                    try:
+                        extract_and_verify_result_capsule(existing['content_ref'], capsule_reader=self.capsule_reader, require_capsule=True)
+                    except ResultCapsuleError as exc:
+                        task['waiting_reason'] = 'WAIT_INPUT'
+                        task['repair_needed'] = dict(kind='result_capsule_invalid', upstream_task_id=upstream_id, result_id=result_id, reason=str(exc))
+                        return False
                 continue
             source = self.store.get('tasks', upstream_id)
             result = self.store.get('results', result_id)
             source_attempt = self.store.get('attempts', result['attempt_id'])
+            edge = edge_by_upstream.get(upstream_id, {})
+            require_capsule = bool(self.require_result_capsule or edge.get('result_gate') == 'result_capsule')
             summaries = set()
+            capsules = []
             for event in self.store.all('events'):
                 if (event.get('kind') != 'execution_finished'
                         or event.get('attempt_id') != result['attempt_id']
@@ -346,6 +786,21 @@ class Runtime:
                         or (event.get('result_id') or stable_id(result['attempt_id'], result['receipt_id'])) != result_id
                         or event.get('basis') != result['basis']):
                     continue
+                try:
+                    verified_cap = extract_and_verify_result_capsule(
+                        event, capsule_reader=self.capsule_reader, require_capsule=require_capsule
+                    )
+                except ResultCapsuleError as exc:
+                    task['waiting_reason'] = 'WAIT_INPUT'
+                    task['repair_needed'] = dict(
+                        kind='result_capsule_invalid',
+                        upstream_task_id=upstream_id,
+                        result_id=result_id,
+                        reason=str(exc),
+                    )
+                    return False
+                if verified_cap is not None:
+                    capsules.append(verified_cap)
                 receipt = event.get('receipt')
                 rows = receipt.get('results') if isinstance(receipt, dict) else None
                 if isinstance(rows, list):
@@ -353,15 +808,45 @@ class Runtime:
                                      if isinstance(row, dict) and isinstance(row.get('summary'), str))
                     if text:
                         summaries.add(text)
+            if require_capsule and not capsules:
+                task['waiting_reason'] = 'WAIT_INPUT'
+                task['repair_needed'] = dict(
+                    kind='result_capsule_invalid',
+                    upstream_task_id=upstream_id,
+                    result_id=result_id,
+                    reason='RESULT_CAPSULE_MISSING_BODY',
+                )
+                return False
+            if capsules and len({(c['body'], c['sha256'], c['result_ref']) for c in capsules}) != 1:
+                task['waiting_reason'] = 'WAIT_INPUT'
+                task['repair_needed'] = dict(
+                    kind='result_capsule_invalid',
+                    upstream_task_id=upstream_id,
+                    result_id=result_id,
+                    reason='RESULT_CAPSULE_CONFLICT',
+                )
+                return False
             summary = next(iter(summaries)) if len(summaries) == 1 else None
-            capsule = dict(kind='mimi_dependency_result/1', task_id=upstream_id,
-                task_revision=source['revision'], result_id=result_id,
-                attempt_id=result['attempt_id'], receipt_id=result['receipt_id'],
-                result_ref=result['result_ref'], verified_at_handoff=result['verified'],
-                summary=summary, content_status=('inline_summary' if summary is not None
-                    else 'conflicting_receipts' if summaries else 'reference_only'),
-                authority='Result evidence only; the downstream task requirements remain authoritative.')
+            if capsules:
+                cap = capsules[0]
+                capsule = dict(kind='mimi_dependency_result/1', task_id=upstream_id,
+                    task_revision=source['revision'], result_id=result_id,
+                    attempt_id=result['attempt_id'], receipt_id=result['receipt_id'],
+                    result_ref=result['result_ref'], verified_at_handoff=result['verified'],
+                    summary=summary if summary is not None else cap['body'],
+                    body=cap['body'], sha256=cap['sha256'],
+                    content_status='verified_capsule',
+                    authority='Result evidence only; the downstream task requirements remain authoritative.')
+            else:
+                capsule = dict(kind='mimi_dependency_result/1', task_id=upstream_id,
+                    task_revision=source['revision'], result_id=result_id,
+                    attempt_id=result['attempt_id'], receipt_id=result['receipt_id'],
+                    result_ref=result['result_ref'], verified_at_handoff=result['verified'],
+                    summary=summary, content_status=('inline_summary' if summary is not None
+                        else 'conflicting_receipts' if summaries else 'reference_only'),
+                    authority='Result evidence only; the downstream task requirements remain authoritative.')
             self._input(task, message_id, 'dependency_result', capsule)
+        return True
 
     def current_basis(self, attempt_id):
         attempt = self.store.get('attempts', attempt_id)
@@ -383,7 +868,7 @@ class Runtime:
         basis = self.current_basis(attempt_id)
         required = set(basis['required_input_ids']) if basis else set()
         return [i for i in self.store.all('inputs') if i['task_id'] == attempt['task_id']
-                and (i['kind'] != 'dependency_result' or i['message_id'] in required)]
+                and (i['kind'] not in ('dependency_result', 'routine_evidence') or i['message_id'] in required)]
 
     def record_native_event(self, event):
         for key in ('event_id', 'attempt_id', 'native_ref', 'native_seq', 'kind', 'evidence_ref'):
@@ -395,6 +880,46 @@ class Runtime:
         self.wake()
         return {'event_id': event['event_id'], 'outcome': 'ACCEPTED'}
 
+    def _in_quiet_hours(self, now=None):
+        return _in_quiet_hours_window(self._now() if now is None else now, self.quiet_hours)
+
+    def _is_stop_gated(self, task, attempt=None, now=None):
+        now = self._now() if now is None else now
+        if task.get('stop_requested') or str(task.get('disposition', '')).lower() == 'cancelled':
+            return True, 'cancelled'
+        disp = task.get('disposition')
+        if disp == 'SATISFIED':
+            return True, 'SATISFIED'
+        if str(disp or '').lower() in ('failed', 'failed_acceptance'):
+            return True, 'failed_acceptance'
+        if str(disp or '').lower() in ('waiting_user', 'waiting_auth'):
+            return True, str(disp)
+        if task.get('admission_held') is True:
+            return True, 'WAIT_HOLD'
+        wr = task.get('waiting_reason')
+        if wr in _STOP_GATE_WAIT_REASONS:
+            return True, wr
+        if wr in ('UNKNOWN', 'unknown'):
+            return True, 'UNKNOWN'
+        if wr == 'RECONCILING' and attempt is not None and not attempt.get('quiet'):
+            return True, 'UNKNOWN'
+        repair = task.get('repair_needed')
+        repair_kind = repair.get('kind') if isinstance(repair, dict) else None
+        if wr == 'WAIT_INPUT' and repair_kind not in _RECOVERABLE_REPAIR_KINDS:
+            return True, 'WAIT_INPUT'
+        if repair_kind in _STOP_GATE_REPAIR_KINDS:
+            return True, repair_kind
+        result = self.store.get('results', task['result_id']) if task.get('result_id') else None
+        if result and not task.get('resume_requested'):
+            if not result.get('valid') or not result.get('verified'):
+                return True, 'failed_acceptance'
+        deadline = task.get('deadline')
+        if deadline is not None and now >= deadline:
+            return True, 'deadline_exceeded'
+        if attempt is not None and not attempt.get('quiet') and attempt.get('phase') in ('UNKNOWN', 'RECONCILING'):
+            return True, 'UNKNOWN'
+        return False, None
+
     def _project(self, attempt_id):
         attempt = self.store.get('attempts', attempt_id)
         if not attempt:
@@ -404,9 +929,11 @@ class Runtime:
         # A result arriving before the binding is retained, never used to invent one.
         if attempt['native_ref'] is None:
             return
+        now = self._now()
         events = [e for e in events if e['native_ref'] == attempt['native_ref']]
         if any(e['kind'] == 'execution_started' for e in events) and attempt['phase'] not in ('TERMINAL', 'RECONCILING'):
             attempt['phase'] = 'STOPPING' if task['stop_requested'] else 'RUNNING'
+            task['last_progress_at'] = now
         if any(e['kind'] == 'execution_quiet' for e in events):
             attempt['quiet'] = True
             attempt['phase'] = 'TERMINAL'
@@ -442,11 +969,38 @@ class Runtime:
                 delivery['phase'] = 'MISSED'
             self.store.put('deliveries', delivery['delivery_id'], delivery)
         for event in events:
-            if event['kind'] == 'execution_error' and attempt['phase'] != 'TERMINAL' and task['current_attempt'] == attempt_id:
-                task['waiting_reason'] = 'WAIT_PROVIDER' if event.get('retry_state') == 'retrying' else 'RECONCILING'
+            if event['kind'] in ('waiting_user', 'user_input_required') and task['current_attempt'] == attempt_id and not task['stop_requested']:
+                task['waiting_reason'] = 'waiting_user'
+                task['repair_needed'] = dict(kind='waiting_user', attempt_id=attempt_id, prompt=event.get('prompt') or event.get('reason'))
+                attempt['premature_stop'] = False
+            if event['kind'] in ('waiting_auth', 'auth_required') and task['current_attempt'] == attempt_id and not task['stop_requested']:
+                task['waiting_reason'] = 'waiting_auth'
+                task['repair_needed'] = dict(kind='waiting_auth', attempt_id=attempt_id, reason=event.get('reason') or event.get('auth_ref'))
+                attempt['premature_stop'] = False
+            if event['kind'] in ('worker_stopped', 'premature_stop', 'turn_incomplete') and task['current_attempt'] == attempt_id and not task['stop_requested']:
+                handled = attempt.setdefault('handled_stop_events', [])
+                if event['event_id'] not in handled:
+                    handled.append(event['event_id'])
+                    gated, _ = self._is_stop_gated(task, attempt, now)
+                    if not gated:
+                        attempt['premature_stop'] = True
+                        task['last_recovery_reason'] = event.get('reason') or event['kind']
+                        if attempt['quiet']:
+                            task['repair_needed'] = dict(kind='premature_stop', attempt_id=attempt_id)
+                        self._action('advance', ('premature_stop', attempt_id, event['event_id']))
+            if event['kind'] == 'execution_error' and task['current_attempt'] == attempt_id:
+                stop_gate = event.get('stop_gate') or event.get('waiting_reason')
+                if stop_gate in ('waiting_user', 'WAIT_USER', 'waiting_auth', 'WAIT_AUTH', 'AUTH_REQUIRED', 'cancelled', 'CANCELLED'):
+                    task['waiting_reason'] = stop_gate
+                    kind = 'waiting_user' if 'user' in stop_gate.lower() else 'waiting_auth' if 'auth' in stop_gate.lower() else 'cancelled'
+                    task['repair_needed'] = dict(kind=kind, attempt_id=attempt_id, error=event.get('error'))
+                    attempt['premature_stop'] = False
+                elif attempt['phase'] != 'TERMINAL':
+                    task['waiting_reason'] = 'WAIT_PROVIDER' if event.get('retry_state') == 'retrying' else 'RECONCILING'
             if event['kind'] != 'execution_finished':
                 continue
             attempt['phase'] = 'TERMINAL'
+            attempt['premature_stop'] = False
             receipt = event.get('receipt_id')
             if not receipt or not event.get('result_ref'):
                 continue
@@ -456,16 +1010,33 @@ class Runtime:
             # Initial basis is host persisted. Amended basis needs final-request + step evidence.
             basis_known = (supplied == attempt['basis'] and not supplied.get('required_input_ids')) or any(r.get('basis') == supplied and trace in steps and
                 set(supplied.get('required_input_ids', [])) <= {d['message_id'] for d in self.store.all('deliveries') if d['delivery_id'] in r.get('delivery_ids', []) and d['attempt_id'] == attempt_id}
+                and self._routine_envelopes_valid(task, r, supplied.get('required_input_ids', []))
                 for trace, r in requests.items()) if supplied else False
             valid = bool(task['current_attempt'] == attempt_id and not task['stop_requested'] and not task['resume_requested'] and basis is not None and supplied == basis and basis_known)
             old = self.store.get('results', result_id)
             if old and any(old[k] != v for k, v in {'receipt_id': receipt, 'attempt_id': attempt_id, 'result_ref': event['result_ref'], 'basis': supplied}.items()):
                 task['waiting_reason'] = 'RECEIPT_CONFLICT'
                 continue
-            verified = bool(old and old['verified'] and valid)
+            require_capsule = bool(
+                self.require_result_capsule
+                or (task.get('result_rule', {}).get('kind') == 'artifact_contract'
+                    and task.get('result_rule', {}).get('require_capsule') is True)
+            )
+            capsule_error = None
+            capsule_info = None
+            try:
+                capsule_info = extract_and_verify_result_capsule(
+                    event, capsule_reader=self.capsule_reader, require_capsule=require_capsule
+                )
+            except ResultCapsuleError as exc:
+                capsule_error = str(exc)
+            verified = bool(old and old['verified'] and valid and capsule_error is None)
             verifier = self.verifiers.get(task['result_rule'].get('name'))
-            verification_error = None
-            if valid and not verified and verifier:
+            verification_error = capsule_error
+            if capsule_error is not None:
+                valid = False
+                verified = False
+            elif valid and not verified and verifier:
                 try:
                     verified = verifier(copy.deepcopy(task), copy.deepcopy(event)) is True
                 except Exception as exc:
@@ -473,6 +1044,11 @@ class Runtime:
             result = dict(result_id=result_id, task_id=task['task_id'], attempt_id=attempt_id,
                 receipt_id=receipt, result_ref=event['result_ref'], basis=supplied, valid=valid, verified=verified,
                 verification_error=verification_error)
+            if capsule_info is not None:
+                result['capsule_sha256'] = capsule_info['sha256']
+                result['capsule_verified'] = True
+            elif capsule_error is not None:
+                result['capsule_verified'] = False
             self.store.put('results', result_id, result)
             if task['current_attempt'] == attempt_id and not task['stop_requested']:
                 required = set(basis['required_input_ids']) if basis else set()
@@ -480,7 +1056,13 @@ class Runtime:
                 # consumption; unknown basis is never permission to repeat work.
                 known_missing = required - set(supplied.get('required_input_ids', [])) if basis_known else set()
                 attempt['unconsumed_input_ids'] = sorted(known_missing)
-                if not valid:
+                if capsule_error is not None:
+                    task['result_id'] = result_id
+                    task['waiting_reason'] = 'WAIT_INPUT'
+                    task['repair_needed'] = dict(kind='result_capsule_invalid', reason=capsule_error,
+                        attempt_id=attempt_id, result_id=result_id)
+                    self._action('notify', ('repair', result_id), task_id=task['task_id'], result_id=result_id)
+                elif not valid:
                     task['waiting_reason'] = 'WAIT_DEPENDENCY' if basis is None else 'WAIT_INPUT'
                     task['repair_needed'] = dict(kind='required_input_unconsumed' if known_missing else 'result_basis_unresolved',
                         attempt_id=attempt_id, message_ids=sorted(known_missing), result_id=result_id)
@@ -490,8 +1072,10 @@ class Runtime:
                 task['waiting_reason'] = None if verified else 'WAIT_INPUT'
                 task['repair_needed'] = None if verified else dict(kind='result_verification_failed' if verifier else 'result_verifier_unavailable',
                     result_id=result_id, attempt_id=attempt_id)
+                task['last_progress_at'] = now
                 if verified:
                     task['disposition'] = 'SATISFIED'
+                    task['zero_progress_count'] = 0
                 self._action('advance', ('result', result_id))
                 self._action('notify', result_id, task_id=task['task_id'], result_id=result_id)
         if task['current_attempt'] == attempt_id and not task['stop_requested'] and task['disposition'] == 'OPEN':
@@ -507,15 +1091,29 @@ class Runtime:
                 task['waiting_reason'] = 'WAIT_INPUT'
                 task['repair_needed'] = dict(kind='required_input_unconsumed', attempt_id=attempt_id,
                     message_ids=sorted(missing), needs_quiet=not attempt['quiet'])
-            elif attempt['quiet'] and not task.get('waiting_reason'):
-                task['waiting_reason'] = 'WAIT_INPUT'
-                task['repair_needed'] = dict(kind='terminal_result_unresolved', attempt_id=attempt_id)
+            elif attempt['quiet'] and task.get('result_id') is None:
+                wr = task.get('waiting_reason')
+                existing_repair = task.get('repair_needed')
+                existing_kind = existing_repair.get('kind') if isinstance(existing_repair, dict) else None
+                if task.get('deadline') is not None and now >= task['deadline']:
+                    task['waiting_reason'] = 'WAIT_CAPABILITY'
+                    task['repair_needed'] = dict(kind='deadline_exceeded', deadline=task.get('deadline'))
+                elif existing_kind in _STOP_GATE_REPAIR_KINDS:
+                    pass
+                elif wr not in _STOP_GATE_WAIT_REASONS and wr not in ('UNKNOWN', 'unknown', 'WAIT_INPUT'):
+                    task['waiting_reason'] = 'WAIT_PROVIDER'
+                    task['repair_needed'] = dict(kind='terminal_result_unresolved', attempt_id=attempt_id)
+                    if task.get('last_stranded_attempt') != attempt_id:
+                        task['last_stranded_attempt'] = attempt_id
+                        cooldown = task.get('recovery_cooldown', self.recovery_cooldown)
+                        task['cooldown_until'] = max(task.get('cooldown_until', 0.0), now + cooldown)
         self.store.put('attempts', attempt_id, attempt)
         self.store.put('tasks', task['task_id'], task)
 
     def _deliveries(self, task, attempt):
         if not attempt['native_ref'] or task['stop_requested'] or attempt['phase'] == 'TERMINAL':
             return
+        self._ensure_routine_inputs(task)
         basis = self._basis(task)
         if basis is None:
             return
@@ -555,7 +1153,7 @@ class Runtime:
             if not attempt['quiet']:
                 for resource, units in attempt['claims'].items():
                     held[resource] = held.get(resource, 0) + units
-        now = time.time()
+        now = self._now()
         eligible = []
         for task in self.store.all('tasks'):
             if type(task.get('priority', 0)) is not int:
@@ -572,38 +1170,143 @@ class Runtime:
             if attempt:
                 self._deliveries(task, attempt)
                 if task['resume_requested'] and attempt['quiet'] and attempt.get('observed'):
-                    task.update(stop_requested=False, disposition='OPEN', result_id=None)
+                    task.update(stop_requested=False, disposition='OPEN', result_id=None, waiting_reason=None, repair_needed=None)
                 elif task['stop_requested'] or task['disposition'] == 'SATISFIED':
                     continue
+                if task.get('deadline') is not None and now >= task['deadline'] and attempt['quiet'] and task.get('result_id') is None:
+                    task['waiting_reason'] = 'WAIT_CAPABILITY'
+                    task['repair_needed'] = dict(kind='deadline_exceeded', deadline=task.get('deadline'))
+                    self.store.put('tasks', task['task_id'], task)
+                    continue
                 if not attempt['quiet']:
+                    if attempt.get('premature_stop') and attempt.get('native_ref') is not None and not task.get('stop_requested'):
+                        gated, gate_reason = self._is_stop_gated(task, attempt, now)
+                        if gate_reason == 'deadline_exceeded':
+                            task['waiting_reason'] = 'WAIT_CAPABILITY'
+                            task['repair_needed'] = dict(kind='deadline_exceeded', deadline=task.get('deadline'))
+                            attempt['premature_stop'] = False
+                            self.store.put('attempts', attempt['attempt_id'], attempt)
+                            self.store.put('tasks', task['task_id'], task)
+                        elif not gated:
+                            limit = task.get('max_zero_progress_retries', self.max_zero_progress_retries)
+                            if task.get('zero_progress_count', 0) >= limit:
+                                task['waiting_reason'] = 'WAIT_INPUT'
+                                task['repair_needed'] = dict(
+                                    kind='zero_progress_limit_exceeded',
+                                    attempt_id=attempt['attempt_id'],
+                                    zero_progress_count=task.get('zero_progress_count', 0),
+                                    max_zero_progress_retries=limit,
+                                )
+                                attempt['premature_stop'] = False
+                                self.store.put('attempts', attempt['attempt_id'], attempt)
+                                self.store.put('tasks', task['task_id'], task)
+                            elif now < task.get('cooldown_until', 0.0):
+                                self._schedule_pending_action(
+                                    'advance',
+                                    ('cooldown-nudge', task['task_id'], attempt['attempt_id'], task.get('nudge_count', 0)),
+                                    due=task['cooldown_until'],
+                                )
+                            else:
+                                cooldown = task.get('recovery_cooldown', self.recovery_cooldown)
+                                task['zero_progress_count'] = task.get('zero_progress_count', 0) + 1
+                                task['nudge_count'] = task.get('nudge_count', 0) + 1
+                                task['cooldown_until'] = now + cooldown
+                                task['last_recovery_reason'] = 'stop_nudge'
+                                attempt['premature_stop'] = False
+                                self.store.put('attempts', attempt['attempt_id'], attempt)
+                                self.store.put('tasks', task['task_id'], task)
+                                self._action(
+                                    'nudge',
+                                    (attempt['attempt_id'], task['nudge_count']),
+                                    attempt_id=attempt['attempt_id'],
+                                    nudge_seq=task['nudge_count'],
+                                    reason='stop_nudge',
+                                    original_attempt_id=task.get('original_attempt_id') or attempt['attempt_id'],
+                                    deadline=task.get('deadline'),
+                                )
                     continue
                 # One explicit handoff per logical requirement, after quiet only.
                 # Repeated transport/input failures wait for repair, not an endless
                 # whole-task retry loop. Ordinary result verification failure never
                 # grants a new attempt.
                 result = self.store.get('results', task['result_id']) if task.get('result_id') else None
-                if result and result['valid'] and not result['verified'] and not task['resume_requested']:
-                    continue
+                if result and (not result['valid'] or not result['verified']) and not task['resume_requested']:
+                    if not (result.get('valid') is False and set(attempt.get('unconsumed_input_ids', [])) - set(task.get('input_handoff_ids', []))):
+                        continue
                 task.pop('pending_input_handoff', None)
                 missing = set(attempt.get('unconsumed_input_ids', []))
                 handed = set(task.get('input_handoff_ids', []))
                 handoff = bool(missing - handed)
+                repair = task.get('repair_needed')
+                repair_kind = repair.get('kind') if isinstance(repair, dict) else None
+                stranded_recoverable = (
+                    task.get('result_id') is None
+                    and repair_kind in _RECOVERABLE_REPAIR_KINDS
+                    and not task.get('stop_requested')
+                )
                 if not task['resume_requested'] and attempt['basis'] == self._basis(task) and not handoff:
-                    continue
+                    if not stranded_recoverable:
+                        continue
+                    gated, gate_reason = self._is_stop_gated(task, attempt, now)
+                    if gated:
+                        if gate_reason == 'deadline_exceeded':
+                            task['waiting_reason'] = 'WAIT_CAPABILITY'
+                            task['repair_needed'] = dict(kind='deadline_exceeded', deadline=task.get('deadline'))
+                            self.store.put('tasks', task['task_id'], task)
+                        continue
+                    limit = task.get('max_zero_progress_retries', self.max_zero_progress_retries)
+                    if task.get('zero_progress_count', 0) >= limit:
+                        task['waiting_reason'] = 'WAIT_INPUT'
+                        task['repair_needed'] = dict(
+                            kind='zero_progress_limit_exceeded',
+                            attempt_id=attempt['attempt_id'],
+                            zero_progress_count=task.get('zero_progress_count', 0),
+                            max_zero_progress_retries=limit,
+                        )
+                        self.store.put('tasks', task['task_id'], task)
+                        continue
+                    cd = task.get('cooldown_until', 0.0)
+                    if now < cd:
+                        self._schedule_pending_action(
+                            'advance',
+                            ('cooldown', task['task_id'], attempt['attempt_id'], task.get('zero_progress_count', 0)),
+                            due=cd,
+                        )
+                        continue
+                    cooldown = task.get('recovery_cooldown', self.recovery_cooldown)
+                    task['zero_progress_count'] = task.get('zero_progress_count', 0) + 1
+                    task['cooldown_until'] = now + cooldown
+                    task['last_recovery_reason'] = 'stranded_recovery'
                 if handoff:
                     task['pending_input_handoff'] = dict(from_attempt=attempt['attempt_id'], message_ids=sorted(missing))
+            else:
+                gated, gate_reason = self._is_stop_gated(task, None, now)
+                if gated and not task.get('resume_requested'):
+                    if gate_reason == 'deadline_exceeded':
+                        task['waiting_reason'] = 'WAIT_CAPABILITY'
+                        task['repair_needed'] = dict(kind='deadline_exceeded', deadline=task.get('deadline'))
+                        self.store.put('tasks', task['task_id'], task)
+                    continue
             if task['stop_requested'] or task['disposition'] != 'OPEN':
+                continue
+            if task.get('deadline') is not None and now >= task['deadline']:
+                task['waiting_reason'] = 'WAIT_CAPABILITY'
+                task['repair_needed'] = dict(kind='deadline_exceeded', deadline=task.get('deadline'))
+                self.store.put('tasks', task['task_id'], task)
                 continue
             if task.get('admission_held'):
                 task['waiting_reason'] = 'WAIT_HOLD'
                 self.store.put('tasks', task['task_id'], task)
                 continue
+            self._ensure_routine_inputs(task)
             basis = self._basis(task)
             if basis is None:
                 task['waiting_reason'] = 'WAIT_DEPENDENCY'
                 self.store.put('tasks', task['task_id'], task)
                 continue
-            self._ensure_dependency_inputs(task, basis)
+            if not self._ensure_dependency_inputs(task, basis):
+                self.store.put('tasks', task['task_id'], task)
+                continue
             try:
                 binding = self.resolve_binding(copy.deepcopy(task))
                 canonical(binding)  # host binding is public JSON, never credentials/objects
@@ -619,11 +1322,15 @@ class Runtime:
                 self.store.put('tasks', task['task_id'], task)
                 continue
             if binding:
+                original_attempt_id = task.get('original_attempt_id')
                 binding = dict(binding, task_id=task['task_id'], scope_ref=task['scope_ref'],
                     principal_ref=task['principal_ref'], goal=task['goal'], context_refs=task['context_refs'],
                     execution_profile_ref=task['execution_profile_ref'], environment_ref=task['environment_ref'],
                     retry_policy_ref=task.get('retry_policy_ref'),
+                    deadline=task.get('deadline'),
                     recovery_context={'previous_attempt': ({k: attempt[k] for k in ('attempt_id', 'generation', 'native_ref', 'phase', 'quiet', 'basis')} if attempt else None),
+                        'original_attempt_id': original_attempt_id,
+                        'deadline': task.get('deadline'),
                         'inputs': [i for i in self.store.all('inputs') if i['task_id'] == task['task_id']],
                         'results': [r for r in self.store.all('results') if r['task_id'] == task['task_id']]})
             if binding and binding.get('backend_kind') == 'process':
@@ -645,14 +1352,19 @@ class Runtime:
                 protected.update(needed)
             elif admitted < self.batch_size:
                 attempt_id = uuid.uuid4().hex
+                original_attempt_id = task.get('original_attempt_id') or attempt_id
+                task['original_attempt_id'] = original_attempt_id
+                binding['recovery_context']['original_attempt_id'] = original_attempt_id
                 handoff = task.pop('pending_input_handoff', None)
                 if handoff:
                     task['input_handoff_ids'] = sorted(set(task.get('input_handoff_ids', [])) | set(handoff['message_ids']))
                     binding['recovery_context']['input_handoff'] = handoff
                 task.update(generation=task['generation']+1, current_attempt=attempt_id, waiting_reason=None,
                             repair_needed=None, resume_requested=False)
-                attempt = dict(attempt_id=attempt_id, task_id=task['task_id'], generation=task['generation'],
+                attempt = dict(attempt_id=attempt_id, original_attempt_id=original_attempt_id,
+                    task_id=task['task_id'], generation=task['generation'],
                     launch_epoch=self.writer_epoch, basis=basis, execution_binding=binding, native_ref=None,
+                    deadline=task.get('deadline'),
                     phase='RESERVED', quiet=False, claims=needed, observed=False)
                 self.store.put('attempts', attempt_id, attempt)
                 self._action('start', attempt_id, attempt_id=attempt_id)
@@ -664,9 +1376,8 @@ class Runtime:
     async def _validate_ui26(self, task):
         ref = task.get('ui26_turn_ref')
         if ref is not None:
-            from ui26_native_turn import validate_ref
             policy = getattr(self.resolve_binding, '__self__', None)
-            await asyncio.to_thread(validate_ref, getattr(policy, 'runner', None), ref)
+            await asyncio.to_thread(_ui26_native_turn().validate_ref, getattr(policy, 'runner', None), ref)
 
     async def _execute(self, action):
         # pump schedules an explicit Task after the INFLIGHT transaction.
@@ -677,6 +1388,8 @@ class Runtime:
         if kind == 'advance':
             return {'status': 'DONE'}
         if kind == 'notify':
+            if self._in_quiet_hours():
+                return {'status': 'DEFERRED_QUIET_HOURS'}
             if self.notify is None:
                 return {'status': 'WAIT_NOTIFICATION'}
             task = self.store.get('tasks', payload['task_id'])
@@ -687,7 +1400,7 @@ class Runtime:
             return {'status': 'DONE'}
         attempt = self.store.get('attempts', payload['attempt_id'])
         task = self.store.get('tasks', attempt['task_id'])
-        if kind in ('start', 'deliver'):
+        if kind in ('start', 'deliver', 'nudge'):
             await self._validate_ui26(task)
             with self.store.lock:
                 self.store.check_writer(self.writer_epoch)
@@ -700,6 +1413,9 @@ class Runtime:
                 return {'status':'WAIT_HOLD'}
             if type(task.get('priority', 0)) is not int:
                 return {'status': 'WAIT_CAPABILITY', 'error': 'PRIORITY_INVALID'}
+            gated, gate_reason = self._is_stop_gated(task, attempt)
+            if gated and gate_reason not in ('UNKNOWN', 'cancelled'):
+                return {'status': gate_reason}
             if task['stop_requested'] or self._basis(task) != attempt['basis']:
                 return {'status': 'RECONCILING'}
             return await self.adapter.ensure_started(attempt['attempt_id'], attempt['basis'], attempt['execution_binding'])
@@ -715,9 +1431,36 @@ class Runtime:
             if not self.binding_valid(attempt['attempt_id'], attempt['native_ref'], payload['basis']):
                 return {'status': 'SUPERSEDED'}
             return await self.adapter.deliver(payload['delivery_id'], attempt['native_ref'], dict(payload['input'], delivery_id=payload['delivery_id']), payload['basis'])
+        if kind == 'nudge':
+            gated, gate_reason = self._is_stop_gated(task, attempt)
+            if attempt['quiet'] or attempt['native_ref'] is None or gated:
+                return {'status': 'SUPERSEDED'}
+            nudge_fn = getattr(self.adapter, 'nudge', None)
+            nudge_payload = {
+                'nudge_seq': payload.get('nudge_seq', 1),
+                'reason': payload.get('reason', 'stop_nudge'),
+                'original_attempt_id': payload.get('original_attempt_id', attempt['attempt_id']),
+                'deadline': payload.get('deadline'),
+                'basis': self.current_basis(attempt['attempt_id']),
+            }
+            if callable(nudge_fn):
+                return await nudge_fn(attempt['attempt_id'], attempt['native_ref'], nudge_payload)
+            basis = nudge_payload['basis']
+            if basis is None:
+                return {'status': 'SUPERSEDED'}
+            delivery_id = stable_id('nudge', payload.get('nudge_seq', 1), attempt['attempt_id'], attempt['native_ref'])
+            nudge_input = {
+                'message_id': f"nudge:{payload.get('nudge_seq', 1)}",
+                'kind': 'continuation_nudge',
+                'content_ref': nudge_payload,
+                'seq': payload.get('nudge_seq', 1),
+                'revision': task['revision'],
+            }
+            return await self.adapter.deliver(delivery_id, attempt['native_ref'], dict(nudge_input, delivery_id=delivery_id), basis)
         raise ContractError('ACTION_INVALID')
 
     def _complete(self, action, answer):
+        now = self._now()
         action = self.store.get('actions', action['action_id'])
         status = answer.get('status', 'UNKNOWN')
         action.update(state='DONE', last_status=status)
@@ -737,6 +1480,19 @@ class Runtime:
                 attempt['phase'] = 'STOPPING' if task['stop_requested'] else 'BOUND'
                 if task.get('waiting_reason') == 'RECONCILING':
                     task['waiting_reason'] = None
+            if status in _PREMATURE_STOP_STATUSES and not attempt['quiet'] and not task.get('stop_requested'):
+                gated, _ = self._is_stop_gated(task, attempt, now)
+                if not gated:
+                    attempt['premature_stop'] = True
+                    task['last_recovery_reason'] = answer.get('reason') or status.lower()
+            if status in ('waiting_user', 'WAIT_USER', 'waiting_auth', 'WAIT_AUTH', 'AUTH_REQUIRED'):
+                task['waiting_reason'] = status
+                kind = 'waiting_user' if 'user' in status.lower() else 'waiting_auth'
+                task['repair_needed'] = dict(kind=kind, attempt_id=attempt_id)
+            if status in ('cancelled', 'CANCELLED'):
+                task['stop_requested'] = True
+                task['disposition'] = 'CANCELLED'
+                task['waiting_reason'] = 'cancelled'
             if status == 'NOT_STARTED' and answer.get('evidence_ref'):
                 # A current no-start observation permits a bounded settlement of
                 # a legacy reservation. UNKNOWN never takes this branch.
@@ -755,10 +1511,14 @@ class Runtime:
                     self.store.put('actions', start_key, start)
                 elif task['stop_requested'] or self._basis(task) != attempt['basis']:
                     attempt.update(quiet=True, phase='TERMINAL')
+                elif task.get('deadline') is not None and now >= task['deadline']:
+                    attempt.update(quiet=True, phase='TERMINAL')
+                    task['waiting_reason'] = 'WAIT_CAPABILITY'
+                    task['repair_needed'] = dict(kind='deadline_exceeded', deadline=task.get('deadline'))
                 else:
                     start_key = self._action('start', attempt_id, attempt_id=attempt_id)
                     start = self.store.get('actions', start_key)
-                    start.update(state='PENDING', due=time.time()+self.interval)
+                    start.update(state='PENDING', due=now+self.interval)
                     self.store.put('actions', start_key, start)
             if status in ('UNKNOWN', 'RECONCILING'):
                 if attempt['phase'] != 'TERMINAL':
@@ -778,24 +1538,83 @@ class Runtime:
                 if not attempt['quiet']:
                     key = self._action('observe', attempt_id, attempt_id=attempt_id)
                     follow = self.store.get('actions', key)
-                    follow.update(state='PENDING', due=time.time()+self.interval)
+                    follow.update(state='PENDING', due=now+self.interval)
                     self.store.put('actions', key, follow)
                     if key == action['action_id']:
                         action = follow
             if action['kind'] == 'stop' and not self.store.get('attempts', attempt_id)['quiet']:
                 # Same stable stop_id is safe to resend until quiet is evidenced,
                 # including when the response or the original request was lost.
-                action.update(state='PENDING', due=time.time()+self.interval)
+                action.update(state='PENDING', due=now+self.interval)
             if status in ('WAIT_CAPABILITY', 'WAIT_RESOURCE') and action['kind'] == 'start':
                 # Preserve reservation until observe proves NOT_STARTED; never sync fallback.
                 pass
             if status == 'WAIT_HOLD' and action['kind'] == 'start':
-                action.update(state='PENDING', due=time.time()+self.interval)
+                action.update(state='PENDING', due=now+self.interval)
             if action['kind'] == 'deliver' and status not in ('QUEUED', 'ALREADY_PRESENT', 'TARGET_ENDED', 'CONFLICT', 'SUPERSEDED'):
-                action.update(state='PENDING', due=time.time()+self.interval)
+                action.update(state='PENDING', due=now+self.interval)
+            if action['kind'] == 'nudge':
+                if status in ('TARGET_ENDED', 'NOT_STARTED'):
+                    key = self._action('observe', attempt_id, attempt_id=attempt_id)
+                    follow = self.store.get('actions', key)
+                    follow.update(state='PENDING', due=0)
+                    self.store.put('actions', key, follow)
+                elif status not in ('NUDGED', 'QUEUED', 'ALREADY_PRESENT', 'DONE', 'SUPERSEDED', 'TARGET_ENDED', 'CONFLICT') and status not in _PREMATURE_STOP_STATUSES and status not in _STOP_GATE_WAIT_REASONS:
+                    action.update(state='PENDING', due=now+self.interval)
+        elif status == 'DEFERRED_QUIET_HOURS':
+            action.update(state='PENDING', due=now+self.interval, deferred_reason='quiet_hours')
         elif status.startswith('WAIT_') or status == 'UNKNOWN':
-            action.update(state='PENDING', due=time.time()+self.interval)
+            action.update(state='PENDING', due=now+self.interval)
         self.store.put('actions', action['action_id'], action)
+
+    def _recover_stranded_in_tx(self):
+        now = self._now()
+        scheduled = 0
+        for attempt in self.store.all('attempts'):
+            if not attempt['quiet']:
+                self._schedule_pending_action('observe', attempt['attempt_id'], due=0, attempt_id=attempt['attempt_id'])
+                scheduled += 1
+        for task in self.store.all('tasks'):
+            if task.get('disposition') != 'OPEN' or task.get('stop_requested'):
+                continue
+            attempt = self.store.get('attempts', task['current_attempt']) if task.get('current_attempt') else None
+            gated, gate_reason = self._is_stop_gated(task, attempt, now)
+            if gated:
+                if gate_reason == 'deadline_exceeded':
+                    task['waiting_reason'] = 'WAIT_CAPABILITY'
+                    task['repair_needed'] = dict(kind='deadline_exceeded', deadline=task.get('deadline'))
+                    self.store.put('tasks', task['task_id'], task)
+                continue
+            due = max(0.0, float(task.get('cooldown_until', 0.0)))
+            due_ts = 0 if due <= now else due
+            self._schedule_pending_action('advance', ('recover', task['task_id'], task.get('generation', 0)), due=due_ts)
+            scheduled += 1
+        return scheduled
+
+    async def recover_stranded(self):
+        with self.store.atomic(self.writer_epoch):
+            count = self._recover_stranded_in_tx()
+        if count:
+            self.wake()
+        return count
+
+    async def notify_coordinator_stopped(self, scope_ref=None):
+        """Wake and recover any remaining continuable tasks when a coordinator turn stops."""
+        with self.store.atomic(self.writer_epoch):
+            for task in self.store.all('tasks'):
+                if scope_ref is not None and task.get('scope_ref') != scope_ref:
+                    continue
+                if task.get('disposition') == 'OPEN' and not task.get('stop_requested'):
+                    gated, _ = self._is_stop_gated(
+                        task,
+                        self.store.get('attempts', task['current_attempt']) if task.get('current_attempt') else None,
+                    )
+                    if not gated:
+                        task['last_recovery_reason'] = task.get('last_recovery_reason') or 'coordinator_stopped'
+                        self.store.put('tasks', task['task_id'], task)
+            count = self._recover_stranded_in_tx()
+        self.wake()
+        return count
 
     async def pump(self):
         async with self._pump_lock:
@@ -813,11 +1632,16 @@ class Runtime:
                         else:
                             action['state'] = 'PENDING'  # stable delivery/notification IDs
                         self.store.put('actions', action['action_id'], action)
-                pending = [a for a in self.store.all('actions') if a['state'] == 'PENDING' and a['due'] <= time.time()]
-                order = {'stop': 0, 'observe': 1, 'deliver': 2, 'advance': 3, 'start': 4, 'notify': 5}
+                now = self._now()
+                in_quiet = self._in_quiet_hours(now)
+                pending = [
+                    a for a in self.store.all('actions')
+                    if a['state'] == 'PENDING' and a['due'] <= now and not (in_quiet and a['kind'] == 'notify')
+                ]
+                order = {'stop': 0, 'observe': 1, 'deliver': 2, 'nudge': 3, 'advance': 4, 'start': 5, 'notify': 6}
                 pending.sort(key=lambda a: (order[a['kind']], a['created']))
                 # Rotate each attempted action via due time; finite batch per pass.
-                buckets = [[a for a in pending if order[a['kind']] == rank] for rank in range(6)]
+                buckets = [[a for a in pending if order[a['kind']] == rank] for rank in range(7)]
                 pending = []
                 while len(pending) < self.batch_size and any(buckets):
                     for bucket in buckets:
@@ -849,9 +1673,7 @@ class Runtime:
         self._closed = False
         self._loop = asyncio.get_running_loop()
         with self.store.atomic(self.writer_epoch):
-            for attempt in self.store.all('attempts'):
-                if not attempt['quiet']:
-                    self._action('observe', attempt['attempt_id'], attempt_id=attempt['attempt_id'])
+            self._recover_stranded_in_tx()
         self._runner = self._loop.create_task(self._run())
         self.wake()
 
@@ -867,8 +1689,17 @@ class Runtime:
             if count >= self.batch_size:
                 await asyncio.sleep(0)
                 continue
+            wait_for_s = self.interval
             try:
-                await asyncio.wait_for(self._wake.wait(), self.interval)
+                with self.store.lock:
+                    now = self._now()
+                    dues = [a['due'] for a in self.store.all('actions') if a['state'] == 'PENDING' and a['due'] > now]
+                if dues:
+                    wait_for_s = min(self.interval, max(0.001, min(dues) - now))
+            except Exception:
+                pass
+            try:
+                await asyncio.wait_for(self._wake.wait(), wait_for_s)
             except asyncio.TimeoutError:
                 pass
 

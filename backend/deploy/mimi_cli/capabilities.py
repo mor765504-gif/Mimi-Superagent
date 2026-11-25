@@ -202,3 +202,289 @@ def capability_state_list(root, desired, *, declared_paths=None, ownership_inven
                          binding_status='unverified', consumer_status='unverified',
                          activation_status='blocked', full_ready=False))
     return tuple(rows)
+
+
+# --- SEAM-04: Dual Preset Capability Catalog & Auth Coordination ---
+
+CATALOG_PRESETS = ('cn', 'global')
+ENTRY_PRESETS = ('cn', 'global', 'both')
+AUTH_MODES = ('oauth', 'api_key', 'browser_handoff', 'native_cli', 'manual')
+AVAILABILITY_STATES = ('UNVERIFIED', 'AUTH_REQUIRED', 'READY', 'DISABLED')
+CATALOG_ENTRY_FIELDS = frozenset({
+    'id', 'name', 'category', 'preset', 'official_mcp_verified',
+    'priority_rank', 'alternatives', 'auth_mode', 'shared_auth_provider',
+    'enabled', 'availability',
+})
+
+DEFAULT_CAPABILITY_CATALOG = (
+    # Domestic ("cn"): prioritize Tencent mature offerings while keeping selectable alternatives.
+    {
+        'id': 'wecom',
+        'name': 'WeCom (Tencent)',
+        'category': 'messaging',
+        'preset': 'cn',
+        'official_mcp_verified': False,
+        'priority_rank': 1,
+        'alternatives': ['feishu'],
+        'auth_mode': 'native_cli',
+        'shared_auth_provider': None,
+        'enabled': True,
+        'availability': 'UNVERIFIED',
+    },
+    {
+        'id': 'tencent_docs',
+        'name': 'Tencent Docs',
+        'category': 'docs',
+        'preset': 'cn',
+        'official_mcp_verified': False,
+        'priority_rank': 2,
+        'alternatives': ['feishu'],
+        'auth_mode': 'oauth',
+        'shared_auth_provider': None,
+        'enabled': True,
+        'availability': 'UNVERIFIED',
+    },
+    {
+        'id': 'tencent_cos',
+        'name': 'Tencent COS',
+        'category': 'storage',
+        'preset': 'cn',
+        'official_mcp_verified': False,
+        'priority_rank': 3,
+        'alternatives': [],
+        'auth_mode': 'api_key',
+        'shared_auth_provider': None,
+        'enabled': True,
+        'availability': 'UNVERIFIED',
+    },
+    {
+        'id': 'bilibili',
+        'name': 'Bilibili',
+        'category': 'media',
+        'preset': 'cn',
+        'official_mcp_verified': False,
+        'priority_rank': 4,
+        'alternatives': ['youtube'],
+        'auth_mode': 'browser_handoff',
+        'shared_auth_provider': None,
+        'enabled': True,
+        'availability': 'UNVERIFIED',
+    },
+    {
+        'id': 'feishu',
+        'name': 'Feishu / Lark',
+        'category': 'messaging',
+        'preset': 'cn',
+        'official_mcp_verified': False,
+        'priority_rank': 10,
+        'alternatives': ['wecom', 'tencent_docs'],
+        'auth_mode': 'oauth',
+        'shared_auth_provider': None,
+        'enabled': True,
+        'availability': 'UNVERIFIED',
+    },
+    # International ("global")
+    {
+        'id': 'gmail',
+        'name': 'Gmail',
+        'category': 'mail',
+        'preset': 'global',
+        'official_mcp_verified': False,
+        'priority_rank': 1,
+        'alternatives': ['wecom'],
+        'auth_mode': 'oauth',
+        'shared_auth_provider': 'google',
+        'enabled': True,
+        'availability': 'UNVERIFIED',
+    },
+    {
+        'id': 'calendar',
+        'name': 'Google Calendar',
+        'category': 'calendar',
+        'preset': 'global',
+        'official_mcp_verified': False,
+        'priority_rank': 2,
+        'alternatives': [],
+        'auth_mode': 'oauth',
+        'shared_auth_provider': 'google',
+        'enabled': True,
+        'availability': 'UNVERIFIED',
+    },
+    {
+        'id': 'github',
+        'name': 'GitHub',
+        'category': 'code',
+        'preset': 'global',
+        'official_mcp_verified': False,
+        'priority_rank': 3,
+        'alternatives': [],
+        'auth_mode': 'oauth',
+        'shared_auth_provider': None,
+        'enabled': True,
+        'availability': 'UNVERIFIED',
+    },
+    {
+        'id': 'youtube',
+        'name': 'YouTube',
+        'category': 'media',
+        'preset': 'global',
+        'official_mcp_verified': False,
+        'priority_rank': 4,
+        'alternatives': ['bilibili'],
+        'auth_mode': 'api_key',
+        'shared_auth_provider': None,
+        'enabled': True,
+        'availability': 'UNVERIFIED',
+    },
+    # Both presets ("both")
+    {
+        'id': 'zotero',
+        'name': 'Zotero',
+        'category': 'research',
+        'preset': 'both',
+        'official_mcp_verified': False,
+        'priority_rank': 5,
+        'alternatives': [],
+        'auth_mode': 'manual',
+        'shared_auth_provider': None,
+        'enabled': True,
+        'availability': 'UNVERIFIED',
+    },
+    {
+        'id': 'web_search',
+        'name': 'Web Search',
+        'category': 'search',
+        'preset': 'both',
+        'official_mcp_verified': False,
+        'priority_rank': 6,
+        'alternatives': [],
+        'auth_mode': 'api_key',
+        'shared_auth_provider': None,
+        'enabled': True,
+        'availability': 'UNVERIFIED',
+    },
+)
+
+
+def resolve_provider_availability(*, enabled: bool, official_mcp_verified: bool, auth_state: str) -> str:
+    """Compute availability; unverified providers NEVER become READY."""
+    if not enabled:
+        return 'DISABLED'
+    if not official_mcp_verified:
+        return 'UNVERIFIED'
+    if auth_state != 'AUTHORIZED':
+        return 'AUTH_REQUIRED'
+    return 'READY'
+
+
+def validate_catalog_entry(entry: dict) -> dict:
+    """Validate SEAM-04 catalog entry schema and unverified invariant."""
+    if not isinstance(entry, dict) or set(entry) != CATALOG_ENTRY_FIELDS:
+        raise ValueError('catalog_entry_schema_invalid')
+    if not isinstance(entry['id'], str) or not entry['id'].strip():
+        raise ValueError('catalog_entry_id_invalid')
+    if not isinstance(entry['name'], str) or not entry['name'].strip():
+        raise ValueError('catalog_entry_name_invalid')
+    if not isinstance(entry['category'], str) or not entry['category'].strip():
+        raise ValueError('catalog_entry_category_invalid')
+    if entry['preset'] not in ENTRY_PRESETS:
+        raise ValueError('catalog_entry_preset_invalid')
+    if type(entry['official_mcp_verified']) is not bool:
+        raise ValueError('catalog_entry_verified_invalid')
+    if type(entry['priority_rank']) is not int or entry['priority_rank'] < 0:
+        raise ValueError('catalog_entry_rank_invalid')
+    if not isinstance(entry['alternatives'], list) or any(not isinstance(a, str) or not a.strip() for a in entry['alternatives']):
+        raise ValueError('catalog_entry_alternatives_invalid')
+    if entry['auth_mode'] not in AUTH_MODES:
+        raise ValueError('catalog_entry_auth_mode_invalid')
+    if entry['shared_auth_provider'] is not None and (not isinstance(entry['shared_auth_provider'], str) or not entry['shared_auth_provider'].strip()):
+        raise ValueError('catalog_entry_shared_auth_invalid')
+    if type(entry['enabled']) is not bool:
+        raise ValueError('catalog_entry_enabled_invalid')
+    if entry['availability'] not in AVAILABILITY_STATES:
+        raise ValueError('catalog_entry_availability_invalid')
+    if not entry['official_mcp_verified'] and entry['availability'] == 'READY':
+        raise ValueError('unverified_provider_cannot_be_ready')
+    if not entry['enabled'] and entry['availability'] == 'READY':
+        raise ValueError('disabled_provider_cannot_be_ready')
+    return {
+        **entry,
+        'alternatives': list(entry['alternatives']),
+    }
+
+
+def build_capability_catalog(
+    preset: str,
+    *,
+    runtime_verifications: dict[str, bool] | None = None,
+    auth_statuses: dict[str, dict] | None = None,
+    disabled_ids: set[str] | frozenset[str] = frozenset(),
+    custom_entries: list[dict] | None = None,
+) -> list[dict]:
+    """Return dual-preset ('cn' or 'global') catalog sorted by priority_rank.
+
+    Static catalog entries never mark official_mcp_verified=True or availability='READY'
+    without explicit runtime verification.
+    """
+    if preset not in CATALOG_PRESETS:
+        raise ValueError('catalog_preset_invalid')
+    verifications = runtime_verifications or {}
+    statuses = auth_statuses or {}
+    entries = list(DEFAULT_CAPABILITY_CATALOG) if custom_entries is None else list(custom_entries)
+    catalog = []
+    for raw in entries:
+        entry = validate_catalog_entry(raw)
+        if entry['preset'] not in (preset, 'both'):
+            continue
+        provider_id = entry['id']
+        enabled = entry['enabled'] and provider_id not in disabled_ids
+        # Runtime verification must be explicitly True; static catalog cannot self-verify.
+        verified = bool(entry['official_mcp_verified'] and verifications.get(provider_id) is True) if custom_entries is not None else (verifications.get(provider_id) is True)
+        status_rec = statuses.get(provider_id, {})
+        auth_state = status_rec.get('state', 'UNCONFIGURED') if isinstance(status_rec, dict) else 'UNCONFIGURED'
+        availability = resolve_provider_availability(
+            enabled=enabled,
+            official_mcp_verified=verified,
+            auth_state=auth_state,
+        )
+        updated = {
+            **entry,
+            'official_mcp_verified': verified,
+            'enabled': enabled,
+            'availability': availability,
+        }
+        validate_catalog_entry(updated)
+        catalog.append(updated)
+    catalog.sort(key=lambda item: (item['priority_rank'], item['id']))
+    return catalog
+
+
+def get_connection_status(
+    provider_id: str,
+    *,
+    service=None,
+    identity=None,
+    registry: dict | None = None,
+    disabled_ids: set[str] | frozenset[str] = frozenset(),
+    shared_auth_provider: str | None = None,
+    manual_fallback_url: str | None = None,
+) -> dict:
+    """Shared SEAM-04 auth status query facade."""
+    from adapters.ui26_connections import get_connection_status as _query
+    return _query(
+        provider_id,
+        service=service,
+        identity=identity,
+        registry=registry,
+        disabled=provider_id in disabled_ids,
+        shared_auth_provider=shared_auth_provider,
+        manual_fallback_url=manual_fallback_url,
+    )
+
+
+def check_skill_external_action_guard(
+    skill_meta: dict, action: str, *, user_confirmed: bool = False
+) -> dict | None:
+    """Shared SEAM-04 external-send guard facade for skills (delegates to mimi_skill_features)."""
+    from .mimi_skill_features import check_skill_external_action_guard as _guard
+    return _guard(skill_meta, action, user_confirmed=user_confirmed)

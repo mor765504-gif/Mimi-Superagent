@@ -13,8 +13,8 @@ import uuid
 import zlib
 
 from assisthub_core import enterprise_contracts as cb
-from .engine import BoundBrowserSession
-from .takeover import AtomicSessionAuthority
+from .engine import BoundBrowserSession, discover_egolite_app
+from .takeover import AtomicSessionAuthority, HandoffCoordinator
 
 
 class BrowserHostError(Exception):
@@ -33,15 +33,20 @@ def _text(value):
 
 class BrowserHostService:
     """Trusted registrations and all browser effects live on a single owner loop."""
-    def __init__(self, loop, authorizer, *, clock=time.monotonic, timeout=30, reconcile_verifier=None):
+    def __init__(self, loop, authorizer, *, clock=time.monotonic, timeout=30,
+                 reconcile_verifier=None, handoffs=None, egolite_app_path=None):
         if not isinstance(loop, asyncio.AbstractEventLoop) or not loop.is_running() or loop.is_closed():
             raise ValueError('running_owner_loop_required')
         if not callable(authorizer) or not callable(clock) or type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError('invalid_host_configuration')
         if reconcile_verifier is not None and not callable(reconcile_verifier):
             raise ValueError('invalid_reconcile_verifier')
+        if handoffs is not None and not isinstance(handoffs, HandoffCoordinator):
+            raise ValueError('invalid_handoff_coordinator')
         self.loop, self.authorizer, self.clock, self.timeout = loop, authorizer, clock, timeout
         self.reconcile_verifier = reconcile_verifier
+        self.handoffs = handoffs if handoffs is not None else HandoffCoordinator()
+        self.egolite_app_path = egolite_app_path
         self._bindings, self._handles = {}, {}
         self._closed = False
         self._uncertain = threading.Event()
@@ -199,7 +204,7 @@ class BrowserHostService:
                     current=await binding['authority'].query()
                     self._validate_current(binding,current)
                     self._authorize(scope)
-                    availability='paused' if self._unknown(binding) or current['status']=='unknown' or current['closed'] else 'available'
+                    availability='paused' if self._unknown(binding) or current['status']=='unknown' or current['closed'] or self.handoffs.is_session_paused(scope[2]) else 'available'
                     return dict(version='browser-ui/1',session_id=scope[2],availability=availability)
             if binding is None:raise _error(503,'BROWSER_UNAVAILABLE')
             async with binding['lock']:
@@ -216,6 +221,8 @@ class BrowserHostService:
                 row=dict(handle=handle,actor='opaque:'+uuid.uuid4().hex,binding=binding,deadline=now+30,last_renew=now-10,owned_generation=None,timer=None)
                 self._handles[handle]=row;self._timer(row)
                 return self._state(binding,row,current,False)
+        if operation in ('handoff_request','handoff_resume','handoff_cancel','handoff_status'):
+            return await self._call_handoff(operation,payload,principal,profile,ticket)
         if operation not in ('status','frame','takeover','release','renew','input','disconnect'):
             raise _error(400,'BROWSER_BAD_REQUEST')
         if operation=='status':self._fields(payload,('handle',))
@@ -273,7 +280,10 @@ class BrowserHostService:
                     key=payload['key']
                     if type(key) is not str or not key or len(key)>128 or '\x00' in key:raise _error(400,'BROWSER_BAD_REQUEST')
                     effect=lambda:binding['bound'].engine.key(key)
-                else:effect=binding['bound'].engine.screenshot
+                else:
+                    if self.handoffs.is_screenshot_blocked(scope[2]):
+                        raise _error(409,'HANDOFF_REQUIRED')
+                    effect=binding['bound'].engine.screenshot
                 denied=[False];expired=[False]
                 async def guarded():
                     if self._unknown(binding):raise _error(503,'BROWSER_UNKNOWN')
@@ -312,17 +322,111 @@ class BrowserHostService:
             if self._unknown(binding):raise _error(503,'BROWSER_UNKNOWN')
             return self._state(binding,row,current,False)
 
+    async def _is_binding_ready(self, scope):
+        binding = self._bindings.get(scope)
+        if binding is None or self._closed or self._unknown(binding):
+            return False
+        async with binding['lock']:
+            if self._closed or self._unknown(binding) or binding['closing']:
+                return False
+            current = await binding['authority'].query()
+            try:
+                self._validate_current(binding, current)
+            except BrowserHostError:
+                return False
+            return (
+                not self._unknown(binding)
+                and current['status'] == 'confirmed'
+                and current['closed'] is False
+            )
+
+    async def _call_handoff(self, operation, payload, principal, profile, ticket):
+        sid = payload.get('session_id')
+        if not _text(sid):
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+        scope = (principal, profile, sid)
+        self._authorize(scope)
+        binding = self._bindings.get(scope)
+        if binding is not None:
+            self._attach(ticket, binding)
+        if operation == 'handoff_status':
+            self._fields(payload, ('session_id',))
+            return self.handoffs.session_status(sid)
+        if operation == 'handoff_request':
+            allowed_keys = {'session_id', 'reason', 'target_url', 'provider_id',
+                            'message_id', 'run_id', 'state_revision', 'details'}
+            required_keys = {'session_id', 'reason', 'target_url'}
+            if not required_keys.issubset(payload) or not set(payload).issubset(allowed_keys):
+                raise _error(400, 'BROWSER_BAD_REQUEST')
+            egolite = discover_egolite_app(self.egolite_app_path)
+            try:
+                return self.handoffs.request_handoff(
+                    session_id=sid,
+                    reason=payload['reason'],
+                    target_url=payload['target_url'],
+                    provider_id=payload.get('provider_id'),
+                    message_id=payload.get('message_id', 'msg-0'),
+                    run_id=payload.get('run_id', 'run-0'),
+                    state_revision=payload.get('state_revision', '0'),
+                    details=payload.get('details'),
+                    egolite_ready=egolite['ready'],
+                )
+            except ValueError:
+                raise _error(400, 'BROWSER_BAD_REQUEST') from None
+        if operation == 'handoff_cancel':
+            allowed_keys = {'session_id', 'handoff_id', 'message_id', 'run_id', 'state_revision'}
+            if not {'session_id', 'handoff_id'}.issubset(payload) or not set(payload).issubset(allowed_keys):
+                raise _error(400, 'BROWSER_BAD_REQUEST')
+            try:
+                return self.handoffs.cancel_handoff(
+                    payload['handoff_id'],
+                    message_id=payload.get('message_id', 'msg-0'),
+                    run_id=payload.get('run_id', 'run-0'),
+                    state_revision=payload.get('state_revision', '0'),
+                )
+            except ValueError:
+                raise _error(404, 'HANDOFF_NOT_FOUND') from None
+            except RuntimeError:
+                raise _error(409, 'HANDOFF_STATE_CONFLICT') from None
+        # handoff_resume
+        allowed_keys = {'session_id', 'handoff_id', 'user_confirmed', 'require_egolite_app',
+                        'message_id', 'run_id', 'state_revision'}
+        if not {'session_id', 'handoff_id', 'user_confirmed'}.issubset(payload) or not set(payload).issubset(allowed_keys):
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+        require_egolite = bool(payload.get('require_egolite_app', False))
+        if require_egolite and not discover_egolite_app(self.egolite_app_path)['ready']:
+            raise _error(503, 'EGOLITE_UNAVAILABLE')
+        ready = await self._is_binding_ready(scope)
+        try:
+            return self.handoffs.resume_after_user_auth(
+                payload['handoff_id'],
+                user_confirmed=payload['user_confirmed'] is True,
+                session_ready=lambda _sid, _rec: ready,
+                message_id=payload.get('message_id', 'msg-0'),
+                run_id=payload.get('run_id', 'run-0'),
+                state_revision=payload.get('state_revision', '0'),
+            )
+        except PermissionError:
+            raise _error(403, 'AUTH_REQUIRED') from None
+        except ValueError:
+            raise _error(404, 'HANDOFF_NOT_FOUND') from None
+        except RuntimeError as exc:
+            code = 'HANDOFF_CANCELLED' if str(exc) == 'handoff_cancelled' else 'BROWSER_UNAVAILABLE'
+            raise _error(409 if code == 'HANDOFF_CANCELLED' else 503, code) from None
+
     async def agent_call(self, *, principal, profile, session_id, reference, operation, payload):
         if not self._owner_loop():raise RuntimeError('owner_loop_required')
         scope=(principal,profile,session_id);binding=self._bindings.get(scope)
         if binding is None:raise _error(503,'BROWSER_UNAVAILABLE')
         async with binding['lock']:
             self._authorize(scope)
+            if self.handoffs.is_session_paused(session_id):raise _error(409,'HANDOFF_REQUIRED')
             if self._unknown(binding):raise _error(503,'BROWSER_UNKNOWN')
             current=await binding['authority'].query()
             self._validate_current(binding,current)
             if self._unknown(binding) or current['status']=='unknown':raise _error(503,'BROWSER_UNKNOWN')
             self._authorize(scope)
+            if self.handoffs.is_session_paused(session_id):raise _error(409,'HANDOFF_REQUIRED')
             if current['session']!=reference:raise _error(409,'BROWSER_STALE')
             if operation=='navigate' and type(payload) is dict and set(payload)=={'url'} and _text(payload['url']):
                 effect=lambda:binding['bound'].engine.navigate(payload['url'])
@@ -334,14 +438,19 @@ class BrowserHostService:
                 effect=lambda:binding['bound'].engine.click(x,y)
             else:raise _error(400,'BROWSER_BAD_REQUEST')
             denied=[False]
+            paused=[False]
             async def guarded():
                 if self._unknown(binding):raise _error(503,'BROWSER_UNKNOWN')
+                if self.handoffs.is_session_paused(session_id):
+                    paused[0]=True
+                    raise _error(409,'HANDOFF_REQUIRED')
                 try:self._authorize(scope)
                 except BrowserHostError:
                     denied[0]=True
                     raise
                 return await effect()
             result,value=await binding['bound']._execute('input',reference['identity'],reference,guarded)
+            if paused[0]:raise _error(409,'HANDOFF_REQUIRED')
             if denied[0]:raise _error(403,'BROWSER_DENIED')
             self._result(result);return result,value
 

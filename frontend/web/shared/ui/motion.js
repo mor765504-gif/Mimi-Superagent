@@ -10,7 +10,10 @@ export function watchMotion(root, selector, changed = () => {}) {
   const targets = new Map();
   const sync = (el, intersecting) => {
     const active = el.isConnected && intersecting && !el.closest('[inert]') && !doc.hidden && !media.matches;
-    el.toggleAttribute('data-motion-paused', !active);
+    const paused = !active;
+    if (el.hasAttribute('data-motion-paused') !== paused) {
+      el.toggleAttribute('data-motion-paused', paused);
+    }
     if (targets.get(el)?.active !== active) {
       targets.set(el, { intersecting, active }); changed(el, active);
     } else targets.get(el).intersecting = intersecting;
@@ -21,7 +24,7 @@ export function watchMotion(root, selector, changed = () => {}) {
   const reconcile = () => {
     const current = new Set(root.querySelectorAll(selector));
     for (const [el] of targets) if (!current.has(el) || !el.isConnected) {
-      changed(el, false); observer.unobserve(el); el.removeAttribute('data-motion-paused'); targets.delete(el);
+      changed(el, false); observer.unobserve(el); if (el.hasAttribute('data-motion-paused')) el.removeAttribute('data-motion-paused'); targets.delete(el);
     }
     for (const el of current) if (!targets.has(el)) {
       targets.set(el, {intersecting:false, active:undefined}); sync(el, false); observer.observe(el);
@@ -37,10 +40,10 @@ export function watchMotion(root, selector, changed = () => {}) {
   media.addEventListener('change', syncAll); doc.addEventListener('visibilitychange', syncAll); reconcile();
   return () => {
     mutations.disconnect(); observer.disconnect(); media.removeEventListener('change', syncAll); doc.removeEventListener('visibilitychange', syncAll);
-    for (const [el] of targets) { changed(el, false); el.removeAttribute('data-motion-paused'); } targets.clear();
+    for (const [el] of targets) { changed(el, false); if (el.hasAttribute('data-motion-paused')) el.removeAttribute('data-motion-paused'); } targets.clear();
   };
 }
 
 export function mountLoopMotion(root) {
-  return watchMotion(root, '.role.busy,.av.mark .mark-dot,.conductor .orbit,.working i,.live .body,.segs i.now,.gu-pend,.lane .nd.now,.lane .sg.flow');
+  return watchMotion(root, '.role.busy,.av.mark:not([data-mood="idle"]):not([data-mood="done"]):not([data-mood="sleeping"]) .mark-dot,.conductor .orbit,.working i,.live .body,.segs i.now,.gu-pend,.lane .nd.now,.lane .sg.flow');
 }

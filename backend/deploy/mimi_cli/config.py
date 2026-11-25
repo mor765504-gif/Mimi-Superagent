@@ -225,3 +225,98 @@ def projections(root, config):
         home/'mimi_memory_transport.json': (transport, ('selectors',)),
         home/'config.yaml': (native, ()),
     }
+
+
+DEFAULT_PROVIDER = 'deepseek'
+DEFAULT_MODEL = 'deepseek-flash'
+DEFAULT_BASE_URL = 'https://api.deepseek.com/v1'
+PROVIDER_ENV_KEYS = {
+    'deepseek': 'DEEPSEEK_API_KEY',
+    'openrouter': 'OPENROUTER_API_KEY',
+    'openai': 'OPENAI_API_KEY',
+    'anthropic': 'ANTHROPIC_API_KEY',
+    'google': 'GEMINI_API_KEY',
+}
+PROVIDER_DEFAULT_ENDPOINTS = {
+    'deepseek': DEFAULT_BASE_URL,
+    'openrouter': 'https://openrouter.ai/api/v1',
+    'openai': 'https://api.openai.com/v1',
+    'anthropic': 'https://api.anthropic.com/v1',
+    'google': 'https://generativelanguage.googleapis.com/v1beta/openai',
+}
+
+
+class MissingCredentialError(ValueError):
+    """Explicit missing-credential error; never invent or synthesize keys."""
+
+
+def _read_private_credential(path_str):
+    path = Path(path_str).expanduser()
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        raise MissingCredentialError('provider_credential_file_missing') from exc
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or (info.st_mode & 0o077):
+        raise ValueError('private_credential_file_required')
+    value = path.read_text(encoding='utf-8').strip()
+    if not value:
+        raise MissingCredentialError('provider_credential_empty')
+    return value
+
+
+def resolve_provider_config(config_data=None, *, provider=None, model=None,
+                            credential_file=None, base_url=None, env=None):
+    """Resolve provider/model/credential with DeepSeek default and BYOK preservation.
+
+    Never invents or falls back to synthetic credentials when missing.
+    """
+    env_map = os.environ if env is None else env
+    cfg = config_data if isinstance(config_data, dict) else {}
+    resolved_provider = (provider or cfg.get('provider') or DEFAULT_PROVIDER).strip().lower()
+    if resolved_provider not in PROVIDER_ENV_KEYS:
+        raise ValueError('unsupported_provider:' + resolved_provider)
+    if model:
+        resolved_model = model.strip()
+    elif provider and provider.strip().lower() != cfg.get('provider'):
+        resolved_model = DEFAULT_MODEL if resolved_provider == DEFAULT_PROVIDER else ''
+    else:
+        resolved_model = str(cfg.get('model') or '').strip()
+    if not resolved_model:
+        if resolved_provider == DEFAULT_PROVIDER:
+            resolved_model = DEFAULT_MODEL
+        else:
+            raise ValueError('model_required_for_provider:' + resolved_provider)
+
+    env_var = PROVIDER_ENV_KEYS[resolved_provider]
+    key_file = credential_file or (cfg.get('provider_key_file') if not provider or provider.strip().lower() == cfg.get('provider') else None)
+    api_key = None
+    credential_source = None
+    if key_file:
+        api_key = _read_private_credential(key_file)
+        credential_source = 'file'
+    elif isinstance(env_map.get(env_var), str) and env_map[env_var].strip():
+        api_key = env_map[env_var].strip()
+        credential_source = 'env'
+    else:
+        raise MissingCredentialError(f'missing_provider_credential:{env_var}')
+
+    route_kind = cfg.get('provider_route', {}).get('kind') if isinstance(cfg.get('provider_route'), dict) else None
+    if credential_source == 'env' or credential_file:
+        billing_mode = 'byok'
+    elif route_kind == 'hosted':
+        billing_mode = 'hosted'
+    elif route_kind in ('official', 'byok'):
+        billing_mode = 'byok'
+    else:
+        billing_mode = 'unknown'
+
+    resolved_base_url = base_url or env_map.get('DEEPSEEK_BASE_URL' if resolved_provider == 'deepseek' else '') or PROVIDER_DEFAULT_ENDPOINTS[resolved_provider]
+    return {
+        'provider': resolved_provider,
+        'model': resolved_model,
+        'api_key': api_key,
+        'env_var': env_var,
+        'base_url': resolved_base_url,
+        'billing_mode': billing_mode,
+        'credential_source': credential_source,
+    }

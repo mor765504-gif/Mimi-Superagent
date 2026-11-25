@@ -6,13 +6,85 @@ alone does not implement C-B authority or make takeover atomic.
 import asyncio
 import math
 import os
+import plistlib
 from copy import deepcopy
+from pathlib import Path
 from typing import Protocol, Callable, Awaitable, Any
 
+EGOLITE_APP_NAME = 'ego_lite'
+EGOLITE_BUNDLE_ID = 'com.citrolabs.ego.lite'
+DEFAULT_EGOLITE_APP_PATH = Path('/Applications/ego lite.app')
+EGOLITE_EXECUTABLE_NAME = 'ego lite'
 
-def discover_executable():
-    """Optional override, otherwise let Playwright choose its installed browser."""
-    return os.environ.get('FRUGAL_BROWSER_EXECUTABLE') or None
+
+def discover_egolite_app(app_path: str | Path | None = None) -> dict[str, Any]:
+    """Discover the local EgoLite macOS app bundle without fabricating readiness."""
+    raw_override = os.environ.get('MIMI_EGOLITE_APP') if app_path is None else None
+    bundle = Path(app_path if app_path is not None else (raw_override or DEFAULT_EGOLITE_APP_PATH))
+    base = {
+        'browser_app': EGOLITE_APP_NAME,
+        'available': False,
+        'ready': False,
+        'app_path': str(bundle),
+        'executable': None,
+        'bundle_id': None,
+        'version': None,
+        'reason': None,
+    }
+    if not bundle.is_dir():
+        base['reason'] = 'egolite_bundle_missing'
+        return base
+
+    info_plist = bundle / 'Contents' / 'Info.plist'
+    exe_name = EGOLITE_EXECUTABLE_NAME
+    bundle_id = None
+    version = None
+    if info_plist.is_file():
+        try:
+            with info_plist.open('rb') as fh:
+                plist = plistlib.load(fh)
+        except (OSError, plistlib.InvalidFileException, ValueError):
+            base['reason'] = 'egolite_invalid_plist'
+            return base
+        if not isinstance(plist, dict):
+            base['reason'] = 'egolite_invalid_plist'
+            return base
+        raw_bid = plist.get('CFBundleIdentifier')
+        if isinstance(raw_bid, str) and raw_bid.strip():
+            bundle_id = raw_bid.strip()
+        raw_ver = plist.get('CFBundleShortVersionString') or plist.get('CFBundleVersion')
+        if isinstance(raw_ver, str) and raw_ver.strip():
+            version = raw_ver.strip()
+        raw_exe = plist.get('CFBundleExecutable')
+        if isinstance(raw_exe, str) and raw_exe.strip() and '/' not in raw_exe and '..' not in raw_exe:
+            exe_name = raw_exe.strip()
+    elif info_plist.exists():
+        base['reason'] = 'egolite_invalid_plist'
+        return base
+
+    exe_path = bundle / 'Contents' / 'MacOS' / exe_name
+    base['bundle_id'] = bundle_id
+    base['version'] = version
+    if not exe_path.is_file():
+        base['reason'] = 'egolite_executable_missing'
+        return base
+    if not os.access(exe_path, os.X_OK):
+        base['reason'] = 'egolite_executable_not_executable'
+        return base
+
+    base['available'] = True
+    base['ready'] = True
+    base['executable'] = str(exe_path)
+    return base
+
+
+def discover_executable(app_path: str | Path | None = None):
+    """Honor explicit override, otherwise discover EgoLite app bundle if available."""
+    override = os.environ.get('FRUGAL_BROWSER_EXECUTABLE')
+    if override:
+        return override
+    egolite = discover_egolite_app(app_path)
+    return egolite['executable'] if egolite['available'] else None
 
 
 class BrowserEngine:
@@ -49,6 +121,9 @@ class BrowserEngine:
                 finally:
                     await p.stop()
             raise
+
+    def is_ready(self) -> bool:
+        return not self._closing and not self._closed
 
     def _require_open(self):
         if self._closing or self._closed:

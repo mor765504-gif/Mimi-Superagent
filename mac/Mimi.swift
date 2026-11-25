@@ -16,6 +16,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         let config = WKWebViewConfiguration()
         config.websiteDataStore = Bundle.main.object(forInfoDictionaryKey: "MimiHome") == nil && ProcessInfo.processInfo.environment["MIMI_HOME"] == nil ? .default() : .nonPersistent()
         config.userContentController.add(self, name: "mimiNotifications")
+        config.userContentController.add(self, name: "mimiHost")
         let bridge = """
         (() => {
           let seq = 0, pending = {};
@@ -26,6 +27,19 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             constructor(title, options = {}) { if (MimiNotification.permission === 'granted') window.webkit.messageHandlers.mimiNotifications.postMessage({op:'show', title:String(title).slice(0,200), body:String(options.body || '').slice(0,1000)}); }
           }
           window.Notification = MimiNotification;
+          window.__mimiHost = Object.freeze({
+            platform: 'macos-wkwebview',
+            contract: 'mimi-ui/1',
+            openCapabilities(preset = '') {
+              window.webkit?.messageHandlers?.mimiHost?.postMessage({op:'open_capabilities', preset:String(preset || '').slice(0, 16)});
+            },
+            activateBrowserApp(browserApp = 'ego_lite') {
+              window.webkit?.messageHandlers?.mimiHost?.postMessage({op:'activate_browser', browser_app:String(browserApp || '').slice(0, 32)});
+            },
+            openManualFallback(url = '') {
+              window.webkit?.messageHandlers?.mimiHost?.postMessage({op:'manual_fallback', url:String(url || '').slice(0, 256)});
+            }
+          });
         })();
         """
         config.userContentController.addUserScript(WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -45,6 +59,9 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         let viewMenu = NSMenu(title: "View"); viewItem.submenu = viewMenu
         let reload = NSMenuItem(title: "Reconnect / Reload", action: #selector(reconnect), keyEquivalent: "r")
         reload.target = self; viewMenu.addItem(reload)
+        let capabilities = NSMenuItem(title: "Capability Center / 能力中心", action: #selector(openCapabilityCenterMenu), keyEquivalent: "k")
+        capabilities.keyEquivalentModifierMask = [.command, .shift]
+        capabilities.target = self; viewMenu.addItem(capabilities)
         let setup = NSMenuItem(title: "Configure Mimi… / 配置秘秘…", action: #selector(configureHost), keyEquivalent: ","); setup.target = self; appMenu.addItem(setup)
         let start = NSMenuItem(title: "Start Mimi / 启动秘秘", action: #selector(startHarness), keyEquivalent: ""); start.target = self; appMenu.addItem(start)
         let logs = NSMenuItem(title: "Open Logs / 打开日志", action: #selector(openLogs), keyEquivalent: ""); logs.target = self; appMenu.addItem(logs)
@@ -59,6 +76,20 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.protocol == "http",
               message.frameInfo.securityOrigin.host == "127.0.0.1", message.frameInfo.securityOrigin.port == 18260,
               let body = message.body as? [String: String], let op = body["op"] else { return }
+        if message.name == "mimiHost" {
+            if op == "open_capabilities" {
+                let preset = body["preset"] ?? ""
+                guard ["", "cn", "global"].contains(preset) else { return }
+                openCapabilityCenter(preset: preset)
+            } else if op == "activate_browser" {
+                guard body["browser_app"] == "ego_lite" else { return }
+                activateEgoLite()
+            } else if op == "manual_fallback", let raw = body["url"], let url = URL(string: raw) {
+                handleMimiScheme(url)
+            }
+            return
+        }
+        guard message.name == "mimiNotifications" else { return }
         if op == "permission", let id = body["id"], id.allSatisfy({ $0.isNumber }), id.count < 12 {
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { allowed, _ in
                 DispatchQueue.main.async { self.web.evaluateJavaScript("window.__mimiNotifyResult(\"\(id)\", \(allowed ? "true" : "false"))") }
@@ -71,15 +102,59 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             }
         }
     }
+    @objc func openCapabilityCenterMenu() { openCapabilityCenter(preset: "") }
+    func openCapabilityCenter(preset: String) {
+        guard web?.url?.scheme == "http", web?.url?.host == "127.0.0.1", web?.url?.port == 18260 else { return }
+        let arg = (preset == "cn" || preset == "global") ? "\"\(preset)\"" : "undefined"
+        web.evaluateJavaScript("window.ui26CapabilityCenter?.open?.(\(arg))")
+    }
+    func activateEgoLite() {
+        let candidates = [
+            URL(fileURLWithPath: "/Applications/ego lite.app", isDirectory: true),
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/ego lite.app", isDirectory: true)
+        ]
+        guard let appURL = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+            message("EgoLite (/Applications/ego lite.app) was not found. Install or open EgoLite manually, complete verification, then click Resume. / 未找到 EgoLite (/Applications/ego lite.app)，请手动打开完成后点击继续。")
+            return
+        }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.openApplication(at: appURL, configuration: cfg) { _, error in
+            if error != nil {
+                DispatchQueue.main.async {
+                    self.message("Could not activate EgoLite. Switch to EgoLite manually to finish verification. / 无法唤起 EgoLite，请手动切换窗口完成验证。")
+                }
+            }
+        }
+    }
+    func handleMimiScheme(_ url: URL) {
+        guard url.scheme?.lowercased() == "mimi", url.host?.lowercased() == "settings",
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return }
+        let path = url.path
+        guard path == "/capabilities" || path.hasPrefix("/connections/") else { return }
+        let tail = path.replacingOccurrences(of: "/connections/", with: "")
+        if path.hasPrefix("/connections/") {
+            guard !tail.isEmpty, tail.count <= 48, tail.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else { return }
+        }
+        openCapabilityCenter(preset: "")
+    }
     var dataRoot: URL {
         let override = (Bundle.main.object(forInfoDictionaryKey: "MimiHome") as? String) ?? ProcessInfo.processInfo.environment["MIMI_HOME"]
         if let path = override { return URL(fileURLWithPath: path.hasPrefix("/") ? path : "/dev/null", isDirectory: true).standardizedFileURL }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Mimi", isDirectory: true)
     }
     var sourceRoot: URL { Bundle.main.resourceURL!.appendingPathComponent("source", isDirectory: true) }
+    var frontendRoot: URL { sourceRoot.appendingPathComponent("frontend", isDirectory: true) }
     var backendRoot: URL {
         let paired = sourceRoot.appendingPathComponent("backend", isDirectory: true)
         return FileManager.default.fileExists(atPath: paired.appendingPathComponent("deploy/mimi_cli/mimi_harness.py").path) ? paired : sourceRoot
+    }
+    func hasPairedUI26Assets() -> Bool {
+        let fm = FileManager.default
+        return fm.fileExists(atPath: backendRoot.appendingPathComponent("deploy/mimi_cli/mimi_harness.py").path)
+            && fm.fileExists(atPath: frontendRoot.appendingPathComponent("server/app.py").path)
+            && fm.fileExists(atPath: frontendRoot.appendingPathComponent("index.html").path)
+            && fm.fileExists(atPath: frontendRoot.appendingPathComponent("web/shell/main.js").path)
     }
     var identityPath: URL { dataRoot.appendingPathComponent("host-identity.json") }
     func command(_ executable: String, _ arguments: [String]) -> String? {
@@ -239,12 +314,12 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         }
         if configured == "setup" { configureHost(); return }
         guard configured == "ready" else { message("Mimi could not read its settings. Open Logs for help. / 秘秘无法读取设置，请打开日志查看。 "); return }
-        let source = sourceRoot.path, python = dataRoot.appendingPathComponent("runtime/bin/python3").path
+        let python = dataRoot.appendingPathComponent("runtime/bin/python3").path
         let state = dataRoot.appendingPathComponent("state").path, config = dataRoot.appendingPathComponent("config.json").path
-        guard FileManager.default.isExecutableFile(atPath: python), FileManager.default.fileExists(atPath: backendRoot.path + "/deploy/mimi_cli/mimi_harness.py") else { message("Mimi setup is incomplete. Complete installation, then try again. / 秘秘安装尚未完成，请完成安装后重试。 "); return }
+        guard FileManager.default.isExecutableFile(atPath: python), hasPairedUI26Assets() else { message("Mimi setup is incomplete. Complete installation, then try again. / 秘秘安装尚未完成，请完成安装后重试。 "); return }
         do {
             let proc = Process(); proc.executableURL = URL(fileURLWithPath: python); proc.currentDirectoryURL = sourceRoot
-            proc.arguments = ["-m", "deploy.mimi_cli.mimi_harness", "start", "--state-root", state, "--frontend-root", source + "/frontend", "--config", config, "--port", "18260"]
+            proc.arguments = ["-m", "deploy.mimi_cli.mimi_harness", "start", "--state-root", state, "--frontend-root", frontendRoot.path, "--config", config, "--port", "18260"]
             let inherited = ProcessInfo.processInfo.environment
             var env: [String: String] = [:]
             for key in ["HOME", "LANG", "LC_ALL", "TZ", "TMPDIR"] { if let value = inherited[key] { env[key] = value } }
@@ -323,6 +398,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         guard let url = action.request.url else { decisionHandler(.cancel); return }
         if url.scheme == "http" && url.host == "127.0.0.1" && url.port == 18260 {
             if action.shouldPerformDownload { decisionHandler(.download) } else { decisionHandler(.allow) }
+        } else if url.scheme?.lowercased() == "mimi" {
+            handleMimiScheme(url); decisionHandler(.cancel)
         } else if action.navigationType == .linkActivated && ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             NSWorkspace.shared.open(url); decisionHandler(.cancel)
         } else { decisionHandler(.cancel) }

@@ -4,8 +4,8 @@ from .contracts import canonical
 
 
 class ExecutorRouter:
-    def __init__(self, store, native, process=None):
-        self.store, self.native, self.process = store, native, process
+    def __init__(self, store, native, process=None, oar=None):
+        self.store, self.native, self.process, self.oar = store, native, process, oar
 
     def _binding(self, attempt_id):
         with self.store.lock:
@@ -18,7 +18,10 @@ class ExecutorRouter:
 
     def _backend(self, binding):
         kind = (binding or {}).get('backend_kind', 'hermes')
-        return self.native if kind == 'hermes' else self.process if kind == 'process' else None
+        return (self.native if kind == 'hermes'
+                else self.process if kind == 'process'
+                else self.oar if kind == 'oar'
+                else None)
 
     async def ensure_started(self, attempt_id, basis, execution_binding):
         pinned = self._binding(attempt_id)
@@ -63,3 +66,13 @@ class ExecutorRouter:
         if adapter is None:
             return {'status': 'UNKNOWN', 'events': [], 'unknown': ['executor_unavailable']}
         return await adapter.recovery_snapshot(attempt_id)
+
+    async def nudge(self, attempt_id, native_ref=None, payload=None):
+        binding = self._binding(attempt_id)
+        adapter = self._backend(binding) if binding is not None else None
+        if adapter is None:
+            return {'status': 'UNKNOWN', 'error': 'executor_unavailable'}
+        nudge_fn = getattr(adapter, 'nudge', None)
+        if callable(nudge_fn):
+            return await nudge_fn(attempt_id, native_ref, payload)
+        return {'status': 'CAPABILITY_UNAVAILABLE', 'error': 'NUDGE_UNAVAILABLE'}

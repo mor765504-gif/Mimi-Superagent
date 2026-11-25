@@ -174,8 +174,12 @@ per-request system-prompt refresh, including a tool's same-turn withdrawal.
 There is no selection cache keyed only by revision: expiry may change the valid
 fact set without changing that revision.
 
-Each selected record includes scope, subject, summary, source, source reference,
-version and importance within the same 2000-character total budget. The JSON
+Each selected record includes scope, subject, summary, source, version and
+importance within the same 2000-character total budget. For a native user
+message locator the prompt shows `"evidence_hint":"recall"`. Use its scope and
+subject for targeted recall. Other source references keep their original
+representation. Explicit ordinary recall and the host selection report retain
+the full source reference. The JSON
 header includes `selection.partial`, selected count and `omitted.budget` count.
 Host code can call `selection_report()` for the current detailed selected and
 omitted references, lexical scores and selection/omission reasons. The report
@@ -215,8 +219,8 @@ and inspect the complete request body. This does not erase user/assistant histor
 that independently contains a fact, or establish native incremental server context
 invalidation; the boundary here is the memory snapshot in a full request.
 
-Tools: `mimi_memory_recall(scope)`,
-`mimi_memory_remember(scope, subject_key, summary, expected_revision?)`,
+Tools: `mimi_memory_recall(scope, evidence_subject?)`,
+`mimi_memory_remember(scope, subject_key, summary, expected_revision?, source_quote?)`,
 `mimi_memory_forget(scope, subject_key, expected_revision)`.
 Tool parameters pass through `strip_model_supplied_bindings` before use. Only
 schema fields are consumed; model owner/home/profile/request keys cannot bind a
@@ -226,6 +230,25 @@ version too, and pass `expected_version` on upsert (`0` when new) and withdrawal
 Core reasons such as `version_conflict`, `withdrawn`, `unchanged`, and
 `already_recorded` are preserved without retry. Receipts include revision and
 active/corrected/withdrawn validity. Read/receipt owner/scope are checked.
+
+The native UI26 host can attach a reference to the current user's persisted,
+authorized message. On remember it checks the summary against that message, or
+the optional verbatim `source_quote` (up to 500 characters) when the summary is
+paraphrased. It binds the located span and summary to the source. Core stores
+the reference in its existing `source_ref` field. If no authorized match is
+available, the memory can still be saved with a null reference. Correcting a
+summary obtains a new reference or clears the previous one.
+
+Ordinary recall and the system prompt contain no additional source excerpt.
+Passing an exact `evidence_subject` requests source verification for one active
+fact in the selected scope. The host checks access to the original message,
+and the provider rereads the current fact after resolution. A successful result
+returns the fact version, a bounded excerpt, the original matched words and
+`verification: excerpt_matched`. This describes what the user said. The
+caller must separately evaluate whether those words support its interpretation.
+An unavailable source, a changed or withdrawn fact, and an old unanchored memory
+return `evidence.status: unavailable` without an excerpt. A source reference or
+verification claim supplied by the model cannot authorize this lookup.
 
 Trusted host `request_key` kwargs take precedence over the fallback digest of
 session/tool/scope/subject/summary/expected revision. The host must reuse that key
@@ -241,7 +264,9 @@ The lookup does not provide an original context, so its success result has
 The digest matches R3A's complete normalized request: compact sorted ASCII JSON,
 UTF-8, SHA-256 lowercase hex, operation, all fixed payload fields, host owner/scope,
 original row `expected_version` and original `expected_scope_revision`. Remember
-sends `source="hermes:mimi_memory"`. The public digest helper is intentionally
+sends `source="hermes:mimi_memory"` and its issued source reference. A changed
+reference under the same explicit request key conflicts. Null references keep
+the original request and replay digests. The public digest helper is intentionally
 limited to the provider's fixed remember/forget payload vocabulary.
 
 A restarted provider cannot derive an old row CAS from the current scope revision.

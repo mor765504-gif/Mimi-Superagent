@@ -12,6 +12,22 @@ from adapters.secretary_school.skills import digest
 
 _BINDINGS = {}
 _BINDINGS_LOCK = threading.RLock()
+_DISABLED_SKILLS = set()
+
+
+def set_disabled_skills(names):
+    """Configure disabled skill names that MUST NOT execute or load on demand."""
+    with _BINDINGS_LOCK:
+        _DISABLED_SKILLS.clear()
+        _DISABLED_SKILLS.update(n.strip() for n in names if isinstance(n, str) and n.strip())
+
+
+def is_skill_disabled(name, *, disabled_skills=frozenset()):
+    if not isinstance(name, str) or not name.strip():
+        return False
+    bare = name.rsplit(':', 1)[-1].rsplit('/', 1)[-1]
+    with _BINDINGS_LOCK:
+        return name in _DISABLED_SKILLS or bare in _DISABLED_SKILLS or name in disabled_skills or bare in disabled_skills
 
 
 def invalidate_native_caches(homes=()):
@@ -537,3 +553,192 @@ class ManagedSkillReader:
             return result
         except Exception:
             return _denied()
+
+
+# --- SEAM-04: Skill 3-Tier Discovery, On-Demand Loading & External-Action Guard ---
+
+_FRONTMATTER_MAX_BYTES = 8192
+_ALLOWED_TIER3_DIRS = frozenset({'scripts', 'references'})
+_BLOCKED_DEFAULT_EXTERNAL_ACTIONS = frozenset({
+    'auto_send_private_github',
+    'auto_send_lark',
+    'default_private_github_publish',
+    'default_lark_send',
+})
+
+
+def _split_yaml_list(value: str) -> list[str]:
+    text = value.strip()
+    if text.startswith('[') and text.endswith(']'):
+        inner = text[1:-1].strip()
+        if not inner:
+            return []
+        return [item.strip().strip('\'"') for item in inner.split(',') if item.strip().strip('\'"')]
+    if not text:
+        return []
+    return [text.strip('\'"')]
+
+
+def parse_skill_frontmatter(raw_text: str) -> dict:
+    """Parse Tier 1 metadata (name, description, triggers, safety_flags) from frontmatter."""
+    if not isinstance(raw_text, str):
+        raise ValueError('skill_frontmatter_invalid')
+    lines = raw_text.splitlines()
+    if not lines or lines[0].strip() != '---':
+        return {'name': None, 'description': '', 'triggers': [], 'safety_flags': []}
+    end_idx = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == '---':
+            end_idx = idx
+            break
+    if end_idx is None:
+        return {'name': None, 'description': '', 'triggers': [], 'safety_flags': []}
+    meta = {'name': None, 'description': '', 'triggers': [], 'safety_flags': []}
+    current_list_key = None
+    for line in lines[1:end_idx]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith('#'):
+            continue
+        if stripped.startswith('- ') and current_list_key in ('triggers', 'safety_flags'):
+            item = stripped[2:].strip().strip('\'"')
+            if item:
+                meta[current_list_key].append(item)
+            continue
+        current_list_key = None
+        if ':' not in line:
+            continue
+        key, val = line.split(':', 1)
+        key = key.strip()
+        val = val.strip()
+        if key in ('name', 'description'):
+            meta[key] = val.strip('\'"')
+        elif key in ('triggers', 'safety_flags'):
+            if val:
+                meta[key] = _split_yaml_list(val)
+            else:
+                current_list_key = key
+    return meta
+
+
+def _read_frontmatter_only(skill_md: Path) -> dict:
+    with open(skill_md, 'r', encoding='utf-8-sig', errors='replace') as stream:
+        head = stream.read(_FRONTMATTER_MAX_BYTES)
+    return parse_skill_frontmatter(head)
+
+
+def discover_skills_tier1(skill_roots, *, disabled_skills=frozenset()) -> list[dict]:
+    """Tier 1 discovery: load ONLY frontmatter index (no SKILL.md body, scripts, or references)."""
+    entries = []
+    seen = set()
+    for root in skill_roots:
+        root_path = Path(root)
+        if not root_path.is_dir():
+            continue
+        for child in sorted(root_path.iterdir(), key=lambda p: p.name):
+            if not child.is_dir() or child.is_symlink():
+                continue
+            skill_md = child / 'SKILL.md'
+            if not skill_md.is_file() or skill_md.is_symlink():
+                continue
+            meta = _read_frontmatter_only(skill_md)
+            name = meta.get('name') or child.name
+            if name in seen:
+                continue
+            seen.add(name)
+            entries.append({
+                'name': name,
+                'description': meta.get('description', ''),
+                'triggers': list(meta.get('triggers', ())),
+                'safety_flags': list(meta.get('safety_flags', ())),
+                'skill_dir': str(child.resolve()),
+                'enabled': not is_skill_disabled(name, disabled_skills=disabled_skills),
+                'tier_loaded': 1,
+            })
+    return entries
+
+
+def load_skill_tier2(skill_dir_or_name, *, skill_roots=(), disabled_skills=frozenset()) -> dict:
+    """Tier 2 on-demand load: load SKILL.md instructions upon invocation (not scripts/references)."""
+    candidate = Path(skill_dir_or_name)
+    skill_dir = None
+    if candidate.is_dir():
+        skill_dir = candidate.resolve()
+    else:
+        target_name = str(skill_dir_or_name)
+        if is_skill_disabled(target_name, disabled_skills=disabled_skills):
+            raise PermissionError('skill_disabled')
+        for root in skill_roots:
+            root_path = Path(root)
+            if not root_path.is_dir():
+                continue
+            direct = root_path / target_name
+            if direct.is_dir() and (direct / 'SKILL.md').is_file():
+                skill_dir = direct.resolve()
+                break
+            for child in root_path.iterdir():
+                if child.is_dir() and (child / 'SKILL.md').is_file():
+                    meta = _read_frontmatter_only(child / 'SKILL.md')
+                    if (meta.get('name') or child.name) == target_name:
+                        skill_dir = child.resolve()
+                        break
+            if skill_dir is not None:
+                break
+    if skill_dir is None or not (skill_dir / 'SKILL.md').is_file():
+        raise FileNotFoundError('skill_not_found')
+    raw = (skill_dir / 'SKILL.md').read_text(encoding='utf-8-sig', errors='replace')
+    meta = parse_skill_frontmatter(raw)
+    name = meta.get('name') or skill_dir.name
+    if is_skill_disabled(name, disabled_skills=disabled_skills):
+        raise PermissionError('skill_disabled')
+    return {
+        'name': name,
+        'description': meta.get('description', ''),
+        'triggers': list(meta.get('triggers', ())),
+        'safety_flags': list(meta.get('safety_flags', ())),
+        'instructions': raw,
+        'skill_dir': str(skill_dir),
+        'tier_loaded': 2,
+    }
+
+
+def load_skill_tier3_resource(skill_dir, relative_path: str, *, disabled_skills=frozenset()) -> dict:
+    """Tier 3 on-demand load: load scripts/ or references/ file ONLY when executed."""
+    base = Path(skill_dir).resolve(strict=True)
+    skill_md = base / 'SKILL.md'
+    skill_name = _read_frontmatter_only(skill_md).get('name') if skill_md.is_file() else base.name
+    if is_skill_disabled(skill_name or base.name, disabled_skills=disabled_skills):
+        raise PermissionError('skill_disabled')
+    if not isinstance(relative_path, str) or not relative_path.strip():
+        raise ValueError('skill_resource_path_invalid')
+    rel = Path(relative_path)
+    if rel.is_absolute() or '..' in rel.parts or not rel.parts or rel.parts[0] not in _ALLOWED_TIER3_DIRS:
+        raise ValueError('skill_tier3_path_not_allowed')
+    target = (base / rel).resolve(strict=True)
+    allowed_root = (base / rel.parts[0]).resolve(strict=True)
+    if not target.is_relative_to(allowed_root) or not target.is_file():
+        raise PermissionError('skill_tier3_traversal_blocked')
+    return {
+        'name': skill_name or base.name,
+        'relative_path': str(rel),
+        'content': target.read_text(encoding='utf-8', errors='replace'),
+        'tier_loaded': 3,
+    }
+
+
+def check_skill_external_action_guard(skill_meta: dict, action: str, *, user_confirmed: bool = False) -> dict | None:
+    """Enforce S01/S02 explicit external-action guard (no default GitHub/Lark auto-send)."""
+    flags = set(skill_meta.get('safety_flags', ()) if isinstance(skill_meta, dict) else ())
+    requires_explicit = bool(flags & {'explicit_external_action_required', 'no_default_external_send'})
+    if action in _BLOCKED_DEFAULT_EXTERNAL_ACTIONS and not user_confirmed:
+        return {
+            'action': 'block',
+            'reason': 'explicit_external_action_required',
+            'message': f'Blocked unconfirmed external action: {action}',
+        }
+    if requires_explicit and action.startswith('external_') and not user_confirmed:
+        return {
+            'action': 'block',
+            'reason': 'explicit_external_action_required',
+            'message': f'Blocked unconfirmed external action: {action}',
+        }
+    return None

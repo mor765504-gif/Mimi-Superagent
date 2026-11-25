@@ -1,5 +1,6 @@
 import {CHAT_BASE, ChatSession, chatError, terminalStatuses, sessionAPI} from './session.js';
 import {parseSSE, sessionStream} from './stream.js';
+import {isMimiUiEvent, translateMimiUiEvent} from './mimi-ui-events.js';
 export class ChatSender {
   constructor({http, fetch, emit = () => {}}) { this.api = sessionAPI(http); this.fetch = fetch; this.emit = emit; this.sessions = new Map(); }
   get(id) { if (!this.sessions.has(id)) this.sessions.set(id, new ChatSession(id)); return this.sessions.get(id); }
@@ -41,15 +42,28 @@ export class ChatSender {
     let accepted = false;
     try {
       const response = await sessionStream(`${CHAT_BASE}/sessions/${encodeURIComponent(session_id)}/chat/stream`, body, {fetch:this.fetch, signal});
-      for await (const event of parseSSE(response)) {
-        if (!state.apply(event)) continue;
-        this.sessions.set(state.session_id, state);
-        if (event.name === 'run.started' && !accepted) {
-          accepted = true; state.draft = '';
-          this.emit('chat:accepted', {origin_session_id:session_id, session_id:state.session_id, run_id:state.run_id, target:state.target, text});
+      for await (const rawEvent of parseSSE(response)) {
+        let sessionEvents = [rawEvent];
+        if (isMimiUiEvent(rawEvent)) {
+          const translated = translateMimiUiEvent(rawEvent, {
+            originSessionId: session_id,
+            assistantContentForRun: (rid, mid) => state.assistants.get(JSON.stringify([rid, mid]))?.content,
+          });
+          sessionEvents = translated.sessionEvents;
+          for (const side of translated.sideEvents) {
+            this.emit(side.name, {...side.payload, origin_session_id: session_id});
+          }
         }
-        this.publishIdentities(state);
-        this.emit('chat:event', this.normalized(event, state, session_id));
+        for (const event of sessionEvents) {
+          if (!state.apply(event)) continue;
+          this.sessions.set(state.session_id, state);
+          if (event.name === 'run.started' && !accepted) {
+            accepted = true; state.draft = '';
+            this.emit('chat:accepted', {origin_session_id:session_id, session_id:state.session_id, run_id:state.run_id, target:state.target, text});
+          }
+          this.publishIdentities(state);
+          this.emit('chat:event', this.normalized(event, state, session_id));
+        }
       }
       if (!terminalStatuses.has(state.status)) state.status = 'unknown';
       // Even successful streams read the saved native rows. Recovery never reposts.

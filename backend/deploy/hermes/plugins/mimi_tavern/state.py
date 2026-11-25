@@ -27,6 +27,7 @@ class SessionPersonaState:
     scene: Dict[str, Any] = field(default_factory=dict)
     dynamic_state: Dict[str, Any] = field(default_factory=lambda: {
         "current_mood": None, "energy_level": None, "relationship_map": {}})
+    expression_last_used: Dict[str, int] = field(default_factory=dict)
     last_committed_turn_id: Optional[str] = None
     schema_version: int = SCHEMA_VERSION
 
@@ -46,6 +47,7 @@ class TurnObservation:
     timing_updates: Dict[str, Dict[str, int]]
     selected_ids: list
     state_patch: Dict[str, Any] = field(default_factory=dict)
+    expression_cue_ids: list = field(default_factory=list)
 
 
 def reduce_completed_turn(state: SessionPersonaState, obs: TurnObservation) -> SessionPersonaState:
@@ -58,6 +60,9 @@ def reduce_completed_turn(state: SessionPersonaState, obs: TurnObservation) -> S
     new.completed_user_turns += 1
     for entry_id, rec in obs.timing_updates.items():
         new.activation_state[entry_id] = dict(rec)
+    for cue_id in obs.expression_cue_ids:
+        if cue_id:
+            new.expression_last_used[str(cue_id)] = new.completed_user_turns
     # Forget records whose windows have fully passed so the file stays small.
     t = new.completed_user_turns + 1
     new.activation_state = {k: v for k, v in new.activation_state.items()

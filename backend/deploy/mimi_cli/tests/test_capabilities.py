@@ -111,3 +111,145 @@ class CapabilityTests(unittest.TestCase):
         value = evidence(); value['capabilities']['mail'] = value['capabilities'].pop('Core')
         with self.assertRaisesRegex(ValueError, 'full_capability_coverage_required'):
             coverage_evidence(value)
+
+
+class Seam04CatalogAndAuthTests(unittest.TestCase):
+    def test_only_cn_and_global_presets_supported(self):
+        from deploy.mimi_cli.capabilities import CATALOG_PRESETS, build_capability_catalog
+        self.assertEqual(CATALOG_PRESETS, ('cn', 'global'))
+        cn = build_capability_catalog('cn')
+        gl = build_capability_catalog('global')
+        self.assertTrue(cn and gl)
+        self.assertTrue(all(item['preset'] in ('cn', 'both') for item in cn))
+        self.assertTrue(all(item['preset'] in ('global', 'both') for item in gl))
+        for bad in ('eu', 'domestic', '', None):
+            with self.assertRaises(ValueError):
+                build_capability_catalog(bad)
+
+    def test_cn_preset_prioritizes_tencent_with_selectable_alternatives(self):
+        from deploy.mimi_cli.capabilities import build_capability_catalog
+        cn = build_capability_catalog('cn')
+        ids = [item['id'] for item in cn]
+        self.assertLess(ids.index('wecom'), ids.index('feishu'))
+        self.assertLess(ids.index('tencent_docs'), ids.index('feishu'))
+        by_id = {item['id']: item for item in cn}
+        self.assertIn('feishu', by_id['wecom']['alternatives'])
+        self.assertIn('wecom', by_id['feishu']['alternatives'])
+
+    def test_unverified_providers_never_official_verified_or_ready(self):
+        from deploy.mimi_cli.capabilities import build_capability_catalog, validate_catalog_entry
+        cn = build_capability_catalog('cn', auth_statuses={'wecom': {'state': 'AUTHORIZED'}})
+        for item in cn:
+            self.assertFalse(item['official_mcp_verified'])
+            self.assertEqual(item['availability'], 'UNVERIFIED')
+
+        # Even if custom static entry claims official_mcp_verified=True without runtime verification, it stays UNVERIFIED
+        custom = [{
+            'id': 'custom_mcp', 'name': 'Custom', 'category': 'tools', 'preset': 'cn',
+            'official_mcp_verified': True, 'priority_rank': 1, 'alternatives': [],
+            'auth_mode': 'oauth', 'shared_auth_provider': None,
+            'enabled': True, 'availability': 'UNVERIFIED',
+        }]
+        res = build_capability_catalog('cn', custom_entries=custom, auth_statuses={'custom_mcp': {'state': 'AUTHORIZED'}})
+        self.assertFalse(res[0]['official_mcp_verified'])
+        self.assertEqual(res[0]['availability'], 'UNVERIFIED')
+
+        with self.assertRaisesRegex(ValueError, 'unverified_provider_cannot_be_ready'):
+            validate_catalog_entry({
+                'id': 'bad', 'name': 'Bad', 'category': 'tools', 'preset': 'global',
+                'official_mcp_verified': False, 'priority_rank': 1, 'alternatives': [],
+                'auth_mode': 'api_key', 'shared_auth_provider': None,
+                'enabled': True, 'availability': 'READY',
+            })
+
+    def test_verified_provider_transitions_auth_required_to_ready_and_disabled(self):
+        from deploy.mimi_cli.capabilities import build_capability_catalog
+        res_auth_req = build_capability_catalog(
+            'global',
+            runtime_verifications={'gmail': True},
+            auth_statuses={'gmail': {'state': 'AUTH_REQUIRED'}},
+        )
+        gmail_req = next(x for x in res_auth_req if x['id'] == 'gmail')
+        self.assertTrue(gmail_req['official_mcp_verified'])
+        self.assertEqual(gmail_req['availability'], 'AUTH_REQUIRED')
+
+        res_ready = build_capability_catalog(
+            'global',
+            runtime_verifications={'gmail': True},
+            auth_statuses={'gmail': {'state': 'AUTHORIZED'}},
+        )
+        gmail_ready = next(x for x in res_ready if x['id'] == 'gmail')
+        self.assertEqual(gmail_ready['availability'], 'READY')
+
+        res_disabled = build_capability_catalog(
+            'global',
+            runtime_verifications={'gmail': True},
+            auth_statuses={'gmail': {'state': 'AUTHORIZED'}},
+            disabled_ids={'gmail'},
+        )
+        gmail_dis = next(x for x in res_disabled if x['id'] == 'gmail')
+        self.assertFalse(gmail_dis['enabled'])
+        self.assertEqual(gmail_dis['availability'], 'DISABLED')
+
+    def test_get_connection_status_states_manual_fallback_and_official_auth_merge(self):
+        from deploy.mimi_cli.capabilities import get_connection_status
+        from adapters.ui26_connections import merge_provider_auth, revoke_provider_auth
+
+        registry = {
+            'gmail': {'state': 'AUTHORIZED', 'receipt_ref': 'rcpt-gmail-1', 'last_verified_at': 1700000000.0},
+            'wecom': {'state': 'EXPIRED', 'receipt_ref': 'rcpt-wecom-1', 'last_verified_at': 1699999000.0},
+            'feishu': {'state': 'UNCONFIGURED'},
+        }
+        # Unconfigured + manual fallback
+        self.assertEqual(
+            get_connection_status('github', registry=registry)['state'],
+            'UNCONFIGURED',
+        )
+        self.assertIsNotNone(get_connection_status('github', registry=registry)['manual_fallback_url'])
+        self.assertEqual(get_connection_status('wecom', registry=registry)['state'], 'EXPIRED')
+        self.assertEqual(get_connection_status('gmail', registry=registry, disabled_ids={'gmail'})['state'], 'DISABLED')
+
+        # Unofficial auth merge MUST be rejected
+        with self.assertRaisesRegex(ValueError, 'shared_auth_not_officially_supported'):
+            merge_provider_auth(
+                registry,
+                source_provider='gmail',
+                target_provider='feishu',
+                shared_provider='google',
+                official_support=True,
+            )
+        with self.assertRaisesRegex(ValueError, 'shared_auth_not_officially_supported'):
+            merge_provider_auth(
+                registry,
+                source_provider='gmail',
+                target_provider='calendar',
+                shared_provider='google',
+                official_support=False,
+            )
+
+        # Official shared auth merge preserves separate per-consumer receipts
+        merge_provider_auth(
+            registry,
+            source_provider='gmail',
+            target_provider='calendar',
+            shared_provider='google',
+            official_support=True,
+            consumer_receipt_ref='rcpt-calendar-2',
+        )
+        cal_status = get_connection_status('calendar', registry=registry, shared_auth_provider='google')
+        gmail_status = get_connection_status('gmail', registry=registry, shared_auth_provider='google')
+        self.assertEqual(cal_status['state'], 'AUTHORIZED')
+        self.assertEqual(gmail_status['state'], 'AUTHORIZED')
+        self.assertEqual(gmail_status['receipt_ref'], 'rcpt-gmail-1')
+        self.assertEqual(cal_status['receipt_ref'], 'rcpt-calendar-2')
+        self.assertNotEqual(gmail_status['receipt_ref'], cal_status['receipt_ref'])
+
+        # Revocation handling preserves receipts and marks shared consumers REVOKED
+        revoke_provider_auth(registry, 'gmail', shared_provider='google', revoke_shared=True)
+        cal_revoked = get_connection_status('calendar', registry=registry, shared_auth_provider='google')
+        gmail_revoked = get_connection_status('gmail', registry=registry, shared_auth_provider='google')
+        self.assertEqual(gmail_revoked['state'], 'REVOKED')
+        self.assertEqual(cal_revoked['state'], 'REVOKED')
+        self.assertEqual(gmail_revoked['receipt_ref'], 'rcpt-gmail-1')
+        self.assertEqual(cal_revoked['receipt_ref'], 'rcpt-calendar-2')
+        self.assertIsNotNone(cal_revoked['manual_fallback_url'])

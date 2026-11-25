@@ -206,7 +206,7 @@ export default {
     if(change.native_delta)return true;
     const node=findMessageNode(key,m);
     if(!node||!m.ui?.record)return false;
-    if(node.classList.contains('bub'))node.classList.add('gu-bub');
+    if(node.classList.contains('bub')&&!node.classList.contains('gu-bub'))node.classList.add('gu-bub');
     let slot=node.querySelector('[data-genui-slot]');
     if(!slot){slot=node.ownerDocument.createElement('div');slot.dataset.genuiSlot='';node.querySelector('[data-chat-text]')?.remove();node.prepend(slot);}
     const record=m.ui.record,event_ids=(received.get(key)||[]).filter(id=>record.render_event_cursor===undefined||id<=record.render_event_cursor);
@@ -216,12 +216,19 @@ export default {
     yield;
     const target=slot.cloneNode(false);target.innerHTML=orderedHTML(record);
     yield;
-    slot.dataset.genuiMotion=ctx.genuiFlags?.motion===true?'true':'false';
+    const motionFlag=ctx.genuiFlags?.motion===true?'true':'false';
+    if(slot.dataset.genuiMotion!==motionFlag)slot.dataset.genuiMotion=motionFlag;
     const animate=incremental&&['assistant.delta','message.started'].includes(renderingReason)&&record.terminal===null;
     const before=new Set(slot.querySelectorAll('[data-render-key]'));
     const ops={create:0,set:0,place:0,remove:0};
     const reduced=win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     yield* guMorphWork(slot,target,ops,detail=>observe({...detail,...correlation}));
+    const source=node.querySelector?.('[data-act="m-src"]');
+    if(source){
+      const hidden=!m.ui.done;
+      if('hidden' in source){if(source.hidden!==hidden)source.hidden=hidden;}
+      else if(source.hasAttribute?.('hidden')!==hidden)source.toggleAttribute?.('hidden',hidden);
+    }
     if(ctx.genuiFlags?.motion===true&&!reduced&&win.ResizeObserver){
       let observer=sizeObservers.get(slot);
       if(!observer){

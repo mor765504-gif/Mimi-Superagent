@@ -6,6 +6,13 @@ The card/lorebook/compiler/state/planner/runtime modules do not import Hermes, s
 build.py and the offline tests can use them outside the Hermes venv.
 """
 
+from .expression import ExpressionLearner, ExpressionSelector, SourceFilterPolicy
+from .interaction import (IncomingEvent, InteractionKind, MessageBatch, MessageBatcher,
+                          ReplyDecision, ReplyTimingPolicy, is_explicit_task_request)
+from .memory_port import (EXPRESSION_CATEGORY, FORBIDDEN_FACT_CATEGORIES, ExpressionCandidate,
+                          InMemoryPersonaMemoryPort, MimiMemoryPortAdapter, PersonaMemoryPort,
+                          adapt_memory_port)
+
 try:
     from .engine import MimiContextEngine
 except ImportError:  # outside Hermes (build/tests): pure modules only
@@ -18,4 +25,24 @@ def register(ctx):
     ctx.register_context_engine(MimiContextEngine())
 
 
-__all__ = ["MimiContextEngine", "register"]
+__all__ = [
+    "MimiContextEngine",
+    "register",
+    "ExpressionLearner",
+    "ExpressionSelector",
+    "SourceFilterPolicy",
+    "IncomingEvent",
+    "InteractionKind",
+    "MessageBatch",
+    "MessageBatcher",
+    "ReplyDecision",
+    "ReplyTimingPolicy",
+    "is_explicit_task_request",
+    "EXPRESSION_CATEGORY",
+    "FORBIDDEN_FACT_CATEGORIES",
+    "ExpressionCandidate",
+    "InMemoryPersonaMemoryPort",
+    "MimiMemoryPortAdapter",
+    "PersonaMemoryPort",
+    "adapt_memory_port",
+]

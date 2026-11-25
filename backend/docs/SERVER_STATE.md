@@ -1,6 +1,18 @@
-Observed 2026-09-30T14:40+08:00 from state/vps `a810b96`; partially refreshed 2026-10-01 (see next section).
+Observed 2026-09-30T14:40+08:00 from state/vps `a810b96`; refreshed for proxy/network plane 2026-11-23T16:22+08:00 (see next section).
 
 # Production server state
+
+## 2026-11-23 refresh (three-node proxy mesh & security hardening)
+
+Source: [three-node proxy hardening & acceptance record](evidence/2026-11-23-three-node-proxy-hardening-acceptance.md), observed live 2026-11-23 12:30 / 16:22 +08. Applies to the proxy/network plane; non-proxy Core/Moodle/Hermes rows below were not re-audited in this refresh. Where this section conflicts with proxy rows below, this section wins.
+
+| Item | 2026-11-23 fact |
+|---|---|
+| Three-node topology | `115.42.60.253` (HK CMI entry, Ubuntu 24.04, `sing-box 1.14.0`) → `103.69.128.18` (HK primary exit via `hk-relay-in` `www.icloud.com` + `h2mux`/`padding`) & `38.147.163.24` (KR stealth BGP relay, Debian 12, `nftables` whitelist `{103, 115} -> 443/tcp`) → dual KR pool (`KR_TEST` `102.134.41.154` for Claude/low-conn, `KR_MAIN` `102.134.41.81` for ChatGPT/OpenAI bulk) |
+| Live latency (u1 Mac, 16:22 +08) | `HK-HY2` **24.7 ms**, `HK-REALITY` (`www.logitech.com`) **27.3 ms**, `KR-REALITY` **208.7 ms**, `KR-HY2` **215.7 ms**, `LEGACY` (`103` direct) **73.0 ms**; E2E Google 204 TTFB `75.4 ms`, Gemini TLS `49.0 ms` / TTFB `239.9 ms`, Claude `200` TTFB `740.0 ms`, ChatGPT `200` TTFB `1800.5 ms` |
+| Security & camouflage hardening | `115:443` fronted by `tcp-443-in` SNI mux (`www.logitech.com` only; empty/`example.com`/`apple.com`/`sslip.io` SNIs rejected with zero cert leak); `103` public `8445/tcp` removed from UFW and `reality-in` bound to `127.0.0.1:8445`; `38.147.163.24` removed from templates, all 42 published subscriptions, and u1 Mac override; `115` & `38` `sing-box` DNS on DoH (`0` UDP 53 sockets), `115` system DNS `8.8.8.8 / 1.1.1.1`; `115` & `38` SSH pubkey-only; `/etc/sing-box/config.json` `600 root:root` on all 3 hosts |
+| Failover & concurrency | Server-side fault injection verified: `103` isolation → `115` `HK_PREF=direct` in `62.4s` (switchback `34.0s`); `38` stop → `115`/`103` direct KR in `44.9s` with zero country drift (switchback `39.2s`, 50s anti-oscillation = `0` flaps); `115` `cmi-failover.timer` tightened with `AccuracySec=5s`; client/subscription `fallback` interval shortened `300/600s -> 60s` and u1 Mac `AI-CLAUDE` merged into `KR-AUTO` |
+| Known bottleneck & unverified scope | `115.42.60.253` host/link exhibits ~10–25% background packet loss (`14.6%` kernel TCP retransmit) and ~20.7 Mbps 6-stream ceiling (`HK-HY2` achieves `17.3 Mbps`); iPhone/Mac Shadowrocket E2E, `u2–u9` devices, post-fix 60s `AI-CLAUDE` re-test, and `103` origin-IP hiding (Option A/B) remain pending |
 
 ## 2026-10-02 refresh (ops cleanup)
 

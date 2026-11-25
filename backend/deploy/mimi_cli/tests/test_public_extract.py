@@ -217,9 +217,14 @@ print(json.dumps(origins, sort_keys=True))
             for plugin,name in profile_members})
         # B15 + School leaves and current Core lifecycle dependencies.
         # Frozen Student leaves plus context, approved skills and shared approval runtime.
-        self.assertEqual(len(PATHS), 566)
+        # Three additional exact installed CLI producers (backend_ops, console, chat_cli); preserve full-byte comparison.
+        self.assertIn('deploy/mimi_cli/backend_ops.py', PATHS)
+        self.assertIn('deploy/mimi_cli/console.py', PATHS)
+        self.assertIn('deploy/mimi_cli/chat_cli.py', PATHS)
+        self.assertIn('deploy/mimi_cli/hosted_metering.py', PATHS)
+        self.assertEqual(len(PATHS), 578)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 573)
+        self.assertEqual(len(compiled), 585)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],

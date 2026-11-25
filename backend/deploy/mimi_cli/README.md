@@ -5,6 +5,42 @@ ownership. Current integration, acceptance and deployment status lives only in
 [root NEXT](../../docs/program/NEXT.md). Source availability and local fixture
 checks do not establish final real-provider, native UI or production acceptance.
 
+## Headless backend operation port (first isolated slice)
+
+This local operator CLI is not a new scheduler, generic host-op tunnel, or UI
+backend. It invokes only **currently authorized, reviewed Core named tools**
+through the existing native Core socket and binding. The wider backend
+capability inventory remains separate from this first callable subset.
+
+```sh
+# Source inventory only; does not assert runtime availability
+python -m deploy.mimi_cli backend catalog
+
+# The state root belongs to a RUNNING private Mimi ProductRuntime
+python -m deploy.mimi_cli backend list --state-root "$STATE_ROOT"
+
+# Exact named call, preserving Core authority, effects and result envelope
+python -m deploy.mimi_cli backend call get_tasks --state-root "$STATE_ROOT"
+printf '%s\n' '{"title":"Example task"}' |
+  python -m deploy.mimi_cli backend call record_task \
+    --state-root "$STATE_ROOT" --args-file -
+```
+
+This command family uses the existing `authority/native-binding.json` from
+`ProductRuntime` and requires a locally owner-owned private state directory,
+authority directory, and binding file. Its binding is a bearer capability:
+never give it to browser input or a model-controlled process. `list` rechecks
+the host's current tool-authority catalogue; Core separately revalidates each
+`call`. `catalog` marks host-only UI26/enterprise and native session/execution
+families as **not exposed**, not as absent or accepted.
+
+Output is a JSON envelope. Exit 0 means an accepted/empty Core tool result,
+1 means unknown/unavailable business outcome, 2 is an explicit local refusal,
+3 means the runtime could not be reached. A successful source inventory or
+synthetic unit test is not a live Core, installed, provider, or product receipt.
+For ownership, remaining work and the CLI-before-UI acceptance graph, read
+[the CLI-first plan](../../docs/plans/2026-11-18-mimi-backend-cli-first.md).
+
 ## Mimi-owned product setup and runtime
 
 Use the product runtime's Python environment with the paired backend and frontend
