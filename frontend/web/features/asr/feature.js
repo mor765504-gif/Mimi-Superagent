@@ -205,23 +205,40 @@ export function createASRController(ctx,{client=createASRClient(ctx.http),materi
     for(const hint of pending.load())if(hint.session_id===session_id&&!jobs.has(hint.request_key))
       jobs.set(hint.request_key,{...hint,state:'unknown'});
     render();const result=await client.list(session_id);
+    if(disposed)return [];
     if(!Array.isArray(result.jobs))throw Error('asr_jobs_invalid');
-    for(const value of result.jobs){if(value.session_id!==session_id)throw Error('asr_session_mismatch');const row=jobs.get(value.request_key)??{...value};receipt(row,value);jobs.set(row.request_key,row);
+    for(const value of result.jobs){if(disposed)return [];if(value.session_id!==session_id)throw Error('asr_session_mismatch');const row=jobs.get(value.request_key)??{...value};receipt(row,value);jobs.set(row.request_key,row);
       if(row.state!=='prepared')await resume(row.request_key);}
-    render();return [...jobs.values()];
+    if(!disposed)render();return [...jobs.values()];
+  }
+  function onAuthLost(retired=false){
+    clearTimeout(poll);poll=null;
+    if(recording)void cancel().catch(()=>{});
+    if(retired){jobs.clear();active=null;render();}
   }
   function dispose(){menuObserver?.disconnect();doc?.removeEventListener?.('mimi:language',onLanguage);disposed=true;++epoch;stopTimer();clearTimeout(poll);void capture.cancel();recordingUI(false);for(const row of jobs.values())if(row.preview)url?.revokeObjectURL(row.preview);panel?.remove();stylesheet?.remove();}
-  return {start,stop,cancel,submit,resume,recover,restore,insert:async key=>{const row=find(key);await applyTranscript(row,true);render();return row;},
+  return {start,stop,cancel,submit,resume,recover,restore,onAuthLost,insert:async key=>{const row=find(key);await applyTranscript(row,true);render();return row;},
     jobs:()=>[...jobs.values()],dispose};
 }
 const control=ctx=>{const api=controllers.get(ctx);if(!api)throw Error('asr_not_mounted');return api;};
 export default {id:'asr',async mount(ctx){
   const api=createASRController(ctx);controllers.set(ctx,api);
-  const off=ctx.on('chat:session',event=>{void api.restore(event.session_id).catch(error=>ctx.ui.toast(errorText(error.message)));});
+  const offs=[
+    ctx.on('chat:session',event=>{void api.restore(event.session_id).catch(error=>ctx.ui.toast(errorText(error.message)));}),
+    ctx.on('auth:stale',()=>api.onAuthLost(false)),
+    ctx.on('auth:retired',()=>api.onAuthLost(true)),
+  ];
   const keydown=event=>{if(event.key==='Escape')void api.cancel().catch(error=>ctx.ui.toast(errorText(error.message)));};
   ctx.root.addEventListener('keydown',keydown);
-  if(ctx.auth.authenticated&&ctx.auth.allowed_sessions.length===1)void api.restore(ctx.auth.allowed_sessions[0]).catch(error=>ctx.ui.toast(errorText(error.message)));
-  return ()=>{off();ctx.root.removeEventListener('keydown',keydown);api.dispose();controllers.delete(ctx);};
+  if(ctx.auth.authenticated){
+    if(ctx.auth.allowed_sessions.length===1)void api.restore(ctx.auth.allowed_sessions[0]).catch(error=>ctx.ui.toast(errorText(error.message)));
+    else if(ctx.auth.allowed_sessions.length>1 && typeof ctx.dispatch==='function'){
+      void Promise.resolve().then(()=>ctx.dispatch('chat:draft-capture',{})).then(bound=>{
+        if(bound?.session_id && ctx.auth.allowed_sessions.includes(bound.session_id))return api.restore(bound.session_id);
+      }).catch(()=>{});
+    }
+  }
+  return ()=>{offs.forEach(fn=>fn?.());ctx.root.removeEventListener('keydown',keydown);api.dispose();controllers.delete(ctx);};
 },actions:{mic:async(p,c)=>{c.prototype.call('closeMenu');return control(c).start();},'stop-rec':(p,c)=>control(c).stop(),
   'asr:cancel':(p,c)=>control(c).cancel(),'asr:submit':(p,c)=>control(c).submit(p.dataset?.key??p.request_key),
   'asr:recover':(p,c)=>control(c).recover(p.dataset?.key??p.request_key),

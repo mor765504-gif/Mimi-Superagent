@@ -119,9 +119,10 @@ export default {
   id:'org_formal',
   async mount(ctx) {
     const s={data:null,error:null,request:0,disposed:false}; mounted.set(ctx,s);
+    if (!ctx.fixture) { ctx.prototype.set('SEATS', []); ctx.prototype.set('orgSel', null); }
     const original=new Map(), replace=(name, fn)=>{original.set(name,ctx.prototype.get(name));ctx.prototype.set(name,fn);};
     replace('seatMark',(seat,size)=>{
-      if(seat.id==='build' && !ctx.prototype.get('GROUPS').length) return original.get('seatMark')({...seat,id:'generic'},size);
+      if(seat?.id==='build' && !ctx.prototype.get('GROUPS').length) return original.get('seatMark')({...seat,id:'generic'},size);
       return original.get('seatMark')(seat,size);
     });
     replace('treeLayout',()=>{
@@ -166,9 +167,19 @@ export default {
       });
       if(graph)graph.ondblclick=event=>{const id=event.target.closest('.gn2')?.dataset.id;if(id)void openSeat({id},ctx).catch(error=>ctx.ui.toast(error.message));};
     });
+    const invalidateAuth = () => {
+      s.request++;
+      s.data = null;
+      s.error = Object.assign(known(ctx, '身份状态需要重新确认', 'Identity requires re-confirmation'), { code: 'AUTH_REQUIRED' });
+      ctx.prototype.set('SEATS', []);
+      ctx.prototype.set('orgSel', null);
+      ctx.emit('org:registry-unavailable', { code: 'AUTH_REQUIRED' });
+      render(ctx);
+    };
     const off=[ctx.on('org:registry-changed',()=>{void refresh(ctx);}),ctx.on('shell:render-thread',({view})=>{if(view==='org')render(ctx);}),
       ctx.on('shell:render-panel',({view,element})=>{if(view==='org')renderPanel(ctx,element);}),
-      ctx.on('shell:view',({id})=>{if(id==='org')void refresh(ctx);})];
+      ctx.on('shell:view',({id})=>{if(id==='org')void refresh(ctx);}),
+      ctx.on('auth:stale',invalidateAuth),ctx.on('auth:retired',invalidateAuth)];
     const doc=ctx.root?.ownerDocument;const onLanguage=()=>{if(ctx.prototype.get('view')!=='org'||!isFormal(ctx))return;const thread=ctx.slots.thread || ctx.root.querySelector('#thread'),current=thread?.querySelector('.org');if(current){const template=doc.createElement('template');template.innerHTML=orgHTML(ctx);const oldGraph=current.querySelector('#ograph'),newGraph=template.content.querySelector('#ograph');if(oldGraph&&newGraph)newGraph.replaceWith(oldGraph.cloneNode(true));updateCopy(current,template.content.firstElementChild.innerHTML);}const body=ctx.slots['p-body'] || ctx.root.querySelector('#p-body'),seat=s.data?.seats.find(x=>x.id===ctx.prototype.get('orgSel'));if(body)updateCopy(body,seat?detail(ctx,seat):overview(ctx));for(const el of thread?.querySelectorAll('.org-tabs [data-act=orgmode]')||[])el.textContent=el.dataset.id==='formal'?l(ctx,'正式组织','Formal organization'):l(ctx,'实际协作','Actual collaboration');const title=ctx.slots['p-title']||ctx.root.querySelector('#p-title');if(title&&!seat)title.textContent=l(ctx,'组织','Organization');for(const node of thread?.querySelectorAll('#ograph .gn2')||[]){const item=s.data?.seats.find(x=>x.id===node.dataset.id);if(!item)continue;node.setAttribute('aria-label',`${item.name}，${statusLabel(ctx,item.status)}`);const sub=node.querySelector('small');if(sub)sub.textContent=`${statusLabel(ctx,item.status)} · ${item.temp_count==null?l(ctx,'临时数量未知','Temporary count unknown'):l(ctx,item.temp_count+' 个临时在跑',item.temp_count+' temporary running')}`;}const hover=ctx.prototype.get('GR')?.hover;if(hover)ctx.prototype.call('graphTip',hover);};doc?.addEventListener?.('mimi:language',onLanguage);
     await refresh(ctx);
     return ()=>{s.disposed=true;doc?.removeEventListener?.('mimi:language',onLanguage);s.request++;off.forEach(fn=>fn());original.forEach((fn,name)=>ctx.prototype.set(name,fn));mounted.delete(ctx);};

@@ -12,11 +12,34 @@ import re
 
 MARK = '# ui26-chat-identity-v1'
 META = 'ui26_chat_identity_v1'
+TREE_META = 'ui26_message_tree_v1'
+MEDIA_META = 'mimi_media_evidence_v1'
 
 
-def bind_turn(agent, *, origin_session_id, run_id, stream_message_id):
+def _normalize_id(value):
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    if type(value) is int:
+        return str(value)
+    return None
+
+
+def bind_turn(agent, *, origin_session_id, run_id, stream_message_id,
+              parent_message_id=None, branch_id=None, edited_from_id=None):
     agent._ui26_identity_context = dict(origin_session_id=origin_session_id,
         run_id=run_id, stream_message_id=stream_message_id)
+    tree_ctx = {}
+    norm_parent = _normalize_id(parent_message_id)
+    norm_branch = _normalize_id(branch_id)
+    norm_edited = _normalize_id(edited_from_id)
+    if norm_parent is not None:
+        tree_ctx['parent_message_id'] = norm_parent
+    if norm_branch is not None:
+        tree_ctx['branch_id'] = norm_branch
+    if norm_edited is not None:
+        tree_ctx['edited_from_id'] = norm_edited
+    agent._ui26_tree_context = tree_ctx or None
     agent._ui26_final_message = None
     agent._ui26_user_message = None
 
@@ -38,6 +61,7 @@ def saved_identity(agent, *, run_status=None):
     never inferred from final text, chronology, or the newest SQLite row.
     """
     context = getattr(agent, '_ui26_identity_context', None)
+    tree_context = getattr(agent, '_ui26_tree_context', None)
     db = getattr(agent, '_session_db', None)
     sid = getattr(agent, 'session_id', None)
     if not context or db is None or not sid:
@@ -64,6 +88,26 @@ def saved_identity(agent, *, run_status=None):
             if previous is not None and previous != link:
                 continue
             meta[META] = link
+            if isinstance(tree_context, dict) and tree_context:
+                tree_link = {
+                    'session_id': sid,
+                    'message_id': mid,
+                    'role': role,
+                    'branch_id': tree_context.get('branch_id', 'main'),
+                }
+                if role == 'user':
+                    if 'parent_message_id' in tree_context:
+                        tree_link['parent_message_id'] = tree_context['parent_message_id']
+                    if 'edited_from_id' in tree_context:
+                        tree_link['edited_from_id'] = tree_context['edited_from_id']
+                else:
+                    if 'user' in candidates:
+                        tree_link['parent_message_id'] = str(candidates['user'])
+                    elif 'parent_message_id' in tree_context:
+                        tree_link['parent_message_id'] = tree_context['parent_message_id']
+                prev_tree = meta.get(TREE_META)
+                if prev_tree is None or prev_tree == tree_link:
+                    meta[TREE_META] = tree_link
             conn.execute('UPDATE messages SET display_metadata=? WHERE id=? AND session_id=?',
                          (json.dumps(meta), mid, sid))
             evidence[role] = link
@@ -72,15 +116,77 @@ def saved_identity(agent, *, run_status=None):
 
 
 def project_identity(message):
-    """Expose only a validated native metadata link, not arbitrary metadata."""
-    meta = message.get('display_metadata') or {}
-    link = meta.get(META) if isinstance(meta, dict) else None
-    if (not isinstance(link, dict) or link.get('native_identity') != 'verified'
-        or link.get('message_id') != message.get('id') or link.get('session_id') != message.get('session_id')
-        or link.get('role') != message.get('role') or message.get('display_kind') == 'hidden'
-        or not all(isinstance(link.get(k), str) and link[k] for k in ('origin_session_id','run_id','stream_message_id'))):
+    """Expose only validated native metadata links, tree lineage, and scoped media evidence."""
+    if not isinstance(message, dict) or message.get('display_kind') == 'hidden':
         return {}
-    return {'native_message_identity':dict(link)}
+    raw_meta = message.get('display_metadata')
+    if isinstance(raw_meta, str):
+        try:
+            meta = json.loads(raw_meta) if raw_meta.strip() else {}
+        except (ValueError, TypeError):
+            meta = {}
+    elif isinstance(raw_meta, dict):
+        meta = raw_meta
+    else:
+        meta = {}
+    if not isinstance(meta, dict):
+        return {}
+
+    out = {}
+    link = meta.get(META)
+    if (isinstance(link, dict) and link.get('native_identity') == 'verified'
+        and link.get('message_id') == message.get('id') and link.get('session_id') == message.get('session_id')
+        and link.get('role') == message.get('role')
+        and all(isinstance(link.get(k), str) and link[k] for k in ('origin_session_id', 'run_id', 'stream_message_id'))):
+        out['native_message_identity'] = dict(link)
+
+    tree = meta.get(TREE_META)
+    if (isinstance(tree, dict)
+        and (tree.get('session_id') in (None, message.get('session_id')))
+        and (tree.get('message_id') in (None, message.get('id')))
+        and (tree.get('role') in (None, message.get('role')))):
+        projected_tree = {}
+        for key in ('parent_message_id', 'branch_id', 'edited_from_id'):
+            norm = _normalize_id(tree.get(key))
+            if norm is not None:
+                projected_tree[key] = norm
+        if projected_tree:
+            out.update(projected_tree)
+            out['message_tree_identity'] = dict(projected_tree)
+
+    media = meta.get(MEDIA_META)
+    if isinstance(media, dict):
+        scope = media.get('scope')
+        scope_sid = scope.get('session_id') if isinstance(scope, dict) else None
+        if scope_sid is None or scope_sid == message.get('session_id'):
+            out['display_metadata'] = {MEDIA_META: dict(media)}
+
+    return out
+
+
+def validate_frame_identity(frame, *, expected_origin_session_id=None, expected_session_id=None,
+                            expected_run_id=None, last_seq=None):
+    """Validate Seam-2 stream frame identity (session_id, origin_session_id, run_id, message_id?, seq)."""
+    if not isinstance(frame, dict):
+        return False, 'INVALID_FRAME'
+    sid = _normalize_id(frame.get('session_id'))
+    origin = _normalize_id(frame.get('origin_session_id'))
+    rid = _normalize_id(frame.get('run_id'))
+    if not sid or not rid:
+        return False, 'MISSING_IDENTITY'
+    if expected_origin_session_id is not None and origin is not None and origin != expected_origin_session_id:
+        return False, 'ORIGIN_SESSION_MISMATCH'
+    if expected_session_id is not None and sid != expected_session_id and origin != expected_origin_session_id:
+        return False, 'SESSION_MISMATCH'
+    if expected_run_id is not None and rid != expected_run_id:
+        return False, 'RUN_MISMATCH'
+    seq = frame.get('seq')
+    if seq is not None:
+        if type(seq) is not int or seq < 0:
+            return False, 'INVALID_SEQ'
+        if last_seq is not None and seq <= last_seq:
+            return False, 'STALE_OR_DUPLICATE_SEQ'
+    return True, 'OK'
 
 
 # Opaque Core source_ref, containing only the operation, native row, span and
@@ -262,6 +368,8 @@ def patched_sources(sources):
     finalizer = 'agent/turn_finalizer.py'
     context = 'agent/turn_context.py'
     api_edits = [
+      ('        payload.setdefault("session_id", self.session_id)\n        payload.setdefault("run_id", self.run_id)',
+       '        payload.setdefault("session_id", self.session_id)\n        payload.setdefault("origin_session_id", self.session_id)  '+MARK+'\n        payload.setdefault("run_id", self.run_id)'),
       ('        result, usage = await self._run_agent(conversation_history=history, **ctx["run_kwargs"])',
        '        ui26_turn = {"origin_session_id":request.match_info["session_id"], "run_id":f"run_{uuid.uuid4().hex}", "stream_message_id":f"msg_{uuid.uuid4().hex}"}  # ui26-chat-identity-v1\n        result, usage = await self._run_agent(conversation_history=history, ui26_identity=ui26_turn, **ctx["run_kwargs"])'),
       ('                conversation_history=history, resume_unanswered_turn=True, **ctx["run_kwargs"])',

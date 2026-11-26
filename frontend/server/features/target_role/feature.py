@@ -1,12 +1,56 @@
 """mount-v1 thin chat/seat adapter; domain authority remains Hermes/P1/Core."""
+import importlib.util
 import json
+from pathlib import Path
 import re
+import sys
 import threading
 from copy import deepcopy
 from urllib.parse import quote, unquote
 from .hermes import HermesClient
+from .turn_context import (
+    TurnContextError,
+    format_turn_context_instructions,
+    freeze_turn_context_snapshot,
+    recheck_frozen_turn_context,
+    resolve_turn_context,
+)
 from server.app import Request, Response
 from server.shared.transport import ApiError
+
+
+def _load_run_control():
+    try:
+        from deploy.mimi_cli import mimi_run_control
+        return mimi_run_control
+    except ModuleNotFoundError as exc:
+        if exc.name not in ('deploy', 'deploy.mimi_cli', 'deploy.mimi_cli.mimi_run_control'):
+            raise
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parents[4] / 'deploy/mimi_cli/mimi_run_control.py',
+        here.parents[4] / 'backend/deploy/mimi_cli/mimi_run_control.py',
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            name = 'deploy.mimi_cli.mimi_run_control'
+            existing = sys.modules.get(name)
+            if existing is not None:
+                return existing
+            spec = importlib.util.spec_from_file_location(name, candidate)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[name] = module
+            spec.loader.exec_module(module)
+            return module
+    raise ModuleNotFoundError('deploy.mimi_cli.mimi_run_control')
+
+
+_rc = _load_run_control()
+ManagedRun = _rc.ManagedRun
+RunControlError = _rc.RunControlError
+RunController = _rc.RunController
+normalize_run_status = _rc.normalize_run_status
+is_terminal_status = _rc.is_terminal_status
 
 BASE='/api/features/target_role'
 
@@ -20,6 +64,26 @@ class ChatService:
         self.app=app
         self.locks=set()
         self.guard=threading.RLock()
+        self._draining_queues=set()
+        self.run_control=RunController(
+            worker_stopper=config.get('worker_stopper') if isinstance(config,dict) else None,
+            task_tree_stopper=config.get('task_tree_stopper') if isinstance(config,dict) else None,
+        )
+
+    def _rc_call(self, fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except RunControlError as error:
+            raise ApiError(error.status, error.code, str(error), error.details) from error
+
+    def _tc_call(self, fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except TurnContextError as error:
+            raise ApiError(error.status, error.code, str(error), error.details) from error
+
+    def _queue_scope(self, auth, sid):
+        return (str(auth.get('principal') or ''), str(auth.get('profile') or ''), str(sid))
 
     def identity(self,request):
         auth=request.auth
@@ -89,9 +153,240 @@ class ChatService:
             if run.get('session_id') not in (sid,effective):raise ApiError(403,'RUN_FORBIDDEN','Run does not belong to the authorized session lineage')
         dispatcher=self.config.get('dispatcher')
         if dispatcher and hasattr(dispatcher,'recover'):dispatcher.recover(auth,run)
+        managed=self.run_control.get_run(rid)
+        if managed is not None and isinstance(run,dict) and run.get('status'):
+            managed.record_status(
+                normalize_run_status(run.get('status'),payload=run),
+                raw_status=str(run.get('status')),
+                error=run.get('error'),
+                output=run.get('output') if isinstance(run.get('output'),str) else None,
+                session_id=run.get('session_id'),
+            )
+        if isinstance(run,dict):
+            canonical=normalize_run_status(run.get('status'),payload=run)
+            return {**run,'canonical_status':canonical,'terminal':is_terminal_status(canonical)}
         return run
 
-    def group_chat(self,request,sid,body,auth,group_admission=None):
+    def stop_run(self,request,sid,rid):
+        auth=self.session(request,sid);client=self.client(auth,sid)
+        body=request.json if request.json is not None else {}
+        if not isinstance(body,dict) or set(body)-{'scope','target_id','request_key'}:
+            raise ApiError(400,'INVALID_STOP_REQUEST','Only scope, target_id and request_key are accepted')
+        if self.config.get('worker_stopper') is not None:
+            self.run_control.worker_stopper=self.config.get('worker_stopper')
+        if self.config.get('task_tree_stopper') is not None:
+            self.run_control.task_tree_stopper=self.config.get('task_tree_stopper')
+        receipt=self._rc_call(
+            self.run_control.stop_run,
+            auth=auth,
+            client=client,
+            sid=sid,
+            rid=rid,
+            scope=body.get('scope') or 'current_turn',
+            target_id=body.get('target_id'),
+            request_key=body.get('request_key'),
+        )
+        dispatcher=self.config.get('dispatcher')
+        if receipt.get('terminal') and dispatcher and hasattr(dispatcher,'recover'):
+            try:dispatcher.recover(auth,receipt)
+            except Exception:pass
+        return receipt
+
+    def steer_run(self,request,sid,rid):
+        auth=self.session(request,sid);client=self.client(auth,sid)
+        body=request.json
+        if not isinstance(body,dict) or set(body)-{'text','message','input','request_key','turn_context'}:
+            raise ApiError(400,'INVALID_STEER_REQUEST','Only text/message/input, turn_context and request_key are accepted')
+        text=body.get('text') if 'text' in body else (body.get('message') if 'message' in body else body.get('input'))
+        resolved_tc=None
+        if body.get('turn_context') is not None:
+            resolved_tc=self._tc_call(
+                resolve_turn_context,
+                body['turn_context'],
+                auth=auth,
+                session_id=sid,
+                config=self.config,
+                app=self.app,
+            )
+        return self._rc_call(
+            self.run_control.steer_run,
+            auth=auth,
+            client=client,
+            sid=sid,
+            rid=rid,
+            text=text,
+            request_key=body.get('request_key'),
+            steer_enabled=self.config.get('steer_supported',True) is not False,
+            turn_context=resolved_tc,
+        )
+
+    def run_events(self,request,sid,rid):
+        auth=self.session(request,sid);client=self.client(auth,sid)
+        raw_after=(request.query.get('after_seq') or ['0'])[0]
+        if len(request.query.get('after_seq') or ['0'])!=1 or not re.fullmatch(r'0|[1-9][0-9]*',str(raw_after)):
+            raise ApiError(400,'INVALID_QUERY','after_seq must be a non-negative integer')
+        after_seq=int(raw_after)
+        scope_key=(client.base_url,str(auth.get('profile')),sid)
+        stream=self._rc_call(
+            self.run_control.subscribe_run_events,
+            client=client,
+            sid=sid,
+            rid=rid,
+            after_seq=after_seq,
+            session_scope_key=scope_key,
+        )
+        return Response(stream,'text/event-stream; charset=utf-8')
+
+    def get_queue(self,request,sid):
+        auth=self.session(request,sid)
+        q_scope=self._queue_scope(auth,sid)
+        active=self.run_control.active_run_for_session(auth.get('principal'),auth.get('profile'),sid)
+        return {
+            'session_id':sid,
+            'active_run_id':active.run_id if active else None,
+            'active_status':active.status if active else 'idle',
+            'items':self.run_control.queues.list_items(q_scope),
+            'pending_count':self.run_control.queues.pending_count(q_scope),
+        }
+
+    def enqueue_message(self,request,sid):
+        auth=self.session(request,sid)
+        body=request.json
+        allowed_keys={'text','message','attachments','mode','request_key','seat_id','expected_version','quote','group_id','group_expected_version','turn_context'}
+        if not isinstance(body,dict) or set(body)-allowed_keys:
+            raise ApiError(400,'INVALID_QUEUE_ITEM','Only message text, attachments, mode, target, turn_context and request_key are accepted')
+        text=body.get('text') if 'text' in body else body.get('message','')
+        mode=body.get('mode') or 'queue'
+        attachments=body.get('attachments') or []
+        if not isinstance(attachments,list):
+            raise ApiError(400,'INVALID_QUEUE_ITEM','attachments must be a list')
+        frozen_tc=None
+        if body.get('turn_context') is not None:
+            resolved_tc=self._tc_call(
+                resolve_turn_context,
+                body['turn_context'],
+                auth=auth,
+                session_id=sid,
+                config=self.config,
+                app=self.app,
+            )
+            frozen_tc=freeze_turn_context_snapshot(resolved_tc,request_key=body.get('request_key'))
+        extras={k:body[k] for k in ('seat_id','expected_version','quote','group_id','group_expected_version') if k in body and body[k] is not None}
+        q_scope=self._queue_scope(auth,sid)
+        item,replayed=self._rc_call(
+            self.run_control.queues.enqueue,
+            q_scope,
+            session_id=sid,
+            text=text,
+            attachments=attachments,
+            mode=mode,
+            request_key=body.get('request_key'),
+            extras=extras,
+            turn_context_snapshot=frozen_tc,
+        )
+        active=self.run_control.active_run_for_session(auth.get('principal'),auth.get('profile'),sid)
+        stop_receipt=None
+        if not replayed:
+            if mode=='interrupt' and active is not None and active.run_id:
+                stop_receipt=self._rc_call(
+                    self.run_control.stop_run,
+                    auth=auth,
+                    client=self.client(auth,sid),
+                    sid=sid,
+                    rid=active.run_id,
+                    scope='current_turn',
+                    request_key='interrupt:'+item['queue_id'],
+                )
+            elif active is None:
+                self._schedule_queue_drain(deepcopy(auth),sid)
+            # Close the race where the active run settled between active lookup and enqueue.
+            if self.run_control.active_run_for_session(auth.get('principal'),auth.get('profile'),sid) is None and self.run_control.queues.pending_count(q_scope)>0:
+                self._schedule_queue_drain(deepcopy(auth),sid)
+        result={
+            'session_id':sid,
+            'item':item,
+            'replayed':replayed,
+            'active_run_id':active.run_id if active else None,
+            'active_status':active.status if active else 'idle',
+            'pending_count':self.run_control.queues.pending_count(q_scope),
+            **({'stop_receipt':stop_receipt} if stop_receipt is not None else {}),
+        }
+        return (200 if replayed else 201),result
+
+    def delete_queue_item(self,request,sid,queue_id=None):
+        auth=self.session(request,sid)
+        q_scope=self._queue_scope(auth,sid)
+        body=request.json if isinstance(request.json,dict) else {}
+        resolved_id=queue_id or (request.query.get('queue_id') or [None])[0] or body.get('queue_id')
+        cancel_all=((request.query.get('all') or [''])[0].lower() in ('1','true','yes')) or body.get('all') is True
+        if resolved_id:
+            item=self._rc_call(self.run_control.queues.cancel,q_scope,str(resolved_id))
+            return {
+                'session_id':sid,
+                'item':item,
+                'cancelled':True,
+                'pending_count':self.run_control.queues.pending_count(q_scope),
+            }
+        if cancel_all:
+            cancelled=self.run_control.queues.cancel_all_queued(q_scope)
+            return {
+                'session_id':sid,
+                'cancelled_items':cancelled,
+                'cancelled_count':len(cancelled),
+                'pending_count':self.run_control.queues.pending_count(q_scope),
+            }
+        raise ApiError(400,'QUEUE_ID_REQUIRED','queue_id (or all=true) is required')
+
+    def _schedule_queue_drain(self,auth,sid):
+        q_scope=self._queue_scope(auth,sid)
+        if self.run_control.queues.pending_count(q_scope)<=0:
+            return
+        with self.guard:
+            if q_scope in self._draining_queues:
+                return
+            self._draining_queues.add(q_scope)
+        thread=threading.Thread(
+            target=self._drain_next_queued,
+            args=(auth,sid),
+            name=f'mimi-queue-drain-{sid[:16]}',
+            daemon=True,
+        )
+        thread.start()
+
+    def _drain_next_queued(self,auth,sid):
+        q_scope=self._queue_scope(auth,sid)
+        try:
+            if self.run_control.active_run_for_session(auth.get('principal'),auth.get('profile'),sid) is not None:
+                return
+            item=self.run_control.queues.pop_next_for_dispatch(q_scope)
+            if item is None:
+                return
+            live_auth=auth
+            refresher=self.config.get('refresh_auth')
+            if callable(refresher):
+                live_auth=refresher(auth)
+                if not isinstance(live_auth,dict):
+                    self.run_control.queues.mark_dispatch_failed(q_scope,item['queue_id'],'AUTH_REQUIRED')
+                    return
+            payload={'message':item['text']}
+            for key in ('attachments','seat_id','expected_version','quote','group_id','group_expected_version'):
+                if item.get(key):payload[key]=item[key]
+            frozen_tc=item.get('turn_context_snapshot')
+            req=Request('POST',BASE+'/sessions/'+escaped(sid)+'/chat/stream',{},{},payload,auth=live_auth)
+            req.u01_stream=True
+            try:
+                response=self.chat(req,sid,queue_item_id=item['queue_id'],frozen_turn_context=frozen_tc)
+                # Detach synthetic subscriber immediately; the ManagedRun pump drives
+                # the turn to terminal completion and chains the next queued item.
+                close=getattr(response.body,'close',None)
+                if callable(close):close()
+            except Exception as exc:
+                self.run_control.queues.mark_dispatch_failed(q_scope,item['queue_id'],str(exc))
+        finally:
+            with self.guard:
+                self._draining_queues.discard(q_scope)
+
+    def group_chat(self,request,sid,body,auth,group_admission=None,queue_item_id=None,frozen_turn_context=None):
         config=self.app.services.get('groups') if self.app else None
         if not isinstance(config,dict) or not callable(getattr(config.get('core'),'call',None)):
             raise ApiError(503,'GROUPS_CORE_UNAVAILABLE','Host Core GroupsService is not bound')
@@ -107,7 +402,7 @@ class ChatService:
                     raise ApiError(410,'GROUP_UNAVAILABLE','Group is not active')
                 return dispatch_group(self.app,{'group_id':group['group_id'],'session_id':sid,
                     'seat_id':body.get('seat_id'),'expected_version':body.get('group_expected_version')},auth,
-                    lambda admitted:self.chat(request,sid,group_admission=admitted))
+                    lambda admitted:self.chat(request,sid,group_admission=admitted,queue_item_id=queue_item_id,frozen_turn_context=frozen_turn_context))
 
     def authenticated_request(self,method,path,body=None,*,identity):
         """Host-only U14 port; reuse the ordinary authorization/preparation path."""
@@ -118,23 +413,42 @@ class ChatService:
         sid=unquote(match[1])
         if method=='GET':return self.history(request,sid)
         # U14 ordinary turns cannot introduce a new role/runtime selection.
-        if not isinstance(body,dict) or set(body)!={'message'}:
-            raise ApiError(400,'INVALID_CHAT','Trusted action sender accepts only ordinary message text')
+        if not isinstance(body,dict) or 'message' not in body or set(body)-{'message','turn_context'}:
+            raise ApiError(400,'INVALID_CHAT','Trusted action sender accepts only ordinary message text and optional turn_context')
         request.u01_stream=match[2]=='chat/stream'
         return self.chat(request,sid)
 
-    def chat(self,request,sid,group_admission=None):
+    def chat(self,request,sid,group_admission=None,queue_item_id=None,frozen_turn_context=None):
         from adapters.capability_contracts.ui26_dispatch import DispatchRejected
         auth=self.session(request,sid);client=self.client(auth,sid)
         observer=TrustedObservation(self.config.get('observe_session_event'),auth,sid)
         body=request.json
-        if not isinstance(body,dict) or set(body)-{'message','seat_id','expected_version','attachments','quote','group_id','group_expected_version'}:
-            raise ApiError(400,'INVALID_CHAT','Only native message, target, attachments and quote are accepted')
+        if not isinstance(body,dict) or set(body)-{'message','seat_id','expected_version','attachments','quote','group_id','group_expected_version','turn_context'}:
+            raise ApiError(400,'INVALID_CHAT','Only native message, target, attachments, quote and turn_context are accepted')
+        resolved_tc=None
+        if frozen_turn_context is not None:
+            resolved_tc=self._tc_call(
+                recheck_frozen_turn_context,
+                frozen_turn_context,
+                auth=auth,
+                session_id=sid,
+                config=self.config,
+                app=self.app,
+            )
+        elif body.get('turn_context') is not None:
+            resolved_tc=self._tc_call(
+                resolve_turn_context,
+                body['turn_context'],
+                auth=auth,
+                session_id=sid,
+                config=self.config,
+                app=self.app,
+            )
         # An absent group domain is a standalone normal-session host. Once the
         # host declares groups, a missing/broken Core must never become bypass.
         if group_admission is None and ((self.app and ('groups' in self.app.services or 'groups' in self.app.features)) or 'group_id' in body):
             try:
-                response=self.group_chat(request,sid,body,auth)
+                response=self.group_chat(request,sid,body,auth,queue_item_id=queue_item_id,frozen_turn_context=frozen_turn_context)
             except ModuleNotFoundError as error:
                 if error.name not in ('server.features.groups','server.features.groups.feature'):raise
                 raise ApiError(503,'GROUPS_CORE_UNAVAILABLE','U02 group admission adapter is not installed') from error
@@ -165,6 +479,11 @@ class ChatService:
         # U26 may append trusted ephemeral instructions; browser instructions are rejected.
         instructions=self.config.get('instructions')
         if callable(instructions):native['instructions']=instructions(auth,sid)
+        if resolved_tc is not None:
+            tc_instructions=format_turn_context_instructions(resolved_tc)
+            native['instructions']=(native['instructions']+'\n\n'+tc_instructions) if native.get('instructions') else tc_instructions
+            tc_observer=self.config.get('turn_context_observer')
+            if callable(tc_observer):tc_observer(auth,sid,deepcopy(resolved_tc))
         injector=self.app.services.get('gu_injection') if self.app else None
         if injector is None and self.app and 'gu_injection' in self.app.features:
             raise ApiError(503,'GENUI_UNAVAILABLE','UI capability injection is not registered')
@@ -182,6 +501,7 @@ class ChatService:
             self.locks.add(key)
         receipt=None;upstream=None
         dispatcher=self.config.get('dispatcher')
+        stream_client=client.with_headers({'X-Mimi-Run-Control':'detach'}) if (stream and type(client) is HermesClient) else client
         try:
             if body.get('seat_id'):
                 if dispatcher is None:raise ApiError(503,'DISPATCH_UNBOUND','Trusted ControlDispatch is not configured')
@@ -195,9 +515,9 @@ class ChatService:
                 native['model_options']={**binding.get('model_options',{}), **({'reasoning':{'enabled':True,'effort':target['effort']}} if target.get('effort') else {})}
                 with dispatcher.adapter.authority._lock:
                     dispatcher.fence(receipt)
-                    upstream=client.open('POST','/api/sessions/'+escaped(sid)+'/chat'+('/stream' if stream else ''),native,stream=stream)
+                    upstream=stream_client.open('POST','/api/sessions/'+escaped(sid)+'/chat'+('/stream' if stream else ''),native,stream=stream)
             else:
-                upstream=client.open('POST','/api/sessions/'+escaped(sid)+'/chat'+('/stream' if stream else ''),native,stream=stream)
+                upstream=stream_client.open('POST','/api/sessions/'+escaped(sid)+'/chat'+('/stream' if stream else ''),native,stream=stream)
         except DispatchRejected as error:
             with self.guard:self.locks.discard(key)
             raise ApiError(error.status,error.code,str(error)) from error
@@ -214,7 +534,35 @@ class ChatService:
                 observer.completion(upstream)
                 return upstream
             finally:release()
-        return Response(SessionProxy(upstream,client,sid,receipt,dispatcher,release,observer),'text/event-stream; charset=utf-8')
+        q_scope=self._queue_scope(auth,sid)
+        auth_copy=deepcopy(auth)
+        def on_run_id(managed_run, rid):
+            self.run_control.bind_run_id(managed_run, rid)
+            if queue_item_id is not None:
+                self.run_control.queues.mark_dispatched_run(q_scope, queue_item_id, rid)
+        def on_release(managed_run):
+            try:
+                self.run_control.release_active(managed_run)
+            finally:
+                release()
+            # Auto-drain next queued message ONLY after authoritative terminal settlement.
+            if managed_run.is_terminal() and self.run_control.queues.pending_count(q_scope) > 0:
+                self._schedule_queue_drain(auth_copy, sid)
+        managed=ManagedRun(
+            origin_session_id=sid,
+            session_scope_key=key,
+            client=client,
+            upstream=upstream,
+            receipt=receipt,
+            dispatcher=dispatcher,
+            observer=observer,
+            on_release=on_release,
+            on_run_id=on_run_id,
+        )
+        self.run_control.register_run(managed)
+        primary_sub=managed.subscribe(after_seq=0,is_primary=True)
+        managed.start()
+        return Response(primary_sub,'text/event-stream; charset=utf-8')
 
 
 class TrustedObservation:
@@ -368,5 +716,19 @@ def register(app):
     def history(request):return service.history(request,request.params['session_id'])
     @app.route('GET',BASE+'/sessions/<session_id>/runs/<run_id>')
     def run(request):return service.run(request,request.params['session_id'],request.params['run_id'])
+    @app.route('POST',BASE+'/sessions/<session_id>/runs/<run_id>/stop')
+    def stop_run(request):return service.stop_run(request,request.params['session_id'],request.params['run_id'])
+    @app.route('POST',BASE+'/sessions/<session_id>/runs/<run_id>/steer')
+    def steer_run(request):return service.steer_run(request,request.params['session_id'],request.params['run_id'])
+    @app.route('GET',BASE+'/sessions/<session_id>/runs/<run_id>/events')
+    def run_events(request):return service.run_events(request,request.params['session_id'],request.params['run_id'])
+    @app.route('GET',BASE+'/sessions/<session_id>/queue')
+    def get_queue(request):return service.get_queue(request,request.params['session_id'])
+    @app.route('POST',BASE+'/sessions/<session_id>/queue')
+    def enqueue_message(request):return service.enqueue_message(request,request.params['session_id'])
+    @app.route('DELETE',BASE+'/sessions/<session_id>/queue')
+    def delete_queue(request):return service.delete_queue_item(request,request.params['session_id'])
+    @app.route('DELETE',BASE+'/sessions/<session_id>/queue/<queue_id>')
+    def delete_queue_item(request):return service.delete_queue_item(request,request.params['session_id'],request.params['queue_id'])
     @app.route('POST',BASE+'/sessions/<session_id>/chat/stream')
     def chat(request):return service.chat(request,request.params['session_id'])

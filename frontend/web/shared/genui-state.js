@@ -1,15 +1,136 @@
-import { CATALOG_VERSION } from './genui/catalog.js';
+import { CATALOG_VERSION, GENUI_BUDGETS } from './genui/catalog.js';
 import { createIncrementalParser, compileBlock, compileBlockWork } from './genui/blocks.js';
-import { createMarkupParser, guWorkCounters, guBuild, guN, guV } from './genui/renderer.js';
+import { createMarkupParser, guWorkCounters, guBuild, guN, guV, getGenuiLeavesVersion } from './genui/renderer.js';
 
 const key=(s,m)=>JSON.stringify([s,m]);
 const failed=p=>p.interrupted===true||p.cancelled===true||p.unfinished===true||p.failed===true||Boolean(p.error);
 const hasID=v=>v!==null&&v!==undefined&&v!=='';
-export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false,authoritative= !onDirty,observe=()=>{}}={}) {
-  const internal=new WeakMap();let authEpoch=0,authorized=true,eventSeq=0,compileSeq=0;
+function deepFreeze(value){
+ if(value&&typeof value==='object'&&!Object.isFrozen(value)){
+  Object.values(value).forEach(deepFreeze);
+  Object.freeze(value);
+ }
+ return value;
+}
+function validateControlValue(node,type,value,X,state,{allowEmptyDraft=false,absoluteChecklistOnly=false}={}){
+ if(type==='Slider'){
+  const n=Number(value),min=guN(node.a.min,X,0),max=guN(node.a.max,X,10),step=guN(node.a.step,X,1);
+  if(!Number.isFinite(n)||n<min||n>max||step<=0||Math.abs((n-min)/step-Math.round((n-min)/step))>1e-7) throw new Error('Invalid slider value');
+  return n;
+ }
+ if(type==='Choice'){
+  if(typeof value!=='string'||!String(guV(node.a.options,X)).split('|').map(v=>v.trim()).includes(value)) throw new Error('Invalid choice');
+  return value;
+ }
+ if(type==='Checklist'){
+  const current=state.__cl?.[node.a.name]||[];
+  if(absoluteChecklistOnly){
+   if(!value||!Number.isInteger(value.index)||value.index<0||value.index>=current.length||typeof value.checked!=='boolean') throw new Error('Absolute checklist target required');
+   const next=[...current];next[value.index]=value.checked;return next;
+  }
+  const absolute=value!==null&&typeof value==='object';
+  const index=absolute?value.index:value;
+  if(!Number.isInteger(index)||index<0||index>=current.length||(absolute&&typeof value.checked!=='boolean')) throw new Error('Invalid checklist index or checked value');
+  const next=[...current];next[index]=absolute?value.checked:!next[index];return next;
+ }
+ if(type==='TextInput'){
+  if(typeof value!=='string') throw new Error('Invalid text input value');
+  const maxLen=Math.max(1,Math.min(GENUI_BUDGETS.maxTextInputLength,Math.round(guN(node.a.max_length,X,GENUI_BUDGETS.maxTextInputLength))));
+  if(value.length>maxLen) throw new Error('Text input exceeds max length');
+  if(!allowEmptyDraft&&node.a.required&&!value.trim()) throw new Error('Text input is required');
+  return value;
+ }
+ if(type==='NumberInput'){
+  if(value===''||value===null){
+   if(!allowEmptyDraft&&node.a.required) throw new Error('Number input is required');
+   return '';
+  }
+  const n=Number(value);
+  if(!Number.isFinite(n)) throw new Error('Invalid number input value');
+  if(node.a.min!=null){const min=guN(node.a.min,X,NaN);if(Number.isFinite(min)&&n<min) throw new Error('Number input below minimum');}
+  if(node.a.max!=null){const max=guN(node.a.max,X,NaN);if(Number.isFinite(max)&&n>max) throw new Error('Number input above maximum');}
+  if(node.a.step!=null){
+   const step=guN(node.a.step,X,NaN);
+   if(!Number.isFinite(step)||step<=0) throw new Error('Invalid number input step');
+   const base=node.a.min!=null&&Number.isFinite(guN(node.a.min,X,NaN))?guN(node.a.min,X,0):0;
+   if(Math.abs((n-base)/step-Math.round((n-base)/step))>1e-7) throw new Error('Number input does not match step');
+  }
+  return n;
+ }
+ if(type==='Tabs'){
+  const tabs=(node.k||[]).filter(x=>x.t==='Tab'||x.t==='TabPanel');
+  const ids=tabs.map((tab,idx)=>String(guV(tab.a.id??tab.a.value??tab.a.name??tab.a.label??tab.a.title??String(idx),X)));
+  if(typeof value!=='string'||!ids.includes(value)) throw new Error('Invalid tab selection');
+  return value;
+ }
+ if(type==='Fold'){
+  if(typeof value!=='boolean') throw new Error('Invalid fold state');
+  return value;
+ }
+ throw new Error('Not a local control');
+}
+export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false,authoritative= !onDirty,observe=()=>{},leaves=null,resolveRef=null,catalog=null,emit:emitHook=null,onFlushDraft=null}={}) {
+  const internal=new WeakMap();let authEpoch=0,authorized=true,eventSeq=0,compileSeq=0,renderRev=0;
+  let currentLeaves=leaves?{...leaves}:null;
+  let customResolveRef=typeof resolveRef==='function'?resolveRef:null;
+  let flushHandler=typeof onFlushDraft==='function'?onFlushDraft:null;
+  const inFlightFlushes=new Map();
+  const scopedRefs=new Map();
   function meta(m){
     if(!internal.has(m))internal.set(m,{parser:createIncrementalParser(),content:'',generation:0,syntax:new Map(),drafts:new Map(),editSeq:0,draftVersion:0,dirty:true,core:false,version:0,work:null});
     return internal.get(m);
+  }
+  function currentRenderRevision(){
+    return `${renderRev}:${getGenuiLeavesVersion()}`;
+  }
+  function extractIncomingRefs(source) {
+    if (!source || typeof source !== 'object') return null;
+    return (
+      source.refs ||
+      source.evidence_bindings ||
+      source.artifact_bindings ||
+      source.display_metadata?.mimi_media_evidence_v1?.bindings ||
+      null
+    );
+  }
+  function storeScopedRefs(m, bindings) {
+    if (!bindings || typeof bindings !== 'object') return false;
+    const entries = Array.isArray(bindings)
+      ? bindings.filter(b => b && typeof b.ref === 'string').map(b => [b.ref, b])
+      : Object.entries(bindings).filter(([k, v]) => typeof k === 'string' && v && typeof v === 'object');
+    if (!entries.length) return false;
+    let map = scopedRefs.get(m);
+    if (!map) { map = new Map(); scopedRefs.set(m, map); }
+    for (const [refId, item] of entries) {
+      map.set(refId, structuredClone(item));
+    }
+    return true;
+  }
+  function resolveScopedRef(refId, scope = {}) {
+    if (!refId || typeof refId !== 'string') return null;
+    if (customResolveRef) {
+      const hit = customResolveRef(refId, scope);
+      if (hit !== undefined && hit !== null) return hit;
+    }
+    const sid = scope.session_id;
+    const locator = scope.message_id || scope.presentation_key;
+    if (!sid) return null;
+    const m = hasID(locator) ? find(sid, locator) : null;
+    if (!m || m.session_id !== sid) return null;
+    const map = scopedRefs.get(m);
+    if (!map) return null;
+    const found = map.get(refId);
+    if (!found) return null;
+    if (found.session_id && found.session_id !== sid) return null;
+    if (
+      found.message_id &&
+      m.message_id &&
+      String(found.message_id) !== String(m.message_id) &&
+      (!m.stream_message_id || String(found.message_id) !== String(m.stream_message_id))
+    ) {
+      return null;
+    }
+    return found;
   }
   const emit=(m,reason='update',start=0)=>{
     const x=meta(m);x.dirty=true;if(reason!=='assistant.delta'||!x.work){
@@ -63,10 +184,12 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
     m.segments=extracted.segments;
     m.text=extracted.text;
     const nextBlocks=[];
+    const revToken=currentRenderRevision();
+    const compileOpts={leaves:currentLeaves,resolveRef:resolveScopedRef,catalog,refVersion:revToken,emit:emitHook};
     for(const b of extracted.blocks){
       yield;
       const prior=old.get(b.block_id);
-      const signature=JSON.stringify([b.raw_markup,b.closed,m.failure,m.terminal,m.final_received,m.message_id,m.native_identity,authoritative||x.core,x.editSeq,x.draftVersion,prior?.state_revision]);
+      const signature=JSON.stringify([b.raw_markup,b.closed,m.failure,m.terminal,m.final_received,m.message_id,m.native_identity,authoritative||x.core,x.editSeq,x.draftVersion,prior?.state_revision,revToken]);
       if(append&&x.syntax.get(b.block_id)?.signature===signature){nextBlocks.push(prior);continue;}
       const status=m.failure || (m.terminal==='completed' && m.final_received && b.closed?'complete':m.terminal==='completed'?'incomplete':'streaming');
       let syntax=x.syntax.get(b.block_id);
@@ -83,13 +206,13 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
         session_id:m.session_id,message_id:m.message_id,run_id:m.run_id,
         stream_message_id:m.stream_message_id,native_identity:m.native_identity,presentation_key:m.presentation_key,
         catalog_version:prior?.catalog_version||CATALOG_VERSION,status,state_revision:prior?.state_revision||0};
-      const base=yield* compileBlockWork({...fields,state:committed},syntax.parsed);
+      const base=yield* compileBlockWork({...fields,state:committed},syntax.parsed,compileOpts);
       const state=structuredClone(base.state);let conflict=false;
       for(const [name,edit]of drafts){
         if(base.controls[name]?.descriptor!==edit.descriptor){edit.conflict=true;conflict=true;}
         if(!edit.conflict){if(edit.type==='Checklist')state.__cl[name]=[...edit.value];else state[name]=edit.value;}
       }
-      const block=drafts.size?yield* compileBlockWork({...fields,core_confirmed:fields.core_confirmed&&!conflict,state},syntax.parsed):base;
+      const block=drafts.size?yield* compileBlockWork({...fields,core_confirmed:fields.core_confirmed&&!conflict,state},syntax.parsed,compileOpts):base;
       block.committed_state=drafts.size?base.state:structuredClone(base.state);
       for(const [name,edit]of drafts)if(edit.conflict&&block.controls[name]){block.controls[name].conflict=true;block.controls[name].local_interactive=false;}
       if(drafts.size){
@@ -149,6 +272,8 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
       bindIdentity({origin_session_id:origin,session_id:p.session_id,run_id:p.run_id,
         stream_message_id:m.stream_message_id,message_id:p.native_message_id,native_identity:'verified'});
     } else if(m.native_identity!=='verified'&&p.native_identity==='unavailable')m.native_identity='unavailable';
+    const incomingRefs=extractIncomingRefs(p);
+    if(incomingRefs){if(storeScopedRefs(m,incomingRefs))renderRev++;}
     if(name==='assistant.delta')m.content+=p.delta;
     if(name==='assistant.completed') {if(!p.content.startsWith(m.content)){meta(m).generation++;meta(m).generationAdvanced=true;m.content_generation=meta(m).generation;}m.content=p.content;m.final_received=true;if(failed(p))m.failure=p.cancelled||p.interrupted?'cancelled':'failed';}
     if(name==='run.completed') {m.terminal='completed';if(failed(p))m.failure=p.cancelled||p.interrupted?'cancelled':'failed';}
@@ -189,6 +314,7 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
       return {block_id:b.block_id,committed_state:committed,state:structuredClone(committed),state_revision:b.state_revision,catalog_version:b.catalog_version};
     };
     m.blocks=(m.blocks||[]).map(b=>normalizeBlock(b,Boolean(prior&&provenance==='native-history')));
+    const priorRefs=prior?scopedRefs.get(prior):null;
     if(prior) {
       // A late history read must not roll a newer persisted control revision back.
       m.blocks=m.blocks.map(b=>{
@@ -199,10 +325,14 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
         m.blocks=prior.blocks.map(b=>normalizeBlock(b,true));
       }
       messages.delete(prior);
+      scopedRefs.delete(prior);
       for(const [k,v]of aliases)if(v===prior)aliases.delete(k);
       m.stream_message_id ??= prior.stream_message_id;
     }
     messages.add(m);index(m);
+    if(priorRefs)scopedRefs.set(m,priorRefs);
+    const restoredRefs=extractIncomingRefs(record);
+    if(restoredRefs){if(storeScopedRefs(m,restoredRefs))renderRev++;}
     const locator=m.message_id;
     if(m.native_identity!=='verified'){m.message_id=null;if(hasID(locator))aliases.set(key(m.session_id,locator),m);}
     if(prior){internal.set(m,meta(prior));}
@@ -213,22 +343,12 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
     const m=find(sid,mid);if(m)rebuild(m);const b=m?.blocks.find(b=>b.block_id===bid);
     if(!b?.actions_enabled||m.native_identity!=='verified'||String(mid)!==m.message_id) throw new Error('UI block is not complete and valid for canonical identity');
     if(expected_revision!==b.state_revision) throw new Error('State revision conflict');
-    const {root,X}=guBuild({id:mid,ui:{src:b.raw_markup,S:structuredClone(b.state)}});
+    const {root,X}=guBuild({id:mid,ui:{src:b.raw_markup,S:structuredClone(b.state),catalog}});
     let control; const walk=n=>{if(n.a?.name===name)control=n;(n.k||[]).forEach(walk)};walk(root);
     if(!control) throw new Error('Unknown control');
-    if(control.t==='Slider') {
-      const n=Number(value), min=guN(control.a.min,X,0), max=guN(control.a.max,X,10), step=guN(control.a.step,X,1);
-      if(!Number.isFinite(n)||n<min||n>max||step<=0||Math.abs((n-min)/step-Math.round((n-min)/step))>1e-7) throw new Error('Invalid slider value');
-      b.state[name]=n;
-    } else if(control.t==='Choice') {
-      if(!String(guV(control.a.options,X)).split('|').map(v=>v.trim()).includes(value)) throw new Error('Invalid choice');
-      b.state[name]=value;
-    } else if(control.t==='Checklist') {
-      const absolute=value!==null&&typeof value==='object';
-      const index=absolute?value.index:value;
-      if(!Number.isInteger(index)||index<0||index>=b.state.__cl[name].length|| (absolute&&typeof value.checked!=='boolean'))throw new Error('Invalid checklist index or checked value');
-      b.state.__cl[name][index]=absolute?value.checked:!b.state.__cl[name][index];
-    } else throw new Error('Not a local control');
+    const validated=validateControlValue(control,control.t,value,X,b.state,{allowEmptyDraft:false,absoluteChecklistOnly:false});
+    if(control.t==='Checklist') b.state.__cl[name]=validated;
+    else b.state[name]=validated;
     b.state_revision++;b.committed_state=structuredClone(b.state);meta(m).dirty=true; rebuild(m); return snapshot(sid,mid).blocks.find(b=>b.block_id===bid);
   }
   function locate(sid,id,bid){const m=find(sid,id);if(m)rebuild(m);const b=m?.blocks.find(b=>b.block_id===bid);if(!b)throw new Error('UI block not found');return {m,b,x:meta(m)};}
@@ -239,22 +359,134 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
   function editControl(sid,id,bid,name,value){
     const {m,b,x}=locate(sid,id,bid),c=b.controls[name];
     if(!authorized||!c?.local_interactive||c.conflict)throw new Error('Control is not locally interactive');
-    const {root,X}=guBuild({id,ui:{src:b.raw_markup,S:structuredClone(b.state)}});
+    const {root,X}=guBuild({id,ui:{src:b.raw_markup,S:structuredClone(b.state),catalog}});
     let node;const walk=n=>{if(n.a?.name===name)node=n;(n.k||[]).forEach(walk);};walk(root);
-    let target=value;
-    if(c.type==='Slider'){
-      target=Number(value);const min=guN(node.a.min,X,0),max=guN(node.a.max,X,10),step=guN(node.a.step,X,1);
-      if(!Number.isFinite(target)||target<min||target>max||step<=0||Math.abs((target-min)/step-Math.round((target-min)/step))>1e-7)throw new Error('Invalid slider value');
-    }else if(c.type==='Choice'){
-      if(typeof value!=='string'||!String(guV(node.a.options,X)).split('|').map(v=>v.trim()).includes(value))throw new Error('Invalid choice');
-    }else{
-      if(!value||!Number.isInteger(value.index)||value.index<0||value.index>=b.state.__cl[name].length||typeof value.checked!=='boolean')throw new Error('Absolute checklist target required');
-      target=[...b.state.__cl[name]];target[value.index]=value.checked;
-    }
+    if(!node)throw new Error('Unknown control');
+    const target=validateControlValue(node,c.type,value,X,b.state,{allowEmptyDraft:true,absoluteChecklistOnly:c.type==='Checklist'});
     const edits=x.drafts.get(bid)||new Map();x.drafts.set(bid,edits);
     edits.set(name,{type:c.type,descriptor:c.descriptor,value:target,edit_seq:++x.editSeq});
     emit(m,'edit');return {edit_seq:x.editSeq,content_generation:m.content_generation};
   }
+  function findByMessageId(messageId,sessionId){
+    if(!hasID(messageId))return null;
+    if(hasID(sessionId))return find(sessionId,messageId)||null;
+    const target=String(messageId);
+    let fallback=null;
+    for(const m of messages){
+      if(m.message_id!=null&&String(m.message_id)===target)return m;
+      if(!fallback&&(m.presentation_key===messageId||(m.stream_message_id!=null&&String(m.stream_message_id)===target)))fallback=m;
+    }
+    return fallback;
+  }
+  function parsePortOptions(options){
+    if(typeof options==='string')return {session_id:options};
+    return options&&typeof options==='object'?options:{};
+  }
+  function readOnlyStateFor(m,b,messageId){
+    const x=meta(m);
+    const drafts=x.drafts.get(b.block_id);
+    const hasDrafts=Boolean(drafts&&drafts.size>0);
+    const hasConflicts=Boolean(b.draft_conflicts&&b.draft_conflicts.length>0);
+    const confirmedState=structuredClone(b.committed_state??b.state??{__cl:{}});
+    const draftState=hasDrafts
+      ?structuredClone(b.draft_state||Object.fromEntries([...drafts].map(([name,e])=>[name,structuredClone(e.value)])))
+      :null;
+    const flushKey=key(m.session_id,`${m.message_id??m.presentation_key}:${b.block_id}`);
+    const pending=Boolean(hasDrafts||hasConflicts||b.core_confirmed===false||m.terminal!=='completed'||!m.final_received||inFlightFlushes.has(flushKey));
+    return deepFreeze({
+      message_id:String(m.message_id??m.stream_message_id??messageId),
+      block_id:b.block_id,
+      state_revision:b.state_revision??0,
+      confirmed_state:confirmedState,
+      draft_state:draftState,
+      pending,
+    });
+  }
+  function getBlockState(messageId,blockId,options){
+    if(!authorized)return null;
+    const opts=parsePortOptions(options);
+    const m=findByMessageId(messageId,opts.session_id);
+    if(!m)return null;
+    rebuild(m);
+    const b=hasID(blockId)?m.blocks.find(item=>item.block_id===blockId):m.blocks[0];
+    if(!b)return null;
+    return readOnlyStateFor(m,b,messageId);
+  }
+  async function flushPendingControlState(messageId,blockId,options){
+    if(!authorized)return null;
+    const opts=parsePortOptions(options);
+    const m=findByMessageId(messageId,opts.session_id);
+    if(!m)return null;
+    rebuild(m);
+    const b=hasID(blockId)?m.blocks.find(item=>item.block_id===blockId):m.blocks[0];
+    if(!b)return null;
+    const flushKey=key(m.session_id,`${m.message_id??m.presentation_key}:${b.block_id}`);
+    if(inFlightFlushes.has(flushKey)){
+      await inFlightFlushes.get(flushKey);
+      return getBlockState(messageId,b.block_id,opts);
+    }
+    const handler=typeof opts.flush==='function'?opts.flush:flushHandler;
+    const run=async()=>{
+      const currentM=findByMessageId(messageId,opts.session_id||m.session_id);
+      if(!currentM)return;
+      rebuild(currentM);
+      const currentB=currentM.blocks.find(item=>item.block_id===b.block_id);
+      if(!currentB)return;
+      const x=meta(currentM);
+      const drafts=x.drafts.get(currentB.block_id);
+      if(handler){
+        const capture=captureDraft(currentM.session_id,currentM.message_id??currentM.presentation_key,currentB.block_id);
+        await handler({
+          session_id:currentM.session_id,
+          message_id:currentM.message_id,
+          presentation_key:currentM.presentation_key,
+          block_id:currentB.block_id,
+          capture,
+          block:structuredClone(currentB),
+          record:copy(currentM),
+        });
+        return;
+      }
+      if(!drafts||drafts.size===0)return;
+      if(authoritative&&currentB.actions_enabled&&currentM.native_identity==='verified'&&currentM.message_id!=null){
+        const capture=captureDraft(currentM.session_id,currentM.message_id,currentB.block_id);
+        for(const edit of capture.edits){
+          const live=x.drafts.get(currentB.block_id)?.get(edit.name);
+          if(!live||live.conflict||live.edit_seq!==edit.edit_seq)continue;
+          const latestBlock=locate(currentM.session_id,currentM.message_id,currentB.block_id).b;
+          if(live.type==='Checklist'){
+            const curArr=latestBlock.committed_state?.__cl?.[edit.name]||[];
+            for(let idx=0;idx<edit.value.length;idx++){
+              if(curArr[idx]!==edit.value[idx]){
+                const rev=locate(currentM.session_id,currentM.message_id,currentB.block_id).b.state_revision;
+                setControl(currentM.session_id,currentM.message_id,currentB.block_id,edit.name,{index:idx,checked:edit.value[idx]},rev);
+              }
+            }
+          }else{
+            const rev=latestBlock.state_revision;
+            setControl(currentM.session_id,currentM.message_id,currentB.block_id,edit.name,edit.value,rev);
+          }
+          const curEdits=x.drafts.get(currentB.block_id);
+          if(curEdits?.get(edit.name)?.edit_seq===edit.edit_seq){
+            curEdits.delete(edit.name);
+            x.draftVersion++;
+          }
+        }
+        emit(currentM,'flush');
+      }
+    };
+    const promise=run();
+    inFlightFlushes.set(flushKey,promise);
+    try{
+      await promise;
+    }catch(error){
+      if(opts.throwOnError)throw error;
+    }finally{
+      if(inFlightFlushes.get(flushKey)===promise)inFlightFlushes.delete(flushKey);
+    }
+    return getBlockState(messageId,b.block_id,opts);
+  }
+  function setFlushHandler(fn){flushHandler=typeof fn==='function'?fn:null;}
   function captureDraft(sid,id,bid){
     const {m,b,x}=locate(sid,id,bid);
     const capture={content_generation:m.content_generation,edit_seq:x.editSeq,state_revision:b.state_revision,edits:[...(x.drafts.get(bid)||[])].map(([name,e])=>({name,descriptor:e.descriptor,edit_seq:e.edit_seq,value:structuredClone(e.value)})),
@@ -285,11 +517,32 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
     if(cleared.length)now.x.draftVersion++;
     emit(now.m,'ack');return {cleared,conflicts};
   }
+  function setLeaves(nextLeaves){
+    currentLeaves=nextLeaves&&typeof nextLeaves==='object'?{...nextLeaves}:null;
+    renderRev++;
+    for(const m of messages)emit(m,'leaves');
+  }
+  function setResolveRef(fn){
+    customResolveRef=typeof fn==='function'?fn:null;
+    renderRev++;
+    for(const m of messages)emit(m,'refs');
+  }
+  function bindRefs(sid,id,bindings){
+    if(!authorized)return false;
+    const m=find(sid,id);
+    if(!m||m.session_id!==sid)return false;
+    if(!storeScopedRefs(m,bindings))return false;
+    renderRev++;
+    emit(m,'refs');
+    return true;
+  }
   function invalidateAuthority(){
-    authEpoch++;authorized=false;
+    authEpoch++;authorized=false;inFlightFlushes.clear();
     for(const m of messages){const x=meta(m);if(x.work&&x.compileId)observe({phase:'parse_cancel',at:performance.now(),job_id:x.compileId,presentation_key:m.presentation_key,through_event_id:x.compileCursor,reason:'authority_retired'});x.work=null;}
-    messages.clear();aliases.clear();runs.clear();
+    messages.clear();aliases.clear();runs.clear();scopedRefs.clear();
   }
   return {prepare,consume,bindIdentity,snapshot,restore,setControl,editControl,controlView,captureDraft,ackDraft,draftBarrierValid,invalidateAuthority,restoreAuthority:()=>{authEpoch++;authorized=true;},
+    getBlockState,flushPendingControlState,setFlushHandler,
+    setLeaves,getLeaves:()=>currentLeaves?{...currentLeaves}:{},setResolveRef,bindRefs,resolveRef:resolveScopedRef,getRenderRevision:currentRenderRevision,
     all:()=>[...messages].map(m=>{rebuild(m);return copy(m);})};
 }

@@ -239,4 +239,21 @@ class PluginTests(unittest.TestCase):
             self.assertIsNone(plugin.pre_llm_call(user_message=[]))
         finally: plugin.default_profile = original
 
+    def test_mts1_declares_sandbox_kind_and_never_impersonates_full_vm(self):
+        self.assertEqual(plugin.MTS1_ENVIRONMENT_KIND, 'sandbox')
+        self.assertEqual(plugin.MTS1_PROVIDER_ID, 'mts1')
+        self.assertEqual(plugin.MTS1_CAPABILITIES, ('shell', 'files'))
+        self.assertEqual(plugin.MTS1_UNSUPPORTED_CAPABILITIES, ('browser', 'gui'))
+        identity = plugin.environment_identity()
+        self.assertEqual(identity['kind'], 'sandbox')
+        self.assertEqual(identity['provider'], 'mts1')
+        self.assertEqual(identity['os'], 'linux')
+        self.assertEqual(identity['capabilities'], ['shell', 'files'])
+        self.assertNotIn('browser', identity['capabilities'])
+        self.assertNotIn('gui', identity['capabilities'])
+        self.assertFalse(identity['is_full_vm'])
+        self.assertEqual(identity['network_policy'], 'offline')
+        self.assertEqual(identity['workspace_root'], '/workspace')
+        self.assertEqual(identity['handoff_dir'], '/outbox')
+
 if __name__ == '__main__': unittest.main()

@@ -300,13 +300,34 @@ def _unlink(path, expected):
             os.close(directory)
 
 
-def uninstall(root, inventory_path=None, *, executor=None, wipe_data=False, confirm_wipe_data=False):
+def _stop_managed_cua_daemons(root):
+    """Best-effort ownership-verified stop of Mimi-managed cua-driver daemons."""
+    if not (root/'runtime/cua-driver/daemons').is_dir():
+        return None
+    try:
+        from .cua_driver_bundle import stop_managed_daemons
+    except ModuleNotFoundError:
+        return None
+    return stop_managed_daemons(root/'runtime')
+
+
+def uninstall_cua_driver(root):
+    """Cleanly remove Mimi's isolated Cua Driver under the install lock without touching user data."""
+    from .cua_driver_bundle import uninstall_bundle
+    root = _root(root)
+    with _lock(root/'.install.lock'):
+        return uninstall_bundle(root/'runtime')
+
+
+def uninstall(root, inventory_path=None, *, executor=None, wipe_data=False, confirm_wipe_data=False,
+              remove_cua_driver=False):
     if type(wipe_data) is not bool or type(confirm_wipe_data) is not bool or wipe_data != confirm_wipe_data:
         raise ValueError('wipe_data_requires_explicit_second_confirmation')
     root = _root(root)
     inventory, source, stamp = _inventory(root, inventory_path)
     with _lock(root/'.install.lock'):
         _runtime_inactive(root)
+        cua_stop = _stop_managed_cua_daemons(root)
         # Existing Core uses this exact DB+'.lock' advisory fence. No Store import,
         # DB opening, migration, snapshot, service stop or send is performed here.
         with _lock(root/'data/core.sqlite3.lock', 0o644):
@@ -336,12 +357,24 @@ def uninstall(root, inventory_path=None, *, executor=None, wipe_data=False, conf
                     preserved.append(str(path.relative_to(root)))
             for path, expected in wiped.items():
                 _unlink(path, expected)
-            return {'state': 'uninstalled', 'effects': 'simulated' if executor else 'planned',
-                    'runtime_stop': 'simulated' if executor else 'not_executed',
-                    'effect_plan': list(EFFECTS), 'removed_paths': removed,
-                    'preserved_projections': preserved, 'data_preserved': not wipe_data,
-                    'wiped_paths': [str(p.relative_to(root)) for p in wiped],
-                    'writer_fence': 'local_core_flock_only',
-                    'preserved': ['unowned fields/files', 'directories and lock inodes',
-                                  'profile state and external consumers'],
-                    'pending': ['isolated Linux stop/remove/readback acceptance']}
+            cua_removed = None
+            if remove_cua_driver:
+                try:
+                    from .cua_driver_bundle import uninstall_bundle
+                    cua_removed = uninstall_bundle(root/'runtime')
+                except ModuleNotFoundError:
+                    cua_removed = {'state': 'skipped', 'reason': 'cua_driver_bundle_module_not_packaged'}
+            result = {'state': 'uninstalled', 'effects': 'simulated' if executor else 'planned',
+                      'runtime_stop': 'simulated' if executor else 'not_executed',
+                      'effect_plan': list(EFFECTS), 'removed_paths': removed,
+                      'preserved_projections': preserved, 'data_preserved': not wipe_data,
+                      'wiped_paths': [str(p.relative_to(root)) for p in wiped],
+                      'writer_fence': 'local_core_flock_only',
+                      'preserved': ['unowned fields/files', 'directories and lock inodes',
+                                    'profile state and external consumers'],
+                      'pending': ['isolated Linux stop/remove/readback acceptance']}
+            if cua_stop is not None:
+                result['cua_driver_daemons_stopped'] = cua_stop
+            if cua_removed is not None:
+                result['cua_driver_uninstalled'] = cua_removed
+            return result

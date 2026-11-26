@@ -131,7 +131,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         guard url.scheme?.lowercased() == "mimi", url.host?.lowercased() == "settings",
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return }
         let path = url.path
-        guard path == "/capabilities" || path.hasPrefix("/connections/") else { return }
+        guard path == "/capabilities" || path == "/plugins" || path == "/migration" || path.hasPrefix("/connections/") else { return }
         let tail = path.replacingOccurrences(of: "/connections/", with: "")
         if path.hasPrefix("/connections/") {
             guard !tail.isEmpty, tail.count <= 48, tail.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else { return }
@@ -324,6 +324,15 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             var env: [String: String] = [:]
             for key in ["HOME", "LANG", "LC_ALL", "TZ", "TMPDIR"] { if let value = inherited[key] { env[key] = value } }
             env["PATH"] = toolsStatus()?["path"] as? String ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+            if let cuaCmd = inherited["HERMES_CUA_DRIVER_CMD"], !cuaCmd.isEmpty {
+                env["HERMES_CUA_DRIVER_CMD"] = cuaCmd
+            } else {
+                let bundledCua = dataRoot.appendingPathComponent("runtime/bin/cua-driver").path
+                if FileManager.default.isExecutableFile(atPath: bundledCua) {
+                    env["HERMES_CUA_DRIVER_CMD"] = bundledCua
+                }
+            }
+            env["CUA_DRIVER_RS_TELEMETRY_ENABLED"] = "0"
             env["PYTHONDONTWRITEBYTECODE"] = "1"; env["PYTHONPATH"] = backendRoot.path + ":" + backendRoot.path + "/core"; proc.environment = env
             let logs = dataRoot.appendingPathComponent("logs", isDirectory: true); try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let log = logs.appendingPathComponent("host.log"); if !FileManager.default.fileExists(atPath: log.path) { _ = FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }

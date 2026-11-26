@@ -605,6 +605,46 @@ class HostAndBridgeTakeoverIntegrationTests(unittest.TestCase):
                     ))
                     self.assertEqual(bad['status'], 'denied_or_unavailable')
 
+    def test_bidirectional_cb_takeover_and_manual_handoff_visibility(self):
+        # Raw C-B takeover updates handoff_status control_owner bidirectionally.
+        opened = self.service.call('open', {'session_id': 's'}, self.identity)
+        before = self.service.call('handoff_status', {'session_id': 's'}, self.identity)
+        self.assertEqual(before['control_owner'], 'agent')
+        self.assertFalse(before['human_takeover_active'])
+
+        taken = self.service.call('takeover', {'handle': opened['handle'], 'generation': opened['generation']}, self.identity)
+        during = self.service.call('handoff_status', {'session_id': 's'}, self.identity)
+        self.assertEqual(during['control_owner'], 'human')
+        self.assertTrue(during['human_takeover_active'])
+
+        self.service.call('release', {'handle': taken['handle'], 'generation': taken['generation']}, self.identity)
+        after = self.service.call('handoff_status', {'session_id': 's'}, self.identity)
+        self.assertEqual(after['control_owner'], 'agent')
+        self.assertFalse(after['human_takeover_active'])
+
+        # User-initiated manual takeover pauses agent while keeping frame observable.
+        manual = self.service.call(
+            'handoff_request',
+            {
+                'session_id': 's',
+                'reason': 'manual',
+                'target_url': 'https://workspace.example/app',
+                'initiated_by': 'user',
+            },
+            self.identity,
+        )
+        self.assertEqual(manual['initiated_by'], 'user')
+        self.assertEqual(manual['control_owner'], 'human')
+        self.assertFalse(manual['screenshot_blocked'])
+        self.assertTrue(self.service.handoffs.is_session_paused('s'))
+        self.assertFalse(self.service.handoffs.is_screenshot_blocked('s'))
+        resumed = self.service.call(
+            'handoff_resume',
+            {'session_id': 's', 'handoff_id': manual['handoff_id'], 'user_confirmed': True},
+            self.identity,
+        )
+        self.assertEqual(resumed['control_owner'], 'agent')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -34,20 +34,48 @@ class RoutedHermesClient(HermesClient):
                 or not path.startswith('/') or path.startswith('//')):
             raise ApiError(400, 'INVALID_NATIVE_PATH', 'Exact native relative path required')
         if path.startswith('/v1/runs'):
-            match = re.fullmatch(r'/v1/runs/([A-Za-z0-9_-]{1,256})', path)
-            if method != 'GET' or not match or data is not None or stream or self._session_id is None:
+            match = re.fullmatch(r'/v1/runs/([A-Za-z0-9_-]{1,256})(/(?:stop|steer|events))?', parsed.path)
+            suffix = match[2] if match else None
+            if not match or self._session_id is None:
                 raise ApiError(403, 'RUN_SESSION_REQUIRED', 'Exact session-bound run read required')
+            if suffix is None:
+                if method != 'GET' or data is not None or stream or parsed.query:
+                    raise ApiError(403, 'RUN_SESSION_REQUIRED', 'Exact session-bound run read required')
+                route = self.host.call(self.identity, 'resolve', self._session_id)
+                result = self._client(scope, route['hermes_profile']).open_wire(method, path)
+                # Readback never grants aliases. Recheck current authority AFTER I/O.
+                current = self.host.call(self.identity, 'resolve', self._session_id)
+                if not isinstance(result, dict) or not result.get('session_id') or not (result.get('run_id') or result.get('id')):
+                    raise ApiError(403, 'RUN_FORBIDDEN', 'Native run identity required')
+                if any(result[k] != match[1] for k in ('id', 'run_id') if k in result):
+                    raise ApiError(403, 'RUN_FORBIDDEN', 'Native run identity mismatch')
+                owner = self.host.call(self.identity, 'resolve', result['session_id'])
+                if (owner['route_id'], owner['hermes_profile'], owner['authorization_generation']) != (current['route_id'], current['hermes_profile'], current['authorization_generation']):
+                    raise ApiError(403, 'RUN_FORBIDDEN', 'Run belongs to another session route')
+                return result
+            if suffix == '/events':
+                if method != 'GET' or data is not None:
+                    raise ApiError(403, 'RUN_SESSION_REQUIRED', 'Exact session-bound run events read required')
+            elif suffix in ('/stop', '/steer'):
+                if method != 'POST' or stream or parsed.query:
+                    raise ApiError(403, 'RUN_SESSION_REQUIRED', 'Exact session-bound run control POST required')
+            else:
+                raise ApiError(403, 'RUN_FORBIDDEN', 'Unsupported run control path')
             route = self.host.call(self.identity, 'resolve', self._session_id)
-            result = self._client(scope, route['hermes_profile']).open_wire(method, path)
-            # Readback never grants aliases. Recheck current authority AFTER I/O.
+            run_check = self._client(scope, route['hermes_profile']).open_wire('GET', f'/v1/runs/{match[1]}')
             current = self.host.call(self.identity, 'resolve', self._session_id)
-            if not isinstance(result, dict) or not result.get('session_id') or not (result.get('run_id') or result.get('id')):
+            if not isinstance(run_check, dict) or not run_check.get('session_id') or not (run_check.get('run_id') or run_check.get('id')):
                 raise ApiError(403, 'RUN_FORBIDDEN', 'Native run identity required')
-            if any(result[k] != match[1] for k in ('id', 'run_id') if k in result):
+            if any(run_check[k] != match[1] for k in ('id', 'run_id') if k in run_check):
                 raise ApiError(403, 'RUN_FORBIDDEN', 'Native run identity mismatch')
-            owner = self.host.call(self.identity, 'resolve', result['session_id'])
+            owner = self.host.call(self.identity, 'resolve', run_check['session_id'])
             if (owner['route_id'], owner['hermes_profile'], owner['authorization_generation']) != (current['route_id'], current['hermes_profile'], current['authorization_generation']):
                 raise ApiError(403, 'RUN_FORBIDDEN', 'Run belongs to another session route')
+            result = self._client(scope, current['hermes_profile']).open_wire(method, path, data=data, stream=stream)
+            if not stream:
+                after = self.host.call(self.identity, 'resolve', self._session_id)
+                if (after['route_id'], after['hermes_profile'], after['authorization_generation']) != (current['route_id'], current['hermes_profile'], current['authorization_generation']):
+                    raise ApiError(403, 'RUN_FORBIDDEN', 'Session route changed during run control')
             return result
         if method == 'GET' and path == '/api/sessions':
             rows = self.host.bindings(self.identity)['routes']

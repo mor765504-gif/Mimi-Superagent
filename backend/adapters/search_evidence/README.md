@@ -155,3 +155,39 @@ cutover or XG3 completion is inferred from native transport. C1 freezes a new
 candidate before fresh independent probes. Rollback restores only this
 follow-up's MCP/academic/README/test edits and removes native_http.py and its
 tests; no migration/business-data deletion or accepted-census rollback needed.
+
+## Optional image discovery and SearXNG AGPL boundary
+
+Image discovery (`providers/image_base.py`, `providers/searxng_images.py`,
+`providers/page_images.py`) extends `capability/v1` with response-only
+`ImageCandidate` dictionaries (`kind: "image"`). Default web discovery
+(Parallel / DDG → OpenAlex → Crossref) and `SearchService` behavior remain
+unchanged.
+
+- **Clean external HTTP boundary (AGPL-3.0-or-later compliance)**: Upstream
+  [SearXNG](https://github.com/searxng/searxng) is licensed under
+  AGPL-3.0-or-later. Neither `assisthub` nor `Mimi-Superagent` vendors, forks,
+  links, embeds, or distributes SearXNG source code, templates, or container
+  artifacts. `SearXNGImageProvider` is a clean-room stdlib client that issues
+  bounded public HTTP `GET /search?format=json&categories=images` requests over
+  `SearXNGNativeHTTP` (`NativeHTTP` / `PublicHTTP` / `PinnedTransport`) only
+  when an operator explicitly configures `host_ctx['searxng_url']` or
+  `SEARXNG_BASE_URL`. If an operator deploys a network-accessible SearXNG
+  service instance (especially with local modifications to SearXNG itself),
+  that separate SearXNG deployment must satisfy AGPLv3 §13 source-offer
+  obligations on the SearXNG instance boundary while remaining process- and
+  repository-isolated from Mimi.
+- **Graceful optionality and partial-failure resilience**: When unconfigured,
+  `SearXNGImageProvider` performs no network or DNS I/O and returns
+  `CapabilityResult('unavailable', ...)` (`searxng_unconfigured`), leaving
+  default web search and origin-page image extraction (`extract_page_images`)
+  fully operational. Under `ImageSearchService` / `discover_images`, a failed,
+  unconfigured, or timed-out provider records a gap without discarding valid
+  candidates from remaining providers.
+- **Discovery honesty and URL safety**: Candidate URLs are validated with
+  `public_url` and canonicalized without altering content-bearing query
+  parameters. `license` is populated strictly when explicitly observed in
+  upstream metadata or `<figure>` license markup (never guessed). Because
+  discovery neither downloads nor decodes image bytes, `visual_verified` is
+  always `False` (`byte_sha256: None`, `phash: None`) until a host-authorized
+  verifier inspects actual image bytes.

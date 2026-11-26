@@ -1,0 +1,148 @@
+{
+  "schema_version": "v17p-w01-pinned-samples/1",
+  "audit_date": "2026-11-27",
+  "workstream": "V17P-W01",
+  "acceptance_gates": ["P01", "P03", "P06", "P07", "P08", "P12", "P14"],
+  "market_index": {
+    "id": "dsh-plugin-catalog",
+    "package_name": "dsh-plugin-catalog",
+    "pinned_version": "2026.1126.27880",
+    "format": 1,
+    "license": "CC0-1.0",
+    "pinned_url": "https://cdn.jsdelivr.net/npm/dsh-plugin-catalog@2026.1126.27880/index.json",
+    "floating_mirror_urls": [
+      "https://awesome-dsh-plugin.com/index.json",
+      "https://dshmarket.com/index.json"
+    ],
+    "observed_http_status": 200,
+    "observed_bytes": 5696958,
+    "index_sha256": "6ef15cd8cc52d0256c4e69d7aeff765d2bf21f937bedd7fd5b9d5d80cceaac72",
+    "npm_registry_url": "https://registry.npmjs.org/dsh-plugin-catalog/2026.1126.27880",
+    "npm_tarball_integrity": "sha512-ziGpG6jz1l77KL9deXZRsPwxAB+du3TP++N5oKVUfZbr8CDwSs+3qAhBzJhM2252TCbinWLVJHoq8KdMtt4Btw==",
+    "observed_plugin_count": 6974,
+    "observed_categories_count": 23,
+    "verified_member_plugins": [
+      "dsh-test-autofix@0.1.3",
+      "qiushi-dsh-evidence-audit@0.1.0"
+    ],
+    "offline_cache_policy": {
+      "strategy": "keep_live_pinned_url_authoritative_with_explicit_local_snapshot_separation",
+      "details": "Do not commit the 5.7 MiB raw index into Git. Live P03/P12 market tests fetch the immutable jsDelivr URL and verify SHA-256 6ef15cd8...; offline/sandboxed unit tests in W08 may use a small verified subset extracted from this exact SHA-256 snapshot and labeled clearly as fixture_subset (never misreported as live network PASS)."
+    },
+    "bounded_harmless_operation": "HTTP GET immutable URL with maxBytes=16MiB, redirect='error', AbortSignal timeout=15s; validate format=1 via extracted parseMarketIndex; resolve install target for dsh-test-autofix@0.1.3 without executing or installing plugin code."
+  },
+  "cordis_native_plugins": [
+    {
+      "role": "primary",
+      "package_name": "dsh-test-autofix",
+      "pinned_version": "0.1.3",
+      "license": "MIT",
+      "repository": "https://github.com/1250589385/DSH-Test-Autofix",
+      "listed_in_pinned_market_index": true,
+      "tarball_url": "https://registry.npmjs.org/dsh-test-autofix/-/dsh-test-autofix-0.1.3.tgz",
+      "tarball_bytes": 21838,
+      "tarball_sha256": "7973c41f8d2c8d8031d7b313c8a92f94a5996735998e27ee5ad487a0309bb4c8",
+      "npm_integrity": "sha512-/S6hX07A8PTtIH9RANnF6+d7663bCqMFAuA8NOIDGsnzbjjZ0uKsbspGmJg54ImMW5OFx9udQyecL79z3ARwpw==",
+      "dsh_bundle_patch": "./cordis.patch.yml",
+      "has_client_ui": false,
+      "external_npm_dependencies": [],
+      "dsh_workspace_dependencies": [],
+      "required_ctx_services": ["tools"],
+      "optional_ctx_services": ["subprocess"],
+      "ctx_api_surface_used": [
+        "export const inject = ['tools']",
+        "export function apply(ctx, config)",
+        "ctx.tools.register(toolDefinition)",
+        "ctx.get('subprocess')?.spawn({ argv, cwd, env, signal })"
+      ],
+      "registered_tools": ["run_tests"],
+      "compatibility_class": "tested_native_cordis",
+      "bounded_harmless_operation": {
+        "description": "Load dsh-test-autofix@0.1.3 into isolated W04 Node/Cordis host with minimal ctx.tools + sandboxed ctx.subprocess restricted to a disposable temp fixture dir containing a 2-test fixture; invoke registered tool run_tests and verify structured JSON result (status, framework, passed, failed, failures), then verify no-subprocess graceful refusal when subprocess grant is revoked, then dispose fiber and verify run_tests is cleanly unregistered and reloadable.",
+        "requires_network": false,
+        "requires_credentials": false,
+        "destructive": false
+      }
+    },
+    {
+      "role": "secondary_lifecycle_observer",
+      "package_name": "qiushi-dsh-evidence-audit",
+      "pinned_version": "0.1.0",
+      "license": "MIT",
+      "repository": "https://github.com/030611/qiushi-dsh-evidence-audit",
+      "listed_in_pinned_market_index": true,
+      "tarball_url": "https://registry.npmjs.org/qiushi-dsh-evidence-audit/-/qiushi-dsh-evidence-audit-0.1.0.tgz",
+      "tarball_bytes": 15696,
+      "tarball_sha256": "2faf1b1cdd60437b54b43097464ae5062804f58865d5666c0593027c8beee0cb",
+      "npm_integrity": "sha512-akVLrAo6Fi9TGfDUEYGqUTPCTdt0htoZDaejlSfiXKVfl4NTtsDatnWJqDYMFtZQhulTvbOm3fm51/zOP5FwKQ==",
+      "dsh_bundle_patch": "./cordis.patch.yml",
+      "has_client_ui": false,
+      "external_npm_dependencies": [],
+      "dsh_workspace_dependencies": ["@deepseek-ai/schemastery"],
+      "required_ctx_services": ["cordis_core_events", "logger"],
+      "optional_ctx_services": [],
+      "ctx_api_surface_used": [
+        "Schemastery Config schema",
+        "ctx.on('tools/result', handler)",
+        "ctx.on('session/event', handler)",
+        "ctx.effect(() => async () => cleanup)",
+        "ctx.logger.warn(...)"
+      ],
+      "registered_tools": [],
+      "compatibility_class": "tested_native_cordis",
+      "bounded_harmless_operation": {
+        "description": "Mount qiushi-dsh-evidence-audit@0.1.0 in isolated W04 host with outputPath inside a disposable temp dir; emit one tools/result event; verify hash-chained JSONL receipt passes exported verifyReceiptFile(path); dispose fiber and verify listeners + file descriptor close cleanly.",
+        "requires_network": false,
+        "requires_credentials": false,
+        "destructive": false
+      }
+    }
+  ],
+  "mcp_apps_sample": {
+    "name": "@modelcontextprotocol/server-basic-vanillajs",
+    "version": "2.1.0",
+    "license": "MIT",
+    "repository": "https://github.com/modelcontextprotocol/ext-apps",
+    "pinned_commit": "87bcdc8cb626d214917f7485595169d1540db61d",
+    "subdirectory": "examples/basic-server-vanillajs",
+    "sdk_package": "@modelcontextprotocol/ext-apps@2.0.4",
+    "sdk_license": "MIT",
+    "sdk_npm_integrity": "sha512-B+PcbuGiaf0e5I3uy4iO5tS3Abo+5w8JvZFzHMzQdq9yVwP836zJkw2+KCGOQ0r4TM1fuQi4JdnbuWjkS4aBvg==",
+    "file_digests": {
+      "examples/basic-server-vanillajs/package.json": "67934f2673cd20721077c0f8af915cced9614cd9286d5d6f0e4a12787e48fe0f",
+      "examples/basic-server-vanillajs/server.ts": "837fdba7ea10ac24f47b3321f972b842a880acb6832312e0869739635dd604a9",
+      "examples/basic-server-vanillajs/src/mcp-app.ts": "3242022af55b43dacc7b815743a25c08f8b63ec7d2b0af8e6dfe2cf3b15b70cc"
+    },
+    "resource_uri": "ui://get-time/mcp-app.html",
+    "resource_mime_type": "text/html;profile=mcp-app",
+    "tool_name": "get-time",
+    "tool_ui_meta": {
+      "ui": {
+        "resourceUri": "ui://get-time/mcp-app.html"
+      }
+    },
+    "transports_supported": ["stdio", "streamable-http"],
+    "bounded_harmless_operation": {
+      "description": "Connect W05 MCP manager to server-basic-vanillajs over stdio or local Streamable HTTP; call get-time tool; read ui://get-time/mcp-app.html (mimeType text/html;profile=mcp-app); render in W10 confined iframe without allow-same-origin; trigger user click on #get-time-btn -> brokered tools/call get-time -> verify updated ISO-8601 #server-time in DOM; revoke grant / close session and verify subsequent bridge call is denied before transport.",
+      "requires_network": false,
+      "requires_credentials": false,
+      "destructive": false
+    }
+  },
+  "mcp_server_test_target": {
+    "package_name": "@modelcontextprotocol/server-everything",
+    "dsh_lock_pinned_version": "2026.8.31",
+    "dsh_lock_npm_integrity": "sha512-5U3OZh8Xq0Li4nA26l6uNvV9/1suMDuWSn+NjLZIhzinhMY6N3A4DCrxVecBGPf2PsNFKTEv5krxGPRwzxc7jQ==",
+    "latest_observed_version": "2.3.1",
+    "latest_npm_integrity": "sha512-fOONra8VnAjlVp5xO+dWWoKGkZYg8sBEg52txVoLT0N43B3F5nX3UmsgHch79DM0L+nVCi/w5d/WV6UfhBH7kA==",
+    "license_declared": "SEE LICENSE IN LICENSE",
+    "license_upstream_note": "MIT / Apache-2.0 dual license transition in github.com/modelcontextprotocol/servers; test-only fixture, never bundled into Mimi runtime.",
+    "transports_supported": ["stdio", "streamable-http"],
+    "bounded_harmless_operations": [
+      "tools/list schema discovery and pagination",
+      "tools/call echo { message: 'v17p-probe' }",
+      "tools/call add { a: 2, b: 3 } -> 5",
+      "resources/list and resources/read on read-only test resources"
+    ]
+  }
+}

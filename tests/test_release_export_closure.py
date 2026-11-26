@@ -60,7 +60,7 @@ class ExportClosureTests(unittest.TestCase):
         test=(frontend/'tests/integration/i0/import.test.mjs').read_bytes()
         original=json.loads(manifest)
         self.assertEqual(original['original_body_sha256'], '14411047748058872f23314ec5aafcc5d6ef42c0c6368eec7fce72ccc5449c92')
-        self.assertEqual(original['reviewed_body_sha256'], 'f946014f588abcc065737eb8106a58ea8c85a79c5a5f8d06dded14f65754f49e')
+        self.assertEqual(original['reviewed_body_sha256'], 'c8ca971b3e57bfb6c510a1aaf7e27b3be793a1277f8b1c684e5e3f46d4480b06')
         self.assertTrue(original['reviewed_body_reason'])
         public=builder.inspect_text(frontend/'index.html','frontend/index.html',privacy,backend,rules,[],[],{}).decode()
         result, rewritten=builder.release_body_baseline(html,public,manifest,test)
@@ -119,5 +119,22 @@ class ExportClosureTests(unittest.TestCase):
                     builder.raw_credentials(value+"\napi_key='unrecognized-value-784239'\n",name,privacy,backend)
                 with self.assertRaises(builder.Blocked):
                     builder.raw_credentials(value+"\napi_key='sk-"+'Z'*32+"'\n",name,privacy,backend)
+
+    def test_static_icon_svgs_included_and_unsafe_svg_blocked(self):
+        icon_path = ROOT / 'frontend/web/assets/icons/brand/deepseek.svg'
+        self.assertTrue(rules.include('web/assets/icons/brand/deepseek.svg'))
+        self.assertTrue(rules.include('web/assets/icons/NOTICE.md'))
+        self.assertTrue(rules.include('web/shared/activity/NOTICE.md'))
+        self.assertTrue(rules.include('web/shared/chat/activity-projector.js'))
+        self.assertTrue(rules.include('web/features/target_role/activity-panel.js'))
+        self.assertFalse(rules.include('web/assets/other/arbitrary.svg'))
+        out = builder.inspect_text(icon_path, 'frontend/web/assets/icons/brand/deepseek.svg', privacy, backend, rules, [], [], {})
+        self.assertIn(b'<svg', out)
+        with self.assertRaises(builder.Blocked):
+            builder.validate_static_icon_svg(b'<svg><script>alert(1)</script></svg>', 'frontend/web/assets/icons/brand/evil.svg')
+        with self.assertRaises(builder.Blocked):
+            builder.validate_static_icon_svg(b'<svg onload="x()"></svg>', 'frontend/web/assets/icons/brand/evil.svg')
+        with self.assertRaises(builder.Blocked):
+            builder.validate_static_icon_svg(b'<svg></svg>', 'frontend/web/assets/other/not-icons.svg')
 
 if __name__=='__main__': unittest.main()

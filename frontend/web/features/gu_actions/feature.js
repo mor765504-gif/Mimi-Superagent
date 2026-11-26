@@ -1,6 +1,13 @@
-import { createActionController, createControlQueue, enabled, recordText, plainBlock, resizeApp } from './actions.js';
+import { createActionController, createControlQueue, buildControlRequestKey, enabled, recordText, plainBlock, resizeApp } from './actions.js';
 import {esc} from '../../shared/genui/renderer.js';
 import {getRenderer} from '../gu_renderer/feature.js';
+import {
+ buildTurnContext,
+ classifyTurnContextError,
+ isTurnContextError,
+ resolveControlPort,
+ snapshotTurnContext,
+} from '../../shared/chat/turn-context.js';
 
 const instances=new WeakMap();
 function message(ctx,payload) {
@@ -22,17 +29,52 @@ export default {
   const store=getRenderer(ctx);
   const getRecord=(sid,mid)=>store?store.snapshot(sid,mid):currentRecord(ctx,sid,mid);
   const getBlock=(sid,mid,bid)=>getRecord(sid,mid)?.blocks.find(b=>b.block_id===bid);
+  const value={controller:null,store,getRecord,queues:new Map(),ready:new Set(),intents:new Map(),cancellers:new Map(),controlReceipts:new Map(),feedbackNotesSent:new Set(),turnContexts:new Map(),epoch:0,disposed:false};
+  const enrichTurnEnvelope=body=>{
+   if(!body||typeof body!=='object')return body;
+   const cached=body.request_key?value.turnContexts.get(body.request_key):null;
+   if(cached)return {...body,turn_context:structuredClone(cached)};
+   const port=resolveControlPort(ctx,value.store);
+   const bs=port?.getBlockState?.(body.message_id,body.block_id,{session_id:body.session_id});
+   const b=getBlock(body.session_id,body.message_id,body.block_id);
+   const confirmed=bs?.confirmed_state??b?.committed_state??b?.state??{};
+   const record=getRecord(body.session_id,body.message_id);
+   const tc=snapshotTurnContext({
+    schema_version:'v17m-turn-context/1',
+    mode:'normal',
+    origin:{
+     session_id:body.session_id,
+     message_id:String(body.message_id),
+     block_id:String(body.block_id),
+     expected_state_revision:Number(body.state_revision??bs?.state_revision??0),
+     ...(Number.isInteger(record?.content_generation)?{content_generation:record.content_generation}:{}),
+     request_key:String(body.request_key),
+    },
+    objects:[{kind:'control_state',ref_id:`${body.message_id}:${body.block_id}`,version:String(body.state_revision??bs?.state_revision??0)}],
+    confirmed_state:structuredClone(confirmed),
+    draft_state:null,
+   });
+   if(body.request_key)value.turnContexts.set(body.request_key,tc);
+   return {...body,turn_context:structuredClone(tc)};
+  };
   const controller=createActionController({getBlock,
    authorize:sid=>ctx.auth.authenticated===true && !!ctx.auth.principal && (ctx.auth.allowed_sessions||[]).includes(sid),
-   submit:body=>ctx.http('/api/features/gu_actions/turns',{method:'POST',body}).then(receipt=>{
+   submit:body=>ctx.http('/api/features/gu_actions/turns',{method:'POST',body:enrichTurnEnvelope(body)}).then(receipt=>{
     ctx.emit('genui:action-receipt',receipt);
     if(receipt.status==='accepted') ctx.emit('chat:refresh',{session_id:body.session_id,receipt});
     return receipt;
+   },error=>{
+    if(isTurnContextError(error)||error?.status===403||error?.status===409){
+     const classified=classifyTurnContextError(error,ctx.root?.ownerDocument);
+     ctx.ui?.toast?.(classified.message);
+     ctx.emit?.('chat:turn-context-error',{session_id:body?.session_id||null,error:classified});
+    }
+    throw error;
    }),
-   lookup:body=>ctx.http('/api/features/gu_actions/status',{method:'POST',body}),
+   lookup:body=>ctx.http('/api/features/gu_actions/status',{method:'POST',body:enrichTurnEnvelope(body)}),
    writeText:text=>navigator.clipboard.writeText(text),notify:text=>ctx.ui.toast(text),
   });
-  const value={controller,store,getRecord,queues:new Map(),ready:new Set(),intents:new Map(),cancellers:new Map(),epoch:0,disposed:false};
+  value.controller=controller;
   instances.set(ctx,value);
   // Keep the existing plain-text/source tabs, but project actual commands and values.
   const originalPlain=ctx.prototype.get('guPlainText'), originalSrc=ctx.prototype.get('guSrcHTML');
@@ -51,7 +93,7 @@ export default {
   const heights=new WeakMap();
   const resize=event=>{if(resizeApp(event,ctx.root)){const f=[...ctx.root.querySelectorAll('iframe.gu-app')].find(f=>f.contentWindow===event.source);heights.set(f,f.style.height)}};
   const restore=()=>{for(const f of ctx.root.querySelectorAll('iframe.gu-app'))if(heights.has(f))f.style.height=heights.get(f)};
-  const retire=()=>{value.epoch++;for(const cancel of value.cancellers.values())cancel(Object.assign(Error('UI 身份已变化'),{code:'AUTH_RETIRED'}));value.cancellers.clear();for(const q of value.queues.values())q.queue.dispose();value.queues.clear();value.ready.clear()};
+  const retire=()=>{value.epoch++;for(const cancel of value.cancellers.values())cancel(Object.assign(Error('UI 身份已变化'),{code:'AUTH_RETIRED'}));value.cancellers.clear();for(const q of value.queues.values())q.queue.dispose();value.queues.clear();value.ready.clear();value.controlReceipts.clear();value.feedbackNotesSent.clear();value.turnContexts.clear()};
   const migrate=record=>{
    if(!draftEnabled(ctx,store))return;
    for(const b of record.blocks||[]){
@@ -74,8 +116,12 @@ export default {
   'gu-tick':(p,c)=>control(p,c,'gu-tick'),
   'gu:slider':(p,c)=>control(p,c,'gu:slider'),
   'm-copy':async(payload,ctx)=>{
-   const m=message(ctx,payload),record=state(ctx).getRecord(m.session_id,m.message_id||m.id);
-   try{await navigator.clipboard.writeText(record?recordText(record):m.text||'');ctx.ui.toast('已复制');return {status:'copied'}}
+   const d=payload.dataset||payload.element?.dataset||{};
+   if(d.sessionId&&!allowed(ctx,d.sessionId))throw Error('当前身份无权操作此会话');
+   const m=message(ctx,payload);
+   if(!allowed(ctx,m.session_id))throw Error('当前身份无权操作此会话');
+   const record=state(ctx).getRecord(m.session_id,m.message_id||m.id);
+   try{await navigator.clipboard.writeText(record?recordText(record):m.text||'');ctx.ui.toast('已复制');return {status:'copied',session_id:m.session_id,message_id:m.message_id||m.id}}
    catch(error){ctx.ui.toast('复制失败：'+error.message);throw error}
   },
  },
@@ -106,8 +152,37 @@ function lane(value,ctx,d) {
    const old=target.capture.edits.find(e=>e.name===target.name),now=current.edits.find(e=>e.name===target.name);
    if(!old||!now||JSON.stringify(old.descriptor)!==JSON.stringify(now.descriptor))throw Error('控件语义已变化');
   }
-  const targets=target.checklist?target.checklist.map((checked,index)=>({index,checked})).filter(t=>b.committed_state?.__cl?.[target.name]?.[t.index]!==t.checked):[target.value];
+  const baseRevision=entry.revision;
+  let targets;
+  if(target.checklist) {
+   targets=target.checklist.map((checked,index)=>({index,checked})).filter(t=>b.committed_state?.__cl?.[target.name]?.[t.index]!==t.checked);
+  } else if(target.act==='gu-pick'||target.act==='gu:slider') {
+   const cmpVal=target.act==='gu:slider'?Number(target.value):target.value;
+   const already=b.committed_state && Object.prototype.hasOwnProperty.call(b.committed_state,target.name) && b.committed_state[target.name]===cmpVal;
+   targets=already?[]:[target.value];
+  } else {
+   targets=[target.value];
+  }
+  const reqKey=target.requestKey||buildControlRequestKey({
+   session_id:b.session_id,
+   message_id:b.message_id,
+   block_id:b.block_id,
+   state_revision:baseRevision,
+   act:target.act||'',
+   name:target.name,
+   value:target.checklist??(target.act==='gu:slider'?Number(target.value):target.value),
+  });
   let saved={record:value.getRecord(d.sessionId,d.messageId)};
+  if(targets.length===0) {
+   if(target.capture) {
+    const record=value.getRecord(d.sessionId,b.message_id);
+    const committed={...record,blocks:record.blocks.map(item=>({...item,state:item.committed_state||item.state}))};
+    value.store.ackDraft(d.sessionId,b.message_id,d.blockId,{...target.capture,edits:target.capture.edits.filter(edit=>edit.name===target.name)},committed);
+   }
+   const unchangedReceipt={...saved,status:'unchanged',idempotent:true,session_id:b.session_id,message_id:String(b.message_id),block_id:b.block_id,state_revision:entry.revision,name:target.name,act:target.act||'',request_key:reqKey};
+   if(target.targetSig) value.controlReceipts.set(reqKey,{sig:target.targetSig,receipt:unchangedReceipt});
+   return unchangedReceipt;
+  }
   for(const wireValue of targets) {
    const expected=entry.revision;
    try {
@@ -135,7 +210,22 @@ function lane(value,ctx,d) {
    const committed={...record,blocks:record.blocks.map(item=>({...item,state:item.committed_state||item.state}))};
    value.store.ackDraft(d.sessionId,b.message_id,d.blockId,{...target.capture,edits:target.capture.edits.filter(edit=>edit.name===target.name)},committed);
   }
-  return saved;
+  const finalVal=target.checklist??(target.act==='gu:slider'?Number(target.value):target.value);
+  const enriched={...saved,session_id:b.session_id,message_id:String(b.message_id),block_id:b.block_id,state_revision:entry.revision,name:target.name,act:target.act||'',request_key:reqKey};
+  if(target.targetSig) value.controlReceipts.set(reqKey,{sig:target.targetSig,receipt:enriched});
+  ctx.emit?.('genui:control-receipt',{session_id:b.session_id,message_id:String(b.message_id),block_id:b.block_id,state_revision:entry.revision,name:target.name,act:target.act||'',value:finalVal,request_key:reqKey});
+  const fbKey=JSON.stringify([b.session_id,reqKey]);
+  if(!value.feedbackNotesSent.has(fbKey)) {
+   value.feedbackNotesSent.add(fbKey);
+   ctx.emit?.('chat:feedback-note',{
+    session_id:b.session_id,
+    message_id:String(b.message_id),
+    block_id:b.block_id,
+    request_key:reqKey,
+    summary:`${target.name}=${JSON.stringify(finalVal)} (rev ${entry.revision})`,
+   });
+  }
+  return enriched;
  }});
  value.queues.set(key,entry);return entry;
 }
@@ -145,6 +235,7 @@ async function control(payload,ctx,action) {
  const store=value.store,local=draftEnabled(ctx,store);
  const locator=d.messageId||d.presentationKey||d.streamMessageId||d.mid;d.messageId=locator;
  const epoch=value.epoch,record=value.getRecord(d.sessionId,locator);
+ if(record&&record.session_id&&record.session_id!==d.sessionId)throw Error('当前身份无权修改此会话');
  const generation=record?.content_generation;
  if(d.contentGeneration!=null && (d.contentGeneration===''||!Number.isSafeInteger(Number(d.contentGeneration))||Number(d.contentGeneration)!==generation))throw Error('控件内容代次已变化，请重新操作');
  let target=payload.value??d.v;
@@ -155,11 +246,19 @@ async function control(payload,ctx,action) {
    target={index:Number(d.i),checked:!current?.[Number(d.i)]};
   } else target=Number(d.i);
  }
+ const explicitReqKey=typeof payload.request_key==='string'&&payload.request_key.trim()?payload.request_key.trim():(typeof d.requestKey==='string'&&d.requestKey.trim()?d.requestKey.trim():null);
+ const normTarget=d.act==='gu:slider'?Number(target):target;
+ const targetSig=JSON.stringify([d.sessionId,String(record?.message_id??locator??''),d.blockId,d.act,d.name,normTarget]);
+ if(explicitReqKey && value.controlReceipts.has(explicitReqKey)) {
+  const cached=value.controlReceipts.get(explicitReqKey);
+  if(cached.sig!==targetSig) throw Object.assign(Error('控件请求幂等键冲突'),{status:409,code:'REQUEST_KEY_CONFLICT'});
+  return {...cached.receipt,idempotent:true};
+ }
  if(local)store.editControl(d.sessionId,locator,d.blockId,d.name,target);
  for(const [key,cancel]of value.cancellers)if(key.startsWith(queueKey(d)+'|'))cancel();
  const b=block(value,d);
  if(!enabled(b)||!b.message_id) {
-  if(local)return {status:'draft'};
+  if(local)return {status:'draft',session_id:d.sessionId,message_id:locator,block_id:d.blockId,request_key:explicitReqKey};
   throw Error('Core 尚未确认此 UI 块');
  }
  if(local&&d.act==='gu-tick'&&store.capabilities?.(d.sessionId)?.absoluteChecklist!==true) return {status:'draft',reason:'capability_required'};
@@ -172,7 +271,8 @@ async function control(payload,ctx,action) {
  }
  const capture=local?store.captureDraft(d.sessionId,locator,d.blockId):null;
  if(capture)entry.scheduled.set(d.name,capture.edits.find(e=>e.name===d.name)?.edit_seq);
- return entry.queue.enqueue(d.name,{name:d.name,value:target,capture,checklist:local&&d.act==='gu-tick'?capture.edits.find(e=>e.name===d.name)?.value:null},local&&d.act==='gu:slider'&&payload.event?.type!=='change'&&payload.event?.type!=='pointerup'?150:0);
+ const canonicalSig=JSON.stringify([b.session_id,String(b.message_id),b.block_id,d.act,d.name,normTarget]);
+ return entry.queue.enqueue(d.name,{name:d.name,act:d.act,value:target,requestKey:explicitReqKey,targetSig:canonicalSig,capture,checklist:local&&d.act==='gu-tick'?capture.edits.find(e=>e.name===d.name)?.value:null},local&&d.act==='gu:slider'&&payload.event?.type!=='change'&&payload.event?.type!=='pointerup'?150:0);
 }
 function persistDrafts(value,ctx,d,capture) {
  let entry=value.queues.get(queueKey(d));
@@ -182,13 +282,15 @@ function persistDrafts(value,ctx,d,capture) {
   entry ||= lane(value,ctx,d);
   if(entry.scheduled.get(edit.name)===edit.edit_seq)continue;
   entry.scheduled.set(edit.name,edit.edit_seq);
-  void entry.queue.enqueue(edit.name,{name:edit.name,value:edit.value,checklist:checklist?edit.value:null,capture}).catch(error=>ctx.ui.toast(error.message));
+  const inferredAct=checklist?'gu-tick':(typeof edit.value==='number'?'gu:slider':'gu-pick');
+  void entry.queue.enqueue(edit.name,{name:edit.name,act:inferredAct,value:edit.value,checklist:checklist?edit.value:null,capture}).catch(error=>ctx.ui.toast(error.message));
  }
  return entry;
 }
 function click(payload,ctx) {
  const value=state(ctx),d={...(payload.dataset||payload.element?.dataset||{})};
- const key=JSON.stringify([queueKey(d),d.k]);
+ const explicitReq=typeof payload.request_key==='string'&&payload.request_key.trim()?payload.request_key.trim():(typeof d.requestKey==='string'&&d.requestKey.trim()?d.requestKey.trim():'');
+ const key=JSON.stringify([queueKey(d),d.k,explicitReq]);
  if(value.intents.has(key))return value.intents.get(key);
  const promise=clickIntent(payload,ctx,value,d);
  value.intents.set(key,promise);
@@ -196,8 +298,11 @@ function click(payload,ctx) {
  return promise;
 }
 async function clickIntent(payload,ctx,value,d) {
- const initial=block(value,d),epoch=value.epoch;
+ if(!allowed(ctx,d.sessionId))throw Error('当前身份无权操作此会话');
+ const epoch=value.epoch;
  ensureLive(value,ctx,d,epoch);
+ const initial=block(value,d);
+ if(initial?.session_id && initial.session_id!==d.sessionId)throw Error('当前身份无权操作此会话');
  if(!enabled(initial))throw Error('生成尚未成功完成或 UI 校验失败');
  if(Number(d.stateRevision)!==initial.state_revision)throw Error('控件状态已更新，请使用当前按钮');
  const capture=value.store?.captureDraft?.(d.sessionId,d.messageId,d.blockId);
@@ -215,8 +320,59 @@ async function clickIntent(payload,ctx,value,d) {
   const cancelled=new Promise((resolve,reject)=>value.cancellers.set(cancelKey,error=>reject(error||Error('点击后内容或编辑已变化，请重新点击'))));
   try{await Promise.race([entry.queue.flush(),cancelled]);valid()}finally{value.cancellers.delete(cancelKey)}
  }
- const current=valid(),expected=entry?entry.revision:initial.state_revision;
+ // Flush any remaining W07 local interactive control drafts (e.g. TextInput/NumberInput/Tabs/Fold)
+ // via W07's read-only flushPendingControlState port before submitting Button.turn.
+ const controlPort=resolveControlPort(ctx,value.store);
+ let flushedPortDrafts=false;
+ if(controlPort) {
+  const preState=controlPort.getBlockState(d.messageId,d.blockId,{session_id:d.sessionId});
+  if(preState?.pending && preState?.draft_state!=null) {
+   try {
+    await controlPort.flushPendingControlState(d.messageId,d.blockId,{session_id:d.sessionId,throwOnError:true});
+    flushedPortDrafts=true;
+   } catch(error) {
+    const classified=classifyTurnContextError(error,ctx.root?.ownerDocument);
+    ctx.ui?.toast?.(classified.message);
+    ctx.emit?.('chat:turn-context-error',{session_id:d.sessionId,error:classified});
+    throw error;
+   }
+   ensureLive(value,ctx,d,epoch);
+  }
+ }
+ const current=flushedPortDrafts?block(value,d):valid();
+ if(!enabled(current)||fingerprint!==JSON.stringify([current.raw_markup,d.k]))throw Error('点击后内容或编辑已变化，请重新点击');
+ const expected=flushedPortDrafts?current.state_revision:(entry?entry.revision:initial.state_revision);
  if(current.state_revision!==expected)throw Error('控件版本发生外部变化，请重新点击');
+ const action=current.actions?.[d.k];
+ const isTurn=action && action.turn!=null && action.copy==null;
+ if(isTurn) {
+  const explicitReq=typeof payload.request_key==='string'&&payload.request_key.trim()?payload.request_key.trim():(typeof d.requestKey==='string'&&d.requestKey.trim()?d.requestKey.trim():null);
+  const reqKey=explicitReq||JSON.stringify([current.session_id,current.message_id,current.block_id,expected,d.k,'turn']);
+  const record=value.getRecord(d.sessionId,d.messageId);
+  const branchPath=payload.branch_path||d.branchPath||null;
+  const turnMode=payload.turn_mode||payload.mode||d.turnMode||'normal';
+  const built=await buildTurnContext({
+   ctx,
+   session_id:current.session_id,
+   branch_path:branchPath,
+   mode:turnMode,
+   request_key:reqKey,
+   objects:Array.isArray(payload.objects)?payload.objects:[],
+   origin:{
+    session_id:current.session_id,
+    ...(branchPath?{branch_path:branchPath}:{}),
+    message_id:String(current.message_id),
+    block_id:String(current.block_id),
+    expected_state_revision:expected,
+    ...(Number.isInteger(record?.content_generation)?{content_generation:record.content_generation}:{}),
+    request_key:reqKey,
+   },
+   port:controlPort,
+   flushControls:false,
+   strictObjects:true,
+  });
+  value.turnContexts.set(reqKey,snapshotTurnContext(built));
+ }
  const receipt=await value.controller.click({...payload,dataset:{...d,stateRevision:String(expected)}});
  if(receipt?.status==='copied')ctx.emit('genui:action-receipt',receipt);
  if(['unknown','sending','pending','not_found'].includes(receipt?.status))ctx.ui.toast('发送结果尚未确认，请核对原会话历史；不会自动重发');

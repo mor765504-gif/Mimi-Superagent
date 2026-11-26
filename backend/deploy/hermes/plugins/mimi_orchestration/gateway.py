@@ -51,6 +51,10 @@ NODE = {
         'retry_policy_ref': {'type': 'string', 'description': 'Existing native retry policy reference; omit to inherit the current native policy. No extra retry loop.'},
         'priority': {'type': 'integer', 'description': 'Optional scheduling priority; does not expand resource or tool authority.'},
         'deadline': {'type': 'number', 'description': 'Optional epoch timestamp deadline; preserved across restart/recovery and never extended.'},
+        'parent_task_id': {'type': 'string', 'minLength': 1, 'description': 'Optional parent task_id or node_key in the same plan for task tree lineage.'},
+        'environment_id': {'type': 'string', 'minLength': 1, 'description': 'Optional explicit Seam-4 environment_id bound to this task.'},
+        'node_id': {'type': 'string', 'minLength': 1, 'description': 'Optional explicit execution node_id bound to this task.'},
+        'window_id': {'type': 'string', 'minLength': 1, 'description': 'Optional explicit GUI/browser window_id bound to this task.'},
     }, 'required': ['node_key', 'goal', 'context_refs', 'result_rule', 'execution_profile_ref', 'environment_ref', 'resource_claims'],
     'additionalProperties': False,
 }
@@ -370,13 +374,14 @@ class HostPolicy:
         capacities = settings.get('resource_capacities', {})
         if not capacities or any(not isinstance(v, int) or isinstance(v, bool) or v < 1 for v in capacities.values()):
             return None, 'WAIT_RESOURCE'
-        return (turn, parent, settings, context, rule, capacities, str(Path(cwd).resolve())), None
+        env_meta = {k: env[k] for k in ('environment_id', 'node_id', 'window_id') if isinstance(env.get(k), str) and env[k].strip()}
+        return (turn, parent, settings, context, rule, capacities, str(Path(cwd).resolve()), env_meta), None
 
     def _resolve(self, task):
         resolved, reason = self._resolve_common(task)
         if reason:
             return None, reason
-        turn, parent, settings, context, rule, capacities, cwd = resolved
+        turn, parent, settings, context, rule, capacities, cwd, env_meta = resolved
         # An external profile is never a fallback to native model execution.
         if rule.get('executor_ref') is not None:
             return None, 'WAIT_CAPABILITY'
@@ -390,7 +395,7 @@ class HostPolicy:
         capacity = cfg.get('max_concurrent_children')
         if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity < 1:
             return None, 'WAIT_RESOURCE'
-        return (turn, parent, cfg, capacity, capacities, context), None
+        return (turn, parent, cfg, capacity, capacities, context, env_meta), None
 
     def _current_external_scope(self, binding, executor_ref):
         bound = self.parents.get((binding.get('principal_ref'), binding.get('scope_ref')))
@@ -411,11 +416,21 @@ class HostPolicy:
         except Exception:
             return False
 
-    def _external_binding(self, task, resolved):
-        turn, parent, settings, context, rule, capacities, cwd = resolved
+    def _external_profile(self, name):
         catalog = getattr(self.runner, '_mimi_execution_catalog', None)
+        if catalog is None or not isinstance(name, str) or not name:
+            return None
+        profile = getattr(catalog, 'processes', {}).get(name)
+        if profile is not None:
+            return profile
+        return getattr(catalog, 'oar', {}).get(name)
+
+    def _external_binding(self, task, resolved):
+        turn, parent, settings, context, rule, capacities, cwd, env_meta = resolved
+        from .contracts import ContractError, sanitize_seat_id, validate_mcp_tool_scopes, validate_session_id
+        from .execution_port import ScopedMcpBridge
         name = rule.get('executor_ref')
-        profile = catalog.processes.get(name) if catalog is not None else None
+        profile = self._external_profile(name)
         if profile is None:
             return {'status': 'WAIT_CAPABILITY'}
         if profile.cwd != cwd:
@@ -425,7 +440,57 @@ class HostPolicy:
             return {'status': 'WAIT_RESOURCE'}
         value = dict(profile.descriptor(), ui26_turn_ref=task.get('ui26_turn_ref'),
                      resource_claims=dict(claims), resource_capacities=dict(capacities),
-                     native_session_key=turn.session_key, native_profile_ref=_profile_name(turn.source))
+                     native_session_key=turn.session_key, native_profile_ref=_profile_name(turn.source),
+                     **env_meta)
+        if task.get('seat_id') is not None:
+            try:
+                value['seat_id'] = sanitize_seat_id(task['seat_id'])
+            except ContractError:
+                return {'status': 'WAIT_CAPABILITY'}
+        raw_sid = (
+            task.get('resume_session_id')
+            if task.get('resume_session_id') is not None
+            else task.get('external_session_id')
+        )
+        if raw_sid is not None or task.get('resume_required') is True:
+            caps = profile.capabilities()
+            if not caps.get('resume'):
+                return {'status': 'WAIT_CAPABILITY'}
+            if raw_sid is None:
+                return {'status': 'WAIT_CAPABILITY'}
+            try:
+                value['external_session_id'] = validate_session_id(raw_sid)
+            except ContractError:
+                return {'status': 'WAIT_CAPABILITY'}
+            if task.get('resume_required') is True:
+                value['resume_required'] = True
+        profile_scopes = getattr(profile, 'mcp_tool_scopes', ())
+        if profile_scopes:
+            req_scopes = task.get('mcp_tool_scopes')
+            if req_scopes is not None:
+                try:
+                    scopes = validate_mcp_tool_scopes(req_scopes)
+                except ContractError:
+                    return {'status': 'WAIT_CAPABILITY'}
+                if not set(scopes) <= set(profile_scopes):
+                    return {'status': 'WAIT_CAPABILITY'}
+            else:
+                scopes = profile_scopes
+            value['mcp_tool_scopes'] = list(scopes)
+            mcp_bridge = getattr(self.runner, '_mimi_plugin_chat_tool_bridge', None)
+            host_identity = getattr(self.runner, '_mimi_plugin_host_identity', None)
+            if mcp_bridge is not None and host_identity is not None:
+                listed = ScopedMcpBridge(
+                    mcp_bridge,
+                    host_identity,
+                    scopes,
+                    session_id=turn.session_key,
+                    run_id=task.get('task_id'),
+                ).list_scoped_tools()
+                if listed.get('ok'):
+                    value['mcp_tools'] = listed['tools']
+        elif task.get('mcp_tool_scopes'):
+            return {'status': 'WAIT_CAPABILITY'}
         if not self._current_external_scope(dict(task, **value), name):
             return {'status': 'WAIT_CAPABILITY'}
         return value
@@ -436,9 +501,27 @@ class HostPolicy:
         if reason or resolved[4].get('executor_ref') != executor_ref:
             return False
         value = self._external_binding(binding, resolved)
-        return ('status' not in value and all(binding.get(k) == value[k] for k in
-            ('backend_kind', 'executor_ref', 'executor_revision', 'execution_kind',
-             'native_session_key', 'native_profile_ref')))
+        if 'status' in value:
+            return False
+        pinned_keys = (
+            'backend_kind', 'executor_ref', 'executor_revision', 'execution_kind',
+            'native_session_key', 'native_profile_ref',
+        )
+        if not all(binding.get(k) == value[k] for k in pinned_keys):
+            return False
+        if value.get('backend_kind') == 'oar' and binding.get('oar_runtime') != value.get('oar_runtime'):
+            return False
+        allowed_scopes = set(value.get('mcp_tool_scopes', ()))
+        requested_scopes = set(binding.get('mcp_tool_scopes', ()))
+        if not requested_scopes <= allowed_scopes:
+            return False
+        return True
+
+    def authorize_oar(self, binding, action, details):
+        executor_ref = (binding or {}).get('executor_ref')
+        if not isinstance(executor_ref, str) or not executor_ref:
+            return False
+        return self.authorize_external(binding, executor_ref)
 
     def authorize_inference(self, binding, executor_ref):
         catalog = getattr(self.runner, '_mimi_execution_catalog', None)
@@ -454,7 +537,7 @@ class HostPolicy:
         resolved, reason = self._resolve(task)
         if reason:
             return {'status': reason}
-        return {'ui26_turn_ref': task.get('ui26_turn_ref'), 'resource_capacities': dict(resolved[4]), 'native_session_key': resolved[0].session_key, 'native_profile_ref': _profile_name(resolved[0].source)}
+        return {'ui26_turn_ref': task.get('ui26_turn_ref'), 'resource_capacities': dict(resolved[4]), 'native_session_key': resolved[0].session_key, 'native_profile_ref': _profile_name(resolved[0].source), **resolved[6]}
 
     def read_native_receipt(self, binding, delegation_id):
         # Source locator was injected by this host, never supplied by tool JSON.
@@ -482,7 +565,7 @@ class HostPolicy:
         resolved, reason = self._resolve(binding)
         if reason:
             raise ValueError(reason)
-        turn, parent, cfg, capacity, _, context = resolved
+        turn, parent, cfg, capacity, _, context, _env_meta = resolved
         ref = binding.get('ui26_turn_ref')
         recovery = binding.get('recovery_context')
         refs = binding.get('context_refs', [])
@@ -577,22 +660,58 @@ async def start_gateway(runner):
         input_bridge.read_events = adapter.read_events
     adapter.input_adapter = input_bridge
     bridge.input_bridge = input_bridge
+    from .execution_port import WorkdirLeaseRegistry
     from .executor_router import ExecutorRouter
+    from .oar_adapter import OarExecutorAdapter
     from .process_bridge import ProcessBridge
     catalog = getattr(runner, '_mimi_execution_catalog', None)
+    workdir_leases = getattr(runner, '_mimi_workdir_leases', None)
+    if workdir_leases is None:
+        workdir_leases = WorkdirLeaseRegistry()
+        runner._mimi_workdir_leases = workdir_leases
+    mcp_bridge = getattr(runner, '_mimi_plugin_chat_tool_bridge', None)
     process_bridge = getattr(runner, '_mimi_process_bridge', None)
     process_adapter = None
     if process_bridge is not None or (catalog is not None and catalog.processes):
         if process_bridge is None:
-            process_bridge = ProcessBridge(loop, catalog.processes, policy.authorize_external)
+            process_bridge = ProcessBridge(
+                loop, catalog.processes, policy.authorize_external,
+                workdir_leases=workdir_leases, mcp_bridge=mcp_bridge,
+            )
             runner._mimi_process_bridge = process_bridge
         else:
             # Keep live handles across writer takeover; never silently rebind argv.
             process_bridge.authorize = policy.authorize_external
+            process_bridge.workdir_leases = workdir_leases
+            process_bridge.mcp_bridge = mcp_bridge
         process_adapter = NativeExecutor(host_db._conn, process_bridge, runtime.record_native_event,
                                          input_adapter=process_bridge, lock=host_db._lock)
+    oar_profiles = getattr(catalog, 'oar', None) if catalog is not None else None
+    oar_adapter = getattr(runner, '_mimi_oar_adapter', None)
+    if oar_adapter is not None or oar_profiles:
+        if oar_adapter is None:
+            oar_adapter = OarExecutorAdapter(
+                connection=host_db._conn,
+                store=store,
+                lock=host_db._lock,
+                profiles=oar_profiles,
+                authorize=policy.authorize_oar,
+                record_native_event=runtime.record_native_event,
+                workdir_leases=workdir_leases,
+                mcp_bridge=mcp_bridge,
+            )
+            runner._mimi_oar_adapter = oar_adapter
+        else:
+            # Retain live OAR session records and leases across same-host writer takeover.
+            oar_adapter.connection = host_db._conn
+            oar_adapter.store = store
+            oar_adapter.lock = host_db._lock
+            oar_adapter.authorize = policy.authorize_oar
+            oar_adapter.record_native_event = runtime.record_native_event
+            oar_adapter.workdir_leases = workdir_leases
+            oar_adapter.mcp_bridge = mcp_bridge
     runner._mimi_inference_ports = catalog.inference_ports(policy.authorize_inference) if catalog else {}
-    runtime.adapter = ExecutorRouter(store, adapter, process_adapter)
+    runtime.adapter = ExecutorRouter(store, adapter, process_adapter, oar_adapter)
     policy.runtime = runtime
     await policy.restore_accepted(store)
     await adapter.replay_events()

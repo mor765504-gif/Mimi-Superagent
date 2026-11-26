@@ -4,6 +4,13 @@ import { createRuntime } from './runtime.js';
 import { mountPrototype } from './prototype.js';
 import { createEnterpriseSurface } from './enterprise-surface.js';
 import { mountCapabilityCenter } from './capability-center.js';
+import pluginAppsFeature from '../features/plugin_apps/index.js';
+import { resolveIcon } from '../shared/icons/resolve.js';
+import { renderActivityGroup } from '../shared/activity/index.js';
+import { renderImage, renderMediaList, renderGallery, bindMediaInteractions } from '../shared/genui/media/index.js';
+import { renderArtifactCard, renderGithubCard, renderAppArtifact, bindArtifactActions } from '../shared/genui/artifacts/index.js';
+import { renderToolTemplate, mapToolResultToTemplate, supportedTemplates, toPlainText, bindTemplateActions } from '../shared/genui/templates/index.js';
+import { renderInlineCite, renderSourcesPanel, openImageLightbox, bindResearchInteractions } from '../shared/genui/research/index.js';
 import { featureEntries, bootstrap } from './feature-registry.generated.js';
 
 const root = document.querySelector('#app');
@@ -35,12 +42,30 @@ try {
   const context = await http('/api/context');
   if(!context.auth?.authenticated && !context.fixture)throw Object.assign(Error('需要可信身份'),{code:'AUTH_REQUIRED'});
   overview.status(context.fixture ? 'fixture' : 'candidate');
+  const genuiLeaves = Object.freeze({
+    media: Object.freeze({ renderImage, renderMediaList, renderGallery, bindMediaInteractions }),
+    artifacts: Object.freeze({ renderArtifactCard, renderGithubCard, renderAppArtifact, bindArtifactActions }),
+    templates: Object.freeze({ renderToolTemplate, mapToolResultToTemplate, supportedTemplates, toPlainText, bindTemplateActions }),
+    research: Object.freeze({ renderInlineCite, renderSourcesPanel, openImageLightbox, bindResearchInteractions }),
+  });
   const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true, entries:featureEntries, hostFeatures:context.features || [], genuiFlags:context.genui_flags,
     onAuthRetired(){document.querySelector('#menu')?.replaceChildren();showRecovery('auth');},
-    ui: { toast, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
-  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, capabilityCenter = null, browserHandoff = null;
-  addEventListener('pagehide', () => { stopped = true; offScope(); offHandoffDemand(); capabilityCenter?.dispose?.(); browserHandoff?.dispose?.(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
-  runtime.ctx.on('auth:retired',()=>{stopped=true;offScope();offHandoffDemand();capabilityCenter?.dispose?.();browserHandoff?.dispose?.();stopEnterprise();stopSurface();});
+    ui: { toast, activityRenderer: { renderActivityGroup, resolveIcon }, genuiLeaves, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
+  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, offFollowup = () => {}, stopPluginApps = null, capabilityCenter = null, browserHandoff = null;
+  offFollowup = runtime.ctx.on('mimi:evidence-followup', detail => {
+    if (stopped || !detail) return;
+    const hint = typeof detail.prompt_hint === 'string' && detail.prompt_hint.trim()
+      ? detail.prompt_hint.trim()
+      : (detail.entity ? `继续了解 ${detail.entity}` : '');
+    const inputEl = root.querySelector('#input');
+    if (hint && inputEl) {
+      inputEl.value = inputEl.value.trim() ? `${inputEl.value.trimEnd()}\n${hint}` : hint;
+      runtime.ctx.prototype.call('grow');
+      inputEl.focus?.();
+    }
+  });
+  addEventListener('pagehide', () => { stopped = true; offScope(); offHandoffDemand(); offFollowup(); stopPluginApps?.(); capabilityCenter?.dispose?.(); browserHandoff?.dispose?.(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
+  runtime.ctx.on('auth:retired',()=>{stopped=true;offScope();offHandoffDemand();offFollowup();stopPluginApps?.();capabilityCenter?.dispose?.();browserHandoff?.dispose?.();stopEnterprise();stopSurface();});
   runtime.ctx.on('auth:stale',()=>{
     let bar=document.querySelector('#authority-stale');if(bar)return;
     bar=document.createElement('div');bar.id='authority-stale';bar.className='authority-stale';bar.setAttribute('role','alert');
@@ -67,6 +92,14 @@ try {
   };
   stopSurface = createEnterpriseSurface(runtime.ctx,{open,close(){retire();demand=null;}});
   capabilityCenter = mountCapabilityCenter(runtime.ctx);
+  stopPluginApps = pluginAppsFeature.mount({
+    root,
+    doc: document,
+    http,
+    on: runtime.ctx.on,
+    emit: runtime.ctx.emit,
+    identity: context.auth,
+  });
   let browserHandoffPromise = null;
   const pendingHandoffs = [];
   offHandoffDemand = runtime.ctx.on('browser:handoff', payload => {
@@ -109,7 +142,7 @@ try {
   if(!stopped)await runtime.ctx.dispatch('chat:restore-selection');
   if (stopped) throw Object.assign(new Error('runtime disposed'), {code:'RUNTIME_DISPOSED'});
   // Deliberate public integration port for producers and isolated browser tests.
-  window.ui26 = Object.freeze({ ctx: runtime.ctx, get mounted(){return [...runtime.mounted];}, inspect:runtime.inspect, ensure:runtime.ensure, activate:open, deactivate:()=>{retire();demand=null;}, entries:featureEntries.map(({load,...entry})=>entry), failed, ready: true });
+  window.ui26 = Object.freeze({ ctx: runtime.ctx, get mounted(){return [...runtime.mounted];}, inspect:runtime.inspect, ensure:runtime.ensure, activate:open, deactivate:()=>{retire();demand=null;}, entries:featureEntries.map(({load,...entry})=>entry), failed, pluginApps: stopPluginApps ? Object.freeze({ mountApp: stopPluginApps.mountApp, activityBridge: stopPluginApps.activityBridge }) : null, ready: true });
 
   // A trusted host that changes enterprise identity in-place must signal this
   // after changing its binding. Retire all old consumers synchronously.

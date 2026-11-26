@@ -17,16 +17,40 @@ export function present(status) {
 }
 
 function paint(ctx, body) {
+  if (ctx.prototype.get?.('panelSub') === 'memory') return;
   const s = state(ctx);
-  if (body?.ownerDocument?.createElement && !body.querySelector?.('[data-connections-cap-entry]')) {
+  const doc = body?.ownerDocument || ctx.root?.ownerDocument || globalThis.document;
+  if (doc?.createElement && !body.querySelector?.('[data-connections-cap-entry]')) {
     const firstOpt = body.querySelector?.('.opt');
     if (firstOpt?.parentNode) {
-      const capEntry = body.ownerDocument.createElement('div');
+      const capEntry = doc.createElement('div');
       capEntry.className = 'opt';
       capEntry.dataset.connectionsCapEntry = '';
       capEntry.innerHTML = `<span class="t"><b>${say('能力目录与认证队列', 'Capability Catalog & Auth Queue')}</b><span>${say('国内 / 国际双预设 · 五列快选与恢复', 'CN / Global presets · 5-column quick select')}</span></span><button type="button" class="mini" data-open-capabilities>${say('打开能力中心', 'Capabilities')}</button>`;
       firstOpt.parentNode.insertBefore(capEntry, firstOpt);
     }
+  } else if (body.querySelector?.('[data-connections-cap-entry]')) {
+    const capEntry = body.querySelector('[data-connections-cap-entry]');
+    const title = capEntry.querySelector('.t b'), desc = capEntry.querySelector('.t span'), btn = capEntry.querySelector('[data-open-capabilities]');
+    if (title) title.textContent = say('能力目录与认证队列', 'Capability Catalog & Auth Queue');
+    if (desc) desc.textContent = say('国内 / 国际双预设 · 五列快选与恢复', 'CN / Global presets · 5-column quick select');
+    if (btn) btn.textContent = say('打开能力中心', 'Capabilities');
+  }
+  if (doc?.createElement && !body.querySelector?.('[data-connections-usage-entry]')) {
+    const capEntry = body.querySelector?.('[data-connections-cap-entry]') || body.querySelector?.('.opt');
+    if (capEntry?.parentNode) {
+      const usageEntry = doc.createElement('div');
+      usageEntry.className = 'opt';
+      usageEntry.dataset.connectionsUsageEntry = '';
+      usageEntry.innerHTML = `<span class="t"><b>${say('真实用量与号池额度', 'Usage & Quota Readback')}</b><span>${say('仅显示宿主实测与账本回读，缺失保持未知', 'Observed ledger & quota readback only; missing values stay unknown')}</span></span><button type="button" class="mini" data-act="pools">${say('查看用量与额度', 'Usage & quota')}</button>`;
+      capEntry.after ? capEntry.after(usageEntry) : capEntry.parentNode.insertBefore(usageEntry, capEntry.nextSibling);
+    }
+  } else if (body.querySelector?.('[data-connections-usage-entry]')) {
+    const usageEntry = body.querySelector('[data-connections-usage-entry]');
+    const title = usageEntry.querySelector('.t b'), desc = usageEntry.querySelector('.t span'), btn = usageEntry.querySelector('[data-act="pools"]');
+    if (title) title.textContent = say('真实用量与号池额度', 'Usage & Quota Readback');
+    if (desc) desc.textContent = say('仅显示宿主实测与账本回读，缺失保持未知', 'Observed ledger & quota readback only; missing values stay unknown');
+    if (btn) btn.textContent = say('查看用量与额度', 'Usage & quota');
   }
   for (const button of body.querySelectorAll('button[data-act="connect"]')) {
     const source = SOURCE_ROWS[button.dataset.id];
@@ -35,7 +59,7 @@ function paint(ctx, body) {
     const row = button.closest('.opt');
     if (!row) continue;
     const text = row.querySelector('.t');
-    const facts = text.querySelector('[data-connections-facts]') || document.createElement('span');
+    const facts = text.querySelector('[data-connections-facts]') || doc.createElement('span');
     facts.dataset.connectionsFacts = source;
     const reason = s.error || status?.last_action_error || status?.reason;
     facts.textContent = `${present(status)}${reason ? ` · ${reason}` : ''}`;
@@ -43,22 +67,28 @@ function paint(ctx, body) {
     if (!facts.isConnected) text.append(facts);
     const target = status?.binding_target || status?.observed_target;
     if (target) {
-      const binding = text.querySelector('[data-connections-binding]') || document.createElement('span');
+      const binding = text.querySelector('[data-connections-binding]') || doc.createElement('span');
       binding.dataset.connectionsBinding = '';
       binding.textContent = `${say('绑定', 'Binding')}: ${target} · ${status.activation_scope || 'core_binding'}`;
       if (!binding.isConnected) text.append(binding);
+    } else {
+      text.querySelector('[data-connections-binding]')?.remove();
     }
     if (status?.last_verified) {
-      const time = text.querySelector('[data-connections-time]') || document.createElement('span');
+      const time = text.querySelector('[data-connections-time]') || doc.createElement('span');
       time.dataset.connectionsTime = '';
       time.textContent = `${say('来源观察', 'Last observed')}: ${status.last_verified}${status.fresh === false ? ` · ${say('已过期', 'Stale')}` : ''}`;
       if (!time.isConnected) text.append(time);
+    } else {
+      text.querySelector('[data-connections-time]')?.remove();
     }
     if (status?.next_action) {
-      const repair = text.querySelector('[data-connections-repair]') || document.createElement('span');
+      const repair = text.querySelector('[data-connections-repair]') || doc.createElement('span');
       repair.dataset.connectionsRepair = '';
       repair.textContent = status.next_action;
       if (!repair.isConnected) text.append(repair);
+    } else {
+      text.querySelector('[data-connections-repair]')?.remove();
     }
     button.classList.toggle('on', status?.full_ready === true);
     button.dataset.operation = request?.operation || (status?.enabled === true ? 'disconnect' : 'connect');
@@ -66,14 +96,17 @@ function paint(ctx, body) {
     button.setAttribute('aria-label', `${button.textContent} ${source}`);
     button.setAttribute('aria-busy', String(Boolean(pending)));
     button.disabled = Boolean(pending); // Only while that exact action is in flight.
-    const refresh = row.querySelector('[data-act="connections-refresh"]') || document.createElement('button');
+    const refresh = row.querySelector('[data-act="connections-refresh"]') || doc.createElement('button');
     refresh.className = 'mini'; refresh.dataset.act = 'connections-refresh';
     refresh.dataset.id = button.dataset.id; refresh.textContent = say('回读', 'Refresh');
     if (!refresh.isConnected) row.append(refresh);
   }
 }
 
-function refreshPanel(ctx) { ctx.prototype.call('renderPanel'); }
+function refreshPanel(ctx) {
+  const sub = ctx.prototype.get?.('panelSub');
+  if (typeof sub !== 'string' || sub === '' || sub === 'settings') ctx.prototype.call('renderPanel');
+}
 
 export async function load(ctx) {
   const s = state(ctx);
@@ -100,9 +133,12 @@ export async function load(ctx) {
   return s.loading;
 }
 
+const KNOWN_SOURCES = new Set(Object.values(SOURCE_ROWS));
+
 export async function connect(payload, ctx) {
   const s = state(ctx), id = payload.id ?? payload.args?.[0];
-  const source = SOURCE_ROWS[id];
+  const candidate = payload.source ?? id;
+  const source = SOURCE_ROWS[id] || (KNOWN_SOURCES.has(candidate) ? candidate : null);
   if (!source) throw new Error('未知连接来源');
   if (s.pending.get(source)?.running) return s.pending.get(source).promise;
   let status = s.sources.get(source);
@@ -156,7 +192,20 @@ export default {
     for (const row of rows) row.on = false;
     const renderer = body => { original(body); paint(ctx, body); };
     ctx.prototype.set('settingsPanel', renderer);
-    const stop = ctx.on('connections:reload', () => { void load(ctx).catch(error => ctx.ui.toast(error.message)); });
+    const invalidate = reason => {
+      const s = state(ctx);
+      s.error = reason;
+      s.sources = new Map([...s.sources].map(([key, row]) => [key, {...row,
+        healthy: null, full_ready: false, executable: false, fresh: false}]));
+      if (reason === 'AUTH_RETIRED') s.pending.clear();
+      for (const row of ctx.prototype.get('CONNECT')) row.on = false;
+      refreshPanel(ctx);
+    };
+    const stops = [
+      ctx.on('connections:reload', () => { void load(ctx).catch(error => ctx.ui.toast(error.message)); }),
+      ctx.on('auth:stale', () => invalidate('AUTH_REQUIRED')),
+      ctx.on('auth:retired', () => invalidate('AUTH_RETIRED')),
+    ];
     const doc = ctx.root.ownerDocument;
     const localeChanged = () => { const body = ctx.slots['p-body']; if (body) paint(ctx, body); };
     doc?.addEventListener?.('mimi:language', localeChanged);
@@ -166,7 +215,7 @@ export default {
     // Mount stays installed on unavailable upstream; buttons remain real actions.
     await load(ctx).catch(error => ctx.ui.toast(error.message));
     return () => {
-      stop();
+      stops.forEach(fn => fn?.());
       doc?.removeEventListener?.('mimi:language', localeChanged);
       clearInterval(timer);
       if (ctx.prototype.get('settingsPanel') === renderer) ctx.prototype.set('settingsPanel', original);

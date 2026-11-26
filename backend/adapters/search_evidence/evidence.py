@@ -249,3 +249,80 @@ def assess_citation_readback(pack, *, url=None, quote=None, keep_params=()):
         'gaps': list(pack.missing_items),
         'conflicts': list(relevant_conflicts),
     }
+
+
+def bind_evidence_pack_refs(pack, *, scope, registry=None):
+    """Bind verified EvidencePack items into scoped `evd:` / `src:` refs.
+
+    Verified/extracted body-read items receive `evd:<12hex>` claim citations;
+    `body_unread` gaps remain `discovered` `src:<12hex>` candidates and are
+    NEVER promoted to verified evidence refs.
+    """
+    from .ref_binding import ScopedRefRegistry, _DEFAULT_REGISTRY
+
+    if isinstance(pack, Mapping):
+        pack = EvidencePack.from_dict(dict(pack))
+    elif not isinstance(pack, EvidencePack):
+        raise ValueError('invalid_evidence_pack')
+
+    target = _DEFAULT_REGISTRY if registry is None else registry
+    if not isinstance(target, ScopedRefRegistry):
+        raise ValueError('invalid_ref_registry')
+
+    conflicted_urls = {
+        c.get('canonical_url') for c in pack.conflicts
+        if isinstance(c, Mapping) and isinstance(c.get('canonical_url'), str)
+    }
+    coverage_status = pack.coverage.get('status', 'unknown')
+
+    evidence_refs = []
+    source_refs = []
+    seen_sources = set()
+    for item in pack.items:
+        item_url = item.material_ref.source_ref.get('url')
+        try:
+            canon = canonical_url(item_url) if isinstance(item_url, str) else None
+        except ValueError:
+            canon = None
+        is_conflicted = canon in conflicted_urls
+        if is_conflicted:
+            depth = 'extracted'
+            support = 'conflicted'
+        elif coverage_status == 'complete' and not pack.missing_items and not pack.conflicts:
+            depth = 'verified'
+            support = 'verified_full'
+        else:
+            depth = 'verified'
+            support = 'verified_partial'
+        ev_rec = target.issue_evidence_ref(item, scope=scope, read_depth=depth, claim_support=support)
+        evidence_refs.append(ev_rec)
+        if ev_rec['source_ref'] not in seen_sources:
+            seen_sources.add(ev_rec['source_ref'])
+            src_rec = target.resolve_ref(ev_rec['source_ref'], scope=scope)
+            if src_rec is not None:
+                source_refs.append(src_rec)
+
+    candidate_refs = []
+    for gap in pack.missing_items:
+        if not isinstance(gap, Mapping) or gap.get('code') != 'body_unread':
+            continue
+        gap_url = (gap.get('source_ref') or {}).get('url')
+        if not isinstance(gap_url, str):
+            continue
+        try:
+            cand_rec = target.issue_source_ref(
+                {'source_url': gap_url, 'provider': 'evidence_gap'},
+                scope=scope,
+                read_depth='discovered',
+            )
+            if cand_rec['ref'] not in seen_sources:
+                candidate_refs.append(cand_rec)
+        except ValueError:
+            continue
+
+    return {
+        'evidence_refs': evidence_refs,
+        'source_refs': source_refs,
+        'candidate_refs': candidate_refs,
+        'coverage': dict(pack.coverage),
+    }

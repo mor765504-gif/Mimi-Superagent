@@ -112,4 +112,37 @@ print(shlex.join([sys.argv[1], '-m', 'pip', 'install', '-r', sys.argv[2], '-r', 
 PYRETRY
   exit 1
 fi
+# Deliver pinned Cua Driver into Mimi's isolated runtime without manual PATH edits.
+if [ "${MIMI_SKIP_CUA_DRIVER:-0}" != "1" ] && [ -f "$BACKEND/deploy/mimi_cli/cua_driver_bundle.py" ]; then
+  set -- -m deploy.mimi_cli.cua_driver_bundle install --runtime-root "$MIMI_ROOT/runtime"
+  if [ -n "${MIMI_CUA_DRIVER_ARCHIVE:-}" ]; then
+    case "$MIMI_CUA_DRIVER_ARCHIVE" in /*) ;; *) echo 'MIMI_CUA_DRIVER_ARCHIVE must be an absolute path.' >&2; exit 2;; esac
+    [ -f "$MIMI_CUA_DRIVER_ARCHIVE" ] || { echo 'Local Cua Driver archive not found.' >&2; exit 1; }
+    set -- "$@" --archive "$MIMI_CUA_DRIVER_ARCHIVE"
+  fi
+  if [ -n "${MIMI_CUA_DRIVER_EXPECTED_SHA256:-}" ]; then
+    set -- "$@" --expected-sha256 "$MIMI_CUA_DRIVER_EXPECTED_SHA256"
+  fi
+  if [ "${MIMI_CUA_DRIVER_ALLOW_UNSIGNED_TEST:-0}" = "1" ]; then
+    set -- "$@" --allow-unsigned-test
+  fi
+  if ! PYTHONPATH="$BACKEND:$BACKEND/core" "$MIMI_ROOT/runtime/bin/python3" "$@" >/dev/null; then
+    echo "Cua Driver installation failed. Check network or local archive, then rerun the command printed below." >&2
+    "$MIMI_ROOT/runtime/bin/python3" - "$MIMI_ROOT/runtime/bin/python3" "$BACKEND" "$@" <<'PYCUARETRY' >&2
+import shlex, sys
+py, backend, rest = sys.argv[1], sys.argv[2], sys.argv[3:]
+print(f"PYTHONPATH={shlex.quote(backend + ':' + backend + '/core')} " + shlex.join([py, *rest]))
+PYCUARETRY
+    exit 1
+  fi
+  TOOLS_HELPER=""
+  if [ -f "$SOURCE/mac/tools.py" ]; then
+    TOOLS_HELPER="$SOURCE/mac/tools.py"
+  elif [ -f "$(dirname "$0")/tools.py" ]; then
+    TOOLS_HELPER="$(dirname "$0")/tools.py"
+  fi
+  if [ -n "$TOOLS_HELPER" ] && [ -x "$MIMI_ROOT/runtime/bin/cua-driver" ]; then
+    "$MIMI_ROOT/runtime/bin/python3" "$TOOLS_HELPER" --home "$MIMI_ROOT" configure --tool "cua-driver=$MIMI_ROOT/runtime/bin/cua-driver" >/dev/null 2>&1 || true
+  fi
+fi
 printf '%s\n' 'Mimi setup complete. Open Mimi and configure your provider and model.'

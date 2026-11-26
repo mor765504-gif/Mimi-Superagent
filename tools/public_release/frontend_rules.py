@@ -70,6 +70,8 @@ def include(path: str) -> bool:
     if path in ROOT_FILES | CONTRACT_FILES | TOOL_FILES | TEST_FILES | {"docs/worklines/index.json", "contracts/common/feature-lifecycle.json"}:
         return True
     if path.startswith("web/"):
+        if path.startswith("web/assets/icons/") and p.suffix == ".svg":
+            return True
         return p.suffix in {".js", ".mjs", ".css", ".png", ".json"}
     if p.parent.as_posix() in {"tests/integration/i0", "tests/features/mcp_lifecycle", "tests/features/meeting_authority", "tests/integration/ui26", "tests/integration/fixtures"}:
         if p.suffix in {".py", ".mjs"}:
@@ -212,8 +214,8 @@ def transform(path: str, text: str) -> str:
         # intervening incremental-rendering dispatch must survive byte-for-byte.
         current_greeting = """ const ms=THREADS[view]||[];
  if(!ctx.fixture&&ctx.genuiFlags?.incremental_rendering&&ms.every(m=>m.presentation_key||m.local_key)){reconcileThreadMessages(ms);return;}
- let h=view==='mimi'?`<div class="hero">${dango('idle',104,96)}<b>${esc(L('秘秘','Mimi'))}</b><span></span></div>`:'', last=null;"""
-        native_greeting = """else if(!hero){const welcome=doc.createElement('div');welcome.className='hero';welcome.innerHTML=`${dango('idle',104,96)}<b>秘秘</b><span></span>`;thread.append(welcome);}"""
+ let h=view==='mimi'?`<div class="hero">${heroGreeting()}</div>`:'', last=null;"""
+        native_greeting = """else if(!hero){const welcome=doc.createElement('div');welcome.className='hero';welcome.innerHTML=`<b>秘秘</b><span></span>`;thread.append(welcome);}"""
         if text.count(current_greeting) == 1 and text.count(native_greeting) == 1:
             if re.search(legacy_greeting, text):
                 raise ValueError("frontend-display-profile-shape-changed")

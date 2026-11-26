@@ -399,6 +399,30 @@ def binary_approvals(policy):
 
 BRAND_ASSETS = frozenset("frontend/web/assets/mimi/" + n + ".png" for n in
     ("body", "default", "finance", "fix", "law", "lit", "report", "search", "sec", "workshop"))
+ICON_SVG_PREFIX = "frontend/web/assets/icons/"
+_UNSAFE_ICON_SVG_RE = re.compile(
+    r"<\s*(?:script|foreignObject|iframe|object|embed|link|meta)\b"
+    r"|\son[a-z0-9_-]+\s*="
+    r"|javascript:"
+    r"|vbscript:"
+    r"|data\s*:\s*text/html"
+    r"|expression\s*\("
+    r"|<\s*(?:use|image)\b[^>]*(?:https?:|//)",
+    re.IGNORECASE,
+)
+
+
+def validate_static_icon_svg(raw, name):
+    if not (name.startswith(ICON_SVG_PREFIX + "brand/") or name.startswith(ICON_SVG_PREFIX + "system/")) or not name.endswith(".svg"):
+        raise Blocked("unapproved_media")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeError:
+        raise Blocked("unsafe_icon_svg") from None
+    lower = text.lower()
+    if "<svg" not in lower or "</svg>" not in lower or _UNSAFE_ICON_SVG_RE.search(text):
+        raise Blocked("unsafe_icon_svg")
+    return text
 
 
 def strip_png_metadata(raw):
@@ -435,6 +459,18 @@ def inspect_text(path, name, privacy, exporter, rules, repos, commits, approvals
         if hashlib.sha256(raw).hexdigest() != approvals[name]:
             raise Blocked("approved_media_hash_changed")
         return raw
+    if name.startswith(ICON_SVG_PREFIX) and path.suffix.lower() == ".svg":
+        text = validate_static_icon_svg(raw, name)
+        relative = name
+        raw_credentials(text, relative, privacy, exporter)
+        result = neutralize(text, privacy, repos, commits)
+        validate_static_icon_svg(result.encode("utf-8"), name)
+        try:
+            privacy.scan(result, relative)
+        except exporter.Refusal:
+            raise Blocked("privacy_scan_failed") from None
+        scan_decoded(result, relative, privacy, exporter)
+        return result.encode("utf-8")
     if path.suffix.lower() in MEDIA_SUFFIXES:
         raise Blocked("unapproved_media")
     relative = name.removeprefix("backend/") if name.startswith("backend/") else name
@@ -571,10 +607,13 @@ def final_scan(stage, privacy, exporter, approvals, repos, commits):
             if hashlib.sha256(raw).hexdigest() != approvals[name]:
                 raise Blocked("approved_media_hash_changed")
         else:
-            try:
-                text = raw.decode("utf-8")
-            except UnicodeError:
-                raise Blocked("unapproved_media") from None
+            if name.startswith(ICON_SVG_PREFIX) and path.suffix.lower() == ".svg":
+                text = validate_static_icon_svg(raw, name)
+            else:
+                try:
+                    text = raw.decode("utf-8")
+                except UnicodeError:
+                    raise Blocked("unapproved_media") from None
             if neutralize(text, privacy, repos, commits) != text:
                 raise Blocked("remaining_private_provenance")
             try:

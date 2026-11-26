@@ -6,6 +6,8 @@
 // 4. Shared auth merges ONLY for officially supported providers ('google': gmail + calendar)
 //    while preserving independent per-consumer receipts and manual fallback URLs.
 
+import { resolveIcon } from '../icons/resolve.js';
+
 export const CATALOG_PRESETS = Object.freeze(['cn', 'global']);
 export const ENTRY_PRESETS = Object.freeze(['cn', 'global', 'both']);
 export const AUTH_MODES = Object.freeze([
@@ -306,11 +308,22 @@ export function buildCapabilityCatalog(
     }
 
     const defaultMatch = DEFAULT_CAPABILITY_CATALOG.find(d => d.id === id);
+    const name = String(raw.name || defaultMatch?.name || id);
+    const category = String(raw.category || defaultMatch?.category || 'general');
+    const icon = resolveIcon({
+      id,
+      name,
+      category,
+      kind: 'capability',
+      mcp_icons: raw.mcp_icons,
+      cached_favicon_url: raw.cached_favicon_url,
+      domain: raw.domain,
+    });
     out.push({
       id,
-      name: String(raw.name || defaultMatch?.name || id),
+      name,
       name_zh: String(raw.name_zh || defaultMatch?.name_zh || raw.name || id),
-      category: String(raw.category || defaultMatch?.category || 'general'),
+      category,
       preset: entryPreset,
       official_mcp_verified: verified,
       priority_rank: Number.isInteger(raw.priority_rank) ? raw.priority_rank : 99,
@@ -321,6 +334,10 @@ export function buildCapabilityCatalog(
       availability,
       tencent_prioritized: preset === 'cn' && TENCENT_IDS.has(id),
       connection: conn,
+      mcp_icons: raw.mcp_icons || null,
+      cached_favicon_url: raw.cached_favicon_url || null,
+      domain: raw.domain || null,
+      icon,
     });
   }
 
@@ -355,6 +372,7 @@ export function buildAuthQueue(allEntriesById, selectedIds, authRequiredIds, aut
       id,
       name: base.name,
       name_zh: base.name_zh || base.name,
+      category: base.category || 'general',
       auth_mode: base.auth_mode,
       official_mcp_verified: verified,
       availability,
@@ -363,6 +381,15 @@ export function buildAuthQueue(allEntriesById, selectedIds, authRequiredIds, aut
       manual_fallback_url: conn.manual_fallback_url,
       reason: conn.reason,
       shared_auth_provider: sharedGroup,
+      icon: base.icon || resolveIcon({
+        id,
+        name: base.name,
+        category: base.category || 'general',
+        kind: 'capability',
+        mcp_icons: base.mcp_icons,
+        cached_favicon_url: base.cached_favicon_url,
+        domain: base.domain,
+      }),
     });
   }
   return queue;

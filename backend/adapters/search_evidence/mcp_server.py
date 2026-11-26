@@ -1,5 +1,6 @@
 """Host-bound search/evidence tools; no ambient credentials or network fallback."""
 import asyncio
+import os
 from adapters.capability_contracts import CapabilityResult, MaterialRef
 from adapters.grounding.mcp_server import (
     _reply, bound, env_context, project, serve, tool, unavailable, validate_arguments)
@@ -22,8 +23,44 @@ def default_providers(host_ctx):
     return tuple(providers)
 
 
-def tools_list():
-    return [tool('search_sources', 'Discover candidate public sources with a requested freshness; discovery does not read their bodies.',
+def default_image_providers(host_ctx):
+    from .host_web import default_image_providers as _default_image_providers
+    return _default_image_providers(host_ctx)
+
+
+def media_tools_list():
+    """Additive VNext16 image discovery and scoped media ref resolution tools."""
+    return [
+        tool(
+            'image_search',
+            'Discover and rank candidate public images with provenance; discovery does not visually verify image bytes.',
+            {
+                'query': {'type': 'string'},
+                'mode': {'type': 'string', 'enum': ['lookup', 'coverage']},
+                'limit': {'type': 'number', 'minimum': 1, 'maximum': 50},
+                'freshness': {'type': ['string', 'object', 'null']},
+            },
+            ['query'],
+        ),
+        tool(
+            'resolve_media_ref',
+            'Resolve a host-issued scoped ref (src:/img:/evd:<12hex>) within the active session scope.',
+            {
+                'ref': {'type': 'string'},
+                'include_occurrences': {'type': 'boolean'},
+            },
+            ['ref'],
+        ),
+    ]
+
+
+def all_tools_list():
+    """All search-evidence tools including additive VNext16 media-evidence tools."""
+    return tools_list(include_media=True)
+
+
+def tools_list(*, include_media=None):
+    base = [tool('search_sources', 'Discover candidate public sources with a requested freshness; discovery does not read their bodies.',
                  {'query': {'type': 'string'}, 'freshness': {'type': ['string', 'object', 'null']},
                   'mode': {'type': 'string', 'enum': ['lookup', 'coverage']},
                   'continuation': {'type': ['object', 'null'], 'additionalProperties': False,
@@ -39,10 +76,15 @@ def tools_list():
             tool('build_evidence', 'Build an evidence pack from explicitly selected host-held candidate references.',
                  {'task_ref': {'type': 'string', 'description': 'Must match the current authenticated task.'},
                   'candidate_refs': {'type': 'array', 'items': {'type': 'string'}}}, ['candidate_refs'])]
+    if include_media is None:
+        include_media = os.environ.get('ASSISTHUB_SEARCH_MEDIA_TOOLS', '').strip().lower() in ('1', 'true', 'yes')
+    if include_media:
+        return base + media_tools_list()
+    return base
 
 
 def call_tool(name, arguments, *, host_ctx=None):
-    specs = {t['name']: t for t in tools_list()}
+    specs = {t['name']: t for t in all_tools_list()}
     if name not in specs:
         raise ValueError('unknown_tool')
     ctx = env_context() if host_ctx is None else dict(host_ctx)
@@ -63,6 +105,10 @@ def call_tool(name, arguments, *, host_ctx=None):
                 raise ValueError('invalid_continuation')
         validation_args = {k: v for k, v in arguments.items() if k != 'continuation'}
     args = validate_arguments(validation_args, specs[name]['inputSchema'], ctx)
+    if name == 'image_search' and 'limit' in args:
+        limit = args['limit']
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError('invalid_image_limit')
     if not bound(ctx):
         return project(unavailable())
     try:
@@ -81,7 +127,7 @@ def call_tool(name, arguments, *, host_ctx=None):
                 ref = MaterialRef.from_dict(ref)
             result = asyncio.run(extract.read(ref, args.get('objective'), None,
                                              host_ctx=ctx, fetch_port=ctx['fetch_port']))
-        else:
+        elif name == 'build_evidence':
             if not callable(ctx.get('resolve_candidate')) or not ctx.get('evidence_policy'):
                 return project(unavailable('evidence_resolver_unconfigured'))
             candidates = [ctx['resolve_candidate'](ref) for ref in args['candidate_refs']]
@@ -89,6 +135,26 @@ def call_tool(name, arguments, *, host_ctx=None):
             result = CapabilityResult('ok' if pack.coverage['status'] == 'complete' else 'partial',
                                       pack.to_dict(), tuple(i.evidence_id for i in pack.items),
                                       tuple(pack.missing_items), (), None)
+        elif name == 'image_search':
+            if not ctx.get('scope') or not ctx.get('budget'):
+                return project(unavailable('image_search_host_policy_unconfigured'))
+            from .host_web import run_image_search
+            result = asyncio.run(run_image_search(
+                args['query'],
+                host_ctx=ctx,
+                mode=args.get('mode', 'coverage'),
+                limit=args.get('limit', 10),
+                freshness=args.get('freshness'),
+            ))
+        elif name == 'resolve_media_ref':
+            from .host_web import resolve_media_ref
+            result = resolve_media_ref(
+                args['ref'],
+                host_ctx=ctx,
+                include_occurrences=args.get('include_occurrences', True),
+            )
+        else:
+            raise ValueError('unknown_tool')
     except PermissionError:
         result = CapabilityResult('needs_authorization', None, (), ('source_access_denied',), (), None)
     except Exception:

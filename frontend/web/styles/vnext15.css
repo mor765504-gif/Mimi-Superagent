@@ -20,8 +20,8 @@
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--busy);
-  color: #fff;
+  background: var(--solid);
+  color: var(--on-solid);
   font-size: 11px;
   font-weight: 600;
   display: inline-flex;
@@ -418,3 +418,52 @@
   opacity: .5;
   cursor: not-allowed;
 }
+
+/* ---------- VNext16 Safe Markdown & Responsive Capability Pills ---------- */
+@media (max-width: 640px) {
+  .cap-presets { flex-wrap: wrap; max-width: 100%; }
+  .cap-presets button { min-width: 0; max-width: 100%; }
+}
+.gu-md {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 1.65;
+  word-break: break-word;
+}
+.gu-md .md-p { margin: 0; }
+.gu-md .md-h { margin: 6px 0 2px; font-weight: 600; line-height: 1.35; }
+.gu-md .md-h1 { font-size: 1.25em; }
+.gu-md .md-h2 { font-size: 1.15em; }
+.gu-md .md-h3 { font-size: 1.06em; }
+.gu-md .md-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.gu-md .md-quote {
+  margin: 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--line);
+  color: var(--ink-2);
+  background: var(--mist);
+  border-radius: 0 8px 8px 0;
+}
+.gu-md .md-code {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--mist);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-x: auto;
+}
+.gu-md .md-inline-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--mist);
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+.gu-md .md-table-wrap { overflow-x: auto; max-width: 100%; }
+.gu-md .md-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.gu-md .md-table th, .gu-md .md-table td { padding: 6px 10px; border: 1px solid var(--line); text-align: left; }
+.gu-md .md-link { color: var(--blue-1); text-decoration: underline; text-underline-offset: 2px; }
+.gu-md .md-hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }

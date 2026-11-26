@@ -624,7 +624,26 @@ def rollback_install(stage, *, fence, reason):
     return dict(state='rolled_back',rollback_state='restored_owned',ownership_state='prior_preserved')
 
 
-def install(root, config_path, *, executor=None):
+def ensure_cua_driver(root, *, archive_path=None, version=None, expected_sha256=None,
+                      download_url=None, allow_unsigned_test=False, allow_unverified_sha256=False):
+    """Install the pinned Cua Driver into ``<root>/runtime`` under the install fence."""
+    from .cua_driver_bundle import install_bundle
+    root = safe_path(root)
+    with install_fence(root, create=True):
+        return install_bundle(
+            root/'runtime',
+            archive_path=archive_path,
+            version=version,
+            expected_sha256=expected_sha256,
+            download_url=download_url,
+            allow_unsigned_test=allow_unsigned_test,
+            allow_unverified_sha256=allow_unverified_sha256,
+        )
+
+
+def install(root, config_path, *, executor=None, install_cua_driver=False,
+            cua_driver_archive=None, cua_driver_expected_sha256=None,
+            cua_driver_allow_unsigned_test=False, cua_driver_allow_unverified_sha256=False):
     # Preserve config preflight before creating a previously absent root.
     validate_config(load_config(config_path))
     root = safe_path(root)
@@ -646,13 +665,26 @@ def install(root, config_path, *, executor=None):
                 from .uninstall import _unlink
                 _unlink(stage.root/'rollback-install.json',stage.journal_revision)
                 stage.journal_revision = None
-            return dict(state='prepared',effects='simulated' if executor else 'planned',
-                        full_ready=False, runtime_activated=False, activation_status='blocked',
-                        capabilities=capabilities,
-                        profile_home=str(stage.root/'profiles'/stage.config['profile']),
-                        ownership_inventory=str(_receipt(stage)),changed_paths=[c['path'] for c in stage.changes],
-                        pending=['native session/Core service runtime verification','isolated Linux install/service acceptance'],
-                        effect_plan=['daemon-reload','enable:mimi-core.service'])
+            cua_driver_result = None
+            if install_cua_driver or cua_driver_archive is not None:
+                from .cua_driver_bundle import install_bundle
+                cua_driver_result = install_bundle(
+                    stage.root/'runtime',
+                    archive_path=cua_driver_archive,
+                    expected_sha256=cua_driver_expected_sha256,
+                    allow_unsigned_test=cua_driver_allow_unsigned_test,
+                    allow_unverified_sha256=cua_driver_allow_unverified_sha256,
+                )
+            report = dict(state='prepared',effects='simulated' if executor else 'planned',
+                          full_ready=False, runtime_activated=False, activation_status='blocked',
+                          capabilities=capabilities,
+                          profile_home=str(stage.root/'profiles'/stage.config['profile']),
+                          ownership_inventory=str(_receipt(stage)),changed_paths=[c['path'] for c in stage.changes],
+                          pending=['native session/Core service runtime verification','isolated Linux install/service acceptance'],
+                          effect_plan=['daemon-reload','enable:mimi-core.service'])
+            if cua_driver_result is not None:
+                report['cua_driver'] = cua_driver_result
+            return report
         except (OSError,ValueError,RuntimeError):
             if stage.state == 'prepared':
                 # Preflight/pending persistence failed before construction.

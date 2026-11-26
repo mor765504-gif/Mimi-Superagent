@@ -27,12 +27,13 @@ class ResultCapsuleError(ContractError):
 _STOP_GATE_WAIT_REASONS = frozenset({
     'waiting_user', 'WAIT_USER',
     'waiting_auth', 'WAIT_AUTH', 'AUTH_REQUIRED',
+    'waiting_takeover', 'WAIT_TAKEOVER',
     'cancelled', 'CANCELLED',
     'WAIT_HOLD',
     'RECEIPT_CONFLICT',
 })
 _STOP_GATE_REPAIR_KINDS = frozenset({
-    'waiting_user', 'waiting_auth', 'auth_required', 'routine_auth_required',
+    'waiting_user', 'waiting_auth', 'waiting_takeover', 'auth_required', 'routine_auth_required',
     'cancelled', 'result_verification_failed', 'result_verifier_unavailable',
     'result_basis_unresolved', 'failed_acceptance', 'acceptance_failed',
     'invalid_priority', 'executor_required_input_unsupported', 'executor_preflight_failed',
@@ -387,7 +388,18 @@ class Runtime:
                 if not isinstance(rule, dict) or rule.get('kind') not in ('artifact_contract', 'native_check', 'core_readback', 'c0_judgement') or not rule.get('name'):
                     raise ContractError('RESULT_RULE_INVALID')
                 task_id = mapping[node['node_key']]
-                tasks[task_id] = dict(copy.deepcopy(node), task_id=task_id,
+                parent_raw = node.get('parent_task_id')
+                if parent_raw is not None:
+                    if not isinstance(parent_raw, str) or not parent_raw.strip():
+                        raise ContractError('PARENT_TASK_ID_INVALID')
+                    parent_task_id = mapping.get(parent_raw, parent_raw)
+                else:
+                    parent_task_id = None
+                for opt_key in ('environment_id', 'node_id', 'window_id'):
+                    val = node.get(opt_key)
+                    if val is not None and (not isinstance(val, str) or not val.strip()):
+                        raise ContractError(opt_key.upper() + '_INVALID')
+                tasks[task_id] = dict(copy.deepcopy(node), task_id=task_id, parent_task_id=parent_task_id,
                     principal_ref=ctx['principal_ref'], scope_ref=ctx['scope_ref'], ui26_turn_ref=copy.deepcopy(ctx.get('ui26_turn_ref')), revision=1,
                     generation=0, current_attempt=None, original_attempt_id=None, disposition='OPEN', stop_requested=False,
                     dependencies=[], resource_claims=claims(node['resource_claims']), waiting_reason=None,
@@ -464,7 +476,7 @@ class Runtime:
                     task[key] = amendment[key]
             task.update(disposition='CANCELLED' if task['stop_requested'] else 'OPEN', result_id=None,
                         zero_progress_count=0, nudge_count=0, cooldown_until=0.0, last_progress_at=self._now())
-            if task.get('waiting_reason') in ('waiting_user', 'WAIT_USER', 'WAIT_INPUT', 'waiting_auth', 'WAIT_AUTH'):
+            if task.get('waiting_reason') in ('waiting_user', 'WAIT_USER', 'WAIT_INPUT', 'waiting_auth', 'WAIT_AUTH', 'waiting_takeover', 'WAIT_TAKEOVER'):
                 task['waiting_reason'] = None
                 task['repair_needed'] = None
             self._input(task, message_id, 'amendment', amendment)
@@ -521,7 +533,7 @@ class Runtime:
                 raise ContractError('REVISION_CONFLICT')
             task.update(resume_requested=True, zero_progress_count=0, nudge_count=0, cooldown_until=0.0,
                         last_progress_at=self._now())
-            if task.get('waiting_reason') in ('waiting_user', 'WAIT_USER', 'waiting_auth', 'WAIT_AUTH', 'AUTH_REQUIRED', 'WAIT_INPUT', 'WAIT_PROVIDER', 'RECONCILING'):
+            if task.get('waiting_reason') in ('waiting_user', 'WAIT_USER', 'waiting_auth', 'WAIT_AUTH', 'AUTH_REQUIRED', 'waiting_takeover', 'WAIT_TAKEOVER', 'WAIT_INPUT', 'WAIT_PROVIDER', 'RECONCILING'):
                 task['waiting_reason'] = None
                 task['repair_needed'] = None
             # Stop intent survives until reconciliation proves old execution quiet.
@@ -588,16 +600,50 @@ class Runtime:
             expected_revision=expected_revision, result_id=result_id), apply)
 
     def status(self, ctx, task_ids):
+        from .console_projection import project_native_console
         with self.store.lock:
+            scoped_tasks = [self._task(ctx, key) for key in task_ids]
+            all_tasks = [t for t in self.store.all('tasks') if (t.get('scope_ref'), t.get('principal_ref')) == (ctx['scope_ref'], ctx['principal_ref'])]
+            all_attempts = self.store.all('attempts')
+            all_events = self.store.all('events')
+            all_results = self.store.all('results')
+            per_task, _, _ = project_native_console(
+                tasks=all_tasks, attempts=all_attempts, events=all_events, results=all_results,
+                observed_at=self._now(),
+            )
             result = []
-            for key in task_ids:
-                task = self._task(ctx, key)
+            for task in scoped_tasks:
+                key = task['task_id']
                 for table in ('attempts', 'inputs', 'deliveries', 'results'):
                     task[table] = [v for v in self.store.all(table) if v.get('task_id') == key]
                 task['resources'] = [a['claims'] for a in task['attempts'] if not a['quiet']]
                 task['notifications'] = [v for v in self.store.all('actions') if v['kind'] == 'notify' and v['payload'].get('task_id') == key]
+                proj = per_task.get(key)
+                if proj:
+                    for field in ('parent_task_id', 'child_task_ids', 'seat', 'environment_id', 'node_id', 'window_id', 'locks', 'activity', 'takeover', 'failure', 'cancellation', 'queued', 'log_refs', 'result_links'):
+                        task[field] = proj[field]
                 result.append(task)
             return result
+
+    def console_snapshot(self, ctx=None, *, repo_id=None, resource_capacities=None):
+        """Read-only Runtime Console projection over authoritative store tables."""
+        from .console_projection import project_native_console
+        with self.store.lock:
+            revision = self.store.version
+            tasks = self.store.all('tasks')
+            if ctx is not None:
+                tasks = [t for t in tasks if (t.get('scope_ref'), t.get('principal_ref')) == (ctx['scope_ref'], ctx['principal_ref'])]
+            visible_ids = {t['task_id'] for t in tasks}
+            attempts = [a for a in self.store.all('attempts') if a.get('task_id') in visible_ids]
+            attempt_ids = {a['attempt_id'] for a in attempts}
+            events = [e for e in self.store.all('events') if e.get('attempt_id') in attempt_ids]
+            results = [r for r in self.store.all('results') if r.get('task_id') in visible_ids]
+        _, _, console = project_native_console(
+            tasks=tasks, attempts=attempts, events=events, results=results,
+            repo_id=repo_id, revision=revision, observed_at=self._now(),
+            resource_capacities=resource_capacities,
+        )
+        return console
 
     def _basis(self, task):
         deps = {}
@@ -969,6 +1015,26 @@ class Runtime:
                 delivery['phase'] = 'MISSED'
             self.store.put('deliveries', delivery['delivery_id'], delivery)
         for event in events:
+            for meta_key in ('environment_id', 'node_id', 'window_id'):
+                if isinstance(event.get(meta_key), str) and event[meta_key].strip():
+                    attempt[meta_key] = event[meta_key].strip()
+            if event['kind'] in ('activity_updated', 'step_observed', 'execution_started', 'waiting_takeover', 'takeover_required', 'waiting_user', 'user_input_required', 'waiting_auth', 'auth_required', 'execution_error', 'execution_finished', 'execution_quiet'):
+                summary = next((event.get(f) for f in ('activity', 'summary', 'detail', 'prompt', 'reason', 'error') if isinstance(event.get(f), str) and event.get(f).strip()), None)
+                attempt['activity'] = dict(
+                    kind=event['kind'],
+                    tool=event.get('tool') if isinstance(event.get('tool'), str) else None,
+                    summary=summary[:240] if isinstance(summary, str) else None,
+                    observed_at=event.get('occurred_at') if isinstance(event.get('occurred_at'), (int, float)) else now,
+                )
+            if event['kind'] in ('waiting_takeover', 'takeover_required') and task['current_attempt'] == attempt_id and not task['stop_requested']:
+                task['waiting_reason'] = 'waiting_takeover'
+                task['repair_needed'] = dict(kind='waiting_takeover', attempt_id=attempt_id,
+                    reason=event.get('reason') or event.get('prompt'),
+                    prompt=event.get('prompt'),
+                    window_id=event.get('window_id'),
+                    environment_id=event.get('environment_id'),
+                    node_id=event.get('node_id'))
+                attempt['premature_stop'] = False
             if event['kind'] in ('waiting_user', 'user_input_required') and task['current_attempt'] == attempt_id and not task['stop_requested']:
                 task['waiting_reason'] = 'waiting_user'
                 task['repair_needed'] = dict(kind='waiting_user', attempt_id=attempt_id, prompt=event.get('prompt') or event.get('reason'))
@@ -1286,6 +1352,9 @@ class Runtime:
                         task['waiting_reason'] = 'WAIT_CAPABILITY'
                         task['repair_needed'] = dict(kind='deadline_exceeded', deadline=task.get('deadline'))
                         self.store.put('tasks', task['task_id'], task)
+                    elif gate_reason == 'WAIT_HOLD' and task.get('waiting_reason') != 'WAIT_HOLD':
+                        task['waiting_reason'] = 'WAIT_HOLD'
+                        self.store.put('tasks', task['task_id'], task)
                     continue
             if task['stop_requested'] or task['disposition'] != 'OPEN':
                 continue
@@ -1485,9 +1554,9 @@ class Runtime:
                 if not gated:
                     attempt['premature_stop'] = True
                     task['last_recovery_reason'] = answer.get('reason') or status.lower()
-            if status in ('waiting_user', 'WAIT_USER', 'waiting_auth', 'WAIT_AUTH', 'AUTH_REQUIRED'):
+            if status in ('waiting_user', 'WAIT_USER', 'waiting_auth', 'WAIT_AUTH', 'AUTH_REQUIRED', 'waiting_takeover', 'WAIT_TAKEOVER'):
                 task['waiting_reason'] = status
-                kind = 'waiting_user' if 'user' in status.lower() else 'waiting_auth'
+                kind = 'waiting_user' if 'user' in status.lower() else 'waiting_takeover' if 'takeover' in status.lower() else 'waiting_auth'
                 task['repair_needed'] = dict(kind=kind, attempt_id=attempt_id)
             if status in ('cancelled', 'CANCELLED'):
                 task['stop_requested'] = True

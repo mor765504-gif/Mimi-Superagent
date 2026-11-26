@@ -1,0 +1,58 @@
+name: Receive private consolidation artifacts
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+concurrency:
+  group: private-source-import-20261107
+  cancel-in-progress: false
+jobs:
+  import:
+    if: github.repository == 'mor765504-gif/assisthub' && github.event.repository.private == true && github.event.issue.number == 461 && github.event.comment.user.login == 'mor765504-gif' && startsWith(github.event.comment.body, 'MIMI_PRIVATE_TRANSFER_V1')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 11dc4c455e05628737667727cec3e964f1d59498
+          persist-credentials: false
+      - name: Verify migration code
+        run: |
+          python3 -m py_compile tools/repository_consolidation/prefetch_private_transfer.py tools/repository_consolidation/receive_private_transfer.py
+          python3 -m unittest discover -s tools/repository_consolidation -p test_stage_imports.py -v
+      - name: Download and hash-verify all private artifacts before Git work
+        run: python3 tools/repository_consolidation/prefetch_private_transfer.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: private-source-cache
+          path: ${{ runner.temp }}/private-source-cache/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: ignore
+      - name: Consume private transfer and import exclusively from verified local cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: '!gh auth git-credential'
+        run: python3 tools/repository_consolidation/prefetch_private_transfer.py --import
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: private-import-receipt
+          path: ${{ runner.temp }}/private-import/candidate/*.json
+          retention-days: 30
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: private-import-recovery-bundle
+          path: ${{ runner.temp }}/private-import/candidate/all-git-history.bundle
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: ignore

@@ -26,6 +26,18 @@
         "chat:clear-target",
         "chat:open-seat",
         "chat:send",
+        "chat:stop",
+        "chat:interrupt",
+        "chat:steer",
+        "chat:queue-cancel",
+        "chat:queue-sync",
+        "chat:send-mode",
+        "chat:set-mode",
+        "chat:attach-object",
+        "chat:remove-object",
+        "chat:clear-objects",
+        "chat:dismiss-error",
+        "chat:build-turn-context",
         "chat:recover",
         "chat:restore-selection",
         "chat:open",
@@ -303,6 +315,8 @@
       "dependencies": [],
       "actions": [
         "genui:restore",
+        "genui:get-block-state",
+        "genui:flush-control-state",
         "gu-tab"
       ],
       "views": [

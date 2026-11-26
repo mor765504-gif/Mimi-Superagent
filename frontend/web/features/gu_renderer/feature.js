@@ -1,15 +1,46 @@
 import { createBlockStore } from '../../shared/genui-state.js';
-import { guMorph, guMorphWork, guWorkCounters, clearRenderStamps, trackControlInteraction, esc } from '../../shared/genui/renderer.js';
+import { guMorph, guMorphWork, guWorkCounters, clearRenderStamps, trackControlInteraction, esc, setGenuiLeaves, getGenuiLeaves, getGenuiResolveRef } from '../../shared/genui/renderer.js';
+import { renderMarkdown } from '../../shared/genui/markdown.js';
+import { projectMessagePlainText } from '../../shared/genui/plain-projector.js';
+import { applyGenuiCardTransition } from '../../shared/activity/index.js';
 import {translator} from '../../shared/i18n.js';
 
 const copy={src:['秘秘写的','Mimi’s source'],plain:['企业微信里','Plain text'],diag:['诊断','Diagnostics']};
 
+export const GENUI_V17M_STYLESHEET_PATH = '/web/shared/genui/genui-v17m.css';
+
 const instances=new WeakMap();
+const activeStores=[];
 const same=(b,d)=>b.session_id===d.sessionId && b.message_id===d.messageId && b.block_id===d.blockId;
+export { setGenuiLeaves, getGenuiLeaves };
 export function blockHTML(b) {
  return `<div data-k="${encodeURIComponent(JSON.stringify([b.presentation_key||[b.session_id,b.message_id],b.block_id]))}" data-gu-block="${encodeURIComponent(JSON.stringify([b.presentation_key||[b.session_id,b.message_id],b.block_id]))}" data-status="${esc(b.status)}">${b.html}</div>`;
 }
 export function getRenderer(ctx) { return instances.get(ctx.root); }
+
+function resolvePortStore(firstArg) {
+ if (firstArg && typeof firstArg === 'object') {
+  if (typeof firstArg.getBlockState === 'function') return firstArg;
+  if (firstArg.root && instances.has(firstArg.root)) return instances.get(firstArg.root);
+  if (instances.has(firstArg)) return instances.get(firstArg);
+ }
+ return null;
+}
+
+// W05 read-only state port: supports both (messageId, blockId, options) and (ctxOrStore, messageId, blockId, options).
+export function getBlockState(a, b, c, d) {
+ const explicitStore = resolvePortStore(a);
+ if (explicitStore) return explicitStore.getBlockState(b, c, d);
+ const fallbackStore = activeStores[activeStores.length - 1];
+ return fallbackStore ? fallbackStore.getBlockState(a, b, c) : null;
+}
+
+export async function flushPendingControlState(a, b, c, d) {
+ const explicitStore = resolvePortStore(a);
+ if (explicitStore) return explicitStore.flushPendingControlState(b, c, d);
+ const fallbackStore = activeStores[activeStores.length - 1];
+ return fallbackStore ? fallbackStore.flushPendingControlState(a, b, c) : null;
+}
 export function restoreNativeHistory(store,history) {
  for(const m of history.messages||[]) {
   const sid=m.session_id||history.session_id,mid=m.message_id??m.stream_message_id;
@@ -17,7 +48,8 @@ export function restoreNativeHistory(store,history) {
   store.restore({session_id:sid,message_id:m.message_id??null,stream_message_id:m.stream_message_id,
    origin_session_id:history.origin_session_id||m.origin_session_id||sid,run_id:m.run_id||null,
    native_identity:m.native_identity,presentation_key:m.presentation_key||m.local_key,
-   content:m.content,blocks:[],final_received:true,terminal:null,failure:null},{provenance:'native-history'});
+   content:m.content,blocks:[],final_received:true,terminal:null,failure:null,
+   ...(m.refs?{refs:m.refs}:{})},{provenance:'native-history'});
  }
 }
 export default {
@@ -26,13 +58,221 @@ export default {
   const doc=ctx.root.ownerDocument, t=translator(copy,doc);
   const originals={};
   let disposed=false;
+  let injectedStylesheet=null;
+  if(doc?.head&&typeof doc.createElement==='function'&&!doc.head.querySelector?.('[data-genui-v17m-css]')){
+   const link=doc.createElement('link');
+   link.rel='stylesheet';
+   link.dataset.genuiV17mCss='true';
+   link.href=GENUI_V17M_STYLESHEET_PATH;
+   doc.head.appendChild(link);
+   injectedStylesheet=link;
+  }
   const incremental=ctx.genuiFlags?.incremental_rendering===true;
   const nodesByKey=new Map(),indexed=new Map(),pending=new Map(),capabilityBySession=new Map(),materializing=new Map();
   const win=doc?.defaultView||globalThis;let frame=null,frameId=0,jobId=0,activeJob=null,authorityEpoch=0,renderingReason=null;
-  const compileOwners=new Map(),received=new Map(),textCache=new Map(),patchJobs=new Map(),resizeJobs=new Map(),naturalHeights=new WeakMap(),sizeObservers=new Map();
+  const compileOwners=new Map(),received=new Map(),textCache=new Map(),patchJobs=new Map(),resizeJobs=new Map(),naturalHeights=new WeakMap(),sizeObservers=new Map(),boundLeafSlots=new WeakMap();
   const frameBudget=4;
   const preparedJobs=new Map(),lastCommitFrames=new Map();
   let inAnimationFrame=false,currentRafTimestamp=null;
+
+  const initialLeaves=ctx.leaves||ctx.genuiLeaves||ctx.ui?.genuiLeaves||null;
+  const initialResolveRef=ctx.resolveRef||ctx.ui?.resolveRef||null;
+  const customCatalog=ctx.catalog||ctx.genuiCatalog||null;
+
+  function activeLeaves(){
+    const storeLeaves=store?.getLeaves?.()||{};
+    return {...getGenuiLeaves(),...storeLeaves};
+  }
+  function activeResolveRef(ref,scope){
+    const hit=store?.resolveRef?.(ref,scope);
+    if(hit!==undefined&&hit!==null)return hit;
+    const globalFn=getGenuiResolveRef();
+    return typeof globalFn==='function'?globalFn(ref,scope):null;
+  }
+  function emitSeamlessEvent(name,detail,sourceEl){
+    ctx.emit(name,detail);
+    const CustomEvt=win?.CustomEvent||globalThis.CustomEvent;
+    if(typeof CustomEvt==='function'&&sourceEl?.dispatchEvent){
+      try{sourceEl.dispatchEvent(new CustomEvt(name,{detail,bubbles:true,composed:true}));}catch{}
+    }
+  }
+  function collectSiblingMediaItems(trigger){
+    const container=trigger?.closest?.('.gu-gallery,.gu-media-list,[data-genui-slot]')||ctx.root;
+    const triggers=[...(container?.querySelectorAll?.('[data-mimi-media-open]')||[])];
+    const items=triggers.map(el=>({
+      ref:el.dataset?.ref||'',
+      src:el.dataset?.src||'',
+      thumb:el.dataset?.thumb||'',
+      alt:el.dataset?.alt||'',
+      caption:el.dataset?.caption||'',
+      title:el.dataset?.title||'',
+      source_ref:el.dataset?.sourceRef||'',
+      source_url:el.dataset?.sourceUrl||'',
+    }));
+    const index=Math.max(0,triggers.indexOf(trigger));
+    return {items,index};
+  }
+  function updateMediaSlotElement(slotEl,state){
+    if(!slotEl||slotEl.dataset?.mediaSlot!=='true')return false;
+    if(slotEl.dataset.mediaState!==state)slotEl.dataset.mediaState=state;
+    if(state==='loaded'){
+      if(slotEl.dataset.mediaLoaded!=='true')slotEl.dataset.mediaLoaded='true';
+      if(slotEl.hasAttribute?.('data-media-error'))slotEl.removeAttribute('data-media-error');
+      const errMsg=slotEl.querySelector?.('.gu-img-err-msg');
+      if(errMsg&&!errMsg.hidden)errMsg.hidden=true;
+    }else if(state==='error'){
+      if(slotEl.dataset.mediaError!=='true')slotEl.dataset.mediaError='true';
+      const img=slotEl.querySelector?.('img[data-gu-media-img]');
+      if(img&&!img.hidden)img.hidden=true;
+      const errMsg=slotEl.querySelector?.('.gu-img-err-msg');
+      if(errMsg&&errMsg.hidden)errMsg.hidden=false;
+    }
+    return true;
+  }
+  function onMediaLoad(event){
+    const img=event?.target;
+    if(!img||img.tagName!=='IMG'||img.dataset?.guMediaImg!=='true')return;
+    const slotEl=img.closest?.('[data-media-slot="true"]');
+    if(slotEl)updateMediaSlotElement(slotEl,'loaded');
+  }
+  function onMediaError(event){
+    const img=event?.target;
+    if(!img||img.tagName!=='IMG'||img.dataset?.guMediaImg!=='true')return;
+    const slotEl=img.closest?.('[data-media-slot="true"]');
+    if(slotEl)updateMediaSlotElement(slotEl,'error');
+  }
+  function onDelegatedClick(event){
+    const target=event?.target;
+    if(!target?.closest)return;
+    const mediaBtn=target.closest('[data-mimi-media-open]');
+    if(mediaBtn){
+      const d=mediaBtn.dataset||{};
+      const {items,index}=collectSiblingMediaItems(mediaBtn);
+      const detail={ref:d.ref||'',src:d.src||'',thumb:d.thumb||'',caption:d.caption||'',title:d.title||'',source_ref:d.sourceRef||'',source_url:d.sourceUrl||'',session_id:d.sessionId||'',message_id:d.messageId||'',items,index};
+      const leaves=activeLeaves();
+      if(typeof leaves.research?.openImageLightbox==='function'){
+        try{leaves.research.openImageLightbox(detail,{emit:emitSeamlessEvent,resolveRef:activeResolveRef,session_id:detail.session_id,message_id:detail.message_id});}catch{}
+      }
+      emitSeamlessEvent('mimi:media-open',detail,mediaBtn);
+      return;
+    }
+    const sourcesBtn=target.closest('[data-mimi-sources-open]');
+    if(sourcesBtn){
+      const d=sourcesBtn.dataset||{};
+      const refs=(d.refs?d.refs.split(',').filter(Boolean):(d.ref?[d.ref]:[]));
+      emitSeamlessEvent('mimi:sources-open',{refs,session_id:d.sessionId||'',message_id:d.messageId||'',focus_ref:d.ref||refs[0]||''},sourcesBtn);
+      return;
+    }
+    const followBtn=target.closest('[data-mimi-evidence-followup]');
+    if(followBtn){
+      const d=followBtn.dataset||{};
+      const selected_refs=(d.refs||d.ref||'').split(',').filter(Boolean);
+      emitSeamlessEvent('mimi:evidence-followup',{prompt_hint:d.promptHint||'',selected_refs,entity:d.entity||'',session_id:d.sessionId||'',message_id:d.messageId||''},followBtn);
+      return;
+    }
+    const tabBtn=target.closest('[data-gu-tab-btn="true"]');
+    if(tabBtn&&!tabBtn.disabled){
+      activateTabButton(tabBtn);
+    }
+  }
+  function activateTabButton(tabBtn){
+    const d=tabBtn.dataset||{};
+    const tabId=d.v||d.tabId||'';
+    const rootEl=tabBtn.closest?.('[data-tabs-root="true"]');
+    if(d.name&&d.sessionId&&d.blockId){
+      const locator=d.messageId||d.presentationKey||d.streamMessageId||d.mid;
+      if(locator){
+        try{
+          store.editControl(d.sessionId,locator,d.blockId,d.name,tabId);
+          return;
+        }catch{}
+      }
+    }
+    if(rootEl?.querySelectorAll){
+      for(const btn of rootEl.querySelectorAll('[data-gu-tab-btn="true"]')){
+        const active=(btn.dataset?.v||btn.dataset?.tabId)===tabId;
+        btn.setAttribute('aria-selected',active?'true':'false');
+        btn.setAttribute('tabindex',active?'0':'-1');
+      }
+      for(const panel of rootEl.querySelectorAll('[data-tab-panel-id]')){
+        const active=panel.dataset?.tabPanelId===tabId;
+        panel.hidden=!active;
+      }
+    }
+  }
+  function onTabKeydown(event){
+    const btn=event?.target?.closest?.('[data-gu-tab-btn="true"]');
+    if(!btn)return;
+    const list=btn.closest?.('[role="tablist"]');
+    if(!list?.querySelectorAll)return;
+    const tabs=[...list.querySelectorAll('[data-gu-tab-btn="true"]:not([disabled])')];
+    const idx=tabs.indexOf(btn);
+    if(idx<0||tabs.length<2)return;
+    let next=-1;
+    if(event.key==='ArrowRight')next=(idx+1)%tabs.length;
+    else if(event.key==='ArrowLeft')next=(idx-1+tabs.length)%tabs.length;
+    else if(event.key==='Home')next=0;
+    else if(event.key==='End')next=tabs.length-1;
+    if(next<0)return;
+    event.preventDefault?.();
+    tabs[next].focus?.();
+    activateTabButton(tabs[next]);
+  }
+  function onControlInput(event){
+    const el=event?.target;
+    if(!el?.dataset)return;
+    const isText=el.hasAttribute?.('data-gu-text-input')||el.dataset.guTextInput!==undefined;
+    const isNum=el.hasAttribute?.('data-gu-number-input')||el.dataset.guNumberInput!==undefined;
+    if(!isText&&!isNum)return;
+    el.dataset.guDirty='true';
+    const d=el.dataset;
+    const locator=d.messageId||d.presentationKey||d.streamMessageId||d.mid;
+    if(!d.sessionId||!locator||!d.blockId||!d.name)return;
+    const raw=el.value;
+    const val=isNum?(raw===''?'':Number(raw)):String(raw??'');
+    if(isNum&&val!==''&&!Number.isFinite(val))return;
+    try{store.editControl(d.sessionId,locator,d.blockId,d.name,val);}catch{}
+  }
+  function onFoldToggle(event){
+    const el=event?.target;
+    if(!el||el.tagName!=='DETAILS'||el.dataset?.guFold!=='true')return;
+    el.dataset.foldUserToggled='true';
+    const d=el.dataset;
+    const locator=d.messageId||d.presentationKey||d.streamMessageId||d.mid;
+    if(!d.sessionId||!locator||!d.blockId||!d.name)return;
+    try{store.editControl(d.sessionId,locator,d.blockId,d.name,Boolean(el.open));}catch{}
+  }
+  function syncLiveDomDrafts(sid,mid,presentationKey,bid){
+    if(!ctx.root?.querySelectorAll)return;
+    for(const el of ctx.root.querySelectorAll('[data-gu-text-input],[data-gu-number-input],[data-gu-slider]')){
+      const d=el.dataset||{};
+      if(d.blockId!==bid)continue;
+      if(d.sessionId&&sid&&d.sessionId!==sid)continue;
+      const matchMsg=(mid!=null&&d.messageId===String(mid))||(presentationKey&&d.presentationKey===presentationKey);
+      if(!matchMsg||!d.name)continue;
+      const isNum=el.hasAttribute?.('data-gu-number-input')||el.hasAttribute?.('data-gu-slider')||d.guNumberInput!==undefined||d.guSlider!==undefined;
+      const raw=el.value;
+      const val=isNum?(raw===''?'':Number(raw)):String(raw??'');
+      if(isNum&&val!==''&&!Number.isFinite(val))continue;
+      try{
+        const view=store.controlView(sid,mid??presentationKey,bid);
+        const cur=view.draft_state&&Object.prototype.hasOwnProperty.call(view.draft_state,d.name)
+          ?view.draft_state[d.name]
+          :view.committed_state?.[d.name];
+        if(cur!==val)store.editControl(sid,mid??presentationKey,bid,d.name,val);
+      }catch{}
+    }
+  }
+  function bindLeavesToSlot(slot,record){
+    const leaves=activeLeaves();
+    const rev=store.getRenderRevision();
+    if(boundLeafSlots.get(slot)===rev)return;
+    const leafCtx={session_id:record.session_id||'',message_id:record.message_id||'',presentation_key:record.presentation_key||'',emit:(name,detail)=>emitSeamlessEvent(name,detail,slot),resolveRef:activeResolveRef,leaves};
+    try{leaves.media?.bindMediaInteractions?.(slot,leafCtx);}catch{}
+    try{leaves.artifacts?.bindArtifactActions?.(slot,leafCtx);}catch{}
+    try{leaves.research?.bindResearchInteractions?.(slot,leafCtx);}catch{}
+    boundLeafSlots.set(slot,rev);
+  }
   function observe(detail){
     if(detail.phase==='event_received'){
       const list=received.get(detail.presentation_key)||[];list.push(detail.event_id);received.set(detail.presentation_key,list);
@@ -139,12 +379,58 @@ export default {
     materializing.set(version,true);
     void restoreControl(record).catch(error=>{if(!disposed)ctx.ui.toast('UI 确认失败：'+error.message);});
   }
-  const store=createBlockStore(incremental?{observe,onDirty:schedule,authoritative:false,localInteraction:ctx.genuiFlags?.local_streaming_interaction===true}:{observe,authoritative:false,onChange:record=>{project(record);ctx.emit('genui:message',record);queueMicrotask(()=>{if(!disposed){const current=store.snapshot(record.session_id,record.presentation_key);if(current)maybeMaterialize(current);}});}});
+  const store=createBlockStore(incremental?{observe,onDirty:schedule,authoritative:false,localInteraction:ctx.genuiFlags?.local_streaming_interaction===true,leaves:initialLeaves,resolveRef:initialResolveRef,catalog:customCatalog,emit:emitSeamlessEvent}:{observe,authoritative:false,leaves:initialLeaves,resolveRef:initialResolveRef,catalog:customCatalog,emit:emitSeamlessEvent,onChange:record=>{project(record);ctx.emit('genui:message',record);queueMicrotask(()=>{if(!disposed){const current=store.snapshot(record.session_id,record.presentation_key);if(current)maybeMaterialize(current);}});}});
   store.capabilities=sid=>Object.freeze({...capabilityBySession.get(sid)||{absoluteChecklist:false}});
   const acceptCapabilities=(sid,response)=>capabilityBySession.set(sid,{absoluteChecklist:response.capabilities?.absoluteChecklist===true});
   instances.set(ctx.root,store);
+  activeStores.push(store);
   store.persistControl=payload=>persistControl(payload,ctx);
   store.reconcileControl=restoreControl;
+  store.setFlushHandler(async({session_id:sid,message_id:mid,presentation_key:pkey,block_id:bid})=>{
+    syncLiveDomDrafts(sid,mid,pkey,bid);
+    const snap=store.snapshot(sid,mid??pkey);
+    const b=snap?.blocks?.find(item=>item.block_id===bid);
+    if(!b||!b.actions_enabled||snap.native_identity!=='verified'||!snap.message_id)return;
+    const capture=store.captureDraft(sid,snap.message_id,bid);
+    if(!capture.edits.length)return;
+    for(const edit of capture.edits){
+      const latest=store.snapshot(sid,snap.message_id)?.blocks?.find(item=>item.block_id===bid);
+      if(!latest?.actions_enabled)return;
+      if(latest.draft_conflicts?.includes(edit.name))continue;
+      const targets=Array.isArray(edit.value)
+        ?edit.value.map((checked,index)=>({index,checked})).filter(t=>latest.committed_state?.__cl?.[edit.name]?.[t.index]!==t.checked)
+        :(latest.committed_state&&Object.prototype.hasOwnProperty.call(latest.committed_state,edit.name)&&latest.committed_state[edit.name]===edit.value?[]:[edit.value]);
+      let expected=latest.state_revision;
+      for(const wireValue of targets){
+        const saved=await ctx.http('/api/features/gu_renderer/state',{method:'PUT',body:{session_id:sid,message_id:snap.message_id,block_id:bid,name:edit.name,value:wireValue,expected_version:expected}});
+        if(!saved?.record)throw new Error('Core returned no UI state record');
+        await restoreControl({session_id:sid,message_id:snap.message_id});
+        expected++;
+      }
+      const confirmedRecord=store.snapshot(sid,snap.message_id);
+      if(confirmedRecord){
+        const committed={...confirmedRecord,blocks:confirmedRecord.blocks.map(item=>({...item,state:item.committed_state||item.state}))};
+        store.ackDraft(sid,snap.message_id,bid,{...capture,edits:[edit]},committed);
+      }
+    }
+    if(ctx.root?.querySelectorAll){
+      for(const el of ctx.root.querySelectorAll('[data-gu-dirty="true"]')){
+        if(el.dataset?.blockId===bid&&(el.dataset?.messageId===String(snap.message_id)||el.dataset?.presentationKey===pkey)){
+          delete el.dataset.guDirty;
+        }
+      }
+    }
+  });
+  store.updateMediaSlot=(refOrKey,state)=>{
+    if(!ctx.root?.querySelectorAll)return 0;
+    let updated=0;
+    for(const el of ctx.root.querySelectorAll('[data-media-slot="true"]')){
+      if(el.dataset?.ref===refOrKey||el.dataset?.renderKey===refOrKey){
+        if(updateMediaSlotElement(el,state))updated++;
+      }
+    }
+    return updated;
+  };
   async function restoreControl(record) {
     // Browser events are locators, never proof of Core identity or run success.
     const sid=record?.session_id,mid=record?.message_id;
@@ -177,12 +463,28 @@ export default {
   function orderedHTML(record){
     const blocks=new Map(record.blocks.map(b=>[b.block_id,b]));
     const cache=textCache.get(record.presentation_key)||new Map();textCache.set(record.presentation_key,cache);
-    return (record.segments||[]).map(segment=>{
+    const streaming=record.terminal===null&&!record.final_received;
+    const rev=store.getRenderRevision();
+    const leaves=activeLeaves();
+    const segs=record.segments||[];
+    return segs.map((segment,idx)=>{
       if(segment.kind==='ui')return blockHTML(blocks.get(segment.block_id));
       const text=record.content.slice(segment.start,segment.end),prior=cache.get(segment.start);
-      if(prior?.text===text)return prior.html;
-      const html=`<span data-render-key="text:${segment.start}" data-chat-text>${esc(text).replace(/@([一-龥A-Za-z]+)/g,'<span class="mention">@$1</span>')}</span>`;
-      cache.set(segment.start,{text,html});return html;
+      const isTrailing=streaming&&idx===segs.length-1;
+      if(prior?.text===text&&prior?.rev===rev&&prior?.isTrailing===isTrailing)return prior.html;
+      const md=renderMarkdown(text,{
+        renderPrefix:`${record.presentation_key||record.message_id||'msg'}:text:${segment.start}`,
+        leaves,
+        resolveRef:activeResolveRef,
+        session_id:record.session_id||'',
+        message_id:record.message_id||'',
+        presentation_key:record.presentation_key||'',
+        run_id:record.run_id||'',
+        streaming:isTrailing,
+        emit:emitSeamlessEvent,
+      });
+      const html=`<div class="gu-md" data-render-key="text:${segment.start}" data-chat-text>${md.html}</div>`;
+      cache.set(segment.start,{text,rev,isTrailing,html});return html;
     }).join('');
   }
   function patchMessage(key,change={}){
@@ -223,6 +525,7 @@ export default {
     const ops={create:0,set:0,place:0,remove:0};
     const reduced=win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     yield* guMorphWork(slot,target,ops,detail=>observe({...detail,...correlation}));
+    bindLeavesToSlot(slot,record);
     const source=node.querySelector?.('[data-act="m-src"]');
     if(source){
       const hidden=!m.ui.done;
@@ -254,6 +557,7 @@ export default {
     if(animate&&ctx.genuiFlags?.motion===true)for(const node of slot.querySelectorAll('[data-render-key]')){
       if(before.has(node)||node.tagName==='IFRAME'||node.querySelector('iframe')||!node.matches('.gu-card,.gu-stat,.gu-choice,.gu-slider,.gu-check'))continue;
       node.dataset.guEnter='true';node.addEventListener('animationend',()=>delete node.dataset.guEnter,{once:true});
+      applyGenuiCardTransition(node,'enter');
     }
     received.set(key,(received.get(key)||[]).filter(id=>!event_ids.includes(id)));
     observe({phase:'patch_end',at:performance.now(),...correlation,ops,clone_chars:0,thread_html_calls:0,work:guWorkCounters()});return true;
@@ -262,7 +566,11 @@ export default {
   ctx.prototype.set('patchMessage',patchMessage);
   ctx.prototype.set('releaseMessage',key=>{retireRendering('release',key);const slot=nodesByKey.get(key)?.querySelector('[data-genui-slot]');if(slot){sizeObservers.get(slot)?.disconnect();sizeObservers.delete(slot);resizeJobs.delete(slot);}pending.delete(key);indexed.delete(key);nodesByKey.delete(key);textCache.delete(key);received.delete(key);patchJobs.delete(key);preparedJobs.delete(key);lastCommitFrames.delete(key);return true;});
   originals.guPlainText=ctx.prototype.get('guPlainText');
-  ctx.prototype.set('guPlainText',m=>m.ui?.record?(m.ui.record.segments||[]).map(s=>s.kind==='text'?m.ui.record.content.slice(s.start,s.end):m.ui.record.blocks.find(b=>b.block_id===s.block_id)?.plain_text||'').join(''):originals.guPlainText?.(m));
+  ctx.prototype.set('guPlainText',m=>m.ui?.record?projectMessagePlainText(m.ui.record,{includeActions:false,resolveRef:activeResolveRef}):originals.guPlainText?.(m));
+  originals.getBlockState=ctx.prototype.get('getBlockState');
+  ctx.prototype.set('getBlockState',(messageId,blockId,options)=>store.getBlockState(messageId,blockId,options));
+  originals.flushPendingControlState=ctx.prototype.get('flushPendingControlState');
+  ctx.prototype.set('flushPendingControlState',(messageId,blockId,options)=>store.flushPendingControlState(messageId,blockId,options));
   originals.guHTML=ctx.prototype.get('guHTML');
   ctx.prototype.set('guHTML',m=>m.ui?.record?`<div data-genui-slot>${orderedHTML(m.ui.record)}</div>`:originals.guHTML(m));
   // Existing source/diagnostic tabs stay native; show a selected block's exact raw data.
@@ -278,6 +586,14 @@ export default {
     for(const [key,ids]of received)if((!onlyKey||key===onlyKey)&&ids.length)observe({phase:'events_retired',at:performance.now(),presentation_key:key,event_ids:[...ids],reason});
   }
   const untrack=ctx.root.addEventListener?trackControlInteraction(ctx.root):()=>{};
+  if(ctx.root.addEventListener){
+    ctx.root.addEventListener('load',onMediaLoad,true);
+    ctx.root.addEventListener('error',onMediaError,true);
+    ctx.root.addEventListener('click',onDelegatedClick);
+    ctx.root.addEventListener('keydown',onTabKeydown);
+    ctx.root.addEventListener('input',onControlInput);
+    ctx.root.addEventListener('toggle',onFoldToggle,true);
+  }
   const visible=()=>{if(!doc?.hidden&&pending.size&&frame===null)schedule([...pending.values()][0]);};
   doc?.addEventListener?.('visibilitychange',visible);
   function loadHistory(sid){
@@ -291,7 +607,7 @@ export default {
     // Historical native text proves no run outcome. Restore trusted persisted blocks separately.
     restoreNativeHistory(store,history);
     if(history.session_id)void loadHistory(history.session_id);
-  }),ctx.on('genui:restore',record=>restoreControl(record).catch(error=>{if(!disposed)ctx.ui.toast('UI 状态恢复失败：'+error.message)})),ctx.on('shell:view',()=>{for(const r of store.all())project(r)}),ctx.on('auth:stale',()=>{retireRendering('auth_stale');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();}),ctx.on('auth:restored',()=>{authorityEpoch++;store.restoreAuthority();}),ctx.on('auth:retired',()=>{retireRendering('auth_retired');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();})];
+  }),ctx.on('genui:restore',record=>restoreControl(record).catch(error=>{if(!disposed)ctx.ui.toast('UI 状态恢复失败：'+error.message)})),ctx.on('genui:leaves',payload=>{if(payload&&typeof payload==='object'){if(payload.leaves)store.setLeaves(payload.leaves);if(typeof payload.resolveRef==='function')store.setResolveRef(payload.resolveRef);textCache.clear();}}),ctx.on('genui:refs',payload=>{if(payload?.session_id&&(payload.message_id!=null||payload.presentation_key)&&payload.refs){store.bindRefs(payload.session_id,payload.message_id??payload.presentation_key,payload.refs);}}),ctx.on('genui:media-slot',payload=>{if(payload?.ref||payload?.render_key)store.updateMediaSlot(payload.ref||payload.render_key,payload.state||'loaded');}),ctx.on('shell:view',()=>{for(const r of store.all())project(r)}),ctx.on('auth:stale',()=>{retireRendering('auth_stale');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();}),ctx.on('auth:restored',()=>{authorityEpoch++;store.restoreAuthority();}),ctx.on('auth:retired',()=>{retireRendering('auth_retired');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();})];
   // U01 mounts first and may have loaded history before this subscriber existed.
   const initial=Object.values(ctx.prototype.get('THREADS')).flat();
   remember(initial);
@@ -303,10 +619,15 @@ export default {
   }
   for(const sid of sessions)void loadHistory(sid);
   // U14 consumes this exact store and its revision-bound actions; no second catalog/state copy.
-  ctx.emit('genui:ready',{store});
+  ctx.emit('genui:ready',{
+    store,
+    getBlockState:(messageId,blockId,options)=>store.getBlockState(messageId,blockId,options),
+    flushPendingControlState:(messageId,blockId,options)=>store.flushPendingControlState(messageId,blockId,options),
+    stylesheetPath:GENUI_V17M_STYLESHEET_PATH,
+  });
   const onLanguage=()=>{for(const button of ctx.root.querySelectorAll('.gu-tabs [data-act="gu-tab"]')) if(copy[button.dataset.v])button.textContent=t(button.dataset.v)};
   doc?.addEventListener?.('mimi:language',onLanguage);
-  return ()=>{retireRendering('unmount');disposed=true;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();untrack();doc?.removeEventListener?.('visibilitychange',visible);if(frame!==null){win.cancelAnimationFrame?.(frame.raf);win.clearTimeout(frame.timer);}pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();doc?.removeEventListener?.('mimi:language',onLanguage);off.forEach(fn=>fn());for(const [name,fn]of Object.entries(originals))ctx.prototype.set(name,fn);instances.delete(ctx.root)};
+  return ()=>{retireRendering('unmount');disposed=true;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();untrack();if(ctx.root.removeEventListener){ctx.root.removeEventListener('load',onMediaLoad,true);ctx.root.removeEventListener('error',onMediaError,true);ctx.root.removeEventListener('click',onDelegatedClick);ctx.root.removeEventListener('keydown',onTabKeydown);ctx.root.removeEventListener('input',onControlInput);ctx.root.removeEventListener('toggle',onFoldToggle,true);}doc?.removeEventListener?.('visibilitychange',visible);if(frame!==null){win.cancelAnimationFrame?.(frame.raf);win.clearTimeout(frame.timer);}pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();doc?.removeEventListener?.('mimi:language',onLanguage);off.forEach(fn=>fn());for(const [name,fn]of Object.entries(originals))ctx.prototype.set(name,fn);injectedStylesheet?.remove?.();const idx=activeStores.indexOf(store);if(idx>=0)activeStores.splice(idx,1);instances.delete(ctx.root)};
  },
  actions:{
   // Await this dispatch before a producer releases its control/action queue.
@@ -314,6 +635,16 @@ export default {
     const store=instances.get(ctx.root);
     if(!store)throw new Error('UI renderer not mounted');
     return store.reconcileControl(record);
+  },
+  'genui:get-block-state':(payload,ctx)=>{
+    const store=instances.get(ctx.root);
+    if(!store)throw new Error('UI renderer not mounted');
+    return store.getBlockState(payload?.message_id??payload?.messageId,payload?.block_id??payload?.blockId,{session_id:payload?.session_id??payload?.sessionId});
+  },
+  'genui:flush-control-state':(payload,ctx)=>{
+    const store=instances.get(ctx.root);
+    if(!store)throw new Error('UI renderer not mounted');
+    return store.flushPendingControlState(payload?.message_id??payload?.messageId,payload?.block_id??payload?.blockId,{session_id:payload?.session_id??payload?.sessionId});
   },
   'gu-tab':(payload,ctx)=>{
     const d=payload.dataset||payload.element?.dataset||{}, mid=d.messageId||d.mid;
@@ -328,7 +659,7 @@ export async function persistControl(payload,ctx) {
  const b=store?.snapshot(d.sessionId,d.messageId)?.blocks.find(b=>same(b,d));
  if(!b)throw new Error('UI block not found');
  if(b.native_identity!=='verified'||!b.actions_enabled||!b.message_id)throw new Error('Canonical native identity and complete UI block required');
- const value=d.act==='gu-tick'?Number(d.i):payload.value??d.v;
+ const value=d.act==='gu-tick'?Number(d.i):d.act==='gu-fold'?Boolean(payload.value):d.act==='gu:number-input'?(payload.value===''?'':Number(payload.value)):payload.value??d.v;
  // State is persisted by Core first; local success is never invented on a failed adapter call.
  const saved=await ctx.http('/api/features/gu_renderer/state',{method:'PUT',body:{session_id:b.session_id,message_id:b.message_id,block_id:b.block_id,
    name:d.name,value,expected_version:Number(d.stateRevision)}});

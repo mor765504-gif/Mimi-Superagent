@@ -163,6 +163,36 @@ def _emit(out, value):
     out.write(json.dumps(value, ensure_ascii=False, sort_keys=True) + '\n')
 
 
+def _node_seam_status(state_root):
+    root = Path(state_root).expanduser()
+    if not root.is_absolute() or '..' in root.parts:
+        raise CliRefusal('absolute_state_root_required')
+    _private_path(root, directory=True)
+    root = root.resolve(strict=True)
+    _private_path(root, directory=True)
+    seam_dir = root / 'node-seam'
+    if not seam_dir.exists() and not seam_dir.is_symlink():
+        return {
+            'contract': CONTRACT,
+            'source': 'local_node_seam_registry',
+            'initialized': False,
+            'nodes': {},
+            'leases': {},
+            'artifacts': {},
+        }
+    from .mimi_node_seam import NodeSeamError, NodeSeamRegistry
+    try:
+        snap = NodeSeamRegistry(root).snapshot()
+    except NodeSeamError as exc:
+        raise CliRefusal(exc.code) from exc
+    return {
+        'contract': CONTRACT,
+        'source': 'local_node_seam_registry',
+        'initialized': True,
+        **snap,
+    }
+
+
 def main(argv=None, *, client_factory=None, out=None):
     out = out if out is not None else sys.stdout
     parser = argparse.ArgumentParser(prog='mimi backend', description=__doc__)
@@ -172,6 +202,8 @@ def main(argv=None, *, client_factory=None, out=None):
     window.add_argument('--state-root', required=True)
     live = commands.add_parser('list', help='Show reviewed Core operations currently authorized.')
     live.add_argument('--state-root', required=True)
+    nodes = commands.add_parser('nodes', help='Inspect local node seam registrations, leases, and artifacts.')
+    nodes.add_argument('--state-root', required=True)
     invoke = commands.add_parser('call', help='Call one reviewed, currently authorized Core tool.')
     invoke.add_argument('name')
     invoke.add_argument('--state-root', required=True)
@@ -185,6 +217,9 @@ def main(argv=None, *, client_factory=None, out=None):
             return run(args.state_root, output=out, client_factory=client_factory)
         if args.command == 'catalog':
             _emit(out, catalogue())
+            return 0
+        if args.command == 'nodes':
+            _emit(out, _node_seam_status(args.state_root))
             return 0
         client = _client(args.state_root, client_factory)
         names = _available(client)
