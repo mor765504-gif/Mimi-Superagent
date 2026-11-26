@@ -446,6 +446,47 @@ class TestV17MW11PairedRepoVerifier(unittest.TestCase):
         self.assertEqual([x["paired_path"] for x in delta["modified"]], ["backend/core/assisthub_core/store.py"])
         self.assertEqual(delta["deleted"], ["backend/core/obsolete_module.py"])
 
+    def test_preserved_vps_symlinks_and_private_prefix_symlinks_handled_fail_closed(self) -> None:
+        # Unmapped private source symlinks must be skipped cleanly
+        priv_link = self.src / "projects" / "asli-video-pipeline" / "CLAUDE.md"
+        priv_link.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink("../AGENTS.md", priv_link)
+
+        # Allowed VPS snapshot symlink preserved identically across source & paired passes
+        vps_rel = "vps/opt-assisthub/intelligence-production/current"
+        src_vps = self.src / vps_rel
+        paired_vps = self.paired / "backend" / vps_rel
+        src_vps.parent.mkdir(parents=True, exist_ok=True)
+        paired_vps.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink("/opt/assisthub/intelligence-production/releases/59b4a96bda207155", src_vps)
+        os.symlink("/opt/assisthub/intelligence-production/releases/59b4a96bda207155", paired_vps)
+
+        res_ok = audit.verify_paired_checkout(self.src, self.paired)
+        self.assertTrue(res_ok["ok"], res_ok)
+        self.assertEqual(res_ok["symlink_violations"], [])
+
+        # Missing paired VPS symlink fails closed
+        paired_vps.unlink()
+        res_missing = audit.verify_paired_checkout(self.src, self.paired)
+        self.assertFalse(res_missing["ok"])
+        self.assertEqual(res_missing["receipt"]["blocker_class"], "PAIRED_MAPPED_FILE_MISSING")
+
+        # Tampered VPS symlink target fails closed
+        os.symlink("/opt/assisthub/intelligence-production/releases/wrong", paired_vps)
+        res_tamper = audit.verify_paired_checkout(self.src, self.paired)
+        self.assertFalse(res_tamper["ok"])
+        self.assertEqual(res_tamper["receipt"]["blocker_class"], "PAIRED_SHA256_MISMATCH")
+
+        # Arbitrary symlink inside mapped paths still fails closed as PAIRED_SYMLINK_VIOLATION
+        os.unlink(paired_vps)
+        os.symlink("/opt/assisthub/intelligence-production/releases/59b4a96bda207155", paired_vps)
+        bad_link = self.paired / "backend" / "adapters" / "evil_link"
+        bad_link.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink("/etc/passwd", bad_link)
+        res_evil = audit.verify_paired_checkout(self.src, self.paired)
+        self.assertFalse(res_evil["ok"])
+        self.assertEqual(res_evil["receipt"]["blocker_class"], "PAIRED_SYMLINK_VIOLATION")
+
 
 class TestV17MW11PrereqsAnd1125Audit(unittest.TestCase):
     def test_honest_darwin_arm64_prereq_probes_and_secret_non_disclosure(self) -> None:

@@ -1,4 +1,4 @@
-> Private release source snapshot from assisthub `5effa74ce12de9658aa80dfdd982bc4ce5766b39` (`integration/vnext17-personal-migration`, PR #476). Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). `RC_ACCEPTED=UNVERIFIED` and `PRODUCTION_ACCEPTED=NOT_RUN` preserve their explicit external prerequisites.
+> Private release source snapshot from assisthub `45809ae4848657ce43e6c2317268fc349e27639f` (`integration/vnext17-personal-migration`, PR #476). Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). `RC_ACCEPTED=UNVERIFIED` and `PRODUCTION_ACCEPTED=NOT_RUN` preserve their explicit external prerequisites.
 
 # Mimi 当前状态与工作入口
 

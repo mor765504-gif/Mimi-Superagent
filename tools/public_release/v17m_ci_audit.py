@@ -122,6 +122,13 @@ CANONICAL_PRIVATE_PREFIXES: tuple[str, ...] = (
     ".git/",
 )
 
+ALLOWED_VPS_SNAPSHOT_SYMLINKS: frozenset[str] = frozenset(
+    {
+        "vps/opt-assisthub/intelligence-production/current",
+        "vps/opt-assisthub/intelligence-v2/current",
+    }
+)
+
 BACKEND_MAPPED_PREFIXES: tuple[str, ...] = (
     "core/",
     "adapters/",
@@ -1140,14 +1147,17 @@ def is_known_independent_release_path(paired_rel: str) -> bool:
     return any(norm.startswith(prefix) for prefix in KNOWN_INDEPENDENT_RELEASE_PREFIXES)
 
 
-def _walk_regular_files(
+def _walk_tree_entries(
     root: Path,
     *,
     allow_frontend_backend_link: bool = False,
-) -> tuple[dict[str, Path], list[str]]:
-    """Walk `root` without following symlinks; return (rel_posix -> Path, symlink_violations)."""
+    skip_private_prefixes: bool = False,
+    paired_layout: bool = False,
+) -> tuple[dict[str, Path], list[str], dict[str, str]]:
+    """Walk `root` without following symlinks; return (rel_posix -> Path, symlink_violations, allowed_vps_symlinks)."""
     files: dict[str, Path] = {}
     symlink_errors: list[str] = []
+    allowed_symlinks: dict[str, str] = {}
     for cur_dir, dirs, filenames in os.walk(root, topdown=True, followlinks=False):
         cur_path = Path(cur_dir)
         kept_dirs: list[str] = []
@@ -1155,6 +1165,8 @@ def _walk_regular_files(
             d_path = cur_path / d
             rel_d = d_path.relative_to(root).as_posix()
             if d in (".git", "__pycache__", "node_modules", ".pytest_cache", ".venv", "venv", ".build"):
+                continue
+            if skip_private_prefixes and any(f"{rel_d}/".startswith(priv) for priv in CANONICAL_PRIVATE_PREFIXES):
                 continue
             if d == ".local" and rel_d == "frontend/.local" and allow_frontend_backend_link:
                 kept_dirs.append(d)
@@ -1166,6 +1178,14 @@ def _walk_regular_files(
                     target = (d_path.parent / os.readlink(d_path)).resolve()
                     if target == (root / "backend").resolve():
                         continue
+                canon_rel = (
+                    rel_d[len("backend/") :]
+                    if paired_layout and rel_d.startswith("backend/")
+                    else (None if paired_layout else rel_d)
+                )
+                if canon_rel in ALLOWED_VPS_SNAPSHOT_SYMLINKS:
+                    allowed_symlinks[canon_rel] = os.readlink(d_path)
+                    continue
                 symlink_errors.append(rel_d)
                 continue
             kept_dirs.append(d)
@@ -1181,10 +1201,31 @@ def _walk_regular_files(
                     target = (f_path.parent / os.readlink(f_path)).resolve()
                     if target == (root / "backend").resolve():
                         continue
+                canon_rel = (
+                    rel_f[len("backend/") :]
+                    if paired_layout and rel_f.startswith("backend/")
+                    else (None if paired_layout else rel_f)
+                )
+                if canon_rel in ALLOWED_VPS_SNAPSHOT_SYMLINKS:
+                    allowed_symlinks[canon_rel] = os.readlink(f_path)
+                    continue
                 symlink_errors.append(rel_f)
                 continue
             if f_path.is_file() and stat.S_ISREG(f_path.stat().st_mode):
                 files[rel_f] = f_path
+    return files, symlink_errors, allowed_symlinks
+
+
+def _walk_regular_files(
+    root: Path,
+    *,
+    allow_frontend_backend_link: bool = False,
+) -> tuple[dict[str, Path], list[str]]:
+    """Walk `root` without following symlinks; return (rel_posix -> Path, symlink_violations)."""
+    files, symlink_errors, _ = _walk_tree_entries(
+        root,
+        allow_frontend_backend_link=allow_frontend_backend_link,
+    )
     return files, symlink_errors
 
 
@@ -1324,8 +1365,18 @@ def verify_paired_checkout(
                 workflow_errors.append({"workflow": wf_name, "kind": "paired_workflow_invalid", "target": str(exc)})
 
         # Walk canonical source and paired tree for bidirectional SHA-256 parity
-        src_files, src_symlinks = _walk_regular_files(src, allow_frontend_backend_link=False)
-        paired_files, paired_symlinks = _walk_regular_files(paired, allow_frontend_backend_link=True)
+        src_files, src_symlinks, src_vps_symlinks = _walk_tree_entries(
+            src,
+            allow_frontend_backend_link=False,
+            skip_private_prefixes=True,
+            paired_layout=False,
+        )
+        paired_files, paired_symlinks, paired_vps_symlinks = _walk_tree_entries(
+            paired,
+            allow_frontend_backend_link=True,
+            skip_private_prefixes=False,
+            paired_layout=True,
+        )
         symlink_violations.extend(f"source:{s}" for s in src_symlinks)
         symlink_violations.extend(f"paired:{s}" for s in paired_symlinks)
 
@@ -1398,6 +1449,27 @@ def verify_paired_checkout(
             if is_known_independent_release_path(p_rel):
                 continue
             unexpected_paired_files.append(p_rel)
+
+        for canon_rel, src_target in sorted(src_vps_symlinks.items()):
+            paired_rel = f"backend/{canon_rel}"
+            if canon_rel not in paired_vps_symlinks:
+                missing_paired_files.append(paired_rel)
+                continue
+            if paired_vps_symlinks[canon_rel] != src_target:
+                sha256_mismatches.append(
+                    {
+                        "source_path": canon_rel,
+                        "paired_path": paired_rel,
+                        "source_target": src_target,
+                        "paired_target": paired_vps_symlinks[canon_rel],
+                    }
+                )
+                continue
+            verified_identical_count += 1
+
+        for canon_rel in sorted(paired_vps_symlinks):
+            if canon_rel not in src_vps_symlinks:
+                unexpected_paired_files.append(f"backend/{canon_rel}")
     else:
         verified_identical_count = 0
         verified_overlay_count = 0
