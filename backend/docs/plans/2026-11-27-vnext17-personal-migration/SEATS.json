@@ -1,0 +1,179 @@
+{
+  "schema": "v17m-planning-seats/1",
+  "status": "PLANNED",
+  "not_dispatch_schema": true,
+  "base_sha": "3c6a60665c67e96920abe18450517de72cb87886",
+  "proposed_integration_branch": "integration/vnext17-personal-migration",
+  "capacity_proposed": 15,
+  "existing_ledger_only": true,
+  "notes": "Dependencies gate real integration; independent leaf preparation can run concurrently. Model labels are recommendations, resolve actual supported launcher bindings before dispatch. No live claims or acceptance.",
+  "seats": [
+    {
+      "id": "C0",
+      "goal": "总控",
+      "model_recommendation": "dynamic",
+      "integration_dependencies": [],
+      "seam": "shared contracts, exact writes, integration, authority",
+      "source_read_only": false
+    },
+    {
+      "id": "W01",
+      "goal": "插件主链",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [],
+      "seam": "S1",
+      "source_read_only": false
+    },
+    {
+      "id": "W02",
+      "goal": "个人环境迁移",
+      "model_recommendation": "Gemini 4 Carbon High",
+      "integration_dependencies": [
+        "W01:apply"
+      ],
+      "seam": "S1",
+      "source_read_only": false
+    },
+    {
+      "id": "W03",
+      "goal": "外部 Agent",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [
+        "W01:shared tools"
+      ],
+      "seam": "S2",
+      "source_read_only": false
+    },
+    {
+      "id": "W04",
+      "goal": "Turn Context",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [],
+      "seam": "S3",
+      "source_read_only": false
+    },
+    {
+      "id": "W05",
+      "goal": "Composer/续作",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [
+        "W04:real submit",
+        "W07:state access"
+      ],
+      "seam": "S3",
+      "source_read_only": false
+    },
+    {
+      "id": "W06",
+      "goal": "语义投影",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [],
+      "seam": "S4",
+      "source_read_only": false
+    },
+    {
+      "id": "W07",
+      "goal": "GenUI",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [
+        "W06:converter integration"
+      ],
+      "seam": "S4/S5",
+      "source_read_only": false
+    },
+    {
+      "id": "W08",
+      "goal": "产品体验",
+      "model_recommendation": "Gemini 4 Carbon High",
+      "integration_dependencies": [
+        "W02:import leaf",
+        "W05:composer",
+        "W07:genui"
+      ],
+      "seam": "S5/S6",
+      "source_read_only": false
+    },
+    {
+      "id": "W09",
+      "goal": "学习",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [
+        "W10:shared policy",
+        "W04:mode contract"
+      ],
+      "seam": "S6",
+      "source_read_only": false
+    },
+    {
+      "id": "W10",
+      "goal": "脑爆/共享策略",
+      "model_recommendation": "Gemini 4 Neon High",
+      "integration_dependencies": [
+        "W04:mode contract"
+      ],
+      "seam": "S6",
+      "source_read_only": false
+    },
+    {
+      "id": "W11",
+      "goal": "本地双仓CI、制品与配对同步准备",
+      "model_recommendation": "Gemini 4 Carbon High",
+      "integration_dependencies": [],
+      "seam": "release",
+      "source_read_only": false
+    },
+    {
+      "id": "T01",
+      "goal": "迁移与执行验收",
+      "model_recommendation": "GPT-6.1 Terra Fast",
+      "integration_dependencies": [
+        "W01",
+        "W02",
+        "W03"
+      ],
+      "seam": "A01/A02/A03/A08",
+      "source_read_only": true
+    },
+    {
+      "id": "T02",
+      "goal": "交互验收",
+      "model_recommendation": "GPT-6.1 Terra Fast",
+      "integration_dependencies": [
+        "W04",
+        "W05",
+        "W06",
+        "W07",
+        "W08"
+      ],
+      "seam": "A04/A05/A09",
+      "source_read_only": true
+    },
+    {
+      "id": "T03",
+      "goal": "认知与双仓发布验收",
+      "model_recommendation": "GPT-6.1 Terra Fast",
+      "integration_dependencies": [
+        "W09",
+        "W10",
+        "W11"
+      ],
+      "seam": "A06/A07/A10",
+      "source_read_only": true
+    }
+  ],
+  "delivery_requirements": {
+    "status": "PLANNED",
+    "owner": "C0",
+    "local_ci_owner": "W11",
+    "independent_verifier": "T03",
+    "steps": [
+      "source_local_ci",
+      "source_github_push_and_pr",
+      "release_pair_local_ci",
+      "release_github_push_and_pr",
+      "both_remote_sha_clean_checkout_local_ci_and_readback"
+    ],
+    "normal_main_promotion": "subject to existing required checks and branch protections",
+    "production_authorized": false
+  }
+}

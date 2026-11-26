@@ -89,6 +89,23 @@ def check_package(package):
     return manifest
 
 
+def _cua_driver_bundle_module(source=None):
+    candidates = []
+    if source is not None:
+        src = Path(source)
+        candidates.append(src / 'backend/deploy/mimi_cli/cua_driver_bundle.py')
+        candidates.append(src / 'deploy/mimi_cli/cua_driver_bundle.py')
+    candidates.append(MAC.parent / 'deploy/mimi_cli/cua_driver_bundle.py')
+    for path in candidates:
+        if path.is_file():
+            import importlib.util
+            spec = importlib.util.spec_from_file_location('mimi_cua_driver_bundle', path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    return None
+
+
 def prepare(source, output, test_home):
     source=Path(source).resolve(strict=True); output=Path(output).absolute()
     for rel in ('backend/deploy/mimi_cli/mimi_harness.py','frontend/server/app.py','requirements-convergence.txt'):
@@ -110,12 +127,15 @@ def prepare(source, output, test_home):
     tools_dir=output/'mac'; tools_dir.mkdir()
     for name in ('Mimi.swift','build.sh','install.py','setup_runtime.sh','release.py','tools.py','tool-help.html','verify_tools.py'):
         shutil.copy2(MAC/name,tools_dir/name)
+    cua_mod = _cua_driver_bundle_module(source)
+    cua_pin = cua_mod.dependency_inventory() if cua_mod is not None else None
     manifest={'kind':'paired-source-runtime-setup-required', 'source_review':'caller_must_confirm',
               'source_tree_sha256':packaged,'source_entries':count,'kernel_commit':pin,
               'source_version':'not_supplied_use_tree_sha256','app':app_info(app),
               'signing':'ad-hoc', 'notarized':False,'runtime_included':False,
               'python_requirement':'3.11 through 3.13; separate setup required',
               'host_path':'validated private tool paths plus /usr/bin:/bin:/usr/sbin:/sbin','requirements':(source/'requirements-convergence.txt').read_text(),
+              'cua_driver_pin': cua_pin,
               'tools_sha256':{name:hashlib.sha256((tools_dir/name).read_bytes()).hexdigest() for name in ('Mimi.swift','build.sh','install.py','setup_runtime.sh','release.py','tools.py','tool-help.html','verify_tools.py')}}
     (output/'release-manifest.json').write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+'\n')
     check_package(output)
@@ -124,21 +144,29 @@ def prepare(source, output, test_home):
 
 def dependency_report(runtime):
     configured=None
+    home=None
     if runtime:
         import importlib.util
         spec=importlib.util.spec_from_file_location('mimi_tool_config',MAC/'tools.py'); helper=importlib.util.module_from_spec(spec); spec.loader.exec_module(helper)
         home=Path(runtime).expanduser().absolute().parent.parent.parent
         configured=helper.status(helper.private_home(home))
     path=configured['path'] if configured else '/usr/bin:/bin:/usr/sbin:/sbin'
-    env={'HOME':str(Path.home()),'PATH':path,'PYTHONDONTWRITEBYTECODE':'1'}
-    result={'finder_path':path,'configured_tools':configured,'tools':{},'browser_apps':{},'runtime':None}
-    for name in ('brew','node','npm','npx','agent-browser','browser-use','uvx','ffmpeg','ffprobe','pdftotext','pdfinfo'):
-        path=shutil.which(name,path=env['PATH'])
-        if not path: result['tools'][name]={'available':False}; continue
+    if home is not None and (home/'runtime/bin').is_dir():
+        rt_bin = str(home/'runtime/bin')
+        if rt_bin not in path.split(':'):
+            path = rt_bin + ':' + path
+    env={'HOME':str(Path.home()),'PATH':path,'PYTHONDONTWRITEBYTECODE':'1','CUA_DRIVER_RS_TELEMETRY_ENABLED':'0'}
+    result={'finder_path':path,'configured_tools':configured,'tools':{},'browser_apps':{},'runtime':None,'cua_driver':None}
+    for name in ('brew','node','npm','npx','cua-driver','agent-browser','browser-use','uvx','ffmpeg','ffprobe','pdftotext','pdfinfo'):
+        tool_path=shutil.which(name,path=env['PATH'])
+        if not tool_path: result['tools'][name]={'available':False}; continue
         flag='-v' if name in ('pdftotext','pdfinfo') else '-version' if name in ('ffmpeg','ffprobe') else '--version'
-        p=subprocess.run([path,flag],env=env,capture_output=True,text=True,timeout=15)
+        p=subprocess.run([tool_path,flag],env=env,capture_output=True,text=True,timeout=15)
         lines=(p.stdout+'\n'+p.stderr).strip().splitlines()
-        result['tools'][name]={'available':p.returncode==0,'path':path,'version':lines[0] if lines else None}
+        result['tools'][name]={'available':p.returncode==0,'path':tool_path,'version':lines[0] if lines else None}
+    cua_mod = _cua_driver_bundle_module()
+    if cua_mod is not None:
+        result['cua_driver'] = cua_mod.diagnose_cua_driver(mimi_root=home, env=env, probe_mcp=False, run_driver_doctor=False)
     for name,path in {'EgoLite':'/Applications/ego lite.app/Contents/MacOS/ego lite','Google Chrome':'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','Chromium':'/Applications/Chromium.app/Contents/MacOS/Chromium'}.items():
         result['browser_apps'][name]={'path':path,'executable':os.access(path,os.X_OK) or (name=='EgoLite' and Path('/Applications/ego lite.app').is_dir())}
     if runtime:
@@ -200,8 +228,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__); sub=parser.add_subparsers(dest='command',required=True)
     p=sub.add_parser('prepare'); p.add_argument('--source',required=True); p.add_argument('--output',required=True); p.add_argument('--test-home')
     v=sub.add_parser('verify'); v.add_argument('--package',required=True); v.add_argument('--runtime')
-    i=sub.add_parser('install'); i.add_argument('--package',required=True); i.add_argument('--apps',required=True); i.add_argument('--home',default=str(DEFAULT_HOME)); i.add_argument('--setup',action='store_true'); i.add_argument('--python',default='python3'); i.add_argument('--kernel-source',default=''); i.add_argument('--kernel-archive',default='')
-    b=sub.add_parser('rollback'); b.add_argument('--previous',required=True); b.add_argument('--apps',required=True); b.add_argument('--home',default=str(DEFAULT_HOME))
+    i=sub.add_parser('install'); i.add_argument('--package',required=True); i.add_argument('--apps',required=True); i.add_argument('--home',default=str(DEFAULT_HOME)); i.add_argument('--setup',action='store_true'); i.add_argument('--python',default='python3'); i.add_argument('--kernel-source',default=''); i.add_argument('--kernel-archive',default=''); i.add_argument('--cua-driver-archive',default='')
+    b=sub.add_parser('rollback'); b.add_argument('--previous',required=True); b.add_argument('--apps',required=True); b.add_argument('--home',default=str(DEFAULT_HOME)); b.add_argument('--rollback-cua-driver',action='store_true')
     a=parser.parse_args()
     try:
         if a.command=='prepare': result=prepare(a.source,a.output,a.test_home)
@@ -217,9 +245,11 @@ def main():
                 if a.setup:
                     env={'HOME':str(Path.home()),'PATH':FINDER_PATH,'MIMI_HOME':str(home),'PYTHONDONTWRITEBYTECODE':'1'}
                     if a.kernel_archive: env['MIMI_KERNEL_ARCHIVE']=str(Path(a.kernel_archive).resolve(strict=True))
+                    if a.cua_driver_archive: env['MIMI_CUA_DRIVER_ARCHIVE']=str(Path(a.cua_driver_archive).resolve(strict=True))
                     run([MAC/'setup_runtime.sh',Path(a.package)/'Mimi.app/Contents/Resources/source',a.kernel_source,a.python],env=env)
                 check_runtime_compatibility(home,manifest)
                 tool_report=json.loads(run([home/'runtime/bin/python3',Path(a.package)/'Mimi.app/Contents/Resources/tools.py','--home',home,'discover']))
+                install.stop_managed_cua_before_swap(home)
                 target,previous=install.install(Path(a.package)/'Mimi.app',apps)
             else:
                 app=Path(a.previous).resolve(strict=True)
@@ -230,10 +260,17 @@ def main():
                 if not test_home and rollback_home.resolve()!=DEFAULT_HOME.resolve(): raise ValueError('previous_app_uses_default_home')
                 old_source=app/'Contents/Resources/source'; pin=kernel_commit(old_source)
                 if not pin or not (old_source/'requirements-convergence.txt').is_file(): raise ValueError('previous_source_metadata_missing')
-                check_runtime_compatibility(Path(a.home).expanduser().absolute(),{'kernel_commit':pin,'requirements':(old_source/'requirements-convergence.txt').read_text()})
+                check_runtime_compatibility(rollback_home,{'kernel_commit':pin,'requirements':(old_source/'requirements-convergence.txt').read_text()})
+                install.stop_managed_cua_before_swap(rollback_home)
+                cua_rollback=None
+                if a.rollback_cua_driver:
+                    cua_mod = _cua_driver_bundle_module(old_source)
+                    if cua_mod is None: raise ValueError('cua_driver_bundle_module_missing')
+                    cua_rollback = cua_mod.rollback_bundle(rollback_home/'runtime')
                 target,previous=install.install(app,a.apps)
             result={'installed':str(target),'previous_retained':str(previous) if previous else None}
             if a.command=='install': result['tool_status']=tool_report
+            elif cua_rollback is not None: result['cua_driver_rollback']=cua_rollback
         print(json.dumps(result,indent=2,ensure_ascii=False)); return 0
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired, json.JSONDecodeError) as e:
         print('Mimi release: '+str(e),file=sys.stderr); return 1

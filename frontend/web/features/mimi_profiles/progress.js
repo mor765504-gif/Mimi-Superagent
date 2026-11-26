@@ -7,6 +7,13 @@ export function installManagedProgress(ctx) {
  button.type='button';button.onclick=()=>refresh();panel.append(title,body,button);
  let disposed=false, generation=0, selection=null, timer=null, cached=null, error=false, fingerprint=null;
  const expanded=new Map();
+ const sessionCache=new Map();
+ const cacheKey=sel=>sel?`${sel.view}:${sel.sid}`:null;
+ function saveCurrentCache(){
+  const key=cacheKey(selection);
+  if(!key||!cached)return;
+  sessionCache.set(key,{cached,fingerprint,expanded:new Map(expanded)});
+ }
  const en=()=>doc.documentElement.lang.toLowerCase().startsWith('en');
  const say=(zh,english)=>en()?english:zh;
  function mount(){const thread=ctx.slots.thread;if(thread?.parentElement && panel.parentElement!==thread.parentElement)thread.parentElement.insertBefore(panel,thread);}
@@ -51,15 +58,25 @@ export function installManagedProgress(ctx) {
   const token=++generation, chosen={...selection};
   try{const data=await ctx.http('/api/features/mimi_progress/sessions/'+encodeURIComponent(chosen.sid));
    if(disposed||token!==generation||!selection||selection.sid!==chosen.sid||selection.view!==chosen.view)return;
-   const next=JSON.stringify(data);if(error||next!==fingerprint){cached=data;fingerprint=next;error=false;render();}
+   const next=JSON.stringify(data);if(error||next!==fingerprint){cached=data;fingerprint=next;error=false;saveCurrentCache();render();}
   }catch{if(disposed||token!==generation)return;if(!error){error=true;render();}}
   if(!disposed&&token===generation)timer=setTimeout(refresh,5000);
  }
  function select(p){if(!p || !['mimi','a3'].includes(p.view)||p.view!==ctx.prototype.get('view')||!p.session_id)return;
   if(selection?.view===p.view&&selection?.sid===p.session_id)return;
-  generation++;selection={view:p.view,sid:p.session_id};cached=null;fingerprint=null;error=false;expanded.clear();body.replaceChildren();panel.hidden=true;void refresh();
+  saveCurrentCache();
+  generation++;selection={view:p.view,sid:p.session_id};error=false;
+  const restored=sessionCache.get(cacheKey(selection));
+  if(restored){
+   cached=restored.cached;fingerprint=restored.fingerprint;
+   expanded.clear();for(const [k,v] of restored.expanded)expanded.set(k,v);
+   render();
+  }else{
+   cached=null;fingerprint=null;expanded.clear();body.replaceChildren();panel.hidden=true;
+  }
+  void refresh();
  }
- const off=[ctx.on('chat:session',select),ctx.on('chat:projection',select),ctx.on('shell:view',()=>{generation++;selection=null;cached=null;fingerprint=null;expanded.clear();clearTimeout(timer);panel.hidden=true;body.replaceChildren();}),ctx.on('shell:render-thread',mount)];
+ const off=[ctx.on('chat:session',select),ctx.on('chat:projection',select),ctx.on('shell:view',()=>{saveCurrentCache();generation++;selection=null;cached=null;fingerprint=null;expanded.clear();clearTimeout(timer);panel.hidden=true;body.replaceChildren();}),ctx.on('shell:render-thread',mount)];
  const language=()=>{if(selection)render();};doc.addEventListener('mimi:language',language);panel.hidden=true;
- return ()=>{disposed=true;generation++;clearTimeout(timer);off.forEach(fn=>fn());doc.removeEventListener('mimi:language',language);panel.remove();css.remove();};
+ return ()=>{disposed=true;generation++;clearTimeout(timer);sessionCache.clear();off.forEach(fn=>fn());doc.removeEventListener('mimi:language',language);panel.remove();css.remove();};
 }

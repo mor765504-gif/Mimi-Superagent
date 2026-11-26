@@ -62,6 +62,13 @@ elif args[:2] == ['-m', 'deploy.mimi_cli.mimi_harness'] or args[:1] == ['-c'] an
     (state / 'kernel' / 'pyproject.toml').write_text('[project]\ndependencies = ["fixture==1"]\n[project.optional-dependencies]\nhomeassistant = ["aiohttp==1"]\n')
     (root / 'config.json').write_text('fixture config')
     (state / 'keep').write_text('fixture state')
+elif args[:2] == ['-m', 'deploy.mimi_cli.cua_driver_bundle']:
+    if mode == 'cua-fail':
+        sys.exit(25)
+    rt_root = pathlib.Path(args[args.index('--runtime-root') + 1])
+    cua_bin = rt_root / 'bin' / 'cua-driver'
+    cua_bin.write_text('#!/bin/sh\necho cua-driver 0.62.1\n')
+    cua_bin.chmod(0o700)
 else:
     os.execv(sys.executable, [sys.executable, *args])
 '''
@@ -241,6 +248,22 @@ class SetupTests(unittest.TestCase):
         (self.source / 'old-deploy').rename(self.source / 'backend/deploy')
         self.env['SETUP_BACKEND'] = str(self.source / 'backend')
         self.assert_success(self.run_setup())
+
+    def test_setup_delivers_cua_driver_and_prints_retry_on_cua_failure(self):
+        (self.source / 'deploy/mimi_cli/cua_driver_bundle.py').write_text('# fixture marker\n')
+        failed = self.run_setup('cua-fail')
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn('Cua Driver installation failed', failed.stderr)
+        self.assertIn('deploy.mimi_cli.cua_driver_bundle', failed.stderr)
+        self.assertEqual((self.home / 'config.json').read_text(), 'fixture config')
+        self.assertEqual((self.home / 'state/keep').read_text(), 'fixture state')
+
+        # Fresh home succeeds and delivers runtime/bin/cua-driver.
+        self.home = self.root / 'Mimi home cua ok'
+        self.env['MIMI_HOME'] = str(self.home)
+        result = self.run_setup()
+        self.assert_success(result)
+        self.assertTrue((self.home / 'runtime/bin/cua-driver').is_file())
 
 
 if __name__ == '__main__':

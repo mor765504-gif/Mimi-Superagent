@@ -9,15 +9,22 @@ import copy
 import os
 import signal
 import uuid
-from .execution_port import parse_result
+from .contracts import ContractError, sanitize_seat_id, validate_mcp_tool_scopes
+from .execution_port import (
+    ScopedMcpBridge,
+    WorkdirLeaseRegistry,
+    parse_result_with_metadata,
+)
 
 
 class ProcessBridge:
-    def __init__(self, loop, profiles, authorize, *, interval=.1):
+    def __init__(self, loop, profiles, authorize, *, interval=.1, workdir_leases=None, mcp_bridge=None):
         if not callable(authorize) or not 0 < interval <= 5:
             raise ValueError('current_authorizer_and_interval_required')
         self.loop, self.profiles, self.authorize = loop, dict(profiles), authorize
         self.interval = interval
+        self.workdir_leases = workdir_leases if workdir_leases is not None else WorkdirLeaseRegistry()
+        self.mcp_bridge = mcp_bridge
         self.instance_id = uuid.uuid4().hex
         self.executor = None
         self.tickets = {}
@@ -30,6 +37,32 @@ class ProcessBridge:
         return dict(version=1, backend_kind='process', execution_id='exec-' + uuid.uuid4().hex,
                     instance_id=self.instance_id)
 
+    def capabilities(self, binding=None):
+        ref = (binding or {}).get('executor_ref') if isinstance(binding, dict) else None
+        profile = self.profiles.get(ref) if ref else None
+        if profile is not None:
+            return profile.capabilities()
+        return dict(kind='process', backend_kind='process', structured_output=False,
+                    live_input=False, resume=False, native_session_id=False,
+                    cancel_receipt=True, mcp_support=False, isolated_seat_workdir=False,
+                    boundary='host-configured-process', sandbox_verified=False)
+
+    def scoped_mcp_bridge(self, binding, identity):
+        profile = self.profiles.get((binding or {}).get('executor_ref'))
+        if profile is None:
+            raise ValueError('executor_not_authorized')
+        requested = (binding or {}).get('mcp_tool_scopes')
+        scopes = validate_mcp_tool_scopes(requested) if requested is not None else profile.mcp_tool_scopes
+        if not set(scopes) <= set(profile.mcp_tool_scopes):
+            raise PermissionError('mcp_scope_escalation_denied')
+        return ScopedMcpBridge(
+            self.mcp_bridge,
+            identity,
+            scopes,
+            session_id=(binding or {}).get('native_session_key'),
+            run_id=(binding or {}).get('task_id'),
+        )
+
     def _allowed(self, binding, profile):
         try:
             return self.authorize(copy.deepcopy(binding), profile.name) is True
@@ -37,7 +70,10 @@ class ProcessBridge:
             return False
 
     def preflight(self, binding):
-        prohibited = {'argv', 'command', 'cwd', 'env', 'credential', 'credentials', 'api_key', 'token'}
+        prohibited = {
+            'argv', 'command', 'cwd', 'env', 'credential', 'credentials',
+            'api_key', 'token', 'seat_workdir', 'workdir',
+        }
         profile = self.profiles.get(binding.get('executor_ref'))
         valid = (not self.closed and os.name == 'posix' and profile is not None
                  and not prohibited.intersection(binding)
@@ -48,6 +84,24 @@ class ProcessBridge:
             return {'status': 'WAIT_CAPABILITY', 'error': 'executor_not_authorized'}
         if not profile.available():
             return {'status': 'WAIT_CAPABILITY', 'error': 'executor_version_or_environment_changed'}
+        if binding.get('seat_id') is not None:
+            try:
+                sanitize_seat_id(binding['seat_id'])
+            except ContractError:
+                return {'status': 'WAIT_CAPABILITY', 'error': 'seat_id_invalid'}
+        if 'mcp_tool_scopes' in binding and binding['mcp_tool_scopes'] is not None:
+            try:
+                req_scopes = validate_mcp_tool_scopes(binding['mcp_tool_scopes'])
+            except ContractError:
+                return {'status': 'WAIT_CAPABILITY', 'error': 'mcp_scope_invalid'}
+            if not set(req_scopes) <= set(profile.mcp_tool_scopes):
+                return {'status': 'WAIT_CAPABILITY', 'error': 'mcp_scope_escalation_denied'}
+        if binding.get('require_mcp_bridge') is True and self.mcp_bridge is None:
+            return {'status': 'WAIT_CAPABILITY', 'error': 'mcp_bridge_unavailable'}
+        try:
+            profile.build_argv(binding)
+        except ValueError as exc:
+            return {'status': 'WAIT_CAPABILITY', 'error': str(exc)}
         try:
             profile.input_bytes(binding)
         except (ValueError, TypeError):
@@ -59,7 +113,8 @@ class ProcessBridge:
             return
         ticket = dict(basis=copy.deepcopy(basis), binding=copy.deepcopy(binding), ref=native_ref,
                       process=None, reason=None, finished=False, quiet=False,
-                      started=asyncio.Event(), receipt=None)
+                      started=asyncio.Event(), receipt=None, external_session_id=None,
+                      run_cwd=None)
         self.tickets[attempt_id] = ticket
         ticket['future'] = self.loop.create_task(self._run(attempt_id, ticket))
         # Consume background failures; durable events remain retryable by observe.
@@ -74,13 +129,20 @@ class ProcessBridge:
         return True
 
     async def deliver(self, delivery_id, native_ref, input, basis):
-        return {'status': 'CONFLICT', 'error': 'CAPABILITY_UNAVAILABLE:live_input'}
+        return {'status': 'CONFLICT', 'error': 'CAPABILITY_UNAVAILABLE:live_input', 'live_input': False}
+
+    async def nudge(self, attempt_id, native_ref=None, payload=None):
+        return {'status': 'CAPABILITY_UNAVAILABLE', 'error': 'CAPABILITY_UNAVAILABLE:live_input', 'live_input': False}
+
+    async def steer(self, attempt_id, native_ref=None, payload=None):
+        return {'status': 'CAPABILITY_UNAVAILABLE', 'error': 'CAPABILITY_UNAVAILABLE:live_input', 'live_input': False}
 
     def snapshot(self, attempt_id):
         t = self.tickets.get(attempt_id)
         if t is None:
-            return {'known': False, 'reason': 'no live instance binding'}
+            return {'known': False, 'status': 'UNKNOWN', 'reason': 'no live instance binding'}
         return {'known': True, 'finished': t['finished'], 'quiet': t['quiet'],
+                'reason': t['reason'], 'external_session_id': t.get('external_session_id'),
                 'capabilities': self.profiles[t['binding']['executor_ref']].capabilities()}
 
     async def wait_started(self, attempt_id):
@@ -130,6 +192,8 @@ class ProcessBridge:
         profile = self.profiles[t['binding']['executor_ref']]
         proc, readers, stdout = None, [], bytearray()
         consumed = 0
+        lease_acquired = False
+
         async def read(stream, keep):
             nonlocal consumed
             while True:
@@ -141,6 +205,7 @@ class ProcessBridge:
                     t['reason'] = t['reason'] or 'OUTPUT_LIMIT'
                 elif keep:
                     stdout.extend(chunk)
+
         async def feed():
             try:
                 proc.stdin.write(profile.input_bytes(t['binding']))
@@ -149,35 +214,53 @@ class ProcessBridge:
                 pass
             finally:
                 proc.stdin.close()
+
         try:
             if t['reason'] or self.preflight(t['binding']) is not None:
                 t['reason'] = t['reason'] or 'AUTHORITY_REVOKED'
             else:
-                proc = await asyncio.create_subprocess_exec(*profile.argv, cwd=profile.cwd,
-                    env=dict(profile.env), stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                    start_new_session=True, limit=min(profile.output_limit + 1, 65536))
-                t['process'] = proc
-                t['started'].set()
-                self._emit(attempt_id, 'execution_started', {'basis': t['basis']})
-                readers = [self.loop.create_task(read(proc.stdout, True)),
-                           self.loop.create_task(read(proc.stderr, False)), self.loop.create_task(feed())]
-                deadline = self.loop.time() + profile.timeout
-                while proc.returncode is None:
-                    if not self._allowed(t['binding'], profile):
-                        t['reason'] = t['reason'] or 'AUTHORITY_REVOKED'
-                    if self.loop.time() >= deadline:
-                        t['reason'] = t['reason'] or 'TIMEOUT'
-                    if t['reason']:
-                        await self._terminate(proc)
-                        break
-                    await asyncio.sleep(min(self.interval, max(.001, deadline - self.loop.time())))
-                # A detached descendant may retain the pipe; never hang the host.
-                done, pending = await asyncio.wait(readers, timeout=.3)
-                if pending:
-                    t['reason'] = t['reason'] or 'PIPE_NOT_CLOSED'
-                    for future in pending: future.cancel()
-                await asyncio.gather(*readers, return_exceptions=True)
+                try:
+                    run_argv = profile.build_argv(t['binding'])
+                    run_cwd = profile.resolve_cwd(attempt_id, t['binding'], create=True)
+                except (ValueError, ContractError, OSError):
+                    t['reason'] = 'WORKDIR_OR_ARGV_INVALID'
+                    run_argv = None
+                    run_cwd = None
+                if not t['reason'] and run_cwd is not None:
+                    if not self.workdir_leases.acquire(attempt_id, run_cwd):
+                        t['reason'] = 'SHARED_CWD_CONFLICT'
+                    else:
+                        lease_acquired = True
+                        t['run_cwd'] = run_cwd
+                if not t['reason']:
+                    proc = await asyncio.create_subprocess_exec(*run_argv, cwd=run_cwd,
+                        env=dict(profile.env), stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                        start_new_session=True, limit=min(profile.output_limit + 1, 65536))
+                    t['process'] = proc
+                    t['started'].set()
+                    self._emit(attempt_id, 'execution_started', {
+                        'basis': t['basis'],
+                        'seat_workdir_isolated': bool(profile.seat_workdir_root),
+                    })
+                    readers = [self.loop.create_task(read(proc.stdout, True)),
+                               self.loop.create_task(read(proc.stderr, False)), self.loop.create_task(feed())]
+                    deadline = self.loop.time() + profile.timeout
+                    while proc.returncode is None:
+                        if not self._allowed(t['binding'], profile):
+                            t['reason'] = t['reason'] or 'AUTHORITY_REVOKED'
+                        if self.loop.time() >= deadline:
+                            t['reason'] = t['reason'] or 'TIMEOUT'
+                        if t['reason']:
+                            await self._terminate(proc)
+                            break
+                        await asyncio.sleep(min(self.interval, max(.001, deadline - self.loop.time())))
+                    # A detached descendant may retain the pipe; never hang the host.
+                    done, pending = await asyncio.wait(readers, timeout=.3)
+                    if pending:
+                        t['reason'] = t['reason'] or 'PIPE_NOT_CLOSED'
+                        for future in pending: future.cancel()
+                    await asyncio.gather(*readers, return_exceptions=True)
         except asyncio.CancelledError:
             t['reason'] = t['reason'] or 'HOST_SHUTDOWN'
             await self._terminate(proc)
@@ -191,22 +274,42 @@ class ProcessBridge:
             t['started'].set()
             exit_code = proc.returncode if proc else None
             summary = ''
+            external_session_id = None
             if not t['reason'] and not self._allowed(t['binding'], profile):
                 t['reason'] = 'AUTHORITY_REVOKED'
             if not t['reason'] and exit_code != 0:
                 t['reason'] = 'PROCESS_EXIT'
             if not t['reason']:
                 try:
-                    summary = parse_result(profile.codec, bytes(stdout))
+                    parsed = parse_result_with_metadata(profile.codec, bytes(stdout))
+                    summary = parsed['summary']
+                    external_session_id = parsed['external_session_id']
                 except (ValueError, TypeError, KeyError, UnicodeError):
                     t['reason'] = 'INVALID_RESULT'
+            t['external_session_id'] = external_session_id
+            if external_session_id and self.executor is not None and callable(getattr(self.executor, 'bind_session', None)):
+                try:
+                    self.executor.bind_session(attempt_id, external_session_id)
+                except Exception:
+                    pass
             t['finished'] = True
             t['quiet'] = self._quiet(proc)
+            if lease_acquired and t['quiet']:
+                self.workdir_leases.release(attempt_id)
+            row_status = 'cancelled' if t['reason'] == 'CANCELLED' else ('error' if t['reason'] else 'completed')
+            result_row = dict(
+                status=row_status,
+                summary=summary,
+                exit_code=exit_code,
+                error_class=t['reason'],
+                cancelled=(t['reason'] == 'CANCELLED'),
+            )
+            if external_session_id is not None:
+                result_row['external_session_id'] = external_session_id
             # No terminal receipt while signalling failed and the owned process is live.
             t['receipt'] = None if proc is not None and proc.returncode is None else dict(
-                results=[dict(status='error' if t['reason'] else 'completed',
-                    summary=summary, exit_code=exit_code, error_class=t['reason'])],
-                executor=profile.descriptor())
+                results=[result_row],
+                executor=dict(profile.descriptor(), capabilities=profile.capabilities()))
             self._persist(attempt_id, t)
 
     def _persist(self, attempt_id, t):
@@ -221,9 +324,12 @@ class ProcessBridge:
                 error_class=t['reason'] or 'STOP_UNCONFIRMED')])
         if t['receipt'] is not None:
             ref = t['ref']['execution_id'] + ':result'
-            self._emit(attempt_id, 'execution_finished', dict(receipt_id=ref,
-                result_ref=ref, receipt=t['receipt'], basis=t['basis']))
+            ev = dict(receipt_id=ref, result_ref=ref, receipt=t['receipt'], basis=t['basis'])
+            if t.get('external_session_id') is not None:
+                ev['external_session_id'] = t['external_session_id']
+            self._emit(attempt_id, 'execution_finished', ev)
         if t['quiet']:
+            self.workdir_leases.release(attempt_id)
             self._emit(attempt_id, 'execution_quiet', {'reason': 'owned_process_group_absent'})
 
     async def reconcile(self, attempt_id, row):

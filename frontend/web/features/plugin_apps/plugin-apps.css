@@ -1,0 +1,212 @@
+/* V17P-W10 · Native GenUI Confined MCP Apps & Plugin Activity Styling
+ * Responsive Desktop (1280px) & Mobile (390px) + Liquid Glass Light & OLED Pure Black (#000000) Dark
+ */
+
+.plugin-app-container {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 14px 16px;
+  border-radius: 20px;
+  background: var(--sheet, rgba(255, 255, 255, 0.88));
+  color: var(--ink, #070B0E);
+  box-shadow: var(--hi, inset 0 1px 0 rgba(255, 255, 255, 0.95)),
+    0 0 0 1px var(--line, rgba(15, 23, 42, 0.08)),
+    var(--shadow-1, 0 2px 8px rgba(15, 23, 42, 0.05));
+  overflow-x: hidden;
+}
+
+.plugin-app-container[data-plugin-app-state="revoked"] {
+  box-shadow: var(--hi, inset 0 1px 0 rgba(255, 255, 255, 0.95)),
+    0 0 0 1px var(--bad-border, rgba(215, 56, 78, 0.36)),
+    var(--shadow-1, 0 2px 8px rgba(15, 23, 42, 0.05));
+}
+
+.plugin-app-container[data-plugin-app-state="disposed"],
+.plugin-app-container.is-fallback {
+  border: 1px dashed var(--line, rgba(15, 23, 42, 0.14));
+}
+
+.plugin-app-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+}
+
+.plugin-app-title-wrap {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.plugin-app-title {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink, #070B0E);
+  overflow-wrap: anywhere;
+}
+
+.plugin-app-attribution {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.plugin-app-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-app-controls {
+  flex: 0 1 auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.plugin-app-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plugin-app-spinner {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.8px solid currentColor;
+  border-right-color: transparent;
+  animation: plugin-app-spin 0.9s linear infinite;
+}
+
+@keyframes plugin-app-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.plugin-app-btn-danger {
+  color: var(--bad, #D7384E);
+  background: var(--bad-soft, rgba(215, 56, 78, 0.11));
+  border-color: var(--bad-border, rgba(215, 56, 78, 0.24));
+}
+
+.plugin-app-btn-danger:hover:not(:disabled) {
+  background: rgba(215, 56, 78, 0.18);
+}
+
+.plugin-app-stage {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.plugin-app-iframe {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-height: 120px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--mist, rgba(242, 244, 248, 0.80));
+  box-shadow: 0 0 0 1px var(--line, rgba(15, 23, 42, 0.08));
+}
+
+.plugin-app-notice {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* OLED Pure Black (#000000) Dark Theme Support */
+:root[data-theme="dark"] .plugin-app-container,
+[data-theme="dark"] .plugin-app-container {
+  background: var(--sheet, rgba(18, 18, 18, 0.94));
+  color: var(--ink, #F5F5F5);
+  box-shadow: var(--hi, inset 0 1px 0 rgba(255, 255, 255, 0.10)),
+    0 0 0 1px var(--line, rgba(255, 255, 255, 0.10)),
+    var(--shadow-1, 0 2px 12px rgba(0, 0, 0, 0.55));
+}
+
+:root[data-theme="dark"] .plugin-app-iframe,
+[data-theme="dark"] .plugin-app-iframe {
+  background: #0A0A0A;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.11);
+}
+
+:root[data-theme="dark"] .plugin-app-btn-danger,
+[data-theme="dark"] .plugin-app-btn-danger {
+  color: var(--bad, #FF453A);
+  background: var(--bad-soft, rgba(255, 69, 58, 0.16));
+  border-color: var(--bad-border, rgba(255, 69, 58, 0.36));
+}
+
+/* Desktop (1280px+) spacious attribution & controls alignment */
+@media (min-width: 1024px) {
+  .plugin-app-container {
+    padding: 16px 18px;
+  }
+
+  .plugin-app-header {
+    flex-wrap: nowrap;
+  }
+}
+
+/* Mobile (390px / <= 520px) compact stack with zero horizontal overflow */
+@media (max-width: 520px) {
+  .plugin-app-container {
+    padding: 12px;
+    border-radius: 16px;
+    gap: 8px;
+  }
+
+  .plugin-app-header {
+    flex-wrap: wrap;
+  }
+
+  .plugin-app-title-wrap {
+    flex: 1 1 calc(100% - 76px);
+  }
+
+  .plugin-app-chip {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .plugin-app-controls {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+
+  .plugin-app-controls .plugin-app-btn {
+    min-height: 34px;
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plugin-app-spinner {
+    animation: none;
+  }
+}

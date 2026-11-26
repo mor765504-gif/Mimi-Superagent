@@ -9,7 +9,7 @@ test('canonical export is deterministic and all examples compile in actual U13',
   const first = await exportCatalog(catalog, process.env.U14_ACTIONS);
   const second = await exportCatalog(catalog, process.env.U14_ACTIONS);
   assert.deepEqual(first, second);
-  assert.equal(first.bundle.components.length, 16);
+  assert.equal(first.bundle.components.length, 25);
   assert.equal(first.bundle.examples.length, 3);
   assert.equal(first.bundle.catalog_version, 'mimi-ui/1');
   assert.equal(first.serialized, await readFile(new URL('../../../prompts/genui/catalog.generated.json', import.meta.url), 'utf8'));

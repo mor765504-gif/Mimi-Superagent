@@ -19,6 +19,7 @@ from contextlib import closing
 from assisthub_core.ui26_profiles import ProfileError
 from server.shared.workshop_control import WorkshopError
 from mimi_orchestration.contracts import stable_id
+from mimi_orchestration.console_projection import project_native_console, sanitize_ref
 
 
 class NativeWorkshop:
@@ -116,7 +117,7 @@ class NativeWorkshop:
         self._auth(identity)
         if not isinstance(payload, dict) or payload.get('repo_id') != self.repo_id:
             raise WorkshopError(403, 'WORKSHOP_FORBIDDEN', 'Repository is not authorized')
-        allowed = {'snapshot': {'repo_id'}, 'events': {'repo_id', 'after_seq', 'limit'},
+        allowed = {'snapshot': {'repo_id'}, 'console': {'repo_id'}, 'events': {'repo_id', 'after_seq', 'limit'},
                    'workshop_redo.tasks': {'repo_id'},
                    'workshop_redo.collect': {'repo_id', 'task_id', 'attempt_id', 'expected_version', 'request_key'},
                    'workshop_request_status': {'repo_id','task_id','request_key','operation'},
@@ -198,31 +199,83 @@ class NativeWorkshop:
                         'task_id':task['task_id'],'attempt_id':current['attempt_id'] if started else None,'linked':False}
             return {'status':'acknowledged','request_key':key,'operation_id':opid,'task_id':task['task_id']}
         observed_at = time.time()
+        per_task, per_attempt, runtime_console = project_native_console(
+            tasks=list(tasks.values()), attempts=list(attempts.values()),
+            events=events, results=results,
+            repo_id=self.repo_id, revision=revision, observed_at=observed_at,
+            source='mimi_orchestration.store',
+        )
         rows = []
         for t in tasks.values():
+            pt = per_task.get(t['task_id'], {})
             rows.append({'spec': {'task_id': t['task_id'], 'repo_id': self.repo_id, 'goal': t.get('goal'),
                                   'dependencies': [d.get('task_id') for d in t.get('dependencies', [])]},
                          'current_attempt_id': t.get('current_attempt'),
                          'state': 'NATIVE_' + str(t.get('disposition', 'UNKNOWN')), 'native_disposition': t.get('disposition'),
                          'waiting_reason': t.get('waiting_reason'), 'admission_held': bool(t.get('admission_held')),
                          'hold_reason': t.get('hold_reason'), 'stop_requested': t.get('stop_requested') is True,
-                         'operation_id': t['ui26_turn_ref']['operation_id']})
-        projected_attempts = [dict(attempt_id=a['attempt_id'], task_id=a['task_id'], generation=a.get('generation'),
-            runner_ref=tasks[a['task_id']].get('execution_profile_ref'), state=a.get('phase', 'UNKNOWN'),
-            process_ref=None, quiet=a.get('quiet'), result_refs=[r['result_ref'] for r in results if r.get('attempt_id') == a['attempt_id'] and r.get('result_ref')]) for a in attempts.values()]
-        projected_events = [dict(seq=i, event_id=e.get('event_id'), event_type=e.get('kind'),
-            attempt_id=e.get('attempt_id'), task_id=attempts[e['attempt_id']]['task_id'],
-            occurred_at=None, observed_at=observed_at) for i, e in enumerate(events, 1)]
+                         'operation_id': t['ui26_turn_ref']['operation_id'],
+                         'parent_task_id': pt.get('parent_task_id'),
+                         'child_task_ids': pt.get('child_task_ids', []),
+                         'seat': pt.get('seat'),
+                         'environment_id': pt.get('environment_id'),
+                         'environment_ref': pt.get('environment_ref'),
+                         'node_id': pt.get('node_id'),
+                         'window_id': pt.get('window_id'),
+                         'locks': pt.get('locks', []),
+                         'activity': pt.get('activity'),
+                         'takeover': pt.get('takeover'),
+                         'failure': pt.get('failure'),
+                         'cancellation': pt.get('cancellation'),
+                         'queued': pt.get('queued', False),
+                         'log_refs': pt.get('log_refs', []),
+                         'result_links': pt.get('result_links', [])})
+        projected_attempts = []
+        for a in attempts.values():
+            pa = per_attempt.get(a['attempt_id'], {})
+            projected_attempts.append(dict(attempt_id=a['attempt_id'], task_id=a['task_id'], generation=a.get('generation'),
+                runner_ref=tasks[a['task_id']].get('execution_profile_ref'), state=a.get('phase', 'UNKNOWN'),
+                process_ref=None, quiet=a.get('quiet'),
+                environment_id=pa.get('environment_id'), node_id=pa.get('node_id'), window_id=pa.get('window_id'),
+                activity=pa.get('activity'), log_refs=pa.get('log_refs', []),
+                result_refs=[r['result_ref'] for r in results if r.get('attempt_id') == a['attempt_id'] and r.get('result_ref')]))
+        projected_events = []
+        for i, e in enumerate(events, 1):
+            ev_occurred = e.get('occurred_at') if isinstance(e.get('occurred_at'), (int, float)) else None
+            ev_summary = next((e.get(f)[:240] for f in ('activity', 'summary', 'detail', 'prompt', 'reason', 'error') if isinstance(e.get(f), str) and e.get(f).strip()), None)
+            projected_events.append(dict(seq=i, event_id=e.get('event_id'), event_type=e.get('kind'),
+                attempt_id=e.get('attempt_id'), task_id=attempts[e['attempt_id']]['task_id'],
+                occurred_at=ev_occurred, observed_at=observed_at,
+                evidence_ref=sanitize_ref(e.get('evidence_ref')), summary=ev_summary))
         claims = [dict(owner_ref=a['attempt_id'], resource=k, units=v)
                   for a in attempts.values() if not a.get('quiet') for k, v in a.get('claims', {}).items()]
         snapshot = dict(repo_id=self.repo_id, revision=revision, tasks=rows, attempts=projected_attempts,
-                        claims=claims, events=projected_events, links=[], source='mimi_orchestration.store', observed_at=observed_at)
-        snapshot['workers'] = [dict(attempt_id=a['attempt_id'], task_id=a['task_id'], repo_id=self.repo_id,
-            generation=a['generation'], current=tasks[a['task_id']].get('current_attempt') == a['attempt_id'],
-            executor=a['runner_ref'], model=None, state=a['state'], goal=tasks[a['task_id']].get('goal'),
-            input=None, output_refs=a['result_refs'], quiet=a['quiet'], stop_requested=tasks[a['task_id']].get('stop_requested') is True,
-            claims=[c for c in claims if c['owner_ref'] == a['attempt_id']], observed_at=observed_at)
-            for a in projected_attempts]
+                        claims=claims, events=projected_events, links=[], runtime_console=runtime_console,
+                        source='mimi_orchestration.store', observed_at=observed_at)
+        snapshot['workers'] = []
+        for a in projected_attempts:
+            tid = a['task_id']
+            pa = per_attempt.get(a['attempt_id'], {})
+            pt = per_task.get(tid, {})
+            snapshot['workers'].append(dict(attempt_id=a['attempt_id'], task_id=tid, repo_id=self.repo_id,
+                parent_task_id=pt.get('parent_task_id'),
+                generation=a['generation'], current=tasks[tid].get('current_attempt') == a['attempt_id'],
+                executor=a['runner_ref'], seat=pa.get('seat'), model=pa.get('model'), state=a['state'],
+                goal=tasks[tid].get('goal'),
+                environment_id=pa.get('environment_id'), environment_ref=pa.get('environment_ref'),
+                node_id=pa.get('node_id'), window_id=pa.get('window_id'),
+                waiting_reason=tasks[tid].get('waiting_reason'),
+                admission_held=bool(tasks[tid].get('admission_held')),
+                hold_reason=tasks[tid].get('hold_reason'),
+                activity=pa.get('activity'), takeover=pt.get('takeover'),
+                failure=pt.get('failure'), cancellation=pt.get('cancellation'),
+                locks=pa.get('locks', []), log_refs=pa.get('log_refs', []),
+                result_links=pa.get('result_links', []),
+                input=None, output_refs=a['result_refs'], quiet=a['quiet'],
+                stop_requested=tasks[tid].get('stop_requested') is True,
+                claims=[c for c in claims if c['owner_ref'] == a['attempt_id']], observed_at=observed_at))
+        if operation == 'console':
+            return runtime_console
         if operation == 'events':
             start, limit = payload.get('after_seq', 0), payload.get('limit', 100)
             if type(start) is not int or type(limit) is not int or start < 0 or not 1 <= limit <= 1000:

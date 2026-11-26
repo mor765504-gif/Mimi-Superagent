@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -326,8 +327,10 @@ def compile_request(request_messages: List[Message], candidates: List[Candidate]
                             "scene_facet", [c.content for c in facet]))
     post = by_slot.get("post_history", [])
     if lines or post:
-        raw_inserts.append((legal_tail_index(msgs), 3,
-                            "turn_state", [c.content for c in post] + ["\n".join(l.text for l in lines)]))
+        post_parts = [c.content for c in post]
+        if lines:
+            post_parts.append("\n".join(l.text for l in lines))
+        raw_inserts.append((legal_tail_index(msgs), 3, "turn_state", post_parts))
     inserts: List[Tuple[int, int, Message]] = []
     ordered_forward = sorted(raw_inserts, key=lambda t: (t[0], t[1]))
     for rank, (idx, order, slot_name, parts) in enumerate(ordered_forward):
@@ -358,6 +361,47 @@ def _text_of(m: Message) -> str:
     for tc in m.get("tool_calls") or []:
         fn = tc.get("function") or {}
         out += " " + str(fn.get("name", "")) + " " + str(fn.get("arguments", ""))
+    return out
+
+
+def build_mode_policy_candidates(
+    guidance: Optional[Mapping[str, Any]],
+    *,
+    brainstorm_context: Optional[str] = None,
+) -> List[Candidate]:
+    """Project thin response-mode guidance and ephemeral brainstorm state into optional
+    ``post_history`` candidates (rendered inside the tail ``turn_state`` runtime block).
+    """
+    out: List[Candidate] = []
+    if isinstance(guidance, Mapping):
+        instructions = str(guidance.get("instructions") or "").strip()
+        if instructions:
+            out.append(
+                Candidate(
+                    id="v17m.mode_policy",
+                    kind="policy",
+                    slot="post_history",
+                    content=f"【回应倾向指引】\n{instructions}",
+                    priority=75,
+                    insertion_order=90,
+                    reason=f"mode_policy:{guidance.get('mode', 'normal')}",
+                    optional=True,
+                )
+            )
+    bs_text = str(brainstorm_context or "").strip()
+    if bs_text:
+        out.append(
+            Candidate(
+                id="v17m.brainstorm_workspace",
+                kind="brainstorm",
+                slot="post_history",
+                content=bs_text,
+                priority=70,
+                insertion_order=91,
+                reason="brainstorm_workspace",
+                optional=True,
+            )
+        )
     return out
 
 

@@ -64,4 +64,12 @@ class PackageTests(unittest.TestCase):
             root=Path(t);p=root/'a';p.write_text('one');before=release.digest_tree(root)
             p.write_text('two');self.assertNotEqual(before,release.digest_tree(root))
             p.rename(root/'b');self.assertNotEqual(before,release.digest_tree(root))
+
+    def test_dependency_report_includes_cua_driver_pin_and_diagnostics(self):
+        report=release.dependency_report(None)
+        self.assertIn('cua-driver',report['tools'])
+        self.assertIsInstance(report['cua_driver'],dict)
+        self.assertEqual(report['cua_driver']['pinned_version'],'0.62.1')
+        self.assertEqual(report['cua_driver']['license'],'MIT')
+        self.assertIn(report['cua_driver']['state'],('missing','degraded','healthy','unverified','unsupported','incompatible'))
 if __name__=='__main__':unittest.main()

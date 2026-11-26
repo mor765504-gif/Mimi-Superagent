@@ -2,20 +2,31 @@
 
 The ports are interfaces only: neither credential storage nor a browser is supplied.
 A caller must keep the lease open until the browser is stopped.
+
+VNext17 Seam-4 extensions:
+- EnvironmentProfileStore provides isolated persistent EgoLite profile directories
+  keyed strictly by (environment_id, session_id).
+- Enforces exclusive per-profile flock + in-process mutex for concurrent session isolation.
+- Preserves persistent user_data_dir across clean disconnect/restart so login state survives.
+- Safely reaps orphaned/crashed profile leases and verifies PID/user_data_dir binding before
+  terminating any leftover browser process (never touches active sessions or unrelated PIDs).
 """
 from __future__ import annotations
 
-import fcntl
 import asyncio
+import fcntl
 import hashlib
 import json
 import os
 import secrets
+import signal
+import subprocess
 import threading
+import time
 from copy import deepcopy
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Callable, Protocol
 
 
 class CredentialRefProvider(Protocol):
@@ -41,11 +52,68 @@ _RETAINED_OPEN_HANDLES = {}
 _PROFILE_MUTEX = threading.Lock()
 _MISSING_STATE = object()
 
+_ENV_ACTIVE_LEASES: dict[str, 'IsolatedProfileLease'] = {}
+_ENV_LEASE_MUTEX = threading.Lock()
+
 
 def _key(value: str) -> str:
     if not isinstance(value, str) or not value:
         raise ValueError('reference must be a nonempty string')
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def profile_scope_key(environment_id: str, session_id: str) -> str:
+    """Deterministic, collision-free profile key scoped by (environment_id, session_id)."""
+    if (
+        type(environment_id) is not str
+        or not environment_id.strip()
+        or environment_id != environment_id.strip()
+        or '\x00' in environment_id
+    ):
+        raise ValueError('environment_id must be a trimmed nonempty string')
+    if (
+        type(session_id) is not str
+        or not session_id.strip()
+        or session_id != session_id.strip()
+        or '\x00' in session_id
+    ):
+        raise ValueError('session_id must be a trimmed nonempty string')
+    return _key(json.dumps([environment_id, session_id], separators=(',', ':')))
+
+
+def _pid_alive(pid: int) -> bool:
+    if type(pid) is not int or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _verify_pid_matches_user_data_dir(pid: int, user_data_dir: Path) -> bool:
+    """Fail-closed check that `pid` is actually a browser process bound to `user_data_dir`."""
+    if not _pid_alive(pid):
+        return False
+    want = str(user_data_dir.resolve())
+    try:
+        proc = subprocess.run(
+            ['ps', '-p', str(pid), '-o', 'command='],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            stdin=subprocess.DEVNULL,
+        )
+        if proc.returncode != 0:
+            return False
+        cmdline = (proc.stdout or '').strip()
+        return bool(cmdline) and f'--user-data-dir={want}' in cmdline
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _write(path: Path, value: dict) -> None:
@@ -458,3 +526,288 @@ class AsyncProfileLease:
                                 'instance': self._instance})
             self._lock.close()
             self._lock = None
+
+
+# --- VNext17 Seam-4: Isolated Persistent EgoLite Profiles per (environment_id, session_id) ---
+
+
+class IsolatedProfileLease:
+    """Active exclusive lease over a persistent (environment_id, session_id) EgoLite profile."""
+
+    def __init__(
+        self,
+        *,
+        slot: str,
+        environment_id: str,
+        session_id: str,
+        profile_dir: Path,
+        user_data_dir: Path,
+        state_path: Path,
+        lock_file,
+        instance_id: str,
+    ):
+        self._slot = slot
+        self.environment_id = environment_id
+        self.session_id = session_id
+        self.profile_dir = profile_dir
+        self.user_data_dir = user_data_dir
+        self._state_path = state_path
+        self._lock = lock_file
+        self.instance_id = instance_id
+        self._browser_pid: int | None = None
+        self._closed = False
+        self._mutex = threading.Lock()
+
+    def record_browser_pid(self, pid: int | None) -> None:
+        with self._mutex:
+            if self._closed or self._lock is None:
+                return
+            self._browser_pid = pid if isinstance(pid, int) and pid > 0 else None
+            _write(self._state_path, {
+                'environment_id': self.environment_id,
+                'session_id': self.session_id,
+                'instance_id': self.instance_id,
+                'owner_pid': os.getpid(),
+                'browser_pid': self._browser_pid,
+                'user_data_dir': str(self.user_data_dir),
+                'status': 'active',
+                'updated_at': time.time(),
+            })
+
+    @property
+    def is_open(self) -> bool:
+        with self._mutex:
+            return not self._closed and self._lock is not None
+
+    def close(self, *, clean: bool = True) -> None:
+        """Release the exclusive lock while preserving persistent user_data_dir login state."""
+        with self._mutex:
+            if self._closed:
+                return
+            self._closed = True
+            try:
+                _write(self._state_path, {
+                    'environment_id': self.environment_id,
+                    'session_id': self.session_id,
+                    'instance_id': self.instance_id,
+                    'owner_pid': os.getpid(),
+                    'browser_pid': None if clean else self._browser_pid,
+                    'user_data_dir': str(self.user_data_dir),
+                    'status': 'closed' if clean else 'dirty',
+                    'updated_at': time.time(),
+                })
+            finally:
+                if self._lock is not None:
+                    try:
+                        fcntl.flock(self._lock, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                    self._lock.close()
+                    self._lock = None
+                with _ENV_LEASE_MUTEX:
+                    if _ENV_ACTIVE_LEASES.get(self._slot) is self:
+                        _ENV_ACTIVE_LEASES.pop(self._slot, None)
+
+    def __enter__(self) -> 'IsolatedProfileLease':
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.close(clean=True)
+
+
+class EnvironmentProfileStore:
+    """Manages isolated persistent EgoLite profiles keyed by (environment_id, session_id).
+
+    - Different (environment_id, session_id) pairs NEVER share user_data_dir or locks.
+    - Same (environment_id, session_id) reuses its persistent user_data_dir after clean
+      disconnect/restart so authenticated cookies/storage survive across turns/restarts.
+    - Concurrent opens of the same (environment_id, session_id) fail fast with ProfileError('profile busy').
+    - reap_stale_profiles() safely cleans crashed/orphaned leases without harming active sessions
+      or unrelated processes.
+    """
+
+    def __init__(self, root: str | Path):
+        self.root = Path(root).resolve()
+
+    def profile_dir_for(self, environment_id: str, session_id: str) -> Path:
+        env_hash = _key(environment_id)[:24]
+        sess_hash = profile_scope_key(environment_id, session_id)[:32]
+        return self.root / 'envs' / env_hash / 'sessions' / sess_hash
+
+    def acquire(
+        self,
+        environment_id: str,
+        session_id: str,
+        *,
+        instance_id: str | None = None,
+        recover_dirty: Callable[[dict[str, Any]], None] | None = None,
+    ) -> IsolatedProfileLease:
+        profile_dir = self.profile_dir_for(environment_id, session_id)
+        user_data_dir = profile_dir / 'user_data'
+        slot = str(profile_dir.resolve())
+        with _ENV_LEASE_MUTEX:
+            if slot in _ENV_ACTIVE_LEASES:
+                raise ProfileError('profile busy')
+            profile_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            user_data_dir.mkdir(mode=0o700, exist_ok=True)
+            lock_file = open(profile_dir / '.lock', 'a+b')
+            try:
+                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                lock_file.close()
+                raise ProfileError('profile busy') from None
+
+            state_path = profile_dir / '.profile-state.json'
+            try:
+                if state_path.exists():
+                    prev = json.loads(state_path.read_text(encoding='utf-8'))
+                    if prev.get('environment_id') not in (None, environment_id) or prev.get('session_id') not in (None, session_id):
+                        raise ProfileError('profile scope mismatch')
+                    if prev.get('status') in ('active', 'dirty'):
+                        self._reap_locked_entry(profile_dir, user_data_dir, prev, recover_dirty=recover_dirty)
+                inst = instance_id or ('inst_' + secrets.token_hex(8))
+                _write(state_path, {
+                    'environment_id': environment_id,
+                    'session_id': session_id,
+                    'instance_id': inst,
+                    'owner_pid': os.getpid(),
+                    'browser_pid': None,
+                    'user_data_dir': str(user_data_dir),
+                    'status': 'active',
+                    'updated_at': time.time(),
+                })
+                lease = IsolatedProfileLease(
+                    slot=slot,
+                    environment_id=environment_id,
+                    session_id=session_id,
+                    profile_dir=profile_dir,
+                    user_data_dir=user_data_dir,
+                    state_path=state_path,
+                    lock_file=lock_file,
+                    instance_id=inst,
+                )
+                _ENV_ACTIVE_LEASES[slot] = lease
+                return lease
+            except BaseException:
+                try:
+                    fcntl.flock(lock_file, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                lock_file.close()
+                raise
+
+    @staticmethod
+    def _cleanup_stale_chromium_locks(user_data_dir: Path) -> list[str]:
+        removed = []
+        for marker in ('SingletonLock', 'SingletonCookie', 'SingletonSocket', 'DevToolsActivePort'):
+            target = user_data_dir / marker
+            if target.exists() or target.is_symlink():
+                try:
+                    target.unlink()
+                    removed.append(marker)
+                except OSError:
+                    pass
+        return removed
+
+    def _reap_locked_entry(
+        self,
+        profile_dir: Path,
+        user_data_dir: Path,
+        state: dict[str, Any],
+        *,
+        recover_dirty: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
+        terminated_pid = None
+        browser_pid = state.get('browser_pid')
+        if isinstance(browser_pid, int) and browser_pid > 0:
+            if _verify_pid_matches_user_data_dir(browser_pid, user_data_dir):
+                try:
+                    os.kill(browser_pid, signal.SIGTERM)
+                    terminated_pid = browser_pid
+                except OSError:
+                    pass
+        if callable(recover_dirty):
+            recover_dirty(deepcopy(state))
+        removed_markers = self._cleanup_stale_chromium_locks(user_data_dir)
+        return {
+            'profile_dir': str(profile_dir),
+            'environment_id': state.get('environment_id'),
+            'session_id': state.get('session_id'),
+            'terminated_pid': terminated_pid,
+            'removed_markers': removed_markers,
+        }
+
+    def reap_stale_profiles(self) -> list[dict[str, Any]]:
+        """Scan profile directories and safely reap only unlocked, dead-owner/dirty entries."""
+        reaped: list[dict[str, Any]] = []
+        envs_dir = self.root / 'envs'
+        if not envs_dir.is_dir():
+            return reaped
+        for state_path in sorted(envs_dir.glob('*/sessions/*/.profile-state.json')):
+            profile_dir = state_path.parent
+            slot = str(profile_dir.resolve())
+            with _ENV_LEASE_MUTEX:
+                if slot in _ENV_ACTIVE_LEASES:
+                    continue
+            lock_path = profile_dir / '.lock'
+            if not lock_path.exists():
+                continue
+            lock_file = open(lock_path, 'a+b')
+            try:
+                try:
+                    fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    # Actively held by another live process — do not touch.
+                    continue
+                try:
+                    state = json.loads(state_path.read_text(encoding='utf-8'))
+                except (OSError, ValueError):
+                    continue
+                if state.get('status') not in ('active', 'dirty'):
+                    continue
+                owner_pid = state.get('owner_pid')
+                if state.get('status') == 'active' and isinstance(owner_pid, int) and owner_pid != os.getpid() and _pid_alive(owner_pid):
+                    continue
+                user_data_dir = profile_dir / 'user_data'
+                report = self._reap_locked_entry(profile_dir, user_data_dir, state)
+                _write(state_path, {
+                    'environment_id': state.get('environment_id'),
+                    'session_id': state.get('session_id'),
+                    'instance_id': state.get('instance_id'),
+                    'owner_pid': None,
+                    'browser_pid': None,
+                    'user_data_dir': str(user_data_dir),
+                    'status': 'closed',
+                    'reaped_at': time.time(),
+                    'updated_at': time.time(),
+                })
+                reaped.append(report)
+            finally:
+                try:
+                    fcntl.flock(lock_file, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                lock_file.close()
+        return reaped
+
+    def list_profiles(self) -> list[dict[str, Any]]:
+        entries: list[dict[str, Any]] = []
+        envs_dir = self.root / 'envs'
+        if not envs_dir.is_dir():
+            return entries
+        for state_path in sorted(envs_dir.glob('*/sessions/*/.profile-state.json')):
+            try:
+                state = json.loads(state_path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            slot = str(state_path.parent.resolve())
+            with _ENV_LEASE_MUTEX:
+                active_in_proc = slot in _ENV_ACTIVE_LEASES
+            entries.append({
+                'environment_id': state.get('environment_id'),
+                'session_id': state.get('session_id'),
+                'status': state.get('status'),
+                'active_in_process': active_in_proc,
+                'user_data_dir': state.get('user_data_dir'),
+            })
+        return entries

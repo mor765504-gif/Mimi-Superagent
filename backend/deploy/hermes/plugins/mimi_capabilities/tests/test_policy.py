@@ -80,6 +80,43 @@ class PolicyTests(unittest.TestCase):
             self.assertIn('本次实际由 deepseek 完成', self.policy.annotate_delegate_result(
                 json.dumps(payload), ALL['delegate_model']))
 
+    def test_dynamic_plugin_tool_summary_and_secret_scrubbing(self):
+        projection = {
+            'contract_version': 'v17p-plugin-contract/1',
+            'tools': [
+                {
+                    'tool_key': 'plugin::mcp.notes::mcp::notes::search',
+                    'plugin_id': 'mcp.notes',
+                    'raw_provider_id': 'mcp',
+                    'raw_server_id': 'notes',
+                    'raw_tool_name': 'search',
+                    'runtime_kind': 'mcp',
+                    'description': 'Search notes Bearer sk-secret-1234567890abcdef',
+                }
+            ],
+            'uncallable_summary': [
+                {
+                    'plugin_id': 'mcp.mail',
+                    'runtime_state': 'stopped',
+                    'reason': 'stopped',
+                }
+            ],
+        }
+        summary = self.policy.summarize_plugin_chat_tools(projection)
+        self.assertEqual(summary['ready_ids'], ['mcp.notes'])
+        self.assertEqual(summary['callable_tool_count'], 1)
+        self.assertNotIn('sk-secret-1234567890abcdef', json.dumps(summary))
+
+        text = self.policy.capability_statement(dict(ALL, plugins_summary=summary), SESSION)
+        self.assertIn('mcp.notes', text)
+        self.assertIn('plugin::mcp.notes::mcp::notes::search', text)
+        self.assertIn('mcp.mail(stopped)', text)
+        self.assertLessEqual(len(text), 4000)
+
+        # None / invalid projection fails closed cleanly
+        empty = self.policy.summarize_plugin_chat_tools(None)
+        self.assertEqual(empty, {'ready_ids': [], 'callable_tools': [], 'callable_tool_count': 0, 'uncallable': []})
+
 
 if __name__ == '__main__':
     unittest.main()

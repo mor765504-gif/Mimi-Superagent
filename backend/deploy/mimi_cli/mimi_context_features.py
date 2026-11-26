@@ -11,7 +11,7 @@ import shutil
 import tempfile
 
 PROFILES = ('default', 'ai-daily')
-PLUGINS = ('mimi_memory', 'mimi_tavern', 'mimi_capabilities', 'mimi_search_strategy', 'mimi_orchestration')
+PLUGINS = ('mimi_memory', 'mimi_tavern', 'mimi_capabilities', 'mimi_search_strategy', 'mimi_media_evidence', 'mimi_orchestration', 'mimi_desktop_gui')
 
 
 def component_hash(directory):

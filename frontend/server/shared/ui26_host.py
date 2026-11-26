@@ -180,6 +180,10 @@ def create_application(core_host, *, root, identity_for, verify_session,
         if name in app.services:
             raise ValueError('duplicate_host_service:' + name)
         app.services[name] = value
+    if 'plugin_gateway' in app.services and 'plugins_auth' not in app.services:
+        app.services['plugins_auth'] = current
+    if ('personal_migration' in app.services or 'plugin_gateway' in app.services) and 'migration_auth' not in app.services:
+        app.services['migration_auth'] = current
     if finance_approval_actions is not None:
         app.services['enterprise_finance'] = _bind_finance_approval_actions(app.services.get('enterprise_finance'), finance_approval_actions)
     # Fixed paired validator, never a browser-supplied flag or IPC selector.

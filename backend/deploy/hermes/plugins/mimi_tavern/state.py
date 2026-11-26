@@ -12,9 +12,11 @@ import os
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 SCHEMA_VERSION = 1
+_VALID_RESPONSE_MODES = frozenset({"normal", "brainstorm", "study"})
+_MAX_RECENT_QUESTIONS = 6
 
 
 @dataclass
@@ -29,12 +31,16 @@ class SessionPersonaState:
         "current_mood": None, "energy_level": None, "relationship_map": {}})
     expression_last_used: Dict[str, int] = field(default_factory=dict)
     last_committed_turn_id: Optional[str] = None
+    response_mode: str = "normal"
+    stuck_count: int = 0
+    recent_questions: List[str] = field(default_factory=list)
+    brainstorm: Optional[Dict[str, Any]] = None
     schema_version: int = SCHEMA_VERSION
 
     @classmethod
     def initial(cls, character_id: str, profile_id: str, persona_revision: str, mode_id: str) -> "SessionPersonaState":
         return cls(character_id=character_id, profile_id=profile_id, persona_revision=persona_revision,
-                   scene={"mode": mode_id, "speech_act": "unknown", "source": "profile"})
+                   scene={"mode": mode_id, "speech_act": "unknown", "source": "profile", "response_mode": "normal"})
 
     def to_json(self) -> Dict[str, Any]:
         return asdict(self)
@@ -48,6 +54,10 @@ class TurnObservation:
     selected_ids: list
     state_patch: Dict[str, Any] = field(default_factory=dict)
     expression_cue_ids: list = field(default_factory=list)
+    response_mode: Optional[str] = None
+    stuck_count: Optional[int] = None
+    asked_question: Optional[str] = None
+    brainstorm_snapshot: Optional[Dict[str, Any]] = None
 
 
 def reduce_completed_turn(state: SessionPersonaState, obs: TurnObservation) -> SessionPersonaState:
@@ -70,6 +80,19 @@ def reduce_completed_turn(state: SessionPersonaState, obs: TurnObservation) -> S
     speech_act = obs.state_patch.get("speech_act")
     if speech_act:
         new.scene["speech_act"] = speech_act
+    if obs.response_mode in _VALID_RESPONSE_MODES:
+        new.response_mode = obs.response_mode
+        new.scene["response_mode"] = obs.response_mode
+    if obs.stuck_count is not None:
+        new.stuck_count = max(0, int(obs.stuck_count))
+    if obs.asked_question:
+        q = str(obs.asked_question).strip()
+        if q:
+            prior = [item for item in new.recent_questions if item != q]
+            prior.append(q)
+            new.recent_questions = prior[-_MAX_RECENT_QUESTIONS:]
+    if obs.brainstorm_snapshot is not None:
+        new.brainstorm = copy.deepcopy(obs.brainstorm_snapshot)
     new.last_committed_turn_id = obs.turn_id
     return new
 

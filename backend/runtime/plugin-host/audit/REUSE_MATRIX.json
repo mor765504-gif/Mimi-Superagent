@@ -1,0 +1,1038 @@
+{
+  "schema_version": "v17p-w01-reuse-matrix/1",
+  "audit_date": "2026-11-27",
+  "workstream": "V17P-W01",
+  "acceptance_gate": "P01",
+  "mimi_repo": "mor765504-gif/assisthub",
+  "mimi_baseline_commit": "955ea2927581d173caf9db65e4deb5375b200bf4",
+  "plan_ref": "9a0ec5d70e93da2c4b9eaf28a0925317eb3f61e9/docs/plans/2026-11-26-vnext17-plugin-ecosystem",
+  "upstream": {
+    "repository": "deepseek-ai/deepseek-harness",
+    "commit": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+    "version": "0.2.3-alpha.2",
+    "license": "MIT",
+    "local_inspection_path": "/Users/jeonchoi/Dev/v17p-runtime/upstream-dsh-4b399c39",
+    "root_file_digests": {
+      "package.json": "56a33c6e5708aa446f8a97cadcd058387318a51c1c8df6ad25188320eb8f8872",
+      "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+      "THIRD_PARTY_NOTICES.md": "705ee222a35d6790ffddca52b0acbf04034a3d5967d7d2ac3181c0aa1d0824cb",
+      "pnpm-lock.yaml": "dbe5dc43a686cad2e2c6d20c94a7d56abbfad8dd62213a7a8a7c91662b3537d1",
+      "vendor/README.md": "09307f67ea562543efecbbb170abc733306dfb503865c22945fd6b7cc107be08"
+    }
+  },
+  "classification_legend": {
+    "direct_reuse": "Pin/copy minimal MIT source closure (compiled to pure ESM JS for Node v26.13.1) with original LICENSE/NOTICE intact and zero architectural rewrite.",
+    "minimal_mit_extraction": "Extract only pure, audited MIT utility files/functions from a larger DSH package without importing its Cordis/Typert/DSH-runtime peers.",
+    "thin_mimi_adapter": "Do not import DSH package directly (it couples to DSH agent loop, Typert RPC, or DSH credentials); implement a thin Mimi-native adapter reusing Mimi's canonical authority, store, and UI seams while preserving DSH-compatible semantics.",
+    "unsupported": "Explicitly excluded from Mimi V17P; never imported or bundled (second agent loop, Typert RPC server/protocol, Electron/React frontend, DSH session/memory/storage stores, or non-permissive optional payloads)."
+  },
+  "modules": [
+    {
+      "id": "vendor-cosmokit",
+      "upstream_path": "vendor/cosmokit",
+      "upstream_package": "@deepseek-ai/cosmokit",
+      "upstream_version": "1.10.0-alpha.1",
+      "classification": "direct_reuse",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "b7142a9b72669dc812308b5ab7013c0499c57cb3595684f68f9ec1dd52700e47",
+        "LICENSE": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+        "src/index.ts": "1087da74b9c461984e547d524ee766eebcf329a78e4720bff5b60a004ccf6e8c",
+        "tree_sha256": "5dd5b61686d603912de21ac4c7aa3aef4740e97b17a520ebe15f79171c4a3812"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": [],
+      "closure_tier": "tier0_core_host",
+      "target_destination": "runtime/plugin-host/vendor/cosmokit",
+      "owner_work_package": "W04",
+      "rationale": "Zero-dependency MIT foundation library required by vendored Cordis and Schemastery (deepEqual, Time, volatile refs). Uses TS namespace syntax so it must be compiled to ESM JS for Node v26.13.1.",
+      "rollback": "Remove runtime/plugin-host/vendor/cosmokit; built-in Mimi tools do not depend on Cordis."
+    },
+    {
+      "id": "vendor-schemastery",
+      "upstream_path": "vendor/schemastery",
+      "upstream_package": "@deepseek-ai/schemastery",
+      "upstream_version": "3.20.0-alpha.1",
+      "classification": "direct_reuse",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "70b187c332b1a3529fb7d8b7a0759749b55615cdf2bac9399d05ac58109fa165",
+        "LICENSE": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+        "src/index.ts": "a6647b515659cf439b701fa9f9574c9c310ce3872d26a13a81e9fa4d02ba10ad",
+        "tree_sha256": "8aa74019d61daea6ecb0633f36398d1aee714c69a5d430235c34ad5154e6e844"
+      },
+      "direct_external_deps": ["@standard-schema/spec@1.1.0"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/cosmokit"],
+      "peer_deps": [],
+      "closure_tier": "tier0_core_host",
+      "target_destination": "runtime/plugin-host/vendor/schemastery",
+      "owner_work_package": "W04",
+      "rationale": "MIT schema validator used by Cordis plugins (including community plugins such as qiushi-dsh-evidence-audit). @standard-schema/spec is type-only (zero runtime code). Requires ESM compilation for Node v26.13.1 due to TS parameter properties.",
+      "rollback": "Remove runtime/plugin-host/vendor/schemastery."
+    },
+    {
+      "id": "vendor-cordis",
+      "upstream_path": "vendor/cordis",
+      "upstream_package": "@deepseek-ai/cordis",
+      "upstream_version": "4.2.0-alpha.1",
+      "classification": "direct_reuse",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "d4858e7b4c2bbb8950ca62ca5f2dea93cdb71ba6279b4be279fb9ec94013df6c",
+        "LICENSE": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+        "src/index.ts": "071fb226e9a21556625e4391b28e6641b9b34b1cd402155246e0437993d8b740",
+        "src/context.ts": "bafba86b1ee343789a430f675b7834741fefa4cc6ba2c7067e2bda5fe45049fe",
+        "src/fiber.ts": "927bb4933683120ba99c62e8801d2f9da6acf812fbbeac7608d777a664824540",
+        "tree_sha256": "8fa947aa3d3e46a1f6db9cad48fb0b152125704f2b7155a87dd48646dc6046b1"
+      },
+      "direct_external_deps": ["@standard-schema/spec@1.1.0"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/cosmokit"],
+      "peer_deps": ["@deepseek-ai/cordis-plugin-include", "@deepseek-ai/cordis-plugin-loader"],
+      "closure_tier": "tier0_core_host",
+      "target_destination": "runtime/plugin-host/vendor/cordis",
+      "owner_work_package": "W04",
+      "rationale": "Core Cordis v4 IoC container, fiber lifecycle, reversible ctx.effect(), and typed event dispatcher (includes DSH V6 reentrant disposal hardening). Zero external runtime npm deps; peer deps loader/include are optional at runtime. Requires ESM compilation for Node v26.13.1.",
+      "rollback": "Disable Cordis compatibility host and remove runtime/plugin-host/vendor/cordis."
+    },
+    {
+      "id": "vendor-timer",
+      "upstream_path": "vendor/timer",
+      "upstream_package": "@deepseek-ai/cordis-plugin-timer",
+      "upstream_version": "1.3.0-alpha.1",
+      "classification": "direct_reuse",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "b80fbbae60e7e486566b23dce0e5f71846d258c35dde3ad67e1e216b9727ac19",
+        "LICENSE": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+        "tree_sha256": "ad86ee3e82d6e3415d1ac1649a27cbac6f0efa5bb1474f25235d1e2098509a02"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/cosmokit"],
+      "peer_deps": ["@deepseek-ai/cordis"],
+      "closure_tier": "tier0_core_host",
+      "target_destination": "runtime/plugin-host/vendor/timer",
+      "owner_work_package": "W04",
+      "rationale": "Zero external runtime deps; provides fiber-scoped timers that automatically cancel on plugin unload, preventing timer leaks in isolated W04 host.",
+      "rollback": "Remove runtime/plugin-host/vendor/timer."
+    },
+    {
+      "id": "vendor-group",
+      "upstream_path": "vendor/group",
+      "upstream_package": "@deepseek-ai/cordis-plugin-group",
+      "upstream_version": "1.2.0-alpha.1",
+      "classification": "minimal_mit_extraction",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "9263b5d0ce971ad128878b5edd1fa0a826920f263274dd994a2426effc890ee1",
+        "LICENSE": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+        "tree_sha256": "8294f252dd8320a3e06c9ab51c9ff2634fba6e01fcdd0d7e952400c22267d64b"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/cordis-plugin-loader"],
+      "closure_tier": "tier2_yaml_and_search",
+      "target_destination": "runtime/plugin-host/vendor/group",
+      "owner_work_package": "W04",
+      "rationale": "Optional only if declarative nested cordis.patch.yml groups are mounted in W04; zero external deps. Not needed for direct single-plugin Cordis fiber mounting.",
+      "rollback": "Remove runtime/plugin-host/vendor/group."
+    },
+    {
+      "id": "vendor-include",
+      "upstream_path": "vendor/include",
+      "upstream_package": "@deepseek-ai/cordis-plugin-include",
+      "upstream_version": "1.2.0-alpha.1",
+      "classification": "minimal_mit_extraction",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "ede7f1d60041ff224d469625f19affe66e42aa803f893de0cbcc3c49c4fae0b2",
+        "LICENSE": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+        "tree_sha256": "2488b5f87ecb955123e5244e023f7c40f0cbc314b1c8d65b6d5d8971fe2491e7"
+      },
+      "direct_external_deps": ["yaml@2.9.0"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/cosmokit"],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/cordis-plugin-loader"],
+      "closure_tier": "tier2_yaml_and_search",
+      "target_destination": "runtime/plugin-host/compat/patch-yaml",
+      "owner_work_package": "W04",
+      "rationale": "Extract static YAML parsing of cordis.patch.yml WITHOUT evaluating arbitrary !!js expressions on untrusted bundles. Only external dep is yaml@2.9.0 (ISC, 0 transitive deps).",
+      "rollback": "Remove runtime/plugin-host/compat/patch-yaml."
+    },
+    {
+      "id": "vendor-loader",
+      "upstream_path": "vendor/loader",
+      "upstream_package": "@deepseek-ai/cordis-plugin-loader",
+      "upstream_version": "1.2.0-alpha.1",
+      "classification": "thin_mimi_adapter",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "1ef73c1c954b27f330983e499e47fe215bcdf0f51188c9f7f6104acd32a5b85c",
+        "LICENSE": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+        "tree_sha256": "40b479971ca23e05efe6c3e44d312c960149f7bf29a12e03bf4ab2c0578f42b5"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/cosmokit", "@deepseek-ai/schemastery"],
+      "peer_deps": ["@deepseek-ai/cordis", "node-addon-require-builtin@0.1.10"],
+      "closure_tier": "tier0_core_host",
+      "target_destination": "runtime/plugin-host/host/loader-adapter.mjs",
+      "owner_work_package": "W04",
+      "rationale": "Full vendor/loader carries !!js expression evaluation, profile journal persistence, and node-addon-require-builtin (11 platform native packages). Mimi W04 should use a thin adapter over ctx.plugin() + static cordis.patch.yml inspection to fail closed on dynamic JS config evaluation.",
+      "rollback": "Revert runtime/plugin-host/host/loader-adapter.mjs."
+    },
+    {
+      "id": "vendor-hmr",
+      "upstream_path": "vendor/hmr",
+      "upstream_package": "@deepseek-ai/cordis-plugin-hmr",
+      "upstream_version": "1.2.0-alpha.1",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "d284087479e7fe7d448fd94d25b1af1295e2c88e7b1990811459d835c7d8efa4",
+        "LICENSE": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+        "tree_sha256": "0f6acad43545694b8ac6204e506340b8e5842c8d5f12257cc45c0906baeed993"
+      },
+      "direct_external_deps": ["@babel/code-frame@7.29.7", "chokidar@4.0.3", "picomatch@4.0.7"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/cosmokit", "@deepseek-ai/schemastery"],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/cordis-plugin-timer"],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "Filesystem hot-reload watcher (chokidar + @babel/code-frame) is inappropriate for Mimi's explicit generation-fenced enable/disable/upgrade lifecycle and widens attack surface inside sandboxed plugin host.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "vendor-logger-console",
+      "upstream_path": "vendor/logger-console",
+      "upstream_package": "@deepseek-ai/cordis-plugin-logger-console",
+      "upstream_version": "1.2.0-alpha.1",
+      "classification": "thin_mimi_adapter",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "c230a85db108924fe1e69612792a888f9d669e38bdafe463f43d973d62a7410b",
+        "LICENSE": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+        "tree_sha256": "dcc20ed5a9069ec6f523a19f4ef755f7979fb0a5036647c0f7f6232bf6de0166"
+      },
+      "direct_external_deps": ["supports-color@9.4.0"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/cosmokit", "@deepseek-ai/schemastery"],
+      "peer_deps": ["@deepseek-ai/cordis"],
+      "closure_tier": "tier0_core_host",
+      "target_destination": "runtime/plugin-host/host/logger-adapter.mjs",
+      "owner_work_package": "W04",
+      "rationale": "W04 routes structured plugin log records over IPC with secret redaction rather than ANSI TTY console output, eliminating supports-color dependency.",
+      "rollback": "Revert runtime/plugin-host/host/logger-adapter.mjs."
+    },
+    {
+      "id": "util-plugin-market-index",
+      "upstream_path": "packages/util/plugin-market-index",
+      "upstream_package": "@deepseek-ai/dsh-plugin-market-index",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "direct_reuse",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "15415210f59164c2ba066b0eec6a61b00acd014e1be7239cb61862bc9cdaffb2",
+        "src/index.ts": "6556b393d2670fc2e8d2976e335751bb068eda7699d248dc90b99770f62eaa56",
+        "src/source.ts": "47833c7a8fd6c2c9cbc436fc0548b38663d0f1137c8d345b94a437800260dead",
+        "src/types.ts": "2a3ebe81280f958cae33456ff9361a2bd90c70c1118d647f395c4a022fa3870d",
+        "tree_sha256": "4b0964f9fc13e3f42f255c9ee0c57671996e1614a9c5a3ba77ad10b556d6cb9f"
+      },
+      "direct_external_deps": ["semver@7.8.5"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/dsh-package-manifest"],
+      "peer_deps": ["@deepseek-ai/cordis"],
+      "closure_tier": "tier1_market_and_compat",
+      "target_destination": "runtime/plugin-host/market/plugin-market-index",
+      "owner_work_package": "W08",
+      "rationale": "Canonical DSH format-1 market index validator (parseMarketIndex, marketInstallTarget, parseGitMarketIndexSource). Only 1 external dep (semver@7.8.5, ISC, 0 transitive); src/source.ts already imports natively in Node v26.13.1; src/index.ts compiles cleanly to ESM.",
+      "rollback": "Remove runtime/plugin-host/market/plugin-market-index."
+    },
+    {
+      "id": "util-package-manifest",
+      "upstream_path": "packages/util/package-manifest",
+      "upstream_package": "@deepseek-ai/dsh-package-manifest",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "direct_reuse",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "e55cab4edb861ed6c3c38eae3be7305c3812936260553005b32e1bba0c1800cb",
+        "tree_sha256": "fe1438e75ebe8a942ab1cc2aab1ae11483ede9343c13f326d2aeff0a6f1b2c4d"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": ["@deepseek-ai/cordis"],
+      "closure_tier": "tier0_core_host",
+      "target_destination": "runtime/plugin-host/vendor/package-manifest",
+      "owner_work_package": "W02",
+      "rationale": "Type-only package manifest and localized metadata contracts (zero runtime code, imports cleanly in Node v26.13.1 strip-only mode).",
+      "rollback": "Remove runtime/plugin-host/vendor/package-manifest."
+    },
+    {
+      "id": "util-official-bundles",
+      "upstream_path": "packages/util/official-bundles",
+      "upstream_package": "@deepseek-ai/dsh-official-bundles",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "minimal_mit_extraction",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "c5af4f20418af2d75b3e0b32633ee682eb40226ee329a6b4c9f21dcabe0772d6",
+        "tree_sha256": "f2b330f7930df377000f8806574aec348ae6ed600329e9e03abf109dde4a90c0"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/dsh-package-manifest"],
+      "peer_deps": ["@deepseek-ai/cordis"],
+      "closure_tier": "tier1_market_and_compat",
+      "target_destination": "runtime/plugin-host/market/official-bundles-ref.mjs",
+      "owner_work_package": "W08",
+      "rationale": "Zero external deps and directly importable in Node v26.13.1. Extract only reference classification helpers (RETIRED_BUNDLES / compatibility metadata) without adopting DSH's desktop profile templates (@deepseek-ai/dsh-base, @deepseek-ai/dsh-web-app).",
+      "rollback": "Remove runtime/plugin-host/market/official-bundles-ref.mjs."
+    },
+    {
+      "id": "util-atomic-write",
+      "upstream_path": "packages/util/atomic-write",
+      "upstream_package": "@deepseek-ai/dsh-atomic-write",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "direct_reuse",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "291782b841124df426ec149df7d2f055bcbe23b4a7aeb538d19ae2a2b11f7018",
+        "src/index.ts": "856b89d8d165ca6a47e6444b7114aee5a588c68f28fbc8038a045e0365c65747",
+        "tree_sha256": "fa911f51bfda6ddf2ddc76162a614d04f076444eab37e08b9451c01bc67fb737"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/dsh-error"],
+      "closure_tier": "tier0_core_host",
+      "target_destination": "runtime/plugin-host/installer/atomic-write.mjs",
+      "owner_work_package": "W03",
+      "rationale": "Pure Node built-in atomic write + cross-process PID-verified file lock (wx create, symlink refusal, dead-holder takeover). Zero external npm deps; depends only on HarnessError from packages/util/error.",
+      "rollback": "Remove runtime/plugin-host/installer/atomic-write.mjs."
+    },
+    {
+      "id": "util-error",
+      "upstream_path": "packages/util/error",
+      "upstream_package": "@deepseek-ai/dsh-error",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "direct_reuse",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "6831e644a6fce749bc87c3ddc88f1483d1faa6ff6064e4555fc178fb32710edf",
+        "tree_sha256": "d9464f878496f6c9f108cee8c039923824d8d5195ead93dfddabf6c9a29a8b58"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": ["@deepseek-ai/cordis"],
+      "closure_tier": "tier0_core_host",
+      "target_destination": "runtime/plugin-host/vendor/error.mjs",
+      "owner_work_package": "W03",
+      "rationale": "Tiny base error class (HarnessError) used by atomic-write; zero external deps and directly importable in Node v26.13.1.",
+      "rollback": "Remove runtime/plugin-host/vendor/error.mjs."
+    },
+    {
+      "id": "util-plugin-detail",
+      "upstream_path": "packages/util/plugin-detail",
+      "upstream_package": "@deepseek-ai/dsh-plugin-detail",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "minimal_mit_extraction",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "6d13efb5bc6ce1172165e849ff3b456a56c0ab772852f5e73ee8fc2bd706258e",
+        "tree_sha256": "ba966eef1c4e20e1da4195ca160846d2862c737ec1044a66b814857782276c34"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": ["@deepseek-ai/cordis"],
+      "closure_tier": "tier1_market_and_compat",
+      "target_destination": "runtime/plugin-host/market/plugin-detail",
+      "owner_work_package": "W08",
+      "rationale": "Zero external deps; provides safe localized README/detail resolution with byte bounds and language fallback. Requires ESM compilation for Node v26.13.1 due to TS parameter properties.",
+      "rollback": "Remove runtime/plugin-host/market/plugin-detail."
+    },
+    {
+      "id": "boot-plugin-manager-install-spec",
+      "upstream_path": "packages/boot/plugin-manager/src/install-spec.ts",
+      "upstream_package": "@deepseek-ai/dsh-plugin-manager",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "minimal_mit_extraction",
+      "license": "MIT",
+      "file_digests": {
+        "packages/boot/plugin-manager/src/install-spec.ts": "20754f87be65a0af2c5cfbd758e8deb9220a57994d0c496e1469ad869e4ef3a2"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": [],
+      "closure_tier": "tier0_core_host",
+      "target_destination": "runtime/plugin-host/installer/install-spec.mjs",
+      "owner_work_package": "W03",
+      "rationale": "Self-contained 159-line pure Node module (node:os, node:path only) implementing parseInstallSpec, pinnedGitOrigin, HTTP_USER_INFO scrubbing, and dependencySpec. Zero external npm deps; compiles cleanly to ESM for Node v26.13.1.",
+      "rollback": "Remove runtime/plugin-host/installer/install-spec.mjs."
+    },
+    {
+      "id": "boot-plugin-manager",
+      "upstream_path": "packages/boot/plugin-manager",
+      "upstream_package": "@deepseek-ai/dsh-plugin-manager",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "minimal_mit_extraction",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "8dc1db3e0157d3d64e42326418b9120097733f12e924c75c9fd7af63974f2d52",
+        "src/install-spec.ts": "20754f87be65a0af2c5cfbd758e8deb9220a57994d0c496e1469ad869e4ef3a2",
+        "src/operations.ts": "a1206c627d45a409b8144171645a727654244e5338215e7e999a6ef3c4bc2422",
+        "tree_sha256": "35afb0f110a87191b698b2d3d42db60117277314a25c4f665495095290b8d2ae"
+      },
+      "direct_external_deps": ["execa@10.0.1", "semver@7.8.5", "yaml@2.9.0", "zod@4.6.6", "hosted-git-info@9.0.3"],
+      "transitive_external_deps": ["lru-cache@11.5.1"],
+      "workspace_deps": ["@deepseek-ai/dsh-app-boot", "@deepseek-ai/dsh-atomic-write", "@deepseek-ai/dsh-official-bundles", "@deepseek-ai/schemastery", "@deepseek-ai/dsh-util-values", "@deepseek-ai/dsh-plugin-detail", "@deepseek-ai/dsh-timeout"],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/cordis-plugin-loader", "@deepseek-ai/dsh-host-plugin-inventory", "@deepseek-ai/dsh-subprocess", "@deepseek-ai/dsh-typert-protocol", "@deepseek-ai/dsh-tools", "@deepseek-ai/dsh-error", "@deepseek-ai/dsh-hmr", "@deepseek-ai/dsh-sandbox-policy", "@deepseek-ai/dsh-sandbox", "@deepseek-ai/dsh-user-approval"],
+      "closure_tier": "tier1_market_and_compat",
+      "target_destination": "runtime/plugin-host/installer",
+      "owner_work_package": "W03",
+      "rationale": "Full package pulls TypertRemoteService, DSH HMR, DSH user-approval, execa (18 pkgs), and hosted-git-info (BlueOak lru-cache). Extract only install-spec.ts + staged install/lock/rollback/expected-package verification logic from operations.ts using Node child_process + atomic-write, while Mimi Core owns approvals and install records.",
+      "rollback": "Revert runtime/plugin-host/installer and restore prior active pointer."
+    },
+    {
+      "id": "boot-app-boot-compatibility",
+      "upstream_path": "packages/boot/app-boot/src/plugin-compatibility.ts",
+      "upstream_package": "@deepseek-ai/dsh-app-boot",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "minimal_mit_extraction",
+      "license": "MIT",
+      "file_digests": {
+        "packages/boot/app-boot/src/plugin-compatibility.ts": "3aaddccc788734dbcea920f078ae7f8209f57b3330e8431d2f4a5936cf65558f"
+      },
+      "direct_external_deps": ["semver@7.8.5"],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": [],
+      "closure_tier": "tier1_market_and_compat",
+      "target_destination": "runtime/plugin-host/market/plugin-compatibility.mjs",
+      "owner_work_package": "W08",
+      "rationale": "117-line pure evaluator of engines.dsh and @deepseek-ai/dsh-* peerDependencies without importing plugin code. Adapt default runtimeVersion to read Mimi's declared DSH compatibility target (0.2.3-alpha.2), never Mimi's own app version, and disallow silent exemptions.",
+      "rollback": "Remove runtime/plugin-host/market/plugin-compatibility.mjs."
+    },
+    {
+      "id": "boot-app-boot",
+      "upstream_path": "packages/boot/app-boot",
+      "upstream_package": "@deepseek-ai/dsh-app-boot",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "minimal_mit_extraction",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "8632bb1404667875d9c69297c290962fdd699ecef9e8293b2ffb4c2d34419af2",
+        "src/plugin-compatibility.ts": "3aaddccc788734dbcea920f078ae7f8209f57b3330e8431d2f4a5936cf65558f",
+        "tree_sha256": "3f7b5da78e38ab503778c73438361b9da06d0edf057129c9772758cef8c7dab5"
+      },
+      "direct_external_deps": ["@eslint-community/regexpp@4.12.2", "ajv@8.20.0", "node-addon-require-builtin@0.1.10", "resolve.exports@2.0.3", "semver@7.8.5"],
+      "transitive_external_deps": ["fast-deep-equal@3.1.3", "fast-uri@3.1.8", "json-schema-traverse@1.0.0", "require-from-string@2.0.2"],
+      "workspace_deps": ["@deepseek-ai/dsh-atomic-write", "@deepseek-ai/dsh-official-bundles", "@deepseek-ai/dsh-package-manifest", "@deepseek-ai/dsh-native-command"],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/cordis-plugin-group", "@deepseek-ai/cordis-plugin-include", "@deepseek-ai/cordis-plugin-loader", "@deepseek-ai/dsh-launch-environment", "@deepseek-ai/dsh-home-paths"],
+      "closure_tier": "tier1_market_and_compat",
+      "target_destination": "runtime/plugin-host/market",
+      "owner_work_package": "W08",
+      "rationale": "Full app-boot owns DSH profile bootstrapping and native addon resolution (node-addon-require-builtin 11 pkgs). Extract only plugin-compatibility.ts and bundle-platform.ts (platform check) to stay lightweight.",
+      "rollback": "Revert runtime/plugin-host/market extracted compatibility helpers."
+    },
+    {
+      "id": "boot-plugin-market",
+      "upstream_path": "packages/boot/plugin-market",
+      "upstream_package": "@deepseek-ai/dsh-plugin-market",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "thin_mimi_adapter",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "aeacf8284e6f97fd868e61ef69d642351af5ef86430d88406d4f7fcb9ebce47d",
+        "tree_sha256": "328cf88c1657d205c3e4aebc84a333f9fd078e252e3951660f4d0adcc0452fca"
+      },
+      "direct_external_deps": ["execa@10.0.1", "hosted-git-info@9.0.3", "minisearch@7.2.0", "semver@7.8.5", "zod@4.6.6"],
+      "transitive_external_deps": ["lru-cache@11.5.1"],
+      "workspace_deps": ["@deepseek-ai/dsh-app-boot", "@deepseek-ai/dsh-atomic-write", "@deepseek-ai/dsh-brand", "@deepseek-ai/dsh-package-manifest", "@deepseek-ai/dsh-plugin-detail", "@deepseek-ai/dsh-plugin-market-index", "@deepseek-ai/dsh-timeout", "@deepseek-ai/dsh-util-values", "@deepseek-ai/schemastery"],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/cordis-plugin-loader", "@deepseek-ai/dsh-plugin-manager", "@deepseek-ai/dsh-settings", "@deepseek-ai/dsh-subprocess", "@deepseek-ai/dsh-error", "@deepseek-ai/dsh-tools", "@deepseek-ai/dsh-typert-protocol"],
+      "closure_tier": "tier2_yaml_and_search",
+      "target_destination": "runtime/plugin-host/market/market-client.mjs",
+      "owner_work_package": "W08",
+      "rationale": "Package extends TypertRemoteService and depends on DSH settings/plugin-manager. Reuse its bounded HTTP fetch (maxBytes, redirect:error, AbortSignal timeout), worker-isolated parse semantics, and minisearch ranking inside a thin Mimi market adapter backed by direct_reuse plugin-market-index.",
+      "rollback": "Revert runtime/plugin-host/market/market-client.mjs."
+    },
+    {
+      "id": "boot-config-editor",
+      "upstream_path": "packages/boot/config-editor",
+      "upstream_package": "@deepseek-ai/dsh-config-editor",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "4758173c1fea8df5904092e91408e43dd22b4c9c65397b7408df710824d6fe91",
+        "tree_sha256": "687070ce32dfe7b85725d6fec68440646eb9c164c5767af558848f06bd7ff7b4"
+      },
+      "direct_external_deps": ["yaml@2.9.0"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/dsh-atomic-write"],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/cordis-plugin-loader", "@deepseek-ai/dsh-hmr", "@deepseek-ai/cordis-plugin-include", "@deepseek-ai/dsh-app-boot"],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "Mutates DSH cordis.yml files with HMR reload; Mimi Core state interfaces own plugin desired state and configuration, not a second YAML config authority.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "boot-hmr",
+      "upstream_path": "packages/boot/hmr",
+      "upstream_package": "@deepseek-ai/dsh-hmr",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "a6f9a6991a0876c4ac6f54f2c4209fc04aa2b908ef32007439e4651708bb63ae",
+        "LICENSE": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+        "tree_sha256": "3319a75b58be89298d644c1079297e13d1dbb79fdfdf6e2beb74cb04d1f344a1"
+      },
+      "direct_external_deps": ["@babel/code-frame@7.29.7", "chokidar@5.0.0", "node-addon-require-builtin@0.1.10", "picomatch@4.0.7"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/schemastery"],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/cordis-plugin-timer", "@deepseek-ai/cordis-plugin-loader", "@deepseek-ai/cordis-plugin-include", "@deepseek-ai/dsh-app-boot", "@deepseek-ai/dsh-cmdline"],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "DSH dev-time file-watching HMR service; conflicts with Mimi explicit generation-fenced restart/reload semantics.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "mcp-manager",
+      "upstream_path": "packages/mcp/mcp-manager",
+      "upstream_package": "@deepseek-ai/dsh-mcp-manager",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "thin_mimi_adapter",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "740bca64641b7e30cb1a3928200549ac10c0340576fec70f2404747b50ae7323",
+        "tree_sha256": "b83cde875f6dc2bdeaaa7895926dfd64e79ecf4400e5c05f61a314fc1e396820"
+      },
+      "direct_external_deps": ["zod@4.6.6"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/dsh-timeout", "@deepseek-ai/schemastery"],
+      "peer_deps": ["@deepseek-ai/dsh-mcp-client", "@deepseek-ai/dsh-tools", "@deepseek-ai/dsh-util-values", "@deepseek-ai/cordis", "@deepseek-ai/cordis-plugin-loader", "@deepseek-ai/dsh-typert-protocol", "@deepseek-ai/dsh-credentials"],
+      "closure_tier": "tier3_mcp_sdk",
+      "target_destination": "adapters/plugin_gateway/mcp_manager.py",
+      "owner_work_package": "W05",
+      "rationale": "Couples to TypertRemoteService and DSH credentials. Reuse its clean lifecycle invariants (single runtime owner per server key, serialized tail queue, probe-without-mount, cleanup-failure retention, register() disposer) in Mimi's canonical W05 MCP manager while preserving deploy/mimi_cli/bound_mcp.py and native_mcp_authority.py.",
+      "rollback": "Revert adapters/plugin_gateway/mcp_manager.py; existing bound_mcp.py stays intact."
+    },
+    {
+      "id": "mcp-client",
+      "upstream_path": "packages/mcp/mcp-client",
+      "upstream_package": "@deepseek-ai/dsh-mcp-client",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "thin_mimi_adapter",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "6e39f1c2d2af8188e4e752be11d84244545924182c33e9ab3b7c1404f63c0123",
+        "tree_sha256": "9127499a58b72211aaa98c104c76d6a55372593ec5b9b61977589e98f09b7a95"
+      },
+      "direct_external_deps": ["@modelcontextprotocol/client@2.2.0", "@modelcontextprotocol/core@2.2.0", "zod@4.6.6"],
+      "transitive_external_deps": ["cross-spawn@7.0.6", "eventsource-parser@3.1.0", "eventsource@3.0.7", "isexe@2.0.0", "jose@6.2.3", "path-key@3.1.1", "pkce-challenge@5.0.1", "shebang-command@2.0.0", "shebang-regex@3.0.0", "which@2.0.2"],
+      "workspace_deps": ["@deepseek-ai/schemastery", "@deepseek-ai/dsh-util-values", "@deepseek-ai/dsh-brand"],
+      "peer_deps": ["@deepseek-ai/dsh-attachment", "@deepseek-ai/dsh-llm", "@deepseek-ai/dsh-error", "@deepseek-ai/dsh-scope", "@deepseek-ai/dsh-subprocess", "@deepseek-ai/dsh-timeout", "@deepseek-ai/dsh-tools", "@deepseek-ai/cordis", "@deepseek-ai/dsh-mcp-resources", "@deepseek-ai/dsh-system-prompt", "@deepseek-ai/dsh-credentials", "@deepseek-ai/dsh-authorization", "@deepseek-ai/dsh-host-webserver", "@deepseek-ai/dsh-agent", "@deepseek-ai/dsh-output-retention"],
+      "closure_tier": "tier3_mcp_sdk",
+      "target_destination": "adapters/plugin_gateway/mcp_transport.py",
+      "owner_work_package": "W05",
+      "rationale": "Has 15 DSH workspace peer dependencies (dsh-agent, dsh-llm, dsh-host-webserver, etc.). Do not import package directly; reuse the official @modelcontextprotocol/client@2.2.0 / Python MCP SDK protocol patterns (stdio + Streamable HTTP, generation-fenced reconnect, stage-classified probe, OAuth credential broker separation) inside Mimi W05.",
+      "rollback": "Revert adapters/plugin_gateway/mcp_transport.py."
+    },
+    {
+      "id": "mcp-resources",
+      "upstream_path": "packages/mcp/mcp-resources",
+      "upstream_package": "@deepseek-ai/dsh-mcp-resources",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "thin_mimi_adapter",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "cbde012e65cecca136c7328ea29fada96c2bd2fe30e792d40ea232449d732d47",
+        "tree_sha256": "0fa119e4faad3c023e07dbe7f785eea4dfb7dc3f9df5ee090f51c062f17500eb"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/dsh-util-values"],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/dsh-llm", "@deepseek-ai/dsh-scope", "@deepseek-ai/dsh-system-prompt", "@deepseek-ai/dsh-tools"],
+      "closure_tier": "tier3_mcp_sdk",
+      "target_destination": "adapters/plugin_gateway/mcp_resources.py",
+      "owner_work_package": "W05",
+      "rationale": "Adapts resources/list, resources/templates/list, and resources/read (required for MCP Apps ui:// resource retrieval in W10) onto Mimi's capability/v1 + bound_mcp.py UTILITIES boundary without importing DSH llm/scope peers.",
+      "rollback": "Revert adapters/plugin_gateway/mcp_resources.py."
+    },
+    {
+      "id": "mcp-account",
+      "upstream_path": "packages/mcp/mcp-account",
+      "upstream_package": "@deepseek-ai/dsh-mcp-account",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "thin_mimi_adapter",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "a3bf04aff016ef69432e20ca45aafa8d6800f56f18cf7beb0feed77d1d002e19",
+        "tree_sha256": "9681515adf5839e6a1523c4fe92352107d2e7160abc12b808d05eba70a0c1e69"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/dsh-brand", "@deepseek-ai/dsh-util-values"],
+      "peer_deps": ["@deepseek-ai/cordis"],
+      "closure_tier": "tier3_mcp_sdk",
+      "target_destination": "adapters/plugin_gateway/account_broker.py",
+      "owner_work_package": "W07",
+      "rationale": "Map connector OAuth/account projection onto Mimi's existing deploy/mimi_cli/ui26_connections.py ConnectionService + capability-center.js instead of maintaining a parallel DSH account store.",
+      "rollback": "Revert adapters/plugin_gateway/account_broker.py."
+    },
+    {
+      "id": "core-tools",
+      "upstream_path": "packages/core/tools",
+      "upstream_package": "@deepseek-ai/dsh-tools",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "thin_mimi_adapter",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "c8957b65f74400fcd648c3772fbc88b8538c6a2f3cd4ecdf417eef2c4a53ca3c",
+        "tree_sha256": "305b61a337b9cd39400be1258492b8f7170ef329d3c9bb97a77e8aa822a3b0cd"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/dsh-util-values", "@deepseek-ai/schemastery"],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/dsh-agent", "@deepseek-ai/dsh-llm", "@deepseek-ai/dsh-scope", "@deepseek-ai/dsh-session", "@deepseek-ai/dsh-system-prompt", "@deepseek-ai/dsh-user-approval"],
+      "closure_tier": "tier0_core_host",
+      "target_destination": "runtime/plugin-host/host/tools-adapter.mjs",
+      "owner_work_package": "W04",
+      "rationale": "DSH ToolsService depends on dsh-agent, dsh-llm, dsh-session, dsh-scope, and dsh-user-approval. W04 implements a minimal Cordis ctx.tools service adapter exposing register(definition, options?) -> disposer, JSON-schema validation, output.render invocation, and tools/result emission bridged over IPC to Mimi's W06 Plugin Gateway.",
+      "rollback": "Revert runtime/plugin-host/host/tools-adapter.mjs."
+    },
+    {
+      "id": "connector-linear-ref",
+      "upstream_path": "packages/connector/linear",
+      "upstream_package": "@deepseek-ai/dsh-linear",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "thin_mimi_adapter",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "aa5b02ec8254e4f5c22fc0682de69a5d0fd56ab0224706c8d9a8b2f6f890060d",
+        "tree_sha256": "0188340375f06306135e49fba9089a798b6ba74e2232da9904ac64e2d8c81497"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/schemastery"],
+      "peer_deps": ["@deepseek-ai/cordis"],
+      "closure_tier": "tier3_mcp_sdk",
+      "target_destination": "runtime/plugin-host/host/mcp-connector-bridge.mjs",
+      "owner_work_package": "W04",
+      "rationale": "Reference example of DSH's native Cordis MCP-connector pattern (inject=['mcpManager','systemPrompt'], optional ctx.inject(['mcpAccounts'])). Supporting ctx.mcpManager.register() -> W05 canonical MCP manager unlocks Linear/Notion/Tencent-Docs-style DSH bundles without duplicate transports.",
+      "rollback": "Revert runtime/plugin-host/host/mcp-connector-bridge.mjs."
+    },
+    {
+      "id": "skill-tool-workspace-deps-ref",
+      "upstream_path": "packages/skill/tool-workspace-dependencies",
+      "upstream_package": "@deepseek-ai/dsh-tool-workspace-dependencies",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "1f05228de5de1a798c3b835d7b97c73f45608d96ed6f330aa3e275c0d3985631",
+        "tree_sha256": "c0a746a07339e7b6c8712fbbe158cca4bc41ff708156988e2201eea5b1b3e1a0"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/schemastery"],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/dsh-error", "@deepseek-ai/dsh-tools"],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "Inspected as canonical minimal DSH single-tool plugin pattern (inject=['tools'], ctx.tools.register(defineTool(...))). Runtime payload targets DSH Desktop's bundled Python/Node layout, not Mimi's runtime; excluded from bundling.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "apps-plugin-market-generator",
+      "upstream_path": "apps/plugin-market-generator",
+      "upstream_package": "@deepseek-ai/dsh-plugin-market-generator",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "48f42923626e93257a46a33c8a405e85c093d8b9dff115b488c4b05c773443a5",
+        "tree_sha256": "0d087013263a8b0a4d7e56c76dde463a1e767f497a4cac4f27df08ec1ed5b3f4"
+      },
+      "direct_external_deps": ["commander@15.0.0", "hosted-git-info@9.0.3", "resolve.exports@2.0.3", "semver@7.8.5", "tar@7.5.22", "yaml@2.9.0"],
+      "transitive_external_deps": ["lru-cache@11.5.1"],
+      "workspace_deps": ["@deepseek-ai/dsh-plugin-market-index"],
+      "peer_deps": [],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "Market index publication/generation CLI is explicitly P1/non-goal per CONTROL.md (Mimi consumes format-1 indexes; it does not operate a marketplace publisher). Also pulls BlueOak-1.0.0 tar and lru-cache.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "core-agent-loop",
+      "upstream_path": "packages/core/agent-loop",
+      "upstream_package": "@deepseek-ai/dsh-agent-loop",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "9ad82653c98d92b26ae8601c0cdf59fb02cac853a856623bf094e5a90aaab3c4",
+        "tree_sha256": "58baf8e0cf6521744eb8f1f8d9cfb4c0507534abbb14be938253f90c65dab180"
+      },
+      "direct_external_deps": ["zod@4.6.6"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/dsh-brand", "@deepseek-ai/dsh-util-values", "@deepseek-ai/schemastery"],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/dsh-agent", "@deepseek-ai/dsh-llm", "@deepseek-ai/dsh-scope", "@deepseek-ai/dsh-session", "@deepseek-ai/dsh-session-persistence", "@deepseek-ai/dsh-session-projection", "@deepseek-ai/dsh-system-prompt", "@deepseek-ai/dsh-tools"],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "EXCLUDED: Mimi Hermes + MGRS + Core orchestration remain the sole agent loop. Importing DSH agent-loop is explicitly prohibited.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "core-agent",
+      "upstream_path": "packages/core/agent",
+      "upstream_package": "@deepseek-ai/dsh-agent",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "7de92b785c5493c6669ea0f7116565e38915b10b9afd06e29e60bbf2b7db6eac",
+        "tree_sha256": "a5ccd8e8241e67e91a64e6c6a482f616e494ca060ef23b9153ef80989eb05cd4"
+      },
+      "direct_external_deps": ["zod@4.6.6"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/dsh-brand"],
+      "peer_deps": ["@deepseek-ai/dsh-llm", "@deepseek-ai/dsh-scope", "@deepseek-ai/dsh-session", "@deepseek-ai/dsh-session-projection", "@deepseek-ai/dsh-system-prompt", "@deepseek-ai/dsh-typert-protocol", "@deepseek-ai/dsh-util-values", "@deepseek-ai/dsh-workspace", "@deepseek-ai/cordis"],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "EXCLUDED: Second agent runtime prohibited by CONTROL.md and ARCHITECTURE.md.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "typert-protocol",
+      "upstream_path": "packages/typert/protocol",
+      "upstream_package": "@deepseek-ai/dsh-typert-protocol",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "8ea8ba82df43cd35030f4bc86c4c0b01a179fa94fb05402c8a4c22c27b647745",
+        "tree_sha256": "232a670da60126c0710742cbe32d66bfff572d89e3b351f9ded8683b6b97ae94"
+      },
+      "direct_external_deps": ["zod@4.6.6"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/dsh-brand"],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/dsh-error"],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "EXCLUDED: DSH Typert RPC protocol/registry/loader/generator and api-remotes are replaced by Mimi's bounded authenticated local IPC (W02/W06). Note: @deepseek-ai/dsh-typert-server does not exist at 4b399c39; the Typert server/RPC layer is split across packages/typert/{protocol,registry,loader,generator} and packages/api/{remotes,gateway}, all excluded.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "typert-registry",
+      "upstream_path": "packages/typert/registry",
+      "upstream_package": "@deepseek-ai/dsh-typert-registry",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "fde56588e5b817e26d240c84bdcb741d6e317e4c7bd6d086a79fb13c362f8e76",
+        "tree_sha256": "357c28fae20801eb539469670a3d26fddf63173a06636b21a441c18310aa2c55"
+      },
+      "direct_external_deps": ["zod@4.6.6"],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": ["@deepseek-ai/cordis"],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "EXCLUDED: DSH Typert RPC service registry; Mimi Plugin Gateway owns plugin IPC.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "typert-loader",
+      "upstream_path": "packages/typert/loader",
+      "upstream_package": "@deepseek-ai/dsh-typert-loader",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "696caa4494c9198febd45c6451baf85cb1100d6ab3874b3cef088e6524a8426f",
+        "tree_sha256": "8e3ef9ec0f52ddbbc1ade9cafd0fb14dfe3519c928d8c04378a0a61f77560a8a"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/schemastery"],
+      "peer_deps": ["@deepseek-ai/cordis", "@deepseek-ai/cordis-plugin-loader", "@deepseek-ai/dsh-typert-registry"],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "EXCLUDED: DSH Typert host/remote binding loader.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "api-remotes",
+      "upstream_path": "packages/api/remotes",
+      "upstream_package": "@deepseek-ai/dsh-api-remotes",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "ce55ac83de0b504d756969ab31b7f708cf301256bc215a1cb3b3b55b277bb4a6",
+        "tree_sha256": "617d74cf68ae122a23e52e5a37f320a84e30f8b45cdf31767eefe65743f90dda"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": [],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "EXCLUDED: DSH Typert WebSocket/HTTP remote RPC transport server.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "core-session",
+      "upstream_path": "packages/core/session",
+      "upstream_package": "@deepseek-ai/dsh-session",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "5224e4fdbe33dbc19d139173f4950d8dcb1ec25a5ee98573db67f646d8de4fd2",
+        "tree_sha256": "396ac611a79acba41c819dfa1cbfddd384e1a05ff3ee9fc4dd4a620dd836df1c"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": [],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "EXCLUDED: Second session/conversation store prohibited; Mimi Core SQLite and Hermes sessions remain authoritative.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "session-persistence-jsonl",
+      "upstream_path": "packages/session/session-persistence-jsonl",
+      "upstream_package": "@deepseek-ai/dsh-session-persistence-jsonl",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "235a738b33507ab6686800931dd50c86e199bd7af83f392d9e996946e2fbf0f6",
+        "tree_sha256": "818df335f8140898f8a4ac5cb850253209727d0691da848b554b127db84def9c"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": [],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "EXCLUDED: DSH JSONL session persistence store; Mimi Core SQLite is the sole canonical business store.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "storage-store",
+      "upstream_path": "packages/storage/storage",
+      "upstream_package": "@deepseek-ai/dsh-storage",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "5633c5ffead2c0505f6bf355cfa63bbc52b668a892135226b7e901f2f31c4692",
+        "tree_sha256": "60a24181b2ffd6a3c630721abf3440540f4449c3f55c1b12fde9b3dd5fdfdbfd"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": [],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "EXCLUDED: Second memory/KV storage authority prohibited; W02 maps plugin state onto Mimi's approved storage seams.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "client-ui-plugin-manager",
+      "upstream_path": "packages/client/ui-plugin-manager",
+      "upstream_package": "@deepseek-ai/dsh-client-ui-plugin-manager",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "0ccf9c4bda2317741fc76ed900095fb91ef526fa1542de5d7a4c5af3c4ba49ed",
+        "tree_sha256": "e1866d325d8ff36f47189fdc9ed9cfc8c6de1204b66988ce4eefac9d1dcce18f"
+      },
+      "direct_external_deps": ["zod@4.6.6"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/dsh-timeout", "@deepseek-ai/schemastery", "@deepseek-ai/dsh-typert-protocol"],
+      "peer_deps": ["@deepseek-ai/cordis"],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "EXCLUDED: React/DSH Web UI; interaction reference only. W09 extends Mimi's existing vanilla-JS frontend/web/shell/capability-center.js.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "client-ui-plugin-market",
+      "upstream_path": "packages/client/ui-plugin-market",
+      "upstream_package": "@deepseek-ai/dsh-client-ui-plugin-market",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "a40c2cb789da243b810be91f2a8d3716c79498b9e52bd7fab89f1b32771c4138",
+        "tree_sha256": "b9f71e9729ed5d150a6cb06701cc720eb8982d5cc43b42b1b88660c6d38606f1"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": ["@deepseek-ai/cordis"],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "EXCLUDED: React/DSH Discover tab UI; interaction reference only. W09 projects market discovery into Mimi's native capability center.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "apps-web",
+      "upstream_path": "apps/web",
+      "upstream_package": "@deepseek-ai/dsh-web-frontend",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "c3bd288f6c41413c695caf2b9e437c123af55d774e0b2edbc847c54b6668a417",
+        "tree_sha256": "eca58a017148f51cca401b1bf06c8e892ba05f538b2ee4345a04e496a7130f70"
+      },
+      "direct_external_deps": [],
+      "transitive_external_deps": [],
+      "workspace_deps": [],
+      "peer_deps": [],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "EXCLUDED: DSH Vite/React web frontend; Mimi's vanilla-JS UI26 + Mac AppKit WKWebView remains the sole frontend.",
+      "rollback": "Not installed."
+    },
+    {
+      "id": "apps-desktop",
+      "upstream_path": "apps/desktop",
+      "upstream_package": "@deepseek-ai/dsh-desktop",
+      "upstream_version": "0.2.3-alpha.2",
+      "classification": "unsupported",
+      "license": "MIT",
+      "file_digests": {
+        "package.json": "c9607fd7bcbcd097841e80fcdf769ec449f8d253ece84da258739eebd5acd6d3",
+        "tree_sha256": "b737c21c839a1b529355bd0017263d6e46f2fd997abac23f3b7995298982371a"
+      },
+      "direct_external_deps": ["electron-updater@6.8.9", "semver@7.8.5", "ws@8.21.3"],
+      "transitive_external_deps": [],
+      "workspace_deps": ["@deepseek-ai/dsh-api-gateway", "@deepseek-ai/dsh-error", "@deepseek-ai/cordis"],
+      "peer_deps": [],
+      "closure_tier": "excluded",
+      "target_destination": null,
+      "owner_work_package": null,
+      "rationale": "EXCLUDED: Electron desktop shell; Mimi ships native Swift/AppKit mac/Mimi.swift + WKWebView.",
+      "rollback": "Not installed."
+    }
+  ],
+  "explicit_exclusions": [
+    {
+      "category": "dsh_agent_loop",
+      "paths": ["packages/core/agent-loop", "packages/core/agent", "packages/llm/*", "packages/subagent/*"],
+      "reason": "Mimi Hermes, MGRS, and Core orchestration remain the sole agent execution and model routing plane."
+    },
+    {
+      "category": "typert_rpc_server",
+      "paths": ["packages/typert/protocol", "packages/typert/registry", "packages/typert/loader", "packages/typert/generator", "packages/api/remotes", "packages/api/gateway"],
+      "note": "@deepseek-ai/dsh-typert-server does not exist as a package name in DSH 4b399c39; the Typert RPC server/protocol surface spans packages/typert/* and packages/api/{remotes,gateway}, all excluded in favor of Mimi authenticated local IPC.",
+      "reason": "No second control plane or public RPC server socket."
+    },
+    {
+      "category": "electron_and_react_web_ui",
+      "paths": ["apps/desktop", "apps/desktop-host", "apps/web", "packages/client/*"],
+      "reason": "Mimi frontend/web (vanilla JS, mimi-ui/1, native GenUI) and mac/Mimi.swift AppKit WKWebView remain authoritative."
+    },
+    {
+      "category": "session_memory_storage_stores",
+      "paths": ["packages/core/session", "packages/session/*", "packages/storage/*", "packages/credentials/*", "packages/account/*"],
+      "reason": "No second user identity, session store, memory database, or credential authority."
+    },
+    {
+      "category": "non_permissive_or_heavy_optional_dsh_payloads",
+      "paths": ["packages/subagent/subagent-claude-code", "packages/document/*", "native/system"],
+      "reason": "Excludes proprietary @anthropic-ai/claude-agent-sdk, MPL-2.0 @deepseek-ai/libreoffice-kit, Electron native binaries, and full workspace devDependencies."
+    }
+  ],
+  "mimi_baseline_anchors": [
+    {
+      "path": "core/assisthub_core/tools/authority.py",
+      "verified_facts": "Defines HostIdentity(principal, profile, account, task_scope, generation), HostAuthority with TTL/ABA generation checks, HMAC-SHA256 proof(), GuardedWriter, CoreAuthorityProxy, and 52 reviewed static CAPABILITIES across 7 groups.",
+      "seam_owner": "W07",
+      "v17p_rule": "Preserve static Core CAPABILITIES; extend dynamic plugin capability grants only via reviewed host-owned binding without widening static wire registration."
+    },
+    {
+      "path": "core/assisthub_core/tools/registry.py",
+      "verified_facts": "52 IMPLEMENTED_TOOLS dispatched via call_tool() with mandatory HostAuthority verification, owner_ref/scope binding match, and rejection of authority claims in business arguments.",
+      "seam_owner": "W06",
+      "v17p_rule": "Keep Core NAMED_TOOLS fixed and reviewed; route dynamic plugin tools through Unified Plugin Gateway adapter."
+    },
+    {
+      "path": "deploy/mimi_cli/native_mcp_authority.py",
+      "verified_facts": "Fail-closed raw (server, tool) pair mapping, ContextVar-scoped gates, disabled server/tool pre-transport rejection, BoundSession generation checks, HMAC connection attestation, pinned Hermes patch SHA 226d6b8d928b3fc45bc1d4df34a10f3b64761a18fdc773c40893c16ac7766367.",
+      "seam_owner": "W05/W07",
+      "v17p_rule": "Share raw-pair authority and pre-transport disabled/revoked rejection across all MCP and dynamic plugin calls."
+    },
+    {
+      "path": "deploy/mimi_cli/bound_mcp.py",
+      "verified_facts": "Bounded stdio MCP relay (4 MiB line/frame cap, 512-msg queue, 64-page pagination cap, 10,000-item inventory cap, ASSISTHUB_* env scrubbing, CoreAuthorityProxy gating before/after RPC, 4 UTILITIES methods).",
+      "seam_owner": "W05",
+      "v17p_rule": "Preserve verified stdio relay semantics and reconcile single runtime owner per server key with W05 MCP manager."
+    },
+    {
+      "path": "deploy/mimi_cli/ui26_connections.py",
+      "verified_facts": "Scope-owned ConnectionService host composition (refuses shared mutable runtimes across (principal, profile) scopes) and privileged-only ConnectionHost IPC handler.",
+      "seam_owner": "W07",
+      "v17p_rule": "Reuse existing connection/OAuth store and scope ownership rules for plugin account bindings; no duplicate connection store."
+    },
+    {
+      "path": "deploy/mimi_cli/payload.py",
+      "verified_facts": "Finite literal distribution allowlist (DISTRIBUTION_FILES, CLI_FILES, STUDENT_FILES, INVOCATION_FILES) with strict self-source refusal for unrecognized Core code.",
+      "seam_owner": "W12/C0",
+      "v17p_rule": "Any packaged plugin-host/gateway distribution artifacts must be explicitly added to reviewed packaging manifests in W12/C0 without leaking private repo material."
+    },
+    {
+      "path": "adapters/capability_contracts/models.py",
+      "verified_facts": "Immutable capability/v1 contracts (CapabilityResult, ProviderJob, MaterialRef, EvidenceItem, EvidencePack, strip_model_supplied_bindings for 15 HOST_BINDING_FIELDS).",
+      "seam_owner": "W02/W06",
+      "v17p_rule": "Adapt all plugin execution outputs, errors, jobs, and evidence onto capability/v1 without inventing a competing envelope."
+    },
+    {
+      "path": "frontend/web/shell/capability-center.js",
+      "verified_facts": "On-demand modal Capability Center with CN/Global presets, truthful availability projection (never fake READY), host readback via /api/features/capabilities/catalog + fallback /api/features/connections/sources, revoke receipt retention.",
+      "seam_owner": "W09/C0",
+      "v17p_rule": "Extend this single Capability Center for plugin discovery, install plan, approvals, grant/revoke, enable/disable, and status readback; no competing plugin store UI."
+    },
+    {
+      "path": "frontend/web/shared/genui/artifacts/mcp-apps-adapter.js",
+      "verified_facts": "V17 W06 vnext17-seam3-mcp-apps/1 read-only boundary assessing ui:// resources and text/html;profile=mcp-app, currently blocking bidirectional JSON-RPC postMessage bridge (REQUIRES_HOST_RPC_BRIDGE) and enforcing strict allow-scripts static sandbox.",
+      "seam_owner": "W10/C0",
+      "v17p_rule": "W10 extends this exact seam with a host-brokered, scope-bound, revocable bidirectional MCP Apps bridge while retaining mimi-ui/1 authority and fail-closed origin/sandbox enforcement."
+    }
+  ]
+}

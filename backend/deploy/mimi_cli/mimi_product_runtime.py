@@ -29,9 +29,12 @@ class ProductRuntime:
         self.config_path = Path(config_path).expanduser().resolve()
         self.core = self.invocation = self.attached = self.kernel = self.enterprise = None
         self.skills = None
-        self.loop = self.thread = self.ui_cleanup = self.routines = self.meeting_cleanup = self.connection_cleanup = self.workshop_cleanup = self.native_browser_bridge = self.inbox_cleanup = self.asr_ordinary = self.asr_meeting = self.ingress_drain = self.link_mount = self.org_cleanup = None
+        self.loop = self.thread = self.ui_cleanup = self.routines = self.meeting_cleanup = self.connection_cleanup = self.workshop_cleanup = self.native_browser_bridge = self.native_gui_runtime = self.inbox_cleanup = self.asr_ordinary = self.asr_meeting = self.ingress_drain = self.link_mount = self.org_cleanup = None
         self.materials_mount = None
         self.monitor_cleanup = None
+        self.plugin_gateway = None
+        self.plugin_chat_tools = None
+        self.personal_migration = None
         self.routine_close_result = None
         self.genui_repository = None
         self.alive = False
@@ -114,7 +117,7 @@ class ProductRuntime:
         plugins = projection.setdefault('plugins', {})
         enabled = plugins.setdefault('enabled', [])
         if not isinstance(enabled, list): raise ValueError('native_plugins_enabled_list_required')
-        for plugin in ('mimi_search_strategy', 'mimi_orchestration'):
+        for plugin in ('mimi_search_strategy', 'mimi_media_evidence', 'mimi_orchestration', 'mimi_desktop_gui'):
             plugin_dir = home/'plugins'/plugin
             if not plugin_dir.exists():
                 plugin_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -129,6 +132,11 @@ class ProductRuntime:
         self._setenv('PYTHONPATH', os.pathsep.join(paths + [str(backend), str(backend/'core'), os.environ.get('PYTHONPATH','')]))
         self._setenv('HERMES_HOME', home)
         self._setenv('TERMINAL_CWD', workspace)
+        from .cua_driver_bundle import CUA_DRIVER_CMD_ENV, CUA_TELEMETRY_ENV, resolve_cua_driver
+        cua_resolved = resolve_cua_driver(mimi_root=root.parent, include_system_fallbacks=False)
+        if cua_resolved.get('found') and cua_resolved.get('binary'):
+            self._setenv(CUA_DRIVER_CMD_ENV, cua_resolved['binary'])
+        self._setenv(CUA_TELEMETRY_ENV, '0')
         self._setenv(PROVIDER_KEYS[config['provider']], key)
         if config.get('provider_route', {}).get('kind') == 'official':
             from .mimi_onboarding import OFFICIAL_ENDPOINT
@@ -343,6 +351,24 @@ class ProductRuntime:
             if set(options['services']) & set(calendar_services):
                 raise ValueError('duplicate_calendar_service')
             options['services'].update(calendar_services)
+            from adapters.personal_migration import PersonalMigrationManager
+            from adapters.plugin_gateway.chat_tools import PluginChatToolBridge
+            from adapters.plugin_gateway.gateway import UnifiedPluginGateway
+            if 'plugin_gateway' in options['services']:
+                raise ValueError('duplicate_plugin_gateway_service')
+            if 'plugin_chat_tools' in options['services']:
+                raise ValueError('duplicate_plugin_chat_tools_service')
+            if 'personal_migration' in options['services']:
+                raise ValueError('duplicate_personal_migration_service')
+            self.plugin_gateway = UnifiedPluginGateway(
+                state_root=root,
+                core_authority=self.core.tool_authority,
+            )
+            self.plugin_chat_tools = PluginChatToolBridge(self.plugin_gateway)
+            self.personal_migration = PersonalMigrationManager(gateway=self.plugin_gateway)
+            options['services']['plugin_gateway'] = self.plugin_gateway
+            options['services']['plugin_chat_tools'] = self.plugin_chat_tools
+            options['services']['personal_migration'] = self.personal_migration
             app, self.ui_cleanup = build(self.core.services, self.frontend, root, config=cfg,
                 application_options=options, application_options_factory=personal_options, current_identity=live_identity)
             self.genui_repository = app.services['gu_renderer']
@@ -692,6 +718,20 @@ class ProductRuntime:
                     raise
                 browser_cleanup()
             self.ui_cleanup = cleanup_native_browser
+            from .native_gui_runtime import mount as mount_native_gui
+            native_gui = mount_native_gui(app, self.kernel, private_bin_dirs=(root/'bin',))
+            self.native_gui_runtime = native_gui
+            gui_cleanup = self.ui_cleanup
+            def cleanup_native_gui():
+                try:
+                    native_gui.close(); self.native_gui_runtime = None
+                except BaseException as gui_error:
+                    try: gui_cleanup()
+                    except BaseException as browser_error:
+                        raise BaseExceptionGroup('native gui runtime and browser cleanup failed', [gui_error, browser_error])
+                    raise
+                gui_cleanup()
+            self.ui_cleanup = cleanup_native_gui
             # Stop new API work and drain synchronous handlers before teardown.
             ingress = threading.Condition()
             ingress_state = {'closing':False, 'active':0}
@@ -769,6 +809,10 @@ class ProductRuntime:
             self.workshop_cleanup(); self.workshop_cleanup = None
         if self.monitor_cleanup is not None:
             self.monitor_cleanup(); self.monitor_cleanup = None
+        self.personal_migration = None
+        self.plugin_chat_tools = None
+        if self.plugin_gateway is not None:
+            self.plugin_gateway.shutdown(); self.plugin_gateway = None
         if self.meeting_cleanup is not None:
             self.meeting_cleanup(); self.meeting_cleanup = None
         # Do not close the Store if a bridge or native shutdown reports failure.
@@ -805,6 +849,12 @@ class ProductRuntime:
         self.alive = False
         if self.core is not None:
             self.core.stop(); self.core = None
+        if self.state is not None:
+            try:
+                from .cua_driver_bundle import stop_managed_daemons
+                stop_managed_daemons(self.state.parent/'runtime')
+            except Exception:
+                pass
         for name, old in self.environment.items():
             if old is None: os.environ.pop(name, None)
             else: os.environ[name] = old

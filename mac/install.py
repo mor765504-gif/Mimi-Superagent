@@ -4,8 +4,26 @@ import argparse
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import uuid
+
+
+def stop_managed_cua_before_swap(mimi_home):
+    """Stop ONLY Mimi-managed cua-driver daemons scoped to *mimi_home* before app swap."""
+    if not mimi_home:
+        return None
+    runtime_root = Path(mimi_home).expanduser().resolve() / 'runtime'
+    if not (runtime_root / 'cua-driver' / 'daemons').is_dir():
+        return None
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    try:
+        from deploy.mimi_cli.cua_driver_bundle import stop_managed_daemons
+    except ImportError:
+        return None
+    return stop_managed_daemons(runtime_root)
 
 
 def install(source, destination):
@@ -49,7 +67,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
     parser.add_argument('destination', type=Path, help='existing directory, e.g. ~/Applications')
+    parser.add_argument('--mimi-home', type=Path, default=None, help='optional Mimi home whose managed cua-driver daemons should stop cleanly before swap')
     args = parser.parse_args()
+    if args.mimi_home is not None:
+        stop_managed_cua_before_swap(args.mimi_home)
     target, previous = install(args.source, args.destination)
     print('Installed:', target)
     if previous:

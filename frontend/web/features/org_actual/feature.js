@@ -144,9 +144,10 @@ export default {
   id:'org_actual',
   async mount(ctx) {
     const s={data:null,error:null,request:0,disposed:false,busy:new Set(),pending:new Map()};mounted.set(ctx,s);
+    if (!ctx.fixture) { ctx.prototype.set('CALLS', []); ctx.prototype.set('PROPOSALS', []); }
     const original=new Map(),replace=(key,fn)=>{original.set(key,ctx.prototype.get(key));ctx.prototype.set(key,fn);};
     replace('treeLayout',()=>{if(!actual(ctx))return original.get('treeLayout')();if(s.data)Object.assign(ctx.prototype.get('GR'),graphLayout(s.data,ctx.prototype.get('GR').vert,ctx.prototype.get('orgCollab')));});
-    replace('nodeMark',node=>actual(ctx)&&s.data?mark(ctx,s.data.seats.find(s=>s.id===node.id),node.kind==='apex'||node.kind==='middle'?26:20):original.get('nodeMark')(node));
+    replace('nodeMark',node=>{if(!actual(ctx)||!s.data)return original.get('nodeMark')(node);const seat=s.data.seats.find(x=>x.id===node.id);return seat?mark(ctx,seat,node.kind==='apex'||node.kind==='middle'?26:20):original.get('nodeMark')(node);});
     replace('graphTip',id=>{
       if(!actual(ctx))return original.get('graphTip')(id);
       const el=slot(ctx,'ogtip'),seat=s.data?.seats.find(s=>s.id===id),gr=ctx.prototype.get('GR'),node=gr.nodes.get(id);
@@ -166,8 +167,19 @@ export default {
       }
       graph?.querySelectorAll('.gn2').forEach(node=>{node.classList.remove('idle');const sub=node.querySelector('small');if(sub)sub.textContent=local(ctx,`已观察 ${count(s.data,node.dataset.id)} 次`,`Observed ${count(s.data,node.dataset.id)} calls`);node.setAttribute('aria-label',name(s.data,node.dataset.id,ctx.root?.ownerDocument));});
     });
+    const invalidateAuth = () => {
+      s.request++;
+      s.data = null;
+      s.pending.clear();
+      s.error = Object.assign(known(ctx, '身份状态需要重新确认', 'Identity requires re-confirmation'), { code: 'AUTH_REQUIRED' });
+      ctx.prototype.set('CALLS', []);
+      ctx.prototype.set('PROPOSALS', []);
+      render(ctx);
+    };
     const off=[ctx.on('shell:render-thread',({view})=>{if(view==='org')render(ctx);}),ctx.on('shell:render-panel',({view,element})=>{if(view==='org')panel(ctx,element);}),
-      ctx.on('shell:view',({id})=>{if(id==='org')void refresh(ctx);}),ctx.on('org:controls',()=>render(ctx)),ctx.on('org:registry',()=>{if(actual(ctx))render(ctx);})];
+      ctx.on('shell:view',({id})=>{if(id==='org')void refresh(ctx);}),ctx.on('org:controls',()=>{if(actual(ctx)&&!s.data&&!s.busy.size)void refresh(ctx);else render(ctx);}),
+      ctx.on('org:registry',detail=>{if(actual(ctx)){if(detail?.version&&s.data?.registry_version&&detail.version!==s.data.registry_version&&!s.busy.size)void refresh(ctx);else render(ctx);}}),
+      ctx.on('auth:stale',invalidateAuth),ctx.on('auth:retired',invalidateAuth)];
     const doc=ctx.root?.ownerDocument;const onLanguage=()=>{if(!actual(ctx))return;const thread=slot(ctx,'thread'),current=thread?.querySelector('.org');if(current){const template=doc.createElement('template');template.innerHTML=viewHTML(ctx);const oldGraph=current.querySelector('#ograph'),newGraph=template.content.querySelector('#ograph');if(oldGraph&&newGraph)newGraph.replaceWith(oldGraph.cloneNode(true));updateCopy(current,template.content.firstElementChild.innerHTML);}panel(ctx,undefined,true);for(const el of thread?.querySelectorAll('.org-tabs [data-act=orgmode]')||[])el.textContent=el.dataset.id==='formal'?local(ctx,'正式组织','Formal organization'):local(ctx,'实际协作','Actual collaboration');for(const node of thread?.querySelectorAll('#ograph .gn2')||[]){const sub=node.querySelector('small');if(sub&&s.data)sub.textContent=local(ctx,`已观察 ${count(s.data,node.dataset.id)} 次`,`Observed ${count(s.data,node.dataset.id)} calls`);}const hover=ctx.prototype.get('GR')?.hover;if(hover)ctx.prototype.call('graphTip',hover);};doc?.addEventListener?.('mimi:language',onLanguage);
     await refresh(ctx);
     return ()=>{s.disposed=true;doc?.removeEventListener?.('mimi:language',onLanguage);s.request++;off.forEach(fn=>fn());original.forEach((value,key)=>ctx.prototype.set(key,value));mounted.delete(ctx);};

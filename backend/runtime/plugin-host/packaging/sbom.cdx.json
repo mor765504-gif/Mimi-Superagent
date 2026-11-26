@@ -1,0 +1,4248 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:7c6feb8a-86a4-57be-88be-885451741fe5",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-27T00:00:00Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "@mimi/plugin-host-packaging-generator",
+          "version": "0.1.0"
+        }
+      ]
+    },
+    "component": {
+      "type": "application",
+      "bom-ref": "pkg:root/mimi-plugin-ecosystem",
+      "name": "@mimi/plugin-host",
+      "version": "0.1.0",
+      "purl": "pkg:npm/%40mimi/plugin-host@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "212f7630eb6b778d4e258449aeaff07cdff8a8873e5735883115770dd8ff6187"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:dsh_upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:dsh_upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:dsh_upstream_version",
+          "value": "0.2.3-alpha.2"
+        },
+        {
+          "name": "mimi:plugin_host_closure_sha256",
+          "value": "78bbda4127e980f7956c21cf3816e7353945b718a70e8b7c4e17c6e62488aaf4"
+        },
+        {
+          "name": "mimi:plugin_gateway_tree_sha256",
+          "value": "34c37fe45521df877205f065e4c1b133cbb4b51a36ddc39d29a7615fec7395a2"
+        },
+        {
+          "name": "mimi:covered_file_count",
+          "value": "92"
+        },
+        {
+          "name": "mimi:external_runtime_npm_dependencies",
+          "value": "0"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:workspace/contracts",
+      "name": "@mimi/plugin-host-contracts",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host-contracts@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "56fd4d82ab1f2b7fdb93d1b8578a6c582d5ff5676870befa6fd19110ff66f80c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/contracts"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:workspace/cordis-host",
+      "name": "@mimi/cordis-host",
+      "version": "0.1.0",
+      "purl": "pkg:npm/%40mimi/cordis-host@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3bf7e29922b754f4f97626654bd4fa3fcd14f88b54b453e869d3b0cceb212495"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/cordis-host"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:workspace/installer",
+      "name": "@assisthub/plugin-host-installer",
+      "version": "0.1.0",
+      "purl": "pkg:npm/%40assisthub/plugin-host-installer@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4d609460b41c0f8426c7a3d7715439c4037928e55741b1903cf6637e0ab9c35e"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/installer"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:workspace/market",
+      "name": "@assisthub/plugin-host-market",
+      "version": "0.1.0",
+      "purl": "pkg:npm/%40assisthub/plugin-host-market@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0e64db0f262dbf3f92ead5cb70be534fd06cc162e20cd73a37c689bd0ee5958c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/market"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:vendor/dsh-cordis",
+      "name": "@deepseek-ai/cordis-bundle",
+      "version": "4.2.0-alpha.1",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#vendor/cordis",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "aa99ee9b358b22c62fa3f276c590d64b7f3dbc6e9bde3c7572e8d0e1b261bdb7"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-cordis"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_version",
+          "value": "0.2.3-alpha.2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:vendor/dsh-installer",
+      "name": "@deepseek-ai/dsh-installer-extract",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/boot/plugin-manager",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b3a1b0f254918b0a8b33df00bcfc350d7d90f5d2721083e1c7cbd5ee52893e04"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-installer"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_version",
+          "value": "0.2.3-alpha.2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:vendor/dsh-market",
+      "name": "@deepseek-ai/dsh-market-extract",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/util/plugin-market-index",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3ff3ee383b4a9bea772ef079f8acebf792fcbadc032b74d285093aa2beee489f"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_version",
+          "value": "0.2.3-alpha.2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:adapter/plugin_gateway",
+      "name": "mimi-plugin-gateway",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "34c37fe45521df877205f065e4c1b133cbb4b51a36ddc39d29a7615fec7395a2"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/__init__.py",
+      "name": "adapters/plugin_gateway/__init__.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/__init__.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "26a81c43c175eca7e1fddd9a9c5a4a07fcd9034ec3453f594bfc1bd053a61bb8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/__init__.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "1812"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/cli_surface.py",
+      "name": "adapters/plugin_gateway/cli_surface.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/cli_surface.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fc0e70ef7ceff171722ebbe665d7767ecfd047d7b3735905ff415a7f6b479c3c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/cli_surface.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "17368"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/contracts/__init__.py",
+      "name": "adapters/plugin_gateway/contracts/__init__.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/contracts/__init__.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3991d80094868fc7a22bd67e1501fe5cacd07a211be186854def628769a8024e"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/contracts/__init__.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "5346"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/contracts/authority.py",
+      "name": "adapters/plugin_gateway/contracts/authority.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/contracts/authority.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e82e01f94989b6e5af7c7661c17d903a2136648496dc16f6d9720d661735d170"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/contracts/authority.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "17944"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/contracts/errors.py",
+      "name": "adapters/plugin_gateway/contracts/errors.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/contracts/errors.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c783643f61f5eee3e176205d5161312c44ba35c5a108fdc19c721c66b0eff526"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/contracts/errors.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "15794"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/contracts/events.py",
+      "name": "adapters/plugin_gateway/contracts/events.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/contracts/events.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4c0bf98de01849f733d85fcf13779ae72c1dea94d621ef77472edd797a3df82c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/contracts/events.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "22679"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/contracts/fixtures.json",
+      "name": "adapters/plugin_gateway/contracts/fixtures.json",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/contracts/fixtures.json",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c92d35723ac1a8249fa801fdc0a348ef14b1b67155c9761c299a43921f4a83a4"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/contracts/fixtures.json"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "43934"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/contracts/ipc.py",
+      "name": "adapters/plugin_gateway/contracts/ipc.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/contracts/ipc.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8698f728f9426918e805bd5fde2ec0886d31c32587872d4b476434901df3a88f"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/contracts/ipc.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "14482"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/contracts/lifecycle.py",
+      "name": "adapters/plugin_gateway/contracts/lifecycle.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/contracts/lifecycle.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a8aa04f69903f40f50c2c00f7795112a8b2503b9b646687d51896181aace6753"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/contracts/lifecycle.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "27723"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/contracts/manifest.py",
+      "name": "adapters/plugin_gateway/contracts/manifest.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/contracts/manifest.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ab76b810e5d99e724c3f7241da4f532a5b8966dff39738e1caf33d0ea9356839"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/contracts/manifest.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "42525"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/contracts/SEAM_FREEZE.md",
+      "name": "adapters/plugin_gateway/contracts/SEAM_FREEZE.md",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/contracts/SEAM_FREEZE.md",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0b8a300dc89ac30dc6d67a8cf6bc0a86e2720117dd3f6bdf340a27883e82479d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/contracts/SEAM_FREEZE.md"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "10934"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/contracts/store_layout.py",
+      "name": "adapters/plugin_gateway/contracts/store_layout.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/contracts/store_layout.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ee33f6af672c5137768cadf57840be0976946590458bcbba5f4a6d744dd8efca"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/contracts/store_layout.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "10482"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/gateway.py",
+      "name": "adapters/plugin_gateway/gateway.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/gateway.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "156753a7001bcf8ad43c81a2ef3e7604979075ba64ab3b44f9e84efb73a1eef8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/gateway.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "112998"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/inventory.py",
+      "name": "adapters/plugin_gateway/inventory.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/inventory.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "39b5303d5db8ca5a9005ab7d640808f359fa8571423e5af5ad8f507fcece696f"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/inventory.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "14712"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/ipc_bridge.py",
+      "name": "adapters/plugin_gateway/ipc_bridge.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/ipc_bridge.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cc531a67e56279fe8afdaa457a80cb196c372f1c2747260301aa9d05b2ab692c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/ipc_bridge.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "58409"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/market_client.py",
+      "name": "adapters/plugin_gateway/market_client.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/market_client.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9489a2a1f38215060893678bf73471b99057ea9ca91d980836a2a8728d43d96b"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/market_client.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "21554"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/mcp/__init__.py",
+      "name": "adapters/plugin_gateway/mcp/__init__.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/mcp/__init__.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7b74edbbafe1e7eac2a3353b36d7d0d8c7bc2d5139c138982cbea29611697e5c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/mcp/__init__.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "1896"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/mcp/manager.py",
+      "name": "adapters/plugin_gateway/mcp/manager.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/mcp/manager.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0875f795a3c2e7f77b7636e9ee350c5d095685f1af08b31d9f164a88da20e6df"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/mcp/manager.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "52200"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/mcp/models.py",
+      "name": "adapters/plugin_gateway/mcp/models.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/mcp/models.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8720d6a8ad315581526aa66960c38204a5213192f11e157b9ba810cfcb7b6c1f"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/mcp/models.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "27313"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/mcp/stdio_transport.py",
+      "name": "adapters/plugin_gateway/mcp/stdio_transport.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/mcp/stdio_transport.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5fc6bd66feb71e2c75f3f136aaf3386d039a060c39aea753c297726f2e244ef1"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/mcp/stdio_transport.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "29666"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/mcp/streamable_http_transport.py",
+      "name": "adapters/plugin_gateway/mcp/streamable_http_transport.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/mcp/streamable_http_transport.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ccb9d4881f4efe2a1555a44df1b872889d9277bc938b17a503033b7c9c892085"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/mcp/streamable_http_transport.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "32924"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/projection.py",
+      "name": "adapters/plugin_gateway/projection.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/projection.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "863d39b3c099e74b7614e2ded6a5423f897805795caeb5852c49d00f8907aee0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/projection.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "18268"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/security/__init__.py",
+      "name": "adapters/plugin_gateway/security/__init__.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/security/__init__.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "24bb79b2e294c27662b126986fb5aec13568970955e129ae5452775948b2205c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/security/__init__.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "1497"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/security/authority_adapter.py",
+      "name": "adapters/plugin_gateway/security/authority_adapter.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/security/authority_adapter.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ed949eca32e716d343cc3b811df7d86f9c1bf4f59ca3f4b7bda5b1f6986f3cd9"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/security/authority_adapter.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "33494"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/security/credential_broker.py",
+      "name": "adapters/plugin_gateway/security/credential_broker.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/security/credential_broker.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a291d746af86dd25af24ead97113dcc48c56934c87783079ec0277d8d0aa6830"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/security/credential_broker.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "47336"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/security/os_isolation.py",
+      "name": "adapters/plugin_gateway/security/os_isolation.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/security/os_isolation.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "953bb92adbc05a5b672ad4350a6c08dafa99b38a37c1b4508cbe6cdd2b7cb59a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/security/os_isolation.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "21156"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/security/revocation.py",
+      "name": "adapters/plugin_gateway/security/revocation.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/security/revocation.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fb31a973294ccb4da71bafe8c434ddf24f6564ae53c9af007e85e0995014d6f5"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/security/revocation.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "24337"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/store_adapter.py",
+      "name": "adapters/plugin_gateway/store_adapter.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/store_adapter.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eebf0db1710f2061db30d686f63d4d6311e7aed451d5238ffec66864c8208804"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/store_adapter.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "22211"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/verticals/__init__.py",
+      "name": "adapters/plugin_gateway/verticals/__init__.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/verticals/__init__.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d915673ad48db372b066af8fac5b3747eca110e11df4f31d6218b6291747c2b0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/verticals/__init__.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "2505"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/verticals/blueprint_mcp_server.py",
+      "name": "adapters/plugin_gateway/verticals/blueprint_mcp_server.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/verticals/blueprint_mcp_server.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d67496add3acb79c01b7ea6c52f7b4e31fc7d704bc754f499a57bf3a04f2d2cd"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/verticals/blueprint_mcp_server.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "8793"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/verticals/blueprint_workflow.py",
+      "name": "adapters/plugin_gateway/verticals/blueprint_workflow.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/verticals/blueprint_workflow.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ba208a9f51f4c200617d9c1755cd586daa3bc184c0b46bcdecc6cebc8506b4ca"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/verticals/blueprint_workflow.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "45419"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/verticals/cordis_evidence_verifier_plugin.mjs",
+      "name": "adapters/plugin_gateway/verticals/cordis_evidence_verifier_plugin.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/verticals/cordis_evidence_verifier_plugin.mjs",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bd4db53fabb0b8798efd1846b3e5478ac90478ef5fcc25b060dd5be560a01841"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/verticals/cordis_evidence_verifier_plugin.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "4038"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/verticals/cordis_host_bridge.mjs",
+      "name": "adapters/plugin_gateway/verticals/cordis_host_bridge.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/verticals/cordis_host_bridge.mjs",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1817415c80039d45d8f7dc02e4dfeb16a4aaf7687f13b556fd83ef1092e8ccb8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/verticals/cordis_host_bridge.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "3144"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/verticals/cross_host_runner.py",
+      "name": "adapters/plugin_gateway/verticals/cross_host_runner.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/verticals/cross_host_runner.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f27a04ba4b49e0c173e6ef234b37f7c6879c76313f23b6d02c5b6165a0cc15d8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/verticals/cross_host_runner.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "40228"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/verticals/learning_mcp_server.py",
+      "name": "adapters/plugin_gateway/verticals/learning_mcp_server.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/verticals/learning_mcp_server.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6877a4a32e44e9121a06192267d03f44b7731582810aca68b192bc2faf1c4899"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/verticals/learning_mcp_server.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "9974"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/verticals/learning_workflow.py",
+      "name": "adapters/plugin_gateway/verticals/learning_workflow.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/verticals/learning_workflow.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5d05dfc3f5808ba62cdeca2515115a291888d91684c1a38d00341cd154181650"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/verticals/learning_workflow.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "53096"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/verticals/storage.py",
+      "name": "adapters/plugin_gateway/verticals/storage.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/verticals/storage.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "181563de85a0c69922f7ff75c9efa361452eff1751773af5a14d1d35879af02b"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/verticals/storage.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "5608"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/contracts/authority.mjs",
+      "name": "runtime/plugin-host/contracts/authority.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/contracts/authority.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4a3e5fe65d8fb933c00abc949cb561fb4095ee50177f99200c29408e98246c4c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/contracts/authority.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "contracts"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "9443"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/contracts/errors.mjs",
+      "name": "runtime/plugin-host/contracts/errors.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/contracts/errors.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1b8ceb2387d366f6719d9eed42b11e07b1bd2bb9a83f669587b36424a98ab8e0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/contracts/errors.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "contracts"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "14141"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/contracts/events.mjs",
+      "name": "runtime/plugin-host/contracts/events.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/contracts/events.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5eb377e57f94d5cf2ead3354a0d29439b5987de86238122d2f51af09cfcfabbd"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/contracts/events.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "contracts"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "16331"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/contracts/fixtures.json",
+      "name": "runtime/plugin-host/contracts/fixtures.json",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/contracts/fixtures.json",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c92d35723ac1a8249fa801fdc0a348ef14b1b67155c9761c299a43921f4a83a4"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/contracts/fixtures.json"
+        },
+        {
+          "name": "mimi:group",
+          "value": "contracts"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "43934"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/contracts/index.mjs",
+      "name": "runtime/plugin-host/contracts/index.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/contracts/index.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "32bc644867d66c508601b64cfc4d2661b5e5fb8474fea65d1e5281a563d1bf15"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/contracts/index.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "contracts"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "582"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/contracts/ipc.mjs",
+      "name": "runtime/plugin-host/contracts/ipc.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/contracts/ipc.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5895a81c9292a978a721f3e9155f882d03754eb3b7758e9fc94f3ca586b4098e"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/contracts/ipc.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "contracts"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "11462"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/contracts/lifecycle.mjs",
+      "name": "runtime/plugin-host/contracts/lifecycle.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/contracts/lifecycle.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f7d319377b20290be8fc0d6f7a08653096a53d313cbeb33a2431903470c5ac96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/contracts/lifecycle.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "contracts"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "19466"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/contracts/manifest.mjs",
+      "name": "runtime/plugin-host/contracts/manifest.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/contracts/manifest.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f15109396b342de9f58dca19357b2260a616d811bab2afd8f7b350a7b2020767"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/contracts/manifest.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "contracts"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "29758"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/contracts/store_layout.mjs",
+      "name": "runtime/plugin-host/contracts/store_layout.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/contracts/store_layout.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2214e8985f2bb083f138e9700313da246f22259ea5fb61df05f11745d87ccb49"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/contracts/store_layout.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "contracts"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "9491"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/cordis-host/host.mjs",
+      "name": "runtime/plugin-host/cordis-host/host.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/cordis-host/host.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "71edfd56d9a8af4f3c5a4066f50be3501e9b7f1bb0322b413d6264d62c00235c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/cordis-host/host.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "cordis-host"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "18186"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/cordis-host/ipc_server.mjs",
+      "name": "runtime/plugin-host/cordis-host/ipc_server.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/cordis-host/ipc_server.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3deeda1ed764b46341559a98be7e7d11e40ca724e5c0a0a9ffddf98d9837c878"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/cordis-host/ipc_server.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "cordis-host"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "18769"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/cordis-host/package.json",
+      "name": "runtime/plugin-host/cordis-host/package.json",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/cordis-host/package.json",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ac0ba6405a6bd72aba5ae2ef47d879ac3747eec5caf3605cac7cf8ab3acc1706"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/cordis-host/package.json"
+        },
+        {
+          "name": "mimi:group",
+          "value": "cordis-host"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "473"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/cordis-host/sandbox.mjs",
+      "name": "runtime/plugin-host/cordis-host/sandbox.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/cordis-host/sandbox.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e050fe744ee64956286093a3d5fd0b648b932e44ac71e080599f6a8a9376f261"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/cordis-host/sandbox.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "cordis-host"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "8621"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/cordis-host/services.mjs",
+      "name": "runtime/plugin-host/cordis-host/services.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/cordis-host/services.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9ad2350ebce41589d40bf507a7dd07b3d5ab648f0386d718543665e9e0467cfe"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/cordis-host/services.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "cordis-host"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "26392"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/cordis-host/worker.mjs",
+      "name": "runtime/plugin-host/cordis-host/worker.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/cordis-host/worker.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8076e0cbd9fee73450ff0eb67d173bb038de73ace1560d3996421e36c1be7722"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/cordis-host/worker.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "cordis-host"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "15328"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/installer/cli.mjs",
+      "name": "runtime/plugin-host/installer/cli.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/installer/cli.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "33492f35afb449040fe3bb5c11ef076eeb0b545f9c397f24bdaffd5216b6c478"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/installer/cli.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "8380"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/installer/index.mjs",
+      "name": "runtime/plugin-host/installer/index.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/installer/index.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e894f6ff03376e2d6411a76ed82bf56054312e3a0972a5fc350478a1cc85e3f1"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/installer/index.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "4686"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/installer/package.json",
+      "name": "runtime/plugin-host/installer/package.json",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/installer/package.json",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "30d9e5e04c239e9ed94c521be9f5c835ee3634ffbd6d148964bab25a90052876"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/installer/package.json"
+        },
+        {
+          "name": "mimi:group",
+          "value": "installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "347"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/installer/planner.mjs",
+      "name": "runtime/plugin-host/installer/planner.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/installer/planner.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dfb4e61972bc6afd162bc7877f0e445140b2eeec7136079c967f15a72f43e994"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/installer/planner.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "29764"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/installer/rollback.mjs",
+      "name": "runtime/plugin-host/installer/rollback.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/installer/rollback.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "100515a5d24eaea2c71355b09f67bc9930c8ab7812fe522af8aef70956896bd1"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/installer/rollback.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "15489"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/installer/staging.mjs",
+      "name": "runtime/plugin-host/installer/staging.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/installer/staging.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dd5bfb9fc972eec36718e4da79c2769d73b32fc9b1c5412798395b15a5a25b9c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/installer/staging.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "53025"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/installer/transactions.mjs",
+      "name": "runtime/plugin-host/installer/transactions.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/installer/transactions.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c7e9de879dd4f559a4f70543aaf76beacd584ec3f48d2781a403ce81fbc54aa6"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/installer/transactions.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "18094"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/market/cli.mjs",
+      "name": "runtime/plugin-host/market/cli.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/market/cli.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6f69d68f662364a04fd686bd9dbbf25203cc525351e240fe426e37feda556cf6"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/market/cli.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "6368"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/market/index.mjs",
+      "name": "runtime/plugin-host/market/index.mjs",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/market/index.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c0abd8e38ed1b5c777f0d71899b1ae529a6b9edcd57875e1a669f8aa80b55ad5"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/market/index.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "75733"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/market/package.json",
+      "name": "runtime/plugin-host/market/package.json",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-host@0.1.0#runtime/plugin-host/market/package.json",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8596609fc31a09056d1ee3efb06190b2ae62d57a127806b4a00fa03ac5f8bf73"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/market/package.json"
+        },
+        {
+          "name": "mimi:group",
+          "value": "market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "196"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-cordis/cordis.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-cordis/cordis.mjs",
+      "version": "4.2.0-alpha.1",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#vendor/cordis",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "396766552d4a23f6ad044019abafe14bf7cd412c5e67d01c27ecbed67eacee73"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-cordis/cordis.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-cordis"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "53749"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/cordiverse/cordis@01b396240ce47cf2779c40af9bc445bb748fe112"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "vendor/cordis"
+        },
+        {
+          "name": "mimi:upstream_package",
+          "value": "@deepseek-ai/cordis"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-cordis/cosmokit.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-cordis/cosmokit.mjs",
+      "version": "1.10.0-alpha.1",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#vendor/cosmokit",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ca939d4ed429a37880787a539910dd95d5e9a3f5f795cb373cf24fd67d0c175a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-cordis/cosmokit.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-cordis"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "14902"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/shigma/cosmokit@02e691c5aa7f37f6e0b1cee7ee8f4a21c2e34507"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "vendor/cosmokit"
+        },
+        {
+          "name": "mimi:upstream_package",
+          "value": "@deepseek-ai/cosmokit"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-cordis/index.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-cordis/index.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#runtime/plugin-host/vendor/dsh-cordis/index.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0d6c7f07399442c330755b8d0e5405a25911051be11cb56c70d5037255e20b41"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-cordis/index.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-cordis"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "638"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-cordis/LICENSE",
+      "name": "runtime/plugin-host/vendor/dsh-cordis/LICENSE",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#vendor/cordis/LICENSE",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2854b922763569d9e1e3128d48de75372a8e5ca9ffc0de0e4b662c14195d3a10"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-cordis/LICENSE"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-cordis"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "1099"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "vendor/cordis/LICENSE"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-cordis/schemastery.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-cordis/schemastery.mjs",
+      "version": "3.20.0-alpha.1",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#vendor/schemastery",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "24c572995ac4b5b4a551e2a07e4d23c6d2036a757242151c192e78e6be7066e2"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-cordis/schemastery.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-cordis"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "25064"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/shigma/schemastery@cf0b7e5481d0e31d10cdc30bc45c09366c332f27"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "vendor/schemastery"
+        },
+        {
+          "name": "mimi:upstream_package",
+          "value": "@deepseek-ai/schemastery"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-cordis/timer.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-cordis/timer.mjs",
+      "version": "1.3.0-alpha.1",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#vendor/timer",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1abf4dfb0a682e83bb7358f5870997b8ec3c428ef5e99324444f0b3a61f28ffc"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-cordis/timer.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-cordis"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "4355"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/cordiverse/cordis@01b396240ce47cf2779c40af9bc445bb748fe112"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "vendor/timer"
+        },
+        {
+          "name": "mimi:upstream_package",
+          "value": "@deepseek-ai/cordis-plugin-timer"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-cordis/UPSTREAM_PROVENANCE.json",
+      "name": "runtime/plugin-host/vendor/dsh-cordis/UPSTREAM_PROVENANCE.json",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#runtime/plugin-host/vendor/dsh-cordis/UPSTREAM_PROVENANCE.json",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d1e1248bd74f503f3017796cf771580d4e1be8bec32e4f12b84dba5b5101b95a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-cordis/UPSTREAM_PROVENANCE.json"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-cordis"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "3902"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-installer/atomic-write.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-installer/atomic-write.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/util/atomic-write/src/index.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "df1bd9e5b53c0bc50f9eeef23a6111a45fb601e531908836d1e8ceef0e6bedb1"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-installer/atomic-write.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "5467"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/util/atomic-write/src/index.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-installer/compatibility.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-installer/compatibility.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/boot/app-boot/src/plugin-compatibility.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fc3470b2228d872913b871fd13f2410d5449fd0c8c3b495ec8a2a58bde2e9b3e"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-installer/compatibility.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "3219"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/boot/app-boot/src/plugin-compatibility.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-installer/error.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-installer/error.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/util/error/src/index.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "25e0ae48ad5a03178b5346fa6f6bc7dc05fe9c41369f888d4e8f97c6b13b5c98"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-installer/error.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "775"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/util/error/src/index.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-installer/index.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-installer/index.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#runtime/plugin-host/vendor/dsh-installer/index.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5dd867140355f04e2d5422e7bd847d76a0cc46a942bde6710f370dd88ee8089f"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-installer/index.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "435"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-installer/install-spec.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-installer/install-spec.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/boot/plugin-manager/src/install-spec.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6590ebd1104cf6ba45f71bbf9e0829f28574db4cb4786da75a3e4696fd441d1a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-installer/install-spec.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "6946"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/boot/plugin-manager/src/install-spec.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-installer/LICENSE",
+      "name": "runtime/plugin-host/vendor/dsh-installer/LICENSE",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#LICENSE",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-installer/LICENSE"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "1065"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "LICENSE"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-installer/operations-helpers.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-installer/operations-helpers.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/boot/plugin-manager/src/operations.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8a5ed3b22aa254ceffa32733a83d396de85c2d35baca3d1a0f9d96abd141c4bb"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-installer/operations-helpers.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "8748"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/boot/plugin-manager/src/operations.ts,packages/boot/plugin-manager/src/run-tree.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-installer/package-manifest.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-installer/package-manifest.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/util/package-manifest/src/index.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9a6f12f2afefd42058843d7c9aacc66ac6812c2e07ab07465cca7d78af5ce736"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-installer/package-manifest.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "4308"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/util/package-manifest/src/index.ts,packages/util/package-manifest/src/types.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-installer/semver.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-installer/semver.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#runtime/plugin-host/vendor/dsh-installer/semver.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7a1c596b7a95947ef645c1fd0a9398ff290f954522d6d5b1bd254e6a1558ade0"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-installer/semver.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "11924"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-installer/UPSTREAM_PROVENANCE.json",
+      "name": "runtime/plugin-host/vendor/dsh-installer/UPSTREAM_PROVENANCE.json",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#runtime/plugin-host/vendor/dsh-installer/UPSTREAM_PROVENANCE.json",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6fa6232dfa3dc08812c1f379019f765db9f74976c05bcce9d009793620fbe5c2"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-installer/UPSTREAM_PROVENANCE.json"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-installer"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "3674"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-market/error.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-market/error.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/boot/plugin-market/src/error.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e837a509a2da6bd3c46ab2202f3eab1cd4978639002842605f643ab0480b1f38"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market/error.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "1825"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/boot/plugin-market/src/error.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-market/index-url.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-market/index-url.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/boot/plugin-market/src/index-url.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6e785fec567a157907d6d46a30c0db5e20bad1f34eea91e0953cd5ff9e5b0127"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market/index-url.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "1726"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/boot/plugin-market/src/index-url.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-market/index.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-market/index.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#runtime/plugin-host/vendor/dsh-market/index.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8d62b32891db42dd9b205c01a8d34e0115497566640b24814362a97d03e2cda2"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market/index.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "600"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-market/install-spec.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-market/install-spec.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/boot/plugin-manager/src/install-spec.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3cea312c42f1f5386d903dc3b62eb484f0d030d30f50d2f849a631a7b0b201bd"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market/install-spec.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "4898"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/boot/plugin-manager/src/install-spec.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-market/LICENSE",
+      "name": "runtime/plugin-host/vendor/dsh-market/LICENSE",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#LICENSE",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market/LICENSE"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "1065"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "LICENSE"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-market/package-manifest.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-market/package-manifest.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/util/package-manifest/src/types.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "248c32c9dd4c338cb278d3b66408e3de09ba21aaf810d6d9119e929560ec2cd2"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market/package-manifest.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "7115"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/util/package-manifest/src/types.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-market/parse.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-market/parse.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/boot/plugin-market/src/parse.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "819177172d0e09cb6ade7cc1cf37655f8da81324a9369903fcf2f9b4a1ce26ec"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market/parse.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "1210"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/boot/plugin-market/src/parse.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-market/plugin-compatibility.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-market/plugin-compatibility.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/boot/app-boot/src/plugin-compatibility.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7cfcbf8a840d950d267ad9899920481ffaddb90debb4201d7fc46029c6abece0"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market/plugin-compatibility.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "5903"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/boot/app-boot/src/plugin-compatibility.ts,packages/boot/app-boot/src/bundle-platform.ts,packages/util/native-command/src/host-environment.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-market/plugin-market-index.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-market/plugin-market-index.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/util/plugin-market-index/src/index.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c78f8b4eb8f70fa245404b4a7dfe3a7732d2d8b22e5fd6f52a53cd446be1f45d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market/plugin-market-index.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "14069"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/util/plugin-market-index/src/index.ts,packages/util/plugin-market-index/src/types.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-market/search.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-market/search.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/boot/plugin-market/src/search.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "633cb13e03d056b39f07390462894d6a8875784222a26e50268763e131b8036f"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market/search.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "8639"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/boot/plugin-market/src/search.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-market/semver.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-market/semver.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#runtime/plugin-host/vendor/dsh-market/semver.mjs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "53fb04702d0972de2de3d5b5d9f07554daf81086a954b7ed08d2052442df0837"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market/semver.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "13884"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-market/source.mjs",
+      "name": "runtime/plugin-host/vendor/dsh-market/source.mjs",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#packages/util/plugin-market-index/src/source.ts",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "acd142cd7738bdb97c1b7bc93f1a882b93932fea3fa4ba65d110672b5761fea0"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market/source.mjs"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "4888"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_path",
+          "value": "packages/util/plugin-market-index/src/source.ts"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:runtime/plugin-host/vendor/dsh-market/UPSTREAM_PROVENANCE.json",
+      "name": "runtime/plugin-host/vendor/dsh-market/UPSTREAM_PROVENANCE.json",
+      "version": "0.2.3-alpha.2",
+      "purl": "pkg:github/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96#runtime/plugin-host/vendor/dsh-market/UPSTREAM_PROVENANCE.json",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f108f175d9444bec503e00f38ca631b4015ad5973c0a7b289ea10ba4f091d38c"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/deepseek-ai/deepseek-harness/commit/4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "runtime/plugin-host/vendor/dsh-market/UPSTREAM_PROVENANCE.json"
+        },
+        {
+          "name": "mimi:group",
+          "value": "vendor/dsh-market"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "4396"
+        },
+        {
+          "name": "mimi:upstream_repo",
+          "value": "deepseek-ai/deepseek-harness"
+        },
+        {
+          "name": "mimi:upstream_commit",
+          "value": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        },
+        {
+          "name": "mimi:upstream_origin",
+          "value": "https://github.com/deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:root/mimi-plugin-ecosystem",
+      "dependsOn": [
+        "pkg:workspace/contracts",
+        "pkg:workspace/cordis-host",
+        "pkg:workspace/installer",
+        "pkg:workspace/market",
+        "pkg:vendor/dsh-cordis",
+        "pkg:vendor/dsh-installer",
+        "pkg:vendor/dsh-market",
+        "pkg:adapter/plugin_gateway"
+      ]
+    },
+    {
+      "ref": "pkg:workspace/cordis-host",
+      "dependsOn": [
+        "pkg:workspace/contracts",
+        "pkg:vendor/dsh-cordis",
+        "file:runtime/plugin-host/cordis-host/host.mjs",
+        "file:runtime/plugin-host/cordis-host/ipc_server.mjs",
+        "file:runtime/plugin-host/cordis-host/package.json",
+        "file:runtime/plugin-host/cordis-host/sandbox.mjs",
+        "file:runtime/plugin-host/cordis-host/services.mjs",
+        "file:runtime/plugin-host/cordis-host/worker.mjs"
+      ]
+    },
+    {
+      "ref": "pkg:workspace/installer",
+      "dependsOn": [
+        "pkg:workspace/contracts",
+        "pkg:vendor/dsh-installer",
+        "file:runtime/plugin-host/installer/cli.mjs",
+        "file:runtime/plugin-host/installer/index.mjs",
+        "file:runtime/plugin-host/installer/package.json",
+        "file:runtime/plugin-host/installer/planner.mjs",
+        "file:runtime/plugin-host/installer/rollback.mjs",
+        "file:runtime/plugin-host/installer/staging.mjs",
+        "file:runtime/plugin-host/installer/transactions.mjs"
+      ]
+    },
+    {
+      "ref": "pkg:workspace/market",
+      "dependsOn": [
+        "pkg:vendor/dsh-market",
+        "file:runtime/plugin-host/market/cli.mjs",
+        "file:runtime/plugin-host/market/index.mjs",
+        "file:runtime/plugin-host/market/package.json"
+      ]
+    },
+    {
+      "ref": "pkg:workspace/contracts",
+      "dependsOn": [
+        "file:runtime/plugin-host/contracts/authority.mjs",
+        "file:runtime/plugin-host/contracts/errors.mjs",
+        "file:runtime/plugin-host/contracts/events.mjs",
+        "file:runtime/plugin-host/contracts/fixtures.json",
+        "file:runtime/plugin-host/contracts/index.mjs",
+        "file:runtime/plugin-host/contracts/ipc.mjs",
+        "file:runtime/plugin-host/contracts/lifecycle.mjs",
+        "file:runtime/plugin-host/contracts/manifest.mjs",
+        "file:runtime/plugin-host/contracts/store_layout.mjs"
+      ]
+    },
+    {
+      "ref": "pkg:vendor/dsh-cordis",
+      "dependsOn": [
+        "file:runtime/plugin-host/vendor/dsh-cordis/cordis.mjs",
+        "file:runtime/plugin-host/vendor/dsh-cordis/cosmokit.mjs",
+        "file:runtime/plugin-host/vendor/dsh-cordis/index.mjs",
+        "file:runtime/plugin-host/vendor/dsh-cordis/LICENSE",
+        "file:runtime/plugin-host/vendor/dsh-cordis/schemastery.mjs",
+        "file:runtime/plugin-host/vendor/dsh-cordis/timer.mjs",
+        "file:runtime/plugin-host/vendor/dsh-cordis/UPSTREAM_PROVENANCE.json"
+      ]
+    },
+    {
+      "ref": "pkg:vendor/dsh-installer",
+      "dependsOn": [
+        "file:runtime/plugin-host/vendor/dsh-installer/atomic-write.mjs",
+        "file:runtime/plugin-host/vendor/dsh-installer/compatibility.mjs",
+        "file:runtime/plugin-host/vendor/dsh-installer/error.mjs",
+        "file:runtime/plugin-host/vendor/dsh-installer/index.mjs",
+        "file:runtime/plugin-host/vendor/dsh-installer/install-spec.mjs",
+        "file:runtime/plugin-host/vendor/dsh-installer/LICENSE",
+        "file:runtime/plugin-host/vendor/dsh-installer/operations-helpers.mjs",
+        "file:runtime/plugin-host/vendor/dsh-installer/package-manifest.mjs",
+        "file:runtime/plugin-host/vendor/dsh-installer/semver.mjs",
+        "file:runtime/plugin-host/vendor/dsh-installer/UPSTREAM_PROVENANCE.json"
+      ]
+    },
+    {
+      "ref": "pkg:vendor/dsh-market",
+      "dependsOn": [
+        "file:runtime/plugin-host/vendor/dsh-market/error.mjs",
+        "file:runtime/plugin-host/vendor/dsh-market/index-url.mjs",
+        "file:runtime/plugin-host/vendor/dsh-market/index.mjs",
+        "file:runtime/plugin-host/vendor/dsh-market/install-spec.mjs",
+        "file:runtime/plugin-host/vendor/dsh-market/LICENSE",
+        "file:runtime/plugin-host/vendor/dsh-market/package-manifest.mjs",
+        "file:runtime/plugin-host/vendor/dsh-market/parse.mjs",
+        "file:runtime/plugin-host/vendor/dsh-market/plugin-compatibility.mjs",
+        "file:runtime/plugin-host/vendor/dsh-market/plugin-market-index.mjs",
+        "file:runtime/plugin-host/vendor/dsh-market/search.mjs",
+        "file:runtime/plugin-host/vendor/dsh-market/semver.mjs",
+        "file:runtime/plugin-host/vendor/dsh-market/source.mjs",
+        "file:runtime/plugin-host/vendor/dsh-market/UPSTREAM_PROVENANCE.json"
+      ]
+    },
+    {
+      "ref": "pkg:adapter/plugin_gateway",
+      "dependsOn": [
+        "pkg:workspace/cordis-host",
+        "pkg:workspace/installer",
+        "pkg:workspace/market",
+        "file:adapters/plugin_gateway/__init__.py",
+        "file:adapters/plugin_gateway/cli_surface.py",
+        "file:adapters/plugin_gateway/contracts/__init__.py",
+        "file:adapters/plugin_gateway/contracts/authority.py",
+        "file:adapters/plugin_gateway/contracts/errors.py",
+        "file:adapters/plugin_gateway/contracts/events.py",
+        "file:adapters/plugin_gateway/contracts/fixtures.json",
+        "file:adapters/plugin_gateway/contracts/ipc.py",
+        "file:adapters/plugin_gateway/contracts/lifecycle.py",
+        "file:adapters/plugin_gateway/contracts/manifest.py",
+        "file:adapters/plugin_gateway/contracts/SEAM_FREEZE.md",
+        "file:adapters/plugin_gateway/contracts/store_layout.py",
+        "file:adapters/plugin_gateway/gateway.py",
+        "file:adapters/plugin_gateway/inventory.py",
+        "file:adapters/plugin_gateway/ipc_bridge.py",
+        "file:adapters/plugin_gateway/market_client.py",
+        "file:adapters/plugin_gateway/mcp/__init__.py",
+        "file:adapters/plugin_gateway/mcp/manager.py",
+        "file:adapters/plugin_gateway/mcp/models.py",
+        "file:adapters/plugin_gateway/mcp/stdio_transport.py",
+        "file:adapters/plugin_gateway/mcp/streamable_http_transport.py",
+        "file:adapters/plugin_gateway/projection.py",
+        "file:adapters/plugin_gateway/security/__init__.py",
+        "file:adapters/plugin_gateway/security/authority_adapter.py",
+        "file:adapters/plugin_gateway/security/credential_broker.py",
+        "file:adapters/plugin_gateway/security/os_isolation.py",
+        "file:adapters/plugin_gateway/security/revocation.py",
+        "file:adapters/plugin_gateway/store_adapter.py",
+        "file:adapters/plugin_gateway/verticals/__init__.py",
+        "file:adapters/plugin_gateway/verticals/blueprint_mcp_server.py",
+        "file:adapters/plugin_gateway/verticals/blueprint_workflow.py",
+        "file:adapters/plugin_gateway/verticals/cordis_evidence_verifier_plugin.mjs",
+        "file:adapters/plugin_gateway/verticals/cordis_host_bridge.mjs",
+        "file:adapters/plugin_gateway/verticals/cross_host_runner.py",
+        "file:adapters/plugin_gateway/verticals/learning_mcp_server.py",
+        "file:adapters/plugin_gateway/verticals/learning_workflow.py",
+        "file:adapters/plugin_gateway/verticals/storage.py"
+      ]
+    }
+  ]
+}

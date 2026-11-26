@@ -13,7 +13,13 @@ import uuid
 import zlib
 
 from assisthub_core import enterprise_contracts as cb
-from .engine import BoundBrowserSession, discover_egolite_app
+from .engine import (
+    BoundBrowserSession,
+    BrowserEnvironmentBinding,
+    EnvironmentTransportError,
+    discover_egolite_app,
+    validate_environment_binding,
+)
 from .takeover import AtomicSessionAuthority, HandoffCoordinator
 
 
@@ -59,7 +65,7 @@ class BrowserHostService:
         except RuntimeError:
             return False
 
-    async def register(self, *, principal, profile, session_id, reference, bound, authority, viewport, close_callback):
+    async def register(self, *, principal, profile, session_id, reference, bound, authority, viewport, close_callback, environment=None):
         if not self._owner_loop():raise RuntimeError('owner_loop_required')
         if self._closed or not all(_text(x) for x in (principal, profile, session_id)) or not callable(close_callback):
             raise ValueError('invalid_registration')
@@ -71,6 +77,17 @@ class BrowserHostService:
         cb.validate_cb_operational_request(dict(operation='observe',actor=reference['identity'],session=reference,closed=False))
         if type(viewport) is not dict or set(viewport) != {'width','height'} or type(viewport['width']) is not int or type(viewport['height']) is not int or not 1 <= viewport['width'] <= 2048 or not 1 <= viewport['height'] <= 1536:
             raise ValueError('invalid_viewport')
+        env_binding = None
+        if environment is not None:
+            try:
+                env_binding = validate_environment_binding(
+                    environment,
+                    expected_session_id=session_id,
+                    require_browser=True,
+                    require_ready=True,
+                )
+            except EnvironmentTransportError as exc:
+                raise _error(exc.status, exc.code) from None
         scope=(principal,profile,session_id)
         self._authorize(scope)
         current=await authority.query()
@@ -79,7 +96,70 @@ class BrowserHostService:
             raise ValueError('stale_browser_binding')
         if scope in self._bindings or any(v['authority'] is authority or v['bound'].engine is bound.engine for v in self._bindings.values()):
             raise ValueError('duplicate_browser_binding')
-        self._bindings[scope]=dict(scope=scope,bound=bound,authority=authority,reference=deepcopy(reference),viewport=dict(viewport),close=close_callback,lock=asyncio.Lock(),closing=False,uncertain=threading.Event(),uncertainty_guard=threading.Lock(),uncertainty_seq=0)
+        self._bindings[scope]=dict(
+            scope=scope,
+            bound=bound,
+            authority=authority,
+            reference=deepcopy(reference),
+            viewport=dict(viewport),
+            close=close_callback,
+            environment=env_binding,
+            downloads=[],
+            lock=asyncio.Lock(),
+            closing=False,
+            uncertain=threading.Event(),
+            uncertainty_guard=threading.Lock(),
+            uncertainty_seq=0,
+        )
+
+    async def bind_environment(self, *, principal, profile, session_id, environment):
+        """Attach or update an explicit Seam-4 environment descriptor on an existing binding."""
+        if not self._owner_loop():
+            raise RuntimeError('owner_loop_required')
+        scope = (principal, profile, session_id)
+        binding = self._bindings.get(scope)
+        if binding is None:
+            raise _error(503, 'BROWSER_UNAVAILABLE')
+        try:
+            env_binding = validate_environment_binding(
+                environment,
+                expected_session_id=session_id,
+                require_browser=True,
+                require_ready=True,
+            )
+        except EnvironmentTransportError as exc:
+            raise _error(exc.status, exc.code) from None
+        async with binding['lock']:
+            self._authorize(scope)
+            binding['environment'] = env_binding
+            if hasattr(binding['bound'].engine, 'environment'):
+                binding['bound'].engine.environment = env_binding
+            if hasattr(binding['bound'].engine, 'downloads_dir'):
+                binding['bound'].engine.downloads_dir = env_binding.handoff_dir
+            return env_binding.to_dict()
+
+    def _check_binding_environment(self, binding, expected_environment_id=None):
+        env = binding.get('environment')
+        if env is None:
+            if expected_environment_id is not None:
+                raise _error(409, 'ENVIRONMENT_MISMATCH')
+            return None
+        try:
+            validated = validate_environment_binding(
+                env,
+                expected_environment_id=expected_environment_id,
+                expected_session_id=binding['scope'][2],
+                require_browser=True,
+                require_ready=True,
+            )
+        except EnvironmentTransportError as exc:
+            raise _error(exc.status, exc.code) from None
+        # Never allow a VM environment binding to execute on a local host engine.
+        engine = binding['bound'].engine
+        engine_transport = getattr(engine, 'transport_mode', None)
+        if validated.kind == 'vm' and engine_transport in ('egolite_persistent', 'egolite_ephemeral'):
+            raise _error(503, 'VM_TRANSPORT_UNAVAILABLE')
+        return validated
 
     def call(self, operation, payload, identity):
         if self._owner_loop():raise _error(503,'BROWSER_UNAVAILABLE')
@@ -158,6 +238,23 @@ class BrowserHostService:
         if result['reason']=='stale':raise _error(409,'BROWSER_STALE')
         raise _error(403,'BROWSER_DENIED')
 
+    def _sync_control_visibility(self, binding, ref):
+        """Mirror C-B control ownership to HandoffCoordinator for bidirectional visibility."""
+        sid = binding['scope'][2]
+        env = binding.get('environment')
+        env_id = env.environment_id if isinstance(env, BrowserEnvironmentBinding) else None
+        owner = 'agent' if ref['control_owner'] == ref['identity'] else 'human'
+        try:
+            self.handoffs.record_takeover_control(
+                sid,
+                control_owner=owner,
+                generation=ref['generation'],
+                environment_id=env_id,
+                initiated_by='user' if owner == 'human' else 'agent',
+            )
+        except Exception:
+            pass
+
     def _timer(self, row):
         if row.get('timer') is not None:row['timer'].cancel()
         row['timer']=self.loop.call_later(max(0,row['deadline']-self.clock()),self._start_expiry,row['handle'])
@@ -185,7 +282,10 @@ class BrowserHostService:
                 except BrowserHostError:
                     binding['uncertain'].set()
                     return
-                try:self._result(await binding['bound'].release(row['actor'],ref))
+                try:
+                    res = await binding['bound'].release(row['actor'],ref)
+                    self._result(res)
+                    self._sync_control_visibility(binding, res['session'])
                 except BaseException:binding['uncertain'].set()
 
     async def _call(self, operation, payload, identity, ticket):
@@ -223,6 +323,8 @@ class BrowserHostService:
                 return self._state(binding,row,current,False)
         if operation in ('handoff_request','handoff_resume','handoff_cancel','handoff_status'):
             return await self._call_handoff(operation,payload,principal,profile,ticket)
+        if operation == 'downloads':
+            return await self._call_downloads(payload,principal,profile,ticket)
         if operation not in ('status','frame','takeover','release','renew','input','disconnect'):
             raise _error(400,'BROWSER_BAD_REQUEST')
         if operation=='status':self._fields(payload,('handle',))
@@ -265,12 +367,15 @@ class BrowserHostService:
                 released=False
                 if row['owned_generation']==ref['generation'] and ref['control_owner']==row['actor']:
                     result=await binding['bound'].release(row['actor'],ref);self._result(result);released=True
+                    self._sync_control_visibility(binding,result['session'])
                 self._handles.pop(handle,None);row['timer'].cancel()
                 return dict(released=released)
             if operation=='takeover':
                 result=await binding['bound'].takeover(row['actor'],ref);self._result(result);row['owned_generation']=result['session']['generation']
+                self._sync_control_visibility(binding,result['session'])
             elif operation=='release':
                 result=await binding['bound'].release(row['actor'],ref);self._result(result);row['owned_generation']=None
+                self._sync_control_visibility(binding,result['session'])
             else:
                 if operation=='input' and payload['kind']=='click':
                     x,y=payload['x'],payload['y'];v=binding['viewport']
@@ -340,6 +445,41 @@ class BrowserHostService:
                 and current['closed'] is False
             )
 
+    async def _call_downloads(self, payload, principal, profile, ticket):
+        allowed_keys = {'session_id', 'environment_id'}
+        if 'session_id' not in payload or not set(payload).issubset(allowed_keys):
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+        sid = payload.get('session_id')
+        if not _text(sid):
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+        env_id = payload.get('environment_id')
+        if env_id is not None and not _text(env_id):
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+        scope = (principal, profile, sid)
+        self._authorize(scope)
+        binding = self._bindings.get(scope)
+        if binding is None:
+            raise _error(503, 'BROWSER_UNAVAILABLE')
+        self._attach(ticket, binding)
+        async with binding['lock']:
+            self._authorize(scope)
+            env = self._check_binding_environment(binding, expected_environment_id=env_id)
+            engine = binding['bound'].engine
+            items = list(binding['downloads'])
+            if hasattr(engine, 'list_downloads') and callable(engine.list_downloads):
+                seen = {(d.get('path'), d.get('sha256')) for d in items}
+                for rec in engine.list_downloads():
+                    key = (rec.get('path'), rec.get('sha256'))
+                    if key not in seen:
+                        items.append(rec)
+                        seen.add(key)
+            return {
+                'session_id': sid,
+                'environment_id': env.environment_id if env else None,
+                'handoff_dir': env.handoff_dir if env else getattr(engine, 'downloads_dir', None),
+                'downloads': deepcopy(items),
+            }
+
     async def _call_handoff(self, operation, payload, principal, profile, ticket):
         sid = payload.get('session_id')
         if not _text(sid):
@@ -351,13 +491,41 @@ class BrowserHostService:
             self._attach(ticket, binding)
         if operation == 'handoff_status':
             self._fields(payload, ('session_id',))
-            return self.handoffs.session_status(sid)
+            status = self.handoffs.session_status(sid)
+            if binding is not None:
+                async with binding['lock']:
+                    env = binding.get('environment')
+                    if env is not None and not status.get('environment_id'):
+                        status['environment_id'] = env.environment_id
+                    if not self._unknown(binding):
+                        current = await binding['authority'].query()
+                        try:
+                            self._validate_current(binding, current)
+                        except BrowserHostError:
+                            status['session_ready'] = False
+                        else:
+                            ref = current['session']
+                            cb_human = ref['control_owner'] != ref['identity']
+                            status['generation'] = ref['generation']
+                            status['session_ready'] = (
+                                current['status'] == 'confirmed' and current['closed'] is False
+                            )
+                            if cb_human:
+                                status['control_owner'] = 'human'
+                                status['human_takeover_active'] = True
+            return status
         if operation == 'handoff_request':
-            allowed_keys = {'session_id', 'reason', 'target_url', 'provider_id',
-                            'message_id', 'run_id', 'state_revision', 'details'}
+            allowed_keys = {
+                'session_id', 'reason', 'target_url', 'provider_id',
+                'environment_id', 'initiated_by',
+                'message_id', 'run_id', 'state_revision', 'details',
+            }
             required_keys = {'session_id', 'reason', 'target_url'}
             if not required_keys.issubset(payload) or not set(payload).issubset(allowed_keys):
                 raise _error(400, 'BROWSER_BAD_REQUEST')
+            env_id = payload.get('environment_id')
+            if binding is not None and env_id is None and binding.get('environment') is not None:
+                env_id = binding['environment'].environment_id
             egolite = discover_egolite_app(self.egolite_app_path)
             try:
                 return self.handoffs.request_handoff(
@@ -365,6 +533,8 @@ class BrowserHostService:
                     reason=payload['reason'],
                     target_url=payload['target_url'],
                     provider_id=payload.get('provider_id'),
+                    environment_id=env_id,
+                    initiated_by=payload.get('initiated_by'),
                     message_id=payload.get('message_id', 'msg-0'),
                     run_id=payload.get('run_id', 'run-0'),
                     state_revision=payload.get('state_revision', '0'),
@@ -414,12 +584,13 @@ class BrowserHostService:
             code = 'HANDOFF_CANCELLED' if str(exc) == 'handoff_cancelled' else 'BROWSER_UNAVAILABLE'
             raise _error(409 if code == 'HANDOFF_CANCELLED' else 503, code) from None
 
-    async def agent_call(self, *, principal, profile, session_id, reference, operation, payload):
+    async def agent_call(self, *, principal, profile, session_id, reference, operation, payload, environment_id=None):
         if not self._owner_loop():raise RuntimeError('owner_loop_required')
         scope=(principal,profile,session_id);binding=self._bindings.get(scope)
         if binding is None:raise _error(503,'BROWSER_UNAVAILABLE')
         async with binding['lock']:
             self._authorize(scope)
+            self._check_binding_environment(binding, expected_environment_id=environment_id)
             if self.handoffs.is_session_paused(session_id):raise _error(409,'HANDOFF_REQUIRED')
             if self._unknown(binding):raise _error(503,'BROWSER_UNKNOWN')
             current=await binding['authority'].query()
@@ -436,6 +607,30 @@ class BrowserHostService:
                 x,y=payload['x'],payload['y'];v=binding['viewport']
                 if any(type(n) not in (int,float) or not math.isfinite(n) for n in (x,y)) or not 0<=x<v['width'] or not 0<=y<v['height']:raise _error(400,'BROWSER_BAD_REQUEST')
                 effect=lambda:binding['bound'].engine.click(x,y)
+            elif operation=='download' and type(payload) is dict:
+                if 'trigger' in payload and callable(payload['trigger']):
+                    async def _do_trigger_download():
+                        rec = await binding['bound'].engine.download_from_trigger(
+                            payload['trigger'],
+                            filename=payload.get('filename'),
+                            timeout_ms=int(payload.get('timeout_ms', 30000)),
+                        )
+                        binding['downloads'].append(deepcopy(rec))
+                        return rec
+                    effect = _do_trigger_download
+                elif _text(payload.get('filename')) and isinstance(payload.get('data'), (bytes, bytearray)):
+                    async def _do_bytes_download():
+                        rec = await binding['bound'].engine.save_download_bytes(
+                            payload['filename'],
+                            bytes(payload['data']),
+                            source_origin=payload.get('source_origin', 'about:blank'),
+                            mime_type=payload.get('mime_type', 'application/octet-stream'),
+                        )
+                        binding['downloads'].append(deepcopy(rec))
+                        return rec
+                    effect = _do_bytes_download
+                else:
+                    raise _error(400, 'BROWSER_BAD_REQUEST')
             else:raise _error(400,'BROWSER_BAD_REQUEST')
             denied=[False]
             paused=[False]
@@ -453,6 +648,33 @@ class BrowserHostService:
             if paused[0]:raise _error(409,'HANDOFF_REQUIRED')
             if denied[0]:raise _error(403,'BROWSER_DENIED')
             self._result(result);return result,value
+
+    async def unregister(self, *, principal, profile, session_id):
+        """Close and reap a single session binding without affecting other concurrent sessions."""
+        if not self._owner_loop():
+            raise RuntimeError('owner_loop_required')
+        scope = (principal, profile, session_id)
+        binding = self._bindings.get(scope)
+        if binding is None:
+            return False
+        async with binding['lock']:
+            binding['closing'] = True
+            for handle, row in list(self._handles.items()):
+                if row['binding'] is binding:
+                    if row.get('timer') is not None:
+                        row['timer'].cancel()
+                    self._handles.pop(handle, None)
+            try:
+                value = binding['close']()
+                if inspect.isawaitable(value):
+                    value = await value
+                if value is not None:
+                    raise ValueError('unverifiable_close_result')
+            except BaseException:
+                binding['uncertain'].set()
+                raise _error(503, 'BROWSER_UNKNOWN') from None
+            self._bindings.pop(scope, None)
+            return True
 
     async def reconcile(self, *, principal, profile, session_id, reference, bound, authority):
         """Install an independently host-reconciled authority for the same engine.

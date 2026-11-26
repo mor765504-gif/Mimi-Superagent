@@ -1,8 +1,0 @@
-[Unit]
-Description=Sample RuncaiHub network performance every five minutes (7-day retention)
-[Timer]
-OnBootSec=3min
-OnUnitActiveSec=5min
-Persistent=true
-[Install]
-WantedBy=timers.target

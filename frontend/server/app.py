@@ -96,6 +96,16 @@ class App:
             register(self)
             self.features.append('mimi_profiles')
 
+        if 'plugin_gateway' in self.services:
+            from server.features.plugins.feature import register as register_plugins
+            register_plugins(self)
+            self.features.append('plugins')
+
+        if 'personal_migration' in self.services or 'plugin_gateway' in self.services:
+            from server.features.personal_migration.feature import register as register_personal_migration
+            register_personal_migration(self)
+            self.features.append('personal_migration')
+
     def handle(self, request):
         request.fixture = self.fixture
         request.auth = normalize(self.auth_provider(request) if self.auth_provider else None)

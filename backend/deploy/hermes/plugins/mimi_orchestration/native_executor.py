@@ -31,11 +31,11 @@ class NativeExecutor:
     def _row(self, attempt_id):
         with self.lock:
             row = self.connection.execute(
-                "SELECT content,native_ref,phase,stop_id,result_ref FROM mimi_native_bindings WHERE attempt_id=?", (attempt_id,)
+                "SELECT content,native_ref,phase,stop_id,result_ref,session_id FROM mimi_native_bindings WHERE attempt_id=?", (attempt_id,)
             ).fetchone()
         if row is None:
             return None
-        return dict(content=json.loads(row[0]), native_ref=json.loads(row[1]), phase=row[2], stop_id=row[3], result_ref=row[4])
+        return dict(content=json.loads(row[0]), native_ref=json.loads(row[1]), phase=row[2], stop_id=row[3], result_ref=row[4], session_id=row[5])
 
     def _write(self, sql, args):
         # Never commit an unrelated caller transaction or launch before durable commit.
@@ -47,6 +47,19 @@ class NativeExecutor:
 
     def preflight(self, execution_binding):
         return self.bridge.preflight(execution_binding)
+
+    def capabilities(self, execution_binding=None):
+        cap_fn = getattr(self.bridge, "capabilities", None)
+        if callable(cap_fn):
+            return cap_fn(execution_binding)
+        return {
+            "kind": "hermes",
+            "backend_kind": "hermes",
+            "live_input": self.input_adapter is not None,
+            "resume": False,
+            "native_session_id": True,
+            "cancel_receipt": True,
+        }
 
     async def ensure_started(self, attempt_id, basis, execution_binding):
         content = dict(basis=basis, execution_binding=execution_binding)
@@ -96,13 +109,39 @@ class NativeExecutor:
             phase = "NOT_STARTED"
         elif phase != "TERMINAL" and row["native_ref"]["instance_id"] != self.bridge.instance_id:
             phase = "UNKNOWN"
-        return {"status": phase, "native_ref": row["native_ref"], "result_ref": row["result_ref"],
-                "evidence_ref": "native:binding:" + attempt_id}
+        reply = {"status": phase, "native_ref": row["native_ref"], "result_ref": row["result_ref"],
+                 "evidence_ref": "native:binding:" + attempt_id}
+        if row.get("session_id"):
+            reply["external_session_id"] = row["session_id"]
+        return reply
 
     async def deliver(self, delivery_id, native_ref, input, basis):
         if self.input_adapter is None:
             return {"status": "CONFLICT", "error": "CAPABILITY_UNAVAILABLE: input adapter"}
         return await self.input_adapter.deliver(delivery_id, native_ref, input, basis)
+
+    async def steer(self, attempt_id, native_ref, payload):
+        row = self._row(attempt_id)
+        if row is None or (native_ref is not None and row["native_ref"] != native_ref):
+            return {"status": "UNKNOWN", "error": "NATIVE_BINDING_MISMATCH"}
+        if row["phase"] == "TERMINAL":
+            return {"status": "TARGET_ENDED", "native_ref": row["native_ref"]}
+        bridge_steer = getattr(self.bridge, "steer", None)
+        if callable(bridge_steer):
+            return await bridge_steer(attempt_id, row["native_ref"], payload)
+        caps = self.capabilities(row["content"].get("execution_binding"))
+        if not caps.get("live_input"):
+            return {"status": "CAPABILITY_UNAVAILABLE", "error": "CAPABILITY_UNAVAILABLE:live_input", "live_input": False}
+        if self.input_adapter is not None:
+            delivery_id = (payload or {}).get("delivery_id") or f"steer:{attempt_id}:{(payload or {}).get('seq', 1)}"
+            basis = (payload or {}).get("basis") or row["content"].get("basis")
+            msg = (payload or {}).get("input") or {
+                "message_id": f"steer:{(payload or {}).get('seq', 1)}",
+                "kind": "steer",
+                "content_ref": dict(payload or {}),
+            }
+            return await self.input_adapter.deliver(delivery_id, row["native_ref"], msg, basis)
+        return {"status": "CAPABILITY_UNAVAILABLE", "error": "CAPABILITY_UNAVAILABLE:live_input", "live_input": False}
 
     async def nudge(self, attempt_id, native_ref, payload):
         row = self._row(attempt_id)
@@ -136,7 +175,9 @@ class NativeExecutor:
         self._write("UPDATE mimi_native_bindings SET stop_id=COALESCE(stop_id,?),phase='STOPPING' WHERE attempt_id=?",
                     (stop_id, attempt_id))
         known = self.bridge.stop(attempt_id)
-        return {"status": "STOP_REQUESTED" if known else "UNKNOWN", "native_ref": native_ref}
+        if known:
+            return {"status": "STOP_REQUESTED", "native_ref": native_ref}
+        return {"status": "UNKNOWN", "error": "stop_unconfirmed", "native_ref": native_ref}
 
     async def recovery_snapshot(self, attempt_id):
         observation = await self.observe(attempt_id)

@@ -1,0 +1,36 @@
+{
+  "phase": "ATOMIC_PUSH_ATTEMPTED",
+  "step_result": "FAIL",
+  "failure_class": "PUSH_REJECTED",
+  "backups_verified": true,
+  "bundle_verified": true,
+  "imported_subtrees_verified": 9,
+  "existing_matching_refs": 1,
+  "missing_refs": 434,
+  "remote_readback_verified": 1,
+  "expected_ref_count": 435,
+  "target_main_before": "f091f6316b5d5eb7c200732517bf292627bc72b3",
+  "target_main_after": "f091f6316b5d5eb7c200732517bf292627bc72b3",
+  "push_failure": {
+    "classes": [
+      "WORKFLOW_SCOPE_REQUIRED",
+      "AUTHORIZATION_DENIED",
+      "REMOTE_REJECTED"
+    ],
+    "redacted_rejections": [
+      "remote rejection: [redacted-ref]; original reason represented by fixed classes",
+      "remote: workflow update refused at [redacted-workflow-path]"
+    ]
+  },
+  "run_id": 42486157679,
+  "job_id": 128748361202,
+  "diagnostic_artifact_id": 13619218707,
+  "diagnostic_zip_sha256": "436167a2dc0f1554e7c7c79efb1e4e11c908dae52a8498ab18cc904b51c0f842",
+  "large_blob_count": 0,
+  "lfs_pointer_count": 0,
+  "historical_gitlink_entry_count": 82,
+  "archived_tags_independent_readback": 0,
+  "followup_tags_independent_readback": 0,
+  "backup_expiration_beijing": "2027-02-06 21:41:32 +08:00",
+  "gitlink_resolution_file": "attendance-ancestry.json"
+}

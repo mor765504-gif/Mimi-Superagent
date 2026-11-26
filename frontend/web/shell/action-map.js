@@ -88,10 +88,24 @@ export const actionMap = {
   "mention-menu": "I0",
   "mention": "I0",
   "chat:send": "U01",
+  "chat:stop": "U01",
+  "chat:interrupt": "U01",
+  "chat:steer": "U01",
+  "chat:queue-cancel": "U01",
+  "chat:queue-sync": "U01",
+  "chat:send-mode": "U01",
   "attachments:file": "U09",
   "attachments:image": "U09",
   "goal:add-step": "U23",
   "gu:slider": "U14",
+  "chat:set-mode": "U01",
+  "chat:attach-object": "U01",
+  "chat:remove-object": "U01",
+  "chat:clear-objects": "U01",
+  "chat:dismiss-error": "U01",
+  "chat:build-turn-context": "U01",
+  "genui:get-block-state": "U13",
+  "genui:flush-control-state": "U13",
   "task:redo": "U18",
   "task:collect": "U18",
   "task:accept": "U19",
@@ -101,7 +115,7 @@ export const actionMap = {
 
 // Navigation includes I0 controls that do not themselves have Uxx actions.
 export function navigationOwners(action,payload={}) {
- const direct={pkg:['workshop_hold_stop','workshop_flags'],tdetail:['workshop_hold_stop','workshop_redo','workshop_accept','workshop_deliver'],pools:['workshop_hold_stop','routines_guard'],find:['groups','org_formal','workshop_hold_stop'],nk:['groups'],settings:['connections','preferences'],memory:['mimi_memory'],feed:['mimi_feed_source'],goal:['mimi_goals'],workers:['workshop_hold_stop','workshop_flags'],worker:['workshop_hold_stop','workshop_flags'],panel:['mimi_today_brief','mimi_tasks','mimi_goals','mimi_feed_source'], 'nav-today':['mimi_today_brief','mimi_tasks'], 'new-group':['groups']};
+ const direct={pkg:['workshop_hold_stop','workshop_flags'],tdetail:['workshop_hold_stop','workshop_redo','workshop_accept','workshop_deliver'],pools:['workshop_hold_stop','routines_guard'],find:['groups','org_formal','workshop_hold_stop'],nk:['groups'],settings:['connections','preferences','mimi_memory'],memory:['mimi_memory'],feed:['mimi_feed_source'],goal:['mimi_goals'],workers:['workshop_hold_stop','workshop_flags'],worker:['workshop_hold_stop','workshop_flags'],panel:['mimi_today_brief','mimi_tasks','mimi_goals','mimi_feed_source'], 'nav-today':['mimi_today_brief','mimi_tasks'], 'new-group':['groups']};
  const id=payload.id || payload.dataset?.id;
  if(action==='view')return id==='org'?['org_formal','org_actual']:id==='c0'?['workshop_hold_stop','workshop_redo']:['groups'];
  return direct[action] || [];

@@ -1,0 +1,74 @@
+{
+  "schema": "assisthub-upstream-provenance/1",
+  "workPackage": "V17P-W03",
+  "upstreamRepository": "deepseek-ai/deepseek-harness",
+  "upstreamUrl": "https://github.com/deepseek-ai/deepseek-harness",
+  "upstreamCommit": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+  "upstreamVersion": "0.2.3-alpha.2",
+  "license": "MIT",
+  "licenseFile": "LICENSE",
+  "licenseSha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+  "targetNodeRuntime": "v26.13.1",
+  "externalNpmDependencies": [],
+  "excludedUpstreamDependencies": [
+    "execa",
+    "hosted-git-info",
+    "chokidar",
+    "tar",
+    "@deepseek-ai/dsh-typert-protocol",
+    "@deepseek-ai/dsh-hmr",
+    "@deepseek-ai/dsh-user-approval",
+    "@deepseek-ai/dsh-agent-loop",
+    "@deepseek-ai/dsh-agent"
+  ],
+  "extractedModules": [
+    {
+      "upstreamPath": "packages/util/error/src/index.ts",
+      "upstreamSha256": "a97df411fb7bcd362451234ce69cbece73be797a570e15f88d4147bb383ebedc",
+      "vendoredPath": "error.mjs",
+      "adaptation": "Compiled TypeScript class to standard Node v26.13.1 ESM with zero external dependencies"
+    },
+    {
+      "upstreamPath": "packages/util/atomic-write/src/index.ts",
+      "upstreamSha256": "856b89d8d165ca6a47e6444b7114aee5a588c68f28fbc8038a045e0365c65747",
+      "vendoredPath": "atomic-write.mjs",
+      "adaptation": "Compiled TypeScript to pure ESM; wired HarnessError import to local ./error.mjs; preserved wx lock, dead-PID takeover, symlink refusal, and atomic rename"
+    },
+    {
+      "upstreamPath": "packages/boot/plugin-manager/src/install-spec.ts",
+      "upstreamSha256": "20754f87be65a0af2c5cfbd758e8deb9220a57994d0c496e1469ad869e4ef3a2",
+      "vendoredPath": "install-spec.mjs",
+      "adaptation": "Compiled TS constructor parameter properties (InvalidInstallSpecError) to standard ESM fields for Node v26.13.1 strip-only runtime compatibility"
+    },
+    {
+      "upstreamPath": "packages/util/package-manifest/src/index.ts",
+      "upstreamSha256": "af54ebd9cbfa2c2308d71f596406efbb84995f663e0fccee8330935f45ade9bc",
+      "vendoredPath": "package-manifest.mjs",
+      "adaptation": "Preserved manifest schema types as JSDoc contracts and added non-executing package.json inspection & lifecycle script detection helpers"
+    },
+    {
+      "upstreamPath": "packages/util/package-manifest/src/types.ts",
+      "upstreamSha256": "d4a86fe76d8aacd3d9bf1e6787c69c243b3b84c6d5efd3f88f8a59f62bb84321",
+      "vendoredPath": "package-manifest.mjs",
+      "adaptation": "Preserved DshPackageManifest/DshEnginesManifest/DshBundleManifest contracts in runtime validator"
+    },
+    {
+      "upstreamPath": "packages/boot/plugin-manager/src/operations.ts",
+      "upstreamSha256": "a1206c627d45a409b8144171645a727654244e5338215e7e999a6ef3c4bc2422",
+      "vendoredPath": "operations-helpers.mjs",
+      "adaptation": "Selectively extracted pure staging/version-verification/run-record/lock helpers without execa, typert, chokidar, or DSH agent loop"
+    },
+    {
+      "upstreamPath": "packages/boot/plugin-manager/src/run-tree.ts",
+      "upstreamSha256": "d3da95db5f30882ed1a7dfb499de7b35cb9fd71eb137fc2384ebc2a5d18c38cd",
+      "vendoredPath": "operations-helpers.mjs",
+      "adaptation": "Compiled process-group liveness and wait helpers to standard ESM"
+    },
+    {
+      "upstreamPath": "packages/boot/app-boot/src/plugin-compatibility.ts",
+      "upstreamSha256": "3aaddccc788734dbcea920f078ae7f8209f57b3330e8431d2f4a5936cf65558f",
+      "vendoredPath": "compatibility.mjs",
+      "adaptation": "Pinned default DSH compatibility runtime version to 0.2.3-alpha.2, wired zero-dep ./semver.mjs, and disallowed silent exemptions"
+    }
+  ]
+}

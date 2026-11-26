@@ -6,11 +6,14 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from adapters.browser_runtime.engine import discover_executable
 from deploy.mimi_cli.mimi_collaboration_features import OwnedBrowser
 from deploy.mimi_cli.native_browser_bridge import mount, TOOL_NAME
 
+_TEST_BROWSER_BIN = os.getenv('MIMI_TEST_CHROMIUM') or discover_executable()
 
-@unittest.skipUnless(os.getenv('MIMI_TEST_CHROMIUM'), 'real Chromium binary required')
+
+@unittest.skipUnless(_TEST_BROWSER_BIN, 'real Chromium or EgoLite binary required')
 class NativeBrowserBridgeTests(unittest.TestCase):
     def test_real_browser_registry_takeover_revocation_and_cleanup(self):
         from tools.registry import registry
@@ -26,7 +29,7 @@ class NativeBrowserBridgeTests(unittest.TestCase):
                     raise PermissionError('revoked')
                 return dict(route)
         app = SimpleNamespace(services={'ui26.identity_for':lambda _:current[0], 'mimi_profiles':Profiles()})
-        browser = OwnedBrowser(lambda **scope: allowed[0] and current[0] == identity and scope == dict(principal='p',profile='q',session_id='s'), executable=os.environ['MIMI_TEST_CHROMIUM'])
+        browser = OwnedBrowser(lambda **scope: allowed[0] and current[0] == identity and scope == dict(principal='p',profile='q',session_id='s'), executable=_TEST_BROWSER_BIN)
         app.services['browser_runtime'] = browser
         service = SimpleNamespace(closed=False)
         runner = SimpleNamespace(_mimi_orchestration=service)
