@@ -146,7 +146,30 @@ def executor_context(binding, profile, db=None):
 @contextmanager
 def conversation(binding, turn, agent):
     from ui26_message_identity import memory_evidence_scope
-    with memory_evidence_scope(agent, binding):
+    from contextlib import nullcontext
+    _media_cm = nullcontext()
+    try:
+        from mimi_media_evidence import MediaEvidenceProjector, bind_turn_scope
+        from adapters.search_evidence.ref_binding import RefScope
+        _runner = getattr(binding, 'runner', None) if binding is not None else getattr(agent, '_runner', None)
+        _proj = getattr(_runner, '_mimi_media_projector', None) if _runner is not None else None
+        if _proj is None:
+            _proj = getattr(agent, '_mimi_media_projector', None)
+        if _proj is None:
+            _proj = MediaEvidenceProjector()
+            if _runner is not None:
+                _runner._mimi_media_projector = _proj
+            elif agent is not None:
+                agent._mimi_media_projector = _proj
+        _sid = getattr(agent, 'session_id', None) or (getattr(getattr(turn, 'source', None), 'chat_id', None)) or 'default'
+        _owner = getattr(binding, 'owner', None) or getattr(getattr(turn, 'source', None), 'user_id', None) or 'owner'
+        _prof = getattr(getattr(turn, 'source', None), 'profile', None) or 'default'
+        _run_id = getattr(binding, 'operation_id', None) or 'native-turn'
+        _scope = RefScope(owner_ref=str(_owner), profile_id=str(_prof), session_id=str(_sid), run_id=str(_run_id))
+        _media_cm = bind_turn_scope(_scope, projector=_proj)
+    except Exception:
+        _media_cm = nullcontext()
+    with memory_evidence_scope(agent, binding), _media_cm:
         if binding is None:
             yield
             return

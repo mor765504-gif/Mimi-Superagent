@@ -154,4 +154,37 @@ class DefaultTick(unittest.TestCase):
                 release.set();thread.join(8);self.assertFalse(thread.is_alive());self.assertEqual(errors,[])
             self.holder.close();self.holder=None;self.server=None
         finally:release.set()
+
+    def test_awc4_schedule_worker_and_jobs_lease_share_single_injected_clock(self):
+        from assisthub_core.schedule_worker import ScheduleWorker
+        now = self.now()
+        future_due = now + timedelta(hours=2)
+        with self.server.store._lock:
+            job_id = jobs.enqueue(self.server.store, sch.JOB_KIND, {'event_id': 'e-clock'}, dedupe_key='k-clock-1', run_after=future_due)
+        # Wall clock is 2h before future_due: default jobs.lease returns None.
+        with self.server.store.notification_fence.hold():
+            self.assertIsNone(jobs.lease(self.server.store, sch.JOB_KIND, 60, now=now))
+        # Advancing ScheduleWorker's single injected clock past future_due leases the job deterministically.
+        virtual_now = [future_due + timedelta(minutes=1)]
+        seen_admit = []
+        class _ClockAdmission:
+            store = self.server.store
+            host = self.server.schedule_notifications
+            def admit(self, jid, aid):
+                seen_admit.append((jid, aid))
+                return {'job_id': jid, 'attempt_id': aid, 'disposition': 'verified_new', 'selector': self.native_sel}
+            def begin_effect(self, jid, aid):
+                pass
+            def finish(self, jid, aid, status):
+                pass
+        adm = _ClockAdmission()
+        adm.native_sel = self.native['selector']
+        worker = ScheduleWorker(self.server.store, self.server.schedule_notifications, adm, lambda sel: None, clock=lambda: virtual_now[0])
+        with patch.object(self.server.schedule_notifications, 'dispatch', return_value={'status': 'stale'}):
+            res = worker.step()
+        self.assertEqual(res['status'], 'done')
+        self.assertEqual(res['job_id'], job_id)
+        self.assertEqual(len(seen_admit), 1)
+        self.assertEqual(seen_admit[0][0], job_id)
+
 if __name__=='__main__':unittest.main(verbosity=2)

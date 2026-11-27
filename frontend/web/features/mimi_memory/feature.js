@@ -28,7 +28,19 @@ export function createMemoryController(ctx) {
   const body = () => ctx.slots['p-body'] || ctx.root.querySelector('#p-body');
   const facts = () => [...snapshots.values()].flatMap(s => s.facts);
 
+  function paintSettingsCount() {
+    if (prototype.get('panelSub') !== 'settings') return;
+    const el = body();
+    const button = el?.querySelector?.('[data-act="memory"]');
+    if (!button) return;
+    const en = ctx.root.ownerDocument?.documentElement?.lang?.toLowerCase?.().startsWith('en');
+    button.textContent = loaded
+      ? (en ? `Mimi’s memories · ${facts().length}` : `秘秘记得的事 · ${facts().length}`)
+      : (en ? 'Mimi’s memories · Unknown' : '秘秘记得的事 · 未知');
+  }
+
   function paint() {
+    if (prototype.get('panelSub') === 'settings') { paintSettingsCount(); return; }
     if (prototype.get('panelSub') !== 'memory') return;
     const element = body();
     if (!element) return;
@@ -46,6 +58,7 @@ export function createMemoryController(ctx) {
   }
 
   function localize() {
+    if (prototype.get('panelSub') === 'settings') { paintSettingsCount(); return; }
     if (prototype.get('panelSub') !== 'memory') return;
     const el=body(); if(!el) return;
     const set=(selector,text)=>{const node=el.querySelector?.(selector);if(node)node.textContent=text;};
@@ -68,6 +81,7 @@ export function createMemoryController(ctx) {
     const token = ++generation;
     try {
       const result = await ctx.http(`${BASE}/scopes`);
+      if (!Array.isArray(result?.scopes)) throw new Error(t('needRead'));
       const next = await Promise.all(result.scopes.map(async scope => [scope.scope,
         await ctx.http(`${BASE}/snapshot?scope=${encodeURIComponent(scope.scope)}`)]));
       if (token !== generation) return;
@@ -103,6 +117,7 @@ export function createMemoryController(ctx) {
       const receipt = result.receipt;
       if (result.snapshot) {
         snapshots.set(intent.scope, result.snapshot); loaded = true;
+        prototype.set('MEMORY', facts().map(f => ({id:f.context_id, text:f.summary, when:f.updated_at})));
       } else {
         snapshots.clear(); prototype.set('MEMORY', []); loaded = false;
       }
@@ -185,6 +200,20 @@ export function createMemoryController(ctx) {
     }).catch(error => ctx.ui.toast(error.message));
   }
   function change(event) { if (event.target.matches?.('[data-memory-scope]')) selected = event.target.value; }
+  const invalidateAuth = () => {
+    ++generation;
+    scopes = []; snapshots.clear(); selected = ''; pending = null; loaded = false;
+    prototype.set('MEMORY', []);
+    status = `当前记忆不可读取：AUTH_REQUIRED`;
+    paint();
+  };
+  const resetComposing = () => { composing = false; };
+  const offAuth = [
+    ctx.on?.('auth:stale', invalidateAuth),
+    ctx.on?.('auth:retired', invalidateAuth),
+    ctx.on?.('shell:view', resetComposing),
+    ctx.on?.('chat:session', resetComposing),
+  ].filter(Boolean);
   prototype.set('MEMORY', []);
   prototype.set('renderPanel', render);
   ctx.root.addEventListener('submit', submit, true);
@@ -193,6 +222,7 @@ export function createMemoryController(ctx) {
   doc?.addEventListener?.('mimi:language',onLanguage);
   return {open, add, remember, forget, refresh,
     dispose() {
+      offAuth.forEach(fn => fn());
       doc?.removeEventListener?.('mimi:language',onLanguage);
       ++generation;
       ctx.root.removeEventListener('submit', submit, true); ctx.root.removeEventListener('change', change);

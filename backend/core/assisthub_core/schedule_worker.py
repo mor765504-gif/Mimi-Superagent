@@ -34,7 +34,7 @@ class ScheduleWorker:
 
     def step(self):
         with self.store.notification_fence.hold():
-            job = jobs.lease(self.store, sch.JOB_KIND, 60)
+            job = jobs.lease(self.store, sch.JOB_KIND, 60, now=self.clock())
             if job is None: return {'status':'idle'}
             try:
                 decision=self.admission.admit(job['id'],job['attempt_id'])

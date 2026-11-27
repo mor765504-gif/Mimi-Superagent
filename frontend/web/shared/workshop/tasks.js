@@ -16,11 +16,36 @@ export function projectTasks(snapshot) {
       !Array.isArray(snapshot.events) || !Number.isInteger(snapshot.revision)) {
     throw new Error('Invalid authoritative workshop snapshot');
   }
+  const childMap = new Map();
+  for (const task of snapshot.tasks) {
+    const pid = task.parent_task_id;
+    const tid = task.spec?.task_id;
+    if (pid && tid && pid !== tid) {
+      if (!childMap.has(pid)) childMap.set(pid, []);
+      childMap.get(pid).push(tid);
+    }
+  }
   return snapshot.tasks.map(task => {
     const spec = task.spec;
     const attempts = snapshot.attempts.filter(a => a.task_id === spec.task_id);
     const attempt = attempts.find(a => a.attempt_id === task.current_attempt_id);
+    const childIds = Array.isArray(task.child_task_ids) && task.child_task_ids.length
+      ? task.child_task_ids : (childMap.get(spec.task_id) ?? []);
     return { ...task, id: spec.task_id, name: spec.goal, owner: attempt?.runner_ref ?? '',
+      parent_task_id: task.parent_task_id ?? null,
+      child_task_ids: childIds,
+      seat: task.seat ?? attempt?.runner_ref ?? null,
+      environment_id: task.environment_id ?? attempt?.environment_id ?? null,
+      node_id: task.node_id ?? attempt?.node_id ?? null,
+      window_id: task.window_id ?? attempt?.window_id ?? null,
+      locks: Array.isArray(task.locks) ? task.locks : (snapshot.claims ?? []).filter(c => c.owner_ref === task.current_attempt_id),
+      activity: task.activity ?? attempt?.activity ?? null,
+      takeover: task.takeover ?? null,
+      failure: task.failure ?? null,
+      cancellation: task.cancellation ?? null,
+      queued: typeof task.queued === 'boolean' ? task.queued : false,
+      log_refs: Array.isArray(task.log_refs) ? task.log_refs : [...new Set(attempts.flatMap(a => a.log_refs ?? []))],
+      result_links: Array.isArray(task.result_links) ? task.result_links : [],
       attempt_id: task.current_attempt_id, attempt, attempts, dependencies: spec.dependencies ?? [],
       revision: snapshot.revision, events: snapshot.events.filter(e => e.task_id === spec.task_id)
         .sort((a,b) => a.seq - b.seq),
@@ -129,7 +154,13 @@ export function taskDetail(t, redoIntent = null) {
   const links = t.links.map(l => `<p class="d-p">${esc(l.source_task_id)} / ${esc(l.old_attempt_id)} → ${esc(l.task_id)} / ${l.attempt_id?esc(l.attempt_id):ui('等待新尝试','Awaiting new attempt')}${l.linked ? ` <button data-act="tdetail" data-id="${esc(t.id === l.task_id ? l.source_task_id : l.task_id)}">${t.id === l.task_id ? ui('查看原任务','View original task') : ui('查看新任务','View new task')}</button>` : ''}</p>`).join('');
   const editor = `<details data-redo-editor${redoIntent?.task_spec ? ' open' : ''}><summary class="d-h">${ui('换思路重派','Redo with a revised approach')}</summary><label class="d-p" style="display:block">${ui('新的任务目标与思路','New goal and approach')}<textarea data-redo-goal rows="5" style="display:block;width:100%;box-sizing:border-box;margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:16px;background:var(--mist);resize:vertical">${esc(redoIntent?.task_spec?.goal ?? t.spec.goal)}</textarea></label><p class="ro">${ui('保留原任务的依赖、范围和验收条件，以新思路创建关联任务；旧尝试和证据仍可查看。','Create a linked task with the revised approach, retaining the dependencies, scope and acceptance criteria. Previous attempts and evidence remain available.')}</p><div class="three two"><button data-act="workshop:redo-cancel" data-id="${esc(t.id)}">${ui('取消编辑','Cancel editing')}</button><button class="primary" data-act="workshop:redo-revised" data-id="${esc(t.id)}">${redoIntent?.task_spec ? ui('继续查询','Continue checking') : ui('确认重派','Confirm redo')}</button></div></details>`;
   const business=t.stop_requested?ui('停止请求已记录','Stop requested'):t.state==='NATIVE_SATISFIED'?ui('原生结果已验证','Native result verified'):t.state==='NATIVE_OPEN'?ui('任务未完成','Task open'):t.state==='NATIVE_CANCELLED'?ui('任务取消意图已记录','Cancellation intent recorded'):esc(t.state);
-  return `<div class="d-meta" style="margin-top:4px">${esc(t.id)} · ${esc(t.owner)}</div><div class="d-title">${business}</div><div class="three two tdec"><button data-act="task" data-id="${esc(t.id)}" data-v="collect">${ui('收结果','Collect result')}</button><button class="primary" data-act="task" data-id="${esc(t.id)}" data-v="redo">${redoIntent ? ui('继续查询重派','Continue checking redo') : ui('按原任务重派','Redo original task')}</button></div><p class="ro">${ui('旧尝试确认退出并释放资源后，才会启动新尝试。','A new attempt starts only after the previous attempt is confirmed exited and resources are released.')}</p>${editor}<div class="d-h">${ui('依赖','Dependencies')}</div><p class="d-p">${t.dependencies.length?esc(t.dependencies.join('，')):ui('无执行依赖','No execution dependencies')}</p><div class="d-h">${ui('经过','Timeline')}</div><ol class="tl">${timeline}</ol>${results}${links}`;
+  const unk = value => (value == null || value === '') ? 'UNKNOWN' : esc(value);
+  const actText = t.activity ? [t.activity.kind, t.activity.tool, t.activity.summary].filter(Boolean).join(' · ') : null;
+  const locksText = (t.locks ?? []).map(l => `${l.resource ?? l.resource_key ?? 'UNKNOWN'}${l.units != null ? `×${l.units}` : ''}`).join(', ');
+  const envBlock = `<div class="rt-kv"><span><b>${ui('父任务','Parent')}</b> ${unk(t.parent_task_id)}</span><span><b>${ui('子任务','Children')}</b> ${t.child_task_ids?.length ? esc(t.child_task_ids.join(', ')) : 'UNKNOWN'}</span><span><b>${ui('席位','Seat')}</b> ${unk(t.seat || t.owner)}</span><span><b>environment_id</b> ${unk(t.environment_id)}</span><span><b>node_id</b> ${unk(t.node_id)}</span><span><b>window</b> ${unk(t.window_id)}</span><span><b>${ui('活动','Activity')}</b> ${unk(actText)}</span><span><b>${ui('资源锁','Locks')}</b> ${locksText ? esc(locksText) : 'UNKNOWN'}</span></div>`;
+  const takeoverBlock = t.takeover?.pending ? `<p class="ro" role="status">${ui('等待人工接管：','Waiting for takeover: ')}${unk(t.takeover.reason || t.takeover.prompt || t.takeover.kind)}</p>` : '';
+  const logBlock = `<div class="d-h">${ui('日志与结果入口','Logs and result links')}</div><p class="d-p">${(t.log_refs?.length ? t.log_refs.map(r => `<span class="artchip">${esc(r)}</span>`).join(' ') : 'UNKNOWN')}</p>`;
+  return `<div class="d-meta" style="margin-top:4px">${esc(t.id)} · ${esc(t.owner)}</div><div class="d-title">${business}</div>${envBlock}${takeoverBlock}<div class="three two tdec"><button data-act="task" data-id="${esc(t.id)}" data-v="collect">${ui('收结果','Collect result')}</button><button class="primary" data-act="task" data-id="${esc(t.id)}" data-v="redo">${redoIntent ? ui('继续查询重派','Continue checking redo') : ui('按原任务重派','Redo original task')}</button></div><p class="ro">${ui('旧尝试确认退出并释放资源后，才会启动新尝试。','A new attempt starts only after the previous attempt is confirmed exited and resources are released.')}</p>${editor}<div class="d-h">${ui('依赖','Dependencies')}</div><p class="d-p">${t.dependencies.length?esc(t.dependencies.join('，')):ui('无执行依赖','No execution dependencies')}</p>${logBlock}<div class="d-h">${ui('经过','Timeline')}</div><ol class="tl">${timeline}</ol>${results}${links}`;
 }
 
 export function taskHTML(t) {

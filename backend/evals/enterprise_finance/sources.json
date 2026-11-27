@@ -1,8 +1,0 @@
-{
-  "policy": "Only explicitly synthetic sources are admitted. Unknown rights and unlicensed sources are distinct and both rejected. No external material is included.",
-  "sources": {
-    "synthetic-ledger": {"rights": "synthetic", "origin": "invented fixture", "permitted_use": "local evaluation"},
-    "unknown-source": {"rights": "unknown", "origin": "placeholder only", "permitted_use": "none"},
-    "unlicensed-source": {"rights": "unlicensed", "origin": "placeholder only", "permitted_use": "none"}
-  }
-}

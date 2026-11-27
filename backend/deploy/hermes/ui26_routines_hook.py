@@ -167,6 +167,14 @@ class NativeRoutineHook:
             run_id=row['id'], status={'completed': 'succeeded', 'failed': 'failed'}[row['status']],
             terminal_at=row['finished_at'], result_ref=evidence.get('result_ref')))
 
+    @staticmethod
+    def _is_auth_error(exc):
+        if isinstance(exc, PermissionError):
+            return True
+        if isinstance(exc, RoutineError) and exc.code in ('AUTH_REQUIRED', 'ROUTINE_FORBIDDEN', 'PRODUCER_REQUIRED'):
+            return True
+        return False
+
     def tick(self):
         if not self.in_profile():
             return
@@ -182,19 +190,27 @@ class NativeRoutineHook:
                 conn.row_factory = sqlite3.Row
                 rows = [dict(r) for r in conn.execute('SELECT * FROM executions ORDER BY claimed_at,id')]
         for row in rows:
-            self.terminal(row)
+            try:
+                self.terminal(row)
+            except Exception as exc:
+                if self._is_auth_error(exc):
+                    raise
         for job_id in self.job_ids:
-            job = get_job(job_id)
-            mine = [r for r in rows if r['job_id'] == job_id]
-            # repeat.completed is a terminal counter for infinite recurring jobs;
-            # finite one-shots pre-claim their budget and cannot prove coverage.
-            repeat = (job or {}).get('repeat') or {}
-            eligible = bool(job and job.get('schedule', {}).get('kind') in ('cron', 'interval')
-                and repeat.get('times') is None
-                and all(r['status'] in ('completed', 'failed') for r in mine))
-            self.port.observe('native_history', dict(provider='hermes', job_id=job_id,
-                completed=repeat.get('completed'), eligible=eligible,
-                terminal_ids=[r['id'] for r in mine if r['status'] in ('completed', 'failed')]))
+            try:
+                job = get_job(job_id)
+                mine = [r for r in rows if r['job_id'] == job_id]
+                # repeat.completed is a terminal counter for infinite recurring jobs;
+                # finite one-shots pre-claim their budget and cannot prove coverage.
+                repeat = (job or {}).get('repeat') or {}
+                eligible = bool(job and job.get('schedule', {}).get('kind') in ('cron', 'interval')
+                    and repeat.get('times') is None
+                    and all(r['status'] in ('completed', 'failed') for r in mine))
+                self.port.observe('native_history', dict(provider='hermes', job_id=job_id,
+                    completed=repeat.get('completed'), eligible=eligible,
+                    terminal_ids=[r['id'] for r in mine if r['status'] in ('completed', 'failed')]))
+            except Exception as exc:
+                if self._is_auth_error(exc):
+                    raise
         return self.consumer.tick()
 
 
@@ -266,10 +282,20 @@ def observe_tick(function):
     @functools.wraps(function)
     def tick(*args, **kwargs):
         # Policy deadline is evaluated before native due-job admission, including
-        # idle ticks. A failure propagates; no fixture/empty success fallback.
-        _hook().tick()
+        # idle ticks. Per-job deleted/404 or broken-job hook errors are isolated
+        # so healthy native cron jobs still execute on schedule.
+        hook = _hook()
+        try:
+            hook.tick()
+        except Exception as exc:
+            if NativeRoutineHook._is_auth_error(exc):
+                raise
         result = function(*args, **kwargs)
-        _hook().tick()
+        try:
+            hook.tick()
+        except Exception as exc:
+            if NativeRoutineHook._is_auth_error(exc):
+                raise
         return result
     return tick
 

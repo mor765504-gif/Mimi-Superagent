@@ -1,0 +1,253 @@
+{
+  "status": "PASS",
+  "stage": "independent_read_only_review_of_namespaced_source_archive",
+  "candidate_repository": "mor765504-gif/assisthub",
+  "candidate_branch": "consolidation/private-complete-20261108",
+  "candidate_commit": "270eba1d3004d7d17da004a5e7f5935b604cb47d",
+  "candidate_tree": "a5695661242ab91d536230db99122b1077fcc73c",
+  "expected": "Preserve existing assisthub main runtime and history; import nine source snapshots without path collisions; retain final Mimi PR15 and non-Git discussions; represent incomplete archive refs and repository retirement honestly.",
+  "actual": "No blocking defect identified for merging this namespaced archival candidate into assisthub main. No product runtime changes, source deletions, or deployment certification are introduced. Existing main is the direct grandparent.",
+  "review_date": "2026-11-08",
+  "observed_refs": {
+    "main": "f091f6316b5d5eb7c200732517bf292627bc72b3",
+    "candidate": "270eba1d3004d7d17da004a5e7f5935b604cb47d"
+  },
+  "ancestry": [
+    "270eba1d3004d7d17da004a5e7f5935b604cb47d",
+    "c09f0a9a7f4d0c238aff740e272384240274dfc8",
+    "f091f6316b5d5eb7c200732517bf292627bc72b3"
+  ],
+  "source_tree_checks": [
+    {
+      "source_repository": "mor765504-gif/asli-video-pipeline-workspace",
+      "source_commit": "31b8a967b2352ba9f95a68cb336c5d0e461bcdbf",
+      "source_tree": "5a5374d658a31507dfa38db0eab5995ae5927036",
+      "target_path": "projects/asli-video-pipeline",
+      "target_tree": "5a5374d658a31507dfa38db0eab5995ae5927036",
+      "exact_tree_match": true
+    },
+    {
+      "source_repository": "mor765504-gif/Jeon-version1",
+      "source_commit": "05ca78d36c4f193284b736713744133722c69941",
+      "source_tree": "d680ed457cea0c420f0616ea3dfe721458a5fd0e",
+      "target_path": "research/jeon",
+      "target_tree": "d680ed457cea0c420f0616ea3dfe721458a5fd0e",
+      "exact_tree_match": true
+    },
+    {
+      "source_repository": "mor765504-gif/Mimi-Superagent",
+      "source_commit": "dcda9e111727855f9c5eefec82c3089a03d8217c",
+      "source_tree": "b1ac3d615f1d3fe6d7bb2cb226b484ba5ca37f6c",
+      "target_path": "incoming/mimi-product",
+      "target_tree": "b1ac3d615f1d3fe6d7bb2cb226b484ba5ca37f6c",
+      "exact_tree_match": true
+    },
+    {
+      "source_repository": "mor765504-gif/mimi-ui-integration-lab",
+      "source_commit": "bb351475eec57a0c4b0c72c74ff41acf2cf87722",
+      "source_tree": "b7f7c80aeb2a34ba05b326610fa49882b07a4e81",
+      "target_path": "incoming/mimi-ui-original",
+      "target_tree": "b7f7c80aeb2a34ba05b326610fa49882b07a4e81",
+      "exact_tree_match": true
+    },
+    {
+      "source_repository": "mor765504-gif/research-agent-v2",
+      "source_commit": "93b4fa5ee168c342bde8c5b45b9d667dc74c3a95",
+      "source_tree": "4b6aefd5bd07c6cc2b6b5c7cc6dc9cce7fc23bfc",
+      "target_path": "research/research-os",
+      "target_tree": "4b6aefd5bd07c6cc2b6b5c7cc6dc9cce7fc23bfc",
+      "exact_tree_match": true
+    },
+    {
+      "source_repository": "mor765504-gif/freecast-ios",
+      "source_commit": "cc606045cae9fa9c59799cfb08faacf2b083e9e0",
+      "source_tree": "6d7fd5409317ecbd795dc1b5e38d7dca3b48ee08",
+      "target_path": "projects/freecast-ios",
+      "target_tree": "6d7fd5409317ecbd795dc1b5e38d7dca3b48ee08",
+      "exact_tree_match": true
+    },
+    {
+      "source_repository": "mor765504-gif/mimi-reports",
+      "source_commit": "540dbd9f77d833f6020c19814a18cbfe94851927",
+      "source_tree": "4a971c6771b232db1fd6c6f936300bb0df046b84",
+      "target_path": "materials/mimi-reports",
+      "target_tree": "4a971c6771b232db1fd6c6f936300bb0df046b84",
+      "exact_tree_match": true
+    },
+    {
+      "source_repository": "mor765504-gif/school-research-materials",
+      "source_commit": "584ec4b0c58711783a5c34abd691becfca2af35c",
+      "source_tree": "0ba347bf0b6c556a05a7a740f1804e6b4de15e28",
+      "target_path": "materials/school-research",
+      "target_tree": "0ba347bf0b6c556a05a7a740f1804e6b4de15e28",
+      "exact_tree_match": true
+    },
+    {
+      "source_repository": "mor765504-gif/2026-11-07-06-24-49",
+      "source_commit": "79d52f41078da55935374e62fd7d72184f52a3af",
+      "source_tree": "12c011a26fb162395583890f065ac393106c0a99",
+      "target_path": "projects/publishing-helper",
+      "target_tree": "12c011a26fb162395583890f065ac393106c0a99",
+      "exact_tree_match": true
+    }
+  ],
+  "root_scope": {
+    "unchanged_existing_entries": [
+      {
+        "path": ".claude",
+        "sha": "af278432d6d5539eabba7fc24e577988eda77905"
+      },
+      {
+        "path": ".github",
+        "sha": "a5e3110f1a5156f48cd9ca40e1f2dd28cadb6d1a"
+      },
+      {
+        "path": ".gitignore",
+        "sha": "d1a8d79e92b5ee87fbb460c7672200cd359384c8"
+      },
+      {
+        "path": "AGENTS.md",
+        "sha": "de8c3a89cb5429f83e3310dcf574bc30811da4d7"
+      },
+      {
+        "path": "README.md",
+        "sha": "c314f4c6f2e1fff0bf916902f31804ac50e1929b"
+      },
+      {
+        "path": "adapters",
+        "sha": "7992216719e52966a060adb12f1c6b75b697c8bb"
+      },
+      {
+        "path": "attendance",
+        "sha": "a34930ee34fb3a7a8612a02fd752c300318628f0"
+      },
+      {
+        "path": "bridge",
+        "sha": "6aa0482d1c0f3b49c40894b2da9283597b0e0434"
+      },
+      {
+        "path": "core",
+        "sha": "f81dbc4fb177c2c0eab31ee3a2503cd890420373"
+      },
+      {
+        "path": "db",
+        "sha": "c3ee5a54d8c631310d8cf169ff97a4b2b5b9b383"
+      },
+      {
+        "path": "deploy",
+        "sha": "7d7fb87a9731142d967391a03c6d3dfb5113fda3"
+      },
+      {
+        "path": "engineering",
+        "sha": "65e7cb45c92d95c4a29c4f7b780883638b317384"
+      },
+      {
+        "path": "evals",
+        "sha": "3f8c3eb5286d2d96c9a323910a8b76c440a5ef55"
+      },
+      {
+        "path": "finance",
+        "sha": "3b25c1d33fb30e27895fae1fcc2186fbbe1c8a3b"
+      },
+      {
+        "path": "infra",
+        "sha": "2f3af3a0ce73de02b3c8a3908706d21cce351f84"
+      },
+      {
+        "path": "ops",
+        "sha": "ac693eb65b06fd25356666bfb2bf1dddd360c9c4"
+      },
+      {
+        "path": "spec_examples",
+        "sha": "c26657dacb594f1a2d86238f1bb4ab6835c03f34"
+      },
+      {
+        "path": "sre",
+        "sha": "80d066bff4f7269b1d02ab3973182b778702453d"
+      },
+      {
+        "path": "tests",
+        "sha": "75d71228d31f427cb50d83f7e2c6e701f2dc8259"
+      },
+      {
+        "path": "vps",
+        "sha": "c4de2a5c483f5fe2a1f8e0b4cb6a615c930eb9a7"
+      }
+    ],
+    "existing_entries_removed": [],
+    "existing_files_changed": [
+      "REPOSITORY-MODEL.md",
+      "docs/program/NEXT.md",
+      "docs/architecture/REPOSITORY.md"
+    ],
+    "additions": [
+      "incoming/mimi-product",
+      "incoming/mimi-ui-original",
+      "materials/mimi-reports",
+      "materials/school-research",
+      "projects/asli-video-pipeline",
+      "projects/freecast-ios",
+      "projects/publishing-helper",
+      "research/jeon",
+      "research/research-os",
+      "docs/history/private-import-20261108",
+      "tools/repository_consolidation/receipts/private-only-20261107.json"
+    ],
+    "migration_tool_code": "stage_imports.py, test_stage_imports.py, README.md and repositories.json retain their base blob SHAs; only receipts added",
+    "existing_root_workflows": "The entire .github tree SHA remains a5e3110f1a5156f48cd9ca40e1f2dd28cadb6d1a"
+  },
+  "archive_checks": {
+    "zip": {
+      "path": "docs/history/private-import-20261108/mimi-non-git-audit-20261108.zip",
+      "size": 537997,
+      "git_blob_sha": "0f8f262363cc955b0939588c08b5a49c91a2377e",
+      "sha256": "7377fd9e4777c94caaefd166938e99e7c1352eb2ef57e2b5771aa3d7ce127af5",
+      "matches_independent_original": true
+    },
+    "summaries_and_current_refs": {
+      "SUMMARY_md": "704682d8af00823b93045e85111724f8dbf4f0e4",
+      "SUMMARY_json": "ed308440d18a6d15c61b6084be09c07206117e42",
+      "current_source_refs_tsv": "10b623646dc6f5961aad763e733ed505e3be1139",
+      "matches_independent_original": true
+    },
+    "pr15_serialized_commit": {
+      "path": "docs/history/private-import-20261108/pr15-dcda9e11.git-commit",
+      "bytes": 856,
+      "blob_sha": "33009ef71c057b0373c8acae1d5d162b7bc82acb",
+      "recomputed_commit_object_sha": "dcda9e111727855f9c5eefec82c3089a03d8217c",
+      "valid": true
+    },
+    "pr15_audit": "Preserved pre-merge independent review and CI evidence. Post-merge metadata is in the non-Git ZIP and reflected in SUMMARY, receipt, NEXT and REPOSITORY-MODEL."
+  },
+  "documentation": {
+    "no_premature_deletion_or_deployment_claim": true,
+    "public_repository_exclusion": "codex-chatgpt-web and video_analyse are explicitly excluded from import/retirement",
+    "artifact_vs_product": "incoming/ is source preservation; three-way product reconciliation and runtime entry changes remain separate",
+    "state": "VERIFIED_GIT_TREE_CANDIDATE",
+    "archive_refs_status": "PENDING_REMOTE_RECOVERY",
+    "archive_refs_list_count": 434,
+    "safe_to_delete_sources": false,
+    "source_repositories_deleted": false,
+    "remote_published": false
+  },
+  "evidence": [
+    "https://github.com/mor765504-gif/assisthub/commit/270eba1d3004d7d17da004a5e7f5935b604cb47d",
+    "https://github.com/mor765504-gif/assisthub/commit/c09f0a9a7f4d0c238aff740e272384240274dfc8",
+    "https://github.com/mor765504-gif/assisthub/blob/270eba1d3004d7d17da004a5e7f5935b604cb47d/REPOSITORY-MODEL.md",
+    "https://github.com/mor765504-gif/assisthub/blob/270eba1d3004d7d17da004a5e7f5935b604cb47d/docs/program/NEXT.md",
+    "https://github.com/mor765504-gif/assisthub/blob/270eba1d3004d7d17da004a5e7f5935b604cb47d/docs/architecture/REPOSITORY.md",
+    "https://github.com/mor765504-gif/assisthub/tree/270eba1d3004d7d17da004a5e7f5935b604cb47d/docs/history/private-import-20261108"
+  ],
+  "suspected_class": null,
+  "reproducibility": "GET immutable commit objects and non-recursive tree objects; compare each corresponding Git tree/blob SHA; hash the preserved ZIP and serialized commit locally with Git object headers. No product tests rerun.",
+  "downstream_impact": "This PASS covers namespaced source preservation and truthful state documentation only; it does not authorize or certify repository deletion, all historical ref restoration, main product integration of incoming sources, formal release or deployment.",
+  "remaining_unverified": [
+    "Publish and read back 434 frozen archive refs plus PR15 followup",
+    "Full-history LFS/submodule inspection",
+    "Wiki contents where enabled",
+    "Actions artifacts/logs and external deployment/webhook/checkout references",
+    "Final source-ref drift check before retirement",
+    "Product three-way reconciliation remains separate from namespaced source preservation"
+  ],
+  "writes": "Only this local migration-review.json; no GitHub mutations."
+}

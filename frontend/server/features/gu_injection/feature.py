@@ -20,3 +20,10 @@ def register(app):
             raise ApiError(403, 'GENUI_SESSION_FORBIDDEN', str(error)) from error
         except ValueError as error:
             raise ApiError(503, 'GENUI_CAPABILITY_INVALID', str(error)) from error
+
+    @app.route('GET', '/api/features/gu_injection/guidance')
+    def guidance(request):
+        try:
+            return injector.guidance(request.auth)
+        except PermissionError as error:
+            raise ApiError(403, 'GENUI_SESSION_FORBIDDEN', str(error)) from error

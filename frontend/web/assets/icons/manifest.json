@@ -1,0 +1,422 @@
+{
+  "schema": "assisthub-icons-manifest/1",
+  "upstreams": {
+    "lobe-icons": {
+      "repo": "lobehub/lobe-icons",
+      "sha": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT"
+    },
+    "thesvg": {
+      "repo": "glincker/thesvg",
+      "sha": "926287a24607a7e814514e2b99dc6742551a3cf1",
+      "license": "MIT"
+    },
+    "lucide": {
+      "repo": "lucide-icons/lucide",
+      "sha": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC"
+    }
+  },
+  "brand": {
+    "deepseek": {
+      "path": "/web/assets/icons/brand/deepseek.svg",
+      "upstream": "lobe-icons",
+      "repo": "lobehub/lobe-icons",
+      "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/05260484d9f4de68f90cc87a634ae68fa4043efd/packages/static-svg/icons/deepseek-color.svg",
+      "brand_color_preserved": true
+    },
+    "openrouter": {
+      "path": "/web/assets/icons/brand/openrouter.svg",
+      "upstream": "lobe-icons",
+      "repo": "lobehub/lobe-icons",
+      "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/05260484d9f4de68f90cc87a634ae68fa4043efd/packages/static-svg/icons/openrouter-color.svg",
+      "brand_color_preserved": true
+    },
+    "openai": {
+      "path": "/web/assets/icons/brand/openai.svg",
+      "upstream": "lobe-icons",
+      "repo": "lobehub/lobe-icons",
+      "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/05260484d9f4de68f90cc87a634ae68fa4043efd/packages/static-svg/icons/openai.svg",
+      "brand_color_preserved": false
+    },
+    "anthropic": {
+      "path": "/web/assets/icons/brand/anthropic.svg",
+      "upstream": "lobe-icons",
+      "repo": "lobehub/lobe-icons",
+      "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/05260484d9f4de68f90cc87a634ae68fa4043efd/packages/static-svg/icons/anthropic.svg",
+      "brand_color_preserved": false
+    },
+    "claude": {
+      "path": "/web/assets/icons/brand/claude.svg",
+      "upstream": "lobe-icons",
+      "repo": "lobehub/lobe-icons",
+      "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/05260484d9f4de68f90cc87a634ae68fa4043efd/packages/static-svg/icons/claude-color.svg",
+      "brand_color_preserved": true
+    },
+    "claudecode": {
+      "path": "/web/assets/icons/brand/claudecode.svg",
+      "upstream": "lobe-icons",
+      "repo": "lobehub/lobe-icons",
+      "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/05260484d9f4de68f90cc87a634ae68fa4043efd/packages/static-svg/icons/claudecode-color.svg",
+      "brand_color_preserved": true
+    },
+    "google": {
+      "path": "/web/assets/icons/brand/google.svg",
+      "upstream": "lobe-icons",
+      "repo": "lobehub/lobe-icons",
+      "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/05260484d9f4de68f90cc87a634ae68fa4043efd/packages/static-svg/icons/google-color.svg",
+      "brand_color_preserved": true
+    },
+    "gemini": {
+      "path": "/web/assets/icons/brand/gemini.svg",
+      "upstream": "lobe-icons",
+      "repo": "lobehub/lobe-icons",
+      "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/05260484d9f4de68f90cc87a634ae68fa4043efd/packages/static-svg/icons/gemini-color.svg",
+      "brand_color_preserved": true
+    },
+    "geminicli": {
+      "path": "/web/assets/icons/brand/geminicli.svg",
+      "upstream": "lobe-icons",
+      "repo": "lobehub/lobe-icons",
+      "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/05260484d9f4de68f90cc87a634ae68fa4043efd/packages/static-svg/icons/geminicli-color.svg",
+      "brand_color_preserved": true
+    },
+    "qwen": {
+      "path": "/web/assets/icons/brand/qwen.svg",
+      "upstream": "lobe-icons",
+      "repo": "lobehub/lobe-icons",
+      "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/05260484d9f4de68f90cc87a634ae68fa4043efd/packages/static-svg/icons/qwen-color.svg",
+      "brand_color_preserved": true
+    },
+    "bailian": {
+      "path": "/web/assets/icons/brand/bailian.svg",
+      "upstream": "lobe-icons",
+      "repo": "lobehub/lobe-icons",
+      "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/05260484d9f4de68f90cc87a634ae68fa4043efd/packages/static-svg/icons/bailian-color.svg",
+      "brand_color_preserved": true
+    },
+    "kimi": {
+      "path": "/web/assets/icons/brand/kimi.svg",
+      "upstream": "lobe-icons",
+      "repo": "lobehub/lobe-icons",
+      "commit": "05260484d9f4de68f90cc87a634ae68fa4043efd",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/05260484d9f4de68f90cc87a634ae68fa4043efd/packages/static-svg/icons/kimi-color.svg",
+      "brand_color_preserved": true
+    },
+    "bilibili": {
+      "path": "/web/assets/icons/brand/bilibili.svg",
+      "upstream": "thesvg",
+      "repo": "glincker/thesvg",
+      "commit": "926287a24607a7e814514e2b99dc6742551a3cf1",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/glincker/thesvg/926287a24607a7e814514e2b99dc6742551a3cf1/public/icons/bilibili/color.svg",
+      "brand_color_preserved": true
+    },
+    "gmail": {
+      "path": "/web/assets/icons/brand/gmail.svg",
+      "upstream": "thesvg",
+      "repo": "glincker/thesvg",
+      "commit": "926287a24607a7e814514e2b99dc6742551a3cf1",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/glincker/thesvg/926287a24607a7e814514e2b99dc6742551a3cf1/public/icons/gmail/default.svg",
+      "brand_color_preserved": true
+    },
+    "calendar": {
+      "path": "/web/assets/icons/brand/calendar.svg",
+      "upstream": "thesvg",
+      "repo": "glincker/thesvg",
+      "commit": "926287a24607a7e814514e2b99dc6742551a3cf1",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/glincker/thesvg/926287a24607a7e814514e2b99dc6742551a3cf1/public/icons/google-calendar/default.svg",
+      "brand_color_preserved": true
+    },
+    "github": {
+      "path": "/web/assets/icons/brand/github.svg",
+      "upstream": "thesvg",
+      "repo": "glincker/thesvg",
+      "commit": "926287a24607a7e814514e2b99dc6742551a3cf1",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/glincker/thesvg/926287a24607a7e814514e2b99dc6742551a3cf1/public/icons/github/default.svg",
+      "brand_color_preserved": false
+    },
+    "youtube": {
+      "path": "/web/assets/icons/brand/youtube.svg",
+      "upstream": "thesvg",
+      "repo": "glincker/thesvg",
+      "commit": "926287a24607a7e814514e2b99dc6742551a3cf1",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/glincker/thesvg/926287a24607a7e814514e2b99dc6742551a3cf1/public/icons/youtube/default.svg",
+      "brand_color_preserved": true
+    },
+    "zotero": {
+      "path": "/web/assets/icons/brand/zotero.svg",
+      "upstream": "thesvg",
+      "repo": "glincker/thesvg",
+      "commit": "926287a24607a7e814514e2b99dc6742551a3cf1",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/glincker/thesvg/926287a24607a7e814514e2b99dc6742551a3cf1/public/icons/zotero/default.svg",
+      "brand_color_preserved": true
+    },
+    "feishu": {
+      "path": "/web/assets/icons/brand/feishu.svg",
+      "upstream": "thesvg",
+      "repo": "glincker/thesvg",
+      "commit": "926287a24607a7e814514e2b99dc6742551a3cf1",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/glincker/thesvg/926287a24607a7e814514e2b99dc6742551a3cf1/public/icons/lark-badge/default.svg",
+      "brand_color_preserved": true
+    },
+    "tencent_cos": {
+      "path": "/web/assets/icons/brand/tencent_cos.svg",
+      "upstream": "thesvg",
+      "repo": "glincker/thesvg",
+      "commit": "926287a24607a7e814514e2b99dc6742551a3cf1",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/glincker/thesvg/926287a24607a7e814514e2b99dc6742551a3cf1/public/icons/tencentcloud/color.svg",
+      "brand_color_preserved": true
+    },
+    "tencent": {
+      "path": "/web/assets/icons/brand/tencent.svg",
+      "upstream": "thesvg",
+      "repo": "glincker/thesvg",
+      "commit": "926287a24607a7e814514e2b99dc6742551a3cf1",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/glincker/thesvg/926287a24607a7e814514e2b99dc6742551a3cf1/public/icons/tencent/color.svg",
+      "brand_color_preserved": true
+    },
+    "douyin": {
+      "path": "/web/assets/icons/brand/douyin.svg",
+      "upstream": "thesvg",
+      "repo": "glincker/thesvg",
+      "commit": "926287a24607a7e814514e2b99dc6742551a3cf1",
+      "license": "MIT",
+      "source_url": "https://raw.githubusercontent.com/glincker/thesvg/926287a24607a7e814514e2b99dc6742551a3cf1/public/icons/tiktok/default.svg",
+      "brand_color_preserved": true
+    },
+    "wecom": {
+      "path": "/web/assets/icons/brand/wecom.svg",
+      "upstream": "local_cn_fallback",
+      "repo": "mor765504-gif/assisthub",
+      "commit": "local",
+      "license": "Apache-2.0",
+      "source_url": null,
+      "note": "Clean local static geometric mark for WeCom (Tencent) using official WeCom blue (#2B7BFB).",
+      "brand_color_preserved": true
+    },
+    "tencent_docs": {
+      "path": "/web/assets/icons/brand/tencent_docs.svg",
+      "upstream": "local_cn_fallback",
+      "repo": "mor765504-gif/assisthub",
+      "commit": "local",
+      "license": "Apache-2.0",
+      "source_url": null,
+      "note": "Clean local static geometric mark for Tencent Docs using official Tencent Docs blue (#1E6FFF).",
+      "brand_color_preserved": true
+    }
+  },
+  "system": {
+    "messaging": {
+      "path": "/web/assets/icons/system/messaging.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/message-square.svg",
+      "brand_color_preserved": false
+    },
+    "docs": {
+      "path": "/web/assets/icons/system/docs.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/file-text.svg",
+      "brand_color_preserved": false
+    },
+    "storage": {
+      "path": "/web/assets/icons/system/storage.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/hard-drive.svg",
+      "brand_color_preserved": false
+    },
+    "media": {
+      "path": "/web/assets/icons/system/media.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/film.svg",
+      "brand_color_preserved": false
+    },
+    "mail": {
+      "path": "/web/assets/icons/system/mail.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/mail.svg",
+      "brand_color_preserved": false
+    },
+    "calendar": {
+      "path": "/web/assets/icons/system/calendar.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/calendar.svg",
+      "brand_color_preserved": false
+    },
+    "code": {
+      "path": "/web/assets/icons/system/code.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/code.svg",
+      "brand_color_preserved": false
+    },
+    "research": {
+      "path": "/web/assets/icons/system/research.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/book-open.svg",
+      "brand_color_preserved": false
+    },
+    "search": {
+      "path": "/web/assets/icons/system/search.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/search.svg",
+      "brand_color_preserved": false
+    },
+    "globe": {
+      "path": "/web/assets/icons/system/globe.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/globe.svg",
+      "brand_color_preserved": false
+    },
+    "tool": {
+      "path": "/web/assets/icons/system/tool.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/wrench.svg",
+      "brand_color_preserved": false
+    },
+    "mcp": {
+      "path": "/web/assets/icons/system/mcp.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/plug.svg",
+      "brand_color_preserved": false
+    },
+    "skill": {
+      "path": "/web/assets/icons/system/skill.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/sparkles.svg",
+      "brand_color_preserved": false
+    },
+    "agent": {
+      "path": "/web/assets/icons/system/agent.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/bot.svg",
+      "brand_color_preserved": false
+    },
+    "reasoning": {
+      "path": "/web/assets/icons/system/reasoning.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/brain.svg",
+      "brand_color_preserved": false
+    },
+    "auth": {
+      "path": "/web/assets/icons/system/auth.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/shield-check.svg",
+      "brand_color_preserved": false
+    },
+    "link": {
+      "path": "/web/assets/icons/system/link.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/link.svg",
+      "brand_color_preserved": false
+    },
+    "check": {
+      "path": "/web/assets/icons/system/check.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/circle-check.svg",
+      "brand_color_preserved": false
+    },
+    "clock": {
+      "path": "/web/assets/icons/system/clock.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/clock.svg",
+      "brand_color_preserved": false
+    },
+    "generic": {
+      "path": "/web/assets/icons/system/generic.svg",
+      "upstream": "lucide",
+      "repo": "lucide-icons/lucide",
+      "commit": "d912cb423d7822204e40ecd9f1d043c870fb8676",
+      "license": "ISC",
+      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/d912cb423d7822204e40ecd9f1d043c870fb8676/icons/layers.svg",
+      "brand_color_preserved": false
+    }
+  }
+}

@@ -1,0 +1,9 @@
+name: mimi_media_evidence
+version: "1.0.0"
+description: "Host-bound scoped ref binding (src:/img:/evd:), native image_search/resolve_media_ref tools, and message metadata history recovery."
+provides_tools:
+  - image_search
+  - resolve_media_ref
+provides_hooks:
+  - transform_tool_result
+  - pre_llm_call

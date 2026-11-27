@@ -1,8 +1,213 @@
-> Private release source snapshot from assisthub `8225a72744ce1d6a79a55505433ec2a887a04544`. Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). Root-owned live-parent/A→C evidence belongs to c3, with report-model stream UNKNOWN, and is not a fresh test of this source.
+> Private release source snapshot from assisthub `e252817c36253128622a8606dd32c2b31810a947` (`integration/v17r-harness-reliability-20261127`, PR #478). Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). `RC_ACCEPTED=UNVERIFIED` and `PRODUCTION_ACCEPTED=NOT_RUN` preserve their explicit external prerequisites.
 
 # Mimi 当前状态与工作入口
 
-核对日期：2026-11-25（保留下方 2026-11-14 及更早历史章节）。此处是唯一动态项目状态入口；稳定工程规则见根 AGENTS。下方旧章节保留各自日期、原验收范围与失败，不把历史记录自动升级为当前实现或部署。当前全量目标仍在执行。
+核对日期：2026-11-28（保留下方历史检查点）。此处是唯一动态项目状态入口；稳定工程规则见根 AGENTS。下方旧章节保留各自日期、原验收范围与失败，不把历史记录自动升级为当前实现或部署。当前全量目标仍在执行。
+
+## 2026-11-28 VNext17 · V17R Harness Reliability Closure 检查点
+
+- **施工指引与集成分支**：依据 PR `#477`（`docs/plans/2026-11-27-harness-reliability-closure/`，固定指导提交 `8f5c8b07b398424289400f10ebb43415d5e44656`），基于 V17M 代码基线 `45809ae4848657ce43e6c2317268fc349e27639f` 创建集成分支 `integration/v17r-harness-reliability-20261127`；沿用单一权威控制账本 `.build/gb4-t429u-control-20261122-0050HKT/state.sqlite3`（零第二 Agent Runtime / 零第二调度器 / 零第二 SQLite Authority）；严格保持钉扎 Hermes 上游 `c07501ec411b5364e5b12b7258c25a6a4c758545` 原目录只读未改（所有宿主验证仅在 `/private/tmp/v17r-*` 一次性隔离副本执行并清理）。
+- **冻结 D3 评测候选与 SBOM 收口提交**：
+  - **D3 主评测候选 SHA**：`7621e375f41dc459c619ee88f57c082e5e6b86f5`（在 `V17R-I0` `931c907b82303dc93fe0f9892415e1f73ad2dd59` 完成 6 条修复链 + `W07` 接线之上合入 CJK 自然句工具目录门控与已核验页面诚实性收敛，含 17 项 Hermes 可靠性补丁、共享运行控制/输入桥/交付门禁与 `payload.py` 740 源 / 747 编译路径闭合）。
+  - **SBOM 闭合修复提交**：`ba9a4addef1d78567c145d6076c7944e697d54fa`（针对 `D3-T03` 独立复现之 `SBOM_OMISSION`，仅更新 `runtime/plugin-host/packaging/sbom.cdx.json` 至 93/93 文件组件，补齐 `adapters/plugin_gateway/chat_tools.py` 与更新后的网关校验和）；后续配对 CI 收口将 `tests/test_execution_gateway_host.py` 的 `test_signal_denial_during_exit_does_not_escape` 伪 `killpg` 桩对齐 `R12.2` 的 `sig == 0` 存活探测契约（保持 `ProcessBridge._quiet` 安全边界不变）。
+- **非沙盒宿主机重现、本地 CI 与真机验证**：
+  - **隔离 Hermes 副本六链路复现（`7621e375f`）**：`ui26_host.prepare_native_sources` 两轮幂等（39 文件）；`test_ui26_native_turn.py` 同步 2 PASS + 异步 `test_true_handler_executor_submit_retry_and_revoke` PASS；`repro_w01` **`18/18 GREEN`**；`repro_w02` R04 `7G/0R/1 host` + R05 `5G/0R`；`repro_w03` `12/13 PASS`（strict/report 覆盖于 `test_seam03.py`）；`repro_w04` R07/R08/R16 均 `reproduced_defect=false`；`repro_w06` **`19 PASS_PRESERVED`**。
+  - **`v17m_ci_audit.py`（于 `7621e375f` 观察，且 `ba9a4addef` 复跑 `workflows` / `payload-closure` 通过）**：`workflows` **`PASS`**、`payload-closure` **`PASS`（740 源 / 747 编译路径）**、`release` **`77 PASS (exit 0)`**、`extract` **`13 PASS (exit 0)`**、`engineering` **`231 PASS (exit 0)`**、`smoke-fixture` **`PASS`（30 features, exit 0）**、`convergence-core` **`15 PASS (exit 0)`**、`packaging-smoke` **`PASS (exit 0)`**；`installed-student` 在 `darwin-arm64` 诚实记为 **`NOT_RUN / PLATFORM_LINUX_X64_REQUIRED`**。
+  - **产品闭环与端到端套件**：`tools/check_mcp_lifecycle.py` **`9/9 PASS`（含 `MCP meetings`）**；`mac/test_*.py` **`26 OK`** + `swiftc -typecheck mac/Mimi.swift` **`exit 0`**；真 Mac AppKit `WKWebView` + CLI 同态校验（`wkwebview_verify.json`）**`ok: true`、`cli_parity_matched: true`、`assertions_ok: true`、`isOledBlack: true`、`fitsViewport390: true`**。
+  - **Node / Bun / Python 回归**：`runtime/plugin-host/tests/test_w*.mjs` 于 `ba9a4addef` 重跑 **`52 pass, 0 fail`**（闭环 `SBOM_OMISSION`；注：此前一次全量合并跑曾偶现 `test_w03_installer.mjs` git archive 时间戳秒界漂移，单文件重跑与全量复跑均通过）；Bun 前端 **`157 pass, 1 fail, 1 error`**（仅余既有 `evidence/attempt2` `C0 producer probe` 负例快照）+ `v17_w05` **`8/8 pass`**；Node 前端 `138 pass, 3 fail`（2 项 `bun:` 仅 Bun 用例 + 1 项既有 `w09/capability-center-and-handoff.test.mjs`）；Python 套件合计 **`507/507 PASS`**（按分环境实跑：`py_suites.log` `494 passed, 6 skipped, 177 subtests` + `PY311` `test_input_adapter.py` `12 passed` + `RPY` `test_rebuild_routes_profile_db_and_keeps_service_tier_call_local` `PASS`；含 `deploy/mimi_cli/tests` `test_v17r_w04/w05/w07*` `13 passed`；合跑 `py_suites.log` 因基环境缺 `dotenv`/`pytest-asyncio` 曾报 13 项导入/插件错）。
+  - **关键窗口 20× 竞态证明（`race20_receipts.json`）**：8 组窗口（`R07-1..4`、`R13-20X`、`R21-20X`、`R19-20X`、`R06-20X`）共 **`160/160 PASS, 0 FAIL`**（独立验收席 `T01`/`T02` 同时指出：该自动化回执仍缺每次迭代独立外部崩溃/重启时序与逐次证据链，不足以单独替代完整 RC 证明）。
+  - **真实 2000 题实际秘秘评测（非 Codex 代答；盲测仅披露聚合统计，零题目/提示词/答案外泄）**：
+    - **非盲 1600 题 AB 与 30 题 Layer C（`7621e375f`）**：Layer AB `total=1600, pass_a=1287`（`web 503/503, no_tool 282/282, context 266/266, failure 137/137`, 零增强严格发现 `mcp 99/412`）, `pass_b=1600/1600`；Layer C `sample=30`：`25 PASS, 3 FAIL, 2 UNVERIFIED`（真 `deepseek-flash`）。
+    - **密封盲测 400 题（`7621e375f`，仅聚合计数）**：Layer AB `total=400, pass_a=319, pass_b=400`（`web 97/97, context 84/84, no_tool 68/68, failure 63/63, mcp 7/88`）；Layer C 全量 400 题实跑（`deepseek-flash` via `Mimi RC/config.json`）：**`total=400, passed=368, failed=27, external_or_unverified=5, pass_rate_executed=0.9316`**（分项：`web 94P/3F`、`mcp 84P/1F/3U`、`context 77P/7F`、`no_tool 65P/2F/1U`、`failure 48P/14F/1U`）。
+- **Terra (`gpt-6.1-terra` / `high` / `fast`) 三席独立只读验收（于 `7621e375f`）**：
+  - `D3-T01`（`rev=1203`）：`product_defect_count: 0`、`code_integrated: PASS`、`rc_accepted: UNVERIFIED`（要求每轮独立崩溃/重启证据与真路径端到端链）。
+  - `D3-T02`（`rev=1204`）：`status: UNVERIFIED`、`verdict: RC_NOT_ACCEPTED`（确认 1600 题清单及盲测 400 题 ID 互不相交；指出评测夹具含合成 Web 桩且盲测人工/独立真值托管链尚未独立建立）。
+  - `D3-T03`（`rev=1205`）：`status: FAIL_INCOMPLETE_ACCEPTANCE`、`product_defect_count: 1`（检出 `SBOM_OMISSION` 92 vs 93 文件，已由 `ba9a4addef` 修复并实测 `52/52 PASS`）；其余外部项 `P11` `UNVERIFIED`、`P17` `PARTIAL_UNVERIFIED`、`P19` `NOT_RUN`。
+- **严格分层判定**：
+  - **`CODE_INTEGRATED`**：**`PASS`**（6 条可靠性修复链 + 共享接入与 payload 闭合已集成，且 `D3-T03` 唯一复现产物缺陷 `SBOM_OMISSION` 已于 `ba9a4addef` 闭合验证）
+  - **`RC_ACCEPTED`**：**`UNVERIFIED`**（`EXTERNAL_UNAVAILABLE`：`V17R-evidence-handoff-20261127.zip` 外部交接包缺失、`P11` 真实第三方 OAuth、`P17` 非 DeepSeek 其余付费模型、`P19` Linux X64 `installed-student`、宿主机缺 `oar`/`gemini`/`ffmpeg`/`ffprobe`、远端 GitHub Actions checks/计费门禁及独立盲测真实外网/崩溃恢复全链未闭环；严禁跨越宣称 RC 完成）
+  - **`PRODUCTION_ACCEPTED`**：**`NOT_RUN`**
+- **回滚命令（不绕过保护、不改历史基线）**：
+  - `git -C /Users/jeonchoi/Dev/v17r-worktrees/rc checkout -B integration/v17r-harness-reliability-20261127 45809ae4848657ce43e6c2317268fc349e27639f`
+
+## 2026-11-27 VNext17 · V17M 个人工作环境迁移与交互收敛检查点
+
+- **施工指引与集成分支**：依据 `docs/plans/2026-11-27-vnext17-personal-migration/{START,CONTROL,MASTER_PROMPT,MIGRATION_MATRIX,SEAMS,WORK_PACKAGES,ACCEPTANCE,ROLLBACK}.md`（固定文档提交 `a81be5c6f100a02263df36dba59b4a77bd796b2d`），基于 V17P 插件生态收敛基线 `3c6a60665`（代码 `c802ff9946174f18585beb332753dd427acfea58`）合入指导提交后建立集成分支 `integration/vnext17-personal-migration`，沿用单一权威账本 `.build/gb4-t429u-control-20261122-0050HKT/state.sqlite3`（`V17M-W01..W11` 全部 `INTEGRATION_READY`，`active_claims=0`，零第二 SQLite DB / 零第二 Agent Runtime / 零第二 GenUI 渲染器）。
+- **冻结代码候选 SHA**：`b81e34ccbac4633458045aafe913abfbe29fbadb`（11/11 工作包 + `V17M-I0` 共享接线 + `W08` 产品体验收口 + `4078c0a61` `feature-lifecycle.json` action 顺序对齐 + `b81e34ccb` `A08` 迁移回执/去重索引/routine 原子 `0600` JSON 重启持久化修复）：
+  - `V17M-W01`（`61a6d2c85` / 合并 `b3806dd67`）：`adapters/plugin_gateway/chat_tools.py`、`gateway.py` 主对话插件工具收敛与 `credential_ref`/`credential_ref_id` 统一（Core `NAMED_TOOLS`/`CAPABILITIES` 零修改）。
+  - `V17M-W02`（`c87cf59a8` / 合并 `d0e5a982a` + 修复 `b81e34ccb`）：`adapters/personal_migration/` 只读盘点、防软链逃逸、无密钥留存、幂等迁移/回滚、单调度者 routine 移交与 `<state_root>/plugins/personal_migration_state.json` 重启持久化；`frontend/server/features/personal_migration/feature.py` 与 `frontend/web/features/personal_migration/`。
+  - `V17M-W03`（`5410e24e6` / 合并 `f314812e5`）：`deploy/hermes/plugins/mimi_orchestration/agent_discovery.py`、`executor_router.py` 等真实宿主机 CLI 发现（`codex`/`claude`/`dsh` 为 `full_agent`、`agy` 严格 `inference_only`、`oar`/`gemini` 缺席诚实标记 `unavailable`）、工作区隔离与原生会话续接。
+  - `V17M-W04`（`730cd29e9` / 合并 `6b99820ce`）：`frontend/server/features/target_role/turn_context.py` 与 `mimi_run_control.py` `v17m-turn-context/1` 核心权威校验、排队快照冻结与真实 steer 门禁。
+  - `V17M-W05`（`c16a6fb29` / 合并 `314653a0b`）：`frontend/web/shared/chat/turn-context.js`、composer 对象 chip、`workshop/artifacts.js` 续写上下文与可恢复草稿保护。
+  - `V17M-W06`（`f68cba566` / 合并 `7770f263a`）：`frontend/web/shared/genui/plain-projector.js`、`gu_renderer/plain_bridge.py`、`gu_actions/actions.js` 与 `chat_cli.py` `v17m-plain/1` Web/API/CLI 同态纯文本投影与脱敏。
+  - `V17M-W07`（`11435e041` / 合并 `35216e0c3` + 接线 `0575270cc`）：`Grid`/`Tabs`/`Fold`/`TextInput`/`NumberInput`/`DataList`/`Chart` 有界 GenUI 原语、预算约束、`genui-v17m.css`、`genui-state.js` 与 `prototype.js` `getBlockState`/`flushPendingControlState` 端口。
+  - `V17M-W08`（`2ba386fea` / 合并 `1d9ebb440`）：`overview.js` / `capability-center.js` / `plugins` / `target_role` 低打扰迁移引导、保留会话/草稿/滚动位置的模式切换（`normal | brainstorm | study`）与 1280px/390px OLED `#000000` / 浅色响应收敛（`frontend/index.html` `<body>` 零改动，仅 `<head>` 追加两条样式表）。
+  - `V17M-W09`（`b505a7063` / 合并 `806e83298` + `4321abfb4`）：`adapters/plugin_gateway/verticals/{learning_mcp_server,learning_workflow,storage}.py` 概念级真实引用绑定、分节 `partial_mastery`、连错切换提示示例与大纲变更重评。
+  - `V17M-W10`（`817510993` / 合并 `fff18b61a`）：`deploy/hermes/plugins/mimi_tavern/{mode_policy,brainstorm_state,compiler,interaction,runtime,state}.py` 跨端模式策略一致性、假设隔离与探索分支收敛。
+  - `V17M-W11`（`829626303` / 合并 `f0ed90d8b`）+ `V17M-I0`（`3bbd136f0`、`0575270cc`、`4078c0a61` 及配对布局兼容修复）：`tools/public_release/v17m_ci_audit.py`（兼容 `backend/.github/workflows/` 配对布局）、`tests/test_v17m_w11_release_ci.py`、`deploy/mimi_cli/payload.py`（696 源 / 703 分布闭合）与 `mac/Mimi.swift` `/migration` 路由及双仓配对校验。
+- **非沙盒宿主机本地 CI 与实机验证（于 `b81e34ccb` 及未受该提交改动的 `4078c0a61` 对等基线观察）**：
+  - `v17m_ci_audit.py`（`b81e34ccb`）：`local_ci:release` **`73 PASS`**、`local_ci:extract` **`13 PASS`**、`local_ci:engineering` **`231 PASS`**、`local_ci:smoke-fixture` **`PASS`（30 features, exit 0）**；`local_ci:installed-student` 为 **`NOT_RUN`**（`PLATFORM_LINUX_X64_REQUIRED` on `darwin-arm64`）。
+  - `adapters/personal_migration/tests` **`6 PASS`**（含 `test_06` 重启耐久性）、`adapters/plugin_gateway/tests` **`57 PASS`**、`deploy/mimi_cli` V17M/V17P/extract/runtime 套件 **`25 PASS (skipped=4)`**。
+  - 于未修改文件范畴内之 `4078c0a61` 已观察并承接：Root Release（`unset TMPDIR`）`test_public_release` **`48 PASS`** / `test_release_mac` **`4 PASS`** / `test_superagent` **`28 PASS`** / `test_release_export_closure` **`9 PASS`**；Node 前端（`mcp_lifecycle`、`i0`、`v17m_w05/w06/w07/w08/w10`）**`48 PASS`**；Bun 前端（`v17m_w*` + `ui01..ui03` + `gu_actions` + `gu_renderer` 选定组件）**`144 pass, 0 fail` across 22 files**；Hermes 插件（`mimi_orchestration` **`55 OK (skipped=1)`**、`mimi_capabilities` **`25 OK`**、`mimi_tavern` **`12 OK`**）；`mac/test_*.py` **`26 OK`** + `swiftc -typecheck mac/Mimi.swift` **`exit 0`**。
+  - **真 Mac AppKit `WKWebView` + CLI 同态校验（`b81e34ccb`，`/Users/jeonchoi/Dev/v17m-runtime/accept/wkwebview/wkwebview_verify.json`）**：**`ok: true`**、`cli_parity_matched: true`、`assertions_ok: true`、`genuiValid: true`、`genuiDiagnostics: []`、`isOledBlack: true`（`#000000`）、`fitsViewport390: true`、`hasJsErr: false`、`hasOverflow: false`。
+  - **既有限制单列**：`core/` 自 V17P/V17M 基线 `955ea292` 以来零改动；`core/tests` 1820 项于临时软链实测 1792 通过，补齐 `HERMES_SOURCE_ROOT` 与 `TMPDIR=/private/tmp` 后 23 项环境误差清零，仅余 5 项 V16/V17P/D18 既有基线失败（`test_config_keys` 4 项既有环境键 + `test_student_deadline_wiring` `source_coverage_incomplete`）；`superagent.py check` 中 `MCP meetings` 在 Darwin 报既有字体行高几何差（`34` vs `23.25+/-2`）。
+- **Terra Fast（`gpt-6.1-terra` / `priority`）三席独立只读验收**：
+  - `V17M-FINAL-T01-R2`（`b81e34ccb`，A01/A02/A03/A08）：复验确认首轮所报 `A08` 重启持久化缺陷已由 `test_06` 与原子 `0600` JSON 落地关闭，**`PRODUCT_DEFECT: 0`**；整体因 Codex 沙盒 `EPERM` 阻断 `test_03`/HTTP 套接字及 `P11`/`P17`/缺席 `oar`/`gemini` 诚实记为 **`UNVERIFIED`**。
+  - `V17M-FINAL-T02`（`4078c0a61`，A04/A05/A09）：**`PRODUCT_DEFECT: 0`**（Bun `119/119`、Node `47/47`、`swiftc exit 0`；套接字/真模型流/TCC 外部项记 **`UNVERIFIED`**）。
+  - `V17M-FINAL-T03`（`4078c0a61`，A06/A07/A10）：**`PRODUCT_DEFECT: 0`**（Tavern+W09 `19/20`、Bun `23/23`；`P17` 付费模型、`P19`/Linux `installed-student`、沙盒内 `swiftc` 与远端实仓回读前状态记 **`UNVERIFIED`**）。
+- **严格分层判定**：
+  - **`CODE_INTEGRATED`**：**`PASS`**（11/11 + `V17M-I0` 全量集成、`A08` 修复并经主机全套与 `WKWebView`/CLI 复验，`b81e34ccbac4633458045aafe913abfbe29fbadb`）
+  - **`RC_ACCEPTED`**：**`UNVERIFIED`**（`EXTERNAL_UNAVAILABLE`：`P11` 真实第三方 OAuth、`P17` 付费模型实测密钥、`P19` Linux X64 宿主与 `installed-student`、宿主机未装 `oar`/`gemini`/`ffmpeg`/`ffprobe`、远端 GitHub Actions 账户额度限制；且不含未经实测之生产宣称）
+  - **`PRODUCTION_ACCEPTED`**：**`NOT_RUN`**
+- **回滚命令（不绕过保护、不改历史基线）**：
+  - `git -C /Users/jeonchoi/Dev/v17m-worktrees/rc checkout -B integration/vnext17-personal-migration c802ff9946174f18585beb332753dd427acfea58`
+
+## 2026-11-27 VNext17 · V17P 插件生态收敛（Plugin Ecosystem Convergence）检查点
+
+- **施工指引与集成分支**：依据 `docs/plans/2026-11-26-vnext17-plugin-ecosystem/{START,CONTROL,ARCHITECTURE,PLUGIN_CONTRACT,MIGRATION_MATRIX,UPSTREAM_REUSE,WORK_PACKAGES,TEST_MATRIX,ACCEPTANCE,ROLLBACK}.md`（固定文档提交 `9a0ec5d70e93da2c4b9eaf28a0925317eb3f61e9`），基于 V17 运行控制已核验基线 `955ea2927581d173caf9db65e4deb5375b200bf4`（`integration/vnext17-runtime-interaction`，`8c7d2abe2` 后继）建立集成分支 `integration/vnext17-plugin-ecosystem`，沿用单一权威账本 `.build/gb4-t429u-control-20261122-0050HKT/state.sqlite3`（`rev=882`，`epoch=3`，`principal=c0:neon:vnext15-9b829bf9-e3`，`active_claims=0`；`main`、`integration/vnext16-product-experience` 与 `Mimi-Superagent` 均未改动，未建 Tag/Release，未 force-push）。
+- **直接复用的审计上游**：`deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96`（`0.2.3-alpha.2`，MIT）；保留秘秘作为 0 级唯一用户入口及 Core 权限/持久状态/调度的单一权威（零第二 SQLite 数据库，仅保存 `<root>/plugins/state.json` 运行状态索引；零第二 Agent Runtime / 调度器 / 凭证总账）。
+- **冻结代码候选 SHA**：`c802ff9946174f18585beb332753dd427acfea58`（12/12 工作包 + `V17P-I0` 共享接线 + `W06/W09` UI/HTTP 对齐修复全部集成）：
+  - **12 席工作包提交与 `--no-ff` 合并提交**（9 席 Gemini 4 Neon High + 3 席 Gemini 4 Carbon High，均经 write-set 与包级实测后并入）：
+    - `V17P-W01` DSH 依赖闭包、MIT 许可证审计与样例钉扎（`9848d7726` / 合并 `df49b7e1d`）：验证 `4b399c39` 上游钉扎及 pinned 示例包。
+    - `V17P-W08` 社区市场发现与兼容性评估叶子（`bc1ce8304` / 合并 `bb5db9314`）：提取 MIT `dsh-plugin-market-index` 与 `adapters/plugin_gateway/market_client.py`。
+    - `V17P-W02` 冻结 `v17p-plugin-contract/1` 双语契约（`3e7c0feef` / 合并 `de8b5c24c`）：`adapters/plugin_gateway/contracts/` 与 `runtime/plugin-host/contracts/` 双端 schema 与 `<root>/plugins/state.json` 布局对齐（含逐字节同构 `fixtures.json`）。
+    - `V17P-W05-R2` 规范化 MCP Manager（`76a5bc077` / 合并 `0544fbfd8`）：`adapters/plugin_gateway/mcp/` 支持 stdio、Streamable HTTP SSE（`Mcp-Session-Id` + `DELETE`）、`a-b`/`a_b` 命名防碰撞与预传输阻断（Core `CAPABILITIES`/`NAMED_TOOLS` 及 `native_mcp_authority` 零修改）。
+    - `V17P-W07-R2` 宿主授权、凭证代理、撤权栅栏与 OS 隔离（`36fa3cb63` / 合并 `3f65671b1`）：`adapters/plugin_gateway/security/` 实现 HostAuthority 动态授权、ABA 代次隔离、PKCE CredentialBroker、RevocationFence + `UNKNOWN` 协调及 macOS `/usr/bin/sandbox-exec` Seatbelt 强隔离（不可用时 fail-closed）。
+    - `V17P-W04-R2` 预编译独立 DSH Cordis Worker（`82c5b9f6d` / 合并 `2b88f8fec`）：`runtime/plugin-host/{vendor/dsh-cordis,cordis-host}/` 在 Seatbelt 与 `0600` UDS `v17p-ipc/1` 下真实加载运行 `dsh-test-autofix@0.1.3` 并经受 `SIGKILL` 崩溃隔离。
+    - `V17P-W03-R2` 分阶段安全安装器与原子回滚（`6d88e9b70` / 合并 `3ef728701`）：`runtime/plugin-host/installer/` 支持 `.tgz`/git/dir/HTTP 校验、路径穿越/软链/浮动引用拒绝、`--ignore-scripts` 与 OS 沙盒脚本审批、原子指针切换、失败回滚与冷重启自愈。
+    - `V17P-W11-R2` 垂直领域与跨宿主任务（`38bc74a0c` / 合并 `cce510c86`）：`adapters/plugin_gateway/verticals/` 实现 `blueprint_mcp_server.py`（双固定本地 Git 仓断点续跑且 stage1 不重跑）、`learning_mcp_server.py`（来源绑定且阅读不等于掌握 + 可插拔 HTTP tutor）与 `cross_host_runner.py`（stdio MCP + Cordis 跨宿主移交与撤权）。
+    - `V17P-W09-R2` 既有 Capability Center 内嵌插件管理叶子（`97f264e29` / 合并 `b728a71ca`）：`frontend/web/features/plugins/` 与 `shared/capabilities/plugin-catalog.js` 零急切网络启动，保留既有 CN/Global 连接器。
+    - `V17P-W06-R2` Unified Plugin Gateway + HTTP/CLI 双界面（`6c67f3ce9` / 合并 `42716f28d`）：`adapters/plugin_gateway/{gateway,inventory,ipc_bridge,projection,store_adapter,cli_surface}.py` 与 `frontend/server/features/plugins/feature.py`。
+    - `V17P-W10-R2` 插件活动流与约束化 MCP Apps 桥（`93a742518` / 合并 `af043ecaf`）：`frontend/web/features/plugin_apps/` 与 `shared/genui/artifacts/mcp-apps-bridge.js`（`sandbox="allow-scripts"`，禁用 `allow-same-origin`）。
+    - `V17P-W12-R2` 依赖锁文件、许可证声明、SBOM、兼容矩阵与洁净打包（`897a27d04` / 合并 `aa5948a00`）：`runtime/plugin-host/{package-lock.json,THIRD_PARTY_NOTICES.md,packaging/{sbom.cdx.json,COMPATIBILITY_MATRIX.json}}` 与 `deploy/mimi_cli/tests/test_v17p_w12_packaging.py`。
+  - **C0 共享接线与跨接缝修复**：`96a486029`（`frontend/index.html` 仅于 `<head>` 添加样式引用以保持 `reviewed_body_sha256` 完整、`capability-center.js`、`main.js`、`app.py`、`ui26_host.py`、`mimi_product_runtime.py`、`__main__.py` `plugins` CLI 子命令、`mimi_capabilities/policy.py`、`mac/Mimi.swift`、`payload.py`、`test_public_extract.py`）、`86914e5f1`（同步 W12 分发清单至 `payload.py` 686 项文件与 `test_public_extract.py`）与 `c802ff994`（对齐 `frontend/server/features/plugins/feature.py` 与 `frontend/web/features/plugins/feature.js` 的 `index_url`/`query`/`tool_name`/`credential_ref`/`grant_approved` 负载）。
+- **制品哈希与支持范围摘要**：
+  - `runtime/plugin-host/package-lock.json`：`sha256:d4e3e5126c7bdadd3cc22a38574831bad6b4618cb13823531adb7485ef9318f1`
+  - `runtime/plugin-host/packaging/sbom.cdx.json`：`sha256:90b94d244753eb6063d1d1561e8066717899b6e8e3e8415a926957741e0d302b`
+  - `runtime/plugin-host/THIRD_PARTY_NOTICES.md`：`sha256:c6af9fa8fd9d87c5a649d27a8913d1d0ed15b1b757fb30c250d38ebbb6f49de5`
+  - `runtime/plugin-host/packaging/COMPATIBILITY_MATRIX.json`：`sha256:f42d100be31bf7ec6db630f55a408cf146ccdac34efb34f9ee9be8c9a36824db`
+  - 已验证支持的插件运行时：`standard_mcp`（stdio / Streamable HTTP SSE + MCP Apps 隔离视图）、`tested_native_cordis`（`dsh-test-autofix@0.1.3` 于 macOS Seatbelt）、`hermes-native`、`external-agent`、`declarative_bundle`；未验证平台（如服务端 Linux洁净构建与未经实测的第三方闭源扩展）不明示支持。
+- **非沙盒宿主机全量实测结果（全部于冻结 `c802ff9946174f18585beb332753dd427acfea58` 观察，回执 `ev:v17p-host-final-c802ff99`，总计 `21/21` 套件通过）**：
+  - Node `runtime/plugin-host/tests/test_w*.mjs`：全部通过（`exit 0`）。
+  - Bun 前端 suites：`bun_v17p_plugin_suites` **`78 pass, 0 fail`**、`bun_ui_v16_v17_suites` **`272 pass, 0 fail`**、`bun_gu_renderer` **`58 pass, 0 fail`**。
+  - Node 前端 suites：`v17p_w09`/`v17p_w10`/`v17_w*` feature `.mjs`、`tests/integration/i0/import.test.mjs`、`bootstrap-role.test.mjs` 全部 **`exit 0`**。
+  - Python & Swift 全量：`adapters/plugin_gateway/tests` **`46 tests OK`**；`py_mimi_cli_and_v17` **`90 tests OK (skipped=5)`**；`test_mimi_context_features.py` **`3 tests OK`**；`test_native_mcp_authority.py` **`3 tests OK`**；`core/tests/test_mcp_{server,timeouts}.py` **`34 tests OK`**；Hermes 插件（`mimi_capabilities` **`24 OK`**、`mimi_orchestration` **`46 OK (skipped=1)`**、`mimi_search_strategy` **`9 OK`**）；`adapters/search_evidence/tests` **`200 OK`**；`mac/test_*.py` **`26 OK`** + `swiftc -typecheck mac/Mimi.swift` **`exit 0`**；`tests/test_*release*.py`（洁净 `PYTHONPATH`）**`61 OK`**；无插件洁净 CLI 启动 `plugins status` **`exit 0`**（`plugins: []`）。
+  - **真 Mac AppKit `WKWebView` + CLI 同态校验**（`/Users/jeonchoi/Dev/v17p-runtime/accept/final-wkwebview/wkwebview_verify.json` 于 `c802ff994`）：**`ok: true`**、`cli_parity_matched: true`、`assertions_ok: true`、`hasJsErr: false`、`hasOverflow: false`、`hasPresetClip: false`；验证 discover -> inspect -> plan -> apply (`installed_disabled`) -> grant -> enable -> probe -> invoke -> Capability Center 桌面/390px 移动布局 -> OLED 黑底 `sandbox="allow-scripts"` MCP Apps `ui/initialize`/`ui/action`/`ui/tool_result` + 恶意沙盒 `403` -> CLI `status` 代次与包状态精确匹配 -> revoke (`403` 拒调) -> disable -> remove。
+- **Terra Fast（`gpt-6.1-terra` / `service_tier="priority"`）三席只读独立验收（冻结 SHA `c802ff9946174f18585beb332753dd427acfea58`）**：
+  - `V17P-FINAL-T01`（P03–P05, P12–P18, P20；回执 `ev:v17p-t01-final-c802ff99`）：**零 `PRODUCT_DEFECT`**，独立通过 `P05`/`P13`/`P14`/`P16`（Bun 78/78、Node 前端 19/19、i0 2/2）；Codex 沙盒回环 socket `EPERM` 与 `sandbox-exec` 限制记为 `ENV_BLOCKER`，`P17` 付费模型 API key 记为 `EXTERNAL_UNAVAILABLE`，整体 `UNVERIFIED`。
+  - `V17P-FINAL-T02`（P02, P06–P11, P14, P18, P20；回执 `ev:v17p-t02-final-c802ff99`）：**零 `PRODUCT_DEFECT`**，独立通过 `P02`（JS/Python 冻结契约与 Swift 类型检查）；Codex 沙盒对嵌套 Seatbelt 与 loopback/UDS socket `EPERM` 记为 `ENV_BLOCKER`，`P11` 真实第三方 OAuth 账户记为 `EXTERNAL_UNAVAILABLE`，整体 `UNVERIFIED`。
+  - `V17P-FINAL-T03`（P01, P03–P05, P19, P20；回执 `ev:v17p-t03-final-c802ff99`）：**零 `PRODUCT_DEFECT`**，独立通过 `P01`/`P05` 与 `tests/test_*release*.py` `61/61`；沙盒 `EPERM` 记为 `ENV_BLOCKER`，`P19` Linux 服务端构建记为 `NOT_RUN`（macOS 宿主无 Linux/Docker），整体 `UNVERIFIED`。
+- **P01–P20 诚实收敛与严格分层判定**：
+  - `P01, P02, P05, P13, P14, P16`：Terra 独立通过 + 宿主机全套通过。
+  - `P03, P04, P06, P07, P08, P09, P10, P12, P15, P18, P20`：非沙盒宿主机与真 `WKWebView`/CLI 回执（`ev:v17p-host-final-c802ff99`）全数通过，Terra 零产品缺陷（部分受 Codex 只读沙盒 `ENV_BLOCKER` 或完整并行前置门禁范围影响记为 `UNVERIFIED`）。
+  - `P11`（真实第三方 OAuth 实测账户）、`P17`（真实付费模型 API Key）、`P19`（Linux 服务端洁净产物构建）：诚实保留 `UNVERIFIED` / `NOT_RUN`（`/Users/jeonchoi/Dev/v17p-runtime/accept/external_gates_probe.json` 核查：`EXTERNAL_UNAVAILABLE` / `ENV_BLOCKER`，未伪造通过）。
+  - **`CODE_INTEGRATED`**：**`PASS`**（12/12 + `V17P-I0` 全量收敛，`c802ff9946174f18585beb332753dd427acfea58`）
+  - **`RC_ACCEPTED`**：**`UNVERIFIED`**（需补足外部 `P11` OAuth 测试账号、`P17` 付费模型密钥、`P19` Linux 构建实机及非沙盒 T 席完整执行，外加既有 V16/V17 外部未决项）
+  - **`PRODUCTION_ACCEPTED`**：**`NOT_RUN`**
+- **回滚命令（不触碰 `main` 或 `integration/vnext16-product-experience`）**：
+  - `git -C /Users/jeonchoi/Dev/v17p-worktrees/rc checkout -B integration/vnext17-plugin-ecosystem 955ea2927581d173caf9db65e4deb5375b200bf4`
+
+## 2026-11-26 VNext17 · 运行控制、交互真值与桌面/环境闭环检查点
+
+- **施工指引与集成分支**：依据 `docs/plans/2026-11-26-vnext17/{START,CONTROL,WORK_PACKAGES,ACCEPTANCE}.md`（固定提交 `a282a36d2596b5051a4b518abea73f0311d520be`）与冻结接缝契约 `/Users/jeonchoi/Dev/vnext17-runtime/driver/seams/SEAM-V17.md`，基于基线 `BASE_SHA=8c7d2abe27e414fb30df6d8884fcbb5c926e4ebc`（`integration/vnext16-product-experience`）建立并推进集成分支 `integration/vnext17-runtime-interaction`，沿用单一权威账本 `.build/gb4-t429u-control-20261122-0050HKT/state.sqlite3`（`epoch=3`，`principal=c0:neon:vnext15-9b829bf9-e3`；`main`、`integration/vnext16-product-experience` 与 `Mimi-Superagent` 均未改动，未建 Tag/Release，未 force-push）。
+- **代码收敛候选 SHA**：`2cddb5dc7ef75264b00c4aad83e6acd792a51692`（12/12 工作包全部集成并完成 `V17-I0` C0 共享接线与跨接缝修复）：
+  - **12 席并行工作包提交与合并提交**（8 席 Gemini 4 Neon High + 4 席 Gemini 4 Carbon High，均经 write-set 校验与测试验证后 `--no-ff` 合并）：
+    - `V17-W01` 运行控制权威与队列 API（`8421c3805` / 合并 `ce9b09b54`）：新增 `deploy/mimi_cli/mimi_run_control.py`，扩展 `frontend/server/features/target_role/feature.py` 与 `deploy/mimi_cli/native_turn_entry.py` 复用 Hermes `/v1/runs/{rid}/{stop,steer,events}` 与会话队列。
+    - `V17-W02` 输入区停止/队列/打断与草稿保护（`4875a821e` / 合并 `3258ba549`）：新增 `composer-control.js` 与 `chat/queue.js`，分离 `[data-act="chat:stop"]` 与 `U10` `[data-act="stop-rec"]`，升级 `chat/send.js`、`target_role/feature.js` 与 `drafts.js`。
+    - `V17-W03` 会话流断线续传、身份去重与 P1 消息树（`59323d37f` / 合并 `ca048c84b`）：升级 `chat/{session,stream,mimi-ui-events}.js` 与 `deploy/hermes/ui26_message_identity.py`，新增 `chat/message-tree.js`。
+    - `V17-W04` 活动与思考摘要真值、timer 冻结（`bc195986c` / 合并 `eb5f6b168`）：扩展 `chat/activity-projector.js`（9 类事件矩阵）、`shared/activity/{index,sanitize}.js` 与 `target_role/activity-panel.js`，仅展示可见摘要并阻断隐藏思维链与残余 spinner。
+    - `V17-W05` 附件生命周期与研究/媒体引用恢复（`97509e299` / 合并 `fbc9feacc`）：升级 `attachments/feature.{js,py}` 与 `genui/{media,research}/`（MIME 规范化、AbortSignal、重名消歧、4xx/404 失败回读、`presentation_key` 作用域绑定）。
+    - `V17-W06` 产物 SHA-256 一致性、GenUI 幂等与 MCP Apps 边界（`5a082d865` / 合并 `47fa3bfbc`）：升级 `workshop/artifacts.js`、`genui/artifacts/`、`genui/renderer.js`、`genui-state.js`、`gu_actions/`、`genui/templates/index.js`、`mimi_workshop_delivery.py`，新增 `mcp-apps-adapter.js`。
+    - `V17-W07` 原生桌面 GUI 运行时与插件（`756876521` / 合并 `4b5dd2a45`）：新增 `deploy/mimi_cli/native_gui_runtime.py` 与 `deploy/hermes/plugins/mimi_desktop_gui/{__init__.py,plugin.yaml}`，与 Shell/Files/Browser 同级原生暴露（零 HCU/Peekaboo 依赖）。
+    - `V17-W08` Cua Driver 0.62.1 隔离交付与权限诊断（`b9825a4b5` / 合并 `c659f9478`）：新增 `deploy/mimi_cli/cua_driver_bundle.py`，固定 MIT `trycua/cua` `cua-driver-rs-v0.62.1` SHA-256 与 Apple 签名校验，只读诊断 macOS Accessibility/Screen Recording，禁遥测且不越权绕过 TCC。
+    - `V17-W09` EgoLite 浏览器生命周期与双向接管（`8786424dc` / 合并 `8fd453d40`）：升级 `adapters/browser_runtime/{engine,host,profiles,takeover}.py`、`native_browser_bridge.py` 与前端接管面板，强绑定 `environment_id`。
+    - `V17-W10` Seam-4 统一环境注册与 VM 隔离（`ab16ac7e6` / 合并 `a45e87f2d`）：新增 `deploy/mimi_cli/{mimi_environment,mimi_vm_runtime}.py`，严格区分 `host`/`vm`/`sandbox`，严禁静默降级至宿主且 Linux VM 显式拒绝 GUI。
+    - `V17-W11` 可折叠运行控制台与队列Hold持久化（`4cf3bcc87` / 合并 `c0c83486d`）：新增 `deploy/hermes/plugins/mimi_orchestration/console_projection.py`，升级 `workshop/{monitor,tasks,workers}.js`、`mimi_tasks/` 与 `workshop_hold_stop`，默认折叠且仅消费真实回执。
+    - `V17-W12` L7 不打断切换、CLI 对齐与最小 Node 接缝（`c0f945c0d` / 合并 `36e1fbba8`）：新增 `deploy/mimi_cli/mimi_node_seam.py`，扩展 `chat_cli.py`/`backend_ops.py`/`console.py`，修复 `preferences`/`connections`/`mimi_profiles`/`mimi_memory`/`overview.js` 运行中保护。
+  - **C0 独家共享接线与集成修复**：`69205a8c9`（`frontend/index.html`、`base.css`、`import-manifest.json`、`action-map.{js,json}`、`feature-lifecycle.json` + 重建 `feature-registry.generated.js`、`profile_transport.py` `/v1/runs/{rid}/{stop,steer,events}`、`mimi_context_features.py`、`mimi_product_runtime.py`、`payload.py`、`test_public_extract.py`、`tests/test_release_export_closure.py`、`mac/Mimi.swift`）与 `2cddb5dc7`（修复 `connections/feature.js` 与 `preferences/feature.js` 在 `panelSub` 返回非字符串模拟对象时与 V16 测试夹具 `W02-5` 的兼容性）。
+  - **账本状态**：权威账本 `rev=701`，`V17-W01`–`V17-W12` 全部 `INTEGRATION_READY`，`active_claims=0`，`V17-I0` 按既有约束保持 `PLANNED` 未伪造 worker claim。
+- **非沙盒宿主机实测结果（全部于 `2cddb5dc7ef75264b00c4aad83e6acd792a51692` 实测观察）**：
+  - 前端 `bun test`（50 个文件，含 `v17_w02`..`v17_w12`、`ui01`..`ui03`、`v16_*`、`gu_renderer`、`gu_actions`、`attachments`、`chat_feedback`、`target_role`、`w09`、`genui_d`）：**`321 pass, 0 fail`**。
+  - 前端 `node --test`（`tests/integration/i0`、`target_role`、`v17_w01..w12`、`v16_w02`、`v16_w09`）：**`100 pass, 0 fail`**（注：`frontend/tests/import_scope.test.mjs` 在基线 `8c7d2abe2` 已存在预置失败与挂起，非本次回归）。
+  - Python 与 Swift 全量回归：
+    - `test_v17_*.py` + `v17_*/test_*.py`：**`71 tests OK`**
+    - 既有核心/桥接/终端沙盒回归（`test_mimi_context_features`, `test_mimi_kernel_heartbeat`, `test_mimi_product_runtime`, `test_ui26_profile_transport`, `test_public_extract`, `test_native_browser_bridge`, `test_standalone_cli`, `test_backend_console`, `test_browser_takeover`, `terminal-sandbox`）：**`112 tests OK (skipped=9)`**；`test_backend_ops.py`（`TMPDIR=/private/tmp`）：**`10 tests OK`**；`test_v17_w08_cua_install.py`：**`7 tests OK`**
+    - `adapters/search_evidence/tests` (`-t .`)：**`200 tests OK`**；`mimi_orchestration/tests`：**`46 tests OK (skipped=1)`**；`mimi_search_strategy/tests`：**`9 tests OK`**；`privacy_gateway/tests/test_gateway.py`：**`5 tests OK`**（另 2 个测试依赖可选未安装包 `presidio_analyzer`）
+    - `mac/test_*.py`：**`26 tests OK`**；`tests/test_*release*.py`：**`61 tests OK`**；`swiftc -typecheck mac/Mimi.swift`：**`exit 0`**
+  - **真 Mac AppKit `WKWebView` 实测**（`/Users/jeonchoi/Dev/vnext17-runtime/accept/final-wkwebview/wkwebview_verify.json` 于 `2cddb5dc7`）：**`ok: true`**，`hasJsErr: false`，`hasOverflow: false`，`hasPresetClip: false`；6 组视图（含 `v17-controls-console-dark-1280` 与 `chat-mixed-light-390`）验证 `[data-act="chat:stop"]` 与 `[data-act="stop-rec"]` 严格分离、运行态显隐、排队托盘、Runtime Console 折叠->展开、`spinners=0`、Lightbox 开关与暗黑 OLED 纯黑背景。
+  - **隔离运行时探针**（`/Users/jeonchoi/Dev/vnext17-runtime/accept/final-runtime-probes/runtime_probes.json` 于 `2cddb5dc7`）：**`exit 0`**（临时隔离安装/签名校验 `YCK386LBJ7`/契约/`doctor`/洁净卸载 `cua-driver 0.62.1`，本机 `/Applications/ego lite.app` `0.6.3.17` 发现，双环境 `SilentHostFallbackError` + `CapabilityUnsupportedError` 阻断，及 CLI `--attach-run`/`--environment-id` 参数对齐）。
+- **Terra Fast（`gpt-6.1-terra` / `service_tier="priority"`）最终双席只读独立验收（`2cddb5dc7`）**：
+  - 两席均按要求于同构候选 `2cddb5dc7ef75264b00c4aad83e6acd792a51692` 上完成并记录至权威账本（`rev=700..701`），**零 `PRODUCT_DEFECT`**，总体按诚实口径记为 **`UNVERIFIED`**：
+    - `V17-FINAL-T01`（交互/UI 矩阵 A01–A09, A15, A17）：回执 `ev:v17-t01-final-2cddb5dc`（`/Users/jeonchoi/Dev/vnext17-runtime/accept/final-t01/{REPORT.md,receipt.json}`；Bun 290 与 release 61 通过，本地回环 socket 测试受 Codex `workspace-write` 沙盒 `EPERM` 阻断并归类 `ENV_BLOCKER`，非沙盒宿主机已全数复跑通过）。
+    - `V17-FINAL-T02`（桌面/环境/CLI/Codex CU 矩阵 A10–A17）：回执 `ev:v17-t02-final-2cddb5dc`（`/Users/jeonchoi/Dev/vnext17-runtime/accept/final-t02/{REPORT.md,receipt.json}`；Mac 26 与前端测试通过，socket/sandbox/TCC 项诚实记为 `ENV_BLOCKER` 或 `EXTERNAL_UNAVAILABLE`）。
+- **A01–A17 验收与严格分层**：
+  - `CODE_INTEGRATED`：**12/12 + C0 完成**（全部并入 `integration/vnext17-runtime-interaction`，`active_claims=0`）。
+  - `RC_ACCEPTED`：**`UNVERIFIED`**；`PRODUCTION_ACCEPTED`：**`NOT_RUN`**（未触发任何发布或生产部署）。
+  - 诚实未关闭外部/宿主前提（`UNVERIFIED` / `NOT_RUN`）：macOS Accessibility 与 Screen Recording TCC 未向匿名测试宿主授权（实测 `false`，未绕过系统 TCC）；未配置 `DEEPSEEK_API_KEY`、`PARALLEL_API_KEY`、`SEARXNG_BASE_URL` 与 `@botiverse/oar`；缺少真实第三方 OAuth / MCP UI 服务、真实 GUI VM（`tart`/`lume` 未装）、Windows/Linux 宿主实机与跨机物理节点；故付费模型真流端到端与 Codex Computer Use 同条件配对样本均保持 `NOT_RUN`。
+- **回滚命令（不触碰 `main`）**：
+  - `git -C /Users/jeonchoi/Dev/vnext17-worktrees/rc checkout -B integration/vnext17-runtime-interaction 8c7d2abe27e414fb30df6d8884fcbb5c926e4ebc`（远端如需回退须单独授权，禁止未经授权 force-push）。
+
+## 2026-11-25 VNext16 · 产品体验与前端收敛检查点
+
+- **施工指引与集成分支**：依据 `docs/plans/2026-11-25-vnext16/{CONTROL,WORK_PACKAGES,ACCEPTANCE}.md`（固定提交 `209aedec80aa4165ba2c0cd3007762a1ad5b0de6`），基于基线 `BASE_SHA=3e845b56381ee7a17baf6d135d1857dfc38ead0c`（`main` `8225a7274` 与 `integration/vnext15-rc-20261124` `7aa99383d` 合流）建立并推进集成分支 `integration/vnext16-product-experience`，沿用单一权威账本 `.build/gb4-t429u-control-20261122-0050HKT/state.sqlite3`（`epoch=3`，`principal=c0:neon:vnext15-9b829bf9-e3`；`main`、`Mimi-Superagent`、`feat/mimi-ui-video-rebuild` 与 `integration/vnext15-rc-20261124` 均未改动，未建 Tag/Release，未 force-push）。
+- **代码收敛候选 SHA**：`5f212cdf74e8cc5b56973ffb14a63366e6484fe4`（11/11 工作包全部集成并完成 C0 共享接线与跨接缝修复）：
+  - **11 席并行工作包提交与合并提交**：
+    - `V16-W01` 前端视觉收敛（`70ff2f98b` / 合并 `3f49bc17d`）：收敛 `feat/mimi-ui-video-rebuild` (`ed51f25`) Liquid Glass + OLED `#000000` 深色体系至 VNext15-UI 功能壳（`mimi-rebuild.css`）。
+    - `V16-W02` 运行时接线修复与诚实回读（`3f88403f4` / 合并 `79944f926`）：修复实时接线、`hosted_balance` 可选诚实回读、非夹具检索剔除示例角色等。
+    - `V16-W03` 搜索策略 v1.1（`9f1ce64ea` / 合并 `e4faa09d0`）：升级 `deploy/hermes/plugins/mimi_search_strategy/policy.md`（8,532 bytes / 3,276 chars <= 9000），单一真相源覆盖文本/视觉/混合策略与引用纪律。
+    - `V16-W04` 多源图片发现（`12c6dcdae` / 合并 `9dea17a85`）：新增 SearXNG 图片发现端口与页面正文 `<img>`/`srcset` 提取器。
+    - `V16-W05` 相关性、去重与视觉多样性（`29371fe12` / 合并 `e2a5ad528`）：RRF 融合、CJK/别名实体对齐、`byte_sha256` 精确去重与 64-bit pHash 聚类分层及多角度/品类边界。
+    - `V16-W06` 作用域引用绑定与 Hermes 媒体取证投影（`e7a6ae123` / 合并 `880745ae3`；首轮 Codex `gpt-6.2-sol` 停滞后改派 `gemini-4-neon-high` 一次闭环）：宿主签发 `src:|img:|evd:<12hex>`、`mimi_media_evidence` 插件（`image_search`/`resolve_media_ref`）、写入并恢复原生 `messages.display_metadata['mimi_media_evidence_v1']`（零第二 SQLite，零 Core Schema 改写）。
+    - `V16-W07` 混合 Markdown / GenUI 增量流式渲染（`9852182c5` / 合并 `65f6e822b`）：安全 vanilla-JS `markdown.js`、`mimi-ui/1` 交错渲染与可注入叶子路由，增量 DOM 键戳不重绘已完成消息。
+    - `V16-W08` 原生媒体 UI 叶子（`e5338f977` / 合并 `82fc23e21`）：文章内嵌/图文列表/网格+轮播画廊、固定宽高比占位、`thumb` 优先、`onerror` 保出处诚实降级与无网/XSS 约束。
+    - `V16-W09` 对话产物、GitHub 卡片与静态小应用沙箱（`83460e01e` / 合并 `503ac9466`）：`Artifact` / `GithubCard` / `App` 叶子组件、`sandbox="allow-scripts"` 与原件预览/下载/继续处理。
+    - `V16-W10` 原生高频工具结构化模板（`8b910b697` / 合并 `01e66aa5e`）：`ToolCard` 多模板结构化展示日历/收件箱/任务/财务/GitHub/概览与未知工具安全文本回退。
+    - `V16-W11` 研究交互叶子（`f32d01a06` / 合并 `2b16cfe40`）：`[cite:]` 行内角标、可展开 Sources 面板（区分结论引用与过程候选，绝不捏造摘要/日期/图标）、图片查看器（`mimi:media-open`/键盘/滑动/Escape）与 scoped `mimi:evidence-followup`。
+  - **C0 独家共享接线与跨接缝修复**：`ad59cd56b`（`index.html`、`vnext15.css`、U26 25 标签 `catalog.js` + 生成目录、`main.js`、`action-map.js`、`capability-center.js`、`mimi-ui-events.js`、`session.js`、`prototype.js`、`routines_guard`、`quota.js`、`mimi_context_features.py`、`mimi_product_runtime.py`、`tools/public_release/frontend_rules.py`）与 `5f212cdf7`（修复 `renderer.js` `leafCtxOf` 与 `media/index.js` `safeResolve` 未传递活跃消息作用域导致 `store.bindRefs` 在媒体组件内无法解析的接缝问题）。
+  - **账本状态**：权威账本 `rev=556`，`V16-W01`–`V16-W11` 全部 `INTEGRATION_READY`，`active_claims=0`，`V16-I0` 维持 `PLANNED` 未伪造 worker claim。
+- **非沙盒宿主机实测结果（全部于 `5f212cdf74e8cc5b56973ffb14a63366e6484fe4` 实测观察）**：
+  - 前端定向 `bun test`（17 个文件：`v16_w01`、`v16_w02`、`v16_w07`..`v16_w11`、`ui01`..`ui03`、`w09`、`gu_injection/test_export.mjs`、`gu_renderer/gb4-*`、`gu_renderer/renderer.test.mjs`）：**`132 pass, 0 fail`**。
+  - 前端 `node --test`（`tests/integration/i0/*.test.mjs` + `tests/features/v16_w02/*.test.mjs`）：**`25 pass, 0 fail`**。
+  - Python 搜索与策略：`adapters/search_evidence/tests` `-t .` **`200 tests OK`**；`deploy/hermes/plugins/mimi_search_strategy/tests` **`9 tests OK`**；`deploy/hermes` 媒体/记忆取证 **`5 tests OK (1 skipped)`**。
+  - Hermes / CLI 与 Mac / 发布 / 隐私：`deploy.mimi_cli.tests`（`test_mimi_context_features`, `test_mimi_kernel_heartbeat`, `test_mimi_product_runtime`, `test_ui26_profile_transport`, `test_public_extract`）**`29 tests OK (4 skipped)`**；`mac/test_*.py` **`23 OK`**；`swiftc -typecheck mac/Mimi.swift` **`exit 0`**；`tests/test_*release*.py` **`61 OK`**；`deploy/hermes/privacy_gateway/tests` **`18 OK`**。
+  - 跨接缝合成端到端探针（`/Users/jeonchoi/Dev/vnext16-runtime/accept/final-a03/cross_seam_probe.py` -> `cross_seam_probe.json`）：**`ok: true`**（Python S2 插件 + 排序去重 + `mimi-ui/1` + `display_metadata` -> JS `ChatSession.restore` 恢复 6 条绑定、Gallery 渲染 2 张合法图片、拒绝伪造与跨会话引用 `cross_session_blocked: true`）。
+- **真 Mac AppKit `WKWebView` 实测（受控本地回环 `127.0.0.1:18268` 于 `5f212cdf7`）**：
+  - 复现命令：`/Users/jeonchoi/Dev/vnext15-runtime/venv-py312/bin/python /Users/jeonchoi/Dev/vnext16-runtime/accept/final-wkwebview/run_wkwebview_verify.py`
+  - 产物与指标：`/Users/jeonchoi/Dev/vnext16-runtime/accept/final-wkwebview/wkwebview_verify.json`（`ok: true`，`hasJsErr: false`，`hasSnapErr: false`，`hasOverflow: false`，`hasPresetClip: false`；`cap-dark-390` 与 `chat-mixed-dark-1280` 实测 `bodyBackground="rgb(0, 0, 0)"`；`firstTextMs=1`、`spinners=0`、`mediaImgLoaded=2/2`、Markdown/GithubCard/ArtifactCard/ToolCard/SourcesPanel 与 Lightbox open/close 均为 `true`），截图位于 `/Users/jeonchoi/Dev/vnext16-runtime/accept/final-wkwebview/screenshots/`。
+- **Terra Fast（`gpt-6.1-terra` / `service_tier="priority"`）最终三席只读独立验收（`5f212cdf7`）**：
+  - 全部三席均已完成并记录至权威账本（`rev=554..556`），**零 `PRODUCT_DEFECT`**，总体按诚实口径记为 **`UNVERIFIED`**：
+    - `V16-FINAL-A01`（`V16-02`/`V16-12`）：回执 `ev:v16-a01-final-5f212cdf`（`/Users/jeonchoi/Dev/vnext16-runtime/accept/final-a01/{REPORT.md,receipt.json}`）。
+    - `V16-FINAL-A02`（`V16-01`/`V16-05`/`V16-06`/`V16-09`/`V16-10`）：回执 `ev:v16-a02-final-5f212cdf`（`/Users/jeonchoi/Dev/vnext16-runtime/accept/final-a02/{REPORT.md,receipt.json}`）。
+    - `V16-FINAL-A03`（`V16-03`/`V16-04`/`V16-07`/`V16-08`/`V16-11`）：回执 `ev:v16-a03-final-5f212cdf`（`/Users/jeonchoi/Dev/vnext16-runtime/accept/final-a03/{REPORT.md,receipt.json}`）。
+- **严格分层与诚实未关闭项**：
+  - `CODE_INTEGRATED`：**11/11 + C0 完成**（全部并入 `integration/vnext16-product-experience`，`active_claims=0`）。
+  - `RC_ACCEPTED`：**`UNVERIFIED`**；`PRODUCTION_ACCEPTED`：**`NOT_RUN`**（未触发任何生产部署）。
+  - 外部前置条件未关闭项：运行环境未配置 `DEEPSEEK_API_KEY`、`PARALLEL_API_KEY`、`SEARXNG_BASE_URL`，PATH 缺少 `@botiverse/oar` 可执行档，缺少真实 EgoLite 登录会话与真实第三方 OAuth/MCP 凭证，故付费流式模型 5 分钟 TTFT/RT、真实图搜质量、真实外部产物端到端与四组 live 场景（`eval_scenarios.py`）均诚实保持 `NOT_RUN` / `UNVERIFIED`（不以离线夹具冒充 PASS）。
+- **回滚命令（不触碰 `main`）**：
+  - `git -C /Users/jeonchoi/Dev/vnext16-worktrees/rc checkout -B integration/vnext16-product-experience 3e845b56381ee7a17baf6d135d1857dfc38ead0c`（远端如需回退须单独授权，禁止未经授权 force-push）。
+
+## 2026-11-25 VNext15-UI · 视觉与交互抛光集成检查点
+
+- **施工指引与集成分支**：依据 `docs/plans/2026-11-25-vnext15-ui/CONTROL.md`（提交 `9ee066b24733d2737a83f01ef1ce92618069dec7`），沿用既有 `integration/vnext15-rc-20261124` 与单一权威账本 `.build/gb4-t429u-control-20261122-0050HKT/state.sqlite3`（`epoch=3`，`principal=c0:neon:vnext15-9b829bf9-e3`；`main` 与 `Mimi-Superagent` 均未改动，未建 Tag/Release，未 force-push）。
+- **UI 集成候选 SHA**：`d594891a9654ab41bdfc694ea3312cd0c2e96338`（相对进入本轮前的 `4d03ec946`）：
+  - `V15-UI01`（`9468f35a2` + 回执修复 `2d0be38c0`，合并 `aa4606ab3` / `95f22c083`，I0 样式引入 `2cd295a41`）：44 份净化的静态品牌与系统 SVG、四级图标解析器与 XSS 净化（`frontend/web/shared/icons/resolve.js`）、CN/Global 能力中心（CUHK 紫色主题、5/4/2/1 响应式网格、`revoke` 失败诚实保态）。
+  - `V15-UI02`（`672918a64`，合并 `f049702e3`，I0 样式引入 `519027b2a`）：纯原生 HTML/CSS/JS Activity 视觉组件族（Reasoning 实时耗时计时器、Chain of Thought 时间轴、Search Sources 阶梯徽章与安全链接、Tool/MCP/Skill 卡片、External Agent 徽章）、纯 CSS SVG 帧旋转/呼吸 Spinner（仅 `running` 状态显示）、GenUI 卡片过渡（`frontend/web/shared/activity/{index.js,activity.css,spinners.js,sanitize.js}`）。
+  - `V15-UI03`（`64ce54b5b`，合并 `fe2675cdf`）：`mimi-ui/1` 活动投影与实时去重/终态收敛（`frontend/web/shared/chat/{activity-projector.js,mimi-ui-events.js,session.js,send.js}`）、`target_role` 活动面板挂载与回退渲染（`frontend/web/features/target_role/{activity-panel.js,feature.js}`），保留 GenUI `committed_state`、`drafts` 与 `feedbackQueue`。
+  - **C0/I0 共享接线、发布静态图闭包与深色对比度抛光**：`c2d55fc15`（Shell 注入 `activityRenderer`、`gu_renderer` 接线、CLI 紧凑来源字段）、`446aecca4`（`tools/public_release/{frontend_rules.py,export_candidate.py}` 严格限定仅 `web/assets/icons/` 下净化的 `.svg` 允许随公开发布导出并逐文件扫描脚本/外链）、`d594891a9`（标记单色品牌/Lucide SVG 并为暗色主题补充高对比度滤镜）。
+  - **固定上游开源致谢（已写入各目录 `NOTICE.md` 与 `manifest.json`）**：`lobehub/lobe-icons@05260484d9f4de68f90cc87a634ae68fa4043efd`（MIT）、`glincker/thesvg@926287a24607a7e814514e2b99dc6742551a3cf1`（MIT）、`lucide-icons/lucide@d912cb423d7822204e40ecd9f1d043c870fb8676`（ISC）、`n3r4zzurr0/svg-spinners@abfa05c49acf005b8b1e0ef8eb25a67a7057eb20`（MIT）、`vercel/ai-elements@ca8be600bfd01b3131f9bf6134b51602a71f4374`（Apache-2.0）。
+- **已验证套件结果（于 `d594891a9` 实测通过）**：
+  - 定向 Bun 测试（8 个文件：`ui01`、`ui02`、`ui03`、`cross-package-ui01-ui02-ui03`、`w09/*`、`gu_renderer/gb4-*`、`target_role/drafts`）：`39 pass, 0 fail`。
+  - Mac 与独立 CLI / 发布闭包：`swiftc -typecheck mac/Mimi.swift` 退出 `0`；`mac/test_*.py` `23 tests OK`；宿主机（允许 Unix Socket 绑定）`deploy/mimi_cli` + `test_frontend_shape` + `test_public_extract` `29 tests OK`；`tests/test_*release*.py` `61 tests OK`。
+- **真 Mac `WKWebView` 实测记录（受控本地回环 `isolated_host`）**：
+  - 复现命令：`/Users/jeonchoi/Dev/vnext15-runtime/venv-py312/bin/python /Users/jeonchoi/Dev/vnext15-runtime/accept/vnext15-ui-final/run_wkwebview_verify.py`（通过真实 `frontend/tools/run-ui26.py` + `tests/integration/ui26/isolated_host.py` 在 `127.0.0.1:18268` 启动统一宿主与测试会话 Cookie，由原生 AppKit `WKWebView` 实测加载）。
+  - 产物：`/Users/jeonchoi/Dev/vnext15-runtime/accept/vnext15-ui-final/wkwebview_verify.json`（`ok: true`，零 `jsError`）与三张截图（`cap-light-wide.png` 1280x820 5 列/9 图标全加载；`cap-light-narrow.png` 520x820 2 列不越界；`chat-activity-genui-dark.png` 1280x820 深色模式 8/8 活动图标可读、0 残留 Spinner、GenUI 卡片正常渲染）。
+- **Terra Fast（`gpt-6.1-terra` / `service_tier="priority"`）最终只读独立验收（`V15-UI-FINAL-R2`）**：
+  - 已入账回执 `ev:v15-ui-t01-final-d594891a`（`rev=407`，`/Users/jeonchoi/Dev/vnext15-runtime/accept/vnext15-ui-final-r2/{REPORT.md,receipt.json}`），零 `PRODUCT_DEFECT`：`UIV01`–`UIV03` PASS（fixture/unit）；`UIV04` NOT_RUN；`UIV05` UNVERIFIED（Swift/Mac 23/23 PASS；已核对受控回环 WKWebView 截图与 JSON，另注 `520px` 窄屏下 `.cap-presets` 按钮文案换行略超出胶囊边框、capture JSON 未内嵌候选 SHA）；`UIV06` 在沙盒内因 `PermissionError` 绑定 Unix Socket 报 1/29 FAIL（已在非沙盒宿主机重跑 29/29 OK 排除产品缺陷；61/61 发布测试 PASS）。
+- **严格分层与诚实未关闭项（不与 `RC_ACCEPTED` / `PRODUCTION_ACCEPTED` 混为一谈）**：
+  - `VNext15-UI` 代码集成：**已完成**（`V15-UI01`–`V15-UI03` 均 `INTEGRATION_READY`，`active_claims=0`）；总体独立验收结论：**诚实 `UNVERIFIED`**，`RC_ACCEPTED=UNVERIFIED`，`PRODUCTION_ACCEPTED=NOT_RUN`。
+  - 外部环境未关闭项：`DEEPSEEK_API_KEY` 未配置、检出环境无 `@botiverse/oar`、无真实 EgoLite 登录会话与真实第三方 OAuth/MCP 凭证，`UIV04` 保持 `NOT_RUN`。
+- **回滚命令（不触碰 `main`）**：
+  - 将本地集成分支回退至进入本轮前状态：`git -C /Users/jeonchoi/Dev/vnext15-worktrees/rc reset --hard 4d03ec946`（或 `git branch -f integration/vnext15-rc-20261124 4d03ec946`；远端如需回退须单独授权，禁止未经授权 force-push）。
 
 ## 2026-11-25 VNext15 · Mimi D0 收敛检查点
 

@@ -22,6 +22,7 @@ export function createDrafts(storage, identity, uuid = () => globalThis.crypto.r
   function edit(row,text) {if(row.text!==text){row.text=text;row.revision++;}}
   return {
     active:()=>read().active,
+    peek(sid) {const data=read(),row=own(data,sid);return row?{...row}:null;},
     activate(sid) {const data=read(),row=ensure(data,sid);data.active=sid;write(data);return {...row};},
     sync(sid,text) {const data=read(),row=ensure(data,sid);edit(row,text);write(data);return {...row};},
     capture(sid,text) {const row=this.sync(sid,text);return {session_id:sid,draft_id:row.draft_id,revision:row.revision};},
@@ -44,8 +45,35 @@ export function createDrafts(storage, identity, uuid = () => globalThis.crypto.r
     accepted(sid,draft_id,revision,text) {
       const data=read(),row=own(data,sid);
       if(!row||row.draft_id!==draft_id||row.revision!==revision||row.text!==text)return false;
-      Object.defineProperty(data.rows,sid,{value:{session_id:sid,draft_id:uuid(),revision:0,text:'',requests:{}},enumerable:true,writable:true,configurable:true});
+      Object.defineProperty(data.rows,sid,{value:{session_id:sid,draft_id:uuid(),revision:0,text:'',requests:{},...(row.mode?{mode:row.mode}:{})},enumerable:true,writable:true,configurable:true});
       write(data);return true;
+    },
+    restoreIfEmpty(sid,text) {
+      if(typeof text!=='string'||!text)return false;
+      const data=read(),row=ensure(data,sid);
+      if(row.text)return false;
+      edit(row,text);write(data);return true;
+    },
+    getObjects(sid) {
+      const data=read(),row=own(data,sid);
+      return Array.isArray(row?.objects)?structuredClone(row.objects):[];
+    },
+    setObjects(sid,objects) {
+      const data=read(),row=ensure(data,sid);
+      row.objects=Array.isArray(objects)?structuredClone(objects):[];
+      write(data);
+      return structuredClone(row.objects);
+    },
+    getMode(sid) {
+      const data=read(),row=own(data,sid);
+      return typeof row?.mode==='string'&&['normal','brainstorm','study'].includes(row.mode)?row.mode:'normal';
+    },
+    setMode(sid,mode) {
+      const normalized=['normal','brainstorm','study'].includes(mode)?mode:'normal';
+      const data=read(),row=ensure(data,sid);
+      row.mode=normalized;
+      write(data);
+      return normalized;
     }
   };
 }

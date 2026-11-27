@@ -13,6 +13,41 @@ import uuid
 KEY = '/home/hermes/.hermes/mimi-sandbox-key'
 HOST_MEDIA = '/home/hermes/.hermes/cache/documents/sandbox'
 
+# Seam-4 explicit classification: MTS-1 is historical offline terminal isolation,
+# never a full VM and never exposes browser or GUI capabilities.
+MTS1_ENVIRONMENT_KIND = 'sandbox'
+MTS1_PROVIDER_ID = 'mts1'
+MTS1_CAPABILITIES = ('shell', 'files')
+MTS1_UNSUPPORTED_CAPABILITIES = ('browser', 'gui')
+
+
+def environment_identity(
+    *,
+    environment_id='env:sandbox:mts1-default',
+    node_id='node:local',
+    session_id='default',
+    lease_id='lease:mts1-default',
+    arch='x86_64',
+    lifecycle_state='ready',
+):
+    """Return Seam-4 compatible identity metadata for historical MTS-1 sandbox."""
+    return {
+        'environment_id': environment_id,
+        'node_id': node_id,
+        'session_id': session_id,
+        'lease_id': lease_id,
+        'kind': MTS1_ENVIRONMENT_KIND,
+        'provider': MTS1_PROVIDER_ID,
+        'os': 'linux',
+        'arch': arch,
+        'capabilities': list(MTS1_CAPABILITIES),
+        'lifecycle_state': lifecycle_state,
+        'workspace_root': '/workspace',
+        'handoff_dir': '/outbox',
+        'is_full_vm': False,
+        'network_policy': 'offline',
+    }
+
 
 def ssh_args():
     return ['ssh', '-F', '/dev/null', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
@@ -88,6 +123,10 @@ def provider():
         is_remote = True
         is_container = True
         skip_container_guards = False  # unconditional hardline floor precedes mode=off
+        environment_kind = MTS1_ENVIRONMENT_KIND
+        provider_id = MTS1_PROVIDER_ID
+        capabilities = MTS1_CAPABILITIES
+        is_full_vm = False
 
         def is_available(self): return default_profile() and Path(KEY).is_file() and bool(shutil.which('ssh'))
 

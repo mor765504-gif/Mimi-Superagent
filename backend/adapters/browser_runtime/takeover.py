@@ -196,12 +196,16 @@ class AsyncTakeover:
         return await self._execute('close', actor, session, self.engine.close)
 
 
-# --- SEAM-05: EgoLite GUI Browser Handoff, Pause/Resume & Secret Redaction ---
+# --- SEAM-05 / VNext17 Seam-4: EgoLite Bidirectional Handoff, Pause/Resume & Secret Redaction ---
 
 HANDOFF_BROWSER_APP = 'ego_lite'
 HANDOFF_REASONS = frozenset({'login', 'mfa', 'payment', 'captcha'})
+USER_TAKEOVER_REASONS = frozenset({'manual'})
+ALL_HANDOFF_REASONS = HANDOFF_REASONS | USER_TAKEOVER_REASONS
 HANDOFF_STATUSES = frozenset({'waiting_user', 'resumed', 'cancelled'})
 HANDOFF_AUTH_STATES = frozenset({'AUTH_REQUIRED', 'AUTHORIZED', 'CANCELLED'})
+HANDOFF_INITIATORS = frozenset({'agent', 'user'})
+HANDOFF_CONTROL_OWNERS = frozenset({'agent', 'human'})
 HANDOFF_CODE_REQUIRED = 'HANDOFF_REQUIRED'
 HANDOFF_CODE_RESUMED = 'HANDOFF_RESUMED'
 HANDOFF_CODE_CANCELLED = 'HANDOFF_CANCELLED'
@@ -214,6 +218,8 @@ _SAFE_METADATA_KEYS = frozenset({
     'manual_fallback_url', 'contract', 'type', 'message_id', 'run_id',
     'state_revision', 'paused', 'egolite_ready', 'bundle_id', 'seam04_state',
     'retry_allowed', 'submit_allowed', 'created_at', 'updated_at',
+    'environment_id', 'initiated_by', 'control_owner', 'generation',
+    'screenshot_blocked', 'human_takeover_active',
 })
 
 _SENSITIVE_KEY_TOKENS = frozenset({
@@ -370,7 +376,7 @@ def _valid_handoff_text(value: Any, *, field: str) -> str:
 
 
 class HandoffCoordinator:
-    """SEAM-05 human-in-the-loop browser handoff, pause/resume, cancel & SEAM-04 auth state."""
+    """SEAM-05 / VNext17 Seam-4 bidirectional browser handoff, takeover visibility & auth state."""
 
     def __init__(
         self,
@@ -386,6 +392,7 @@ class HandoffCoordinator:
         self._handoffs: dict[str, dict] = {}
         self._session_handoffs: dict[str, list[str]] = {}
         self._provider_auth: dict[str, dict] = {}
+        self._control_states: dict[str, dict] = {}
         self._events: list[dict] = []
 
     def _emit_event(
@@ -405,9 +412,13 @@ class HandoffCoordinator:
             'status': record['status'],
             'code': record['code'],
             'auth_state': record['auth_state'],
+            'initiated_by': record.get('initiated_by', 'agent'),
+            'control_owner': record.get('control_owner', 'human' if record['status'] == 'waiting_user' else 'agent'),
         }
         if record.get('provider_id'):
             payload['provider_id'] = record['provider_id']
+        if record.get('environment_id'):
+            payload['environment_id'] = record['environment_id']
         if record.get('egolite_ready') is not None:
             payload['egolite_ready'] = record['egolite_ready']
         event = redact_sensitive_data({
@@ -425,6 +436,53 @@ class HandoffCoordinator:
         if callable(self._event_sink):
             self._event_sink(deepcopy(event))
         return event
+
+    def record_takeover_control(
+        self,
+        session_id: str,
+        *,
+        control_owner: str,
+        generation: int | None = None,
+        environment_id: str | None = None,
+        initiated_by: str = 'user',
+        message_id: str = 'msg-0',
+        run_id: str = 'run-0',
+        state_revision: str = '0',
+    ) -> dict:
+        """Record live C-B takeover/release ownership so both UI and agent observe control state."""
+        sid = _valid_handoff_text(session_id, field='session_id')
+        if control_owner not in HANDOFF_CONTROL_OWNERS:
+            raise ValueError('invalid_control_owner')
+        if initiated_by not in HANDOFF_INITIATORS:
+            raise ValueError('invalid_initiated_by')
+        now = float(self._clock())
+        with self._lock:
+            entry = {
+                'session_id': sid,
+                'browser_app': HANDOFF_BROWSER_APP,
+                'control_owner': control_owner,
+                'human_takeover_active': control_owner == 'human',
+                'generation': generation,
+                'environment_id': environment_id,
+                'initiated_by': initiated_by,
+                'updated_at': now,
+            }
+            self._control_states[sid] = entry
+            event = redact_sensitive_data({
+                'contract': UI_CONTRACT,
+                'type': 'browser.control',
+                'session_id': sid,
+                'message_id': str(message_id),
+                'run_id': str(run_id),
+                'state_revision': str(state_revision),
+                'payload': deepcopy(entry),
+            })
+            self._events.append(deepcopy(event))
+            if len(self._events) > 256:
+                del self._events[:-256]
+            if callable(self._event_sink):
+                self._event_sink(deepcopy(event))
+            return deepcopy(entry)
 
     def _update_provider_auth(self, record: dict) -> None:
         provider_id = record.get('provider_id')
@@ -452,6 +510,8 @@ class HandoffCoordinator:
         reason: str,
         target_url: str,
         provider_id: str | None = None,
+        environment_id: str | None = None,
+        initiated_by: str | None = None,
         message_id: str = 'msg-0',
         run_id: str = 'run-0',
         state_revision: str = '0',
@@ -459,10 +519,14 @@ class HandoffCoordinator:
         egolite_ready: bool | None = None,
     ) -> dict:
         sid = _valid_handoff_text(session_id, field='session_id')
-        if reason not in HANDOFF_REASONS:
+        if reason not in ALL_HANDOFF_REASONS:
             raise ValueError('invalid_handoff_reason')
         origin = sanitize_url_origin(target_url)
         clean_provider = _valid_handoff_text(provider_id, field='provider_id') if provider_id is not None else None
+        clean_env = _valid_handoff_text(environment_id, field='environment_id') if environment_id is not None else None
+        initiator = initiated_by if initiated_by is not None else ('user' if reason in USER_TAKEOVER_REASONS else 'agent')
+        if initiator not in HANDOFF_INITIATORS:
+            raise ValueError('invalid_initiated_by')
         sanitized_details = redact_sensitive_data(details) if isinstance(details, dict) else {}
         now = float(self._clock())
         handoff_id = 'hoff_' + uuid.uuid4().hex[:16]
@@ -478,7 +542,11 @@ class HandoffCoordinator:
                 'code': HANDOFF_CODE_REQUIRED,
                 'auth_state': 'AUTH_REQUIRED',
                 'paused': True,
+                'initiated_by': initiator,
+                'control_owner': 'human',
+                'screenshot_blocked': reason in HANDOFF_REASONS,
                 'provider_id': clean_provider,
+                'environment_id': clean_env,
                 'egolite_ready': bool(egolite_ready) if egolite_ready is not None else None,
                 'receipt_ref': None,
                 'retry_allowed': False,
@@ -489,6 +557,16 @@ class HandoffCoordinator:
             }
             self._handoffs[handoff_id] = record
             self._session_handoffs.setdefault(sid, []).append(handoff_id)
+            self._control_states[sid] = {
+                'session_id': sid,
+                'browser_app': HANDOFF_BROWSER_APP,
+                'control_owner': 'human',
+                'human_takeover_active': True,
+                'generation': self._control_states.get(sid, {}).get('generation'),
+                'environment_id': clean_env or self._control_states.get(sid, {}).get('environment_id'),
+                'initiated_by': initiator,
+                'updated_at': now,
+            }
             self._update_provider_auth(record)
             event = self._emit_event(
                 record,
@@ -499,6 +577,30 @@ class HandoffCoordinator:
             out = deepcopy(record)
             out['event'] = event
             return out
+
+    def request_user_takeover(
+        self,
+        *,
+        session_id: str,
+        target_url: str = 'about:blank',
+        environment_id: str | None = None,
+        message_id: str = 'msg-0',
+        run_id: str = 'run-0',
+        state_revision: str = '0',
+        egolite_ready: bool | None = None,
+    ) -> dict:
+        """User-initiated bidirectional takeover: pauses agent and marks human control."""
+        return self.request_handoff(
+            session_id=session_id,
+            reason='manual',
+            target_url=target_url,
+            environment_id=environment_id,
+            initiated_by='user',
+            message_id=message_id,
+            run_id=run_id,
+            state_revision=state_revision,
+            egolite_ready=egolite_ready,
+        )
 
     def resume_after_user_auth(
         self,
@@ -541,8 +643,22 @@ class HandoffCoordinator:
             record['code'] = HANDOFF_CODE_RESUMED
             record['auth_state'] = 'AUTHORIZED'
             record['paused'] = False
+            record['control_owner'] = 'agent'
+            record['screenshot_blocked'] = False
             record['receipt_ref'] = f'handoff:{hid}'
             record['updated_at'] = now
+            sid = record['session_id']
+            if not self.is_session_paused(sid):
+                self._control_states[sid] = {
+                    'session_id': sid,
+                    'browser_app': HANDOFF_BROWSER_APP,
+                    'control_owner': 'agent',
+                    'human_takeover_active': False,
+                    'generation': self._control_states.get(sid, {}).get('generation'),
+                    'environment_id': record.get('environment_id') or self._control_states.get(sid, {}).get('environment_id'),
+                    'initiated_by': 'user',
+                    'updated_at': now,
+                }
             self._update_provider_auth(record)
             event = self._emit_event(
                 record,
@@ -584,9 +700,23 @@ class HandoffCoordinator:
             record['code'] = HANDOFF_CODE_CANCELLED
             record['auth_state'] = 'CANCELLED'
             record['paused'] = False
+            record['control_owner'] = 'agent'
+            record['screenshot_blocked'] = False
             record['retry_allowed'] = False
             record['submit_allowed'] = False
             record['updated_at'] = now
+            sid = record['session_id']
+            if not self.is_session_paused(sid):
+                self._control_states[sid] = {
+                    'session_id': sid,
+                    'browser_app': HANDOFF_BROWSER_APP,
+                    'control_owner': 'agent',
+                    'human_takeover_active': False,
+                    'generation': self._control_states.get(sid, {}).get('generation'),
+                    'environment_id': record.get('environment_id') or self._control_states.get(sid, {}).get('environment_id'),
+                    'initiated_by': 'user',
+                    'updated_at': now,
+                }
             self._update_provider_auth(record)
             event = self._emit_event(
                 record,
@@ -604,8 +734,15 @@ class HandoffCoordinator:
             return any(self._handoffs[hid]['status'] == 'waiting_user' for hid in ids if hid in self._handoffs)
 
     def is_screenshot_blocked(self, session_id: str) -> bool:
-        """Block screenshot capture whenever user is handling a gated handoff."""
-        return self.is_session_paused(session_id)
+        """Block screenshot capture whenever user is handling a sensitive gated handoff."""
+        with self._lock:
+            ids = self._session_handoffs.get(session_id, ())
+            return any(
+                self._handoffs[hid]['status'] == 'waiting_user'
+                and self._handoffs[hid].get('screenshot_blocked', True)
+                for hid in ids
+                if hid in self._handoffs
+            )
 
     def active_handoff(self, session_id: str) -> dict | None:
         with self._lock:
@@ -625,6 +762,8 @@ class HandoffCoordinator:
             ids = self._session_handoffs.get(session_id, ())
             latest = self._handoffs.get(ids[-1]) if ids else None
             paused = self.is_session_paused(session_id)
+            ctrl = self._control_states.get(session_id)
+            control_owner = 'human' if paused else (ctrl['control_owner'] if ctrl else 'agent')
             if latest is None:
                 return {
                     'session_id': session_id,
@@ -632,6 +771,9 @@ class HandoffCoordinator:
                     'paused': False,
                     'status': 'idle',
                     'auth_state': 'UNCONFIGURED',
+                    'control_owner': control_owner,
+                    'human_takeover_active': control_owner == 'human',
+                    'environment_id': ctrl.get('environment_id') if ctrl else None,
                     'active_handoff': None,
                 }
             return {
@@ -641,6 +783,9 @@ class HandoffCoordinator:
                 'status': latest['status'],
                 'code': latest['code'],
                 'auth_state': latest['auth_state'],
+                'control_owner': control_owner,
+                'human_takeover_active': control_owner == 'human',
+                'environment_id': latest.get('environment_id') or (ctrl.get('environment_id') if ctrl else None),
                 'active_handoff': self.active_handoff(session_id),
             }
 

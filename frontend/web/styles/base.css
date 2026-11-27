@@ -1181,7 +1181,6 @@ b,strong{font-weight:600}
  .rs-nav,.rs-chat,.roster .rs-sub,.me-brand,.brand .ghost{border-radius:15px}
 }
 @supports not (corner-shape:squircle){
- .rs-tile{border-radius:0;box-shadow:none;-webkit-mask-box-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'120'%20height%3D'120'%3E%3Cpath%20d%3D'M48%200H72C103%200%20120%2017%20120%2048V72C120%20103%20103%20120%2072%20120H48C17%20120%200%20103%200%2072V48C0%2017%2017%200%2048%200Z'%2F%3E%3C%2Fsvg%3E") 48 fill / 26px stretch}
  .rs-tiles{filter:drop-shadow(0 1px 2px rgba(24,28,38,.06))}
 }
 
@@ -1219,7 +1218,7 @@ b,strong{font-weight:600}
 [data-mimi-tasks] form{display:grid;gap:8px;min-width:0}
 [data-mimi-tasks] input,[data-mimi-tasks] select{max-width:100%;min-width:0}
 @media(max-width:760px){[data-chat-toolbar]{width:calc(100% - 20px);margin:8px auto 4px}[data-chat-toolbar] [role=status]{flex-basis:100%}}
-.workspace-welcome{max-width:640px;margin:60px auto 24px;text-align:center;display:flex;align-items:center;gap:10px;padding:0 20px}
+.workspace-welcome{max-width:640px;margin:60px auto 24px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;padding:0 20px}
 .workspace-welcome img{object-fit:contain}.workspace-welcome b{font-size:clamp(22px,2.5vw,30px);letter-spacing:-.02em}.workspace-welcome>span{max-width:460px;font-size:15px;line-height:1.7;color:var(--ink-2)}
 .welcome-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}.welcome-actions button,.workspace-recovery button,.authority-stale button{padding:10px 14px;border:1px solid var(--line);border-radius:11px;background:var(--sheet);color:var(--ink);font:inherit;cursor:pointer}.welcome-actions button:first-child{background:var(--ink);color:var(--sheet)}
 .workspace-recovery,.authority-stale{position:fixed;z-index:120;background:var(--sheet);color:var(--ink);border:1px solid var(--line);box-shadow:var(--shadow-3);border-radius:16px;padding:16px;line-height:1.5}
@@ -1268,3 +1267,7 @@ b,strong{font-weight:600}
 @media (prefers-reduced-motion:reduce){
  .gu,.gu *,.gu *::before,.gu *::after,[data-gu-enter],[data-gu-resize]{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
+/* VNext17 C0 composer generation stop button (kept strictly separate from .recb stop-rec) */
+.comp .round.stop-gen{display:flex;color:var(--on-solid,#fff);background:var(--solid,radial-gradient(120% 120% at 30% 20%,#5A606E,#1A1C22))}
+.comp .round.stop-gen[hidden],.comp.recording .round.stop-gen{display:none}
+.comp .round.stop-gen[data-stop-state="stopping"]{opacity:.58;cursor:progress}

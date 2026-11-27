@@ -13,6 +13,12 @@ def main(argv=None):
     commands = parser.add_subparsers(dest='command', required=True)
     backend = commands.add_parser('backend', help='Headless, currently authorized Core operations.')
     backend.add_argument('backend_args', nargs=argparse.REMAINDER)
+    plugins = commands.add_parser('plugins', help='Unified plugin gateway management with shared Core authority.')
+    plugins.add_argument('--root', type=Path, required=True)
+    plugins.add_argument('--principal', default='owner')
+    plugins.add_argument('--profile', default='default')
+    plugins.add_argument('--account', default='local')
+    plugins.add_argument('plugin_args', nargs=argparse.REMAINDER)
     chat = commands.add_parser('chat', help='Standalone natural-language CLI.')
     chat.add_argument('chat_args', nargs=argparse.REMAINDER)
     setup = commands.add_parser('install')
@@ -59,6 +65,23 @@ def main(argv=None):
     if args.command == 'backend':
         from .backend_ops import main as backend_main
         return backend_main(args.backend_args)
+    if args.command == 'plugins':
+        from adapters.plugin_gateway.cli_surface import handle_cli_command
+        from adapters.plugin_gateway.gateway import UnifiedPluginGateway
+        plugin_args = [a for a in args.plugin_args if a != '--'] if args.plugin_args and args.plugin_args[0] == '--' else list(args.plugin_args)
+        gateway = UnifiedPluginGateway(state_root=args.root.expanduser().resolve())
+        try:
+            identity = {
+                'authenticated': True,
+                'principal': args.principal,
+                'profile': args.profile,
+                'account': args.account,
+            }
+            out = handle_cli_command(gateway, identity, plugin_args)
+        finally:
+            gateway.shutdown()
+        print(json.dumps(out, sort_keys=True, ensure_ascii=False))
+        return 0 if out.get('ok', True) else 1
     if args.command == 'chat':
         from .chat_cli import main as chat_main
         return chat_main(args.chat_args)

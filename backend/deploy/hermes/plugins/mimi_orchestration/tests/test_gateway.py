@@ -69,7 +69,7 @@ def test_generated_plugin_module_shares_native_gateway_context():
         assert module.dispatch_tool is gateway.dispatch_tool
         registered=[]
         module.register(SimpleNamespace(register_tool=lambda **kw:registered.append(kw)))
-        assert len(registered)==6
+        assert len(registered)==7
         assert all('items' in field for tool in registered for field in tool['schema']['parameters']['properties'].values() if field['type']=='array')
     finally:
         sys.modules.pop(spec.name,None)
@@ -91,7 +91,7 @@ def test_registered_tool_schema_exposes_frozen_plan_and_control_contract():
     assert 'native_summary_equals' in rule['properties']['name']['description']
     assert set(edge['required'])=={'upstream','downstream','required_revision'}
     assert edge['properties']['required_revision']['minimum']==1
-    assert edge['properties']['result_gate']['enum']==['result_verified','result_available']
+    assert edge['properties']['result_gate']['enum']==['result_verified','result_available','result_capsule']
     amendment=registered['mimi_amend_task']['parameters']['properties']
     assert amendment['expected_revision']['minimum']==1
     assert set(amendment['amendment']['properties'])=={'goal','context_refs','result_rule','text','source_ref','content_ref'}
@@ -429,3 +429,88 @@ def test_child_scope_clears_c0_capability_without_mutating_parent(tmp_path):
         assert policy.parents[(ctx['principal_ref'],ctx['scope_ref'])][3].run(_TURN.get) is owner
     finally:
         _TURN.reset(c0);scope.reset(token)
+
+
+def test_list_tasks_scoped_readonly_discovery_and_structured_status_scope_mismatch(tmp_path):
+    import sqlite3
+    from mimi_orchestration import register
+    from mimi_orchestration.gateway import GatewayService
+    from mimi_orchestration.runtime import Runtime
+    from mimi_orchestration.schema import migrate
+    from mimi_orchestration.store import Store
+
+    registered = {}
+    register(SimpleNamespace(register_tool=lambda **kw: registered.__setitem__(kw['name'], kw)))
+    assert 'mimi_list_tasks' in registered
+    list_schema = registered['mimi_list_tasks']['schema']
+    assert list_schema['parameters'] == {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False}
+    assert 'get_tasks' in list_schema['description'] and 'todo_list' in list_schema['description']
+    assert 'mimi_list_tasks' in registered['mimi_status']['schema']['description']
+
+    conn = sqlite3.connect(':memory:', check_same_thread=False)
+    migrate(conn)
+    conn.commit()
+    store = Store(conn)
+    epoch = store.acquire_writer('test-w01')
+    cfg = settings(tmp_path)
+    policy = HostPolicy(SimpleNamespace(), cfg)
+    runtime = Runtime(store, None, writer_epoch=epoch, resolve_binding=policy.resolve_binding)
+
+    def make_turn(user_id, chat_id, session_id, msg_id):
+        src = SimpleNamespace(platform=SimpleNamespace(value='api_server'), profile='default',
+                              scope_id='tenant', chat_id=chat_id, user_id=user_id, thread_id=None,
+                              profile_route_rejected=False)
+        turn = SimpleNamespace(source=src, inbound_message_id=msg_id, session_id=session_id,
+                               session_key=f'agent:main:api_server:{chat_id}',
+                               user_config={'mimi_orchestration': cfg})
+        return turn, SimpleNamespace(model='gpt-6-astra', session_cwd=str(tmp_path))
+
+    turn_a1, agent_a1 = make_turn('user-a', 'chat-a', 'sess-a1', 'msg-1')
+    turn_a2, agent_a2 = make_turn('user-a', 'chat-a', 'sess-a2', 'msg-2')
+    turn_b1, agent_b1 = make_turn('user-b', 'chat-b', 'sess-b1', 'msg-b1')
+
+    def node(key, goal):
+        return {
+            'node_key': key, 'goal': goal, 'context_refs': [],
+            'result_rule': {'kind': 'native_check', 'name': 'native_summary_equals', 'expected': 'OK'},
+            'execution_profile_ref': 'inherit', 'environment_ref': 'test', 'resource_claims': {'test-slots': 1},
+        }
+
+    async def exercise():
+        svc = GatewayService(runtime, policy, asyncio.get_running_loop(), accepting=True)
+        plan_a = await svc.command('submit_plan', {
+            'request_id': 'req-a', 'decision_revision': 1,
+            'nodes': [node('alpha', 'Task A1'), node('beta', 'Task A2')], 'edges': [],
+        }, turn_a1, agent_a1)
+        plan_b = await svc.command('submit_plan', {
+            'request_id': 'req-b', 'decision_revision': 1,
+            'nodes': [node('secret', 'Scope B Secret')], 'edges': [],
+        }, turn_b1, agent_b1)
+        assert plan_a['outcome'] == 'ACCEPTED' and plan_b['outcome'] == 'ACCEPTED'
+        tid_a1, tid_a2 = plan_a['refs']['alpha'], plan_a['refs']['beta']
+        tid_b1 = plan_b['refs']['secret']
+
+        ver_before = store.version
+        # New session in Scope A discovers Scope A tasks only, read-only
+        listed = await svc.command('list_tasks', {}, turn_a2, agent_a2)
+        assert sorted(t['task_id'] for t in listed['task_tree']) == sorted([tid_a1, tid_a2])
+        assert sorted(t['task_id'] for t in listed['tasks']) == sorted([tid_a1, tid_a2])
+        assert listed['count'] == 2
+        assert tid_b1 not in {t['task_id'] for t in listed['task_tree']}
+        assert store.version == ver_before
+
+        # mimi_status([]) preserves empty contract; extra args on list_tasks rejected
+        assert await svc.command('status', {'task_ids': []}, turn_a2, agent_a2) == []
+        extra_arg = await svc.command('list_tasks', {'scope_ref': 'forged'}, turn_a2, agent_a2)
+        assert extra_arg['outcome'] == 'REJECTED' and extra_arg['waiting_reason'] == 'INVALID_ARGUMENTS'
+
+        # Foreign-scope and unknown task_ids return identical structured REJECTED/SCOPE_MISMATCH
+        foreign_res = await svc.command('status', {'task_ids': [tid_b1]}, turn_a2, agent_a2)
+        unknown_res = await svc.command('status', {'task_ids': ['nonexistent-task-id']}, turn_a2, agent_a2)
+        assert foreign_res['outcome'] == 'REJECTED' and foreign_res['waiting_reason'] == 'SCOPE_MISMATCH'
+        assert foreign_res == unknown_res
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        conn.close()

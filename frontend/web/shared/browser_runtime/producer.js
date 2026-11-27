@@ -36,7 +36,7 @@ export function startBrowserProducer(ctx) {
    if(context.availability!=='available')throw Error('browser_unavailable');
    selected=sid;
    const guarded={};
-   for(const name of ['open','status','takeover','release','renew','input','frame']) guarded[name]=async(...args)=>{
+   for(const name of ['open','status','takeover','release','renew','input','frame','handoffRequest','handoffStatus','handoffResume','handoffCancel','downloads']) guarded[name]=async(...args)=>{
     try {
      if(disposed||token!==epoch||selected!==sid||await capture()!==sid||disposed||token!==epoch)throw Error('browser_session_changed');
     } catch(error) { if(!disposed&&token===epoch)retire(); throw error; }
@@ -54,7 +54,21 @@ export function startBrowserProducer(ctx) {
    };
    guarded.disconnect=(...args)=>port.disconnect(...args);
    if(disposed||token!==epoch)return;
-   setStatus('');emit({browser:guarded,mountBrowser});
+   const mountWithSync=(root,opts={})=>mountBrowser(root,{
+    ...opts,
+    onControlChange:ctrl=>{
+     opts.onControlChange?.(ctrl);
+     if(!disposed && selected===sid){
+      ctx.emit('browser:control-state',{
+       session_id:sid,
+       control_owner:ctrl?.human_takeover_active?'human':'agent',
+       human_takeover_active:Boolean(ctrl?.human_takeover_active),
+       generation:ctrl?.generation ?? null,
+      });
+     }
+    },
+   });
+   setStatus('');emit({browser:guarded,mountBrowser:mountWithSync});
   } catch {if(!disposed&&token===epoch){selected=null;setStatus('unavailable');}}
  }
  const change=p=>{
@@ -62,7 +76,20 @@ export function startBrowserProducer(ctx) {
   if(selected && p?.session_id===selected && validAuth(selected))return;
   retire();void refresh();
  };
- const offs=[ctx.on('chat:session',change),ctx.on('chat:projection',change),ctx.on('shell:view',()=>{retire();void refresh();}),ctx.on('auth:stale',()=>retire()),ctx.on('auth:retired',()=>retire()),ctx.on('auth:restored',()=>{retire();void refresh();})];
+ const onHandoffSettled=p=>{
+  if(disposed)return;
+  if(!selected || (p?.session_id && p.session_id===selected))void refresh();
+ };
+ const offs=[
+  ctx.on('chat:session',change),
+  ctx.on('chat:projection',change),
+  ctx.on('shell:view',()=>{retire();void refresh();}),
+  ctx.on('auth:stale',()=>retire()),
+  ctx.on('auth:retired',()=>retire()),
+  ctx.on('auth:restored',()=>{retire();void refresh();}),
+  ctx.on('browser:handoff-resumed',onHandoffSettled),
+  ctx.on('browser:handoff-cancelled',onHandoffSettled),
+ ];
  void refresh();
  return ()=>{if(disposed)return;retire();disposed=true;offs.forEach(off=>off?.());doc.removeEventListener?.('mimi:language',onLanguage);status.remove();};
 }

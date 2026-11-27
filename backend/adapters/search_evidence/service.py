@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from adapters.capability_contracts import CapabilityResult, strip_model_supplied_bindings
 from .occurrence import (query_digest, continuation_for, validate_continuation,
+                         continuation_visited_digests, cursor_digest, bound_visited_cursor_digests,
                          valid_cursor, occurrence, append_unique)
 from .providers._common import (authorization_error, cancelled, failure,
                                project_candidates, public_scope, timeout_budget)
@@ -63,30 +64,39 @@ class SearchService:
 
         digest = query_digest(question)
         index, cursor = 0, None
+        visited_by_provider = {}
         if continuation is not None:
             try:
                 index, cursor = validate_continuation(continuation, digest=digest,
                                                       mode=mode, providers=self.providers)
+                restored_digests = continuation_visited_digests(continuation)
+                if restored_digests:
+                    visited_by_provider[index] = restored_digests
             except (ValueError, TypeError, KeyError):
                 return failure('search_service', 'invalid_continuation')
         candidates, occurrences, gaps, usage_refs = [], [], [], []
-        seen_occurrences, visited = set(), set()
+        seen_occurrences = set()
         calls = 0
         authorization_needed, incomplete = False, False
         continuation = None
         while index < len(self.providers):
             provider = self.providers[index]
+            seen_digests = visited_by_provider.setdefault(index, [])
             if cancelled(cancel) or calls >= limit:
                 incomplete = True
                 code = 'cancelled' if cancelled(cancel) else 'budget_exhausted'
                 gaps.append({'provider': provider.name, 'code': code})
-                continuation = continuation_for(digest, mode, index, provider.name, cursor)
+                continuation = continuation_for(digest, mode, index, provider.name, cursor,
+                                                visited_cursor_digests=seen_digests)
                 break
-            if (index, cursor) in visited:
+            cur_digest = cursor_digest(cursor)
+            if cur_digest in seen_digests:
                 gaps.append({'provider': provider.name, 'code': 'cursor_repeated'})
                 index, cursor = index + 1, None
                 continue
-            visited.add((index, cursor))
+            seen_digests.append(cur_digest)
+            visited_by_provider[index] = bound_visited_cursor_digests(seen_digests)
+            seen_digests = visited_by_provider[index]
             bindings = deepcopy(trusted_budget)
             bindings.pop('cursor', None)  # only the validated selector can resume a page
             if cursor is not None:
@@ -129,7 +139,7 @@ class SearchService:
                     proposed = reply.data.get('cursor')
                     if not valid_cursor(proposed):
                         gaps.append({'provider': provider.name, 'code': 'cursor_invalid'})
-                    elif proposed is not None and (index, proposed) in visited:
+                    elif proposed is not None and cursor_digest(proposed) in seen_digests:
                         gaps.append({'provider': provider.name, 'code': 'cursor_repeated'})
                     else:
                         next_cursor = proposed
@@ -146,11 +156,13 @@ class SearchService:
                 incomplete = True
                 gaps.append({'provider': provider.name, 'code': 'cancelled'})
                 if index < len(self.providers):
-                    continuation = continuation_for(digest, mode, index, self.providers[index].name, cursor)
+                    continuation = continuation_for(digest, mode, index, self.providers[index].name, cursor,
+                                                    visited_cursor_digests=visited_by_provider.get(index))
                 break
             if mode == 'lookup' and candidates:
                 if index < len(self.providers):
-                    continuation = continuation_for(digest, mode, index, self.providers[index].name, cursor)
+                    continuation = continuation_for(digest, mode, index, self.providers[index].name, cursor,
+                                                    visited_cursor_digests=visited_by_provider.get(index))
                 break
 
         if not candidates and not gaps:

@@ -80,6 +80,7 @@ export function createTasks(http, {emit = () => {}, key = () => crypto.randomUUI
         if (attempt) {
           if (operation !== 'toggle') {
             const item = items.find(row => row.id === id);
+            if (!item) throw new Error('条目已变化，请刷新');
             const next = commandFor(item, operation, value);
             if (JSON.stringify(next) !== attempt.signature) throw new Error('先确认上次操作结果，再修改请求');
           }
@@ -96,6 +97,160 @@ export function createTasks(http, {emit = () => {}, key = () => crypto.randomUUI
       await refresh();
       // Explicit user readback acknowledgement, never invoked by the failed write.
       attempts.delete(id);
+    },
+    clear() {
+      ++generation;
+      items = [];
+      asOf = null;
+      attempts.clear();
+    },
+  };
+}
+
+const CONSOLE_OPS = new Set(['hold', 'resume', 'stop', 'inspect']);
+
+/**
+ * Runtime Console client for Seam-5 (mimi_tasks side-drawer geek console).
+ *
+ * - Lazily fetches authoritative runtime state from `/api/features/mimi_tasks/runtime-console`
+ *   (or `/api/features/workshop_hold_stop/{binding,snapshot,events}` fallback).
+ * - Performs targeted P0 live intervention (`hold`, `resume`, `stop`, `inspect`)
+ *   pinned to one exact `task_id` (and `attempt_id` for `stop`/`inspect`), never
+ *   affecting unrelated workers.
+ * - `dispose()` tears down local UI state only and NEVER sends `stop`/`cancel`
+ *   to background workers.
+ */
+export function createRuntimeConsoleClient(http, {emit = () => {}, key = () => crypto.randomUUID()} = {}) {
+  let snapshot = null, events = [], repoId = null, revision = null, configured = false, reason = null, error = null;
+  let disposed = false, generation = 0;
+  const pending = new Map();
+
+  function state() {
+    return {configured, reason, repoId, revision, snapshot, events, error, pending};
+  }
+
+  function applySnapshot(nextSnap, nextEvents = null, nextRepoId = null) {
+    if (!nextSnap || typeof nextSnap !== 'object') return;
+    snapshot = nextSnap;
+    repoId = nextRepoId ?? nextSnap.repo_id ?? repoId;
+    revision = Number.isInteger(nextSnap.revision) ? nextSnap.revision : revision;
+    configured = true;
+    reason = null;
+    error = null;
+    if (Array.isArray(nextEvents)) events = nextEvents;
+    else if (Array.isArray(nextSnap.events)) events = nextSnap.events;
+    emit('runtime-console:state', state());
+  }
+
+  async function refresh() {
+    if (disposed) return state();
+    const token = ++generation;
+    try {
+      const payload = await http(`${BASE}/runtime-console`);
+      if (disposed || token !== generation) return state();
+      if (payload && payload.configured === false) {
+        configured = false;
+        reason = payload.reason || 'WORKSHOP_UNCONFIGURED';
+        snapshot = null;
+        events = [];
+        repoId = null;
+        revision = null;
+        error = null;
+        emit('runtime-console:state', state());
+        return state();
+      }
+      if (payload && payload.snapshot) {
+        applySnapshot(payload.snapshot, payload.snapshot.events, payload.repo_id);
+        return state();
+      }
+      if (payload && Array.isArray(payload.tasks)) {
+        applySnapshot(payload, payload.events, payload.repo_id);
+        return state();
+      }
+      throw new Error('Invalid runtime console response');
+    } catch (err) {
+      if (disposed || token !== generation) return state();
+      error = err?.message || 'RUNTIME_CONSOLE_UNAVAILABLE';
+      emit('runtime-console:state', state());
+      throw err;
+    }
+  }
+
+  async function intervene(operation, {taskId, attemptId, reason: holdReason} = {}) {
+    if (disposed) throw new Error('Runtime console disposed');
+    if (!CONSOLE_OPS.has(operation)) throw new Error('Unsupported runtime console operation');
+    if (typeof taskId !== 'string' || !taskId.trim() || ['*', 'all'].includes(taskId.trim())) {
+      throw new Error('Explicit task_id required');
+    }
+    const needsAttempt = operation === 'stop' || operation === 'inspect';
+    if (needsAttempt && (typeof attemptId !== 'string' || !attemptId.trim() || ['*', 'all'].includes(attemptId.trim()))) {
+      throw new Error('Explicit attempt_id required');
+    }
+    if (!snapshot || !repoId || !Number.isInteger(revision)) {
+      await refresh();
+    }
+    if (!snapshot || !repoId || !Number.isInteger(revision)) {
+      throw new Error(reason || error || 'WORKSHOP_UNCONFIGURED');
+    }
+    const targetKey = needsAttempt ? attemptId : `task:${taskId}`;
+    if (['preparing', 'sending', 'refreshing'].includes(pending.get(targetKey)?.phase)) {
+      throw new Error('Request already pending for this target');
+    }
+    const body = {
+      repo_id: repoId,
+      task_id: taskId,
+      ...(needsAttempt ? {attempt_id: attemptId} : {}),
+      expected_revision: revision,
+      request_key: key(),
+    };
+    if (operation === 'hold') {
+      body.reason = (typeof holdReason === 'string' && holdReason.trim()) ? holdReason.trim() : 'Runtime console user hold';
+      body.resume_rule = 'manual_after_terminal_and_claims_released';
+    }
+    pending.set(targetKey, {phase: 'sending', operation});
+    emit('runtime-console:state', state());
+    try {
+      const receipt = await http(`/api/features/workshop_hold_stop/${operation}`, {method: 'POST', body});
+      if (disposed) return receipt;
+      pending.set(targetKey, {phase: 'refreshing', operation, state: receipt?.state || 'RECORDED', result: receipt});
+      emit('runtime-console:receipt', {operation, taskId, attemptId: attemptId ?? null, receipt});
+      await refresh().catch(() => {});
+      if (!disposed) {
+        pending.set(targetKey, {phase: 'received', operation, state: receipt?.state || 'RECORDED', result: receipt});
+        emit('runtime-console:state', state());
+      }
+      return receipt;
+    } catch (err) {
+      if (!disposed) {
+        pending.set(targetKey, {phase: 'error', operation, error: err?.message || 'CONTROL_FAILED'});
+        emit('runtime-console:error', {operation, taskId, attemptId: attemptId ?? null, error: err});
+        emit('runtime-console:state', state());
+      }
+      throw err;
+    }
+  }
+
+  return {
+    state,
+    refresh,
+    applySnapshot,
+    intervene,
+    clear() {
+      ++generation;
+      snapshot = null;
+      events = [];
+      repoId = null;
+      revision = null;
+      configured = false;
+      reason = null;
+      error = null;
+      pending.clear();
+    },
+    dispose() {
+      // Closing the UI/client NEVER terminates running background workers.
+      disposed = true;
+      ++generation;
+      pending.clear();
     },
   };
 }

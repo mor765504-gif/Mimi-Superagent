@@ -1,0 +1,106 @@
+{
+  "format": 1,
+  "source_run": 42321589319,
+  "original_artifacts": {
+    "recovery": [
+      13554625278,
+      982861159,
+      "c4238589aafb09c02d2a009111862f143ecf3a68581109475123fc948a99156f"
+    ],
+    "source-cache": [
+      13553187295,
+      987229704,
+      "bfb9699f19d3d2d4bd85a5d94e60e7f76eb8920bd473a6c6be5105981aa875c1"
+    ],
+    "receipt": [
+      13554600346,
+      null,
+      "24be3f6edbe1629d99c2286b8f7de06b94fb8b5ae489fafcabf2cd86d0b430f4"
+    ]
+  },
+  "sources": [
+    {
+      "repository": "mor765504-gif/asli-video-pipeline-workspace",
+      "file": "sources/asli-video-pipeline-workspace.zip",
+      "sha256": "b5642dab6084623b0e44a0e56a45ab5fac7170ffa60dc947e940ef227cdfef87",
+      "bytes": 482004430
+    },
+    {
+      "repository": "mor765504-gif/Jeon-version1",
+      "file": "sources/Jeon-version1.zip",
+      "sha256": "bd1b1bf89265c094ac0efc462531cbf448d015bb8669f985c8d85be335f692f2",
+      "bytes": 344208556
+    },
+    {
+      "repository": "mor765504-gif/Mimi-Superagent",
+      "file": "sources/Mimi-Superagent.zip",
+      "sha256": "eb00838cd3c12712ef0c34c72c9825cd750a264a0e504ba2361668113f5042dd",
+      "bytes": 77705998
+    },
+    {
+      "repository": "mor765504-gif/mimi-ui-integration-lab",
+      "file": "sources/mimi-ui-integration-lab.zip",
+      "sha256": "971e50afc921e2b16e05503a0677861d5524304e09b049a22053891d9632266a",
+      "bytes": 33597910
+    },
+    {
+      "repository": "mor765504-gif/research-agent-v2",
+      "file": "sources/research-agent-v2.zip",
+      "sha256": "20f7f6f791ce37c616340b1313f98b288b4f891bc4cb58a984efe0022adc2ef7",
+      "bytes": 29491598
+    },
+    {
+      "repository": "mor765504-gif/freecast-ios",
+      "file": "sources/freecast-ios.zip",
+      "sha256": "ad7a9b6e0fbdc698e7f0d0d65933140f0269ba865a2707cea63ea5d41aa8970b",
+      "bytes": 9225809
+    },
+    {
+      "repository": "mor765504-gif/mimi-reports",
+      "file": "sources/mimi-reports.zip",
+      "sha256": "4c6294dbe5632b3769e8c519cbeb8e4e3bbca0579cb5e003c0b425a288728f03",
+      "bytes": 10091754
+    },
+    {
+      "repository": "mor765504-gif/school-research-materials",
+      "file": "sources/school-research-materials.zip",
+      "sha256": "74f1acb26fa916d499bb976f80136a3438eade61dc2da93bcb18e713baddaffe",
+      "bytes": 894593
+    },
+    {
+      "repository": "mor765504-gif/2026-11-07-06-24-49",
+      "file": "sources/2026-11-07-06-24-49.zip",
+      "sha256": "33b366464bc59791fcd6d5c0f71eea5c9c71b96c041651f3d360270a6717f5ba",
+      "bytes": 5833
+    }
+  ],
+  "bundle_sha256": "65e537d53cb1fd6d0da4e429753924c0466a9e00ffffda91b0cfcb3e7b7d17f1",
+  "bundle_bytes": 982861001,
+  "parts": [
+    {
+      "file": "bundle/bundle.part-000",
+      "bytes": 268435456,
+      "sha256": "4602fc45b356728b5fd79b16f65aa118cc5cc2c0e8fda6f662fe6bd4aac05b21"
+    },
+    {
+      "file": "bundle/bundle.part-001",
+      "bytes": 268435456,
+      "sha256": "4fe781d2a82324e7c8351b9abee5dc1999f923d057b7b95775087ed083bf47b3"
+    },
+    {
+      "file": "bundle/bundle.part-002",
+      "bytes": 268435456,
+      "sha256": "e5d18698582cd041a29a0ce9e7657c5755330110c125df51375709a098ebdb04"
+    },
+    {
+      "file": "bundle/bundle.part-003",
+      "bytes": 177554633,
+      "sha256": "010cd234e6bb9222493b933a480610271711e0a16293c5f66a4554e032c4c161"
+    }
+  ],
+  "reassemble": "Concatenate bundle.part-000 through bundle.part-003 in order; verify bundle_sha256.",
+  "candidate": "c09f0a9a7f4d0c238aff740e272384240274dfc8",
+  "tree": "0923dac3a383885d40cf6265be3094f1805079ae",
+  "archive_ref_count": 434,
+  "safe_to_delete_sources": false
+}

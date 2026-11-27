@@ -11,6 +11,24 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+_ACK_ONLY_TEXTS = frozenset({
+    '收到', '收到。', '收到!', '收到！', '已收到', '已收到。', '已收到！',
+    '好的，收到', '好的,收到', '好的收到', '收到，正在处理', '收到，处理中',
+    'ack', 'ack_only', 'received',
+})
+
+
+def classify_delivery_body(content, delivery_kind=None):
+    """Classify outbound notification content into empty, ack, or final."""
+    if not isinstance(content, str) or not content.strip():
+        return 'empty'
+    explicit = str(delivery_kind).strip().lower() if delivery_kind is not None else ''
+    if explicit in ('ack', 'ack_only', 'progress'):
+        return 'ack'
+    if ' '.join(content.strip().split()).lower() in _ACK_ONLY_TEXTS:
+        return 'ack'
+    return 'final'
+
 
 class NotificationFence:
     def __init__(self, path):
@@ -85,6 +103,13 @@ class NotificationDelivery:
                     message.get('to') != row['target'] or message.get('dedupe_key') != row['outbox_key'] or
                     message.get('source') != row['source'] or message.get('kind') != 'markdown'):
                 raise PermissionError('notification_intent_changed')
+            body = message.get('body')
+            content = body.get('content') if isinstance(body, dict) else None
+            delivery_class = classify_delivery_body(content, message.get('delivery_kind'))
+            if delivery_class == 'empty':
+                raise ValueError('notification_body_empty')
+            if delivery_class != 'final':
+                raise PermissionError('notification_ack_not_final')
             # The trusted port derives identity and C-A from current host state;
             # it must validate the source/body and binding before returning.
             with self.port(row, message) as decision:
@@ -93,7 +118,7 @@ class NotificationDelivery:
                 if (not notification_allow(args['outbox_id'], request, response) or
                         request['principal']['id'] != row['principal']):
                     raise PermissionError('notification_authority_denied')
-                yield fd, {'request': request, 'response': response}
+                yield fd, {'request': request, 'response': response, 'delivery_kind': 'final'}
 
 
 class NativeNotificationPort:

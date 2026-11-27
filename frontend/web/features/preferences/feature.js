@@ -67,6 +67,18 @@ function paintStatus(ctx) {
     if (!s.current) button.setAttribute('aria-checked', 'mixed');
   });
 }
+const ACTIVE_RUN_STATUSES = new Set(['submitting', 'running', 'stopping']);
+function isRunActive(ctx) {
+  const doc = documentOf(ctx);
+  const toolbarStatus = doc?.querySelector?.('[data-chat-toolbar]')?.dataset?.status;
+  if (toolbarStatus && ACTIVE_RUN_STATUSES.has(toolbarStatus)) return true;
+  const activeNode = doc?.querySelector?.('[data-chat-status="running"],[data-chat-status="submitting"],[data-chat-status="stopping"]');
+  return Boolean(activeNode);
+}
+function shouldRenderPanel(ctx) {
+  const sub = ctx.prototype.get?.('panelSub');
+  return typeof sub !== 'string' || sub === '' || sub === 'settings';
+}
 function project(ctx, current) {
   if (!current || !Number.isInteger(current.version) || current.version < 0 ||
       Object.values(HABITS).some(key => typeof current.values?.[key] !== 'boolean')) {
@@ -76,7 +88,7 @@ function project(ctx, current) {
   if (s.current && current.version < s.current.version) return;
   s.current = current;
   ctx.prototype.get('PREFS').forEach(pref => { if (HABITS[pref.id]) pref.on = current.values[HABITS[pref.id]]; });
-  ctx.prototype.call('renderPanel');
+  if (shouldRenderPanel(ctx)) ctx.prototype.call('renderPanel');
   paintStatus(ctx);
   ctx.emit('preferences:loaded', current);
 }
@@ -106,8 +118,11 @@ export default {
         if (saved !== null && saved !== undefined) ctx.prototype.call('setLayout', key, saved === '1');
       }
     } catch { ctx.ui.toast('布局设置读取失败，将保留当前布局'); }
+    if (!ctx.fixture) {
+      ctx.prototype.get('PREFS').forEach(pref => { if (HABITS[pref.id]) pref.on = false; });
+    }
     ctx.prototype.call('applyCalm');
-    ctx.prototype.call('renderPanel');
+    if (shouldRenderPanel(ctx)) ctx.prototype.call('renderPanel');
     try { await reload(ctx); }
     catch (error) { s.error = error; ctx.ui.toast(error.message); paintStatus(ctx); }
     const Observer = documentOf(ctx).defaultView?.MutationObserver;
@@ -115,10 +130,20 @@ export default {
     observer?.observe(documentOf(ctx).getElementById('p-body') || ctx.root, { childList: true, subtree: true });
     const localeChanged = () => { paintStatus(ctx); const dark = documentOf(ctx).documentElement.dataset.theme === 'dark'; ctx.root.querySelector('[data-act="theme"]')?.setAttribute('aria-label', dark ? say('切到浅色', 'Switch to light theme') : say('切到深色', 'Switch to dark theme')); };
     documentOf(ctx).addEventListener?.('mimi:language', localeChanged);
-    const unsubscribe = ctx.on('preferences:refresh', () => {
-      void reload(ctx).catch(error => { s.error = error; paintStatus(ctx); });
-    });
-    return () => { documentOf(ctx).removeEventListener?.('mimi:language', localeChanged); observer?.disconnect(); unsubscribe(); states.delete(ctx); };
+    const invalidateAuth = code => {
+      s.current = null; s.retry = null; s.error = Object.assign(new Error(say('身份状态需要重新确认', 'Identity requires re-confirmation')), { code });
+      ctx.prototype.get('PREFS').forEach(pref => { if (HABITS[pref.id]) pref.on = false; });
+      if (shouldRenderPanel(ctx)) ctx.prototype.call('renderPanel');
+      paintStatus(ctx);
+    };
+    const unsubs = [
+      ctx.on('preferences:refresh', () => {
+        void reload(ctx).catch(error => { s.error = error; paintStatus(ctx); });
+      }),
+      ctx.on('auth:stale', () => invalidateAuth('AUTH_STALE')),
+      ctx.on('auth:retired', () => invalidateAuth('AUTH_RETIRED')),
+    ];
+    return () => { documentOf(ctx).removeEventListener?.('mimi:language', localeChanged); observer?.disconnect(); unsubs.forEach(fn => fn?.()); states.delete(ctx); };
   },
   actions: {
     async pref(payload, ctx) {
@@ -155,17 +180,25 @@ export default {
       } finally { s.pending = false; paintStatus(ctx); }
     },
     font(payload, ctx) {
-      fontApply(ctx, payload.id ?? payload.args?.[0]); displaySave(ctx); ctx.prototype.call('renderPanel'); paintStatus(ctx);
+      fontApply(ctx, payload.id ?? payload.args?.[0]); displaySave(ctx);
+      if (shouldRenderPanel(ctx)) ctx.prototype.call('renderPanel');
+      paintStatus(ctx);
     },
     theme(payload, ctx) {
       const doc = documentOf(ctx);
-      themeApply(ctx, doc.documentElement.dataset.theme === 'dark' ? '' : 'dark');
+      const nextTheme = doc.documentElement.dataset.theme === 'dark' ? '' : 'dark';
+      themeApply(ctx, nextTheme);
       displaySave(ctx);
-      if (doc.querySelector('.gu-app')) ctx.prototype.call('renderThread');
+      // Preserve live streaming/GenUI DOM during active runs or incremental rendering.
+      if (!ctx.genuiFlags?.incremental_rendering && !isRunActive(ctx) && doc.querySelector('.gu-app')) {
+        ctx.prototype.call('renderThread');
+      }
+      ctx.emit('shell:theme', { theme: nextTheme });
     },
     'roster-toggle'(payload, ctx) {
       ctx.prototype.call('setLayout', 'no-roster', !ctx.root.classList.contains('no-roster'));
       displaySave(ctx);
+      ctx.emit('workspace:layout', { key: 'no-roster', value: ctx.root.classList.contains('no-roster') });
     },
   },
 };

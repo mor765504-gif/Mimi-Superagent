@@ -1,0 +1,1486 @@
+"""VNext17 Seam-4 VM / Sandbox Runtime, Provider Audit, and Honest Capability Probing.
+
+Responsibilities (`deploy/mimi_cli/mimi_vm_runtime.py`):
+1. Read-only audit of host providers (`macos-host`, `lima`, `colima`, `docker`),
+   optional macOS VM tools (`tart`, `lume`, `vfkit`), historical `MTS-1`
+   (`deploy/hermes/terminal-sandbox`), and Hermes terminal backends.
+2. Clear structural separation between historical offline `MTS-1`
+   (`kind="sandbox"`, `capabilities=["shell", "files"]`, `is_full_vm=False`)
+   and full VM providers (`lima`, `colima`, `kind="vm"`).
+3. Unified lifecycle orchestration (`create`, `ready`, `connect`, `stop`,
+   `destroy`, `reap`) wired to `EnvironmentRegistry` with strict per-environment
+   isolation (workspace, handoff, browser profile, leases) and zero silent host fallback.
+4. Honest guest capability probing: a headless Linux container or VM without a
+   desktop session explicitly reports `gui` unsupported rather than faking GUI.
+5. Durable artifact persistence across VM stop/destroy and clean teardown/reaping.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import secrets
+import shutil
+import stat
+import subprocess
+import time
+from typing import Any, Callable, Mapping, Sequence
+
+from .mimi_environment import (
+    CapabilityUnsupportedError,
+    CrossEnvironmentTransferReceipt,
+    EnvironmentBinding,
+    EnvironmentNotFoundError,
+    EnvironmentRegistry,
+    LifecycleTransitionError,
+    SilentHostFallbackError,
+    ToolExecutionContext,
+    make_environment_id,
+    normalize_arch,
+    normalize_os,
+)
+
+
+CommandRunner = Callable[..., subprocess.CompletedProcess[str]]
+
+DEFAULT_TOOL_SEARCH_DIRS = (
+    str(Path.home() / ".local" / "bin"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+)
+
+EGOLITE_DEFAULT_APP = Path("/Applications/ego lite.app")
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    returncode: int
+    stdout: str = ""
+    stderr: str = ""
+
+
+def _default_runner(
+    argv: Sequence[str],
+    *,
+    timeout: float = 10.0,
+    env: Mapping[str, str] | None = None,
+    cwd: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    merged_env = dict(os.environ)
+    if env:
+        merged_env.update(env)
+    return subprocess.run(
+        list(argv),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=merged_env,
+        cwd=cwd,
+        check=False,
+    )
+
+
+def find_host_binary(name: str, *, search_dirs: Sequence[str] = DEFAULT_TOOL_SEARCH_DIRS) -> str | None:
+    """Locate an executable on PATH or standard host directories without mutating PATH."""
+    found = shutil.which(name)
+    if found:
+        return found
+    for directory in search_dirs:
+        candidate = Path(directory) / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _run_probe(
+    argv: Sequence[str],
+    *,
+    runner: CommandRunner = _default_runner,
+    timeout: float = 5.0,
+) -> CommandResult:
+    try:
+        proc = runner(argv, timeout=timeout)
+        return CommandResult(
+            returncode=int(proc.returncode),
+            stdout=str(proc.stdout or ""),
+            stderr=str(proc.stderr or ""),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return CommandResult(returncode=127, stdout="", stderr=str(exc))
+
+
+def probe_guest_capabilities(
+    *,
+    kind: str,
+    provider: str,
+    os_name: str,
+    workspace_root: str,
+    handoff_dir: str,
+    exec_fn: Callable[[str], CommandResult] | None = None,
+    host_browser_app: str | Path | None = EGOLITE_DEFAULT_APP,
+    host_gui_driver: str | None = None,
+) -> tuple[tuple[str, ...], dict[str, dict[str, Any]]]:
+    """Probe and honestly report environment capabilities with evidence.
+
+    Never fakes `gui` or `browser` support when the underlying guest or host lacks it.
+    """
+    norm_os = normalize_os(os_name)
+    caps: list[str] = []
+    details: dict[str, dict[str, Any]] = {}
+
+    # Historical MTS-1 offline sandbox: strictly shell + files, never browser/gui/full VM.
+    if provider == "mts1":
+        shell_ok = True
+        if exec_fn is not None:
+            res = exec_fn("printf ok")
+            shell_ok = res.returncode == 0
+        if shell_ok:
+            caps.append("shell")
+        details["shell"] = {"supported": shell_ok, "reason": "mts1_isolated_bwrap_shell" if shell_ok else "shell_probe_failed"}
+        files_ok = shell_ok
+        if files_ok:
+            caps.append("files")
+        details["files"] = {
+            "supported": files_ok,
+            "reason": "mts1_workspace_inbox_outbox_only" if files_ok else "files_probe_failed",
+        }
+        details["browser"] = {
+            "supported": False,
+            "reason": "mts1_offline_sandbox_excludes_browser",
+        }
+        details["gui"] = {
+            "supported": False,
+            "reason": "mts1_offline_sandbox_excludes_gui",
+        }
+        return tuple(caps), details
+
+    # 1. Shell probe
+    shell_ok = False
+    if exec_fn is not None:
+        shell_probe = exec_fn("printf mimi-shell-ok")
+        shell_ok = shell_probe.returncode == 0 and "mimi-shell-ok" in shell_probe.stdout
+        details["shell"] = {
+            "supported": shell_ok,
+            "reason": "shell_probe_ok" if shell_ok else f"shell_probe_rc_{shell_probe.returncode}",
+        }
+    else:
+        shell_ok = kind == "host"
+        details["shell"] = {
+            "supported": shell_ok,
+            "reason": "host_shell_available" if shell_ok else "no_guest_exec_probe",
+        }
+    if shell_ok:
+        caps.append("shell")
+
+    # 2. Files probe (workspace_root & handoff_dir accessible)
+    ws_ok = Path(workspace_root).is_dir() and os.access(workspace_root, os.R_OK | os.W_OK)
+    ho_ok = Path(handoff_dir).is_dir() and os.access(handoff_dir, os.R_OK | os.W_OK)
+    files_ok = ws_ok and ho_ok
+    if exec_fn is not None and not files_ok:
+        # Guest-internal workspace/handoff paths (e.g. inside container/VM)
+        fprobe = exec_fn(f"test -d {workspace_root!r} -a -w {workspace_root!r} -a -d {handoff_dir!r} -a -w {handoff_dir!r}")
+        files_ok = fprobe.returncode == 0
+    if files_ok:
+        caps.append("files")
+    details["files"] = {
+        "supported": files_ok,
+        "reason": "workspace_and_handoff_writable" if files_ok else "workspace_or_handoff_not_writable",
+    }
+
+    # 3. Browser probe
+    if kind == "host" and norm_os == "darwin":
+        app_path = Path(host_browser_app) if host_browser_app is not None else EGOLITE_DEFAULT_APP
+        browser_ok = app_path.exists()
+        details["browser"] = {
+            "supported": browser_ok,
+            "reason": "egolite_app_present" if browser_ok else "egolite_app_not_found",
+            "app_path": str(app_path),
+        }
+    elif exec_fn is not None:
+        bprobe = exec_fn(
+            "command -v ego-browser || command -v chromium || command -v chromium-browser || "
+            "command -v google-chrome || command -v firefox"
+        )
+        browser_bin = bprobe.stdout.strip().splitlines()[0] if bprobe.returncode == 0 and bprobe.stdout.strip() else ""
+        browser_ok = bool(browser_bin)
+        details["browser"] = {
+            "supported": browser_ok,
+            "reason": "guest_browser_binary_observed" if browser_ok else "no_browser_binary_in_guest",
+            "binary": browser_bin or None,
+        }
+    else:
+        browser_ok = False
+        details["browser"] = {
+            "supported": False,
+            "reason": "browser_unprobed",
+        }
+    if browser_ok:
+        caps.append("browser")
+
+    # 4. GUI probe (strict honesty — never fake GUI in headless Linux VM/container!)
+    if kind == "host" and norm_os == "darwin":
+        driver_bin = host_gui_driver or os.environ.get("HERMES_CUA_DRIVER_CMD") or find_host_binary("cua-driver")
+        gui_ok = bool(driver_bin and Path(driver_bin).exists())
+        details["gui"] = {
+            "supported": gui_ok,
+            "reason": "macos_cua_driver_present" if gui_ok else "cua_driver_missing_on_host",
+            "driver": str(driver_bin) if driver_bin else None,
+        }
+    elif exec_fn is not None and norm_os == "linux":
+        gprobe = exec_fn(
+            'if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || pgrep -x Xorg >/dev/null 2>&1 || '
+            'pgrep -x Xvfb >/dev/null 2>&1 || pgrep -x weston >/dev/null 2>&1; then '
+            'echo "DISPLAY_READY"; else echo "NO_DISPLAY"; fi'
+        )
+        gui_ok = gprobe.returncode == 0 and "DISPLAY_READY" in gprobe.stdout
+        details["gui"] = {
+            "supported": gui_ok,
+            "reason": (
+                "linux_guest_display_server_detected"
+                if gui_ok
+                else f"linux_{kind}_lacks_gui_desktop"
+            ),
+            "probe_stdout": gprobe.stdout.strip(),
+        }
+    elif exec_fn is not None and norm_os == "darwin":
+        gprobe = exec_fn(
+            'if command -v cua-driver >/dev/null 2>&1 && pgrep -x WindowServer >/dev/null 2>&1; '
+            'then echo "DARWIN_GUI_READY"; else echo "NO_DARWIN_GUI"; fi'
+        )
+        gui_ok = gprobe.returncode == 0 and "DARWIN_GUI_READY" in gprobe.stdout
+        details["gui"] = {
+            "supported": gui_ok,
+            "reason": "darwin_guest_gui_ready" if gui_ok else "darwin_guest_missing_gui_or_cua_driver",
+            "probe_stdout": gprobe.stdout.strip(),
+        }
+    else:
+        gui_ok = False
+        details["gui"] = {
+            "supported": False,
+            "reason": "gui_unprobed",
+        }
+    if gui_ok:
+        caps.append("gui")
+
+    return tuple(caps), details
+
+
+def audit_providers(
+    *,
+    runner: CommandRunner = _default_runner,
+    search_dirs: Sequence[str] = DEFAULT_TOOL_SEARCH_DIRS,
+    repo_root: str | Path | None = None,
+    hermes_source: str | Path | None = None,
+    egolite_app_path: str | Path = EGOLITE_DEFAULT_APP,
+) -> dict[str, Any]:
+    """Read-only audit of host VM/sandbox providers, MTS-1, and Hermes backends.
+
+    Never starts daemons, creates VMs, or mutates host state.
+    """
+    host_sys = platform.system().lower()
+    host_os = "darwin" if host_sys == "darwin" else "linux"
+    try:
+        host_arch = normalize_arch(platform.machine())
+    except ValueError:
+        host_arch = platform.machine()
+
+    resolved_repo = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[2]
+    mts1_dir = resolved_repo / "deploy" / "hermes" / "terminal-sandbox"
+
+    providers: dict[str, dict[str, Any]] = {}
+
+    # 1. macos-host
+    egolite_present = Path(egolite_app_path).exists()
+    cua_bin = os.environ.get("HERMES_CUA_DRIVER_CMD") or find_host_binary("cua-driver", search_dirs=search_dirs)
+    host_caps = ["shell", "files"]
+    if egolite_present:
+        host_caps.append("browser")
+    if host_os == "darwin" and cua_bin and Path(cua_bin).exists():
+        host_caps.append("gui")
+    providers["macos-host"] = {
+        "kind": "host",
+        "provider": "macos-host",
+        "is_full_vm": False,
+        "installed": host_os == "darwin",
+        "ready": host_os == "darwin",
+        "os": host_os,
+        "arch": host_arch,
+        "observed_capabilities": host_caps,
+        "egolite_app_present": egolite_present,
+        "cua_driver_path": cua_bin if (cua_bin and Path(cua_bin).exists()) else None,
+        "notes": "Direct host execution; forbidden as silent fallback when a vm/sandbox environment is selected.",
+    }
+
+    # 2. Lima (full VM provider)
+    limactl_bin = find_host_binary("limactl", search_dirs=search_dirs)
+    lima_info: dict[str, Any] = {
+        "kind": "vm",
+        "provider": "lima",
+        "is_full_vm": True,
+        "installed": bool(limactl_bin),
+        "binary": limactl_bin,
+        "version": None,
+        "vm_types": [],
+        "guest_agents": [],
+        "default_video_display": None,
+        "instances": [],
+        "ready": False,
+        "default_guest_gui_supported": False,
+    }
+    if limactl_bin:
+        ver = _run_probe([limactl_bin, "--version"], runner=runner)
+        if ver.returncode == 0:
+            lima_info["version"] = ver.stdout.strip()
+        info_res = _run_probe([limactl_bin, "info"], runner=runner)
+        if info_res.returncode == 0 and info_res.stdout.strip():
+            try:
+                parsed = json.loads(info_res.stdout)
+                lima_info["vm_types"] = list(parsed.get("vmTypes") or [])
+                lima_info["guest_agents"] = sorted((parsed.get("guestAgents") or {}).keys())
+                default_tpl = parsed.get("defaultTemplate") or {}
+                lima_info["default_video_display"] = (default_tpl.get("video") or {}).get("display")
+                lima_info["ready"] = True
+            except json.JSONDecodeError:
+                lima_info["info_parse_error"] = True
+        list_res = _run_probe([limactl_bin, "list", "--json"], runner=runner)
+        if list_res.returncode == 0:
+            instances = []
+            for line in list_res.stdout.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    item = json.loads(line)
+                    instances.append({
+                        "name": item.get("name"),
+                        "status": item.get("status"),
+                        "arch": item.get("arch"),
+                        "vm_type": item.get("vmType"),
+                    })
+                except json.JSONDecodeError:
+                    continue
+            lima_info["instances"] = instances
+        lima_info["notes"] = (
+            "Full VM hypervisor via Apple vz/qemu/krunkit; default Linux template sets video.display='none' "
+            "(headless — GUI unsupported unless an explicit desktop/display server is provisioned)."
+        )
+    providers["lima"] = lima_info
+
+    # 3. Colima (Lima-backed Linux VM + Docker/containerd runtime)
+    colima_bin = find_host_binary("colima", search_dirs=search_dirs)
+    colima_info: dict[str, Any] = {
+        "kind": "vm",
+        "provider": "colima",
+        "is_full_vm": True,
+        "installed": bool(colima_bin),
+        "binary": colima_bin,
+        "version": None,
+        "instances": [],
+        "ready": False,
+        "default_guest_gui_supported": False,
+    }
+    if colima_bin:
+        ver = _run_probe([colima_bin, "version"], runner=runner)
+        if ver.returncode == 0:
+            first_line = (ver.stdout.strip().splitlines() or [""])[0]
+            colima_info["version"] = first_line
+            colima_info["ready"] = True
+        lst = _run_probe([colima_bin, "list", "--json"], runner=runner)
+        if lst.returncode == 0:
+            instances = []
+            for line in lst.stdout.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    item = json.loads(line)
+                    if isinstance(item, dict) and item.get("name"):
+                        instances.append({
+                            "name": item.get("name"),
+                            "status": item.get("status"),
+                            "arch": item.get("arch"),
+                            "runtime": item.get("runtime"),
+                        })
+                except json.JSONDecodeError:
+                    continue
+            colima_info["instances"] = instances
+        colima_info["notes"] = (
+            "Lima-based headless Linux VM for container runtimes; lacks GUI desktop by default."
+        )
+    providers["colima"] = colima_info
+
+    # 4. Docker (container sandbox — NOT a full VM)
+    docker_bin = find_host_binary("docker", search_dirs=search_dirs)
+    docker_info: dict[str, Any] = {
+        "kind": "sandbox",
+        "provider": "docker",
+        "is_full_vm": False,
+        "installed": bool(docker_bin),
+        "binary": docker_bin,
+        "version": None,
+        "daemon_running": False,
+        "ready": False,
+        "default_guest_gui_supported": False,
+    }
+    if docker_bin:
+        ver = _run_probe([docker_bin, "--version"], runner=runner)
+        if ver.returncode == 0:
+            docker_info["version"] = ver.stdout.strip()
+        info = _run_probe([docker_bin, "info", "--format", "{{.ServerVersion}}|{{.OperatingSystem}}|{{.Architecture}}"], runner=runner)
+        if info.returncode == 0 and info.stdout.strip():
+            docker_info["daemon_running"] = True
+            docker_info["ready"] = True
+            docker_info["server_info"] = info.stdout.strip()
+        else:
+            docker_info["daemon_error"] = (info.stderr or info.stdout).strip()[:240]
+        docker_info["notes"] = (
+            "Container isolation sandbox (kind='sandbox', not full VM); requires running daemon (e.g. Colima)."
+        )
+    providers["docker"] = docker_info
+
+    # 5. Historical MTS-1 (offline Linux bubblewrap+SSH terminal sandbox — strictly NOT a full VM)
+    mts1_present = (mts1_dir / "plugin" / "__init__.py").is_file() and (mts1_dir / "launcher.py").is_file()
+    mts1_live_ready = (
+        host_os == "linux"
+        and Path("/home/hermes/.hermes/mimi-sandbox-key").is_file()
+        and Path("/srv/mimi-sandbox").is_dir()
+    )
+    providers["mts1"] = {
+        "kind": "sandbox",
+        "provider": "mts1",
+        "is_full_vm": False,
+        "installed": mts1_present,
+        "ready": mts1_live_ready,
+        "os": "linux",
+        "capabilities": ["shell", "files"],
+        "unsupported_capabilities": ["browser", "gui"],
+        "network_policy": "offline",
+        "source_path": str(mts1_dir),
+        "notes": (
+            "Historical offline Linux terminal isolation (SSH forced-command + bubblewrap --unshare-all, "
+            "no egress, /workspace + /inbox + /outbox). Strictly kind='sandbox', capabilities=['shell','files']; "
+            "never impersonates a full VM."
+        ),
+    }
+
+    # 6. Absent macOS hypervisor helpers explicitly audited
+    absent_vm_tools = {}
+    for tool in ("tart", "lume", "vfkit"):
+        found = find_host_binary(tool, search_dirs=search_dirs)
+        absent_vm_tools[tool] = {"installed": bool(found), "binary": found}
+
+    # 7. Optional Hermes backend audit
+    hermes_audit: dict[str, Any] = {"audited": False}
+    if hermes_source is not None:
+        hpath = Path(hermes_source)
+        backends_file = hpath / "tools" / "terminal_tool_backends.py"
+        if backends_file.is_file():
+            hermes_audit = {
+                "audited": True,
+                "source_path": str(hpath),
+                "builtin_terminal_backends": [
+                    "local",
+                    "docker",
+                    "singularity",
+                    "modal",
+                    "daytona",
+                    "vercel_sandbox",
+                    "ssh",
+                ],
+                "plugin_extension_point": "agent.terminal_env_provider.TerminalEnvironmentProvider",
+                "has_builtin_lima_or_colima": False,
+                "has_builtin_macos_vm": False,
+                "notes": (
+                    "Hermes upstream supports container/cloud/SSH terminal backends plus plugin providers "
+                    "(used by MTS-1 as 'mimi_sandbox'), but has no built-in Lima/Colima/macOS VM lifecycle manager."
+                ),
+            }
+
+    return {
+        "host": {"os": host_os, "arch": host_arch},
+        "providers": providers,
+        "other_vm_tools": absent_vm_tools,
+        "hermes_backends": hermes_audit,
+        "audited_at": time.time(),
+    }
+
+
+# --- Provider Drivers ---
+
+
+class VMProviderDriver:
+    """Base protocol for provider-specific environment lifecycle and execution."""
+
+    provider: str = ""
+    kind: str = ""
+
+    def create(self, binding: EnvironmentBinding, *, options: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def ready_probe(
+        self,
+        binding: EnvironmentBinding,
+    ) -> tuple[str, str, tuple[str, ...], dict[str, dict[str, Any]]]:
+        """Return `(os_name, arch, capabilities, capability_details)` observed from the live guest."""
+        raise NotImplementedError
+
+    def exec_shell(
+        self,
+        binding: EnvironmentBinding,
+        command: str,
+        *,
+        timeout: float = 60.0,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult:
+        raise NotImplementedError
+
+    def stop(self, binding: EnvironmentBinding) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def destroy(self, binding: EnvironmentBinding) -> dict[str, Any]:
+        raise NotImplementedError
+
+
+class HostEnvironmentDriver(VMProviderDriver):
+    """Explicit local host driver (`kind="host"`, `provider="macos-host"`)."""
+
+    provider = "macos-host"
+    kind = "host"
+
+    def __init__(
+        self,
+        *,
+        runner: CommandRunner = _default_runner,
+        egolite_app_path: str | Path = EGOLITE_DEFAULT_APP,
+        cua_driver_path: str | None = None,
+    ) -> None:
+        self._runner = runner
+        self._egolite_app_path = egolite_app_path
+        self._cua_driver_path = cua_driver_path
+
+    def create(self, binding: EnvironmentBinding, *, options: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        Path(binding.workspace_root).mkdir(parents=True, exist_ok=True)
+        Path(binding.handoff_dir).mkdir(parents=True, exist_ok=True)
+        return {"provider_ref": f"host:{binding.node_id}"}
+
+    def ready_probe(
+        self,
+        binding: EnvironmentBinding,
+    ) -> tuple[str, str, tuple[str, ...], dict[str, dict[str, Any]]]:
+        os_name = normalize_os(platform.system())
+        arch = normalize_arch(platform.machine())
+        caps, details = probe_guest_capabilities(
+            kind="host",
+            provider=self.provider,
+            os_name=os_name,
+            workspace_root=binding.workspace_root,
+            handoff_dir=binding.handoff_dir,
+            exec_fn=lambda cmd: self.exec_shell(binding, cmd, timeout=5.0),
+            host_browser_app=self._egolite_app_path,
+            host_gui_driver=self._cua_driver_path,
+        )
+        return os_name, arch, caps, details
+
+    def exec_shell(
+        self,
+        binding: EnvironmentBinding,
+        command: str,
+        *,
+        timeout: float = 60.0,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult:
+        exec_env = {
+            "MIMI_ENVIRONMENT_ID": binding.environment_id,
+            "MIMI_WORKSPACE_ROOT": binding.workspace_root,
+            "MIMI_HANDOFF_DIR": binding.handoff_dir,
+        }
+        if env:
+            exec_env.update(env)
+        proc = self._runner(
+            ["/bin/sh", "-c", command],
+            timeout=timeout,
+            env=exec_env,
+            cwd=binding.workspace_root,
+        )
+        return CommandResult(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
+
+    def stop(self, binding: EnvironmentBinding) -> dict[str, Any]:
+        return {"stopped": True, "provider_ref": binding.provider_ref}
+
+    def destroy(self, binding: EnvironmentBinding) -> dict[str, Any]:
+        return {"destroyed": True, "provider_ref": binding.provider_ref}
+
+
+class LimaVMDriver(VMProviderDriver):
+    """Full VM driver backed by `limactl` (`kind="vm"`, `provider="lima"`)."""
+
+    provider = "lima"
+    kind = "vm"
+
+    def __init__(
+        self,
+        *,
+        binary: str | None = None,
+        runner: CommandRunner = _default_runner,
+        template: str = "template:default",
+        vm_type: str = "vz",
+    ) -> None:
+        self._binary = binary or find_host_binary("limactl") or "limactl"
+        self._runner = runner
+        self._template = template
+        self._vm_type = vm_type
+
+    def _instance_name(self, binding: EnvironmentBinding) -> str:
+        if binding.provider_ref:
+            return binding.provider_ref
+        slug = binding.environment_id.split(":", 2)[-1]
+        return f"mimi-{slug}"[:48]
+
+    def create(self, binding: EnvironmentBinding, *, options: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        opts = dict(options or {})
+        instance = self._instance_name(binding)
+        template = str(opts.get("template") or self._template)
+        vm_type = str(opts.get("vm_type") or self._vm_type)
+        Path(binding.workspace_root).mkdir(parents=True, exist_ok=True)
+        Path(binding.handoff_dir).mkdir(parents=True, exist_ok=True)
+        argv = [
+            self._binary,
+            "start",
+            "--tty=false",
+            f"--name={instance}",
+            f"--vm-type={vm_type}",
+            "--mount-only",
+            f"{binding.workspace_root}:w",
+            "--mount-only",
+            f"{binding.handoff_dir}:w",
+            template,
+        ]
+        res = self._runner(argv, timeout=float(opts.get("create_timeout", 300.0)))
+        if res.returncode != 0:
+            raise RuntimeError(f"limactl start failed ({res.returncode}): {res.stderr.strip()}")
+        return {"provider_ref": instance, "argv": argv}
+
+    def ready_probe(
+        self,
+        binding: EnvironmentBinding,
+    ) -> tuple[str, str, tuple[str, ...], dict[str, dict[str, Any]]]:
+        uname = self.exec_shell(binding, "uname -s && uname -m", timeout=10.0)
+        if uname.returncode != 0:
+            raise RuntimeError(f"Lima guest readiness probe failed ({uname.returncode}): {uname.stderr.strip()}")
+        lines = [ln.strip() for ln in uname.stdout.splitlines() if ln.strip()]
+        os_name = normalize_os(lines[0] if lines else binding.os)
+        arch = normalize_arch(lines[1] if len(lines) > 1 else binding.arch)
+        caps, details = probe_guest_capabilities(
+            kind="vm",
+            provider=self.provider,
+            os_name=os_name,
+            workspace_root=binding.workspace_root,
+            handoff_dir=binding.handoff_dir,
+            exec_fn=lambda cmd: self.exec_shell(binding, cmd, timeout=10.0),
+        )
+        return os_name, arch, caps, details
+
+    def exec_shell(
+        self,
+        binding: EnvironmentBinding,
+        command: str,
+        *,
+        timeout: float = 60.0,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult:
+        instance = self._instance_name(binding)
+        argv = [self._binary, "shell", "--workdir", binding.workspace_root, instance, "--", "/bin/sh", "-c", command]
+        proc = self._runner(argv, timeout=timeout, env=env)
+        return CommandResult(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
+
+    def stop(self, binding: EnvironmentBinding) -> dict[str, Any]:
+        instance = self._instance_name(binding)
+        argv = [self._binary, "stop", instance]
+        res = self._runner(argv, timeout=60.0)
+        if res.returncode != 0:
+            raise RuntimeError(f"limactl stop failed ({res.returncode}): {res.stderr.strip()}")
+        return {"stopped": True, "provider_ref": instance, "argv": argv}
+
+    def destroy(self, binding: EnvironmentBinding) -> dict[str, Any]:
+        instance = self._instance_name(binding)
+        argv = [self._binary, "delete", "--force", instance]
+        res = self._runner(argv, timeout=60.0)
+        if res.returncode != 0:
+            raise RuntimeError(f"limactl delete failed ({res.returncode}): {res.stderr.strip()}")
+        return {"destroyed": True, "provider_ref": instance, "argv": argv}
+
+
+class ColimaVMDriver(VMProviderDriver):
+    """Full VM driver backed by `colima` (`kind="vm"`, `provider="colima"`)."""
+
+    provider = "colima"
+    kind = "vm"
+
+    def __init__(
+        self,
+        *,
+        binary: str | None = None,
+        runner: CommandRunner = _default_runner,
+    ) -> None:
+        self._binary = binary or find_host_binary("colima") or "colima"
+        self._runner = runner
+
+    def _profile_name(self, binding: EnvironmentBinding) -> str:
+        if binding.provider_ref:
+            return binding.provider_ref
+        slug = binding.environment_id.split(":", 2)[-1]
+        return f"mimi-{slug}"[:48]
+
+    def create(self, binding: EnvironmentBinding, *, options: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        opts = dict(options or {})
+        profile = self._profile_name(binding)
+        Path(binding.workspace_root).mkdir(parents=True, exist_ok=True)
+        Path(binding.handoff_dir).mkdir(parents=True, exist_ok=True)
+        argv = [
+            self._binary,
+            "start",
+            "--profile",
+            profile,
+            "--cpu",
+            str(opts.get("cpu", 2)),
+            "--memory",
+            str(opts.get("memory", 2)),
+            "--mount",
+            f"{binding.workspace_root}:w",
+            "--mount",
+            f"{binding.handoff_dir}:w",
+        ]
+        res = self._runner(argv, timeout=float(opts.get("create_timeout", 300.0)))
+        if res.returncode != 0:
+            raise RuntimeError(f"colima start failed ({res.returncode}): {res.stderr.strip()}")
+        return {"provider_ref": profile, "argv": argv}
+
+    def ready_probe(
+        self,
+        binding: EnvironmentBinding,
+    ) -> tuple[str, str, tuple[str, ...], dict[str, dict[str, Any]]]:
+        uname = self.exec_shell(binding, "uname -s && uname -m", timeout=10.0)
+        if uname.returncode != 0:
+            raise RuntimeError(f"Colima guest readiness probe failed ({uname.returncode}): {uname.stderr.strip()}")
+        lines = [ln.strip() for ln in uname.stdout.splitlines() if ln.strip()]
+        os_name = normalize_os(lines[0] if lines else "linux")
+        arch = normalize_arch(lines[1] if len(lines) > 1 else binding.arch)
+        caps, details = probe_guest_capabilities(
+            kind="vm",
+            provider=self.provider,
+            os_name=os_name,
+            workspace_root=binding.workspace_root,
+            handoff_dir=binding.handoff_dir,
+            exec_fn=lambda cmd: self.exec_shell(binding, cmd, timeout=10.0),
+        )
+        return os_name, arch, caps, details
+
+    def exec_shell(
+        self,
+        binding: EnvironmentBinding,
+        command: str,
+        *,
+        timeout: float = 60.0,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult:
+        profile = self._profile_name(binding)
+        argv = [self._binary, "ssh", "--profile", profile, "--", "/bin/sh", "-c", command]
+        proc = self._runner(argv, timeout=timeout, env=env)
+        return CommandResult(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
+
+    def stop(self, binding: EnvironmentBinding) -> dict[str, Any]:
+        profile = self._profile_name(binding)
+        argv = [self._binary, "stop", "--profile", profile]
+        res = self._runner(argv, timeout=60.0)
+        if res.returncode != 0:
+            raise RuntimeError(f"colima stop failed ({res.returncode}): {res.stderr.strip()}")
+        return {"stopped": True, "provider_ref": profile, "argv": argv}
+
+    def destroy(self, binding: EnvironmentBinding) -> dict[str, Any]:
+        profile = self._profile_name(binding)
+        argv = [self._binary, "delete", "--profile", profile, "--force"]
+        res = self._runner(argv, timeout=60.0)
+        if res.returncode != 0:
+            raise RuntimeError(f"colima delete failed ({res.returncode}): {res.stderr.strip()}")
+        return {"destroyed": True, "provider_ref": profile, "argv": argv}
+
+
+class DockerSandboxDriver(VMProviderDriver):
+    """Hardened container sandbox driver (`kind="sandbox"`, `provider="docker"`)."""
+
+    provider = "docker"
+    kind = "sandbox"
+
+    def __init__(
+        self,
+        *,
+        binary: str | None = None,
+        runner: CommandRunner = _default_runner,
+        image: str = "ubuntu:24.04",
+    ) -> None:
+        self._binary = binary or find_host_binary("docker") or "docker"
+        self._runner = runner
+        self._image = image
+
+    def _container_name(self, binding: EnvironmentBinding) -> str:
+        if binding.provider_ref:
+            return binding.provider_ref
+        slug = binding.environment_id.split(":", 2)[-1]
+        return f"mimi-sbx-{slug}"[:60]
+
+    def create(self, binding: EnvironmentBinding, *, options: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        opts = dict(options or {})
+        name = self._container_name(binding)
+        image = str(opts.get("image") or self._image)
+        Path(binding.workspace_root).mkdir(parents=True, exist_ok=True)
+        Path(binding.handoff_dir).mkdir(parents=True, exist_ok=True)
+        argv = [
+            self._binary,
+            "run",
+            "-d",
+            "--name",
+            name,
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--label",
+            f"mimi.environment_id={binding.environment_id}",
+            "--label",
+            f"mimi.session_id={binding.session_id}",
+            "-v",
+            f"{binding.workspace_root}:/workspace:rw",
+            "-v",
+            f"{binding.handoff_dir}:/handoff:rw",
+            "-w",
+            "/workspace",
+        ]
+        if binding.network_policy == "offline":
+            argv.extend(["--network", "none"])
+        argv.extend([image, "sleep", "infinity"])
+        res = self._runner(argv, timeout=float(opts.get("create_timeout", 60.0)))
+        if res.returncode != 0:
+            raise RuntimeError(f"docker run failed ({res.returncode}): {res.stderr.strip()}")
+        return {"provider_ref": name, "argv": argv}
+
+    def ready_probe(
+        self,
+        binding: EnvironmentBinding,
+    ) -> tuple[str, str, tuple[str, ...], dict[str, dict[str, Any]]]:
+        uname = self.exec_shell(binding, "uname -s && uname -m", timeout=10.0)
+        if uname.returncode != 0:
+            raise RuntimeError(f"Docker container readiness probe failed ({uname.returncode}): {uname.stderr.strip()}")
+        lines = [ln.strip() for ln in uname.stdout.splitlines() if ln.strip()]
+        os_name = normalize_os(lines[0] if lines else "linux")
+        arch = normalize_arch(lines[1] if len(lines) > 1 else binding.arch)
+        caps, details = probe_guest_capabilities(
+            kind="sandbox",
+            provider=self.provider,
+            os_name=os_name,
+            workspace_root=binding.workspace_root,
+            handoff_dir=binding.handoff_dir,
+            exec_fn=lambda cmd: self.exec_shell(binding, cmd, timeout=10.0),
+        )
+        return os_name, arch, caps, details
+
+    def exec_shell(
+        self,
+        binding: EnvironmentBinding,
+        command: str,
+        *,
+        timeout: float = 60.0,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult:
+        name = self._container_name(binding)
+        argv = [self._binary, "exec", name, "/bin/sh", "-c", command]
+        proc = self._runner(argv, timeout=timeout, env=env)
+        return CommandResult(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
+
+    def stop(self, binding: EnvironmentBinding) -> dict[str, Any]:
+        name = self._container_name(binding)
+        argv = [self._binary, "stop", name]
+        res = self._runner(argv, timeout=30.0)
+        if res.returncode != 0:
+            raise RuntimeError(f"docker stop failed ({res.returncode}): {res.stderr.strip()}")
+        return {"stopped": True, "provider_ref": name, "argv": argv}
+
+    def destroy(self, binding: EnvironmentBinding) -> dict[str, Any]:
+        name = self._container_name(binding)
+        argv = [self._binary, "rm", "-f", name]
+        res = self._runner(argv, timeout=30.0)
+        if res.returncode != 0:
+            raise RuntimeError(f"docker rm failed ({res.returncode}): {res.stderr.strip()}")
+        return {"destroyed": True, "provider_ref": name, "argv": argv}
+
+
+class MTS1SandboxDriver(VMProviderDriver):
+    """Adapter for historical offline MTS-1 terminal sandbox (`kind="sandbox"`, `provider="mts1"`).
+
+    Strictly preserves MTS-1's offline boundary and `capabilities=("shell", "files")`.
+    Never impersonates a full VM and never exposes `browser` or `gui`.
+    """
+
+    provider = "mts1"
+    kind = "sandbox"
+
+    def __init__(self, *, runner: CommandRunner | None = None) -> None:
+        self._runner = runner
+
+    def create(self, binding: EnvironmentBinding, *, options: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        if binding.kind != "sandbox":
+            raise ValueError("MTS-1 driver strictly requires kind='sandbox'")
+        return {"provider_ref": "mts1:default", "network_policy": "offline"}
+
+    def ready_probe(
+        self,
+        binding: EnvironmentBinding,
+    ) -> tuple[str, str, tuple[str, ...], dict[str, dict[str, Any]]]:
+        caps, details = probe_guest_capabilities(
+            kind="sandbox",
+            provider="mts1",
+            os_name="linux",
+            workspace_root=binding.workspace_root,
+            handoff_dir=binding.handoff_dir,
+            exec_fn=(lambda cmd: self.exec_shell(binding, cmd, timeout=5.0)) if self._runner else None,
+        )
+        return "linux", binding.arch, caps, details
+
+    def exec_shell(
+        self,
+        binding: EnvironmentBinding,
+        command: str,
+        *,
+        timeout: float = 60.0,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult:
+        if self._runner is None:
+            raise RuntimeError("MTS-1 live execution requires Linux host sshd/bubblewrap launcher")
+        proc = self._runner(["mts1", "run", command], timeout=timeout, env=env)
+        return CommandResult(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
+
+    def stop(self, binding: EnvironmentBinding) -> dict[str, Any]:
+        return {"stopped": True, "provider_ref": "mts1:default"}
+
+    def destroy(self, binding: EnvironmentBinding) -> dict[str, Any]:
+        return {"destroyed": True, "provider_ref": "mts1:default"}
+
+
+# --- Unified VM / Environment Runtime Orchestrator ---
+
+
+def _safe_child_path(root: Path, relative_path: str) -> Path:
+    if not isinstance(relative_path, str) or not relative_path.strip():
+        raise ValueError("relative_path must be a non-empty string")
+    rel = Path(relative_path)
+    if rel.is_absolute() or ".." in rel.parts or not rel.parts:
+        raise ValueError(f"Unsafe relative path: {relative_path!r}")
+    resolved_root = root.resolve()
+    current = resolved_root
+    for part in rel.parts:
+        candidate = current / part
+        if candidate.is_symlink():
+            raise ValueError(f"Symlink component rejected: {relative_path!r}")
+        current = candidate
+    resolved = current.resolve()
+    try:
+        resolved.relative_to(resolved_root)
+    except ValueError as exc:
+        raise ValueError(f"Path escapes environment root {resolved_root}: {relative_path!r}") from exc
+    return resolved
+
+
+def _write_atomic(path: Path, data: bytes) -> tuple[str, int]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    digest = hashlib.sha256(data).hexdigest()
+    return digest, len(data)
+
+
+def _read_regular_bytes(path: Path) -> tuple[bytes, str]:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(path), flags)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"Not a regular file: {path}")
+        with os.fdopen(fd, "rb", closefd=True) as fh:
+            data = fh.read()
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    return data, hashlib.sha256(data).hexdigest()
+
+
+class MimiVMRuntime:
+    """Unified VM & sandbox runtime orchestrator enforcing Seam-4 isolation."""
+
+    def __init__(
+        self,
+        *,
+        base_dir: str | Path,
+        registry: EnvironmentRegistry | None = None,
+        drivers: Mapping[str, VMProviderDriver] | None = None,
+        gui_executor: Callable[[ToolExecutionContext, dict[str, Any]], dict[str, Any]] | None = None,
+    ) -> None:
+        self.base_dir = Path(base_dir).resolve()
+        self.base_dir.mkdir(parents=True, exist_ok=True)
+        self.artifacts_archive_dir = self.base_dir / "persisted-artifacts"
+        self.artifacts_archive_dir.mkdir(parents=True, exist_ok=True)
+        self.registry = registry or EnvironmentRegistry(state_path=self.base_dir / "environment_registry.json")
+        self._drivers: dict[str, VMProviderDriver] = {
+            "macos-host": HostEnvironmentDriver(),
+            "lima": LimaVMDriver(),
+            "colima": ColimaVMDriver(),
+            "docker": DockerSandboxDriver(),
+            "mts1": MTS1SandboxDriver(),
+        }
+        if drivers:
+            self._drivers.update(drivers)
+        self._gui_executor = gui_executor
+
+    def _driver_for(self, provider: str) -> VMProviderDriver:
+        driver = self._drivers.get(provider)
+        if driver is None:
+            raise ValueError(f"No driver registered for provider {provider!r}")
+        return driver
+
+    def _env_root(self, environment_id: str) -> Path:
+        slug = environment_id.replace(":", "_")
+        return self.base_dir / "envs" / slug
+
+    def browser_profile_dir(self, environment_id: str) -> Path:
+        """Isolated per-environment browser profile directory (consumed by W09 EgoLite)."""
+        env_root = self._env_root(environment_id)
+        profile_dir = env_root / "browser_profile"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        return profile_dir
+
+    # --- Lifecycle: create -> ready -> connect -> stop -> destroy -> reap ---
+
+    def create_environment(
+        self,
+        *,
+        kind: str,
+        provider: str,
+        session_id: str,
+        node_id: str = "node:local",
+        stable_id: str | None = None,
+        os_name: str | None = None,
+        arch: str | None = None,
+        network_policy: str | None = None,
+        lease_ttl_seconds: float | None = 1800.0,
+        options: Mapping[str, Any] | None = None,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> EnvironmentBinding:
+        env_id = make_environment_id(kind, stable_id)
+        env_root = self._env_root(env_id)
+        workspace_root = env_root / "workspace"
+        handoff_dir = env_root / "handoff"
+        browser_profile = env_root / "browser_profile"
+
+        if provider == "mts1":
+            resolved_os = "linux"
+            resolved_net = "offline"
+        else:
+            resolved_os = os_name or ("darwin" if provider == "macos-host" else "linux")
+            resolved_net = network_policy or ("host-shared" if kind == "host" else "isolated")
+        resolved_arch = arch or normalize_arch(platform.machine())
+
+        for d in (env_root, workspace_root, handoff_dir, browser_profile):
+            d.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(d, 0o700)
+            except OSError:
+                pass
+
+        binding = self.registry.create(
+            kind=kind,
+            provider=provider,
+            os_name=resolved_os,
+            arch=resolved_arch,
+            session_id=session_id,
+            workspace_root=str(workspace_root),
+            handoff_dir=str(handoff_dir),
+            node_id=node_id,
+            environment_id=env_id,
+            network_policy=resolved_net,
+            lease_ttl_seconds=lease_ttl_seconds,
+            metadata={
+                **dict(metadata or {}),
+                "browser_profile_dir": str(browser_profile),
+                "env_root": str(env_root),
+            },
+        )
+        driver = self._driver_for(provider)
+        try:
+            create_info = driver.create(binding, options=options)
+            provider_ref = create_info.get("provider_ref")
+            if provider_ref:
+                binding = self.registry.set_provider_ref(env_id, str(provider_ref))
+        except Exception as exc:
+            self.registry.mark_error(env_id, str(exc))
+            raise
+        return binding
+
+    def ready_environment(self, environment_id: str) -> EnvironmentBinding:
+        binding = self.registry.get(environment_id)
+        if binding is None:
+            raise EnvironmentNotFoundError(f"Unknown environment_id: {environment_id!r}", environment_id=environment_id)
+        driver = self._driver_for(binding.provider)
+        try:
+            os_name, arch, capabilities, cap_details = driver.ready_probe(binding)
+        except Exception as exc:
+            self.registry.mark_error(environment_id, str(exc))
+            raise
+        return self.registry.ready(
+            environment_id,
+            os_name=os_name,
+            arch=arch,
+            capabilities=capabilities,
+            capability_details=cap_details,
+        )
+
+    def connect_environment(
+        self,
+        environment_id: str,
+        *,
+        scope_id: str,
+        session_id: str | None = None,
+        lease_ttl_seconds: float | None = None,
+        allow_switch: bool = False,
+        switch_reason: str = "explicit_connect",
+        actor: str = "system",
+    ) -> EnvironmentBinding:
+        return self.registry.connect(
+            environment_id,
+            session_id=session_id,
+            scope_id=scope_id,
+            lease_ttl_seconds=lease_ttl_seconds,
+            allow_switch=allow_switch,
+            switch_reason=switch_reason,
+            actor=actor,
+        )
+
+    def stop_environment(self, environment_id: str) -> EnvironmentBinding:
+        binding = self.registry.get(environment_id)
+        if binding is None:
+            raise EnvironmentNotFoundError(f"Unknown environment_id: {environment_id!r}", environment_id=environment_id)
+        if binding.lifecycle_state == "destroyed":
+            raise LifecycleTransitionError(
+                f"Cannot stop destroyed environment {environment_id!r}",
+                environment_id=environment_id,
+            )
+        driver = self._driver_for(binding.provider)
+        driver.stop(binding)
+        return self.registry.stop(environment_id)
+
+    def _archive_handoff_artifacts(self, binding: EnvironmentBinding) -> list[dict[str, Any]]:
+        handoff = Path(binding.handoff_dir)
+        if not handoff.is_dir():
+            return []
+        archive_env_dir = self.artifacts_archive_dir / binding.environment_id.replace(":", "_")
+        archived: list[dict[str, Any]] = []
+        for item in sorted(handoff.rglob("*")):
+            if item.is_symlink() or not item.is_file():
+                continue
+            rel = item.relative_to(handoff)
+            data, digest = _read_regular_bytes(item)
+            dest = archive_env_dir / rel
+            written_sha, size = _write_atomic(dest, data)
+            archived.append({
+                "relative_path": str(rel),
+                "archived_path": str(dest),
+                "sha256": written_sha,
+                "size_bytes": size,
+                "source_environment_id": binding.environment_id,
+            })
+        if archived:
+            manifest_path = archive_env_dir / "manifest.json"
+            _write_atomic(
+                manifest_path,
+                json.dumps(
+                    {
+                        "environment_id": binding.environment_id,
+                        "provider": binding.provider,
+                        "archived_at": time.time(),
+                        "artifacts": archived,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                ).encode("utf-8"),
+            )
+        return archived
+
+    def destroy_environment(
+        self,
+        environment_id: str,
+        *,
+        preserve_artifacts: bool = True,
+        cleanup_dirs: bool = True,
+    ) -> dict[str, Any]:
+        binding = self.registry.get(environment_id)
+        if binding is None:
+            raise EnvironmentNotFoundError(f"Unknown environment_id: {environment_id!r}", environment_id=environment_id)
+        driver = self._driver_for(binding.provider)
+        archived_artifacts: list[dict[str, Any]] = []
+        if preserve_artifacts:
+            archived_artifacts = self._archive_handoff_artifacts(binding)
+        driver.destroy(binding)
+        destroyed = self.registry.destroy(environment_id)
+        env_root = self._env_root(environment_id)
+        dirs_removed = False
+        if cleanup_dirs and env_root.exists():
+            shutil.rmtree(env_root)
+            dirs_removed = True
+        return {
+            "environment_id": environment_id,
+            "lifecycle_state": destroyed.lifecycle_state,
+            "preserve_artifacts": preserve_artifacts,
+            "archived_artifacts": archived_artifacts,
+            "dirs_removed": dirs_removed,
+        }
+
+    def reap_environments(
+        self,
+        *,
+        now: float | None = None,
+        reap_stopped: bool = False,
+        reap_errors: bool = True,
+        preserve_artifacts: bool = True,
+        cleanup_dirs: bool = True,
+    ) -> list[dict[str, Any]]:
+        current = time.time() if now is None else now
+        candidates: list[tuple[EnvironmentBinding, str]] = []
+        for binding in self.registry.list_bindings(include_destroyed=False):
+            if binding.is_lease_expired(now=current):
+                candidates.append((binding, "lease_expired"))
+            elif reap_errors and binding.lifecycle_state == "error":
+                candidates.append((binding, "error_state"))
+            elif reap_stopped and binding.lifecycle_state == "stopped":
+                candidates.append((binding, "stopped_reaped"))
+
+        receipts: list[dict[str, Any]] = []
+        for binding, reason in candidates:
+            result = self.destroy_environment(
+                binding.environment_id,
+                preserve_artifacts=preserve_artifacts,
+                cleanup_dirs=cleanup_dirs,
+            )
+            result["reason"] = reason
+            result["reaped_at"] = current
+            receipts.append(result)
+        return receipts
+
+    # --- Bound Execution Across Shell, Files, Browser, and GUI ---
+
+    def execute_shell(
+        self,
+        scope_id: str,
+        command: str,
+        *,
+        environment_id: str | None = None,
+        lease_id: str | None = None,
+        allow_host_fallback: bool = False,
+        timeout: float = 60.0,
+        env: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        ctx = self.registry.assert_tool_binding(
+            scope_id=scope_id,
+            capability="shell",
+            environment_id=environment_id,
+            lease_id=lease_id,
+            allow_host_fallback=allow_host_fallback,
+        )
+        binding = self.registry.get(ctx.environment_id)
+        assert binding is not None
+        driver = self._driver_for(binding.provider)
+        result = driver.exec_shell(binding, command, timeout=timeout, env=env)
+        return {
+            "status": "ok" if result.returncode == 0 else "error",
+            "returncode": result.returncode,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+            "binding": ctx.to_dict(),
+        }
+
+    def write_file(
+        self,
+        scope_id: str,
+        relative_path: str,
+        content: bytes | str,
+        *,
+        area: str = "workspace",
+        environment_id: str | None = None,
+        lease_id: str | None = None,
+        allow_host_fallback: bool = False,
+    ) -> dict[str, Any]:
+        if area not in ("workspace", "handoff"):
+            raise ValueError(f"area must be 'workspace' or 'handoff', got {area!r}")
+        ctx = self.registry.assert_tool_binding(
+            scope_id=scope_id,
+            capability="files",
+            environment_id=environment_id,
+            lease_id=lease_id,
+            allow_host_fallback=allow_host_fallback,
+        )
+        root = Path(ctx.workspace_root if area == "workspace" else ctx.handoff_dir)
+        target = _safe_child_path(root, relative_path)
+        raw = content.encode("utf-8") if isinstance(content, str) else bytes(content)
+        sha256, size = _write_atomic(target, raw)
+        return {
+            "status": "ok",
+            "path": str(target),
+            "relative_path": relative_path,
+            "area": area,
+            "sha256": sha256,
+            "size_bytes": size,
+            "binding": ctx.to_dict(),
+        }
+
+    def read_file(
+        self,
+        scope_id: str,
+        relative_path: str,
+        *,
+        area: str = "workspace",
+        environment_id: str | None = None,
+        lease_id: str | None = None,
+        allow_host_fallback: bool = False,
+    ) -> dict[str, Any]:
+        if area not in ("workspace", "handoff"):
+            raise ValueError(f"area must be 'workspace' or 'handoff', got {area!r}")
+        ctx = self.registry.assert_tool_binding(
+            scope_id=scope_id,
+            capability="files",
+            environment_id=environment_id,
+            lease_id=lease_id,
+            allow_host_fallback=allow_host_fallback,
+        )
+        root = Path(ctx.workspace_root if area == "workspace" else ctx.handoff_dir)
+        target = _safe_child_path(root, relative_path)
+        data, sha256 = _read_regular_bytes(target)
+        return {
+            "status": "ok",
+            "path": str(target),
+            "relative_path": relative_path,
+            "area": area,
+            "data": data,
+            "sha256": sha256,
+            "size_bytes": len(data),
+            "binding": ctx.to_dict(),
+        }
+
+    def record_browser_download(
+        self,
+        scope_id: str,
+        filename: str,
+        content: bytes,
+        *,
+        source_url: str = "",
+        environment_id: str | None = None,
+        lease_id: str | None = None,
+        allow_host_fallback: bool = False,
+    ) -> dict[str, Any]:
+        """Store a browser download into the bound environment's `handoff_dir`."""
+        ctx = self.registry.assert_tool_binding(
+            scope_id=scope_id,
+            capability="browser",
+            environment_id=environment_id,
+            lease_id=lease_id,
+            allow_host_fallback=allow_host_fallback,
+        )
+        target = _safe_child_path(Path(ctx.handoff_dir), filename)
+        sha256, size = _write_atomic(target, bytes(content))
+        return {
+            "status": "ok",
+            "path": str(target),
+            "filename": filename,
+            "source_url": source_url,
+            "sha256": sha256,
+            "size_bytes": size,
+            "browser_profile_dir": str(self.browser_profile_dir(ctx.environment_id)),
+            "binding": ctx.to_dict(),
+        }
+
+    def dispatch_gui_action(
+        self,
+        scope_id: str,
+        action: Mapping[str, Any],
+        *,
+        environment_id: str | None = None,
+        lease_id: str | None = None,
+        allow_host_fallback: bool = False,
+    ) -> dict[str, Any]:
+        """Execute a GUI action strictly inside the selected environment with surface locking.
+
+        Raises `CapabilityUnsupportedError` if the environment lacks GUI support, and
+        `SilentHostFallbackError` if host fallback is attempted.
+        """
+        ctx = self.registry.assert_tool_binding(
+            scope_id=scope_id,
+            capability="gui",
+            environment_id=environment_id,
+            lease_id=lease_id,
+            allow_host_fallback=allow_host_fallback,
+        )
+        lock = self.registry.acquire_surface_lock(
+            ctx.environment_id,
+            "gui",
+            owner_id=scope_id,
+            lease_id=ctx.lease_id,
+        )
+        try:
+            if self._gui_executor is None:
+                raise CapabilityUnsupportedError(
+                    f"No GUI driver executor wired for environment {ctx.environment_id!r}",
+                    environment_id=ctx.environment_id,
+                    details={"capability": "gui", "reason": "gui_executor_not_wired"},
+                )
+            outcome = self._gui_executor(ctx, dict(action))
+            return {
+                "status": "ok",
+                "result": dict(outcome),
+                "surface_lock": lock,
+                "binding": ctx.to_dict(),
+            }
+        finally:
+            self.registry.release_surface_lock(ctx.environment_id, "gui", owner_id=scope_id)
+
+    def transfer_artifact(
+        self,
+        *,
+        source_environment_id: str,
+        target_environment_id: str,
+        relative_path: str,
+        source_area: str = "handoff",
+        dest_name: str | None = None,
+        reason: str = "explicit_artifact_handoff",
+        actor: str = "system",
+    ) -> CrossEnvironmentTransferReceipt:
+        return self.registry.transfer_artifact(
+            source_environment_id=source_environment_id,
+            target_environment_id=target_environment_id,
+            relative_path=relative_path,
+            source_area=source_area,
+            dest_name=dest_name,
+            reason=reason,
+            actor=actor,
+        )

@@ -1,0 +1,420 @@
+{
+  "schema_version": "v17p-w01-license-audit/1",
+  "audit_date": "2026-11-27",
+  "workstream": "V17P-W01",
+  "acceptance_gate": "P01",
+  "policy": {
+    "allowed_runtime_licenses": ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "CC0-1.0"],
+    "requires_explicit_review": ["BlueOak-1.0.0", "MPL-2.0", "SEE LICENSE IN LICENSE"],
+    "disallowed_in_mimi_runtime": ["GPL-2.0", "GPL-3.0", "AGPL-3.0", "LGPL-3.0-only", "PROPRIETARY", "UNKNOWN"]
+  },
+  "overall_status": "PASS_MINIMAL_CLOSURE",
+  "summary": {
+    "minimal_runtime_closure_tiers": ["tier0_core_host", "tier1_market_and_compat", "tier2_yaml_and_search", "tier3_mcp_sdk"],
+    "minimal_runtime_incompatible_count": 0,
+    "minimal_runtime_missing_license_count": 0,
+    "flagged_excluded_or_test_only_count": 6
+  },
+  "dsh_upstream_sources": [
+    {
+      "name": "deepseek-ai/deepseek-harness (root)",
+      "commit": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+      "version": "0.2.3-alpha.2",
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "license_sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+      "notice_obligation": "Retain Copyright (c) 2026 DeepSeek MIT notice with extracted/copied source and in W12 distribution NOTICE/SBOM.",
+      "status": "APPROVED"
+    },
+    {
+      "name": "@deepseek-ai/cosmokit (vendor/cosmokit)",
+      "upstream_origin": "https://github.com/shigma/cosmokit@02e691c5aa7f37f6e0b1cee7ee8f4a21c2e34507",
+      "version": "1.10.0-alpha.1",
+      "license": "MIT",
+      "license_file": "vendor/cosmokit/LICENSE",
+      "license_sha256": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+      "notice_obligation": "Preserve upstream MIT LICENSE alongside vendored copy.",
+      "status": "APPROVED"
+    },
+    {
+      "name": "@deepseek-ai/schemastery (vendor/schemastery)",
+      "upstream_origin": "https://github.com/shigma/schemastery@cf0b7e5481d0e31d10cdc30bc45c09366c332f27",
+      "version": "3.20.0-alpha.1",
+      "license": "MIT",
+      "license_file": "vendor/schemastery/LICENSE",
+      "license_sha256": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+      "notice_obligation": "Preserve upstream MIT LICENSE alongside vendored copy.",
+      "status": "APPROVED"
+    },
+    {
+      "name": "@deepseek-ai/cordis (vendor/cordis)",
+      "upstream_origin": "https://github.com/cordiverse/cordis@01b396240ce47cf2779c40af9bc445bb748fe112",
+      "version": "4.2.0-alpha.1",
+      "license": "MIT",
+      "license_file": "vendor/cordis/LICENSE",
+      "license_sha256": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+      "notice_obligation": "Preserve upstream MIT LICENSE alongside vendored copy.",
+      "status": "APPROVED"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-timer (vendor/timer)",
+      "upstream_origin": "https://github.com/cordiverse/cordis@01b396240ce47cf2779c40af9bc445bb748fe112",
+      "version": "1.3.0-alpha.1",
+      "license": "MIT",
+      "license_file": "vendor/timer/LICENSE",
+      "license_sha256": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+      "notice_obligation": "Preserve upstream MIT LICENSE alongside vendored copy.",
+      "status": "APPROVED"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-group (vendor/group)",
+      "upstream_origin": "https://github.com/cordiverse/cordis@01b396240ce47cf2779c40af9bc445bb748fe112",
+      "version": "1.2.0-alpha.1",
+      "license": "MIT",
+      "license_file": "vendor/group/LICENSE",
+      "license_sha256": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+      "notice_obligation": "Preserve upstream MIT LICENSE if extracted.",
+      "status": "APPROVED"
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-include (vendor/include)",
+      "upstream_origin": "https://github.com/cordiverse/cordis@01b396240ce47cf2779c40af9bc445bb748fe112",
+      "version": "1.2.0-alpha.1",
+      "license": "MIT",
+      "license_file": "vendor/include/LICENSE",
+      "license_sha256": "034fb52b1d57360ecbae6cb1632a88f86fd7c3d3f5631a5f082710203dda0be7",
+      "notice_obligation": "Preserve upstream MIT LICENSE if extracted.",
+      "status": "APPROVED"
+    },
+    {
+      "name": "DSH util/boot MIT extracts (plugin-market-index, package-manifest, official-bundles, atomic-write, error, plugin-detail, install-spec, plugin-compatibility)",
+      "upstream_origin": "deepseek-ai/deepseek-harness@4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+      "version": "0.2.3-alpha.2",
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "license_sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+      "notice_obligation": "Preserve root MIT LICENSE and file provenance headers.",
+      "status": "APPROVED"
+    }
+  ],
+  "minimal_closure_external_dependencies": [
+    {
+      "name": "@standard-schema/spec",
+      "version": "1.1.0",
+      "license": "MIT",
+      "closure_tier": "tier0_core_host",
+      "direct_or_transitive": "direct",
+      "runtime_code": false,
+      "integrity": "sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "semver",
+      "version": "7.8.5",
+      "license": "ISC",
+      "closure_tier": "tier1_market_and_compat",
+      "direct_or_transitive": "direct",
+      "runtime_code": true,
+      "integrity": "sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "yaml",
+      "version": "2.9.0",
+      "license": "ISC",
+      "closure_tier": "tier2_yaml_and_search",
+      "direct_or_transitive": "direct",
+      "runtime_code": true,
+      "integrity": "sha512-2AvhNX3mb8zd6Zy7INTtSpl1F15HW6Wnqj0srWlkKLcpYl/gMIMJiyuGq2KeI2YFxUPjdlB+3Lc10seMLtL4cA==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "minisearch",
+      "version": "7.2.0",
+      "license": "MIT",
+      "closure_tier": "tier2_yaml_and_search",
+      "direct_or_transitive": "direct",
+      "runtime_code": true,
+      "integrity": "sha512-dqT2XBYUOZOiC5t2HRnwADjhNS2cecp9u+TJRiJ1Qp/f5qjkeT5APcGPjHw+bz89Ms8Jp+cG4AlE+QZ/QnDglg==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "resolve.exports",
+      "version": "2.0.3",
+      "license": "MIT",
+      "closure_tier": "tier1_market_and_compat",
+      "direct_or_transitive": "direct",
+      "runtime_code": true,
+      "integrity": "sha512-OcXjMsGdhL4XnbShKpAcSqPMzQoYkYyhbEaeSko47MjRP9NfEQMhZkXL1DoFlt9LWQn4YttrdnV6X2OiyzBi+A==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "zod",
+      "version": "4.6.6",
+      "license": "MIT",
+      "closure_tier": "tier3_mcp_sdk",
+      "direct_or_transitive": "direct",
+      "runtime_code": true,
+      "integrity": "sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "@modelcontextprotocol/client",
+      "version": "2.2.0",
+      "license": "MIT",
+      "closure_tier": "tier3_mcp_sdk",
+      "direct_or_transitive": "direct",
+      "runtime_code": true,
+      "integrity": "sha512-LxCou/CSYQ6dwEnjhLZY0KnEuc8V4UJ3IEQCl/uR2yHobSQIEdJKUlKLRYRF5i5FqRGHy1eK7une3aAWDHLtig==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "@modelcontextprotocol/core",
+      "version": "2.2.0",
+      "license": "MIT",
+      "closure_tier": "tier3_mcp_sdk",
+      "direct_or_transitive": "direct",
+      "runtime_code": true,
+      "integrity": "sha512-iLhmprRmWI8EcosOA3wVvww22z02NkgqhV4fBH6f/odQBsi7xnJc0HGmi21yWO+/iKw2yzqVE127Zhna5/+JXw==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "cross-spawn",
+      "version": "7.0.6",
+      "license": "MIT",
+      "closure_tier": "tier3_mcp_sdk",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "eventsource-parser",
+      "version": "3.1.0",
+      "license": "MIT",
+      "closure_tier": "tier3_mcp_sdk",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-kJezFj9YFAMLeORyi7aCLxLbD5/qWMQnoMVlVPyHIll7lgRJCc3JVln9Vgl9nwQi0YkMnhdGTMNn7CkRRAptMg==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "eventsource",
+      "version": "3.0.7",
+      "license": "MIT",
+      "closure_tier": "tier3_mcp_sdk",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-CRT1WTyuQoD771GW56XEZFQ/ZoSfWid1alKGDYMmkt2yl8UXrVR4pspqWNEcqKvVIzg6PAltWjxcSSPrboA4iA==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "isexe",
+      "version": "2.0.0",
+      "license": "ISC",
+      "closure_tier": "tier3_mcp_sdk",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "jose",
+      "version": "6.2.3",
+      "license": "MIT",
+      "closure_tier": "tier3_mcp_sdk",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-YYVDInQKFJfR/xa3ojUTl8c2KoTwiL1R5Wg9YCydwH0x0B9grbzlg5HC7mMjCtUJjbQ/YnGEZIhI5tCgfTb4Hw==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "path-key",
+      "version": "3.1.1",
+      "license": "MIT",
+      "closure_tier": "tier3_mcp_sdk",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "pkce-challenge",
+      "version": "5.0.1",
+      "license": "MIT",
+      "closure_tier": "tier3_mcp_sdk",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-wQ0b/W4Fr01qtpHlqSqspcj3EhBvimsdh0KlHhH8HRZnMsEa0ea2fTULOXOS9ccQr3om+GcGRk4e+isrZWV8qQ==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "shebang-command",
+      "version": "2.0.0",
+      "license": "MIT",
+      "closure_tier": "tier3_mcp_sdk",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-kHxr2zZpYtdmrN1qDjrrX/Z1rR1kG8Dx+gkpK1G4eXmvXswmcE1hTWBWYUzlraYw1/yZp6YuDY77YtvbN0dmDA==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "shebang-regex",
+      "version": "3.0.0",
+      "license": "MIT",
+      "closure_tier": "tier3_mcp_sdk",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "which",
+      "version": "2.0.2",
+      "license": "ISC",
+      "closure_tier": "tier3_mcp_sdk",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "ajv",
+      "version": "8.20.0",
+      "license": "MIT",
+      "closure_tier": "tier1_market_and_compat",
+      "direct_or_transitive": "optional_if_jsonschema_validation",
+      "runtime_code": true,
+      "integrity": "sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "fast-deep-equal",
+      "version": "3.1.3",
+      "license": "MIT",
+      "closure_tier": "tier1_market_and_compat",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "fast-uri",
+      "version": "3.1.8",
+      "license": "BSD-3-Clause",
+      "closure_tier": "tier1_market_and_compat",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-GZMtZUTNRpOVIECoXwLNZS5xUGE+mVNbTB8h/7Rwh2TFWcBQiPzTgyZi05BF9UMZKkLJv8XBRJTlU7zg8+ZfMg==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "json-schema-traverse",
+      "version": "1.0.0",
+      "license": "MIT",
+      "closure_tier": "tier1_market_and_compat",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug==",
+      "status": "APPROVED"
+    },
+    {
+      "name": "require-from-string",
+      "version": "2.0.2",
+      "license": "MIT",
+      "closure_tier": "tier1_market_and_compat",
+      "direct_or_transitive": "transitive",
+      "runtime_code": true,
+      "integrity": "sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==",
+      "status": "APPROVED"
+    }
+  ],
+  "pinned_samples_licenses": [
+    {
+      "name": "dsh-plugin-catalog",
+      "version": "2026.1126.27880",
+      "license": "CC0-1.0",
+      "role": "upstream_market_index",
+      "status": "APPROVED"
+    },
+    {
+      "name": "dsh-test-autofix",
+      "version": "0.1.3",
+      "license": "MIT",
+      "role": "community_cordis_plugin_primary",
+      "status": "APPROVED"
+    },
+    {
+      "name": "qiushi-dsh-evidence-audit",
+      "version": "0.1.0",
+      "license": "MIT",
+      "role": "community_cordis_plugin_secondary",
+      "status": "APPROVED"
+    },
+    {
+      "name": "@modelcontextprotocol/ext-apps",
+      "version": "2.0.4",
+      "license": "MIT",
+      "role": "mcp_apps_sdk_reference",
+      "status": "APPROVED"
+    },
+    {
+      "name": "@modelcontextprotocol/server-basic-vanillajs",
+      "version": "2.1.0",
+      "license": "MIT",
+      "role": "mcp_apps_sample_server",
+      "status": "APPROVED"
+    }
+  ],
+  "flagged_or_excluded_licenses": [
+    {
+      "name": "lru-cache",
+      "version": "11.5.1",
+      "license": "BlueOak-1.0.0",
+      "introduced_by": "hosted-git-info@9.0.3 (used in full DSH plugin-manager / plugin-market / plugin-market-generator)",
+      "disposition": "EXCLUDED_FROM_MINIMAL_CLOSURE",
+      "rationale": "BlueOak-1.0.0 is permissive but outside standard MIT/Apache-2.0/BSD/ISC allowlist. Minimal closure avoids hosted-git-info@9.0.3 by extracting pure install-spec.ts and market-index/source.ts."
+    },
+    {
+      "name": "tar",
+      "version": "7.5.22",
+      "license": "BlueOak-1.0.0",
+      "introduced_by": "apps/plugin-market-generator",
+      "disposition": "EXCLUDED_FROM_MINIMAL_CLOSURE",
+      "rationale": "apps/plugin-market-generator is excluded (P1/non-goal)."
+    },
+    {
+      "name": "@modelcontextprotocol/server-everything",
+      "version": "2026.8.31",
+      "license": "SEE LICENSE IN LICENSE",
+      "resolved_upstream_terms": "MIT / Apache-2.0 dual transition in modelcontextprotocol/servers LICENSE",
+      "introduced_by": "MCP integration test target only",
+      "disposition": "TEST_ONLY_NEVER_BUNDLED",
+      "rationale": "Non-SPDX npm license string flagged transparently; used solely as an isolated external test server fixture in W05/T02, never linked or redistributed in Mimi artifacts."
+    },
+    {
+      "name": "@anthropic-ai/claude-agent-sdk",
+      "version": "0.3.263",
+      "license": "SEE LICENSE IN README.md",
+      "introduced_by": "packages/subagent/subagent-claude-code",
+      "disposition": "EXCLUDED_PROPRIETARY",
+      "rationale": "Proprietary commercial payload in DSH; excluded from Mimi V17P."
+    },
+    {
+      "name": "@deepseek-ai/libreoffice-kit",
+      "version": "0.2.3",
+      "license": "MPL-2.0",
+      "introduced_by": "packages/document/*",
+      "disposition": "EXCLUDED_COPYLEFT_FILE_LEVEL",
+      "rationale": "MPL-2.0 weak copyleft outside permissive allowlist; excluded from Mimi V17P."
+    },
+    {
+      "name": "eslint-plugin-sonarjs / lightningcss",
+      "version": "4.2.0 / 1.33.0",
+      "license": "LGPL-3.0-only / MPL-2.0",
+      "introduced_by": "DSH root devDependencies",
+      "disposition": "EXCLUDED_DSH_DEV_ONLY",
+      "rationale": "DSH repository dev tooling only; never installed or bundled in Mimi."
+    }
+  ]
+}

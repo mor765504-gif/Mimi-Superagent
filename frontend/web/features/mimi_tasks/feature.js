@@ -1,14 +1,28 @@
 import {updateCopy} from '../../shared/i18n.js';
-import {createTasks} from './client.js';
+import {createTasks, createRuntimeConsoleClient} from './client.js';
 import {renderTracking, subtitle, text} from './view.js';
 const mounted = new WeakMap();
 const current = ctx => { const x=mounted.get(ctx); if (!x) throw new Error('Tasks feature is not mounted'); return x; };
 const id = p => p.id ?? p.dataset?.id;
 
 export async function mount(ctx) {
-  const state = {expanded:false, detail:null, loaded:false, error:null, newWaiting:false, newTask:false, taskDraft:{}, waitingDraft:{}, drafts:{}, disposed:false};
+  const state = {
+    expanded:false, detail:null, loaded:false, error:null, newWaiting:false, newTask:false,
+    taskDraft:{}, waitingDraft:{}, drafts:{}, disposed:false,
+    consoleOpen:false, consoleSnapshot:null, consoleEvents:[], consolePending:null,
+    consoleReason:null, consoleError:null,
+  };
   let painting = false, lastHTML = null, scheduled = false;
   const body = () => ctx.slots?.['p-body'] || ctx.root.querySelector('#p-body');
+  const doc = ctx.root.ownerDocument;
+  if (doc?.head && !doc.querySelector('link[data-workshop-lanes]')) {
+    const sheet = doc.createElement('link');
+    sheet.rel = 'stylesheet';
+    if (sheet.dataset) sheet.dataset.workshopLanes = '';
+    else sheet.setAttribute?.('data-workshop-lanes', '');
+    sheet.href = new URL('../../shared/workshop/lanes.css', import.meta.url).href;
+    doc.head.append(sheet);
+  }
   const client = createTasks(ctx.http, {emit(name, detail) {
     if (state.disposed) return;
     if (name === 'tasks:model') {
@@ -18,6 +32,17 @@ export async function mount(ctx) {
     if(name==='tasks:error') state.unknown=detail.unknown;
     if(name==='domain:receipt') state.unknown=false;
     ctx.emit(name,detail);
+    paint();
+  }});
+  const runtimeConsole = createRuntimeConsoleClient(ctx.http, {emit(name, detail) {
+    if (state.disposed) return;
+    const s = runtimeConsole.state();
+    state.consoleSnapshot = s.snapshot;
+    state.consoleEvents = s.events;
+    state.consolePending = s.pending;
+    state.consoleReason = s.reason;
+    state.consoleError = s.error;
+    ctx.emit(name, detail);
     paint();
   }});
   function paint(copyOnly=false) {
@@ -105,6 +130,35 @@ export async function mount(ctx) {
     else if (form.dataset.trackingForm==='record_waiting') state.waitingDraft[event.target.name]=event.target.value;
     else state.drafts[form.dataset.id+':'+form.dataset.trackingForm]=event.target.value;
   };
+  const onToggle = event => {
+    const details = event.target?.closest?.('details[data-runtime-console]');
+    if (!details || !ctx.root.contains(details)) return;
+    const nextOpen = Boolean(details.open);
+    if (state.consoleOpen === nextOpen) return;
+    state.consoleOpen = nextOpen;
+    if (nextOpen) {
+      void runtimeConsole.refresh().catch(() => {});
+    }
+  };
+  const onConsoleClick = async event => {
+    const btn = event.target?.closest?.('[data-runtime-console] [data-rt-act]');
+    if (!btn || !ctx.root.contains(btn)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const act = btn.dataset.rtAct;
+    try {
+      if (act === 'refresh') {
+        await runtimeConsole.refresh();
+      } else if (['hold', 'resume', 'stop', 'inspect'].includes(act)) {
+        await runtimeConsole.intervene(act, {
+          taskId: btn.dataset.taskId || btn.dataset.id,
+          attemptId: btn.dataset.attemptId || (act === 'stop' || act === 'inspect' ? btn.dataset.id : undefined),
+        });
+      }
+    } catch (error) {
+      ctx.ui.toast(error.message);
+    }
+  };
   // The observer composes after U03's today paint, without replacing another
   // owner's todayHTML/renderPanel function. It never observes other panels.
   const target=body();
@@ -115,17 +169,32 @@ export async function mount(ctx) {
   observer?.observe(target,{childList:true,subtree:true});
   ctx.root.addEventListener('submit',submit,true);
   ctx.root.addEventListener('input',input,true);
-  const unsubs=['shell:render-panel','shell:view','tasks:changed','waiting:changed'].map(name=>ctx.on(name,()=>{
+  ctx.root.addEventListener('toggle',onToggle,true);
+  ctx.root.addEventListener('click',onConsoleClick,true);
+  if (!ctx.fixture) ctx.prototype.set('TRACK', []);
+  const invalidateAuth = () => {
+    client.clear();
+    runtimeConsole.clear();
+    state.loaded = false;
+    state.error = 'AUTH_REQUIRED';
+    state.consoleSnapshot = null;
+    state.consoleEvents = [];
+    state.consoleReason = 'AUTH_REQUIRED';
+    ctx.prototype.set('TRACK', []);
+    paint();
+  };
+  const unsubs=[...['shell:render-panel','shell:view','tasks:changed','waiting:changed'].map(name=>ctx.on(name,()=>{
     if (name.endsWith(':changed')) void refresh().catch(error=>ctx.ui.toast(text(error.message)));
     else queueMicrotask(paint);
-  }));
-  const doc=ctx.root.ownerDocument;
+  })), ctx.on('workshop:snapshot', snap => {
+    if (!state.disposed && snap) runtimeConsole.applySnapshot(snap, snap.events, snap.repo_id);
+  }), ctx.on('auth:stale', invalidateAuth), ctx.on('auth:retired', invalidateAuth)];
   const onLanguage=()=>{ paint(true); };
   doc?.addEventListener?.('mimi:language',onLanguage);
-  mounted.set(ctx,{client,state,refresh,act,paint});
+  mounted.set(ctx,{client,runtimeConsole,state,refresh,act,paint});
   paint();
   await refresh().catch(error=>ctx.ui.toast(text(error.message)));
-  return ()=>{ state.disposed=true; doc?.removeEventListener?.('mimi:language',onLanguage); observer?.disconnect(); unsubs.forEach(fn=>fn()); ctx.root.removeEventListener('submit',submit,true); ctx.root.removeEventListener('input',input,true); mounted.delete(ctx); };
+  return ()=>{ state.disposed=true; runtimeConsole.dispose(); doc?.removeEventListener?.('mimi:language',onLanguage); observer?.disconnect(); unsubs.forEach(fn=>fn()); ctx.root.removeEventListener('submit',submit,true); ctx.root.removeEventListener('input',input,true); ctx.root.removeEventListener('toggle',onToggle,true); ctx.root.removeEventListener('click',onConsoleClick,true); mounted.delete(ctx); };
 }
 export const actions={
   track:(p,ctx)=>id(p) ? current(ctx).act(id(p)) : current(ctx).refresh(),

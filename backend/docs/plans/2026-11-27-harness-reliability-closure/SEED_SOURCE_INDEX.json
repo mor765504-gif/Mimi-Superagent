@@ -1,0 +1,187 @@
+{
+  "status": "SOURCE_LOCATOR_INDEX_NOT_NEW_VERIFICATION",
+  "record_count": 50,
+  "source_record_urls": {
+    "C:HERMES-08": [
+      "https://github.com/nousresearch/hermes-agent/pull/145341"
+    ],
+    "C:R005": [
+      "https://github.com/langchain-ai/deepagents/pull/7838"
+    ],
+    "A:coding-021": [
+      "https://github.com/google-gemini/gemini-cli/pull/27619"
+    ],
+    "A:OAR-04": [
+      "https://github.com/botiverse/oar/pull/1116",
+      "https://github.com/botiverse/oar/pull/1117"
+    ],
+    "C:R007": [
+      "https://github.com/langchain-ai/deepagents/pull/3641"
+    ],
+    "C:SDK-03": [
+      "https://github.com/anthropics/claude-agent-sdk-python/pull/1422"
+    ],
+    "A:coding-036": [
+      "https://github.com/qwenlm/qwen-code/issues/15411",
+      "https://github.com/qwenlm/qwen-code/pull/15308"
+    ],
+    "A:coding-027": [
+      "https://github.com/anomalyco/opencode/pull/43723"
+    ],
+    "A:coding-030": [
+      "https://github.com/aaif-goose/goose/issues/11072",
+      "https://github.com/aaif-goose/goose/pull/12444",
+      "https://github.com/aaif-goose/goose/pull/12760"
+    ],
+    "A:PI-02": [
+      "https://github.com/earendil-works/pi/issues/7253",
+      "https://github.com/earendil-works/pi/pull/7370"
+    ],
+    "B:oc65136": [
+      "https://github.com/anomalyco/opencode/issues/65063",
+      "https://github.com/anomalyco/opencode/pull/65136",
+      "https://github.com/anomalyco/opencode/pull/65216"
+    ],
+    "C:OC-04": [
+      "https://github.com/anomalyco/opencode/pull/65136",
+      "https://github.com/anomalyco/opencode/pull/65216"
+    ],
+    "C:DSH-02": [
+      "https://github.com/deepseek-ai/deepseek-harness/discussions/12417",
+      "https://github.com/deepseek-ai/deepseek-harness/discussions/274",
+      "https://github.com/deepseek-ai/deepseek-harness/discussions/4952"
+    ],
+    "C:GOOSE-03": [
+      "https://github.com/aaif-goose/goose/issues/10765",
+      "https://github.com/aaif-goose/goose/pull/10766"
+    ],
+    "C:KILO-02": [
+      "https://github.com/kilo-org/kilocode/pull/14504"
+    ],
+    "C:KILO-03": [
+      "https://github.com/kilo-org/kilocode/issues/14974",
+      "https://github.com/kilo-org/kilocode/pull/14504"
+    ],
+    "B:openclaw_206233": [
+      "https://github.com/openclaw/openclaw/pull/206233"
+    ],
+    "A:HERMES-06": [
+      "https://github.com/nousresearch/hermes-agent/issues/98619",
+      "https://github.com/nousresearch/hermes-agent/pull/104936",
+      "https://github.com/nousresearch/hermes-agent/pull/106563"
+    ],
+    "C:HERMES-04": [
+      "https://github.com/nousresearch/hermes-agent/pull/33793"
+    ],
+    "C:HERMES-07": [
+      "https://github.com/nousresearch/hermes-agent/pull/61790",
+      "https://github.com/nousresearch/hermes-agent/pull/67181"
+    ],
+    "C:HERMES-10": [
+      "https://github.com/nousresearch/hermes-agent/issues/153356"
+    ],
+    "C:CLAW-07": [
+      "https://github.com/openclaw/openclaw/pull/200190"
+    ],
+    "A:gap-coding-11": [
+      "https://github.com/mastra-ai/mastra/pull/29308",
+      "https://github.com/mastra-ai/mastra/pull/29332",
+      "https://github.com/mastra-ai/mastra/pull/29489"
+    ],
+    "A:gap-coding-05": [
+      "https://github.com/browser-use/browser-use/pull/4770"
+    ],
+    "A:coding-037": [
+      "https://github.com/qwenlm/qwen-code/issues/15297",
+      "https://github.com/qwenlm/qwen-code/issues/15411",
+      "https://github.com/qwenlm/qwen-code/pull/15308"
+    ],
+    "C:CL-05": [
+      "https://github.com/cline/cline/pull/15244"
+    ],
+    "C:R036": [
+      "https://github.com/vercel/ai/pull/24517"
+    ],
+    "B:openclaw_206080": [
+      "https://github.com/openclaw/openclaw/pull/206080"
+    ],
+    "B:oc_extra_61254": [
+      "https://github.com/anomalyco/opencode/pull/61254"
+    ],
+    "B:RT-10": [
+      "https://github.com/crewaiinc/crewai/issues/9341",
+      "https://github.com/crewaiinc/crewai/issues/9799",
+      "https://github.com/crewaiinc/crewai/pull/9345"
+    ],
+    "B:RT-11": [
+      "https://github.com/crewaiinc/crewai/issues/9799"
+    ],
+    "A:gap-coding-08": [
+      "https://github.com/mastra-ai/mastra/issues/18031",
+      "https://github.com/mastra-ai/mastra/pull/18041"
+    ],
+    "A:FW005": [
+      "https://github.com/pydantic/pydantic-ai/issues/14109",
+      "https://github.com/pydantic/pydantic-ai/pull/14115"
+    ],
+    "C:R017": [
+      "https://github.com/langchain-ai/langgraph/pull/9315"
+    ],
+    "B:rome_2676": [
+      "https://github.com/rome-os/rome/issues/2415",
+      "https://github.com/rome-os/rome/pull/2676"
+    ],
+    "B:hermes_67999": [
+      "https://github.com/nousresearch/hermes-agent/issues/67964",
+      "https://github.com/nousresearch/hermes-agent/pull/67999"
+    ],
+    "B:RT-25": [
+      "https://github.com/agentscope-ai/qwenpaw/issues/666",
+      "https://github.com/agentscope-ai/reme/pull/140"
+    ],
+    "C:R027": [
+      "https://github.com/getzep/graphiti/pull/1926"
+    ],
+    "C:R045": [
+      "https://github.com/mem0ai/mem0/pull/5453"
+    ],
+    "C:R011": [
+      "https://github.com/langchain-ai/deepagents/pull/7885"
+    ],
+    "C:QWEN-02": [
+      "https://github.com/qwenlm/qwen-code/pull/18455"
+    ],
+    "C:AP05": [
+      "https://github.com/nanocoai/nanoclaw/pull/3918"
+    ],
+    "C:AP06": [
+      "https://github.com/nanocoai/nanoclaw/issues/4386",
+      "https://github.com/nanocoai/nanoclaw/pull/4354"
+    ],
+    "C:SDK-01": [
+      "https://github.com/anthropics/claude-agent-sdk-python/pull/644",
+      "https://github.com/anthropics/claude-agent-sdk-python/pull/671"
+    ],
+    "C:R058": [
+      "https://github.com/pydantic/pydantic-ai/pull/14459"
+    ],
+    "B:mika_751": [
+      "https://github.com/wangzan101/mika/pull/751"
+    ],
+    "A:FW001": [
+      "https://github.com/langchain-ai/langgraph/issues/8653",
+      "https://github.com/langchain-ai/langgraph/pull/8538"
+    ],
+    "A:FW009": [
+      "https://github.com/langchain-ai/langgraph/issues/9487"
+    ],
+    "B:oc43723": [
+      "https://github.com/anomalyco/opencode/pull/43723"
+    ],
+    "C:AMP-01": [
+      "https://ampcode.com/news/neo",
+      "https://ampcode.com/news/read-bigger-threads"
+    ]
+  },
+  "notes": "Selected actual source locators from the three research archives; use original record for evidence grade/status/read limitations. No fresh upstream test or Mimi test claim."
+}

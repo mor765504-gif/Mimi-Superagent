@@ -1,0 +1,38 @@
+{
+  "status": "STATIC_INPUT_MANIFEST",
+  "rounds": [
+    {
+      "round": "A",
+      "filename": "Agent_Harness_Evidence_2026-11-27.json",
+      "sha256": "d3c6e8f426ebf5e2cbc2813a01c4c824072964575bbb5110741b07266c61db3e",
+      "record_count": 300,
+      "field": "records"
+    },
+    {
+      "round": "B",
+      "filename": "harness_agent_evidence_2026.json",
+      "sha256": "c93192ddba597226e9fc678997c0efb2afe6de3ab21fdb086b205a32b75b9001",
+      "record_count": 284,
+      "field": "cases"
+    },
+    {
+      "round": "C",
+      "filename": "harness-agent-history-2026-11-27.html",
+      "sha256": "dae93eed71dea01d67311d7c966c2448cc0ab8622ecd97d62a9a1160afee4115",
+      "record_count": 187,
+      "field": "records"
+    }
+  ],
+  "records_total": 771,
+  "handoff": {
+    "filename": "V17R-evidence-handoff-20261127.zip",
+    "sha256": "7bae43b58f89fa2ba8ed991b5aebe2bbb4d30ddd7b8ad18d1d419e12f7eb8902",
+    "repository_contains_raw_corpus": false
+  },
+  "normalized_source_urls": 1106,
+  "github_issue_pr_discussion_urls": 571,
+  "cross_round_shared_urls": 75,
+  "source_groups_with_multiple_records": 120,
+  "independent_incidents": null,
+  "local_mimi_tests_executed": 0
+}

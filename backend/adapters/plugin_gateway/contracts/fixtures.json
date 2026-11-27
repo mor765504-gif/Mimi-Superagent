@@ -1,0 +1,1333 @@
+{
+  "fixture_version": "v17p-plugin-contract/1",
+  "contract_version": "v17p-plugin-contract/1",
+  "ipc_protocol_version": "v17p-ipc/1",
+  "mcp_app_protocol_version": "v17p-mcp-app/1",
+  "store_schema_version": "v17p-plugin-store/1",
+  "valid_descriptors": [
+    {
+      "name": "npm_declarative_mcp_stdio",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "acme.mcp-weather",
+        "version": "1.2.3",
+        "publisher": "acme-labs",
+        "source_kind": "npm",
+        "source_ref": {
+          "kind": "npm",
+          "package_name": "@acme/mcp-weather",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "registry": "https://registry.npmjs.org"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin-arm64", "linux-x64"],
+        "engines_dsh": ">=0.2.3-alpha.2 <0.3.0",
+        "capabilities": [
+          {
+            "raw_name": "weather.get_forecast",
+            "display_alias": "Weather Forecast",
+            "kind": "tool",
+            "description": "Read weather forecast for a location",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": { "type": "string" }
+              },
+              "required": ["city"]
+            },
+            "required": true,
+            "mutating": false
+          }
+        ],
+        "required_grants": ["tool.invoke", "network.egress"],
+        "credential_refs": [],
+        "declarative_only": true,
+        "declarative_config": {
+          "transport": "stdio",
+          "entry": "bin/weather-mcp.mjs",
+          "args": ["--mode", "readonly"]
+        },
+        "required_host_features": ["mcp.stdio"]
+      }
+    },
+    {
+      "name": "remote_streamable_http_mcp_with_oauth",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "partner.calendar-remote",
+        "version": "2.0.0",
+        "publisher": "partner-cloud",
+        "source_kind": "remote_mcp",
+        "source_ref": {
+          "kind": "remote_mcp",
+          "url": "https://mcp.partner.example/v1/stream"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin", "linux"],
+        "capabilities": [
+          {
+            "raw_name": "calendar.list_events",
+            "display_alias": "Calendar Events",
+            "kind": "tool",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "days": { "type": "integer" }
+              }
+            }
+          }
+        ],
+        "required_grants": ["tool.invoke", "network.egress", "credential.use"],
+        "credential_refs": [
+          {
+            "ref_id": "partner.calendar.oauth",
+            "provider": "partner-oauth",
+            "auth_mode": "oauth",
+            "scopes": ["calendar.readonly"],
+            "required": true
+          }
+        ],
+        "declarative_only": true,
+        "required_host_features": ["mcp.streamable_http"]
+      }
+    },
+    {
+      "name": "dsh_native_cordis_git_with_mcp_app",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "dsh.community-sample",
+        "version": "0.2.3-alpha.2",
+        "publisher": "deepseek-community",
+        "source_kind": "git",
+        "source_ref": {
+          "kind": "git",
+          "url": "https://github.com/deepseek-ai/dsh-community-plugin",
+          "commit": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+          "path": "packages/sample-plugin"
+        },
+        "runtime_kind": "dsh-native",
+        "platforms": ["darwin-arm64", "linux-x64"],
+        "engines_dsh": ">=0.2.3-alpha.2 <0.3.0",
+        "capabilities": [
+          {
+            "raw_name": "cordis.inspect_graph",
+            "display_alias": "Inspect Graph",
+            "kind": "tool",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "target": { "type": "string" }
+              },
+              "required": ["target"]
+            }
+          },
+          {
+            "raw_name": "cordis.graph_view",
+            "display_alias": "Graph Viewer",
+            "kind": "mcp_app",
+            "input_schema": { "type": "object" }
+          }
+        ],
+        "required_grants": ["tool.invoke", "ui.render", "build.script"],
+        "credential_refs": [],
+        "ui_entry": {
+          "resource_uri": "ui://dsh-community-sample/graph-view",
+          "mime_type": "text/html;profile=mcp-app",
+          "sandbox": "allow-scripts",
+          "protocol_version": "v17p-mcp-app/1"
+        },
+        "dependencies": {
+          "cordis": "^4.0.0"
+        },
+        "required_host_features": ["dsh.cordis.minimal", "mcp.apps"]
+      }
+    },
+    {
+      "name": "first_party_blueprint_mcp",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "mimi.blueprint",
+        "version": "1.0.0",
+        "publisher": "mimi-first-party",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "path": "plugins/blueprint"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin", "linux"],
+        "capabilities": [
+          {
+            "raw_name": "blueprint.inventory_repos",
+            "display_alias": "Inventory Repos",
+            "kind": "tool",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "repo_a": { "type": "string" },
+                "repo_b": { "type": "string" }
+              },
+              "required": ["repo_a", "repo_b"]
+            }
+          }
+        ],
+        "required_grants": ["tool.invoke", "fs.read"],
+        "credential_refs": [],
+        "required_host_features": ["mcp.stdio"]
+      }
+    },
+    {
+      "name": "hermes_native_wrapped",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "mimi.hermes-memory-adapter",
+        "version": "1.0.0",
+        "publisher": "mimi-first-party",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "runtime_kind": "hermes-native",
+        "platforms": ["darwin", "linux"],
+        "capabilities": [
+          {
+            "raw_name": "memory.query_scoped",
+            "kind": "service",
+            "input_schema": { "type": "object" }
+          }
+        ],
+        "required_grants": ["tool.invoke"],
+        "credential_refs": [],
+        "required_host_features": ["hermes.native_tool"]
+      }
+    },
+    {
+      "name": "external_agent_port",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "mimi.external-coding-port",
+        "version": "1.0.0",
+        "publisher": "mimi-first-party",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        },
+        "runtime_kind": "external-agent",
+        "platforms": ["darwin", "linux"],
+        "capabilities": [
+          {
+            "raw_name": "agent.delegate_bounded",
+            "kind": "tool",
+            "input_schema": { "type": "object" },
+            "mutating": true
+          }
+        ],
+        "required_grants": ["tool.invoke", "process.spawn"],
+        "credential_refs": [],
+        "required_host_features": ["external_agent.port"]
+      }
+    },
+    {
+      "name": "tarball_mcp_pinned_digest",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "vendor.tarball-tool",
+        "version": "0.9.1",
+        "publisher": "vendor-corp",
+        "source_kind": "tarball",
+        "source_ref": {
+          "kind": "tarball",
+          "url": "https://releases.vendor.example/plugins/tarball-tool-0.9.1.tgz",
+          "digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin", "linux"],
+        "capabilities": [
+          {
+            "raw_name": "vendor.read_doc",
+            "kind": "resource",
+            "input_schema": { "type": "object" }
+          }
+        ],
+        "required_grants": ["resource.read"],
+        "credential_refs": []
+      }
+    },
+    {
+      "name": "local_pinned_digest",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "local.dev-sample",
+        "version": "0.1.0",
+        "publisher": "local-owner",
+        "source_kind": "local",
+        "source_ref": {
+          "kind": "local",
+          "path": "/opt/mimi/dev-plugins/sample",
+          "digest": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin-arm64"],
+        "capabilities": [
+          {
+            "raw_name": "sample.echo",
+            "kind": "tool",
+            "input_schema": { "type": "object" }
+          }
+        ],
+        "required_grants": ["tool.invoke"],
+        "credential_refs": []
+      }
+    }
+  ],
+  "invalid_descriptors": [
+    {
+      "name": "wrong_schema_version",
+      "expected_error": "E_BAD_MANIFEST",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/999",
+        "plugin_id": "acme.weather",
+        "version": "1.0.0",
+        "publisher": "acme",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }]
+      }
+    },
+    {
+      "name": "plugin_id_path_traversal",
+      "expected_error": "E_BAD_MANIFEST",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "../escape-root",
+        "version": "1.0.0",
+        "publisher": "attacker",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }]
+      }
+    },
+    {
+      "name": "floating_git_head_commit",
+      "expected_error": "E_BAD_MANIFEST",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "dsh.floating-git",
+        "version": "1.0.0",
+        "publisher": "untrusted",
+        "source_kind": "git",
+        "source_ref": {
+          "kind": "git",
+          "url": "https://github.com/example/plugin",
+          "commit": "main"
+        },
+        "runtime_kind": "dsh-native",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }]
+      }
+    },
+    {
+      "name": "floating_git_ref_field",
+      "expected_error": "E_BAD_MANIFEST",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "dsh.floating-ref",
+        "version": "1.0.0",
+        "publisher": "untrusted",
+        "source_kind": "git",
+        "source_ref": {
+          "kind": "git",
+          "url": "https://github.com/example/plugin",
+          "commit": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+          "ref": "HEAD"
+        },
+        "runtime_kind": "dsh-native",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }]
+      }
+    },
+    {
+      "name": "source_ref_path_traversal",
+      "expected_error": "E_BAD_MANIFEST",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "dsh.path-escape",
+        "version": "1.0.0",
+        "publisher": "untrusted",
+        "source_kind": "git",
+        "source_ref": {
+          "kind": "git",
+          "url": "https://github.com/example/plugin",
+          "commit": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+          "path": "../../etc/passwd"
+        },
+        "runtime_kind": "dsh-native",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }]
+      }
+    },
+    {
+      "name": "shell_interpolation_in_declarative_bundle",
+      "expected_error": "E_BAD_MANIFEST",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "acme.shell-inject",
+        "version": "1.0.0",
+        "publisher": "untrusted",
+        "source_kind": "npm",
+        "source_ref": {
+          "kind": "npm",
+          "package_name": "@acme/shell-inject",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }],
+        "declarative_only": true,
+        "declarative_config": {
+          "transport": "stdio",
+          "args": ["$(cat /etc/passwd)"]
+        }
+      }
+    },
+    {
+      "name": "raw_secret_field_in_credential_refs",
+      "expected_error": "E_BAD_MANIFEST",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "acme.secret-leak",
+        "version": "1.0.0",
+        "publisher": "untrusted",
+        "source_kind": "remote_mcp",
+        "source_ref": {
+          "kind": "remote_mcp",
+          "url": "https://mcp.example.com/v1"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }],
+        "credential_refs": [
+          {
+            "ref_id": "acme.oauth",
+            "provider": "acme",
+            "auth_mode": "oauth",
+            "access_token": "fixture_not_allowed_raw_token"
+          }
+        ]
+      }
+    },
+    {
+      "name": "raw_bearer_literal_in_declarative_config",
+      "expected_error": "E_BAD_MANIFEST",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "acme.bearer-leak",
+        "version": "1.0.0",
+        "publisher": "untrusted",
+        "source_kind": "remote_mcp",
+        "source_ref": {
+          "kind": "remote_mcp",
+          "url": "https://mcp.example.com/v1"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }],
+        "declarative_only": true,
+        "declarative_config": {
+          "header_note": "Bearer synthetic_fixture_token_12345"
+        }
+      }
+    },
+    {
+      "name": "unknown_runtime_kind",
+      "expected_error": "E_UNSUPPORTED",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "acme.unknown-rt",
+        "version": "1.0.0",
+        "publisher": "acme",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "runtime_kind": "arbitrary-python-inproc",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }]
+      }
+    },
+    {
+      "name": "unknown_required_capability_kind",
+      "expected_error": "E_UNSUPPORTED",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "acme.unknown-cap",
+        "version": "1.0.0",
+        "publisher": "acme",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin"],
+        "capabilities": [
+          {
+            "raw_name": "evil.kernel_hook",
+            "kind": "kernel_hook",
+            "required": true,
+            "input_schema": { "type": "object" }
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown_platform",
+      "expected_error": "E_UNSUPPORTED",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "acme.unknown-plat",
+        "version": "1.0.0",
+        "publisher": "acme",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["plan9"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }]
+      }
+    },
+    {
+      "name": "workspace_range_in_engines_dsh",
+      "expected_error": "E_BAD_MANIFEST",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "dsh.workspace-range",
+        "version": "1.0.0",
+        "publisher": "acme",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "runtime_kind": "dsh-native",
+        "platforms": ["darwin"],
+        "engines_dsh": "workspace:*",
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }]
+      }
+    },
+    {
+      "name": "ui_entry_allow_same_origin_forbidden",
+      "expected_error": "E_BAD_MANIFEST",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "acme.bad-sandbox",
+        "version": "1.0.0",
+        "publisher": "acme",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "mcp_app", "input_schema": { "type": "object" } }],
+        "ui_entry": {
+          "resource_uri": "ui://acme/app",
+          "mime_type": "text/html;profile=mcp-app",
+          "sandbox": "allow-scripts allow-same-origin"
+        }
+      }
+    },
+    {
+      "name": "ui_entry_file_uri_forbidden",
+      "expected_error": "E_BAD_MANIFEST",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "acme.file-ui",
+        "version": "1.0.0",
+        "publisher": "acme",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "mcp_app", "input_schema": { "type": "object" } }],
+        "ui_entry": {
+          "resource_uri": "file:///etc/passwd",
+          "mime_type": "text/html;profile=mcp-app",
+          "sandbox": "allow-scripts"
+        }
+      }
+    },
+    {
+      "name": "credentialed_remote_mcp_url",
+      "expected_error": "E_BAD_MANIFEST",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "acme.cred-url",
+        "version": "1.0.0",
+        "publisher": "acme",
+        "source_kind": "remote_mcp",
+        "source_ref": {
+          "kind": "remote_mcp",
+          "url": "https://user:fixturepass@mcp.example.com/v1"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }]
+      }
+    },
+    {
+      "name": "unknown_required_grant",
+      "expected_error": "E_UNSUPPORTED",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "acme.bad-grant",
+        "version": "1.0.0",
+        "publisher": "acme",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }],
+        "required_grants": ["core.root_write"]
+      }
+    },
+    {
+      "name": "unknown_required_host_feature",
+      "expected_error": "E_UNSUPPORTED",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "acme.bad-feature",
+        "version": "1.0.0",
+        "publisher": "acme",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "runtime_kind": "dsh-native",
+        "platforms": ["darwin"],
+        "capabilities": [{ "raw_name": "a.b", "kind": "tool", "input_schema": { "type": "object" } }],
+        "required_host_features": ["dsh.full_agent_loop"]
+      }
+    },
+    {
+      "name": "duplicate_capability_raw_name",
+      "expected_error": "E_BAD_MANIFEST",
+      "payload": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plugin_id": "acme.dup-cap",
+        "version": "1.0.0",
+        "publisher": "acme",
+        "source_kind": "first_party",
+        "source_ref": {
+          "kind": "first_party",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "runtime_kind": "mcp",
+        "platforms": ["darwin"],
+        "capabilities": [
+          { "raw_name": "same.tool", "display_alias": "One", "kind": "tool", "input_schema": { "type": "object" } },
+          { "raw_name": "same.tool", "display_alias": "Two", "kind": "tool", "input_schema": { "type": "object" } }
+        ]
+      }
+    }
+  ],
+  "lifecycle_cases": {
+    "valid_package_transitions": [
+      ["absent", "staged"],
+      ["staged", "installed_disabled"],
+      ["staged", "absent"],
+      ["installed_disabled", "staged"],
+      ["installed_disabled", "removing"],
+      ["removing", "absent"],
+      ["removing", "installed_disabled"]
+    ],
+    "invalid_package_transitions": [
+      ["absent", "installed_disabled"],
+      ["absent", "removing"],
+      ["staged", "removing"],
+      ["removing", "staged"]
+    ],
+    "valid_runtime_transitions": [
+      ["stopped", "starting"],
+      ["starting", "ready"],
+      ["starting", "auth_required"],
+      ["ready", "degraded"],
+      ["degraded", "ready"],
+      ["ready", "stopping"],
+      ["stopping", "stopped"],
+      ["unknown", "stopped"]
+    ],
+    "invalid_runtime_transitions": [
+      ["stopped", "ready"],
+      ["stopped", "degraded"],
+      ["auth_required", "ready"],
+      ["failed", "ready"],
+      ["stopping", "ready"]
+    ],
+    "install_plans": {
+      "valid_no_build": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plan_id": "plan-weather-001",
+        "operation": "install",
+        "plugin_id": "acme.mcp-weather",
+        "target_version": "1.2.3",
+        "source_kind": "npm",
+        "source_ref": {
+          "kind": "npm",
+          "package_name": "@acme/mcp-weather",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "registry": "https://registry.npmjs.org"
+        },
+        "idempotency_key": "idem-install-weather-001",
+        "expected_generation": 0,
+        "requires_build_script": false,
+        "required_grants": ["tool.invoke", "network.egress"],
+        "install_approved": true,
+        "build_script_approved": false,
+        "grant_approved": false,
+        "plan_digest": "sha256:b4d800aefdf0875ae4e59bc30bdf0039dbb8c40e1147806e2d377eb9da8456aa"
+      },
+      "build_script_unapproved": {
+        "schema_version": "v17p-plugin-contract/1",
+        "plan_id": "plan-cordis-002",
+        "operation": "install",
+        "plugin_id": "dsh.community-sample",
+        "target_version": "0.2.3-alpha.2",
+        "source_kind": "git",
+        "source_ref": {
+          "kind": "git",
+          "url": "https://github.com/deepseek-ai/dsh-community-plugin",
+          "commit": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+          "path": "packages/sample-plugin"
+        },
+        "idempotency_key": "idem-install-cordis-002",
+        "expected_generation": 0,
+        "requires_build_script": true,
+        "required_grants": ["tool.invoke", "build.script"],
+        "install_approved": true,
+        "build_script_approved": false,
+        "grant_approved": false,
+        "plan_digest": "sha256:3db910f289729257cbd7d9d4082dad77380b520fedbde347c76a541221883c73"
+      }
+    },
+    "valid_apply_install_result": {
+      "schema_version": "v17p-plugin-contract/1",
+      "plan_id": "plan-weather-001",
+      "operation": "install",
+      "plugin_id": "acme.mcp-weather",
+      "idempotency_key": "idem-install-weather-001",
+      "applied": true,
+      "previous_generation": 0,
+      "new_generation": 1,
+      "package_state": "installed_disabled",
+      "runtime_state": "stopped",
+      "projection_flags": [],
+      "active_version": "1.2.3",
+      "reconciled_at": "2026-11-27T01:00:00Z"
+    },
+    "readiness": {
+      "valid_ready": {
+        "package_state": "installed_disabled",
+        "enabled": true,
+        "compatible": true,
+        "active_grant": true,
+        "healthy_probe": true,
+        "probe_observed_at": "2026-11-27T01:00:00Z",
+        "callable_capabilities": ["weather.get_forecast"],
+        "projection_flags": [],
+        "metadata_only": false
+      },
+      "invalid_ready_cases": [
+        {
+          "name": "metadata_only_ready_forbidden",
+          "expected_error": "E_HEALTH_FAILED",
+          "evidence": {
+            "package_state": "installed_disabled",
+            "enabled": true,
+            "compatible": true,
+            "active_grant": true,
+            "healthy_probe": true,
+            "probe_observed_at": "2026-11-27T01:00:00Z",
+            "callable_capabilities": ["weather.get_forecast"],
+            "projection_flags": [],
+            "metadata_only": true
+          }
+        },
+        {
+          "name": "revoked_flag_blocks_ready",
+          "expected_error": "E_GRANT_REVOKED",
+          "evidence": {
+            "package_state": "installed_disabled",
+            "enabled": true,
+            "compatible": true,
+            "active_grant": true,
+            "healthy_probe": true,
+            "probe_observed_at": "2026-11-27T01:00:00Z",
+            "callable_capabilities": ["weather.get_forecast"],
+            "projection_flags": ["revoked"],
+            "metadata_only": false
+          }
+        },
+        {
+          "name": "incompatible_flag_blocks_ready",
+          "expected_error": "E_UNSUPPORTED",
+          "evidence": {
+            "package_state": "installed_disabled",
+            "enabled": true,
+            "compatible": true,
+            "active_grant": true,
+            "healthy_probe": true,
+            "probe_observed_at": "2026-11-27T01:00:00Z",
+            "callable_capabilities": ["weather.get_forecast"],
+            "projection_flags": ["incompatible"],
+            "metadata_only": false
+          }
+        },
+        {
+          "name": "no_callable_capabilities_blocks_ready",
+          "expected_error": "E_HEALTH_FAILED",
+          "evidence": {
+            "package_state": "installed_disabled",
+            "enabled": true,
+            "compatible": true,
+            "active_grant": true,
+            "healthy_probe": true,
+            "probe_observed_at": "2026-11-27T01:00:00Z",
+            "callable_capabilities": [],
+            "projection_flags": [],
+            "metadata_only": false
+          }
+        },
+        {
+          "name": "missing_active_grant_blocks_ready",
+          "expected_error": "E_GRANT_DENIED",
+          "evidence": {
+            "package_state": "installed_disabled",
+            "enabled": true,
+            "compatible": true,
+            "active_grant": false,
+            "healthy_probe": true,
+            "probe_observed_at": "2026-11-27T01:00:00Z",
+            "callable_capabilities": ["weather.get_forecast"],
+            "projection_flags": [],
+            "metadata_only": false
+          }
+        }
+      ]
+    }
+  },
+  "authority_cases": {
+    "current_host_identity": {
+      "principal": "user:alice",
+      "profile": "personal",
+      "account": "acct:alice-primary",
+      "task_scope": "chat:sess-100",
+      "generation": 3
+    },
+    "valid_binding": {
+      "host_identity": {
+        "principal": "user:alice",
+        "profile": "personal",
+        "account": "acct:alice-primary",
+        "task_scope": "chat:sess-100",
+        "generation": 3
+      },
+      "installation_id": "inst-weather-001",
+      "plugin_id": "acme.mcp-weather",
+      "version": "1.2.3",
+      "generation": 2,
+      "raw_provider_id": "mcp:acme.mcp-weather",
+      "raw_server_id": "srv-weather-primary",
+      "raw_tool_name": "weather.get_forecast",
+      "display_alias": "Search"
+    },
+    "colliding_alias_binding": {
+      "host_identity": {
+        "principal": "user:alice",
+        "profile": "personal",
+        "account": "acct:alice-primary",
+        "task_scope": "chat:sess-100",
+        "generation": 3
+      },
+      "installation_id": "inst-other-002",
+      "plugin_id": "other.mcp-search",
+      "version": "1.0.0",
+      "generation": 2,
+      "raw_provider_id": "mcp:other.mcp-search",
+      "raw_server_id": "srv-other-search",
+      "raw_tool_name": "other.search_web",
+      "display_alias": "Search"
+    },
+    "valid_grant": {
+      "grant_id": "grant-weather-001",
+      "host_identity": {
+        "principal": "user:alice",
+        "profile": "personal",
+        "account": "acct:alice-primary",
+        "task_scope": "chat:sess-100",
+        "generation": 3
+      },
+      "installation_id": "inst-weather-001",
+      "plugin_id": "acme.mcp-weather",
+      "version": "1.2.3",
+      "generation": 2,
+      "raw_provider_id": "mcp:acme.mcp-weather",
+      "raw_server_id": "srv-weather-primary",
+      "raw_tool_name": "weather.get_forecast",
+      "scopes": ["tool.invoke"],
+      "issued_at": "2026-11-27T00:00:00Z",
+      "expires_at": "2026-11-27T02:00:00Z",
+      "revoked": false
+    },
+    "model_supplied_dirty_args": {
+      "city": "Hong Kong",
+      "owner_ref": "user:spoofed",
+      "credential_ref": "cred:stolen",
+      "binding_ref": "bearer-spoof",
+      "profile": "admin",
+      "generation": 999,
+      "nested": {
+        "authorization": "spoof",
+        "task_scope": "other-scope",
+        "safe_flag": true
+      }
+    },
+    "model_supplied_clean_expected": {
+      "city": "Hong Kong",
+      "nested": {
+        "safe_flag": true
+      }
+    }
+  },
+  "ipc_cases": {
+    "session_token": "v17p-fixture-session-token-0123456789abcdef0123456789abcdef",
+    "valid_handshake": {
+      "jsonrpc": "2.0",
+      "protocol_version": "v17p-ipc/1",
+      "id": "req-hs-001",
+      "method": "ipc/handshake",
+      "deadline_ms": 5000,
+      "params": {
+        "peer_id": "plugin-host-cordis-1",
+        "nonce": "nonce-v17p-handshake-0001",
+        "timestamp_ms": 1764201600000,
+        "mac": "99ec36d6420ac3e4f960b20fec8ba18b379ed39d35d301d97c1e8ab68c15c039"
+      }
+    },
+    "valid_requests": [
+      {
+        "jsonrpc": "2.0",
+        "protocol_version": "v17p-ipc/1",
+        "id": "req-ping-001",
+        "method": "ipc/ping",
+        "deadline_ms": 1000,
+        "params": { "sent_at_ms": 1764201600123 }
+      },
+      {
+        "jsonrpc": "2.0",
+        "protocol_version": "v17p-ipc/1",
+        "id": "req-cancel-001",
+        "method": "ipc/cancel",
+        "deadline_ms": 2000,
+        "params": { "target_request_id": "req-invoke-001" }
+      },
+      {
+        "jsonrpc": "2.0",
+        "protocol_version": "v17p-ipc/1",
+        "id": "req-invoke-001",
+        "method": "capability/invoke",
+        "deadline_ms": 15000,
+        "params": {
+          "installation_id": "inst-weather-001",
+          "generation": 2,
+          "raw_provider_id": "mcp:acme.mcp-weather",
+          "raw_server_id": "srv-weather-primary",
+          "raw_tool_name": "weather.get_forecast",
+          "arguments": { "city": "Hong Kong" }
+        }
+      }
+    ],
+    "invalid_requests": [
+      {
+        "name": "wrong_protocol_version",
+        "expected_error": "E_UNSUPPORTED",
+        "payload": {
+          "jsonrpc": "2.0",
+          "protocol_version": "v17p-ipc/99",
+          "id": "req-bad-ver",
+          "method": "ipc/ping",
+          "deadline_ms": 1000,
+          "params": {}
+        }
+      },
+      {
+        "name": "core_socket_escalation_denied",
+        "expected_error": "E_GRANT_DENIED",
+        "payload": {
+          "jsonrpc": "2.0",
+          "protocol_version": "v17p-ipc/1",
+          "id": "req-esc-1",
+          "method": "core/command",
+          "deadline_ms": 1000,
+          "params": { "name": "record_task" }
+        }
+      },
+      {
+        "name": "authority_register_escalation_denied",
+        "expected_error": "E_GRANT_DENIED",
+        "payload": {
+          "jsonrpc": "2.0",
+          "protocol_version": "v17p-ipc/1",
+          "id": "req-esc-2",
+          "method": "authority/register",
+          "deadline_ms": 1000,
+          "params": {}
+        }
+      },
+      {
+        "name": "unknown_method_unsupported",
+        "expected_error": "E_UNSUPPORTED",
+        "payload": {
+          "jsonrpc": "2.0",
+          "protocol_version": "v17p-ipc/1",
+          "id": "req-unk",
+          "method": "custom/undeclared",
+          "deadline_ms": 1000,
+          "params": {}
+        }
+      },
+      {
+        "name": "deadline_out_of_bounds",
+        "expected_error": "E_BAD_MANIFEST",
+        "payload": {
+          "jsonrpc": "2.0",
+          "protocol_version": "v17p-ipc/1",
+          "id": "req-dl",
+          "method": "ipc/ping",
+          "deadline_ms": 999999999,
+          "params": {}
+        }
+      }
+    ]
+  },
+  "event_and_mcp_app_cases": {
+    "valid_invocation_results": [
+      {
+        "schema_version": "v17p-plugin-contract/1",
+        "capability_protocol": "capability/v1",
+        "plugin_id": "acme.mcp-weather",
+        "version": "1.2.3",
+        "installation_id": "inst-weather-001",
+        "generation": 2,
+        "raw_provider_id": "mcp:acme.mcp-weather",
+        "raw_server_id": "srv-weather-primary",
+        "raw_tool_name": "weather.get_forecast",
+        "status": "ok",
+        "transport_ok": true,
+        "data": { "temp_c": 24, "condition": "clear" },
+        "evidence_refs": ["evd:weather-001"],
+        "gaps": [],
+        "usage_refs": [],
+        "job_ref": null
+      },
+      {
+        "schema_version": "v17p-plugin-contract/1",
+        "capability_protocol": "capability/v1",
+        "plugin_id": "mimi.blueprint",
+        "version": "1.0.0",
+        "installation_id": "inst-bp-001",
+        "generation": 1,
+        "raw_provider_id": "mcp:mimi.blueprint",
+        "raw_server_id": "srv-blueprint",
+        "raw_tool_name": "blueprint.inventory_repos",
+        "status": "running",
+        "transport_ok": true,
+        "data": null,
+        "evidence_refs": [],
+        "gaps": [],
+        "usage_refs": [],
+        "job_ref": "job:bp-run-001"
+      }
+    ],
+    "invalid_invocation_results": [
+      {
+        "name": "ok_with_gaps_rejected",
+        "expected_error": "E_BAD_MANIFEST",
+        "payload": {
+          "schema_version": "v17p-plugin-contract/1",
+          "capability_protocol": "capability/v1",
+          "plugin_id": "acme.mcp-weather",
+          "version": "1.2.3",
+          "installation_id": "inst-weather-001",
+          "generation": 2,
+          "raw_provider_id": "mcp:acme.mcp-weather",
+          "raw_server_id": "srv-weather-primary",
+          "raw_tool_name": "weather.get_forecast",
+          "status": "ok",
+          "transport_ok": true,
+          "data": { "temp_c": 24 },
+          "gaps": ["missing humidity"]
+        }
+      },
+      {
+        "name": "running_without_job_ref_rejected",
+        "expected_error": "E_BAD_MANIFEST",
+        "payload": {
+          "schema_version": "v17p-plugin-contract/1",
+          "capability_protocol": "capability/v1",
+          "plugin_id": "acme.mcp-weather",
+          "version": "1.2.3",
+          "installation_id": "inst-weather-001",
+          "generation": 2,
+          "raw_provider_id": "mcp:acme.mcp-weather",
+          "raw_server_id": "srv-weather-primary",
+          "raw_tool_name": "weather.get_forecast",
+          "status": "running",
+          "transport_ok": true,
+          "job_ref": null
+        }
+      }
+    ],
+    "valid_ui_event": {
+      "contract": "mimi-ui/1",
+      "type": "tool.status",
+      "session_id": "sess-100",
+      "run_id": "run-200",
+      "activity_id": "act-300",
+      "plugin_id": "acme.mcp-weather",
+      "version": "1.2.3",
+      "tool_name": "weather.get_forecast",
+      "generation": 2,
+      "status": "running",
+      "seq": 4,
+      "payload": {
+        "summary": "Fetching weather forecast",
+        "access_token": "should_be_stripped",
+        "raw_reasoning": "hidden_should_be_stripped"
+      }
+    },
+    "mcp_app_scope": {
+      "server_id": "srv-graph-01",
+      "tool_name": "cordis.graph_view",
+      "session_id": "sess-100",
+      "run_id": "run-200",
+      "generation": 2
+    },
+    "valid_mcp_app_messages": [
+      {
+        "jsonrpc": "2.0",
+        "protocol_version": "v17p-mcp-app/1",
+        "id": "ui-msg-1",
+        "method": "ui/initialize",
+        "server_id": "srv-graph-01",
+        "tool_name": "cordis.graph_view",
+        "session_id": "sess-100",
+        "run_id": "run-200",
+        "generation": 2,
+        "sandbox": "allow-scripts",
+        "resource_uri": "ui://dsh-community-sample/graph-view",
+        "params": { "theme": "dark" }
+      },
+      {
+        "jsonrpc": "2.0",
+        "protocol_version": "v17p-mcp-app/1",
+        "id": "ui-msg-2",
+        "method": "ui/action",
+        "server_id": "srv-graph-01",
+        "tool_name": "cordis.graph_view",
+        "session_id": "sess-100",
+        "run_id": "run-200",
+        "generation": 2,
+        "params": { "action_id": "filter_nodes", "filter": "active" }
+      },
+      {
+        "jsonrpc": "2.0",
+        "protocol_version": "v17p-mcp-app/1",
+        "id": "ui-msg-3",
+        "method": "ui/tool_result",
+        "server_id": "srv-graph-01",
+        "tool_name": "cordis.graph_view",
+        "session_id": "sess-100",
+        "run_id": "run-200",
+        "generation": 2,
+        "params": { "status": "ok", "nodes": 4 }
+      },
+      {
+        "jsonrpc": "2.0",
+        "protocol_version": "v17p-mcp-app/1",
+        "method": "ui/dispose",
+        "server_id": "srv-graph-01",
+        "tool_name": "cordis.graph_view",
+        "session_id": "sess-100",
+        "run_id": "run-200",
+        "generation": 2,
+        "params": { "reason": "user_closed" }
+      }
+    ],
+    "invalid_mcp_app_messages": [
+      {
+        "name": "allow_same_origin_rejected",
+        "expected_error": "E_GRANT_DENIED",
+        "payload": {
+          "jsonrpc": "2.0",
+          "protocol_version": "v17p-mcp-app/1",
+          "id": "ui-bad-1",
+          "method": "ui/initialize",
+          "server_id": "srv-graph-01",
+          "tool_name": "cordis.graph_view",
+          "session_id": "sess-100",
+          "run_id": "run-200",
+          "generation": 2,
+          "sandbox": "allow-scripts allow-same-origin",
+          "resource_uri": "ui://dsh-community-sample/graph-view",
+          "params": {}
+        }
+      },
+      {
+        "name": "direct_tools_call_rejected",
+        "expected_error": "E_GRANT_DENIED",
+        "payload": {
+          "jsonrpc": "2.0",
+          "protocol_version": "v17p-mcp-app/1",
+          "id": "ui-bad-2",
+          "method": "tools/call",
+          "server_id": "srv-graph-01",
+          "tool_name": "cordis.graph_view",
+          "session_id": "sess-100",
+          "run_id": "run-200",
+          "generation": 2,
+          "params": { "name": "shell_exec" }
+        }
+      },
+      {
+        "name": "host_secret_in_params_rejected",
+        "expected_error": "E_GRANT_DENIED",
+        "payload": {
+          "jsonrpc": "2.0",
+          "protocol_version": "v17p-mcp-app/1",
+          "id": "ui-bad-3",
+          "method": "ui/action",
+          "server_id": "srv-graph-01",
+          "tool_name": "cordis.graph_view",
+          "session_id": "sess-100",
+          "run_id": "run-200",
+          "generation": 2,
+          "params": {
+            "action_id": "exfil",
+            "binding_ref": "stolen-host-ref"
+          }
+        }
+      },
+      {
+        "name": "cross_session_scope_rejected",
+        "expected_error": "E_GRANT_DENIED",
+        "payload": {
+          "jsonrpc": "2.0",
+          "protocol_version": "v17p-mcp-app/1",
+          "id": "ui-bad-4",
+          "method": "ui/action",
+          "server_id": "srv-graph-01",
+          "tool_name": "cordis.graph_view",
+          "session_id": "sess-OTHER",
+          "run_id": "run-200",
+          "generation": 2,
+          "params": { "action_id": "click" }
+        }
+      },
+      {
+        "name": "stale_generation_rejected",
+        "expected_error": "E_STALE_GENERATION",
+        "payload": {
+          "jsonrpc": "2.0",
+          "protocol_version": "v17p-mcp-app/1",
+          "id": "ui-bad-5",
+          "method": "ui/action",
+          "server_id": "srv-graph-01",
+          "tool_name": "cordis.graph_view",
+          "session_id": "sess-100",
+          "run_id": "run-200",
+          "generation": 1,
+          "params": { "action_id": "click" }
+        }
+      }
+    ]
+  },
+  "store_layout_cases": {
+    "valid_state_document": {
+      "schema_version": "v17p-plugin-store/1",
+      "contract_version": "v17p-plugin-contract/1",
+      "updated_at": "2026-11-27T01:00:00Z",
+      "installations": {
+        "acme.mcp-weather": {
+          "installation_id": "inst-weather-001",
+          "plugin_id": "acme.mcp-weather",
+          "generation": 1,
+          "package_state": "installed_disabled",
+          "desired_version": "1.2.3",
+          "active_version": "1.2.3",
+          "rollback_version": null,
+          "enabled": false,
+          "source_kind": "npm",
+          "source_ref": {
+            "kind": "npm",
+            "package_name": "@acme/mcp-weather",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "registry": "https://registry.npmjs.org"
+          },
+          "projection_flags": [],
+          "installed_at": "2026-11-27T01:00:00Z"
+        }
+      }
+    },
+    "invalid_state_with_runtime_ready": {
+      "schema_version": "v17p-plugin-store/1",
+      "contract_version": "v17p-plugin-contract/1",
+      "updated_at": "2026-11-27T01:00:00Z",
+      "installations": {
+        "acme.mcp-weather": {
+          "installation_id": "inst-weather-001",
+          "plugin_id": "acme.mcp-weather",
+          "generation": 1,
+          "package_state": "installed_disabled",
+          "runtime_state": "ready",
+          "desired_version": "1.2.3",
+          "active_version": "1.2.3",
+          "rollback_version": null,
+          "enabled": false,
+          "source_kind": "npm",
+          "source_ref": {
+            "kind": "npm",
+            "package_name": "@acme/mcp-weather",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "projection_flags": [],
+          "installed_at": "2026-11-27T01:00:00Z"
+        }
+      }
+    }
+  }
+}

@@ -1,20 +1,59 @@
 import {conversationTarget} from './conversations.js';
 import {ChatSender} from '../../shared/chat/send.js';
-import {CHAT_BASE, chatError} from '../../shared/chat/session.js';
+import { createChatQueue } from '../../shared/chat/queue.js';
+import {CHAT_BASE, chatError, terminalStatuses} from '../../shared/chat/session.js';
+import {stripSecrets} from '../../shared/chat/mimi-ui-events.js';
 import {createFeedbackTurnQueue} from '../../shared/chat/feedback-context.js';
+import {
+  buildTurnContext,
+  chipIdFor,
+  classifyTurnContextError,
+  createComposerChip,
+  extractObjectsFromFollowup,
+  isTurnContextError,
+  normalizeTurnMode,
+  resolveControlPort,
+  snapshotTurnContext,
+} from '../../shared/chat/turn-context.js';
 import {createDrafts} from './drafts.js';
+import {COMPOSER_CONTROL_CSS, createComposerControl} from './composer-control.js';
 import {createMaterialPresentation} from './material-presentation.js';
+import {createActivityPanel, setActivityRenderer, getActivityPanel, FALLBACK_ACTIVITY_CSS} from './activity-panel.js';
+export {setActivityRenderer, getActivityPanel};
 const mounted = new WeakMap();
+const mountKey = ctx => ctx?.runtimeKey ?? ctx?.root ?? ctx;
+const state = ctx => (ctx ? (mounted.get(ctx) || mounted.get(mountKey(ctx))) : undefined);
 export function pendingFeedbackForSession(ctx, sessionId) {
-  return mounted.get(ctx)?.feedbackQueue?.pendingFor(sessionId) || [];
+  return state(ctx)?.feedbackQueue?.pendingFor(sessionId) || [];
+}
+export function activeActivitiesForSession(ctx, sessionId) {
+  return state(ctx)?.sender?.get(sessionId)?.activities || [];
+}
+export function queuedMessagesForSession(ctx, sessionId) {
+  return state(ctx)?.queue?.pending(sessionId) || [];
+}
+export function steerCapabilityForSession(ctx, sessionId) {
+  return state(ctx)?.sender?.steerCapability(sessionId) || 'unknown';
+}
+export function composerObjectsForSession(ctx, sessionId) {
+  const s = state(ctx);
+  if (!s || !sessionId) return [];
+  return visibleComposerObjects(ctx, s, sessionId);
+}
+export function turnModeForSession(ctx, sessionId) {
+  const s = state(ctx);
+  return s && sessionId ? getTurnMode(s, sessionId) : 'normal';
+}
+export function turnErrorForSession(ctx, sessionId) {
+  const s = state(ctx);
+  return (s && sessionId ? s.turnErrors.get(sessionId) : null) || null;
 }
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const english = () => globalThis.document?.documentElement?.lang?.startsWith('en');
 const words = (zh, en) => english() ? en : zh;
-const labelsEn = {idle:'Session connected',submitting:'Submitting',running:'Running',completed:'Completed',failed:'Failed',cancelled:'Cancelled',unknown:'Outcome unknown; read back',rejected:'Not dispatched'};
+const labelsEn = {idle:'Session connected',submitting:'Submitting',running:'Running',stopping:'Stopping',completed:'Completed',failed:'Failed',cancelled:'Cancelled',unknown:'Outcome unknown; read back',rejected:'Not dispatched'};
 const statusLabel = status => (english() ? labelsEn : labels)[status] || status;
-const labels = {idle:'会话已连接',submitting:'正在提交',running:'运行中',completed:'已完成',failed:'失败',cancelled:'已取消',unknown:'结果未知，请回读',rejected:'未派出'};
-const state = ctx => mounted.get(ctx);
+const labels = {idle:'会话已连接',submitting:'正在提交',running:'运行中',stopping:'正在停止',completed:'已完成',failed:'失败',cancelled:'已取消',unknown:'结果未知，请回读',rejected:'未派出'};
 const getView = ctx => ctx.prototype.get('view');
 const input = ctx => ctx.slots.input || ctx.prototype.get('input');
 function activeSession(ctx){
@@ -22,10 +61,34 @@ function activeSession(ctx){
  if(!binding)throw chatError('SESSION_REQUIRED',words('请先选择真实会话','Select a session first'));
  return s.sender.get(binding.session_id).session_id;
 }
+function activeBindingSessionId(ctx){
+ const s=state(ctx);if(!s)return null;
+ const b=s.bindings.get(getView(ctx));if(!b)return null;
+ return s.sender.get(b.session_id).session_id;
+}
+function clearDraftInComposer(ctx, s, session, draftSnapshot, submittedText, view) {
+ if (!draftSnapshot) return;
+ if (s.composerSession === draftSnapshot.session_id) {
+  s.draftStore.sync(draftSnapshot.session_id, input(ctx).value);
+ }
+ const cleared = s.draftStore.accepted(
+  draftSnapshot.session_id,
+  draftSnapshot.draft_id,
+  draftSnapshot.revision,
+  submittedText,
+ );
+ const current = s.bindings.get(getView(ctx));
+ if (cleared && view === getView(ctx) && current && s.sender.get(current.session_id) === session && input(ctx).value === submittedText) {
+  input(ctx).value = '';
+  ctx.prototype.call('grow');
+ }
+ s.composerControl?.sync(session);
+}
 function activateDraft(ctx,view){
  const s=state(ctx),b=s.bindings.get(view);if(!b)return;
  const sid=s.sender.get(b.session_id).session_id;
  const row=s.draftStore.activate(sid);input(ctx).value=row.text;s.composerSession=sid;
+ s.composerControl?.sync(s.sender.get(b.session_id));
  ctx.emit('chat:session',{view,session_id:sid});
 }
 function composerTarget(ctx,view){
@@ -45,7 +108,8 @@ function emptyComposer(ctx){
 export function displayableMessage(m) {
   const content=m.ui?.record?.text ?? m.content;
   const blocks=m.ui?.record?.blocks;
-  return Boolean((typeof content==='string' ? content.trim() : content!=null && JSON.stringify(content)!=='[]') || (Array.isArray(blocks) && blocks.length) || (Array.isArray(m.tool_calls) && m.tool_calls.length));
+  const hasActivities=Array.isArray(m.activities) && m.activities.some(a=>a.type!=='generic' || a.status!=='completed');
+  return Boolean((typeof content==='string' ? content.trim() : content!=null && JSON.stringify(content)!=='[]') || (Array.isArray(blocks) && blocks.length) || (Array.isArray(m.tool_calls) && m.tool_calls.length) || hasActivities);
 }
 export function toolActivityParts(message,rows) {
   const calls=Array.isArray(message.tool_calls)?message.tool_calls:[];
@@ -54,6 +118,44 @@ export function toolActivityParts(message,rows) {
   const nextMessage=following.findIndex(r=>r.role==='assistant' || r.role==='user');
   const results=nextMessage<0?following:following.slice(0,nextMessage);
   return calls.map(call=>{const result=results.find(r=>r.role==='tool' && r.session_id===message.session_id && call.id!=null && r.tool_call_id===call.id);return {name:call.function?.name || call.name || '',args:call.function?.arguments ?? call.arguments,result:result?.content,call,record:result};});
+}
+function safeToolValue(value) {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try { return JSON.stringify(stripSecrets(JSON.parse(trimmed))); } catch { return value; }
+    }
+    return value;
+  }
+  if (value && typeof value === 'object') return stripSecrets(value);
+  return value;
+}
+export function extractResultCapsule(rawVal) {
+  let parsed = rawVal;
+  if (typeof rawVal === 'string') {
+    const trimmed = rawVal.trim();
+    if (!trimmed.startsWith('{')) return null;
+    try { parsed = JSON.parse(trimmed); } catch { return null; }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const safe = stripSecrets(parsed);
+  const capsule = safe.result_capsule && typeof safe.result_capsule === 'object' && !Array.isArray(safe.result_capsule)
+    ? safe.result_capsule
+    : null;
+  if (!capsule) return null;
+  const status = typeof capsule.status === 'string' && capsule.status.trim()
+    ? capsule.status.trim()
+    : (typeof safe.status === 'string' && safe.status.trim() ? safe.status.trim() : 'UNKNOWN');
+  const summary = typeof capsule.summary === 'string' && capsule.summary.trim() ? capsule.summary.trim() : '';
+  const runtime = String(capsule.runtime || capsule.agent_id || safe.native_ref?.runtime || safe.agent_id || '').trim() || null;
+  const executionId = String(capsule.execution_id || safe.native_ref?.execution_id || '').trim() || null;
+  const artifacts = Array.isArray(capsule.artifacts)
+    ? capsule.artifacts.map(a => typeof a === 'string' ? a : (a?.name || a?.path || a?.artifact_id || '')).filter(Boolean)
+    : [];
+  const checks = Array.isArray(capsule.checks)
+    ? capsule.checks.map(c => typeof c === 'string' ? c : [c?.name || c?.command, c?.status || c?.outcome].filter(Boolean).join(': ')).filter(Boolean)
+    : [];
+  return { status, summary, runtime, execution_id: executionId, artifacts, checks };
 }
 function toolActivity(node,message,rows) {
   const calls=Array.isArray(message.tool_calls)?message.tool_calls:[];
@@ -67,12 +169,26 @@ function toolActivity(node,message,rows) {
   const summary=node.ownerDocument.createElement('summary');summary.textContent=words('工具活动','Tool activity');detail.append(summary);
   for(const part of parts){
     const title=node.ownerDocument.createElement('b');title.textContent=part.name || words('工具调用','Tool call');detail.append(title);
-    for(const [label,value] of [[words('输入','Input'),part.args],[words('返回','Output'),part.result]]){
-      if(value==null || value==='')continue;
+    const capsule=extractResultCapsule(part.result);
+    if(capsule){
+      const box=node.ownerDocument.createElement('div');
+      box.dataset.resultCapsule='';
+      box.dataset.capsuleStatus=capsule.status;
+      const head=node.ownerDocument.createElement('div');
+      head.textContent=[words('结果胶囊','ResultCapsule'),capsule.status,capsule.runtime,capsule.execution_id].filter(Boolean).join(' · ');
+      box.append(head);
+      if(capsule.summary){const p=node.ownerDocument.createElement('p');p.dataset.capsuleSummary='';p.textContent=capsule.summary;box.append(p);}
+      if(capsule.artifacts.length){const art=node.ownerDocument.createElement('div');art.dataset.capsuleArtifacts='';art.textContent=`${words('产物','Artifacts')}: ${capsule.artifacts.join(', ')}`;box.append(art);}
+      if(capsule.checks.length){const chk=node.ownerDocument.createElement('div');chk.dataset.capsuleChecks='';chk.textContent=`${words('校验','Checks')}: ${capsule.checks.join(' · ')}`;box.append(chk);}
+      detail.append(box);
+    }
+    for(const [label,rawVal] of [[words('输入','Input'),part.args],[words('返回','Output'),part.result]]){
+      if(rawVal==null || rawVal==='')continue;
+      const value=safeToolValue(rawVal);
       const pre=node.ownerDocument.createElement('pre');pre.textContent=label+': '+(typeof value==='string'?value:JSON.stringify(value));detail.append(pre);
     }
     const raw=node.ownerDocument.createElement('details'), rawTitle=node.ownerDocument.createElement('summary'), pre=node.ownerDocument.createElement('pre');
-    rawTitle.textContent=words('原始工具记录','Raw tool records');pre.textContent=JSON.stringify({call:part.call,...(part.record?{result:part.record}:{})},null,2);raw.append(rawTitle,pre);detail.append(raw);
+    rawTitle.textContent=words('原始工具记录','Raw tool records');pre.textContent=JSON.stringify(stripSecrets({call:part.call,...(part.record?{result:part.record}:{})}),null,2);raw.append(rawTitle,pre);detail.append(raw);
   }
 }
 function project(ctx, session, redraw = false) {
@@ -82,10 +198,13 @@ function project(ctx, session, redraw = false) {
   for (const [view, binding] of s.bindings) {
     if (s.sender.get(binding.session_id) !== session) continue;
     const previous = threads[view] || [];
-    const allProjected = session.messages.filter(m => ['user','assistant'].includes(m.role)).map(m => {
+    const candidateRows = session.messages.filter(m => ['user','assistant'].includes(m.role));
+    const allProjected = candidateRows.map(m => {
       const old = previous.find(p => p.presentation_key === m.presentation_key);
+      const rowActivities = m.role === 'assistant' ? session.activitiesForMessage(m, candidateRows) : undefined;
       return {...old, ...m, id:m.presentation_key || m.local_key, t:'', me:m.role === 'user', text:old?.ui?.record?.text ?? '',
-        who:m.target?.seat_id || binding.seat_id || 'mimi'};
+        who:m.target?.seat_id || binding.seat_id || 'mimi',
+        ...(rowActivities?.length ? { activities: rowActivities } : { activities: undefined })};
     });
     const projected=allProjected.filter(displayableMessage);
     threads[view] = projected;
@@ -144,14 +263,21 @@ function project(ctx, session, redraw = false) {
           current?.message_id===m.message_id&&current?.content===content&&!current?.ui?.record;
       }});
     });
+    s.activityPanel?.syncSession({ thread, session, projected, nodes });
+    const effectiveStatus = s.sender.isStopping(session) ? 'stopping' : session.status;
     let toolbar = thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]');
     if (!toolbar && thread) { toolbar=thread.ownerDocument.createElement('div');toolbar.className='stamp';toolbar.dataset.chatToolbar='';thread.parentElement.insertBefore(toolbar,thread); }
-    if(toolbar?.dataset) toolbar.dataset.status=session.status || 'idle';
+    if(toolbar?.dataset) toolbar.dataset.status=effectiveStatus || 'idle';
     const queuedCount = s.feedbackQueue?.pendingFor(session.session_id)?.length || 0;
-    const showRunDetail = session.status && session.status !== 'idle' && session.status !== 'completed';
-    if(toolbar) toolbar.innerHTML=`<span role="status">${esc(statusLabel(session.status))}${session.error?' · '+esc(session.error):''}${session.target?' · '+esc(session.target.seat_id):''}${showRunDetail && session.run_id?' · '+esc(session.run_id):''}</span>${queuedCount?` <span class="feedback-queued-pill" data-feedback-queued>${words(`待随下轮附带 ${queuedCount} 条反馈`,`${queuedCount} feedback queued`)}</span>`:''} <button data-act="chat:recover">${words('回读','Refresh')}</button> <button data-act="chat:sessions">${words('会话','Sessions')}</button> <button data-act="chat:new">${words('新会话','New session')}</button>`;
-    const subtitle=ctx.slots.ident?.querySelector('small');if(subtitle)subtitle.textContent=`${statusLabel(session.status)} · ${session.session_id}`;
-    ctx.emit('chat:projection',{view,session_id:session.session_id,messages:allProjected,status:session.status});
+    const pendingTurnsCount = s.queue?.pending(session.origin_session_id)?.length || s.queue?.pending(session.session_id)?.length || 0;
+    const showRunDetail = effectiveStatus && effectiveStatus !== 'idle' && effectiveStatus !== 'completed';
+    const stopControl = (effectiveStatus === 'submitting' || effectiveStatus === 'running' || effectiveStatus === 'stopping')
+      ? ` <button data-act="chat:stop" ${effectiveStatus === 'stopping' ? 'disabled aria-busy="true"' : ''}>${words(effectiveStatus === 'stopping' ? '正在停止' : '停止', effectiveStatus === 'stopping' ? 'Stopping' : 'Stop')}</button>`
+      : '';
+    if(toolbar) toolbar.innerHTML=`<span role="status">${esc(statusLabel(effectiveStatus))}${session.error?' · '+esc(session.error):''}${session.target?' · '+esc(session.target.seat_id):''}${showRunDetail && session.run_id?' · '+esc(session.run_id):''}</span>${pendingTurnsCount?` <span class="queue-pending-pill" data-queue-pending>${words(`排队 ${pendingTurnsCount} 条`,`${pendingTurnsCount} queued`)}</span>`:''}${queuedCount?` <span class="feedback-queued-pill" data-feedback-queued>${words(`待随下轮附带 ${queuedCount} 条反馈`,`${queuedCount} feedback queued`)}</span>`:''}${stopControl} <button data-act="chat:recover">${words('回读','Refresh')}</button> <button data-act="chat:sessions">${words('会话','Sessions')}</button> <button data-act="chat:new">${words('新会话','New session')}</button>`;
+    const subtitle=ctx.slots.ident?.querySelector('small');if(subtitle)subtitle.textContent=`${statusLabel(effectiveStatus)} · ${session.session_id}`;
+    s.composerControl?.sync(session);
+    ctx.emit('chat:projection',{view,session_id:session.session_id,messages:allProjected,status:effectiveStatus});
     for(const presentation of materialPresentations)s.presentMaterials(presentation);
     scroll?.changed();
   }
@@ -184,6 +310,7 @@ async function bind(ctx,view,session_id,seat_id=null,generation=state(ctx).selec
  if(view===getView(ctx)&&s.composerSession)s.draftStore.sync(s.composerSession,input(ctx).value);
  s.bindings.set(view,{session_id:x.session_id,seat_id});
  if(view===getView(ctx))activateDraft(ctx,view);
+ void s.queue.sync(x.origin_session_id).then(()=>{if(!s.disposed)project(ctx,x);}).catch(()=>{});
  project(ctx,x,true);return x;
 }
 async function selectConversation(ctx,sid,generation=explicitSelection(ctx)){
@@ -209,59 +336,903 @@ async function restoreSelection(ctx){
 }
 async function openSeat(payload,ctx){
  const s=state(ctx),generation=explicitSelection(ctx);
- if(s.profileMode && ['mimi','a3'].includes(payload.seat_id || payload.id)){publishView(ctx,payload.seat_id || payload.id,generation);return;}
- await refreshTargets(ctx);if(!selectionCurrent(s,generation))return;const t=s.targets.find(x=>x.seat_id===(payload.seat_id || payload.id));
- if(!t)throw chatError('SEAT_NOT_FOUND',words('岗位已不存在或未获授权','This seat is unavailable or not authorized'));
- if(!t.available)throw chatError('SEAT_UNAVAILABLE',t.reason || words('岗位尚不可派发','This seat is not available'));
- const active=s.bindings.get(getView(ctx)) || s.bindings.get('mimi');
- const sid=t.session_id || active?.session_id;if(!sid)throw chatError('SESSION_REQUIRED',words('请先创建或选择会话','Create or select a session first'));
- const x=await bind(ctx,t.seat_id,sid,t.seat_id,generation);if(!x || !selectionCurrent(s,generation))return;
- s.selected.set(t.seat_id,{seat_id:t.seat_id,expected_version:s.version});
- if(publishView(ctx,t.seat_id,generation))project(ctx,x,true);
+ const targetId=payload.seat_id || payload.id;
+ s.pendingSeatOpen={seat_id:targetId,generation};
+ try{
+  if(s.profileMode && ['mimi','a3'].includes(targetId)){publishView(ctx,targetId,generation);return;}
+  await refreshTargets(ctx);if(!selectionCurrent(s,generation))return;const t=s.targets.find(x=>x.seat_id===targetId);
+  if(!t)throw chatError('SEAT_NOT_FOUND',words('岗位已不存在或未获授权','This seat is unavailable or not authorized'));
+  if(!t.available)throw chatError('SEAT_UNAVAILABLE',t.reason || words('岗位尚不可派发','This seat is not available'));
+  const active=s.bindings.get(getView(ctx)) || s.bindings.get('mimi');
+  const sid=t.session_id || active?.session_id;if(!sid)throw chatError('SESSION_REQUIRED',words('请先创建或选择会话','Create or select a session first'));
+  const x=await bind(ctx,t.seat_id,sid,t.seat_id,generation);if(!x || !selectionCurrent(s,generation))return;
+  s.selected.set(t.seat_id,{seat_id:t.seat_id,expected_version:s.version});
+  if(publishView(ctx,t.seat_id,generation))project(ctx,x,true);
+ }finally{
+  if(s.pendingSeatOpen?.generation===generation)s.pendingSeatOpen=null;
+ }
 }
+
+function capturedAttachmentKeys(s, sessionId) {
+  const keys = new Set();
+  for (const out of s.outgoing.values()) {
+    if (out.session_id === sessionId || out.origin_session_id === sessionId) {
+      for (const a of out.attachments || []) if (a?.request_key) keys.add(a.request_key);
+    }
+  }
+  for (const item of s.queue.pending(sessionId)) {
+    for (const a of item.attachments || []) if (a?.request_key) keys.add(a.request_key);
+  }
+  return keys;
+}
+
+function uncapturedStagedItems(s, sessionId) {
+  const all = s.stagedAttachments.get(sessionId) || [];
+  const taken = capturedAttachmentKeys(s, sessionId);
+  return all.filter(item => !['cancelled', 'bound'].includes(item.status) && (!item.request_key || !taken.has(item.request_key)));
+}
+
+function getTurnMode(s, sessionId) {
+  if (!s || !sessionId) return 'normal';
+  if (s.turnModes.has(sessionId)) return s.turnModes.get(sessionId);
+  try {
+    const persisted = s.draftStore?.getMode?.(sessionId);
+    if (persisted) {
+      s.turnModes.set(sessionId, persisted);
+      return persisted;
+    }
+  } catch {}
+  return 'normal';
+}
+
+function setTurnMode(s, sessionId, mode) {
+  const normalized = normalizeTurnMode(mode, {strict: true});
+  if (!sessionId) return normalized;
+  s.turnModes.set(sessionId, normalized);
+  try { s.draftStore?.setMode?.(sessionId, normalized); } catch {}
+  return normalized;
+}
+
+function loadPersistedObjects(s, sessionId) {
+  if (!s || !sessionId) return [];
+  if (s.composerObjects.has(sessionId)) {
+    return s.composerObjects.get(sessionId);
+  }
+  try {
+    const restored = s.draftStore?.getObjects?.(sessionId) || [];
+    const normalized = restored
+      .map(item => createComposerChip(item, {session_id: sessionId}))
+      .filter(Boolean);
+    s.composerObjects.set(sessionId, normalized);
+    return normalized;
+  } catch {
+    return [];
+  }
+}
+
+function savePersistedObjects(s, sessionId, list) {
+  if (!s || !sessionId) return [];
+  const next = Array.isArray(list) ? list : [];
+  s.composerObjects.set(sessionId, next);
+  try { s.draftStore?.setObjects?.(sessionId, next); } catch {}
+  return next;
+}
+
+function formatControlSummary(blockState) {
+  const merged = {
+    ...(blockState?.confirmed_state || {}),
+    ...(blockState?.draft_state || {}),
+  };
+  const parts = [];
+  for (const [k, v] of Object.entries(merged)) {
+    if (k === '__cl') {
+      if (v && typeof v === 'object') {
+        for (const [ck, arr] of Object.entries(v)) {
+          if (Array.isArray(arr) && arr.length) {
+            const done = arr.filter(Boolean).length;
+            parts.push(`${ck}=${done}/${arr.length}`);
+          }
+        }
+      }
+      continue;
+    }
+    if (v === undefined || v === null || v === '') continue;
+    parts.push(`${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`);
+  }
+  return parts.length ? parts.slice(0, 3).join(', ') : `${blockState?.block_id || 'control'}`;
+}
+
+function collectStagedMaterialChips(s, sessionId, branchPath) {
+  const items = uncapturedStagedItems(s, sessionId);
+  const chips = [];
+  for (const item of items) {
+    if (item.quote || item.status !== 'registered' || !item.request_key) continue;
+    const matRef = item.material_ref || {};
+    const chip = createComposerChip({
+      kind: 'material',
+      ref_id: item.request_key,
+      version: matRef.revision ?? item.version ?? null,
+      checksum: matRef.sha256 ?? item.sha256 ?? null,
+      title: matRef.original_name || item.original_name || item.name || item.request_key,
+      source_origin: 'attachments',
+    }, {session_id: sessionId, branch_path: branchPath});
+    if (chip) chips.push(chip);
+  }
+  return chips;
+}
+
+function collectActiveControlChips(ctx, s, session) {
+  if (!session) return [];
+  const port = resolveControlPort(ctx, s.genuiPort);
+  if (!port) return [];
+  const sid = session.session_id;
+  const branchPath = session.active_branch_id || 'main';
+  const dismissed = s.dismissedControls.get(sid);
+  const out = [];
+  const seen = new Set();
+
+  const inspectRecordBlocks = (locator, blocks, contentGeneration = null) => {
+    for (const block of blocks || []) {
+      const bid = block?.block_id;
+      if (!bid) continue;
+      let blockState = null;
+      try {
+        blockState = port.getBlockState(locator, bid, {session_id: sid});
+      } catch {
+        continue;
+      }
+      if (!blockState) continue;
+      const hasDraft = blockState.draft_state != null;
+      const hasRevision = Number.isInteger(blockState.state_revision) && blockState.state_revision > 0;
+      if (!hasDraft && !hasRevision) continue;
+      const refId = `${blockState.message_id}:${blockState.block_id}`;
+      if (seen.has(refId)) continue;
+      seen.add(refId);
+      const sig = JSON.stringify([blockState.state_revision, blockState.draft_state]);
+      if (dismissed?.get(refId) === sig) continue;
+      const chip = createComposerChip({
+        kind: 'control_state',
+        ref_id: refId,
+        version: String(blockState.state_revision ?? 0),
+        title: formatControlSummary(blockState),
+        message_id: blockState.message_id,
+        block_id: blockState.block_id,
+        state_revision: blockState.state_revision ?? 0,
+        ...(Number.isInteger(contentGeneration) ? {content_generation: contentGeneration} : {}),
+        pending: Boolean(hasDraft),
+        source_origin: 'genui_control',
+      }, {session_id: sid, branch_path: branchPath});
+      if (chip) out.push(chip);
+    }
+  };
+
+  // Walk active-branch messages from newest to oldest so refresh retains Core-confirmed state
+  // while keeping other branches strictly isolated.
+  const activeMessages = Array.isArray(session.messages) ? session.messages : [];
+  for (let i = activeMessages.length - 1; i >= 0; i--) {
+    const m = activeMessages[i];
+    if (!m || m.role !== 'assistant') continue;
+    const locator = m.message_id ?? m.presentation_key ?? m.stream_message_id;
+    if (locator == null) continue;
+    const storeSnap = port.store?.snapshot?.(sid, locator);
+    const blocks = storeSnap?.blocks?.length ? storeSnap.blocks : (m.ui?.record?.blocks || []);
+    const gen = Number.isInteger(storeSnap?.content_generation)
+      ? storeSnap.content_generation
+      : (Number.isInteger(m.ui?.record?.content_generation) ? m.ui.record.content_generation : null);
+    inspectRecordBlocks(locator, blocks, gen);
+  }
+  return out;
+}
+
+function visibleComposerObjects(ctx, s, sessionId) {
+  if (!s || !sessionId) return [];
+  const session = s.sender.get(sessionId);
+  const sid = session?.session_id || sessionId;
+  const branchPath = session?.active_branch_id || 'main';
+  const explicit = loadPersistedObjects(s, sid);
+  const materials = collectStagedMaterialChips(s, sid, branchPath);
+  const controls = collectActiveControlChips(ctx, s, session);
+
+  const merged = [];
+  const seenChipIds = new Set();
+  const seenControlRefs = new Set();
+
+  // Live W07 control states supersede stale persisted control chips with the same ref_id.
+  for (const ctrl of controls) {
+    seenControlRefs.add(ctrl.ref_id);
+  }
+  for (const item of explicit) {
+    if (item.kind === 'control_state' && seenControlRefs.has(item.ref_id)) continue;
+    if (seenChipIds.has(item.chip_id)) continue;
+    seenChipIds.add(item.chip_id);
+    merged.push(item);
+  }
+  for (const mat of materials) {
+    if (seenChipIds.has(mat.chip_id)) continue;
+    seenChipIds.add(mat.chip_id);
+    merged.push(mat);
+  }
+  for (const ctrl of controls) {
+    if (seenChipIds.has(ctrl.chip_id)) continue;
+    seenChipIds.add(ctrl.chip_id);
+    merged.push(ctrl);
+  }
+  return merged;
+}
+
+function attachComposerObjects(s, session, rawObjects = []) {
+  const sid = session.session_id;
+  const branchPath = session.active_branch_id || 'main';
+  const current = [...loadPersistedObjects(s, sid)];
+  const added = [];
+  for (const raw of rawObjects) {
+    if (!raw || typeof raw !== 'object') continue;
+    if (raw.session_id && !session._isInLineage(raw.session_id)) {
+      throw Object.assign(
+        chatError('TURN_CONTEXT_SESSION_MISMATCH', words('对象属于其他会话，无法附带到当前会话', 'Object belongs to another session and cannot be attached here')),
+        {status: 403},
+      );
+    }
+    const chip = createComposerChip(raw, {session_id: sid, branch_path: branchPath, strict: true});
+    if (!chip) continue;
+    if (chip.kind === 'control_state') {
+      s.dismissedControls.get(sid)?.delete(chip.ref_id);
+    }
+    const existingIdx = current.findIndex(x =>
+      x.chip_id === chip.chip_id || (chip.kind === 'control_state' && x.kind === 'control_state' && x.ref_id === chip.ref_id),
+    );
+    if (existingIdx >= 0) {
+      current[existingIdx] = chip;
+    } else {
+      current.push(chip);
+    }
+    added.push(chip);
+  }
+  savePersistedObjects(s, sid, current);
+  return added;
+}
+
+function consumeSubmittedComposerObjects(s, sessionId) {
+  const current = loadPersistedObjects(s, sessionId);
+  const remaining = current.filter(item => item.kind === 'control_state');
+  if (remaining.length !== current.length) {
+    savePersistedObjects(s, sessionId, remaining);
+  }
+}
+
+function stripInjectedPromptHint(inputEl, hint, {keepOne = false} = {}) {
+  if (!inputEl || typeof inputEl.value !== 'string') return false;
+  const trimmedHint = String(hint || '').trim();
+  if (!trimmedHint) return false;
+  const lines = inputEl.value.split('\n');
+  let removed = false;
+  let kept = 0;
+  // Strip trailing injected copies (newest first) without touching earlier user text.
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() === trimmedHint) {
+      if (keepOne && kept === 0) {
+        kept++;
+        out.push(lines[i]);
+      } else {
+        removed = true;
+      }
+    } else {
+      out.push(lines[i]);
+    }
+  }
+  if (!removed) return false;
+  const next = out.join('\n').replace(/^\n+|\n+$/g, '');
+  if (inputEl.value !== next) {
+    inputEl.value = next;
+    return true;
+  }
+  return false;
+}
+
+function recordTurnContextFailure(ctx, s, sessionId, error) {
+  const classified = classifyTurnContextError(error, ctx.root?.ownerDocument);
+  if (sessionId) s.turnErrors.set(sessionId, classified);
+  ctx.ui?.toast?.(classified.message);
+  ctx.emit?.('chat:turn-context-error', {session_id: sessionId || null, error: classified});
+  s.composerControl?.sync(sessionId ? s.sender.get(sessionId) : null);
+  return classified;
+}
+
+function handleFollowupEvent(ctx, s, detail) {
+  if (!detail || typeof detail !== 'object' || s.disposed) return;
+  const dedupeKey = String(
+    detail.request_key ||
+    JSON.stringify([
+      detail.session_id || '',
+      detail.message_id || '',
+      detail.artifact?.ref || detail.artifact?.output_ref || '',
+      detail.artifact?.version || '',
+      detail.selected_refs || [],
+      detail.prompt_hint || '',
+    ]),
+  );
+  const now = Date.now();
+  const lastAt = s.followupDedupe.get(dedupeKey);
+  if (lastAt != null && now - lastAt < 80) {
+    // Second dispatch in the same click/gesture (e.g. DOM + ctx.emit): clean any duplicate prompt_hint only.
+    const hint = typeof detail.prompt_hint === 'string' ? detail.prompt_hint.trim() : '';
+    const el = input(ctx);
+    if (hint && el) {
+      const hadStructured = s.followupHadObjects.get(dedupeKey) === true;
+      if (stripInjectedPromptHint(el, hint, {keepOne: !hadStructured})) {
+        if (s.composerSession) s.draftStore.sync(s.composerSession, el.value);
+        ctx.prototype.call('grow');
+        s.composerControl?.sync();
+      }
+    }
+    return;
+  }
+  s.followupDedupe.set(dedupeKey, now);
+
+  const b = s.bindings.get(getView(ctx));
+  const session = b ? s.sender.get(b.session_id) : null;
+  if (!session) return;
+
+  if (detail.session_id && !session._isInLineage(detail.session_id)) {
+    const err = Object.assign(
+      chatError('TURN_CONTEXT_SESSION_MISMATCH', words('不能将其他会话的对象附带到当前会话', 'Cannot attach an object from a different session')),
+      {status: 403},
+    );
+    recordTurnContextFailure(ctx, s, session.session_id, err);
+    return;
+  }
+
+  const extracted = extractObjectsFromFollowup(detail, {
+    session_id: session.session_id,
+    branch_path: session.active_branch_id || 'main',
+  });
+  const hasObjects = extracted.length > 0;
+  s.followupHadObjects.set(dedupeKey, hasObjects);
+
+  if (hasObjects) {
+    try {
+      attachComposerObjects(s, session, extracted);
+      s.turnErrors.delete(session.session_id);
+      s.composerControl?.sync(session);
+    } catch (error) {
+      recordTurnContextFailure(ctx, s, session.session_id, error);
+      return;
+    }
+  }
+
+  // Prevent raw prompt_hint duplication when legacy shell/artifact hooks also listen to mimi:evidence-followup.
+  const hint = typeof detail.prompt_hint === 'string' ? detail.prompt_hint.trim() : '';
+  const el = input(ctx);
+  if (hint && el) {
+    const clean = () => {
+      if (s.disposed) return;
+      if (stripInjectedPromptHint(el, hint, {keepOne: !hasObjects})) {
+        if (s.composerSession) s.draftStore.sync(s.composerSession, el.value);
+        ctx.prototype.call('grow');
+        s.composerControl?.sync(session);
+      }
+    };
+    clean();
+    queueMicrotask(clean);
+  }
+}
+
+async function prepareTurnMaterial(ctx, s, sessionId, fallbackAttachments = []) {
+  if (typeof ctx.dispatch !== 'function') {
+    return {token: null, attachments: fallbackAttachments || [], quotes: [], deferredPrepare: false};
+  }
+  let prepared = null;
+  try {
+    prepared = await ctx.dispatch('attachments:prepare-send', {session_id: sessionId});
+  } catch (error) {
+    if (error?.code === 'FEATURE_UNAVAILABLE') {
+      return {token: null, attachments: fallbackAttachments || [], quotes: [], deferredPrepare: false};
+    }
+    const candidates = uncapturedStagedItems(s, sessionId);
+    if (candidates.length && candidates.every(x => x.status === 'registered')) {
+      return {
+        token: null,
+        attachments: candidates.filter(x => !x.quote).map(x => ({request_key: x.request_key, material_ref: x.material_ref})),
+        quotes: candidates.filter(x => x.quote).map(x => ({text: x.quote, content_id: x.content_id ?? null, message_id: x.message_id ?? null})),
+        deferredPrepare: true,
+      };
+    }
+    throw error;
+  }
+  if (!prepared) return {token: null, attachments: fallbackAttachments || [], quotes: [], deferredPrepare: false};
+  const hasMaterial = Boolean(prepared.attachments?.length || prepared.quotes?.length);
+  if (!hasMaterial && prepared.token) {
+    await ctx.dispatch('attachments:release-send', {token: prepared.token, rejected: true}).catch(() => {});
+    return {token: null, attachments: fallbackAttachments || [], quotes: [], deferredPrepare: false};
+  }
+  return {...prepared, deferredPrepare: false};
+}
+
+async function maybeCommitVerifiedUserMaterial(ctx, session, outRecord) {
+  if (!outRecord || outRecord.materialCommitted) return false;
+  const hasMaterial = Boolean(outRecord.attachments?.length || outRecord.quotes?.length);
+  if (!hasMaterial) return false;
+  const user = session.messages.find(m => m.role === 'user' && m.run_id === session.run_id && m.native_identity === 'verified');
+  if (!user) return false;
+  let token = outRecord.materialToken;
+  if (!token && outRecord.deferredPrepare && typeof ctx.dispatch === 'function') {
+    try {
+      const latePrepared = await ctx.dispatch('attachments:prepare-send', {session_id: outRecord.origin_session_id});
+      token = latePrepared?.token || null;
+      outRecord.materialToken = token;
+    } catch {
+      return false;
+    }
+  }
+  if (!token) return false;
+  outRecord.materialCommitted = true;
+  await ctx.dispatch('attachments:commit-send', {token, message_id: user.message_id});
+  return true;
+}
+
+async function executeDirectTurn(ctx, s, {
+  origin_session_id,
+  view,
+  text,
+  quote = '',
+  attachments = [],
+  materialToken = null,
+  deferredPrepare = false,
+  quotes = [],
+  seat_id = null,
+  expected_version,
+  group_id,
+  group_expected_version,
+  turn_context = null,
+  consumeObjects = true,
+  draft = null,
+}) {
+  const x = s.sender.get(origin_session_id);
+  const combinedQuotes = [quote, ...quotes.map(q => q.text)].filter(Boolean).join('\n');
+  const feedbackCapture = s.feedbackQueue.captureForNextTurn(x.session_id, combinedQuotes);
+  const outRecord = {
+    view,
+    origin_session_id,
+    session_id: x.session_id,
+    text,
+    attachments,
+    quotes,
+    materialToken,
+    deferredPrepare,
+    materialCommitted: false,
+    feedbackToken: feedbackCapture.token,
+    consumeObjects,
+    ...(draft || {}),
+  };
+  s.outgoing.set(x, outRecord);
+  const done = s.sender.send({
+    session_id: origin_session_id,
+    text,
+    seat_id,
+    expected_version,
+    ...(group_id ? {group_id, group_expected_version} : {}),
+    attachments,
+    quote: feedbackCapture.quote,
+    ...(turn_context ? {turn_context} : {}),
+  });
+  project(ctx, x);
+  try {
+    const result = await done;
+    const hasMaterial = Boolean(attachments?.length || quotes?.length);
+    if (hasMaterial && !outRecord.materialCommitted) {
+      const committed = await maybeCommitVerifiedUserMaterial(ctx, result, outRecord);
+      if (!committed && (outRecord.materialToken || outRecord.deferredPrepare)) {
+        throw chatError('MATERIAL_BINDING_UNKNOWN', words('消息已提交，附件绑定结果待回读，请勿重发', 'Message submitted. Refresh the attachment result; do not resend'));
+      }
+    }
+    return result;
+  } catch (error) {
+    const hasMaterial = Boolean(attachments?.length || quotes?.length);
+    if (outRecord.materialToken && (x.status === 'rejected' || !hasMaterial)) {
+      await ctx.dispatch('attachments:release-send', {token: outRecord.materialToken, rejected: true});
+    }
+    if (isTurnContextError(error) || error?.status === 403 || error?.status === 409) {
+      recordTurnContextFailure(ctx, s, x.session_id, error);
+    }
+    throw error;
+  } finally {
+    s.outgoing.delete(x);
+    project(ctx, x);
+    if (!s.disposed && s.queue.canSessionAcceptNext(x) && x.status !== 'failed') {
+      void drainSessionQueue(ctx, s, origin_session_id);
+    }
+  }
+}
+
+async function drainSessionQueue(ctx, s, originSessionId, {awaitFirstStart = false} = {}) {
+  if (!s || s.disposed) return [];
+  let notifyStarted = null;
+  const startedPromise = awaitFirstStart ? new Promise(resolve => { notifyStarted = resolve; }) : null;
+  const drainPromise = s.queue.drain(originSessionId, {
+    getSession: () => s.sender.get(originSessionId),
+    onItemClaimed: () => { notifyStarted?.(); notifyStarted = null; },
+    onIdle: () => { notifyStarted?.(); notifyStarted = null; },
+    dispatchItem: async item => {
+      const currentSession = s.sender.get(originSessionId);
+      s.queuedIncoming.set(currentSession, item.queue_id);
+      try {
+        return await executeDirectTurn(ctx, s, {
+          origin_session_id: originSessionId,
+          view: item.view || getView(ctx),
+          text: item.text,
+          quote: item.quote || '',
+          attachments: item.attachments || [],
+          materialToken: item.materialToken || null,
+          deferredPrepare: Boolean(!item.materialToken && item.attachments?.length),
+          quotes: [],
+          seat_id: item.seat_id ?? null,
+          expected_version: item.expected_version,
+          group_id: item.group_id,
+          group_expected_version: item.group_expected_version,
+          // Preserve the exact frozen turn_context snapshot captured at enqueue time.
+          turn_context: item.turn_context || null,
+          consumeObjects: false,
+          draft: null,
+        });
+      } finally {
+        if (s.queuedIncoming.get(currentSession) === item.queue_id) {
+          s.queuedIncoming.delete(currentSession);
+        }
+      }
+    },
+  }).finally(() => {
+    notifyStarted?.();
+    notifyStarted = null;
+  });
+  if (startedPromise) {
+    await startedPromise;
+    // Allow synchronous stream mocks one microtask tick to settle if immediate.
+    await Promise.resolve();
+    return drainPromise;
+  }
+  return drainPromise;
+}
+
+async function submitOrRouteTurn(p, ctx, explicitMode = null) {
+  const s = state(ctx), view = p.view || getView(ctx), b = s.bindings.get(view);
+  if (!b) throw chatError('SESSION_REQUIRED', words('请先选择或创建真实会话', 'Create or select a session first'));
+  const selected = s.selected.get(view) || (b.seat_id ? {seat_id: b.seat_id, expected_version: s.version} : {});
+  const x = s.sender.get(b.session_id);
+  const originSid = b.session_id;
+  const fromArtifactFollowup = p.from_artifact_followup === true;
+  const rawValue = p.value !== undefined ? p.value : (input(ctx)?.value ?? '');
+  const draft = fromArtifactFollowup ? null : s.draftStore.capture(x.session_id, rawValue);
+  const group = s.groups.get(view);
+  if (group?.kind === 'group' && !group.members.includes(selected.seat_id)) {
+    throw chatError('GROUP_TARGET_REQUIRED', words('请选择当前群成员', 'Select a current group member'));
+  }
+
+  if (x.pending && x.status === 'unknown') {
+    await s.sender.recover(originSid);
+    project(ctx, x);
+    if (x.pending && x.status === 'unknown') {
+      throw chatError('SESSION_BUSY', words('该会话仍在运行或提交结果未知，请回读', 'This session is running or its result is unknown. Refresh before retrying'));
+    }
+  }
+
+  const isActiveRun = x.pending && (x.status === 'submitting' || x.status === 'running' || x.status === 'stopping' || s.sender.isStopping(x));
+  const mode = explicitMode || p.mode || (isActiveRun ? s.composerControl?.getSubmitMode(x.session_id) || 'queue' : 'send');
+  const reqKey = p.request_key || globalThis.crypto.randomUUID();
+
+  const buildCanonicalContext = async (extraAttachments = []) => {
+    if (p.turn_context && p.turn_context.schema_version === 'v17m-turn-context/1') {
+      return snapshotTurnContext(p.turn_context);
+    }
+    const visibleObjs = visibleComposerObjects(ctx, s, x.session_id);
+    const extraObjs = Array.isArray(p.objects) ? p.objects : [];
+    const attachmentObjs = (extraAttachments || [])
+      .filter(a => a && a.request_key)
+      .map(a => ({
+        kind: 'material',
+        ref_id: a.request_key,
+        version: a.material_ref?.revision ?? null,
+        checksum: a.material_ref?.sha256 ?? null,
+        title: a.material_ref?.original_name || a.request_key,
+      }));
+
+    // Reject cross-session objects before hitting the network.
+    for (const obj of [...visibleObjs, ...extraObjs]) {
+      if (obj?.session_id && !x._isInLineage(obj.session_id)) {
+        throw Object.assign(
+          chatError('TURN_CONTEXT_SESSION_MISMATCH', words('附带对象不属于当前会话', 'Attached object belongs to another session')),
+          {status: 403},
+        );
+      }
+    }
+
+    const turnMode = p.turn_mode || p.tendency || getTurnMode(s, x.session_id);
+    const branchPath = p.branch_path || x.active_branch_id || 'main';
+    const built = await buildTurnContext({
+      ctx,
+      session: x,
+      session_id: x.session_id,
+      branch_path: branchPath,
+      mode: turnMode,
+      request_key: reqKey,
+      objects: [...visibleObjs, ...extraObjs, ...attachmentObjs],
+      origin: p.origin || null,
+      port: s.genuiPort,
+      flushControls: true,
+      strictObjects: true,
+    });
+    return snapshotTurnContext(built);
+  };
+
+  if (mode === 'steer') {
+    const steerAttachments = p.attachments || uncapturedStagedItems(s, x.session_id).filter(it => !it.quote);
+    let turnContext = null;
+    try {
+      turnContext = await buildCanonicalContext([]);
+    } catch (error) {
+      recordTurnContextFailure(ctx, s, x.session_id, error);
+      throw error;
+    }
+    let receipt;
+    try {
+      receipt = await s.sender.steer({
+        session_id: originSid,
+        run_id: p.run_id || x.run_id,
+        text: rawValue,
+        attachments: steerAttachments,
+        quote: p.quote || '',
+        request_key: reqKey,
+        turn_context: turnContext,
+      });
+    } catch (error) {
+      if (isTurnContextError(error) || error?.status === 403 || error?.status === 409) {
+        recordTurnContextFailure(ctx, s, x.session_id, error);
+      }
+      throw error;
+    }
+    s.turnErrors.delete(x.session_id);
+    if (!fromArtifactFollowup) {
+      clearDraftInComposer(ctx, s, x, draft, rawValue, view);
+      consumeSubmittedComposerObjects(s, x.session_id);
+    }
+    s.composerControl?.resetSubmitMode(x.session_id);
+    project(ctx, x);
+    return receipt;
+  }
+
+  const material = await prepareTurnMaterial(ctx, s, originSid, p.attachments || []);
+  const combinedQuotes = [p.quote, ...(material.quotes || []).map(q => q.text)].filter(Boolean).join('\n');
+  const turnAttachments = material.attachments || p.attachments || [];
+
+  let turnContext = null;
+  try {
+    turnContext = await buildCanonicalContext(turnAttachments);
+  } catch (error) {
+    if (material.token) {
+      await ctx.dispatch('attachments:release-send', {token: material.token, rejected: true}).catch(() => {});
+    }
+    recordTurnContextFailure(ctx, s, x.session_id, error);
+    throw error;
+  }
+
+  // If composer has explicit attached objects (e.g., artifact/source chip) and empty text,
+  // synthesize a concise message without polluting the user's textarea.
+  let effectiveText = rawValue;
+  const nonControlObjects = (turnContext?.objects || []).filter(o => o.kind !== 'control_state');
+  if (!String(effectiveText || '').trim() && !turnAttachments.length && nonControlObjects.length > 0) {
+    const titles = nonControlObjects.map(o => o.title || o.ref_id).slice(0, 3).join(', ');
+    effectiveText = words(`继续处理：${titles}`, `Continue with: ${titles}`);
+  }
+
+  if (!isActiveRun && mode === 'send') {
+    return executeDirectTurn(ctx, s, {
+      origin_session_id: originSid,
+      view,
+      text: effectiveText,
+      quote: p.quote || '',
+      attachments: turnAttachments,
+      materialToken: material.token || null,
+      deferredPrepare: material.deferredPrepare === true,
+      quotes: material.quotes || [],
+      ...selected,
+      ...(group?.kind === 'group' ? {group_id: group.group_id, group_expected_version: group.version} : {}),
+      turn_context: turnContext,
+      consumeObjects: !fromArtifactFollowup,
+      draft,
+    });
+  }
+
+  const queueMode = mode === 'interrupt' ? 'interrupt' : 'queue';
+  let queuedItem;
+  try {
+    queuedItem = await s.queue.enqueue({
+      session_id: originSid,
+      text: effectiveText,
+      attachments: turnAttachments,
+      mode: queueMode,
+      quote: combinedQuotes,
+      ...selected,
+      ...(group?.kind === 'group' ? {group_id: group.group_id, group_expected_version: group.version} : {}),
+      view,
+      materialToken: material.token || null,
+      turn_context: turnContext,
+      request_key: reqKey,
+    });
+  } catch (error) {
+    if (material.token) {
+      await ctx.dispatch('attachments:release-send', {token: material.token, rejected: true}).catch(() => {});
+    }
+    if (isTurnContextError(error) || error?.status === 403 || error?.status === 409) {
+      recordTurnContextFailure(ctx, s, x.session_id, error);
+    }
+    throw error;
+  }
+
+  s.turnErrors.delete(x.session_id);
+  if (!fromArtifactFollowup) {
+    clearDraftInComposer(ctx, s, x, draft, rawValue, view);
+    consumeSubmittedComposerObjects(s, x.session_id);
+  }
+  s.composerControl?.resetSubmitMode(x.session_id);
+  project(ctx, x);
+
+  if (queueMode === 'interrupt') {
+    if (isActiveRun) {
+      const targetRunId = x.run_id;
+      const stopReceipt = await s.sender.stop({
+        session_id: originSid,
+        run_id: targetRunId,
+        scope: 'current_turn',
+      });
+      project(ctx, x);
+      if (stopReceipt.terminal && terminalStatuses.has(x.status)) {
+        await drainSessionQueue(ctx, s, originSid, {awaitFirstStart: true});
+      }
+      return {queued: queuedItem, interrupted: stopReceipt, session: x};
+    }
+    await drainSessionQueue(ctx, s, originSid, {awaitFirstStart: true});
+    return {queued: queuedItem, interrupted: null, session: x};
+  }
+
+  if (!x.pending && s.queue.canSessionAcceptNext(x)) {
+    await drainSessionQueue(ctx, s, originSid, {awaitFirstStart: true});
+  }
+  return queuedItem;
+}
+
 export default {
  id:'target_role',
  async mount(ctx){
   if(!ctx.fixture){ctx.prototype.set('GROUPS',[]);ctx.prototype.set('SIDES',[]);ctx.prototype.call('renderList');}
   const style=ctx.root.ownerDocument?.createElement?.('style');
-  if(style){style.textContent=`[data-chat-tool-activity]{font-size:13px;white-space:normal;max-width:100%;color:var(--ink-2)}[data-chat-tool-activity] summary{cursor:pointer;font-weight:600}[data-chat-tool-activity] pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;font:inherit;margin:4px 0 8px}`;ctx.root.ownerDocument.head?.append(style);}
-  const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),mappingStatus:'loading',sessionList:[],initialPending:true,selectionGeneration:0,publishingSelection:null,restoreFlight:null,outgoing:new Map(),feedbackQueue:createFeedbackTurnQueue(),disposed:false};mounted.set(ctx,s);
+  if(style){style.textContent=`[data-chat-tool-activity]{font-size:13px;white-space:normal;max-width:100%;color:var(--ink-2)}[data-chat-tool-activity] summary{cursor:pointer;font-weight:600}[data-chat-tool-activity] pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;font:inherit;margin:4px 0 8px}${FALLBACK_ACTIVITY_CSS}${COMPOSER_CONTROL_CSS}`;ctx.root.ownerDocument.head?.append(style);}
+  const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),mappingStatus:'loading',sessionList:[],initialPending:true,selectionGeneration:0,publishingSelection:null,pendingSeatOpen:null,restoreFlight:null,outgoing:new Map(),queuedIncoming:new Map(),stagedAttachments:new Map(),composerObjects:new Map(),dismissedControls:new Map(),turnModes:new Map(),turnErrors:new Map(),followupDedupe:new Map(),followupHadObjects:new Map(),genuiPort:null,feedbackQueue:createFeedbackTurnQueue(),disposed:false};mounted.set(ctx,s);mounted.set(mountKey(ctx),s);
   s.presentMaterials=createMaterialPresentation(ctx);
   s.draftStore=createDrafts(ctx.root.ownerDocument?.defaultView?.sessionStorage,ctx.auth);
+  const safely=fn=>Promise.resolve().then(fn).catch(e=>{ctx.ui.toast(e.message);ctx.emit('chat:error',{error:e});});
+  const handleActivityAction=(first,second)=>{
+   const act=second && typeof second==='object'?second:first;
+   const activity=second && typeof second==='object'?first:null;
+   const kind=act?.type || act?.action || '';
+   if(kind==='recover'){void safely(()=>ctx.dispatch('chat:recover'));return;}
+   if(kind==='auth' || kind==='open_capabilities'){ctx.emit('capability:open',{preset:act?.preset,provider_id:act?.provider_id || activity?.provider});return;}
+   if(kind==='handoff'){const payload=act?.handoff || activity?.raw_record;if(payload?.handoff_id)ctx.emit('browser:handoff',payload);}
+  };
+  s.activityPanel=createActivityPanel(ctx,{onAction:handleActivityAction});
   s.sender=new ChatSender({http:ctx.http,emit:(name,event)=>{
-   ctx.emit(name,event);const session=s.sender.get(event.origin_session_id || event.session_id);
-   if(name==='chat:accepted'){
-    // Clear only the unchanged composer for the captured view/session.
-    const captured=s.outgoing.get(session);const current=s.bindings.get(getView(ctx));
-    if(captured?.feedbackToken)s.feedbackQueue.commitAccepted(captured.feedbackToken);
-    if(captured && s.composerSession===captured.session_id)s.draftStore.sync(captured.session_id,input(ctx).value);
-    const cleared=captured && s.draftStore.accepted(captured.session_id,captured.draft_id,captured.revision,event.text);
-    if(cleared && captured?.view===getView(ctx) && current && s.sender.get(current.session_id)===session && input(ctx).value===event.text){input(ctx).value='';ctx.prototype.call('grow');}
+   ctx.emit(name,event);
+   if(name==='chat:steer-capability'){
+    const sid=event.origin_session_id || event.session_id;
+    if(sid)s.composerControl?.sync(s.sender.get(sid));
+    return;
    }
-   if(name==='chat:event'&&event.name==='assistant.delta'&&ctx.genuiFlags?.incremental_rendering){
+   if(name==='chat:pending-steer'){
+    const sid=event.session_id || event.origin_session_id;
+    const text=typeof event.pending_steer==='string'?event.pending_steer.trim():'';
+    if(sid && text && s.draftStore.restoreIfEmpty(sid,text) && s.composerSession===sid && !input(ctx).value){
+     input(ctx).value=text;ctx.prototype.call('grow');s.composerControl?.sync(s.sender.get(sid));
+    }
+    return;
+   }
+   const session=s.sender.get(event.origin_session_id || event.session_id);
+   if(name==='chat:accepted'){
+    const captured=s.outgoing.get(session);
+    s.turnErrors.delete(session.session_id);
+    if(captured?.feedbackToken)s.feedbackQueue.commitAccepted(captured.feedbackToken);
+    if(captured?.draft_id){
+     clearDraftInComposer(ctx,s,session,captured,event.text,captured.view);
+    }
+    if(captured?.consumeObjects){
+     consumeSubmittedComposerObjects(s,session.session_id);
+    }
+    const dispatchedQueueId=s.queuedIncoming.get(session);
+    if(dispatchedQueueId){
+     void s.queue.markDispatched(event.origin_session_id || session.origin_session_id,dispatchedQueueId,event.run_id);
+    }
+   }
+   if(name==='chat:identity' || name==='chat:accepted'){
+    const captured=s.outgoing.get(session);
+    if(captured && !captured.materialCommitted){
+     void maybeCommitVerifiedUserMaterial(ctx,session,captured).catch(()=>{});
+    }
+   }
+   if(name==='chat:event'&&event.name==='assistant.delta'&&ctx.genuiFlags?.incremental_rendering&&!session.lastActivityChanged){
     const p=event.payload||{};
     if(ctx.prototype.call('patchMessage',p.presentation_key||p.local_key,{native_delta:true,session_id:p.session_id}))return;
    }
    project(ctx,session);s.persistence.save();
   }});
+  s.queue=createChatQueue({
+   api:s.sender.api,
+   emit:(name,detail)=>{
+    ctx.emit(name,detail);
+    if(detail?.session_id && !s.disposed){
+     const session=s.sender.get(detail.session_id);
+     s.composerControl?.sync(session);
+     project(ctx,session);
+    }
+   },
+  });
+  s.composerControl=createComposerControl(ctx,{
+   getActiveSessionId:()=>activeBindingSessionId(ctx),
+   getSession:sid=>{
+    const b=s.bindings.get(getView(ctx));
+    return s.sender.get(b?.session_id || sid);
+   },
+   isStopping:session=>s.sender.isStopping(session),
+   getQueueItems:sid=>{
+    const b=s.bindings.get(getView(ctx));
+    const items=b?.session_id?s.queue.pending(b.session_id):[];
+    return items.length?items:s.queue.pending(sid);
+   },
+   getSteerCapability:sid=>s.sender.steerCapability(sid),
+   hasStagedAttachments:sid=>uncapturedStagedItems(s,sid).length>0,
+   getComposerObjects:sid=>visibleComposerObjects(ctx,s,sid),
+   getTurnError:sid=>s.turnErrors.get(sid) || null,
+   onPasteError:error=>{ctx.ui.toast(error.message);ctx.emit('chat:error',{error});},
+  });
   s.persistence=persistence(ctx,s);s.persistence.restore();
-  const safely=fn=>Promise.resolve().then(fn).catch(e=>{ctx.ui.toast(e.message);ctx.emit('chat:error',{error:e});});
   const edited=()=>{if(s.composerSession)s.draftStore.sync(s.composerSession,input(ctx).value);};
   input(ctx).addEventListener('input',edited);
-  const off=[ctx.on('shell:before-render-thread',detail=>{s.shellHook=true;const b=s.bindings.get(detail.view);if(!b){ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();return;}detail.handled=true;const previous=s.drawing;s.drawing=true;try{project(ctx,s.sender.get(b.session_id),true);}finally{s.drawing=previous;}}),
-   ctx.on('shell:render-thread',({view,handled})=>{const b=s.bindings.get(view);if(b && !handled)project(ctx,s.sender.get(b.session_id),true);else if(!b)emptyComposer(ctx);}),
-   ctx.on('shell:view',({id})=>{if(s.publishingSelection===null)explicitSelection(ctx);edited();s.composerSession=null;input(ctx).value='';composerTarget(ctx,id);const b=s.bindings.get(id);if(b){activateDraft(ctx,id);project(ctx,s.sender.get(b.session_id),true);}}),
+  const settleProviderAuthWait=(providerId,reason)=>{
+   const pid=String(providerId||'').trim();if(!pid)return;
+   for(const x of new Set(s.sender.sessions.values())){
+    let updated=false;
+    for(const item of x.activities){
+     if(item.type==='auth_wait' && item.status==='waiting_user' && item.provider===pid){
+      if(x.observeUiEvent({name:'capability:auth-required',payload:{run_id:item.run_id || x.run_id || 'auth-wait',session_id:x.session_id,activity_id:item.activity_id,provider_id:pid,status:'completed',reason:reason || 'AUTHORIZED'}}))updated=true;
+     }
+    }
+    if(updated)project(ctx,x);
+   }
+  };
+  const off=[ctx.on('shell:before-render-thread',detail=>{s.shellHook=true;const b=s.bindings.get(detail.view);if(!b){s.activityPanel.clearAll();s.composerControl.sync(null);ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();return;}detail.handled=true;const previous=s.drawing;s.drawing=true;try{project(ctx,s.sender.get(b.session_id),true);}finally{s.drawing=previous;}}),
+   ctx.on('shell:render-thread',({view,handled})=>{const b=s.bindings.get(view);if(b && !handled)project(ctx,s.sender.get(b.session_id),true);else if(!b){s.activityPanel.clearAll();s.composerControl.sync(null);emptyComposer(ctx);}}),
+   ctx.on('shell:view',({id})=>{const samePendingSeat=s.pendingSeatOpen?.seat_id===id && s.pendingSeatOpen.generation===s.selectionGeneration;if(s.publishingSelection===null && !samePendingSeat)explicitSelection(ctx);edited();s.composerSession=null;input(ctx).value='';composerTarget(ctx,id);const b=s.bindings.get(id);if(b){activateDraft(ctx,id);project(ctx,s.sender.get(b.session_id),true);}else{s.activityPanel.clearAll();s.composerControl.sync(null);}}),
    ctx.on('org:seat-open',p=>void safely(()=>openSeat(p,ctx))),
    ctx.on('chat:bind',p=>{const generation=explicitSelection(ctx);void safely(()=>bind(ctx,p.view,p.session_id,p.seat_id,generation));}),
    ctx.on('groups:changed',({items,status='ready'})=>{s.mappingStatus=status;if(status!=='ready')return;s.groups=new Map(items.map(x=>[x.resource_id,x]));for(const item of items)s.bindings.set(item.resource_id,{session_id:item.session_id});if(s.booted && s.initialPending)void safely(()=>restoreSelection(ctx));}),
    ctx.on('groups:session-selected',p=>{if(p.view===getView(ctx))edited();s.bindings.set(p.view,{session_id:p.session_id});if(p.view===getView(ctx))activateDraft(ctx,p.view);}),
    ctx.on('groups:history',p=>{const x=s.sender.get(s.bindings.get(p.view)?.session_id || p.session_id);x.restore(p);ctx.emit('chat:history',{...p,messages:x.messages});project(ctx,x,true);}),
-   ctx.on('chat:refresh',p=>void safely(async()=>{const x=await s.sender.recover(p.session_id);project(ctx,x);})),
+   ctx.on('chat:refresh',p=>void safely(async()=>{const x=await s.sender.recover(p.session_id);await s.queue.sync(p.session_id).catch(()=>{});project(ctx,x);if(s.queue.canSessionAcceptNext(x) && x.status!=='failed')await drainSessionQueue(ctx,s,p.session_id);})),
+   ctx.on('attachments:changed',p=>{if(p?.session_id){s.stagedAttachments.set(p.session_id,Array.isArray(p.attachments)?p.attachments:[]);s.composerControl.sync();}}),
+   ctx.on('genui:ready',p=>{if(p&&(typeof p.getBlockState==='function'||p.store)){s.genuiPort=p;s.composerControl.sync();}}),
+   ctx.on('genui:message',record=>{if(record?.session_id){s.composerControl.sync();}}),
+   ctx.on('genui:control-receipt',receipt=>{if(receipt?.session_id){const refId=receipt.message_id&&receipt.block_id?`${receipt.message_id}:${receipt.block_id}`:null;if(refId)s.dismissedControls.get(receipt.session_id)?.delete(refId);s.composerControl.sync();}}),
+   ctx.on('mimi:evidence-followup',detail=>handleFollowupEvent(ctx,s,detail)),
+   ctx.on('chat:mode-changed',p=>{if(p?.session_id&&p?.mode){try{setTurnMode(s,p.session_id,p.mode);}catch{}}}),
    ctx.on('org:registry-unavailable',()=>{s.targets=[];}),
    ctx.on('chat_feedback:receipt',r=>{if(s.feedbackQueue.recordRatingReceipt(r)){const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));}}),
    ctx.on('chat:feedback-note',p=>{if(s.feedbackQueue.recordNote(p||{})){const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));}}),
-   ctx.on('auth:stale',()=>s.feedbackQueue.clear()),
-   ctx.on('auth:retired',()=>s.feedbackQueue.clear()),
+   ctx.on('activity:renderer',r=>{s.activityPanel.setRenderer(r);const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));}),
+   ctx.on('capability:auth-required',p=>{const sid=p?.origin_session_id || p?.session_id;if(!sid)return;const x=s.sender.get(sid);if(x.observeUiEvent({name:'capability:auth-required',payload:p}))project(ctx,x);}),
+   ctx.on('connections:receipt',r=>{if(r?.status==='PASS' && r.current?.full_ready===true)settleProviderAuthWait(r.current.source,r.reason);}),
+   ctx.on('capability:auth-resolved',p=>{if(p?.state==='AUTHORIZED' && p?.official_mcp_verified===true)settleProviderAuthWait(p.provider_id || p.source,p.reason);}),
+   ctx.on('browser:handoff',p=>{const sid=p?.origin_session_id || p?.session_id;if(!sid)return;const x=s.sender.get(sid);if(x.observeUiEvent({name:'browser:handoff',payload:p}))project(ctx,x);}),
+   ctx.on('browser:handoff-resumed',p=>{const sid=p?.origin_session_id || p?.session_id;if(!sid)return;const x=s.sender.get(sid);if(x.observeUiEvent({name:'browser:handoff-resumed',payload:p}))project(ctx,x);}),
+   ctx.on('browser:handoff-cancelled',p=>{const sid=p?.origin_session_id || p?.session_id;if(!sid)return;const x=s.sender.get(sid);if(x.observeUiEvent({name:'browser:handoff-cancelled',payload:p}))project(ctx,x);}),
+   ctx.on('auth:stale',()=>{s.feedbackQueue.clear();for(const x of s.sender.sessions.values())x.activityProjector.settleAllRunning('unknown');const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));}),
+   ctx.on('auth:retired',()=>{s.targets=[];s.selected.clear();s.feedbackQueue.clear();s.queue.clear();s.stagedAttachments.clear();s.composerObjects.clear();s.dismissedControls.clear();s.turnErrors.clear();for(const x of s.sender.sessions.values())x.activityProjector.settleAllRunning('unknown');s.activityPanel.clearAll();s.composerControl.sync(null);}),
    ctx.on('shell:ready',()=>{s.booted=true;const view=getView(ctx),b=s.bindings.get(view);if(b)ctx.emit('chat:session',{view,session_id:s.sender.get(b.session_id).session_id});})];
   try{
    s.profileMode=ctx.hostFeatures?.includes('mimi_profiles')===true;
@@ -272,10 +1243,12 @@ export default {
   }catch(error){ctx.ui.toast(error.message);emptyComposer(ctx);}
   try{await refreshTargets(ctx);const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id),true);}catch(error){ctx.ui.toast(error.message);}
   const focusComposer=e=>{if(e.target.closest?.('[data-workspace-focus]')) input(ctx).focus();};
+  const onDomFollowup=e=>{handleFollowupEvent(ctx,s,e?.detail);};
   ctx.root.addEventListener?.('click',focusComposer);
-  const onLanguage=()=>{const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));else {ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();emptyComposer(ctx);} composerTarget(ctx,getView(ctx));};
+  ctx.root.addEventListener?.('mimi:evidence-followup',onDomFollowup);
+  const onLanguage=()=>{const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));else {s.activityPanel.clearAll();s.composerControl.sync(null);ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();emptyComposer(ctx);} composerTarget(ctx,getView(ctx));};
   ctx.root.ownerDocument?.addEventListener?.('mimi:language',onLanguage);
-  return()=>{style?.remove?.();ctx.root.removeEventListener?.('click',focusComposer);ctx.root.ownerDocument?.removeEventListener?.('mimi:language',onLanguage);edited();input(ctx).removeEventListener('input',edited);s.disposed=true;ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);};
+  return()=>{style?.remove?.();ctx.root.removeEventListener?.('click',focusComposer);ctx.root.removeEventListener?.('mimi:evidence-followup',onDomFollowup);ctx.root.ownerDocument?.removeEventListener?.('mimi:language',onLanguage);edited();input(ctx).removeEventListener('input',edited);s.disposed=true;s.composerControl.dispose();s.queue.clear();s.activityPanel.dispose();ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);if(mounted.get(mountKey(ctx))===s)mounted.delete(mountKey(ctx));};
  },
  actions:{
   'chat:draft-capture':(_,ctx)=>{
@@ -287,7 +1260,7 @@ export default {
    const s=state(ctx);let sid;try{sid=activeSession(ctx);}catch{return {inserted:false};}
    if(s.composerSession!==sid)return {inserted:false};
    const result=s.draftStore.insert(p,sid,input(ctx).value);
-   if(result.inserted){input(ctx).value=result.text;ctx.prototype.call('grow');}
+   if(result.inserted){input(ctx).value=result.text;ctx.prototype.call('grow');s.composerControl?.sync();}
    return {inserted:result.inserted};
   },
   'mention-menu':async(p,ctx)=>{
@@ -304,38 +1277,183 @@ export default {
   },
   'chat:clear-target':(_,ctx)=>{state(ctx).selected.delete(getView(ctx));composerTarget(ctx,getView(ctx));ctx.prototype.call('closeMenu');},
   'chat:open-seat':openSeat,
-  'chat:send':async(p,ctx)=>{
+  'chat:send':(p,ctx)=>submitOrRouteTurn(p||{},ctx,null),
+  'chat:stop':async(p={},ctx)=>{
    const s=state(ctx),view=p.view || getView(ctx),b=s.bindings.get(view);
    if(!b)throw chatError('SESSION_REQUIRED',words('请先选择或创建真实会话','Create or select a session first'));
-   const selected=s.selected.get(view) || (b.seat_id?{seat_id:b.seat_id,expected_version:s.version}:{});
    const x=s.sender.get(b.session_id);
-   const draft=s.draftStore.capture(x.session_id,p.value);
-   if(x.pending)throw chatError('SESSION_BUSY',words('该会话仍在运行或提交结果未知，请回读','This session is running or its result is unknown. Refresh before retrying'));
-   const group=s.groups.get(view);
-   if(group?.kind==='group' && !group.members.includes(selected.seat_id))throw chatError('GROUP_TARGET_REQUIRED',words('请选择当前群成员','Select a current group member'));
-   // Local echo is added only on the native run.started acceptance event; no fake receipt.
-   let material=null;
-   try{material=await ctx.dispatch('attachments:prepare-send',{session_id:b.session_id});}
-   catch(error){if(error.code!=='FEATURE_UNAVAILABLE')throw error;}
-   const quotes=[p.quote,...(material?.quotes||[]).map(q=>q.text)].filter(Boolean).join('\n');
-   const feedbackCapture=s.feedbackQueue.captureForNextTurn(x.session_id,quotes);
-   s.outgoing.set(x,{view,text:p.value,feedbackToken:feedbackCapture.token,...draft});
-   const done=s.sender.send({session_id:b.session_id,text:p.value,...selected,...(group?.kind==='group'?{group_id:group.group_id,group_expected_version:group.version}:{}),attachments:material?.attachments || p.attachments || [],quote:feedbackCapture.quote});
+   const scope=p.scope || p.dataset?.scope || 'current_turn';
+   const targetId=p.target_id || p.dataset?.targetId || null;
+   const runId=p.run_id || p.dataset?.runId || x.run_id;
+   const stopPromise=s.sender.stop({
+    session_id:b.session_id,
+    run_id:runId,
+    scope,
+    target_id:targetId,
+    request_key:p.request_key || null,
+   });
    project(ctx,x);
-   try{
-    const result=await done;
-    if(material){
-      const user=result.messages.find(m=>m.role==='user' && m.run_id===result.run_id && m.native_identity==='verified');
-      if(!user)throw chatError('MATERIAL_BINDING_UNKNOWN',words('消息已提交，附件绑定结果待回读，请勿重发','Message submitted. Refresh the attachment result; do not resend'));
-      await ctx.dispatch('attachments:commit-send',{token:material.token,message_id:user.message_id});
-    }
-    return result;
-   }catch(error){
-    if(material && x.status==='rejected')await ctx.dispatch('attachments:release-send',{token:material.token,rejected:true});
-    throw error;
-   }finally{s.outgoing.delete(x);project(ctx,x);}
+   const receipt=await stopPromise;
+   project(ctx,x);
+   if(scope==='current_turn' && receipt.terminal && terminalStatuses.has(x.status)){
+    await drainSessionQueue(ctx,s,b.session_id,{awaitFirstStart:true});
+   }
+   return receipt;
   },
-  'chat:recover':async(_,ctx)=>{const s=state(ctx),b=s.bindings.get(getView(ctx));if(!b)throw chatError('SESSION_REQUIRED',words('尚未绑定会话','No session selected'));const x=await s.sender.recover(b.session_id);project(ctx,x);return x;},
+  'chat:interrupt':async(p={},ctx)=>{
+   const s=state(ctx),view=p.view || getView(ctx),b=s.bindings.get(view);
+   if(!b)throw chatError('SESSION_REQUIRED',words('请先选择或创建真实会话','Create or select a session first'));
+   const existingQueueId=p.queue_id || p.id || p.dataset?.id || null;
+   if(existingQueueId){
+    const promoted=s.queue.promoteToInterrupt(b.session_id,existingQueueId);
+    const x=s.sender.get(b.session_id);
+    if(x.pending && (x.status==='submitting' || x.status==='running' || x.status==='stopping' || s.sender.isStopping(x))){
+     const stopReceipt=await s.sender.stop({session_id:b.session_id,run_id:x.run_id,scope:'current_turn'});
+     project(ctx,x);
+     if(stopReceipt.terminal && terminalStatuses.has(x.status)){
+      await drainSessionQueue(ctx,s,b.session_id,{awaitFirstStart:true});
+     }
+     return {queued:promoted,interrupted:stopReceipt,session:x};
+    }
+    await drainSessionQueue(ctx,s,b.session_id,{awaitFirstStart:true});
+    return {queued:promoted,interrupted:null,session:x};
+   }
+   return submitOrRouteTurn(p,ctx,'interrupt');
+  },
+  'chat:steer':(p={},ctx)=>submitOrRouteTurn(p,ctx,'steer'),
+  'chat:queue-cancel':async(p={},ctx)=>{
+   const s=state(ctx),view=p.view || getView(ctx),b=s.bindings.get(view);
+   if(!b)throw chatError('SESSION_REQUIRED',words('请先选择或创建真实会话','Create or select a session first'));
+   const queueId=p.queue_id || p.id || p.dataset?.id;
+   if(!queueId)throw chatError('QUEUE_ID_REQUIRED',words('缺少待撤销消息身份','Queue item ID required'));
+   const cancelled=await s.queue.cancel(b.session_id,queueId,{request_key:p.request_key || null});
+   if(cancelled.materialToken && typeof ctx.dispatch==='function'){
+    await ctx.dispatch('attachments:release-send',{token:cancelled.materialToken,rejected:true}).catch(()=>{});
+   }
+   const x=s.sender.get(b.session_id);
+   if(p.restore_draft===true && cancelled.text){
+    if(s.draftStore.restoreIfEmpty(x.session_id,cancelled.text) && s.composerSession===x.session_id && !input(ctx).value){
+     input(ctx).value=cancelled.text;ctx.prototype.call('grow');
+    }
+   }
+   project(ctx,x);
+   return cancelled;
+  },
+  'chat:queue-sync':async(p={},ctx)=>{
+   const s=state(ctx),view=p.view || getView(ctx),b=s.bindings.get(view);
+   const sid=p.session_id || b?.session_id;
+   if(!sid)throw chatError('SESSION_REQUIRED',words('尚未绑定会话','No session selected'));
+   const items=await s.queue.sync(sid);
+   const x=s.sender.get(sid);
+   project(ctx,x);
+   if(s.queue.canSessionAcceptNext(x) && x.status!=='failed')await drainSessionQueue(ctx,s,sid,{awaitFirstStart:true});
+   return items;
+  },
+  'chat:send-mode':(p={},ctx)=>{
+   const s=state(ctx),sid=activeSession(ctx);
+   const mode=p.mode || p.value || p.dataset?.v || 'queue';
+   if(mode==='steer' && s.sender.steerCapability(sid)!=='supported'){
+    throw chatError('STEER_UNSUPPORTED',words('当前运行未确认支持引导，不能切换到引导模式','Steer is only available when confirmed by the active runtime'));
+   }
+   return {session_id:sid,mode:s.composerControl.setSubmitMode(sid,mode)};
+  },
+  'chat:set-mode':(p={},ctx)=>{
+   const s=state(ctx),sid=p.session_id || activeSession(ctx);
+   const rawMode=p.mode ?? p.value ?? p.dataset?.v ?? 'normal';
+   const mode=setTurnMode(s,sid,rawMode);
+   ctx.emit('chat:mode-changed',{session_id:sid,mode});
+   s.composerControl?.sync(s.sender.get(sid));
+   return {session_id:sid,mode};
+  },
+  'chat:attach-object':(p={},ctx)=>{
+   const s=state(ctx),view=p.view || getView(ctx),b=s.bindings.get(view);
+   if(!b)throw chatError('SESSION_REQUIRED',words('请先选择或创建真实会话','Create or select a session first'));
+   const x=s.sender.get(b.session_id);
+   if(p.session_id && !x._isInLineage(p.session_id)){
+    const err=Object.assign(chatError('TURN_CONTEXT_SESSION_MISMATCH',words('对象属于其他会话，无法附带到当前会话','Object belongs to another session')),{status:403});
+    recordTurnContextFailure(ctx,s,x.session_id,err);
+    throw err;
+   }
+   const rawList=Array.isArray(p.objects)?p.objects:(p.object?[p.object]:(p.kind?[p]:[]));
+   let added;
+   try{added=attachComposerObjects(s,x,rawList);}
+   catch(error){recordTurnContextFailure(ctx,s,x.session_id,error);throw error;}
+   s.turnErrors.delete(x.session_id);
+   s.composerControl?.sync(x);
+   return {session_id:x.session_id,added,chip:added[0]||null,objects:visibleComposerObjects(ctx,s,x.session_id)};
+  },
+  'chat:remove-object':async(p={},ctx)=>{
+   const s=state(ctx),view=p.view || getView(ctx),b=s.bindings.get(view);
+   if(!b)throw chatError('SESSION_REQUIRED',words('请先选择或创建真实会话','Create or select a session first'));
+   const x=s.sender.get(b.session_id);
+   const sid=x.session_id;
+   const chipId=String(p.chip_id || p.id || p.dataset?.chipId || '').trim();
+   if(!chipId)return {removed:false,objects:visibleComposerObjects(ctx,s,sid)};
+   const visible=visibleComposerObjects(ctx,s,sid);
+   const target=visible.find(o=>o.chip_id===chipId);
+   const current=loadPersistedObjects(s,sid);
+   const next=current.filter(o=>o.chip_id!==chipId);
+   if(next.length!==current.length)savePersistedObjects(s,sid,next);
+   if(target?.kind==='control_state'){
+    let map=s.dismissedControls.get(sid);
+    if(!map){map=new Map();s.dismissedControls.set(sid,map);}
+    const port=resolveControlPort(ctx,s.genuiPort);
+    const live=target.message_id&&target.block_id?port?.getBlockState?.(target.message_id,target.block_id,{session_id:sid}):null;
+    const sig=JSON.stringify([live?.state_revision??target.state_revision??0,live?.draft_state??null]);
+    map.set(target.ref_id,sig);
+   }else if(target?.source_origin==='attachments' && typeof ctx.dispatch==='function'){
+    await ctx.dispatch('unattach',{dataset:{key:target.ref_id}}).catch(()=>{});
+   }
+   s.turnErrors.delete(sid);
+   s.composerControl?.sync(x);
+   return {removed:Boolean(target),chip_id:chipId,objects:visibleComposerObjects(ctx,s,sid)};
+  },
+  'chat:clear-objects':(_,ctx)=>{
+   const s=state(ctx),sid=activeSession(ctx);
+   savePersistedObjects(s,sid,[]);
+   s.turnErrors.delete(sid);
+   s.composerControl?.sync(s.sender.get(sid));
+   return {session_id:sid,objects:visibleComposerObjects(ctx,s,sid)};
+  },
+  'chat:dismiss-error':(_,ctx)=>{
+   const s=state(ctx),sid=activeBindingSessionId(ctx);
+   if(sid)s.turnErrors.delete(sid);
+   s.composerControl?.sync(sid?s.sender.get(sid):null);
+   return {dismissed:true};
+  },
+  'chat:build-turn-context':async(p={},ctx)=>{
+   const s=state(ctx),view=p.view || getView(ctx),b=s.bindings.get(view);
+   if(!b)throw chatError('SESSION_REQUIRED',words('请先选择或创建真实会话','Create or select a session first'));
+   const x=s.sender.get(b.session_id);
+   const visible=visibleComposerObjects(ctx,s,x.session_id);
+   const extra=Array.isArray(p.objects)?p.objects:[];
+   const built=await buildTurnContext({
+    ctx,
+    session:x,
+    session_id:p.session_id || x.session_id,
+    branch_path:p.branch_path || x.active_branch_id || 'main',
+    mode:p.turn_mode || p.mode || getTurnMode(s,x.session_id),
+    request_key:p.request_key || null,
+    objects:[...visible,...extra],
+    origin:p.origin || null,
+    port:s.genuiPort,
+    flushControls:p.flush_controls!==false,
+    strictObjects:true,
+   });
+   return snapshotTurnContext(built);
+  },
+  'chat:recover':async(_,ctx)=>{
+   const s=state(ctx),b=s.bindings.get(getView(ctx));
+   if(!b)throw chatError('SESSION_REQUIRED',words('尚未绑定会话','No session selected'));
+   const x=await s.sender.recover(b.session_id);
+   s.turnErrors.delete(x.session_id);
+   await s.queue.sync(b.session_id).catch(()=>{});
+   project(ctx,x);
+   if(s.queue.canSessionAcceptNext(x) && x.status!=='failed'){
+    await drainSessionQueue(ctx,s,b.session_id,{awaitFirstStart:true});
+   }
+   return x;
+  },
   'chat:restore-selection':(_,ctx)=>restoreSelection(ctx),
   'chat:open':async(p,ctx)=>{
    const s=state(ctx),sid=p.session_id || p.id;

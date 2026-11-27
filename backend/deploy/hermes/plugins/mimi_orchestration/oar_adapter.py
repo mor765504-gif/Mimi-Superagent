@@ -18,11 +18,24 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Mapping
 import uuid
 
-from .contracts import canonical
+from .contracts import (
+    ContractError,
+    canonical,
+    sanitize_seat_id,
+    validate_mcp_tool_scopes,
+    validate_session_id,
+)
+from .execution_port import (
+    OarProfile,
+    ScopedMcpBridge,
+    WorkdirLeaseRegistry,
+    resolve_seat_workdir,
+)
 
 OAR_PACKAGE = "@botiverse/oar"
 OAR_PINNED_VERSION = "0.130.1"
@@ -32,6 +45,7 @@ MIN_NODE_MAJOR = 24
 _PROHIBITED_BINDING_KEYS = frozenset({
     "argv",
     "command",
+    "cwd",
     "env",
     "credential",
     "credentials",
@@ -39,6 +53,8 @@ _PROHIBITED_BINDING_KEYS = frozenset({
     "token",
     "cookie",
     "cookies",
+    "seat_workdir",
+    "workdir",
 })
 _SIDE_EFFECT_KINDS = frozenset({
     "external_send",
@@ -132,9 +148,18 @@ def _run_sync(runner, argv, *, cwd=None, env=None, timeout=10.0, input=None):
 async def _run_async(runner, argv, *, cwd=None, env=None, timeout=120.0, input=None):
     if runner is None:
         return _command_result(await _default_async_runner(argv, cwd=cwd, env=env, timeout=timeout, input=input))
-    res = runner(list(argv), cwd=cwd, env=env, timeout=timeout, input=input)
+    if inspect.iscoroutinefunction(runner):
+        res = await asyncio.wait_for(
+            runner(list(argv), cwd=cwd, env=env, timeout=timeout, input=input),
+            timeout=timeout,
+        )
+        return _command_result(res)
+    res = await asyncio.wait_for(
+        asyncio.to_thread(runner, list(argv), cwd=cwd, env=env, timeout=timeout, input=input),
+        timeout=timeout,
+    )
     if inspect.isawaitable(res):
-        res = await res
+        res = await asyncio.wait_for(res, timeout=timeout)
     return _command_result(res)
 
 
@@ -320,6 +345,11 @@ def preflight_oar(
     """Verify Node >= 24, OAR binary discovery, pinned version, and native official login."""
     env_map = dict(os.environ) if environ is None else dict(environ)
     which_fn = shutil.which if which is None else which
+    deadline = time.monotonic() + max(0.05, float(timeout))
+
+    def _remaining() -> float:
+        return deadline - time.monotonic()
+
     base: dict[str, Any] = {
         "ok": False,
         "status": "WAIT_CAPABILITY",
@@ -345,9 +375,18 @@ def preflight_oar(
     if not node_bin:
         base["error"] = "node_missing"
         return base
+    rem = _remaining()
+    if rem <= 0:
+        base["error"] = "oar_preflight_timeout"
+        base["phase"] = "init_probe_timeout"
+        return base
     try:
-        node_res = _run_sync(runner, [node_bin, "-v"], cwd=cwd, env=env_map, timeout=timeout)
-    except (OSError, subprocess.SubprocessError, TimeoutError):
+        node_res = _run_sync(runner, [node_bin, "-v"], cwd=cwd, env=env_map, timeout=rem)
+    except (subprocess.TimeoutExpired, TimeoutError):
+        base["error"] = "node_missing"
+        base["phase"] = "init_probe_timeout"
+        return base
+    except (OSError, subprocess.SubprocessError):
         base["error"] = "node_missing"
         return base
     if node_res.returncode != 0:
@@ -360,13 +399,18 @@ def preflight_oar(
         base["error"] = "node_version_unsupported"
         return base
 
+    rem = _remaining()
+    if rem <= 0:
+        base["error"] = "oar_preflight_timeout"
+        base["phase"] = "init_probe_timeout"
+        return base
     prefix, display_bin, disc_err = _discover_oar_command(
         environ=env_map,
         which_fn=which_fn,
         runner=runner,
         cwd=cwd,
         check_npx=check_npx,
-        timeout=timeout,
+        timeout=rem,
     )
     if prefix is None:
         base["error"] = disc_err or "oar_binary_missing"
@@ -375,8 +419,13 @@ def preflight_oar(
     base["oar_argv"] = list(prefix)
 
     oar_version = None
+    rem = _remaining()
+    if rem <= 0:
+        base["error"] = "oar_preflight_timeout"
+        base["phase"] = "init_probe_timeout"
+        return base
     try:
-        ver_res = _run_sync(runner, [*prefix, "--version"], cwd=cwd, env=env_map, timeout=timeout)
+        ver_res = _run_sync(runner, [*prefix, "--version"], cwd=cwd, env=env_map, timeout=rem)
         if ver_res.returncode == 0:
             oar_version = _parse_oar_version(ver_res.stdout)
     except (OSError, subprocess.SubprocessError, TimeoutError):
@@ -390,15 +439,24 @@ def preflight_oar(
         base.update(ok=True, status="READY", waiting_reason=None, auth_state="UNCHECKED")
         return base
 
+    rem = _remaining()
+    if rem <= 0:
+        base["error"] = "oar_preflight_timeout"
+        base["phase"] = "init_probe_timeout"
+        return base
     try:
         auth_res = _run_sync(
             runner,
             [*prefix, "orient", runtime, "--depth", "account", "--json"],
             cwd=cwd,
             env=env_map,
-            timeout=timeout,
+            timeout=rem,
         )
-    except (OSError, subprocess.SubprocessError, TimeoutError):
+    except (subprocess.TimeoutExpired, TimeoutError):
+        base["error"] = "oar_auth_status_unverified"
+        base["phase"] = "init_probe_timeout"
+        return base
+    except (OSError, subprocess.SubprocessError):
         base["error"] = "oar_auth_status_unverified"
         return base
 
@@ -452,6 +510,11 @@ class OarExecutorAdapter:
         timeout: float = 120.0,
         check_npx: bool = True,
         enforce_pin: bool = True,
+        profiles: Mapping[str, OarProfile] | None = None,
+        seat_workdir_root: str | Path | None = None,
+        workdir_leases: WorkdirLeaseRegistry | None = None,
+        mcp_bridge=None,
+        live_input: bool = True,
     ):
         self.store = store
         self.connection = connection if connection is not None else getattr(store, "connection", None)
@@ -472,23 +535,260 @@ class OarExecutorAdapter:
         self.timeout = float(timeout)
         self.check_npx = bool(check_npx)
         self.enforce_pin = bool(enforce_pin)
+        self.profiles: dict[str, OarProfile] = dict(profiles or {})
+        self.seat_workdir_root = str(Path(seat_workdir_root).resolve()) if seat_workdir_root is not None else None
+        self.workdir_leases = workdir_leases if workdir_leases is not None else WorkdirLeaseRegistry()
+        self.mcp_bridge = mcp_bridge
+        self.live_input = bool(live_input)
         self._sessions: dict[str, dict[str, Any]] = {}
         self._pending_outputs: dict[str, dict[str, Any]] = {}
+        self._hydrate_active_leases()
 
-    def preflight(self, execution_binding: dict[str, Any] | None = None, *, check_auth: bool = True) -> dict[str, Any]:
+    def _resolve_profile(self, binding: Mapping[str, Any] | None) -> OarProfile | None:
+        if not self.profiles or not isinstance(binding, Mapping):
+            return None
+        ref = binding.get("executor_ref")
+        return self.profiles.get(ref) if isinstance(ref, str) else None
+
+    def capabilities(self, execution_binding: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        profile = self._resolve_profile(execution_binding)
+        if profile is not None:
+            return profile.capabilities()
+        live_flag = self.live_input
+        if isinstance(execution_binding, Mapping) and execution_binding.get("live_input") is False:
+            live_flag = False
+        return {
+            "kind": "agent_task",
+            "backend_kind": "oar",
+            "structured_output": True,
+            "live_input": bool(live_flag),
+            "resume": True,
+            "native_session_id": True,
+            "cancel_receipt": True,
+            "mcp_support": bool(self.mcp_bridge is not None),
+            "isolated_seat_workdir": bool(self.seat_workdir_root),
+            "boundary": "host-configured-oar",
+            "sandbox_verified": False,
+        }
+
+    def _live_input_enabled(self, session: Mapping[str, Any]) -> bool:
+        binding = session.get("execution_binding") if isinstance(session, Mapping) else None
+        if isinstance(binding, Mapping) and binding.get("live_input") is False:
+            return False
+        profile = self._resolve_profile(binding)
+        if profile is not None:
+            return bool(profile.live_input)
+        return bool(self.live_input)
+
+    def scoped_mcp_bridge(self, binding: Mapping[str, Any], identity) -> ScopedMcpBridge:
+        profile = self._resolve_profile(binding)
+        allowed = profile.mcp_tool_scopes if profile is not None else ()
+        requested = binding.get("mcp_tool_scopes") if isinstance(binding, Mapping) else None
+        scopes = validate_mcp_tool_scopes(requested) if requested is not None else allowed
+        if profile is not None and not set(scopes) <= set(profile.mcp_tool_scopes):
+            raise PermissionError("mcp_scope_escalation_denied")
+        pinned_gens: dict[str, int] = {}
+        pinned_grants: dict[str, str] = {}
+        raw_tools = binding.get("mcp_tools") if isinstance(binding, Mapping) else None
+        if isinstance(raw_tools, (list, tuple)):
+            for item in raw_tools:
+                if isinstance(item, Mapping) and isinstance(item.get("tool_key"), str):
+                    if item.get("generation") is not None:
+                        pinned_gens[item["tool_key"]] = item["generation"]
+                    if item.get("grant_id") is not None:
+                        pinned_grants[item["tool_key"]] = item["grant_id"]
+        return ScopedMcpBridge(
+            self.mcp_bridge,
+            identity,
+            scopes,
+            session_id=binding.get("native_session_key") if isinstance(binding, Mapping) else None,
+            run_id=binding.get("task_id") if isinstance(binding, Mapping) else None,
+            pinned_generations=pinned_gens or None,
+            pinned_grant_ids=pinned_grants or None,
+        )
+
+    def _resolve_run_cwd(
+        self,
+        attempt_id: str,
+        binding: Mapping[str, Any],
+        profile: OarProfile | None,
+        *,
+        create: bool = True,
+    ) -> tuple[str | None, bool]:
+        if profile is not None:
+            return profile.resolve_cwd(attempt_id, binding, create=create), bool(profile.seat_workdir_root)
+        if self.seat_workdir_root is not None:
+            raw_seat = binding.get("seat_id") or binding.get("task_id") or attempt_id
+            return resolve_seat_workdir(self.seat_workdir_root, str(raw_seat), create=create), True
+        return self.cwd, False
+
+    def preflight(
+        self,
+        execution_binding: dict[str, Any] | None = None,
+        *,
+        check_auth: bool = True,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         binding = execution_binding or {}
-        runtime = str(binding.get("oar_runtime") or binding.get("runtime") or self.default_runtime)
+        profile = self._resolve_profile(binding)
+        env_map = dict(self.environ)
+        if profile is not None and profile.oar_bin:
+            env_map["MIMI_OAR_BIN"] = profile.oar_bin
+        runtime = str(
+            (profile.runtime if profile is not None else None)
+            or binding.get("oar_runtime")
+            or binding.get("runtime")
+            or self.default_runtime
+        )
+        check_npx = profile.check_npx if profile is not None else self.check_npx
+        enforce_pin = profile.enforce_pin if profile is not None else self.enforce_pin
+        pf_cwd = profile.cwd if profile is not None else self.cwd
+        budget = min(self.timeout, 15.0) if timeout is None else max(0.05, float(timeout))
         return preflight_oar(
             runtime=runtime,
             runner=self.runner,
-            environ=self.environ,
+            environ=env_map,
             which=self.which,
-            cwd=self.cwd,
+            cwd=pf_cwd,
             check_auth=check_auth,
-            check_npx=self.check_npx,
-            enforce_pin=self.enforce_pin,
-            timeout=min(self.timeout, 15.0),
+            check_npx=check_npx,
+            enforce_pin=enforce_pin,
+            timeout=budget,
         )
+
+    async def preflight_async(
+        self,
+        execution_binding: dict[str, Any] | None = None,
+        *,
+        check_auth: bool = True,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        """Run OAR preflight off the shared event loop under a finite deadline."""
+        budget = min(self.timeout, 15.0) if timeout is None else max(0.05, float(timeout))
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(self.preflight, execution_binding, check_auth=check_auth, timeout=budget),
+                timeout=budget,
+            )
+        except asyncio.TimeoutError:
+            return {
+                "ok": False,
+                "status": "WAIT_CAPABILITY",
+                "waiting_reason": "WAIT_CAPABILITY",
+                "error": "oar_preflight_timeout",
+                "phase": "init_probe_timeout",
+                "quota": "UNKNOWN",
+            }
+
+    def _ensure_pending_table(self) -> bool:
+        if self.connection is None:
+            return False
+        with self.lock:
+            if self.connection.in_transaction:
+                raise RuntimeError("PERSISTENCE_FAILED: oar pending table inside caller transaction")
+            with self.connection:
+                self.connection.execute(
+                    "CREATE TABLE IF NOT EXISTS mimi_oar_pending_outputs "
+                    "(attempt_id TEXT PRIMARY KEY, payload TEXT NOT NULL)"
+                )
+        return True
+
+    def _save_pending_output(self, session: dict[str, Any], payload: dict[str, Any]) -> None:
+        attempt_id = session["attempt_id"]
+        cloned = copy.deepcopy(payload)
+        session["pending_output"] = cloned
+        if self._ensure_pending_table():
+            with self.lock:
+                if self.connection.in_transaction:
+                    raise RuntimeError("PERSISTENCE_FAILED: oar operation inside caller transaction")
+                with self.connection:
+                    self.connection.execute(
+                        "INSERT INTO mimi_oar_pending_outputs(attempt_id, payload) VALUES(?, ?) "
+                        "ON CONFLICT(attempt_id) DO UPDATE SET payload=excluded.payload",
+                        (attempt_id, canonical(cloned)),
+                    )
+            self._pending_outputs.pop(attempt_id, None)
+        elif self.state_dir is not None:
+            self._save_state_file(session)
+            self._pending_outputs.pop(attempt_id, None)
+        else:
+            self._pending_outputs[attempt_id] = cloned
+
+    def _load_pending_output(self, attempt_id: str, session: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        if attempt_id in self._pending_outputs:
+            return copy.deepcopy(self._pending_outputs[attempt_id])
+        if isinstance(session, dict) and isinstance(session.get("pending_output"), dict):
+            return copy.deepcopy(session["pending_output"])
+        if self.connection is not None:
+            with self.lock:
+                exists = self.connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mimi_oar_pending_outputs'"
+                ).fetchone()
+                if exists is not None:
+                    row = self.connection.execute(
+                        "SELECT payload FROM mimi_oar_pending_outputs WHERE attempt_id=?",
+                        (attempt_id,),
+                    ).fetchone()
+                    if row is not None:
+                        return json.loads(row[0])
+        return None
+
+    def _clear_pending_output(self, attempt_id: str, session: dict[str, Any] | None = None) -> None:
+        self._pending_outputs.pop(attempt_id, None)
+        if isinstance(session, dict):
+            session.pop("pending_output", None)
+        if self.connection is not None:
+            with self.lock:
+                exists = self.connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mimi_oar_pending_outputs'"
+                ).fetchone()
+                if exists is not None:
+                    if self.connection.in_transaction:
+                        raise RuntimeError("PERSISTENCE_FAILED: oar operation inside caller transaction")
+                    with self.connection:
+                        self.connection.execute(
+                            "DELETE FROM mimi_oar_pending_outputs WHERE attempt_id=?",
+                            (attempt_id,),
+                        )
+
+    @staticmethod
+    def _is_quiet_confirmed(session: dict[str, Any], payload: dict[str, Any]) -> bool:
+        if not isinstance(payload, dict):
+            return False
+        if payload.get("quiet") is False or payload.get("process_quiet") is False:
+            return False
+        if payload.get("background_active") is True:
+            return False
+        for key in ("active_processes", "active_subtasks", "running_children", "pending_background"):
+            val = payload.get(key)
+            if isinstance(val, (list, tuple, set, dict)) and len(val) > 0:
+                return False
+            if isinstance(val, int) and val > 0:
+                return False
+        explicit_quiet = (
+            payload.get("quiet") is True
+            or payload.get("process_quiet") is True
+            or payload.get("background_tools") == "ended"
+            or payload.get("subwork") == "ended"
+        )
+        if not explicit_quiet:
+            return False
+        binding = session.get("execution_binding") if isinstance(session.get("execution_binding"), dict) else {}
+        expected_artifacts = binding.get("expected_artifacts") or payload.get("expected_artifacts")
+        if isinstance(expected_artifacts, (list, tuple)) and expected_artifacts:
+            run_cwd = session.get("run_cwd")
+            base = Path(run_cwd).resolve() if isinstance(run_cwd, str) and run_cwd.strip() else None
+            for art in expected_artifacts:
+                if not isinstance(art, str) or not art.strip():
+                    return False
+                p = Path(art.strip())
+                if not p.is_absolute():
+                    if base is None:
+                        return False
+                    p = (base / p).resolve()
+                if not p.is_file():
+                    return False
+        return True
 
     def _has_native_tables(self) -> bool:
         if self.connection is None:
@@ -521,6 +821,148 @@ class OarExecutorAdapter:
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(canonical(session), encoding="utf-8")
         tmp.replace(path)
+
+    def _ensure_deliveries_table(self) -> bool:
+        if self.connection is None:
+            return False
+        with self.lock:
+            if self.connection.in_transaction:
+                raise RuntimeError("PERSISTENCE_FAILED: oar deliveries table inside caller transaction")
+            with self.connection:
+                self.connection.execute(
+                    "CREATE TABLE IF NOT EXISTS mimi_oar_deliveries "
+                    "(delivery_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL, "
+                    "canonical TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL)"
+                )
+        return True
+
+    def _save_delivery_record(self, session: dict[str, Any], delivery_id: str, record: dict[str, Any]) -> None:
+        if self._ensure_deliveries_table():
+            with self.lock:
+                if self.connection.in_transaction:
+                    raise RuntimeError("PERSISTENCE_FAILED: oar delivery write inside caller transaction")
+                with self.connection:
+                    self.connection.execute(
+                        "INSERT INTO mimi_oar_deliveries(delivery_id, attempt_id, canonical, status, payload) "
+                        "VALUES(?, ?, ?, ?, ?) "
+                        "ON CONFLICT(delivery_id) DO UPDATE SET "
+                        "canonical=excluded.canonical, status=excluded.status, payload=excluded.payload",
+                        (
+                            delivery_id,
+                            session["attempt_id"],
+                            record["canonical"],
+                            record.get("status", "INFLIGHT"),
+                            canonical({"input": record.get("input"), "basis": record.get("basis")}),
+                        ),
+                    )
+        self._save_state_file(session)
+
+    def _delete_delivery_record(self, session: dict[str, Any], delivery_id: str) -> None:
+        session.get("deliveries", {}).pop(delivery_id, None)
+        if self.connection is not None:
+            with self.lock:
+                exists = self.connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mimi_oar_deliveries'"
+                ).fetchone()
+                if exists is not None and not self.connection.in_transaction:
+                    with self.connection:
+                        self.connection.execute(
+                            "DELETE FROM mimi_oar_deliveries WHERE delivery_id=?",
+                            (delivery_id,),
+                        )
+        self._save_state_file(session)
+
+    def _load_delivery_records(self, attempt_id: str) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        if self.connection is None:
+            return out
+        with self.lock:
+            exists = self.connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mimi_oar_deliveries'"
+            ).fetchone()
+            if exists is None:
+                return out
+            rows = self.connection.execute(
+                "SELECT delivery_id, canonical, status, payload FROM mimi_oar_deliveries WHERE attempt_id=?",
+                (attempt_id,),
+            ).fetchall()
+        for did, canon, st, raw_payload in rows:
+            try:
+                parsed = json.loads(raw_payload) if raw_payload else {}
+            except ValueError:
+                parsed = {}
+            out[did] = {
+                "status": st or "UNKNOWN",
+                "canonical": canon,
+                "input": parsed.get("input"),
+                "basis": parsed.get("basis"),
+            }
+        return out
+
+    def _ensure_session_meta_table(self) -> bool:
+        if self.connection is None:
+            return False
+        with self.lock:
+            if self.connection.in_transaction:
+                return False
+            with self.connection:
+                self.connection.execute(
+                    "CREATE TABLE IF NOT EXISTS mimi_oar_session_meta "
+                    "(attempt_id TEXT PRIMARY KEY, run_cwd TEXT)"
+                )
+        return True
+
+    def _save_session_meta(self, attempt_id: str, run_cwd: str | None) -> None:
+        if run_cwd is None or not self._ensure_session_meta_table():
+            return
+        with self.lock:
+            if self.connection.in_transaction:
+                return
+            with self.connection:
+                self.connection.execute(
+                    "INSERT INTO mimi_oar_session_meta(attempt_id, run_cwd) VALUES(?, ?) "
+                    "ON CONFLICT(attempt_id) DO UPDATE SET run_cwd=excluded.run_cwd",
+                    (attempt_id, str(run_cwd)),
+                )
+
+    def _load_session_meta(self, attempt_id: str) -> str | None:
+        if self.connection is None:
+            return None
+        with self.lock:
+            exists = self.connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mimi_oar_session_meta'"
+            ).fetchone()
+            if exists is None:
+                return None
+            row = self.connection.execute(
+                "SELECT run_cwd FROM mimi_oar_session_meta WHERE attempt_id=?",
+                (attempt_id,),
+            ).fetchone()
+            return row[0] if row and isinstance(row[0], str) and row[0] else None
+
+    def _hydrate_active_leases(self) -> None:
+        """Restore workdir_leases for active non-terminal OAR sessions after cold restart."""
+        if self.connection is not None and self._has_native_tables():
+            with self.lock:
+                rows = self.connection.execute(
+                    "SELECT attempt_id, native_ref, phase FROM mimi_native_bindings WHERE phase != 'TERMINAL'"
+                ).fetchall()
+            for attempt_id, ref_json, _phase in rows:
+                try:
+                    ref = json.loads(ref_json) if ref_json else {}
+                except ValueError:
+                    continue
+                if isinstance(ref, dict) and ref.get("backend_kind") == "oar":
+                    self._load_session(attempt_id)
+        if self.state_dir is not None and self.state_dir.is_dir():
+            for path in sorted(self.state_dir.glob("*.json")):
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except ValueError:
+                    continue
+                if isinstance(data, dict) and isinstance(data.get("attempt_id"), str):
+                    if data.get("status") not in _TERMINAL_STATUSES and data.get("run_cwd"):
+                        self.workdir_leases.acquire(data["attempt_id"], data["run_cwd"])
 
     def _sync_db_binding(self, session: dict[str, Any]) -> None:
         if not self._has_native_tables():
@@ -562,6 +1004,8 @@ class OarExecutorAdapter:
                             attempt_id,
                         ),
                     )
+        if session.get("run_cwd"):
+            self._save_session_meta(attempt_id, session["run_cwd"])
         self._save_state_file(session)
 
     @staticmethod
@@ -629,6 +1073,11 @@ class OarExecutorAdapter:
         path = self._state_file(attempt_id)
         if path is not None and path.is_file():
             session = json.loads(path.read_text(encoding="utf-8"))
+            for did, drec in (session.get("deliveries") or {}).items():
+                if isinstance(drec, dict) and "canonical" not in drec:
+                    drec["canonical"] = canonical({"input": drec.get("input"), "basis": drec.get("basis")})
+            if session.get("status") not in _TERMINAL_STATUSES and session.get("run_cwd"):
+                self.workdir_leases.acquire(attempt_id, session["run_cwd"])
             self._sessions[attempt_id] = session
             return session
         if not self._has_native_tables():
@@ -656,15 +1105,19 @@ class OarExecutorAdapter:
         quota: Any = "UNKNOWN"
         error = None
         prompt = None
-        deliveries: dict[str, Any] = {}
+        deliveries: dict[str, Any] = self._load_delivery_records(attempt_id)
         for ev in events:
             kind = ev.get("kind")
             if ev.get("external_session_id") and not ext_sid:
                 ext_sid = ev["external_session_id"]
             if kind == "input_queued" and ev.get("delivery_id"):
+                d_input = ev.get("input")
+                d_basis = ev.get("basis")
                 deliveries[ev["delivery_id"]] = {
-                    "input": ev.get("input"),
-                    "basis": ev.get("basis"),
+                    "status": "QUEUED",
+                    "canonical": canonical({"input": d_input, "basis": d_basis}),
+                    "input": d_input,
+                    "basis": d_basis,
                 }
             elif kind == "waiting_user":
                 status = "WAIT_USER"
@@ -693,14 +1146,26 @@ class OarExecutorAdapter:
                 status = "CANCELLED"
         if phase == "TERMINAL" and status not in _TERMINAL_STATUSES:
             status = "CANCELLED" if stop_id else "FAILED"
+        exec_binding = content.get("execution_binding") or {}
+        run_cwd = self._load_session_meta(attempt_id)
+        if run_cwd is None and isinstance(exec_binding, dict):
+            try:
+                run_cwd, _ = self._resolve_run_cwd(
+                    attempt_id, exec_binding, self._resolve_profile(exec_binding), create=False
+                )
+            except (ValueError, ContractError, OSError):
+                run_cwd = self.cwd
+        if status not in _TERMINAL_STATUSES and run_cwd:
+            self.workdir_leases.acquire(attempt_id, run_cwd)
         session = {
             "attempt_id": attempt_id,
             "basis": content.get("basis"),
-            "execution_binding": content.get("execution_binding"),
+            "execution_binding": exec_binding,
             "content_canonical": canonical(content),
             "native_ref": native_ref,
             "runtime": native_ref.get("runtime", self.default_runtime),
             "external_session_id": ext_sid,
+            "run_cwd": run_cwd,
             "status": status,
             "stop_id": stop_id,
             "result_ref": result_ref,
@@ -873,6 +1338,7 @@ class OarExecutorAdapter:
                 fact_id="error:missing_body",
             )
             self._emit_event(session, "execution_quiet", {"reason": "oar_result_capsule_missing_body"})
+            self.workdir_leases.release(attempt_id)
             self._sync_db_binding(session)
             return {
                 "status": "FAILED",
@@ -900,6 +1366,7 @@ class OarExecutorAdapter:
                 fact_id="error:capsule_mismatch",
             )
             self._emit_event(session, "execution_quiet", {"reason": "oar_result_capsule_mismatch"})
+            self.workdir_leases.release(attempt_id)
             self._sync_db_binding(session)
             return {
                 "status": "FAILED",
@@ -952,6 +1419,7 @@ class OarExecutorAdapter:
                 "runtime": runtime,
             },
         }
+        quiet_confirmed = self._is_quiet_confirmed(session, payload)
         self._emit_event(
             session,
             "execution_finished",
@@ -964,14 +1432,19 @@ class OarExecutorAdapter:
                 "external_session_id": ext_sid,
             },
         )
-        self._emit_event(session, "execution_quiet", {"reason": "oar_session_completed"})
+        if quiet_confirmed:
+            self._emit_event(session, "execution_quiet", {"reason": "oar_session_completed"})
+            self.workdir_leases.release(attempt_id)
         session["status"] = "COMPLETED"
+        session["quiet"] = bool(quiet_confirmed)
         session["result_ref"] = result_ref
         session["result_capsule"] = capsule
         session["quota"] = quota
+        self._clear_pending_output(attempt_id, session)
         self._sync_db_binding(session)
         return {
             "status": "COMPLETED",
+            "quiet": bool(quiet_confirmed),
             "native_ref": copy.deepcopy(session["native_ref"]),
             "external_session_id": ext_sid,
             "result_ref": result_ref,
@@ -1003,10 +1476,52 @@ class OarExecutorAdapter:
                     "quota": copy.deepcopy(existing.get("quota", "UNKNOWN")),
                 }
 
+        profile = self._resolve_profile(execution_binding)
+        if self.profiles:
+            if profile is None or not all(execution_binding.get(k) == v for k, v in profile.descriptor().items()):
+                return {"status": "WAIT_CAPABILITY", "error": "executor_not_authorized", "quota": "UNKNOWN"}
+            if "mcp_tool_scopes" in execution_binding and execution_binding["mcp_tool_scopes"] is not None:
+                try:
+                    req_scopes = validate_mcp_tool_scopes(execution_binding["mcp_tool_scopes"])
+                except ContractError:
+                    return {"status": "WAIT_CAPABILITY", "error": "mcp_scope_invalid", "quota": "UNKNOWN"}
+                if not set(req_scopes) <= set(profile.mcp_tool_scopes):
+                    return {"status": "WAIT_CAPABILITY", "error": "mcp_scope_escalation_denied", "quota": "UNKNOWN"}
+        elif "mcp_tool_scopes" in execution_binding and execution_binding["mcp_tool_scopes"] is not None:
+            try:
+                validate_mcp_tool_scopes(execution_binding["mcp_tool_scopes"])
+            except ContractError:
+                return {"status": "WAIT_CAPABILITY", "error": "mcp_scope_invalid", "quota": "UNKNOWN"}
+
+        if execution_binding.get("require_mcp_bridge") is True and self.mcp_bridge is None:
+            return {"status": "WAIT_CAPABILITY", "error": "mcp_bridge_unavailable", "quota": "UNKNOWN"}
+
+        if execution_binding.get("seat_id") is not None:
+            try:
+                sanitize_seat_id(execution_binding["seat_id"])
+            except ContractError:
+                return {"status": "WAIT_CAPABILITY", "error": "seat_id_invalid", "quota": "UNKNOWN"}
+
+        raw_ext_sid = (
+            execution_binding.get("resume_session_id")
+            if execution_binding.get("resume_session_id") is not None
+            else execution_binding.get("external_session_id")
+            if execution_binding.get("external_session_id") is not None
+            else (execution_binding.get("recovery_context") or {}).get("external_session_id")
+        )
+        initial_ext_sid: str | None = None
+        if raw_ext_sid is not None:
+            try:
+                initial_ext_sid = validate_session_id(raw_ext_sid)
+            except ContractError:
+                return {"status": "WAIT_CAPABILITY", "error": "resume_session_id_invalid", "quota": "UNKNOWN"}
+        elif execution_binding.get("resume_required") is True:
+            return {"status": "WAIT_CAPABILITY", "error": "resume_session_id_missing", "quota": "UNKNOWN"}
+
         if not self._authorized(execution_binding, "start", {"attempt_id": attempt_id, "basis": basis}):
             return {"status": "WAIT_CAPABILITY", "error": "executor_not_authorized", "quota": "UNKNOWN"}
 
-        pf = self.preflight(execution_binding, check_auth=True)
+        pf = await self.preflight_async(execution_binding, check_auth=True)
         if not pf["ok"]:
             reply = {
                 "status": pf["status"],
@@ -1014,20 +1529,42 @@ class OarExecutorAdapter:
                 "error": pf["error"],
                 "quota": pf.get("quota", "UNKNOWN"),
             }
+            if pf.get("phase"):
+                reply["phase"] = pf["phase"]
             if pf.get("auth_required"):
                 reply["auth_required"] = True
                 reply["auth_state"] = pf.get("auth_state", "auth.required")
                 reply["login_prompt"] = pf.get("login_prompt")
             return reply
 
-        runtime = str(execution_binding.get("oar_runtime") or execution_binding.get("runtime") or self.default_runtime)
+        runtime = str(
+            (profile.runtime if profile is not None else None)
+            or execution_binding.get("oar_runtime")
+            or execution_binding.get("runtime")
+            or self.default_runtime
+        )
         goal = execution_binding.get("goal")
         if not isinstance(goal, str) or not goal.strip():
             return {"status": "WAIT_CAPABILITY", "error": "bounded_goal_required", "quota": "UNKNOWN"}
 
+        try:
+            run_cwd, seat_isolated = self._resolve_run_cwd(attempt_id, execution_binding, profile, create=True)
+        except (ValueError, ContractError, OSError):
+            return {"status": "WAIT_ENVIRONMENT", "error": "seat_workdir_invalid", "quota": "UNKNOWN"}
+
+        if run_cwd is not None and not self.workdir_leases.acquire(attempt_id, run_cwd):
+            return {
+                "status": "WAIT_RESOURCE",
+                "waiting_reason": "WAIT_RESOURCE",
+                "error": "shared_cwd_conflict",
+                "quota": pf.get("quota", "UNKNOWN"),
+            }
+
         if existing is not None:
             session = existing
             session["status"] = "BOUND"
+            session["run_cwd"] = run_cwd
+            session["seat_workdir_isolated"] = seat_isolated
         else:
             native_ref = {
                 "version": 1,
@@ -1042,8 +1579,9 @@ class OarExecutorAdapter:
                 "content_canonical": content_canonical,
                 "native_ref": native_ref,
                 "runtime": runtime,
-                "external_session_id": execution_binding.get("external_session_id")
-                or (execution_binding.get("recovery_context") or {}).get("external_session_id"),
+                "external_session_id": initial_ext_sid,
+                "run_cwd": run_cwd,
+                "seat_workdir_isolated": seat_isolated,
                 "status": "BOUND",
                 "stop_id": None,
                 "result_ref": None,
@@ -1060,11 +1598,16 @@ class OarExecutorAdapter:
         cmd = [*pf["oar_argv"], "run", runtime, goal, "--json"]
         if session.get("external_session_id"):
             cmd.extend(["--resume", str(session["external_session_id"])])
-        if self.cwd:
-            cmd.extend(["--cwd", self.cwd])
+        if run_cwd:
+            cmd.extend(["--cwd", run_cwd])
+
+        run_env = dict(self.environ)
+        if profile is not None and profile.oar_bin:
+            run_env["MIMI_OAR_BIN"] = profile.oar_bin
+        run_timeout = profile.timeout if profile is not None else self.timeout
 
         try:
-            res = await _run_async(self.runner, cmd, cwd=self.cwd, env=self.environ, timeout=self.timeout)
+            res = await _run_async(self.runner, cmd, cwd=run_cwd, env=run_env, timeout=run_timeout)
         except (OSError, subprocess.SubprocessError, TimeoutError) as exc:
             session["status"] = "UNKNOWN"
             session["error"] = type(exc).__name__
@@ -1137,6 +1680,7 @@ class OarExecutorAdapter:
                 {"basis": session["basis"], "error": err, "external_session_id": session.get("external_session_id")},
             )
             self._emit_event(session, "execution_quiet", {"reason": "oar_start_failed"})
+            self.workdir_leases.release(attempt_id)
             self._sync_db_binding(session)
             return {
                 "status": "FAILED",
@@ -1150,10 +1694,14 @@ class OarExecutorAdapter:
         self._emit_event(
             session,
             "execution_started",
-            {"basis": session["basis"], "external_session_id": session.get("external_session_id")},
+            {
+                "basis": session["basis"],
+                "external_session_id": session.get("external_session_id"),
+                "seat_workdir_isolated": seat_isolated,
+            },
         )
         if classified == "COMPLETED":
-            self._pending_outputs[attempt_id] = payload
+            self._save_pending_output(session, payload)
             session["status"] = "RUNNING"
         else:
             session["status"] = "RUNNING"
@@ -1162,6 +1710,7 @@ class OarExecutorAdapter:
             "status": "BOUND",
             "native_ref": copy.deepcopy(session["native_ref"]),
             "external_session_id": session.get("external_session_id"),
+            "seat_workdir_isolated": seat_isolated,
             "result_ref": None,
             "quota": copy.deepcopy(quota),
             "events": copy.deepcopy(session["events"]),
@@ -1179,8 +1728,26 @@ class OarExecutorAdapter:
 
         status = session["status"]
         if status in _TERMINAL_STATUSES:
+            has_quiet = any(e.get("kind") == "execution_quiet" for e in session.get("events", []))
+            if status == "COMPLETED" and not has_quiet and session.get("external_session_id"):
+                pf = await self.preflight_async(session["execution_binding"], check_auth=False)
+                if pf.get("ok"):
+                    cmd = [*pf["oar_argv"], "orient", session["runtime"], "--json", "--session", str(session["external_session_id"])]
+                    run_cwd = session.get("run_cwd") or self.cwd
+                    try:
+                        res = await _run_async(self.runner, cmd, cwd=run_cwd, env=self.environ, timeout=self.timeout)
+                        q_payload = _parse_json_payload(res.stdout, res.stderr)
+                        if self._is_quiet_confirmed(session, q_payload):
+                            self._emit_event(session, "execution_quiet", {"reason": "oar_session_completed"})
+                            self.workdir_leases.release(attempt_id)
+                            session["quiet"] = True
+                            has_quiet = True
+                            self._sync_db_binding(session)
+                    except (OSError, subprocess.SubprocessError, TimeoutError):
+                        pass
             return {
                 "status": status,
+                "quiet": bool(has_quiet),
                 "native_ref": copy.deepcopy(session["native_ref"]),
                 "external_session_id": session.get("external_session_id"),
                 "result_ref": session.get("result_ref"),
@@ -1191,7 +1758,8 @@ class OarExecutorAdapter:
                 "events": copy.deepcopy(session["events"]),
             }
 
-        if status == "WAIT_USER" and attempt_id not in self._pending_outputs:
+        pending_payload = self._load_pending_output(attempt_id, session)
+        if status == "WAIT_USER" and pending_payload is None:
             return {
                 "status": "WAIT_USER",
                 "waiting_reason": "WAIT_USER",
@@ -1203,7 +1771,7 @@ class OarExecutorAdapter:
                 "events": copy.deepcopy(session["events"]),
             }
 
-        if status == "WAIT_AUTH" and attempt_id not in self._pending_outputs:
+        if status == "WAIT_AUTH" and pending_payload is None:
             return {
                 "status": "WAIT_AUTH",
                 "waiting_reason": "WAIT_AUTH",
@@ -1216,11 +1784,23 @@ class OarExecutorAdapter:
                 "events": copy.deepcopy(session["events"]),
             }
 
-        if attempt_id in self._pending_outputs:
-            payload = self._pending_outputs.pop(attempt_id)
+        if pending_payload is not None:
+            payload = pending_payload
             returncode = 0
         else:
-            pf = self.preflight(session["execution_binding"], check_auth=False)
+            if not session.get("external_session_id"):
+                session["status"] = "UNKNOWN"
+                self._sync_db_binding(session)
+                return {
+                    "status": "UNKNOWN",
+                    "error": "external_session_id_unknown",
+                    "native_ref": copy.deepcopy(session["native_ref"]),
+                    "external_session_id": None,
+                    "quota": copy.deepcopy(session.get("quota", "UNKNOWN")),
+                    "evidence_ref": f"oar:unknown:{attempt_id}",
+                    "events": copy.deepcopy(session["events"]),
+                }
+            pf = await self.preflight_async(session["execution_binding"], check_auth=False)
             if not pf["ok"]:
                 return {
                     "status": "UNKNOWN",
@@ -1232,11 +1812,10 @@ class OarExecutorAdapter:
                     "events": copy.deepcopy(session["events"]),
                 }
             runtime = session["runtime"]
-            cmd = [*pf["oar_argv"], "orient", runtime, "--json"]
-            if session.get("external_session_id"):
-                cmd.extend(["--session", str(session["external_session_id"])])
+            cmd = [*pf["oar_argv"], "orient", runtime, "--json", "--session", str(session["external_session_id"])]
+            run_cwd = session.get("run_cwd") or self.cwd
             try:
-                res = await _run_async(self.runner, cmd, cwd=self.cwd, env=self.environ, timeout=self.timeout)
+                res = await _run_async(self.runner, cmd, cwd=run_cwd, env=self.environ, timeout=self.timeout)
             except (OSError, subprocess.SubprocessError, TimeoutError) as exc:
                 session["status"] = "UNKNOWN"
                 self._sync_db_binding(session)
@@ -1263,6 +1842,8 @@ class OarExecutorAdapter:
         classified = self._classify_payload_status(payload, returncode)
         if classified == "COMPLETED":
             return self._finalize_completed(session, payload, quota)
+        if pending_payload is not None:
+            self._clear_pending_output(attempt_id, session)
         if classified == "WAIT_USER":
             session["status"] = "WAIT_USER"
             prompt = payload.get("prompt") or payload.get("question") or payload.get("reason") or "User input required"
@@ -1314,6 +1895,7 @@ class OarExecutorAdapter:
                 fact_id="cancelled",
             )
             self._emit_event(session, "execution_quiet", {"reason": "oar_session_cancelled"})
+            self.workdir_leases.release(attempt_id)
             self._sync_db_binding(session)
             return {
                 "status": "CANCELLED",
@@ -1334,6 +1916,7 @@ class OarExecutorAdapter:
                 fact_id="failed",
             )
             self._emit_event(session, "execution_quiet", {"reason": "oar_session_failed"})
+            self.workdir_leases.release(attempt_id)
             self._sync_db_binding(session)
             return {
                 "status": "FAILED",
@@ -1375,8 +1958,22 @@ class OarExecutorAdapter:
         deliveries = session.setdefault("deliveries", {})
         payload_canon = canonical({"input": input, "basis": basis})
         if delivery_id in deliveries:
-            if deliveries[delivery_id].get("canonical") != payload_canon:
+            existing_d = deliveries[delivery_id]
+            existing_canon = existing_d.get("canonical")
+            if existing_canon is None:
+                existing_canon = canonical({"input": existing_d.get("input"), "basis": existing_d.get("basis")})
+                existing_d["canonical"] = existing_canon
+            if existing_canon != payload_canon:
                 return {"status": "CONFLICT", "error": "IDEMPOTENCY_CONFLICT"}
+            if existing_d.get("status") in ("INFLIGHT", "UNKNOWN"):
+                return {
+                    "status": "UNKNOWN",
+                    "error": "DELIVERY_REQUIRES_READBACK",
+                    "reconciling": True,
+                    "delivery_id": delivery_id,
+                    "native_ref": copy.deepcopy(native_ref),
+                    "external_session_id": session.get("external_session_id"),
+                }
             return {
                 "status": "ALREADY_PRESENT",
                 "delivery_id": delivery_id,
@@ -1386,6 +1983,21 @@ class OarExecutorAdapter:
 
         if session["status"] in _TERMINAL_STATUSES or session.get("stop_id"):
             return {"status": "TARGET_ENDED", "native_ref": copy.deepcopy(native_ref)}
+
+        if not self._live_input_enabled(session):
+            return {
+                "status": "CONFLICT",
+                "error": "CAPABILITY_UNAVAILABLE:live_input",
+                "live_input": False,
+                "native_ref": copy.deepcopy(native_ref),
+            }
+
+        if not session.get("external_session_id"):
+            return {
+                "status": "CONFLICT",
+                "error": "resume_session_id_missing",
+                "native_ref": copy.deepcopy(native_ref),
+            }
 
         effect_name = self._is_external_side_effect(input)
         if effect_name is not None:
@@ -1414,7 +2026,7 @@ class OarExecutorAdapter:
                 "native_ref": copy.deepcopy(native_ref),
             }
 
-        pf = self.preflight(session["execution_binding"], check_auth=True)
+        pf = await self.preflight_async(session["execution_binding"], check_auth=True)
         if not pf["ok"]:
             return {
                 "status": pf["status"],
@@ -1426,18 +2038,32 @@ class OarExecutorAdapter:
             }
 
         prompt_text = self._extract_input_text(input)
-        cmd = [*pf["oar_argv"], "run", session["runtime"], prompt_text, "--json"]
-        if session.get("external_session_id"):
-            cmd.extend(["--resume", str(session["external_session_id"])])
-        if self.cwd:
-            cmd.extend(["--cwd", self.cwd])
+        cmd = [*pf["oar_argv"], "run", session["runtime"], prompt_text, "--json", "--resume", str(session["external_session_id"])]
+        run_cwd = session.get("run_cwd") or self.cwd
+        if run_cwd:
+            cmd.extend(["--cwd", run_cwd])
+
+        # Durably persist INFLIGHT delivery BEFORE invoking external runner so timeout/crash
+        # cannot blindly execute a 2nd side effect without readback reconciliation.
+        inflight_rec = {
+            "status": "INFLIGHT",
+            "canonical": payload_canon,
+            "input": copy.deepcopy(input),
+            "basis": copy.deepcopy(basis),
+        }
+        deliveries[delivery_id] = inflight_rec
+        self._save_delivery_record(session, delivery_id, inflight_rec)
 
         try:
-            res = await _run_async(self.runner, cmd, cwd=self.cwd, env=self.environ, timeout=self.timeout)
+            res = await _run_async(self.runner, cmd, cwd=run_cwd, env=self.environ, timeout=self.timeout)
         except (OSError, subprocess.SubprocessError, TimeoutError) as exc:
+            inflight_rec["status"] = "UNKNOWN"
+            self._save_delivery_record(session, delivery_id, inflight_rec)
             return {
                 "status": "UNKNOWN",
                 "error": type(exc).__name__,
+                "reconciling": True,
+                "delivery_id": delivery_id,
                 "native_ref": copy.deepcopy(native_ref),
                 "external_session_id": session.get("external_session_id"),
             }
@@ -1452,6 +2078,7 @@ class OarExecutorAdapter:
 
         classified = self._classify_payload_status(payload, res.returncode)
         if classified == "WAIT_AUTH":
+            self._delete_delivery_record(session, delivery_id)
             session["status"] = "WAIT_AUTH"
             self._sync_db_binding(session)
             return {
@@ -1463,7 +2090,9 @@ class OarExecutorAdapter:
                 "external_session_id": session.get("external_session_id"),
             }
 
-        deliveries[delivery_id] = {"canonical": payload_canon, "input": copy.deepcopy(input), "basis": copy.deepcopy(basis)}
+        inflight_rec["status"] = "QUEUED"
+        deliveries[delivery_id] = inflight_rec
+        self._save_delivery_record(session, delivery_id, inflight_rec)
         session["latest_basis"] = copy.deepcopy(basis)
         message_id = input.get("message_id") if isinstance(input, dict) else delivery_id
         self._emit_event(
@@ -1493,7 +2122,7 @@ class OarExecutorAdapter:
         )
 
         if classified in ("COMPLETED", "WAIT_USER", "FAILED", "CANCELLED"):
-            self._pending_outputs[session["attempt_id"]] = payload
+            self._save_pending_output(session, payload)
         session["status"] = "RUNNING"
         session["prompt"] = None
         self._sync_db_binding(session)
@@ -1505,12 +2134,41 @@ class OarExecutorAdapter:
             "events": copy.deepcopy(session["events"][-4:]),
         }
 
+    async def steer(self, attempt_id: str, native_ref: dict[str, Any] | None = None, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        session = self._load_session(attempt_id)
+        if session is None or (native_ref is not None and session["native_ref"] != native_ref):
+            return {"status": "UNKNOWN", "error": "NATIVE_BINDING_MISMATCH"}
+        if not self._live_input_enabled(session):
+            return {
+                "status": "CAPABILITY_UNAVAILABLE",
+                "error": "CAPABILITY_UNAVAILABLE:live_input",
+                "live_input": False,
+                "native_ref": copy.deepcopy(session["native_ref"]),
+            }
+        data = dict(payload or {})
+        if data.get("delivery_id") and "input" in data and "basis" in data:
+            return await self.deliver(data["delivery_id"], session["native_ref"], data["input"], data["basis"])
+        return await self.nudge(attempt_id, session["native_ref"], data)
+
     async def nudge(self, attempt_id: str, native_ref: dict[str, Any] | None = None, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         session = self._load_session(attempt_id)
         if session is None or (native_ref is not None and session["native_ref"] != native_ref):
             return {"status": "UNKNOWN", "error": "NATIVE_BINDING_MISMATCH"}
         if session["status"] in _TERMINAL_STATUSES or session.get("stop_id"):
             return {"status": "TARGET_ENDED", "native_ref": copy.deepcopy(session["native_ref"])}
+        if not self._live_input_enabled(session):
+            return {
+                "status": "CAPABILITY_UNAVAILABLE",
+                "error": "CAPABILITY_UNAVAILABLE:live_input",
+                "live_input": False,
+                "native_ref": copy.deepcopy(session["native_ref"]),
+            }
+        if not session.get("external_session_id"):
+            return {
+                "status": "WAIT_CAPABILITY",
+                "error": "resume_session_id_missing",
+                "native_ref": copy.deepcopy(session["native_ref"]),
+            }
         if session["status"] in ("WAIT_USER", "WAIT_AUTH"):
             return {
                 "status": session["status"],
@@ -1521,7 +2179,7 @@ class OarExecutorAdapter:
         if not self._authorized(session["execution_binding"], "nudge", {"attempt_id": attempt_id, "payload": nudge_payload}):
             return {"status": "WAIT_AUTH", "waiting_reason": "WAIT_AUTH", "error": "unauthorized_nudge", "blocked": True}
 
-        pf = self.preflight(session["execution_binding"], check_auth=True)
+        pf = await self.preflight_async(session["execution_binding"], check_auth=True)
         if not pf["ok"]:
             return {
                 "status": pf["status"],
@@ -1533,11 +2191,12 @@ class OarExecutorAdapter:
             }
 
         nudge_text = str(nudge_payload.get("prompt") or nudge_payload.get("reason") or "Continue and complete the assigned task.")
-        cmd = [*pf["oar_argv"], "run", session["runtime"], nudge_text, "--json"]
-        if session.get("external_session_id"):
-            cmd.extend(["--resume", str(session["external_session_id"])])
+        cmd = [*pf["oar_argv"], "run", session["runtime"], nudge_text, "--json", "--resume", str(session["external_session_id"])]
+        run_cwd = session.get("run_cwd") or self.cwd
+        if run_cwd:
+            cmd.extend(["--cwd", run_cwd])
         try:
-            res = await _run_async(self.runner, cmd, cwd=self.cwd, env=self.environ, timeout=self.timeout)
+            res = await _run_async(self.runner, cmd, cwd=run_cwd, env=self.environ, timeout=self.timeout)
         except (OSError, subprocess.SubprocessError, TimeoutError) as exc:
             return {"status": "UNKNOWN", "error": type(exc).__name__, "native_ref": copy.deepcopy(session["native_ref"])}
 
@@ -1548,7 +2207,7 @@ class OarExecutorAdapter:
             self._sync_db_binding(session)
             return {"status": "WAIT_AUTH", "waiting_reason": "WAIT_AUTH", "auth_required": True, "native_ref": copy.deepcopy(session["native_ref"])}
         if classified in ("COMPLETED", "WAIT_USER", "FAILED", "CANCELLED"):
-            self._pending_outputs[attempt_id] = out
+            self._save_pending_output(session, out)
         session["status"] = "RUNNING"
         self._sync_db_binding(session)
         return {
@@ -1563,21 +2222,70 @@ class OarExecutorAdapter:
         if session is None or session["native_ref"] != native_ref:
             return {"status": "UNKNOWN", "error": "NATIVE_BINDING_MISMATCH"}
         if session["status"] in _TERMINAL_STATUSES:
+            self.workdir_leases.release(attempt_id)
             return {
                 "status": "ALREADY_TERMINAL",
                 "native_ref": copy.deepcopy(native_ref),
                 "external_session_id": session.get("external_session_id"),
             }
         session["stop_id"] = session.get("stop_id") or stop_id
-        self._pending_outputs.pop(attempt_id, None)
+        self._clear_pending_output(attempt_id, session)
 
-        pf = self.preflight(session["execution_binding"], check_auth=False)
-        if pf["ok"] and session.get("external_session_id"):
-            cmd = [*pf["oar_argv"], "stop", session["runtime"], "--session", str(session["external_session_id"]), "--json"]
-            try:
-                await _run_async(self.runner, cmd, cwd=self.cwd, env=self.environ, timeout=min(self.timeout, 15.0))
-            except (OSError, subprocess.SubprocessError, TimeoutError):
-                pass
+        stop_confirmed = False
+        stop_error = None
+        if session.get("external_session_id"):
+            pf = await self.preflight_async(session["execution_binding"], check_auth=False)
+            if not pf["ok"]:
+                stop_confirmed = False
+                stop_error = pf.get("error") or "oar_stop_unavailable"
+            else:
+                cmd = [*pf["oar_argv"], "stop", session["runtime"], "--session", str(session["external_session_id"]), "--json"]
+                run_cwd = session.get("run_cwd") or self.cwd
+                try:
+                    stop_res = await _run_async(self.runner, cmd, cwd=run_cwd, env=self.environ, timeout=min(self.timeout, 15.0))
+                    stop_payload = _parse_json_payload(stop_res.stdout, stop_res.stderr)
+                    classified = self._classify_payload_status(stop_payload, stop_res.returncode)
+                    raw_status = str(stop_payload.get("status") or stop_payload.get("state") or "").strip().lower()
+                    non_terminal_raw = raw_status in (
+                        "stopping", "cancelling", "canceling", "running", "pending",
+                        "active", "in_progress", "bound", "started", "unknown",
+                    )
+                    not_quiet = (
+                        stop_payload.get("quiet") is False
+                        or stop_payload.get("process_quiet") is False
+                        or stop_payload.get("background_active") is True
+                    )
+                    if classified in ("CANCELLED", "COMPLETED") and not non_terminal_raw and not not_quiet:
+                        stop_confirmed = True
+                    else:
+                        stop_confirmed = False
+                        stop_error = str(
+                            stop_payload.get("error")
+                            or (f"oar_stop_non_terminal:{raw_status}" if raw_status else f"oar_stop_exit_{stop_res.returncode}")
+                        )
+                except (OSError, subprocess.SubprocessError, TimeoutError) as exc:
+                    stop_confirmed = False
+                    stop_error = type(exc).__name__
+        else:
+            # Fail closed: without an external_session_id we cannot verify remote process termination.
+            stop_confirmed = False
+            stop_error = "external_session_id_missing"
+
+        if not stop_confirmed:
+            # Never claim CANCELLED or emit execution_quiet without stop confirmation.
+            session["status"] = "UNKNOWN"
+            session["error"] = stop_error or "stop_unconfirmed"
+            self._sync_db_binding(session)
+            return {
+                "status": "UNKNOWN",
+                "stop_requested": True,
+                "stop_confirmed": False,
+                "error": session["error"],
+                "stop_id": session["stop_id"],
+                "native_ref": copy.deepcopy(native_ref),
+                "external_session_id": session.get("external_session_id"),
+                "events": copy.deepcopy(session["events"]),
+            }
 
         session["status"] = "CANCELLED"
         self._emit_event(
@@ -1587,10 +2295,12 @@ class OarExecutorAdapter:
             fact_id="cancelled",
         )
         self._emit_event(session, "execution_quiet", {"reason": "oar_stop_requested", "stop_id": session["stop_id"]})
+        self.workdir_leases.release(attempt_id)
         self._sync_db_binding(session)
         return {
             "status": "CANCELLED",
             "stop_requested": True,
+            "stop_confirmed": True,
             "stop_id": session["stop_id"],
             "native_ref": copy.deepcopy(native_ref),
             "external_session_id": session.get("external_session_id"),
@@ -1619,6 +2329,10 @@ class OarExecutorAdapter:
             "quota": copy.deepcopy(session.get("quota", "UNKNOWN")),
             "stop_id": session.get("stop_id"),
             "deliveries": sorted(session.get("deliveries", {}).keys()),
+            "capabilities": self.capabilities(session.get("execution_binding")),
             "events": copy.deepcopy(session["events"]),
             "unknown": [] if session["status"] in _TERMINAL_STATUSES else ["external_effects"],
         }
+
+
+OarAdapter = OarExecutorAdapter

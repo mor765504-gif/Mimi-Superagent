@@ -359,6 +359,39 @@ class RoutineService:
             self._save(key, state)
         return self._view(key, b, state, source)
 
+    def _tombstone_view(self, key, b, error):
+        state = self._load(key)
+        runs = self._runs(key)
+        now = self._now()
+        code = getattr(error, 'code', None) or ('JOB_DELETED' if getattr(error, 'status', None) == 404 else 'SOURCE_ERROR')
+        is_deleted = code == 'JOB_DELETED' or getattr(error, 'status', None) == 404
+        return {
+            **{k: b.get(k) for k in ('name', 'owner', 'timezone', 'session_id')},
+            'id': key[0] + ':' + key[1],
+            'provider': key[0],
+            'job_id': key[1],
+            'enabled': False,
+            'status': 'deleted' if is_deleted else 'error',
+            'deleted': is_deleted,
+            'error_code': code,
+            'error': str(error),
+            'configuration_revision': None,
+            'schedule': None,
+            'run_count': None,
+            'observed_run_count': len(runs),
+            'counter_scope': 'provider_terminal_run_id',
+            'coverage': 'lower_bound',
+            'last_run_at': runs[0]['terminal_at'] if runs else None,
+            'last_result_ref': runs[0]['result_ref'] if runs else None,
+            'last_viewed_at': state['last_viewed_at'],
+            'runs': runs,
+            'guard': state['guard'],
+            'version': state['version'],
+            'should_prompt': False,
+            'prompt': state['prompt'],
+            'observed_at': iso(now),
+        }
+
     def poll(self, identity):
         """Host timer entry; handles expiration even when the browser is closed."""
         return self.call('list', {}, identity)
@@ -389,7 +422,16 @@ class RoutineService:
                         if exc.code == 'ROUTINE_FORBIDDEN':
                             continue
                         raise
-                    items.append(self._get(key, b, identity))
+                    try:
+                        items.append(self._get(key, b, identity))
+                    except RoutineError as exc:
+                        if exc.code in ('AUTH_REQUIRED', 'ROUTINE_FORBIDDEN', 'PRODUCER_REQUIRED'):
+                            raise
+                        items.append(self._tombstone_view(key, b, exc))
+                    except PermissionError:
+                        raise
+                    except Exception as exc:
+                        items.append(self._tombstone_view(key, b, exc))
                 return {'items': items}
             key, b = self._binding(payload, identity)
             if operation == 'get':

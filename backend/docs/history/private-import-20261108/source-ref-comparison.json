@@ -1,0 +1,9 @@
+{
+  "status": "PASS",
+  "source_snapshot": "current-source-refs.tsv",
+  "archive_map": "archive-ref-map.json",
+  "refs_compared": 191,
+  "repositories": 8,
+  "comparison_time_utc": "2026-11-08T13:59:15.910987+00:00",
+  "scope": "Compare the captured 2026-11-08 heads/tags snapshot with the frozen source export; not a repository freeze or a future deletion-time check."
+}

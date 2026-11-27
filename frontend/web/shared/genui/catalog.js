@@ -16,9 +16,53 @@ export const GU_CAT={
  If:{p:{test:'x'},need:['test']},
  Actions:{p:{}},
  Button:{p:{turn:'s',copy:'s',primary:'b'}},
- App:{p:{height:'n'},raw:1}};
+ App:{p:{height:'n'},raw:1},
+ // VNext16 additive tags (SEAM-V16 S3.1)
+ Image:{p:{ref:'s',src:'s',thumb:'s',alt:'s',caption:'s',source_ref:'s',source_url:'s',title:'s',width:'n',height:'n',aspect:'s',align:['inline','center','full']},need:['ref']},
+ MediaList:{p:{title:'s'}},
+ MediaItem:{p:{ref:'s',src:'s',thumb:'s',title:'s',caption:'s',source:'s',source_ref:'s',source_url:'s',category:'s',width:'n',height:'n'},need:['ref']},
+ Gallery:{p:{layout:['grid','carousel'],cols:'n',title:'s'}},
+ Cite:{p:{ref:'s',label:'s',scope:'s'},need:['ref']},
+ Sources:{p:{title:'s',refs:'s'}},
+ Artifact:{p:{ref:'s',material_id:'s',name:'s',mime:'s',status:'s',version:'s',bytes:'n',preview_url:'s'},need:['name']},
+ GithubCard:{p:{kind:['repo','pr','check','issue'],title:'s',repo:'s',number:'s',status:'s',branch:'s',url:'s',source_ref:'s',image_ref:'s',summary:'s'},need:['title']},
+ ToolCard:{p:{template:'s',title:'s',status:'s',ref:'s',data:'s',action:'s'},need:['template','title']}};
 
 function freeze(o) { Object.values(o).forEach(v=>{if(v && typeof v === "object") freeze(v)});return Object.freeze(o) }
 freeze(GU_CAT);
+
+// Bounded V17M incremental extension catalog (SEAM-V17M S5).
+// Kept separate from the 25-tag GU_CAT base export so existing U13/U26 catalog
+// digests and CATALOG_VERSION="mimi-ui/1" remain 100% compatible.
+export const V17M_EXTENSION_VERSION = "mimi-ui-ext/v17m-1";
+
+export const GENUI_BUDGETS = Object.freeze({
+ maxNodes: 400,
+ maxDepth: 14,
+ maxExpressions: 120,
+ maxExprLength: 256,
+ maxExprTokens: 64,
+ maxChartPoints: 64,
+ maxDataListItems: 100,
+ maxTabs: 12,
+ maxTextInputLength: 4000,
+});
+
+export const V17M_EXTENSION_TAGS = freeze({
+ Grid:{p:{cols:'n',gap:'s',title:'s',min_width:'n'}},
+ Tabs:{p:{name:'id',label:'s',title:'s',active:'s',value:'s',default:'s'}},
+ Tab:{p:{id:'s',value:'s',name:'s',label:'s',title:'s'}},
+ TabPanel:{p:{id:'s',value:'s',name:'s',label:'s',title:'s'}},
+ Fold:{p:{name:'id',title:'s',label:'s',summary:'s',open:'b',expanded:'b'}},
+ TextInput:{p:{name:'id',label:'s',value:'s',default:'s',placeholder:'s',max_length:'n',multiline:'b',rows:'n',required:'b',hint:'s'},need:['name']},
+ NumberInput:{p:{name:'id',label:'s',value:'n',default:'n',min:'n',max:'n',step:'n',unit:'s',placeholder:'s',required:'b',hint:'s'},need:['name']},
+ DataList:{p:{title:'s',items:'s',empty:'s',status:['ready','loading','empty','failed','error','unverified','unavailable'],dense:'b',layout:['list','kv','grid']}},
+ DataItem:{p:{label:'s',key:'s',title:'s',value:'s',sub:'s',meta:'s',status:'s',tone:['plain','ok','warn','error'],url:'s'}},
+ Chart:{p:{type:['bar','line','hbar'],kind:['bar','line','hbar'],title:'s',sub:'s',unit:'s',data:'s',points:'s',series:'s',status:['ready','loading','empty','failed','error','unverified','unavailable'],empty:'s',error:'s',height:'n',min:'n',max:'n'}},
+ Series:{p:{name:'s',label:'s',tone:['plain','ok','warn']}},
+ Point:{p:{label:'s',x:'s',name:'s',value:'n',y:'n',tone:['plain','ok','warn']}},
+});
+
+export const GU_EXTENDED_CAT = freeze({ ...GU_CAT, ...V17M_EXTENSION_TAGS });
 // Derived alias for consumers expecting a catalog default export.
 export default GU_CAT;

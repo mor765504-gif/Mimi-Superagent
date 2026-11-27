@@ -17,6 +17,7 @@ from .projection import (
     EXPRESSION_CLASS,
     EXPRESSION_SUBJECT_PREFIX,
     extract_compaction_anchors,
+    format_compaction_context,
     is_expression_row,
     is_native_source_ref,
     normalize_expression_entry,
@@ -161,6 +162,11 @@ class MimiMemoryProvider(MemoryProvider):
         projection.validate()
         return projection
 
+    def _scope_readable(self, scope: str) -> bool:
+        if not self._binding or scope not in self._binding['read_scopes']:
+            return False
+        return bool(getattr(self._port(scope), 'can_read', True))
+
     def _rebuild_prompt(self) -> None:
         # Selection shares one budget across scopes; all inputs were freshly
         # validated by _snapshot. No selection cache can authorize a memory read.
@@ -169,8 +175,19 @@ class MimiMemoryProvider(MemoryProvider):
         self._prompt, self._selection_report = select_prompt(self._binding, self._known, self._query)
 
     def _refresh_scope(self, scope: str) -> None:
-        self._known[scope] = self._snapshot(scope)
+        # Refresh the written scope and any missing sibling read scopes so a
+        # healthy write after a transient read failure recovers cleanly without
+        # triggering KeyError in _rebuild_prompt().
+        refreshed = {} if self._write_readback_unknown else dict(self._known)
+        if self._scope_readable(scope):
+            refreshed[scope] = self._snapshot(scope)
+        for read_scope in self._binding['read_scopes']:
+            if read_scope not in refreshed:
+                refreshed[read_scope] = self._snapshot(read_scope)
+        self._known = refreshed
         self._rebuild_prompt()
+        self._reason = ''
+        self._write_readback_unknown = False
 
     def _refresh_prompt(self) -> bool:
         # Publish only a complete validated read set. Never fall back to a stale
@@ -313,13 +330,16 @@ class MimiMemoryProvider(MemoryProvider):
             if 'evidence_subject' in args:
                 return self._recall_evidence(scope, args['evidence_subject'], host.get('memory_evidence'))
             return self._projection(scope, self._known[scope]).to_dict()
-        try:
-            snapshot = self._snapshot(scope)
-        except Exception:
-            self._known = {}
-            self._prompt = ''
-            self._selection_report = {}
-            return self._error('unavailable')
+        readable = self._scope_readable(scope)
+        snapshot = None
+        if readable:
+            try:
+                snapshot = self._snapshot(scope)
+            except Exception:
+                self._known = {}
+                self._prompt = ''
+                self._selection_report = {}
+                return self._error('unavailable')
 
         subject = args.get('subject_key')
         if not isinstance(subject, str) or not subject.strip():
@@ -327,9 +347,11 @@ class MimiMemoryProvider(MemoryProvider):
         subject = subject.strip().lower()
         if name == 'mimi_memory_remember' and subject.startswith(EXPRESSION_SUBJECT_PREFIX):
             return self._error('expression_requires_observation_facade')
-        current = self._subject(snapshot, subject)
-        known = self._subject(self._known.get(scope, {}), subject)
-        if current and any(r['subject_key'] == subject for r in snapshot['tombstones']) and name == 'mimi_memory_remember':
+        current = self._subject(snapshot, subject) if snapshot is not None else None
+        known = self._subject(self._known.get(scope, {}), subject) if readable else None
+        if (snapshot is not None and current
+                and any(r['subject_key'] == subject for r in snapshot['tombstones'])
+                and name == 'mimi_memory_remember'):
             return self._error('withdrawn', revision=self._revision(snapshot), context=None)
         summary = args.get('summary')
         source_ref = None
@@ -371,10 +393,14 @@ class MimiMemoryProvider(MemoryProvider):
         expected = args.get('expected_revision')
         if expected is not None and not isinstance(expected, str):
             return self._error('invalid_args')
+        if not readable and name == 'mimi_memory_forget':
+            if expected is None:
+                return self._error('expected_revision_required')
+            return self._error('scope_read_required')
         correction = current is not None
         method = 'withdraw_context' if name == 'mimi_memory_forget' else 'upsert_context'
         payload = dict(subject_key=subject, request_key=request,
-                       expected_version=known['version'] if known else 0,
+                       expected_version=known['version'] if known else (0 if readable or expected is None else None),
                        expected_scope_revision=expected)
         if method == 'upsert_context':
             payload.update(summary=summary, lifecycle='active', source='hermes:mimi_memory', source_ref=source_ref)
@@ -383,54 +409,56 @@ class MimiMemoryProvider(MemoryProvider):
         if cache_key in self._requests:
             old_method, old_payload, original_intent = self._requests[cache_key]
             if intent != original_intent:
-                return self._error('idempotency_conflict', revision=self._revision(snapshot), context=None)
+                return self._error('idempotency_conflict',
+                                   revision=self._revision(snapshot) if snapshot is not None else None,
+                                   context=None)
             method, payload = old_method, old_payload
-        metadata_key = hashlib.sha256(json.dumps(
-            [self._binding['owner_ref'], scope, request], ensure_ascii=True).encode('utf-8')).hexdigest()
-        intent_digest = hashlib.sha256(json.dumps(intent, ensure_ascii=True).encode('utf-8')).hexdigest()
-        try:
-            metadata = self._request_metadata(metadata_key) if expected is not None else None
-        except (OSError, ValueError, TypeError):
-            return self._error('unavailable')
-        if metadata is not None:
+        if readable:
+            metadata_key = hashlib.sha256(json.dumps(
+                [self._binding['owner_ref'], scope, request], ensure_ascii=True).encode('utf-8')).hexdigest()
+            intent_digest = hashlib.sha256(json.dumps(intent, ensure_ascii=True).encode('utf-8')).hexdigest()
+            try:
+                metadata = self._request_metadata(metadata_key) if expected is not None else None
+            except (OSError, ValueError, TypeError):
+                return self._error('unavailable')
+            if metadata is not None:
+                if metadata['intent_digest'] != intent_digest:
+                    return self._error('idempotency_conflict', context=None)
+                payload['expected_version'] = metadata['expected_version']
+            # Only Core's durable, bound lookup can establish replay success. This is
+            # deliberately before the local scope/subject CAS and missing-CAS fences.
+            digest = memory_payload_digest(method, payload, owner_ref=self._binding['owner_ref'], scope=scope)
+            status = self._port(scope).replay_status(request, digest)
+            if (not isinstance(status, dict) or set(status) != {'state'}
+                    or status['state'] not in ('recorded', 'conflict', 'unknown')):
+                return self._error('unavailable')
+            if status['state'] == 'conflict':
+                return self._error('idempotency_conflict', revision=self._revision(snapshot), context=None)
+            if status['state'] == 'recorded':
+                result = self._finish(scope, self._error('already_recorded', context=None),
+                                      correction, operation=method)
+                self._requests[cache_key] = (method, payload, intent)
+                return result
+            if (correction or name == 'mimi_memory_forget') and expected is None:
+                return self._error('expected_revision_required')
+            if expected is not None and expected != self._revision(snapshot):
+                return self._error('version_conflict', revision=self._revision(snapshot), context=None)
+            # Keep the separately observed subject version as an additional CAS fence.
+            if current and (known is None or known['version'] != current['version']):
+                return self._error('version_conflict', revision=self._revision(snapshot), context=None)
+            # Persist the original CAS before dispatch, including when the host loses
+            # the acknowledgement. No summaries, subjects, raw keys or receipts persist.
+            try:
+                metadata = (self._request_metadata(metadata_key, dict(
+                    intent_digest=intent_digest, expected_version=payload['expected_version']))
+                    if expected is not None else dict(intent_digest=intent_digest, expected_version=0))
+            except (OSError, ValueError, TypeError):
+                return self._error('unavailable')
             if metadata['intent_digest'] != intent_digest:
                 return self._error('idempotency_conflict', context=None)
             payload['expected_version'] = metadata['expected_version']
-        # Only Core's durable, bound lookup can establish replay success. This is
-        # deliberately before the local scope/subject CAS and missing-CAS fences.
-        digest = memory_payload_digest(method, payload, owner_ref=self._binding['owner_ref'], scope=scope)
-        status = self._port(scope).replay_status(request, digest)
-        if (not isinstance(status, dict) or set(status) != {'state'}
-                or status['state'] not in ('recorded', 'conflict', 'unknown')):
-            return self._error('unavailable')
-        if status['state'] == 'conflict':
-            return self._error('idempotency_conflict', revision=self._revision(snapshot), context=None)
-        if status['state'] == 'recorded':
-            result = self._finish(scope, self._error('already_recorded', context=None), correction)
-            if method == 'withdraw_context':
-                result['validity'] = 'withdrawn'
-            self._requests[cache_key] = (method, payload, intent)
-            return result
-        if (correction or name == 'mimi_memory_forget') and expected is None:
-            return self._error('expected_revision_required')
-        if expected is not None and expected != self._revision(snapshot):
-            return self._error('version_conflict', revision=self._revision(snapshot), context=None)
-        # Keep the separately observed subject version as an additional CAS fence.
-        if current and (known is None or known['version'] != current['version']):
-            return self._error('version_conflict', revision=self._revision(snapshot), context=None)
-        # Persist the original CAS before dispatch, including when the host loses
-        # the acknowledgement. No summaries, subjects, raw keys or receipts persist.
-        try:
-            metadata = (self._request_metadata(metadata_key, dict(
-                intent_digest=intent_digest, expected_version=payload['expected_version']))
-                if expected is not None else dict(intent_digest=intent_digest, expected_version=0))
-        except (OSError, ValueError, TypeError):
-            return self._error('unavailable')
-        if metadata['intent_digest'] != intent_digest:
-            return self._error('idempotency_conflict', context=None)
-        payload['expected_version'] = metadata['expected_version']
         receipt = getattr(self._port(scope), method)(**payload)
-        result = self._finish(scope, receipt, correction)
+        result = self._finish(scope, receipt, correction, operation=method)
         if result.get('success'):
             self._requests[cache_key] = (method, payload, intent)
         return result
@@ -481,7 +509,8 @@ class MimiMemoryProvider(MemoryProvider):
                     os.unlink(temporary)
             return reserve
 
-    def _finish(self, scope: str, receipt: dict, corrected: bool) -> dict:
+    def _finish(self, scope: str, receipt: dict, corrected: bool, *,
+                operation: str = 'upsert_context') -> dict:
         if not isinstance(receipt, dict) or type(receipt.get('applied')) is not bool:
             return self._error('unavailable')
         context = receipt.get('context')
@@ -493,21 +522,28 @@ class MimiMemoryProvider(MemoryProvider):
         except (ValueError, TypeError):
             return self._error('unavailable')
         # Reading after a write may fail; preserve the durable receipt as such.
-        try:
-            self._refresh_scope(scope)
-            revision = self._revision(self._known[scope])
-        except Exception:
-            revision = None
-            # An acknowledged write invalidates the old prompt even if readback fails.
-            self._known.pop(scope, None)
-            self._prompt = ''
-            self._selection_report = {}
-            self._write_readback_unknown = True
+        # Write-only scopes cannot be read back and do not invalidate read scopes.
+        if self._scope_readable(scope):
+            try:
+                self._refresh_scope(scope)
+                revision = self._revision(self._known[scope])
+            except Exception:
+                revision = None
+                # An acknowledged write invalidates the old prompt even if readback fails.
+                self._known.pop(scope, None)
+                self._prompt = ''
+                self._selection_report = {}
+                self._write_readback_unknown = True
+        else:
+            raw_rev = receipt.get('revision')
+            revision = raw_rev if isinstance(raw_rev, str) else None
         result = deepcopy(receipt)
         result['success'] = result['applied'] or result.get('reason') == 'already_recorded'
         result['revision'] = revision
         context = result.get('context')
-        if context and context.get('lifecycle') == 'withdrawn':
+        if (context and context.get('lifecycle') == 'withdrawn') or result.get('reason') == 'withdrawn':
+            result['validity'] = 'withdrawn'
+        elif operation == 'withdraw_context' and (result['success'] or result.get('reason') == 'already_closed'):
             result['validity'] = 'withdrawn'
         else:
             result['validity'] = 'corrected' if corrected else 'active'
@@ -532,16 +568,61 @@ class MimiMemoryProvider(MemoryProvider):
         if reset:
             self.initialize(new_session_id, **self._init_kwargs)
 
-    def query_expressions(self, scope: str, *, situation: str | Sequence[str] | None = None,
-                          context_tags: Sequence[str] | None = None, limit: int = 8) -> list[dict]:
-        """SEAM-03 facade: read active persona_expression entries from Core, excluding tombstones."""
-        if not self._ready or not isinstance(scope, str) or scope not in self._binding['read_scopes']:
-            return []
+    def query_expressions_report(self, scope: str, *, situation: str | Sequence[str] | None = None,
+                                 context_tags: Sequence[str] | None = None, limit: int = 8) -> dict:
+        """SEAM-03 facade: structured expression query separating empty vs unavailable vs scope_denied."""
+        if not self._ready:
+            return {
+                'status': 'unavailable',
+                'ok': False,
+                'scope': scope,
+                'revision': None,
+                'expressions': [],
+                'reason': 'unavailable',
+                'detail': self._reason or 'not_ready',
+            }
+        if not isinstance(scope, str) or scope not in self._binding['read_scopes']:
+            return {
+                'status': 'scope_denied',
+                'ok': False,
+                'scope': scope,
+                'revision': None,
+                'expressions': [],
+                'reason': 'scope_denied',
+            }
         try:
             snapshot = self._snapshot(scope)
         except Exception:
+            return {
+                'status': 'unavailable',
+                'ok': False,
+                'scope': scope,
+                'revision': None,
+                'expressions': [],
+                'reason': 'unavailable',
+            }
+        items = select_expressions(snapshot, situation=situation, context_tags=context_tags, limit=limit)
+        return {
+            'status': 'ok' if items else 'empty',
+            'ok': True,
+            'scope': scope,
+            'revision': self._revision(snapshot),
+            'expressions': items,
+            'reason': None,
+        }
+
+    def query_expressions(self, scope: str, *, situation: str | Sequence[str] | None = None,
+                          context_tags: Sequence[str] | None = None, limit: int = 8,
+                          strict: bool = False) -> list[dict]:
+        """SEAM-03 facade: read active persona_expression entries from Core, excluding tombstones."""
+        report = self.query_expressions_report(scope, situation=situation, context_tags=context_tags, limit=limit)
+        if not report['ok']:
+            if strict:
+                if report['status'] == 'scope_denied':
+                    raise PermissionError('scope_denied')
+                raise RuntimeError(report.get('reason') or 'unavailable')
             return []
-        return select_expressions(snapshot, situation=situation, context_tags=context_tags, limit=limit)
+        return report['expressions']
 
     def record_expression_observation(self, scope: str, entry: dict) -> dict:
         """SEAM-03 facade: record a persona_expression observation via Core's single writer."""
@@ -560,21 +641,25 @@ class MimiMemoryProvider(MemoryProvider):
         if normalized['withdrawn']:
             return {'recorded': False, 'applied': False, 'reason': 'withdrawn',
                     'cue_id': normalized['cue_id'], 'subject_key': subject_key}
-        try:
-            snapshot = self._snapshot(scope)
-        except Exception:
-            return {'recorded': False, 'applied': False, 'reason': 'unavailable'}
-        tombstones = {str(r.get('subject_key') or '').strip().lower() for r in snapshot['tombstones']}
-        if subject_key in tombstones or normalized['cue_id'] in tombstones:
-            return {'recorded': False, 'applied': False, 'reason': 'withdrawn',
-                    'cue_id': normalized['cue_id'], 'subject_key': subject_key,
-                    'revision': self._revision(snapshot)}
+        readable = self._scope_readable(scope)
+        snapshot = None
+        tombstones: set[str] = set()
+        if readable:
+            try:
+                snapshot = self._snapshot(scope)
+            except Exception:
+                return {'recorded': False, 'applied': False, 'reason': 'unavailable'}
+            tombstones = {str(r.get('subject_key') or '').strip().lower() for r in snapshot['tombstones']}
+            if subject_key in tombstones or normalized['cue_id'] in tombstones:
+                return {'recorded': False, 'applied': False, 'reason': 'withdrawn',
+                        'cue_id': normalized['cue_id'], 'subject_key': subject_key,
+                        'revision': self._revision(snapshot)}
 
         request_key = entry.get('request_key')
         if request_key is not None and (not isinstance(request_key, str) or not request_key.strip()):
             return {'recorded': False, 'applied': False, 'reason': 'invalid_args'}
 
-        existing_row = self._subject(snapshot, subject_key)
+        existing_row = self._subject(snapshot, subject_key) if snapshot is not None else None
         merged = False
         expected_version = 0
         expected_revision = entry.get('expected_revision')
@@ -582,7 +667,7 @@ class MimiMemoryProvider(MemoryProvider):
             return {'recorded': False, 'applied': False, 'reason': 'invalid_args'}
         metadata_key = None
         intent_digest = None
-        if request_key is not None:
+        if readable and request_key is not None:
             metadata_key = hashlib.sha256(json.dumps(
                 [self._binding['owner_ref'], scope, request_key], ensure_ascii=True).encode('utf-8')).hexdigest()
             intent = ('record_expression_observation', subject_key, summary, expected_revision)
@@ -636,7 +721,7 @@ class MimiMemoryProvider(MemoryProvider):
             source_ref=None,
             expected_scope_revision=expected_revision,
         )
-        if request_key is not None:
+        if readable and request_key is not None:
             digest = memory_payload_digest('upsert_context', payload,
                                            owner_ref=self._binding['owner_ref'], scope=scope)
             status = self._port(scope).replay_status(request_key, digest)
@@ -716,5 +801,20 @@ class MimiMemoryProvider(MemoryProvider):
         return {'mimi_memory.owner_ref': self._binding['owner_ref'],
                 'mimi_memory.profile': self._binding['profile']}
 
-    # Every optional background/write hook inherits the pinned ABC's no-op.
-    # This includes prefetch (""), on_pre_compress (""), and backup_paths ([]).
+    def on_pre_compress(self, messages: list[dict] | None = None) -> str:
+        """Read-only compaction context: active rules/tasks + withdrawn_keys tombstones.
+
+        Strictly zero Core writes and zero background threads. Returns '' when
+        not ready, quarantined, snapshot fails, or all read scopes have no
+        active anchors and no tombstones.
+        """
+        if not self._ready or self._write_readback_unknown:
+            return ''
+        try:
+            snapshots = {scope: self._snapshot(scope) for scope in self._binding['read_scopes']}
+            return format_compaction_context(self._binding, snapshots)
+        except Exception:
+            return ''
+
+    # Every other optional background/write hook inherits the pinned ABC's no-op.
+    # This includes prefetch (""), sync_turn, on_session_end, and backup_paths ([]).

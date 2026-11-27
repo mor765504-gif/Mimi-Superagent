@@ -2,9 +2,9 @@
 from pathlib import Path
 import hashlib
 
-COMPOSED_API_SHA256 = '7013142419ed033bc1a2b6869302702df5cd5c381870f05979775a7c0c2cd532'
+COMPOSED_API_SHA256 = 'e97621f3f12f360e3cd0ce59bb38b30ffa24636152c31e569ce550229b49b728'
 
-COMPOSED_RUNS_SHA256 = '970e6a4b6ea2ea599ebc2800c9b503f0d614c9ce29b97e0557e671661989268f'
+COMPOSED_RUNS_SHA256 = '3dfd89c34bded1100ccfbfc13389df2c895f99c6dd680cf4b737a8b7b620dc6c'
 
 MARK = '# ui26-native-turn-v1'
 EDITS = [('        gateway_session_key, key_err = self._parse_session_key_header(request)\n',

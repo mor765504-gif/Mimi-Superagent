@@ -248,10 +248,13 @@ class ApprovalAuthority:
     undo. Browser JSON cannot enroll actions or supply execution callbacks.
     Uncertain side effects are never replayed on restart.
     """
-    def __init__(self, store, *, approve, stop, read_run=None, clock=time.time):
+    def __init__(self, store, *, approve, stop, read_run=None, clock=time.time,
+                 revocation_fence=None, has_live_waiter=None):
         self.conn = getattr(store, 'conn', store)
         self.lock = getattr(store, '_lock', None) or threading.RLock()
         self.approve, self.stop, self.read_run, self.clock = approve, stop, read_run, clock
+        self.revocation_fence = revocation_fence
+        self._has_live_waiter = has_live_waiter
         self.actions = {}
         self._inbox_listeners = set()
         self._inbox_listener_lock = threading.RLock()  # lifecycle only, not authorization
@@ -313,17 +316,84 @@ class ApprovalAuthority:
                           (json.dumps(a, ensure_ascii=False),a['status'],a['version'],a['approval_id']))
         return a
 
+    def _has_live_native_waiter(self, a):
+        if callable(self._has_live_waiter):
+            try:
+                return bool(self._has_live_waiter(a))
+            except Exception:
+                return False
+        approval_mod = sys.modules.get('tools.approval')
+        if approval_mod is None:
+            return False
+        lock = getattr(approval_mod, '_lock', None)
+        queues = getattr(approval_mod, '_gateway_queues', None)
+        if lock is None or not isinstance(queues, dict):
+            return False
+        run_id = a.get('run_id')
+        req_id = a.get('request_id')
+        with lock:
+            entries = queues.get(run_id, ())
+            return any(getattr(e, 'data', {}).get('request_id') == req_id for e in entries)
+
     def _expire(self, a):
-        if a['status']=='pending' and not a.get('native_waiter') and self.clock() >= a['deadline']:
-            a['status']='expired';self._save(a)
+        if a['status'] == 'pending' and self.clock() >= a['deadline']:
+            if not a.get('native_waiter') or not self._has_live_native_waiter(a):
+                a['status'] = 'expired'
+                self._save(a)
         return a
+
+    def _fence_violation(self, a, identity=None):
+        gen = a.get('generation')
+        if gen is not None and isinstance(identity, dict) and identity.get('generation') is not None:
+            if identity['generation'] != gen:
+                return ('E_STALE_GENERATION', f"generation {gen} does not match identity generation {identity['generation']}")
+        if gen is not None and self.conn is not None:
+            rows = self.conn.execute(
+                'SELECT document FROM ui26_approvals WHERE session_id=? AND approval_id!=?',
+                (a['session_id'], a['approval_id']),
+            ).fetchall()
+            for (raw_doc,) in rows:
+                try:
+                    other = json.loads(raw_doc)
+                except ValueError:
+                    continue
+                other_gen = other.get('generation')
+                if isinstance(other_gen, int) and not isinstance(other_gen, bool) and other_gen > gen:
+                    return ('E_STALE_GENERATION', f"generation {gen} superseded by generation {other_gen}")
+        if self.revocation_fence is not None:
+            try:
+                self.revocation_fence.assert_not_revoked(
+                    grant_id=a.get('grant_id'),
+                    plugin_id=a.get('plugin_id'),
+                    installation_id=a.get('installation_id'),
+                    generation=gen,
+                )
+            except Exception as exc:
+                return (getattr(exc, 'code', 'E_GRANT_REVOKED'), str(exc))
+        return None
+
+    def _apply_fence(self, a, identity=None):
+        if a['status'] not in ('pending', 'authorized'):
+            return None
+        violation = self._fence_violation(a, identity)
+        if violation is None:
+            return None
+        code, reason = violation
+        a['status'] = 'cancelled'
+        a['not_executed_reason'] = code
+        a['revocation_error'] = code
+        a['revocation_detail'] = reason
+        self._save(a)
+        return violation
 
     @staticmethod
     def _public(a):
         return {k:v for k,v in a.items() if k not in ('action_args','action_kind','room')}
 
     def register_pending(self, identity, *, approval_id, request_id, session_id, run_id, message_id='',
-                         native_waiter=False, summary, allowed_choices, deadline, action_kind, action_args, room=False):
+                         native_waiter=False, summary, allowed_choices, deadline, action_kind, action_args, room=False,
+                         tool_call_id=None, tool_name=None, generation=None, grant_id=None,
+                         installation_id=None, plugin_id=None):
         owner,profile = self._identity(identity,session_id)
         if any(not isinstance(x,str) or not x for x in (approval_id,request_id,session_id,run_id,summary,action_kind)):
             raise ApprovalError(400,'INVALID_APPROVAL','Real approval/run/request identity is required')
@@ -335,12 +405,33 @@ class ApprovalAuthority:
             raise ApprovalError(400,'ROOM_CHOICE_FORBIDDEN','Room permits once/deny only')
         if action_kind not in self.actions or not isinstance(action_args,dict):
             raise ApprovalError(503,'ACTION_UNBOUND','Trusted action executor must be bound before enrollment')
+        if generation is None and isinstance(identity, dict) and identity.get('generation') is not None:
+            generation = identity.get('generation')
+        if grant_id is None and isinstance(identity, dict) and identity.get('grant_id') is not None:
+            grant_id = identity.get('grant_id')
+        if installation_id is None and isinstance(identity, dict) and identity.get('installation_id') is not None:
+            installation_id = identity.get('installation_id')
+        if plugin_id is None and isinstance(identity, dict) and identity.get('plugin_id') is not None:
+            plugin_id = identity.get('plugin_id')
+        if self.revocation_fence is not None:
+            try:
+                self.revocation_fence.assert_not_revoked(
+                    grant_id=grant_id,
+                    plugin_id=plugin_id,
+                    installation_id=installation_id,
+                    generation=generation,
+                )
+            except Exception as exc:
+                raise ApprovalError(409, getattr(exc, 'code', 'E_GRANT_REVOKED'), str(exc)) from exc
         # Legacy message_id is a UI card key when Runs has no message identity.
         ui_only = not message_id
         message_id = message_id or 'ui_card_' + approval_id
         a=dict(approval_id=approval_id,request_id=request_id,session_id=session_id,run_id=run_id,message_id=message_id,
                card_correlation_id=message_id, message_id_source='ui_only' if ui_only else 'host_supplied',
                native_waiter=bool(native_waiter),
+               tool_call_id=tool_call_id, tool_name=tool_name,
+               generation=generation, grant_id=grant_id,
+               installation_id=installation_id, plugin_id=plugin_id,
                summary=summary,allowed_choices=list(allowed_choices),deadline=deadline,action_kind=action_kind,
                action_args=action_args,room=bool(room),status='pending',version=1,receipt=None,undo=None,
                authorization=None,run_status=None)
@@ -352,14 +443,18 @@ class ApprovalAuthority:
                 fields=('approval_id','request_id','session_id','run_id','message_id','action_kind','action_args','allowed_choices','deadline','room')
                 if any(old[k]!=a[k] for k in fields):
                     raise ApprovalError(409,'APPROVAL_ID_CONFLICT','Pending approval identity or payload changed')
-                return self._public(self._expire(old))
+                self._apply_fence(self._expire(old), identity)
+                return self._public(old)
             self.conn.execute('INSERT INTO ui26_approvals VALUES(?,?,?,?,?,?,?,?,?,?)',
                               (approval_id,owner,profile,session_id,run_id,request_id,message_id,json.dumps(a,ensure_ascii=False),'pending',1))
-            return self._public(self._expire(a))
+            self._apply_fence(self._expire(a), identity)
+            return self._public(a)
 
     def read(self, approval_id, identity):
         with self._transaction():
-            return self._public(self._expire(self._row(approval_id,identity)))
+            a = self._expire(self._row(approval_id,identity))
+            self._apply_fence(a, identity)
+            return self._public(a)
 
     def list(self, identity, session_id, run_id=None):
         owner,profile = self._identity(identity,session_id)
@@ -369,6 +464,7 @@ class ApprovalAuthority:
             result=[]
             for row in rows:
                 a=self._expire(self._row(row[0],identity))
+                self._apply_fence(a, identity)
                 if run_id is None or a['run_id']==run_id:result.append(self._public(a))
             return {'items':result}
 
@@ -403,6 +499,7 @@ class ApprovalAuthority:
             if operation=='decision' and payload.get('choice') not in a['allowed_choices']:
                 raise ApprovalError(400,'CHOICE_FORBIDDEN','Choice is not allowed for this approval')
             self._expire(a)
+            fenced = self._apply_fence(a, identity)
             if operation=='undo' and a.get('execution_approval_ids'):
                 for linked_id in a['execution_approval_ids']:
                     linked=self._row(linked_id)
@@ -411,7 +508,7 @@ class ApprovalAuthority:
                         break
             effect=None
             if operation=='decision':
-                if a['status']=='expired':pass
+                if a['status']=='expired' or fenced is not None:pass
                 elif a['status']!='pending':raise ApprovalError(409,'APPROVAL_RESOLVED','Approval is no longer pending')
                 else:
                     choice=payload['choice'];a['status']='denied' if choice=='deny' else 'authorized'
@@ -430,7 +527,7 @@ class ApprovalAuthority:
                     a['undo']={'status':'unknown','detail':'原动作结果待核实，不会伪造撤回'};self._save(a)
                 elif a['status'] in ('succeeded','failed') and not a.get('undo',{}):
                     compensate=self.actions.get(a['action_kind'],(None,None))[1]
-                    if compensate and a['receipt'] and a['status']!='unknown':
+                    if compensate and a['receipt'] and a['receipt'].get('receipt_id') and a['status']!='unknown':
                         a['undo']={'status':'pending'};effect='compensate'
                     else:a['undo']={'status':'irreversible','detail':'原动作的效果无法确认撤回；原回执保留'}
                     self._save(a)
@@ -495,7 +592,9 @@ class ApprovalAuthority:
         """
         with self._transaction():
             a=self._expire(self._row(approval_id))
-            group=[a]+[self._row(i) for i in dict.fromkeys(related_ids) if i!=approval_id]
+            group=[a]+[self._expire(self._row(i)) for i in dict.fromkeys(related_ids) if i!=approval_id]
+            for item in group:
+                self._apply_fence(item)
             if any(item['status']!='authorized' for item in group):
                 refused=next(item for item in group if item['status']!='authorized')
                 for item in group:
@@ -515,7 +614,10 @@ class ApprovalAuthority:
                 raise ValueError('Action needs a traceable receipt_id and outcome')
             status=result.get('status','succeeded');receipt={**result,'status':status}
         except Exception as error:
-            receipt={'receipt_id':'receipt_'+uuid.uuid4().hex,'status':'failed','detail':'动作执行报错；可能存在部分效果','error_type':type(error).__name__};status='failed'
+            # Post-invocation exception or schema-invalid response: side effect may have
+            # already succeeded remotely. Mark status='unknown' (no synthetic 'failed' receipt)
+            # so undo refuses premature compensation until readback settles it.
+            receipt={'receipt_id':None,'status':'unknown','detail':'动作结果待核实（执行异常或回执无效），不会盲目补偿或重放','error_type':type(error).__name__};status='unknown'
         with self._transaction():
             for item in group:
                 current=self._row(item['approval_id']);current['status']=status;current['receipt']=receipt;self._save(current)
@@ -738,21 +840,55 @@ class NativeRunApprovalBridge:
             request_id=request_id,session_id=run.session_id,run_id=run.run_id,
             summary=event.get('command') or event.get('description') or 'Native tool approval',
             allowed_choices=choices,deadline=deadline,native_waiter=True,
-            action_kind=call['action_kind'],action_args=json.loads(json.dumps(call['ref'].args)),room=room)
+            action_kind=call['action_kind'],action_args=json.loads(json.dumps(call['ref'].args)),room=room,
+            tool_call_id=getattr(call['ref'], 'call_id', None),
+            tool_name=getattr(call['ref'], 'name', None))
         if a['status']!='pending':
             raise ApprovalError(409,'NATIVE_REQUEST_RESOLVED','Read the original request result')
         call['approval_ids'].append(approval_id)
         call['wait_approval_id']=approval_id
-        return {key:a[key] for key in ('approval_id','request_id','session_id','run_id',
-            'message_id','message_id_source','card_correlation_id','deadline','native_waiter','allowed_choices')} | {'choices':choices}
+        card = {key:a[key] for key in ('approval_id','request_id','session_id','run_id',
+            'message_id','message_id_source','card_correlation_id','deadline','native_waiter',
+            'allowed_choices','tool_call_id','tool_name')}
+        if a.get('generation') is not None:
+            card['generation'] = a['generation']
+        if a.get('grant_id') is not None:
+            card['grant_id'] = a['grant_id']
+        return card | {'choices':choices}
 
     def effect(self, call, execute):
         if call['effect_started']:
             raise ApprovalError(409,'NATIVE_EFFECT_REPLAY','Native effect closure already claimed')
         call['effect_started']=True
         if not call['approval_ids']:
-            # Native policy may allow a safe or already permitted call. There is
-            # no synthetic prompt; a later nested prompt fails closed at pending().
+            # Close coalesced follower Core bypass: if a sibling parallel call in this run
+            # already enrolled a Core approval for the same tool & args, this call MUST NOT
+            # execute outside Core approval/receipt/replay tracking.
+            authority = getattr(self, 'authority', None)
+            run = call.get('run')
+            ref = call.get('ref')
+            if authority is not None and run is not None and ref is not None and getattr(authority, 'conn', None) is not None:
+                ref_name = getattr(ref, 'name', None)
+                ref_args = getattr(ref, 'args', None)
+                with authority._transaction():
+                    rows = authority.conn.execute(
+                        'SELECT document FROM ui26_approvals WHERE run_id=?', (run.run_id,)
+                    ).fetchall()
+                for (raw_doc,) in rows:
+                    try:
+                        doc = json.loads(raw_doc)
+                    except ValueError:
+                        continue
+                    if doc.get('action_args') == ref_args and (
+                        doc.get('tool_name') is None or doc.get('tool_name') == ref_name
+                    ):
+                        return json.dumps({
+                            'error': 'Coalesced parallel tool call requires durable Core approval enrollment',
+                            'status': 'denied',
+                            'code': 'NATIVE_COALESCED_BYPASS_BLOCKED',
+                            'tool_call_id': getattr(ref, 'call_id', None),
+                        })
+            # Native policy may allow a genuinely safe call that required no prompt.
             return execute()
         call['effect']=execute
         ids=call['approval_ids']
@@ -811,6 +947,14 @@ def _install_session_presence(approval, context):
     approval._presence = presence
     approval._unattended_contexts = unattended
     approval._ui26_presence_installed = True
+
+
+def _native_allow_coalesce():
+    native_call = _approval_runtime()._native_call
+    call = native_call.get()
+    # Inside a Core-bound native tool call scope, each parallel tool_call_id must
+    # enroll its own Core approval rather than silently coalescing onto a leader.
+    return not (call is not None and call.get('native'))
 
 
 def _native_bind_wait(notify, entry):
@@ -961,6 +1105,7 @@ def install_native_approval_bridge(adapter, authority, *, identity_for_run=None,
     waiter._ui26_bind_wait = _native_bind_wait
     waiter._ui26_wait_deadline = _native_wait_deadline
     waiter._ui26_wait_result = _native_wait_result
+    waiter._ui26_allow_coalesce = _native_allow_coalesce
     terminal._ui26_guarded_effect = _native_guarded_effect
     approval = importlib.import_module("tools.approval")
     approval_context = importlib.import_module("tools.approval_context")
@@ -1083,6 +1228,72 @@ def patch_native_session_source(source):
     return source
 
 
+def _patch_multi_approval_set_run_status(text):
+    old_block = (
+        '    current.update(fields)\n'
+        '    shutdown_requested_at = getattr(self, "_run_shutdown_requested_at", None)\n'
+        '    if shutdown_requested_at is not None and status not in TERMINAL_STATUSES:\n'
+        '        current.setdefault("shutdown_requested_at", shutdown_requested_at)\n'
+        '    if status != "waiting_for_approval":\n'
+        '        current.pop("approval", None)'
+    )
+    new_block = (
+        '    incoming_approval = fields.pop("approval", None) if status == "waiting_for_approval" else None\n'
+        '    current.update(fields)\n'
+        '    shutdown_requested_at = getattr(self, "_run_shutdown_requested_at", None)\n'
+        '    if shutdown_requested_at is not None and status not in TERMINAL_STATUSES:\n'
+        '        current.setdefault("shutdown_requested_at", shutdown_requested_at)\n'
+        '    pending_map = dict(current.get("pending_approvals") or {})\n'
+        '    if status == "waiting_for_approval":\n'
+        '        if isinstance(incoming_approval, dict):\n'
+        '            req_key = str(incoming_approval.get("request_id") or incoming_approval.get("approval_id") or f"approval-{len(pending_map) + 1}")\n'
+        '            pending_map[req_key] = dict(incoming_approval)\n'
+        '        if pending_map:\n'
+        '            current["pending_approvals"] = pending_map\n'
+        '            current["approval"] = next(iter(pending_map.values()))\n'
+        '        elif incoming_approval is not None:\n'
+        '            current["approval"] = incoming_approval\n'
+        '    elif status in TERMINAL_STATUSES:\n'
+        '        current.pop("approval", None)\n'
+        '        current.pop("pending_approvals", None)\n'
+        '    else:\n'
+        '        if not pending_map:\n'
+        '            current.pop("approval", None)\n'
+        '            current.pop("pending_approvals", None)\n'
+        '        else:\n'
+        '            current["status"] = "waiting_for_approval"\n'
+        '            current["pending_approvals"] = pending_map\n'
+        '            current["approval"] = next(iter(pending_map.values()))'
+    )
+    return text.replace(old_block, new_block, 1)
+
+
+def _patch_multi_approval_mark_run_event(text):
+    old_line = '    self._set_run_status(run_id, "running", last_event=name)'
+    new_block = (
+        '    next_status = "running"\n'
+        '    if name == "approval.responded":\n'
+        '        current = self._run_statuses.get(run_id, {})\n'
+        '        pending_map = dict(current.get("pending_approvals") or {})\n'
+        '        req_id = fields.get("request_id")\n'
+        '        if req_id and req_id in pending_map:\n'
+        '            pending_map.pop(req_id, None)\n'
+        '        elif not req_id or int(fields.get("resolved") or 0) >= len(pending_map):\n'
+        '            pending_map.clear()\n'
+        '        elif pending_map:\n'
+        '            pending_map.pop(next(iter(pending_map)), None)\n'
+        '        if pending_map:\n'
+        '            current["pending_approvals"] = pending_map\n'
+        '            current["approval"] = next(iter(pending_map.values()))\n'
+        '            next_status = "waiting_for_approval"\n'
+        '        else:\n'
+        '            current.pop("pending_approvals", None)\n'
+        '            current.pop("approval", None)\n'
+        '    self._set_run_status(run_id, next_status, last_event=name)'
+    )
+    return text.replace(old_line, new_block, 1)
+
+
 def patch_native_runs_source(source):
     """Exact pinned notification insertion; no speculative tool-dispatch edits.
 
@@ -1092,6 +1303,8 @@ def patch_native_runs_source(source):
     """
     import ast
     source = _patch_native_function(source,'_run_agent_sync','80c3bf74a1546c41fc6cf0ff9e5e531328b2aa861b5b94f48d7a0ff9b63bf5d2','358b1f45d1eb0fc9220a35587976fb90b1807aa1e72b8d0eb37e936f316a01a2',lambda t: t.replace('            register_gateway_notify(run.approval_session_key, approval_notify)', '            register_gateway_notify(run.approval_session_key, approval_notify)\n            resets.append(self._ui26_approval_bridge.bind_agent(agent, run))'))
+    source = _patch_native_function(source,'_set_run_status','f0743b731ece1b41029fd6a1cbb67f90ffa5cf48991db02594bc3ff3b7e04742','d0e34430b6bf3d1de3d7952e1c342ee146dcba69ee6cc0e73352072683116c0c',_patch_multi_approval_set_run_status)
+    source = _patch_native_function(source,'_mark_run_event','22c8662218d87c465cd6dea27744bc9acda4b28385e73cc46b6171349c9dd76e','cf228e452c8425aaf0f41ba31e2f37737b1ebbae7f742f083aef737307ec5a9e',_patch_multi_approval_mark_run_event)
     tree = ast.parse(source)
     notify = next((n for n in tree.body if isinstance(n, ast.FunctionDef)
                    and n.name == '_make_approval_notify'), None)
@@ -1123,7 +1336,8 @@ def _patch_native_function(source, name, original_hash, patched_hash, transform)
     digest=hashlib.sha256(text.encode()).hexdigest()
     if digest==patched_hash:
         return source
-    if digest!=original_hash:
+    allowed_orig = (original_hash,) if isinstance(original_hash, str) else tuple(original_hash)
+    if digest not in allowed_orig:
         raise ValueError('Pinned native source drift: '+name)
     replacement=transform(text)
     if hashlib.sha256(replacement.encode()).hexdigest()!=patched_hash:
@@ -1193,15 +1407,44 @@ def patch_native_terminal_source(source):
     return source
 
 
+def _patch_await_gateway_decision(text):
+    if 'and _ui26_allow_coalesce():' not in text:
+        text = text.replace(
+            '    if leader is not None and not preparing_terminal_approval():',
+            '    if leader is not None and not preparing_terminal_approval() and _ui26_allow_coalesce():',
+        )
+    if 'notify_cb = _ui26_bind_wait(notify_cb, entry)' not in text:
+        text = text.replace(
+            '    # Plugins hear about the request before the gateway does (real-time observers).',
+            '    notify_cb = _ui26_bind_wait(notify_cb, entry)\n    # Plugins hear about the request before the gateway does (real-time observers).',
+        )
+    if 'return _ui26_wait_result({"resolved": False, "choice": None, "notify_failed": True})' not in text:
+        text = text.replace(
+            'return {"resolved": False, "choice": None, "notify_failed": True}',
+            'return _ui26_wait_result({"resolved": False, "choice": None, "notify_failed": True})',
+        )
+    return text
+
+
 def patch_native_waiter_source(source):
     source = _patch_native_function(source,'_poll_event','7fbb53a338c9015ab331e1179a82b63e64242d7e86ed44d2e8bca4ea52442bcd','6d858c67e062b3992771cfef65d8feadc72d95e74569eda51a9db4a39cacde8c',lambda t: t.replace('    heartbeat = activity_heartbeat(', '    _ui26_wait_deadline(event, deadline)\n    heartbeat = activity_heartbeat('))
     source = _patch_native_function(source,'_finish','f2d7c46f210d8090e4fd4157a8bf4a471e437e8d5ed610daabfab734ddcb15b0','164f33a8758833b50f168003bf873e4a9c02c9518d2521918d9ecde4a5caf796',lambda t: t.replace('return {"resolved": resolved, "choice": choice, "reason": reason, **extra}', 'return _ui26_wait_result({"resolved": resolved, "choice": choice, "reason": reason, **extra})'))
-    source = _patch_native_function(source,'_await_gateway_decision','36d44eb11cf0eeb4efccd328a2f67a19512765302030563a26cfff9bd0c03e53','8a849a7c0c314cc12c17ab592cb9d928ca534cd322ddc0264713bae4031f54af',lambda t: t.replace('    # Plugins hear about the request before the gateway does (real-time observers).', '    notify_cb = _ui26_bind_wait(notify_cb, entry)\n    # Plugins hear about the request before the gateway does (real-time observers).').replace('return {"resolved": False, "choice": None, "notify_failed": True}', 'return _ui26_wait_result({"resolved": False, "choice": None, "notify_failed": True})'))
-    default = ('_ui26_bind_wait = lambda notify, entry: notify\n'
-               '_ui26_wait_deadline = lambda event, deadline: None\n'
-               '_ui26_wait_result = lambda result: result\n')
-    if default not in source:
-        source += '\n'+default
+    source = _patch_native_function(
+        source,
+        '_await_gateway_decision',
+        ('36d44eb11cf0eeb4efccd328a2f67a19512765302030563a26cfff9bd0c03e53', '8a849a7c0c314cc12c17ab592cb9d928ca534cd322ddc0264713bae4031f54af'),
+        'a21cdec5a847593ebdde11a0cdc0f5048f101007592a300d155b8cc028346086',
+        _patch_await_gateway_decision,
+    )
+    defaults = (
+        '_ui26_bind_wait = lambda notify, entry: notify\n',
+        '_ui26_wait_deadline = lambda event, deadline: None\n',
+        '_ui26_wait_result = lambda result: result\n',
+        '_ui26_allow_coalesce = lambda: True\n',
+    )
+    missing = ''.join(line for line in defaults if line not in source)
+    if missing:
+        source = source.rstrip('\n') + '\n\n' + missing
     return source
 
 

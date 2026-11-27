@@ -5,19 +5,28 @@ Types: s=string (supports interpolation), n=finite number or expression, b=boole
 
 - Actions: (no attributes)
 - App (raw sandbox): height:n
+- Artifact: bytes:n, material_id:s, mime:s, name*:s, preview_url:s, ref:s, status:s, version:s
 - Bar: label*:s, value*:n
 - Bars: unit:s
 - Button: copy:s, primary:b, turn:s
 - Card: sub:s, title:s, tone:plain|ok|warn
 - Checklist: name*:id
 - Choice: label:s, name*:id, options*:s, value:s
+- Cite: label:s, ref*:s, scope:s
+- Gallery: cols:n, layout:grid|carousel, title:s
+- GithubCard: branch:s, image_ref:s, kind:repo|pr|check|issue, number:s, repo:s, source_ref:s, status:s, summary:s, title*:s, url:s
 - If: test*:x
+- Image: align:inline|center|full, alt:s, aspect:s, caption:s, height:n, ref*:s, source_ref:s, source_url:s, src:s, thumb:s, title:s, width:n
 - Item: done:b, sub:s
+- MediaItem: caption:s, category:s, height:n, ref*:s, source:s, source_ref:s, source_url:s, src:s, thumb:s, title:s, width:n
+- MediaList: title:s
 - Row: (no attributes)
 - Slider: label:s, max:n, min:n, name*:id, step:n, unit:s, value:n
+- Sources: refs:s, title:s
 - Stat: label*:s, sub:s, tone:plain|ok|warn, value*:s
 - Table: cols*:s
 - Text: muted:b
+- ToolCard: action:s, data:s, ref:s, status:s, template*:s, title*:s
 - Tr: hl:b
 
 UI generation constraints (append to the existing persona and tool rules):

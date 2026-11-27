@@ -104,10 +104,32 @@ class HermesNativeBridge:
         if native and native[1] and native[0] in ("completed", "error", "interrupted", "timeout"):
             receipt = json.loads(native[1])
             ref = row["native_ref"]["delegation_id"] + ":result"
-            self.executor.event(attempt_id, "execution_finished", {
-                "receipt_id": ref, "result_ref": ref, "receipt": receipt,
-                "basis": row["content"]["basis"], "recovered": True})
-            # Deliberately no quiet event: a persisted timeout is not termination.
+            is_timeout = native[0] == "timeout"
+            evidence = {
+                "receipt_id": (ref + ":timeout") if is_timeout else ref,
+                "result_ref": (ref + ":timeout") if is_timeout else ref,
+                "receipt": receipt,
+                "basis": row["content"]["basis"],
+                "recovered": True,
+            }
+            if is_timeout:
+                evidence["placeholder"] = True
+            self.executor.event(attempt_id, "execution_finished", evidence)
+            # Cold-recovered terminal completed records come from a dead/fenced prior
+            # process where live ticket state is absent; emit execution_quiet so the
+            # resource pool claim and acceptance checks do not strand forever.
+            # Deliberately no quiet event for timeout (not proof of termination) or
+            # when the persisted receipt explicitly flags background work active.
+            if (
+                native[0] == "completed"
+                and (not isinstance(receipt, dict) or (receipt.get("quiet") is not False and not receipt.get("background_active")))
+            ):
+                self.executor.event(attempt_id, "execution_quiet", {
+                    "reason": "cold_recovered_completed",
+                    "recovered": True,
+                    "background_tools": "ended",
+                    "subwork": "ended",
+                })
 
     def on_loop(self, method, *args):
         async def call():

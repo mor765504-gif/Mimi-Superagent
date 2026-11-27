@@ -567,3 +567,45 @@ class RealProviderBoundaryTests(RealMemoryCase):
                 self.assertEqual((receipt['applied'], receipt['reason']), (False, 'idempotency_conflict'))
         self.assertEqual(self.tool(p, 'recall', scope='shared:preferences')['facts'][0]['summary'], 'KEEP_THIS')
         self.assertEqual(self.core.store.conn.execute('SELECT * FROM context_events').fetchall(), events)
+
+    def test_on_pre_compress_is_read_only_bounded_and_carries_rules_and_tombstones(self):
+        p = self.provider()
+        self.assertEqual(p.on_pre_compress([]), '')
+        old = self.tool(p, 'remember', scope='work:default', subject_key='rule:output_format',
+                        summary='RULE_OLD_XML: respond only in XML.')
+        self.assertTrue(old['applied'])
+        fg = self.tool(p, 'forget', scope='work:default', subject_key='rule:output_format',
+                       expected_revision=old['revision'])
+        self.assertTrue(fg['applied'])
+        self.assertEqual(fg['validity'], 'withdrawn')
+        new_rule = self.tool(p, 'remember', scope='work:default', subject_key='rule:json_only',
+                             summary='RULE_NEW_JSON: respond strictly in JSON.')
+        self.assertTrue(new_rule['applied'])
+
+        writes_before = len(self.core.writes())
+        threads_before = threading.active_count()
+        with patch('agent.memory_provider.spawn_context_thread') as spawn:
+            ctx = p.on_pre_compress([{'role': 'user', 'content': 'compact now'}])
+            spawn.assert_not_called()
+        self.assertEqual(len(self.core.writes()), writes_before)
+        self.assertEqual(threading.active_count(), threads_before)
+        self.assertTrue(ctx)
+        self.assertLessEqual(len(ctx), 2000)
+        payload = json.loads(ctx)
+        self.assertEqual(payload['kind'], 'mimi_memory_compaction_anchors')
+        self.assertIn('rule:output_format', payload['withdrawn_keys'])
+        self.assertIn('RULE_NEW_JSON', ctx)
+        self.assertNotIn('RULE_OLD_XML', ctx)
+
+    def test_multi_scope_write_recovers_after_transient_read_failure(self):
+        p = self.provider()
+        with patch.object(p, '_snapshot', side_effect=OSError('transient blip')):
+            p.on_turn_start(2, 'transient turn')
+        self.assertEqual(p._known, {})
+        result = self.tool(p, 'remember', scope='shared:preferences',
+                           subject_key='post_blip_rule', summary='HEALTHY_WRITE_V1')
+        self.assertTrue(result['applied'])
+        self.assertIsNotNone(result['revision'])
+        self.assertFalse(p._write_readback_unknown)
+        self.assertIn('HEALTHY_WRITE_V1', p.system_prompt_block())
+        self.assertEqual(set(p._known.keys()), {'shared:preferences', 'work:default'})

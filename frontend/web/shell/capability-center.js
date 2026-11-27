@@ -7,6 +7,7 @@ import {
   buildCapabilityCatalog,
   buildAuthQueue,
 } from '../shared/capabilities/catalog.js';
+import { renderIconHTML } from '../shared/icons/resolve.js';
 import { SOURCE_ROWS } from '../features/connections/feature.js';
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({
@@ -33,9 +34,18 @@ const CATEGORY_COPY = {
 const AVAILABILITY_COPY = {
   READY: ['已就绪', 'Ready'],
   AUTH_REQUIRED: ['待授权', 'Auth required'],
+  EXPIRED: ['已过期', 'Expired'],
+  REVOKED: ['已撤权', 'Revoked'],
   UNVERIFIED: ['未核验', 'Unverified'],
   DISABLED: ['已停用', 'Disabled'],
 };
+
+function availabilityDisplayKey(availability, connState) {
+  if (availability === 'AUTH_REQUIRED' && (connState === 'EXPIRED' || connState === 'REVOKED')) {
+    return connState;
+  }
+  return availability;
+}
 
 export function mountCapabilityCenter(ctx) {
   const doc = ctx.root?.ownerDocument || globalThis.document;
@@ -46,9 +56,12 @@ export function mountCapabilityCenter(ctx) {
 
   let disposed = false;
   let preset = 'cn';
+  let activeSection = 'capabilities';
   let loading = false;
+  let catalogLoadedOnce = false;
   let loadError = null;
   let previousFocus = null;
+  let returnBanner = null;
 
   const selectedIds = new Set();
   const authRequiredIds = new Set();
@@ -56,6 +69,12 @@ export function mountCapabilityCenter(ctx) {
   const runtimeVerifications = {};
   const authStatuses = {};
   const customEntriesByPreset = {};
+  let pluginSlot = null;
+  let pluginMountHandle = null;
+  let pluginMountToken = 0;
+  let migrationSlot = null;
+  let migrationMountHandle = null;
+  let migrationMountToken = 0;
 
   // Header button in .head .tools (on-demand entry)
   const headTools = ctx.root.querySelector?.('.head .tools');
@@ -167,6 +186,7 @@ export function mountCapabilityCenter(ctx) {
     } catch (err) {
       loadError = err?.message || ' catalog_unavailable';
     } finally {
+      catalogLoadedOnce = true;
       loading = false;
       if (!disposed) render();
     }
@@ -182,11 +202,16 @@ export function mountCapabilityCenter(ctx) {
     const entriesById = allEntriesMap();
     const queue = buildAuthQueue(entriesById, selectedIds, authRequiredIds, authStatuses, disabledIds);
 
+    const theme = doc.documentElement?.getAttribute?.('data-theme') === 'dark' ? 'dark' : 'light';
+
     const cardsHtml = items.map(item => {
       const displayName = en() ? item.name : item.name_zh;
       const catLabel = (CATEGORY_COPY[item.category] || CATEGORY_COPY.general)[en() ? 1 : 0];
-      const availLabel = (AVAILABILITY_COPY[item.availability] || AVAILABILITY_COPY.UNVERIFIED)[en() ? 1 : 0];
+      const connState = item.connection?.state || 'UNCONFIGURED';
+      const displayKey = availabilityDisplayKey(item.availability, connState);
+      const availLabel = (AVAILABILITY_COPY[displayKey] || AVAILABILITY_COPY.UNVERIFIED)[en() ? 1 : 0];
       const selected = selectedIds.has(item.id);
+      const iconHtml = renderIconHTML(item, { size: 20, theme });
       const alts = item.alternatives
         .map(altId => {
           const alt = entriesById.get(altId) || DEFAULT_CAPABILITY_CATALOG.find(d => d.id === altId);
@@ -195,14 +220,17 @@ export function mountCapabilityCenter(ctx) {
         })
         .join('');
 
-      return `<article class="cap-card" data-cap-card="${esc(item.id)}" data-availability="${esc(item.availability)}" data-selected="${String(selected)}">
+      return `<article class="cap-card" data-cap-card="${esc(item.id)}" data-availability="${esc(item.availability)}" data-connection-state="${esc(connState)}" data-selected="${String(selected)}">
         <div>
           <div class="cap-card-top">
-            <div>
-              <b class="cap-card-name">${esc(displayName)}</b>
-              <span class="cap-card-cat">${esc(catLabel)} · ${esc(item.auth_mode)}</span>
+            <div class="cap-card-ident">
+              <span class="cap-icon-box" aria-hidden="true">${iconHtml}</span>
+              <div>
+                <b class="cap-card-name">${esc(displayName)}</b>
+                <span class="cap-card-cat">${esc(catLabel)} · ${esc(item.auth_mode)}</span>
+              </div>
             </div>
-            <span class="cap-state" data-availability="${esc(item.availability)}">${esc(availLabel)}</span>
+            <span class="cap-state" data-availability="${esc(item.availability)}" data-connection-state="${esc(connState)}">${esc(availLabel)}</span>
           </div>
           ${item.tencent_prioritized ? `<span class="cap-priority-tag">${esc(say('腾讯生态优先', 'Tencent preferred'))}</span>` : ''}
         </div>
@@ -221,17 +249,22 @@ export function mountCapabilityCenter(ctx) {
     const queueHtml = queue.length
       ? queue.map(q => {
           const qName = en() ? q.name : q.name_zh;
-          const availLabel = (AVAILABILITY_COPY[q.availability] || AVAILABILITY_COPY.UNVERIFIED)[en() ? 1 : 0];
+          const displayKey = availabilityDisplayKey(q.availability, q.state);
+          const availLabel = (AVAILABILITY_COPY[displayKey] || AVAILABILITY_COPY.UNVERIFIED)[en() ? 1 : 0];
+          const iconHtml = renderIconHTML(q, { size: 20, theme });
           const sharedNote = q.shared_auth_provider
             ? say(`官方共享认证 (${q.shared_auth_provider}) · 独立回执`, `Official shared auth (${q.shared_auth_provider}) · independent receipt`)
             : say(`认证方式：${q.auth_mode}`, `Auth mode: ${q.auth_mode}`);
           const receiptNote = q.receipt_ref
             ? say(`回执：${q.receipt_ref}`, `Receipt: ${q.receipt_ref}`)
             : say('尚无授权回执', 'No auth receipt yet');
-          return `<div class="cap-queue-item" data-cap-queue-row="${esc(q.id)}" data-availability="${esc(q.availability)}">
-            <div class="cap-queue-meta">
-              <b>${esc(qName)}</b> · <span class="cap-state" data-availability="${esc(q.availability)}">${esc(availLabel)}</span>
-              <small>${esc(sharedNote)} · ${esc(receiptNote)}${q.reason ? ` · ${esc(q.reason)}` : ''}</small>
+          return `<div class="cap-queue-item" data-cap-queue-row="${esc(q.id)}" data-availability="${esc(q.availability)}" data-connection-state="${esc(q.state)}">
+            <div class="cap-queue-ident">
+              <span class="cap-icon-box" aria-hidden="true">${iconHtml}</span>
+              <div class="cap-queue-meta">
+                <b>${esc(qName)}</b> · <span class="cap-state" data-availability="${esc(q.availability)}" data-connection-state="${esc(q.state)}">${esc(availLabel)}</span>
+                <small>${esc(sharedNote)} · ${esc(receiptNote)}${q.reason ? ` · ${esc(q.reason)}` : ''}</small>
+              </div>
             </div>
             <div class="cap-queue-btns">
               <button type="button" class="primary" data-cap-auth-start="${esc(q.id)}" ${q.availability === 'DISABLED' ? 'disabled' : ''}>${esc(say('发起授权', 'Authorize'))}</button>
@@ -243,50 +276,203 @@ export function mountCapabilityCenter(ctx) {
         }).join('')
       : `<p class="ro">${esc(say('点选上方卡片加入认证队列；禁用项不会执行，未核验服务商不会标记为已就绪。', 'Select cards above to queue setup. Disabled items never execute; unverified providers never show as Ready.'))}</p>`;
 
+    const selectedInPresetCount = items.filter(item => selectedIds.has(item.id)).length;
+    const batchBarHtml = `<div class="cap-batch-bar" data-cap-batch-bar>
+      <span class="cap-batch-summary">${esc(say('当前已选：', 'Selected: '))}<strong>${selectedInPresetCount}</strong> / ${items.length}</span>
+      <div class="cap-batch-actions">
+        <button type="button" data-cap-select-all>${esc(say('全选本页可用', 'Select all enabled'))}</button>
+        <button type="button" data-cap-clear-selection>${esc(say('清空已选', 'Clear selection'))}</button>
+      </div>
+    </div>`;
+
+    const pendingAuthBadge = authRequiredIds.size > 0
+      ? `<span class="cap-tab-badge" data-cap-pending-auth>${authRequiredIds.size}</span>`
+      : '';
+    const sectionTabsHtml = `<div class="cap-section-tabs" role="tablist" aria-label="${esc(say('能力中心分区', 'Capability Center sections'))}">
+      <button type="button" role="tab" class="cap-section-tab" data-cap-section="capabilities" aria-selected="${String(activeSection === 'capabilities')}">
+        <span>${esc(say('工具与插件', 'Tools & Plugins'))}</span>${pendingAuthBadge}
+      </button>
+      <button type="button" role="tab" class="cap-section-tab" data-cap-section="migration" aria-selected="${String(activeSection === 'migration')}">
+        <span>${esc(say('导入已有环境', 'Import Workspace'))}</span>
+      </button>
+    </div>`;
+
+    const returnBannerHtml = returnBanner
+      ? `<div class="cap-return-banner" role="status" data-cap-return-banner data-return-kind="${esc(returnBanner.kind || 'ready')}">
+          <span class="cap-return-copy">${esc(en() ? returnBanner.en : returnBanner.zh)}</span>
+          <button type="button" class="primary" data-cap-return-task>${esc(say('回到当前对话', 'Return to active chat'))}</button>
+        </div>`
+      : '';
+
     dialog.innerHTML = `<header class="cap-head">
       <div class="cap-head-title">
-        <b>${esc(say('能力中心 · 按需启用与认证', 'Capability Center · On-demand Tools & Auth'))}</b>
-        <span>${esc(loading ? say('正在同步状态…', 'Syncing status…') : loadError ? `${say('离线目录投影：', 'Catalog projection: ')}${loadError}` : say('仅启用你需要的能力；未核验的服务商绝不显示为官方可用', 'Enable only what you need; unverified providers are never marked Ready'))}</span>
+        <b>${esc(say('能力中心 · 工具与连接', 'Capability Center · Tools & Connections'))}</b>
+        <span>${esc(loading ? say('正在同步状态…', 'Syncing status…') : loadError ? `${say('离线目录：', 'Offline catalog: ')}${loadError}` : say('按需启用你常用的工具；未核验的服务绝不标为已就绪', 'Enable only the tools you need; unverified services are never marked Ready'))}</span>
       </div>
       <div class="cap-head-controls">
-        <div class="cap-presets" role="tablist" aria-label="${esc(say('生态预设', 'Ecosystem preset'))}">
+        ${activeSection === 'capabilities' ? `<div class="cap-presets" role="tablist" aria-label="${esc(say('生态预设', 'Ecosystem preset'))}">
           <button type="button" role="tab" data-cap-preset="cn" aria-selected="${String(preset === 'cn')}">${esc(say('国内生态 (CN)', 'Domestic (CN)'))}</button>
           <button type="button" role="tab" data-cap-preset="global" aria-selected="${String(preset === 'global')}">${esc(say('国际生态 (Global)', 'International (Global)'))}</button>
         </div>
-        <button type="button" class="ghost" data-cap-refresh title="${esc(say('刷新状态', 'Refresh'))}">${esc(say('刷新', 'Refresh'))}</button>
+        <button type="button" class="ghost" data-cap-refresh title="${esc(say('刷新状态', 'Refresh'))}">${esc(say('刷新', 'Refresh'))}</button>` : ''}
         <button type="button" class="ghost" data-cap-close aria-label="${esc(say('关闭能力中心', 'Close Capability Center'))}">${esc(say('关闭', 'Close'))}</button>
       </div>
     </header>
     <div class="cap-body">
-      <p class="cap-honesty-note" role="note">${esc(preset === 'cn'
-        ? say('国内目录优先排列腾讯成熟服务（企业微信、腾讯文档、腾讯云 COS），同时保留飞书等可选替代；所有服务须经宿主实际核验与授权后才会进入「已就绪」。', 'Domestic preset prioritizes mature Tencent services (WeCom, Tencent Docs, Tencent COS) while keeping alternatives like Feishu selectable. Providers become Ready only after runtime verification and authorization.')
-        : say('国际目录同一服务商（如 Google 的 Gmail 与 Calendar）仅在官方支持时合并认证，仍保留各自独立回执与手动回退入口。', 'International preset merges auth only where officially supported (e.g., Google for Gmail & Calendar), preserving separate receipts and manual fallback paths.'))}</p>
-      <div class="cap-grid" data-cap-grid>${cardsHtml}</div>
-      <section class="cap-queue" data-cap-auth-queue aria-label="${esc(say('认证与恢复队列', 'Authorization & recovery queue'))}">
-        <div class="cap-queue-head">
-          <h3>${esc(say('认证队列与恢复', 'Auth Queue & Recovery'))} (${queue.length})</h3>
-        </div>
-        ${queueHtml}
-      </section>
+      ${sectionTabsHtml}
+      ${returnBannerHtml}
+      <div class="cap-pane" data-cap-capabilities-pane ${activeSection === 'capabilities' ? '' : 'hidden'}>
+        <p class="cap-honesty-note" role="note">${esc(preset === 'cn'
+          ? say('国内目录优先排列腾讯常用服务（企业微信、腾讯文档、腾讯云 COS），也保留飞书等可选替代；所有服务都在实际核验与授权后才会标为「已就绪」。', 'Domestic preset prioritizes Tencent services (WeCom, Tencent Docs, Tencent COS) while keeping alternatives like Feishu selectable. Services show as Ready only after verification and authorization.')
+          : say('国际目录同一服务商（如 Google 的 Gmail 与 Calendar）仅在官方支持时合并授权，同时保留各自独立回执与手动配置入口。', 'International preset shares sign-in only where officially supported (e.g., Google for Gmail & Calendar), keeping separate receipts and manual fallback paths.'))}</p>
+        ${batchBarHtml}
+        <div class="cap-grid" data-cap-grid>${cardsHtml}</div>
+        <section class="cap-queue" data-cap-auth-queue aria-label="${esc(say('认证与恢复队列', 'Authorization & recovery queue'))}">
+          <div class="cap-queue-head">
+            <h3>${esc(say('认证队列与恢复', 'Auth Queue & Recovery'))} (${queue.length})</h3>
+          </div>
+          ${queueHtml}
+        </section>
+        <section class="cap-plugins-section" data-cap-plugins-host aria-label="${esc(say('插件扩展管理', 'Plugin Extensions'))}"></section>
+      </div>
+      <section class="cap-migration-section" data-cap-migration-host aria-label="${esc(say('导入已有 AI 工作环境', 'Import Existing AI Workspace'))}" ${activeSection === 'migration' ? '' : 'hidden'}></section>
     </div>`;
+    const hostEl = typeof dialog.querySelector === 'function' ? dialog.querySelector('[data-cap-plugins-host]') : null;
+    if (hostEl && pluginSlot) {
+      hostEl.replaceChildren?.(pluginSlot);
+    }
+    const migHostEl = typeof dialog.querySelector === 'function' ? dialog.querySelector('[data-cap-migration-host]') : null;
+    if (migHostEl && migrationSlot) {
+      migHostEl.replaceChildren?.(migrationSlot);
+    }
   }
 
-  function open(initialPreset) {
+  function ensureMigrationStylesheet() {
+    if (disposed || !doc?.head || typeof doc.createElement !== 'function') return;
+    if (doc.head.querySelector?.('link[data-pmig-stylesheet]')) return;
+    const link = doc.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = '/web/features/personal_migration/migration.css';
+    link.setAttribute?.('data-pmig-stylesheet', 'true');
+    doc.head.append?.(link);
+  }
+
+  function ensurePluginsMounted() {
+    if (disposed || typeof doc.createElement !== 'function' || typeof dialog.querySelector !== 'function') return;
+    const token = ++pluginMountToken;
+    if (!pluginSlot) {
+      pluginSlot = doc.createElement('div');
+      pluginSlot.setAttribute?.('data-cap-plugin-slot', '');
+    }
+    const hostEl = dialog.querySelector('[data-cap-plugins-host]');
+    if (hostEl && !pluginSlot.parentNode) {
+      hostEl.replaceChildren?.(pluginSlot);
+    }
+    if (pluginMountHandle) return;
+    void import('../features/plugins/index.js')
+      .then(({ mountPluginManagementView }) => {
+        if (disposed || !dialog.open || token !== pluginMountToken || !pluginSlot || pluginMountHandle) return;
+        pluginMountHandle = mountPluginManagementView(ctx, pluginSlot, {
+          embedded: true,
+          showConnectors: false,
+          preset,
+        });
+      })
+      .catch(() => {
+        // Keep capability center resilient when plugins leaf is absent in minimal harnesses.
+      });
+  }
+
+  function ensureMigrationMounted() {
+    if (disposed || typeof doc.createElement !== 'function' || typeof dialog.querySelector !== 'function') return;
+    ensureMigrationStylesheet();
+    const token = ++migrationMountToken;
+    if (!migrationSlot) {
+      migrationSlot = doc.createElement('div');
+      migrationSlot.setAttribute?.('data-cap-migration-slot', '');
+    }
+    const hostEl = dialog.querySelector('[data-cap-migration-host]');
+    if (hostEl && !migrationSlot.parentNode) {
+      hostEl.replaceChildren?.(migrationSlot);
+    }
+    if (migrationMountHandle) return;
+    void import('../features/personal_migration/index.js')
+      .then(({ mountPersonalMigrationView }) => {
+        if (disposed || !dialog.open || token !== migrationMountToken || !migrationSlot || migrationMountHandle) return;
+        migrationMountHandle = mountPersonalMigrationView(ctx, migrationSlot, { embedded: true });
+      })
+      .catch(() => {
+        // Keep capability center resilient when personal_migration leaf is absent in minimal harnesses.
+      });
+  }
+
+  function setSection(section) {
+    const next = section === 'migration' ? 'migration' : 'capabilities';
+    if (next === activeSection && dialog.open) {
+      if (next === 'migration') ensureMigrationMounted();
+      else ensurePluginsMounted();
+      return;
+    }
+    activeSection = next;
+    render();
+    if (!dialog.open) return;
+    if (activeSection === 'migration') {
+      ensureMigrationMounted();
+    } else {
+      ensurePluginsMounted();
+      if (!catalogLoadedOnce) void refreshFromHost();
+    }
+  }
+
+  function open(initialPresetOrOptions) {
     if (disposed) return;
-    if (initialPreset && CATALOG_PRESETS.includes(initialPreset)) preset = initialPreset;
+    const opts = typeof initialPresetOrOptions === 'string'
+      ? { preset: initialPresetOrOptions }
+      : (initialPresetOrOptions && typeof initialPresetOrOptions === 'object' ? initialPresetOrOptions : {});
+    if (opts.preset && CATALOG_PRESETS.includes(opts.preset)) preset = opts.preset;
+    activeSection = opts.section === 'migration' ? 'migration' : 'capabilities';
+    returnBanner = null;
     previousFocus = doc.activeElement;
     if (ctx.root) ctx.root.inert = true;
     if (typeof dialog.showModal === 'function' && !dialog.open) dialog.showModal();
     else dialog.setAttribute('open', '');
     render();
-    void refreshFromHost();
+    if (activeSection === 'migration') {
+      ensureMigrationMounted();
+    } else {
+      ensurePluginsMounted();
+      void refreshFromHost();
+    }
   }
 
-  function close() {
+  function close({ returnToTask = false } = {}) {
+    pluginMountToken += 1;
+    migrationMountToken += 1;
+    try { pluginMountHandle?.dispose?.(); } catch {}
+    pluginMountHandle = null;
+    try { pluginSlot?.replaceChildren?.(); } catch {}
+    try { migrationMountHandle?.dispose?.(); } catch {}
+    migrationMountHandle = null;
+    try { migrationSlot?.replaceChildren?.(); } catch {}
+    returnBanner = null;
     if (ctx.root) ctx.root.inert = false;
     if (typeof dialog.close === 'function' && dialog.open) dialog.close();
     else dialog.removeAttribute('open');
+    if (returnToTask) {
+      const inputEl = ctx.root?.querySelector?.('#input');
+      if (inputEl && typeof inputEl.focus === 'function') {
+        inputEl.focus();
+      } else if (previousFocus?.focus) {
+        previousFocus.focus();
+      }
+      ctx.emit?.('capability:returned-to-task', { section: activeSection });
+      return;
+    }
     if (previousFocus?.focus) previousFocus.focus();
+  }
+
+  function returnToTask() {
+    close({ returnToTask: true });
   }
 
   async function startProviderAuth(providerId) {
@@ -314,6 +500,14 @@ export function mountCapabilityCenter(ctx) {
       if (res?.connection) authStatuses[providerId] = { ...authStatuses[providerId], ...res.connection };
       if (typeof res?.official_mcp_verified === 'boolean') runtimeVerifications[providerId] = res.official_mcp_verified;
       if (authStatuses[providerId]?.state === 'AUTHORIZED') authRequiredIds.delete(providerId);
+      if (authStatuses[providerId]?.state === 'AUTHORIZED' && runtimeVerifications[providerId] === true) {
+        ctx.emit?.('capability:auth-resolved', {
+          provider_id: providerId,
+          state: 'AUTHORIZED',
+          official_mcp_verified: true,
+          receipt_ref: authStatuses[providerId]?.receipt_ref || null,
+        });
+      }
       ctx.ui?.toast?.(say('已更新授权状态', 'Authorization status updated'));
     } catch (err) {
       const rowId = CORE_SOURCE_TO_ROW[providerId];
@@ -342,6 +536,12 @@ export function mountCapabilityCenter(ctx) {
       if (typeof res?.official_mcp_verified === 'boolean') runtimeVerifications[providerId] = res.official_mcp_verified;
       if (authStatuses[providerId]?.state === 'AUTHORIZED' && runtimeVerifications[providerId] === true) {
         authRequiredIds.delete(providerId);
+        ctx.emit?.('capability:auth-resolved', {
+          provider_id: providerId,
+          state: 'AUTHORIZED',
+          official_mcp_verified: true,
+          receipt_ref: authStatuses[providerId]?.receipt_ref || null,
+        });
       }
       render();
       return res;
@@ -367,14 +567,25 @@ export function mountCapabilityCenter(ctx) {
         ...(res?.connection || {}),
         state: 'REVOKED',
       };
+      ctx.ui?.toast?.(say('已标记撤权；保留原回执供核查', 'Authorization revoked; receipt reference retained'));
     } catch (err) {
       const rowId = CORE_SOURCE_TO_ROW[providerId];
+      let disconnected = false;
       if (rowId && [404, 501, 503].includes(err?.status)) {
-        try { await ctx.dispatch('connect', { id: rowId, operation: 'disconnect' }); } catch {}
+        try {
+          await ctx.dispatch('connect', { id: rowId, operation: 'disconnect' });
+          disconnected = true;
+        } catch (connErr) {
+          ctx.ui?.toast?.(connErr?.message || say('撤权失败，请重试或使用手动配置路径', 'Revoke failed; please retry or use manual fallback'));
+        }
+      } else {
+        ctx.ui?.toast?.(err?.message || say('撤权失败，请重试或使用手动配置路径', 'Revoke failed; please retry or use manual fallback'));
       }
-      authStatuses[providerId] = { ...(authStatuses[providerId] || {}), state: 'REVOKED' };
+      if (disconnected) {
+        authStatuses[providerId] = { ...(authStatuses[providerId] || {}), state: 'REVOKED' };
+        ctx.ui?.toast?.(say('已标记撤权；保留原回执供核查', 'Authorization revoked; receipt reference retained'));
+      }
     }
-    ctx.ui?.toast?.(say('已标记撤权；保留原回执供核查', 'Authorization revoked; receipt reference retained'));
     render();
   }
 
@@ -424,13 +635,23 @@ export function mountCapabilityCenter(ctx) {
     const opener = event.target?.closest?.('[data-open-capabilities]');
     if (opener) {
       event.preventDefault();
-      open(opener.dataset?.preset);
+      const targetSection = opener.dataset?.capSection || opener.getAttribute?.('data-cap-section') || 'capabilities';
+      open({ preset: opener.dataset?.preset, section: targetSection });
       return;
     }
     if (!dialog.contains?.(event.target)) return;
 
     const closeBtn = event.target.closest('[data-cap-close]');
     if (closeBtn) { close(); return; }
+
+    const returnBtn = event.target.closest('[data-cap-return-task]');
+    if (returnBtn) { close({ returnToTask: true }); return; }
+
+    const sectionBtn = event.target.closest('[data-cap-section]');
+    if (sectionBtn) {
+      setSection(sectionBtn.dataset?.capSection || sectionBtn.getAttribute?.('data-cap-section'));
+      return;
+    }
 
     const refreshBtn = event.target.closest('[data-cap-refresh]');
     if (refreshBtn) { void refreshFromHost(); return; }
@@ -440,9 +661,22 @@ export function mountCapabilityCenter(ctx) {
       const next = presetBtn.dataset.capPreset;
       if (CATALOG_PRESETS.includes(next) && next !== preset) {
         preset = next;
+        try { pluginMountHandle?.setPreset?.(next); } catch {}
         render();
         void refreshFromHost();
       }
+      return;
+    }
+
+    const selectAllBtn = event.target.closest('[data-cap-select-all]');
+    if (selectAllBtn) {
+      selectAllEnabled();
+      return;
+    }
+
+    const clearSelBtn = event.target.closest('[data-cap-clear-selection]');
+    if (clearSelBtn) {
+      clearSelection();
       return;
     }
 
@@ -493,22 +727,75 @@ export function mountCapabilityCenter(ctx) {
 
   const onCancel = e => { e.preventDefault(); close(); };
   const onLanguage = () => { updateTriggerCopy(); if (dialog.open) render(); };
+  const onExternalOpen = e => {
+    const detail = e?.detail && typeof e.detail === 'object' ? e.detail : {};
+    open(detail);
+  };
 
   doc.addEventListener?.('click', onDocClick);
   dialog.addEventListener?.('cancel', onCancel);
   doc.addEventListener?.('mimi:language', onLanguage);
+  doc.addEventListener?.('mimi:open-capabilities', onExternalOpen);
 
   const offs = [
-    ctx.on?.('capability:open', p => open(p?.preset)),
+    ctx.on?.('capability:open', p => open(p)),
     ctx.on?.('capability:auth-required', enqueueAuthRequired),
+    ctx.on?.('capability:auth-resolved', () => {
+      if (!dialog.open) return;
+      returnBanner = {
+        kind: 'auth',
+        zh: '授权已更新，可立即回到当前对话继续。',
+        en: 'Authorization updated. Ready to return to your active chat.',
+      };
+      render();
+    }),
+    ctx.on?.('migration:applied', p => {
+      if (!dialog.open) return;
+      const pendingReauth = Array.isArray(p?.reauth_groups) ? p.reauth_groups.length : 0;
+      returnBanner = {
+        kind: 'migration',
+        zh: pendingReauth > 0
+          ? `已完成导入（另有 ${pendingReauth} 组账号可稍后重新授权），可先回到当前对话。`
+          : '已完成导入，可立即回到当前对话继续。',
+        en: pendingReauth > 0
+          ? `Workspace items imported (${pendingReauth} account group(s) can be re-authorized anytime). Ready to return to chat.`
+          : 'Workspace items imported. Ready to return to your active chat.',
+      };
+      render();
+    }),
+    ctx.on?.('capability:tool-ready', () => {
+      if (!dialog.open) return;
+      returnBanner = {
+        kind: 'plugin',
+        zh: '工具状态已更新，可立即回到当前对话继续。',
+        en: 'Tool status updated. Ready to return to your active chat.',
+      };
+      render();
+    }),
+    ctx.on?.('connections:receipt', () => { if (dialog.open) void refreshFromHost(); }),
+    ctx.on?.('connections:status', () => { if (dialog.open) void refreshFromHost(); }),
     ctx.on?.('auth:retired', () => close()),
   ].filter(Boolean);
 
   updateTriggerCopy();
 
+  function selectAllEnabled() {
+    for (const item of currentCatalog()) {
+      if (item.enabled) selectedIds.add(item.id);
+    }
+    render();
+  }
+
+  function clearSelection() {
+    selectedIds.clear();
+    render();
+  }
+
   const publicApi = Object.freeze({
     open,
     close,
+    returnToTask,
+    setSection,
     setPreset(next) {
       if (!CATALOG_PRESETS.includes(next)) throw new Error('Invalid preset');
       preset = next;
@@ -520,6 +807,8 @@ export function mountCapabilityCenter(ctx) {
       render();
       return true;
     },
+    selectAllEnabled,
+    clearSelection,
     toggleProviderEnabled,
     resumeProvider,
     revokeProvider,
@@ -532,16 +821,34 @@ export function mountCapabilityCenter(ctx) {
     snapshot() {
       const entries = currentCatalog();
       const queue = buildAuthQueue(allEntriesMap(), selectedIds, authRequiredIds, authStatuses, disabledIds);
-      return { preset, entries, queue, selected: [...selectedIds], disabled: [...disabledIds] };
+      return {
+        preset,
+        section: activeSection,
+        migrationMounted: Boolean(migrationMountHandle),
+        returnBanner: returnBanner ? { ...returnBanner } : null,
+        entries,
+        queue,
+        selected: [...selectedIds],
+        disabled: [...disabledIds],
+      };
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      pluginMountToken += 1;
+      migrationMountToken += 1;
+      try { pluginMountHandle?.dispose?.(); } catch {}
+      pluginMountHandle = null;
+      pluginSlot = null;
+      try { migrationMountHandle?.dispose?.(); } catch {}
+      migrationMountHandle = null;
+      migrationSlot = null;
       if (ctx.root) ctx.root.inert = false;
       offs.forEach(off => off());
       doc.removeEventListener?.('click', onDocClick);
       dialog.removeEventListener?.('cancel', onCancel);
       doc.removeEventListener?.('mimi:language', onLanguage);
+      doc.removeEventListener?.('mimi:open-capabilities', onExternalOpen);
       triggerBtn.remove?.();
       dialog.remove?.();
       if (doc.defaultView?.ui26CapabilityCenter === publicApi) {

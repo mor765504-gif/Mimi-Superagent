@@ -191,8 +191,15 @@ class Seam03RealCoreTests(RealMemoryCase):
         }, owner_ref='owner-1', scope=SCOPE)
         self.assertTrue(w4['applied'])
 
-        # Preserve existing background hook no-op contract.
-        self.assertEqual(self.p.on_pre_compress([]), '')
+        # Read-only pre-compress returns '' on empty scopes and bounded anchors + tombstones when non-empty.
+        writes_before = len(self.core.writes())
+        pre = self.p.on_pre_compress([])
+        self.assertEqual(len(self.core.writes()), writes_before)
+        pre_data = json.loads(pre)
+        self.assertEqual(pre_data['kind'], 'mimi_memory_compaction_anchors')
+        self.assertIn('task:obsolete', pre_data['withdrawn_keys'])
+        self.assertIn('task:launch-checklist', [a['subject_key'] for a in pre_data['active_anchors']])
+        self.assertNotIn('Old deleted task.', pre)
 
         # Cross-session compaction anchor retrieval.
         fresh = self.provider(session='after-compaction')
@@ -222,6 +229,68 @@ class Seam03RealCoreTests(RealMemoryCase):
         listed = self.p.query_expressions(SCOPE, situation='summarizing')
         self.assertEqual(len(listed), 1)
         self.assertEqual(listed[0]['cue_id'], 'long-cue')
+
+    def test_ordinary_remembered_rules_included_in_compaction_anchors(self):
+        import mimi_memory
+
+        old = self.call('remember', {
+            'scope': SCOPE,
+            'subject_key': 'rule:output_format',
+            'summary': 'RULE_OLD_XML: always reply in XML.',
+        })
+        self.assertTrue(old['applied'])
+        fg = self.call('forget', {
+            'scope': SCOPE,
+            'subject_key': 'rule:output_format',
+            'expected_revision': old['revision'],
+        })
+        self.assertTrue(fg['applied'])
+        new_rule = self.call('remember', {
+            'scope': SCOPE,
+            'subject_key': 'rule:json_only',
+            'summary': 'RULE_NEW_JSON: always reply in JSON.',
+        })
+        self.assertTrue(new_rule['applied'])
+
+        anchors = mimi_memory.get_compaction_anchors(SCOPE, provider=self.p)
+        active_keys = [a['subject_key'] for a in anchors['active_task_anchor']]
+        self.assertIn('rule:json_only', active_keys)
+        self.assertNotIn('rule:output_format', active_keys)
+        self.assertIn('rule:output_format', anchors['withdrawn_keys'])
+
+    def test_query_expressions_report_and_strict_separate_empty_unavailable_and_denied(self):
+        import mimi_memory
+
+        empty = mimi_memory.query_expressions_report(SCOPE, situation='anything', provider=self.p)
+        self.assertEqual(empty['status'], 'empty')
+        self.assertTrue(empty['ok'])
+        self.assertEqual(empty['expressions'], [])
+        self.assertIsNone(empty['reason'])
+        self.assertEqual(mimi_memory.query_expressions(SCOPE, situation='anything', strict=True, provider=self.p), [])
+
+        denied = mimi_memory.query_expressions_report('work:foreign', situation='anything', provider=self.p)
+        self.assertEqual(denied['status'], 'scope_denied')
+        self.assertFalse(denied['ok'])
+        self.assertEqual(denied['reason'], 'scope_denied')
+        self.assertEqual(mimi_memory.query_expressions('work:foreign', situation='anything', provider=self.p), [])
+        with self.assertRaises(PermissionError):
+            mimi_memory.query_expressions('work:foreign', situation='anything', strict=True, provider=self.p)
+
+        with patch.object(self.p, '_snapshot', side_effect=OSError('core socket down')):
+            failed = mimi_memory.query_expressions_report(SCOPE, situation='anything', provider=self.p)
+            self.assertEqual(failed['status'], 'unavailable')
+            self.assertFalse(failed['ok'])
+            self.assertEqual(failed['reason'], 'unavailable')
+            self.assertEqual(mimi_memory.query_expressions(SCOPE, situation='anything', provider=self.p), [])
+            with self.assertRaises(RuntimeError):
+                mimi_memory.query_expressions(SCOPE, situation='anything', strict=True, provider=self.p)
+
+        with patch('mimi_memory._default_provider', return_value=None):
+            unready = mimi_memory.query_expressions_report(SCOPE, situation='anything')
+            self.assertEqual(unready['status'], 'unavailable')
+            self.assertFalse(unready['ok'])
+            with self.assertRaises(RuntimeError):
+                mimi_memory.query_expressions(SCOPE, situation='anything', strict=True)
 
 
 class Seam03SocketTransportTests(unittest.TestCase):

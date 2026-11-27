@@ -129,3 +129,63 @@ class SearchModeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await self.search([a, b], mode='coverage')
         self.assertEqual(b.calls, [])
+
+    async def test_star_cursor_echo_fails_immediately_on_first_call(self):
+        a = FakeProvider('a', page('*'))
+        b = FakeProvider('b')
+        reply = await self.search([a, b], mode='coverage', ctx=host(requests=5))
+        self.assertEqual(len(a.calls), 1)
+        self.assertEqual(len(b.calls), 1)
+        self.assertTrue(any(g.get('provider') == 'a' and g.get('code') == 'cursor_repeated' for g in reply.gaps))
+
+    async def test_cross_call_cursor_cycle_broken_and_advances_provider(self):
+        class CyclingProvider(FakeProvider):
+            def __init__(self, name, seq):
+                super().__init__(name)
+                self.seq = seq
+
+            async def search(self, *args, **kwargs):
+                await super().search(*args, **kwargs)
+                nxt = self.seq[(len(self.calls) - 1) % len(self.seq)]
+                return page(nxt)
+
+        cyc = CyclingProvider('cyc', ['c1', 'c2'])
+        nxt_p = FakeProvider('next_p')
+        tok = None
+        caught = False
+        for _ in range(5):
+            r = await self.search([cyc, nxt_p], mode='coverage', ctx=host(requests=1), continuation=tok)
+            tok = r.data['continuation']
+            if any(g.get('provider') == 'cyc' and g.get('code') == 'cursor_repeated' for g in r.gaps):
+                caught = True
+                break
+        self.assertTrue(caught)
+        self.assertEqual(len(cyc.calls), 3)
+        self.assertIsNotNone(tok)
+        self.assertEqual(tok['provider'], 'next_p')
+        self.assertIsNone(tok['cursor'])
+        # Resuming after cycle guard invokes next_p cleanly.
+        final = await self.search([cyc, nxt_p], mode='coverage', ctx=host(requests=1), continuation=tok)
+        self.assertEqual(len(nxt_p.calls), 1)
+        self.assertEqual(final.status, 'ok')
+        self.assertIsNone(final.data['continuation'])
+
+    async def test_invalid_visited_cursor_digests_rejected_before_provider_call(self):
+        a, b = FakeProvider('a', page('c1')), FakeProvider('b')
+        first = await self.search([a, b], mode='coverage', ctx=host(requests=1))
+        token = first.data['continuation']
+        self.assertIn('visited_cursor_digests', token)
+        for bad_digests in (
+            ['not-a-valid-hex-digest'],
+            ['0' * 32] * 65,
+            [{'owner_ref': 'evil'}],
+            'deadbeef' * 4,
+        ):
+            rejected = await self.search(
+                [a, b], mode='coverage', ctx=host(requests=2),
+                continuation=dict(token, visited_cursor_digests=bad_digests),
+            )
+            self.assertEqual(rejected.status, 'unavailable')
+            self.assertEqual(rejected.gaps[0]['code'], 'invalid_continuation')
+        self.assertEqual(len(a.calls), 1)
+        self.assertEqual(len(b.calls), 0)

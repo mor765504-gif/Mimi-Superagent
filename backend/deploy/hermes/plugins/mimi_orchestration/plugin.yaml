@@ -8,3 +8,4 @@ provides_tools:
   - mimi_stop_task
   - mimi_resume_task
   - mimi_status
+  - mimi_list_tasks

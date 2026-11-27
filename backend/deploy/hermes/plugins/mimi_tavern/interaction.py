@@ -71,6 +71,39 @@ class IncomingEvent:
     topic_relevance: float = 0.5
     attachments: List[Dict[str, Any]] = field(default_factory=list)
     metadata: Dict[str, Any] = field(default_factory=dict)
+    response_mode: Optional[str] = None
+
+
+def classify_turn_interaction(
+    text: str,
+    *,
+    mode: str = "normal",
+    stuck_count: int = 0,
+    turn_context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Deterministic, zero-LLM advisory summary for a user turn under the shared response policy.
+
+    Never drops 1:1 messages, never grants permissions, and never forces keyword routing.
+    """
+    from .mode_policy import build_mode_guidance
+
+    guidance = build_mode_guidance(
+        mode,
+        stuck_count=stuck_count,
+        explicit_question=text,
+        turn_context=turn_context,
+    )
+    esc = guidance["escalation"]
+    return {
+        "mode": guidance["mode"],
+        "is_explicit_task": is_explicit_task_request(text),
+        "approach": guidance["approach"],
+        "max_questions_per_turn": esc["max_questions_per_turn"],
+        "pushback_detected": esc["pushback_detected"],
+        "explanation_requested": esc["explanation_requested"],
+        "extra_llm_calls": 0,
+        "permissions_granted": [],
+    }
 
 
 @dataclass
