@@ -13,6 +13,7 @@ import unicodedata
 
 
 PROMPT_BUDGET = 2000
+COMPACTION_CONTEXT_BUDGET = 2000
 MAX_EXPRESSION_SUMMARY = 500
 EXPRESSION_CLASS = 'persona_expression'
 EXPRESSION_SUBJECT_PREFIX = 'persona_expression:'
@@ -273,6 +274,7 @@ def extract_compaction_anchors(session_scope: str, snapshot: dict) -> dict:
     }
     persona_anchor = ''
     active_task_anchor: list[dict] = []
+    active_rule_anchor: list[dict] = []
     verbatim_anchors: list[dict] = []
 
     for row in snapshot.get('facts') or ():
@@ -303,24 +305,101 @@ def extract_compaction_anchors(session_scope: str, snapshot: dict) -> dict:
             verbatim_anchors.append(item)
         elif domain in ('task', 'task_commitment', 'commitment', 'active_task') or subject_key.startswith(('task:', 'commitment:')):
             active_task_anchor.append(item)
+        elif (not domain or domain in ('rule', 'constraint', 'preference', 'policy')
+              or subject_key.startswith(('rule:', 'constraint:', 'preference:', 'policy:'))):
+            active_rule_anchor.append(item)
 
     def _order(items: list[dict]) -> list[dict]:
         return sorted(items, key=lambda item: (_IMPORTANCE.get(item.get('importance'), 1), item['subject_key'], item.get('version') or 0))
 
-    active_task_anchor = _order(active_task_anchor)[:8]
+    ordered_tasks = _order(active_task_anchor)
+    ordered_rules = _order(active_rule_anchor)
+    combined_active = (ordered_tasks + ordered_rules)[:12]
     verbatim_anchors = _order(verbatim_anchors)[:8]
     withdrawn_keys = sorted(k for k in tombstones if k)
     return {
         'scope': session_scope,
         'revision': snapshot.get('scope_revision'),
         'persona_anchor': persona_anchor,
-        'active_task_anchor': active_task_anchor,
+        'active_task_anchor': combined_active,
         'verbatim_anchors': verbatim_anchors,
         'persona_identity': persona_anchor,
-        'active_task_commitments': [dict(i) for i in active_task_anchor],
+        'active_task_commitments': [dict(i) for i in combined_active],
         'cited_verbatim_excerpts': [dict(i) for i in verbatim_anchors],
         'withdrawn_keys': withdrawn_keys,
     }
+
+
+def format_compaction_context(binding: dict, snapshots: dict, *, budget: int = COMPACTION_CONTEXT_BUDGET) -> str:
+    """Format a compact read-only compaction anchor + tombstone block across read scopes.
+
+    Returns '' when all read scopes have neither active anchors nor withdrawn_keys.
+    Never includes persona_expression rows, withdrawn summaries, or native source_ref locators.
+    """
+    persona_anchors: list[dict] = []
+    active_anchors: list[dict] = []
+    withdrawn_set: set[str] = set()
+    revisions: dict[str, str] = {}
+
+    for scope in binding['read_scopes']:
+        snapshot = snapshots[scope]
+        revisions[scope] = snapshot['scope_revision']
+        anchors = extract_compaction_anchors(scope, snapshot)
+        if anchors['persona_anchor']:
+            persona_anchors.append({'scope': scope, 'summary': anchors['persona_anchor']})
+        seen_keys: set[str] = set()
+        for item in anchors['active_task_anchor'] + anchors['verbatim_anchors']:
+            key = item['subject_key']
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            active_anchors.append({
+                'scope': scope,
+                'subject_key': key,
+                'summary': item['summary'],
+                'version': item.get('version'),
+            })
+        withdrawn_set.update(anchors['withdrawn_keys'])
+
+    withdrawn_keys = sorted(withdrawn_set)
+    if not persona_anchors and not active_anchors and not withdrawn_keys:
+        return ''
+
+    def _encode(personas: list[dict], actives: list[dict], withdrawn: list[str], truncated: bool) -> str:
+        payload: dict[str, Any] = {
+            'kind': 'mimi_memory_compaction_anchors',
+            'owner_ref': binding['owner_ref'],
+            'profile': binding['profile'],
+            'revision': revisions,
+            'active_anchors': actives,
+            'withdrawn_keys': withdrawn,
+            'tombstone_rule': 'withdrawn_keys are permanently retracted; do not preserve or resurrect them',
+        }
+        if personas:
+            payload['persona_anchors'] = personas
+        if truncated:
+            payload['truncated'] = True
+        return _json(payload)
+
+    selected_personas = list(persona_anchors)
+    selected_actives = list(active_anchors)
+    selected_withdrawn = list(withdrawn_keys)
+    truncated = False
+
+    encoded = _encode(selected_personas, selected_actives, selected_withdrawn, truncated)
+    while len(encoded) > budget and selected_actives:
+        selected_actives.pop()
+        truncated = True
+        encoded = _encode(selected_personas, selected_actives, selected_withdrawn, truncated)
+    while len(encoded) > budget and selected_personas:
+        selected_personas.pop()
+        truncated = True
+        encoded = _encode(selected_personas, selected_actives, selected_withdrawn, truncated)
+    while len(encoded) > budget and selected_withdrawn:
+        selected_withdrawn.pop()
+        truncated = True
+        encoded = _encode(selected_personas, selected_actives, selected_withdrawn, truncated)
+    return encoded if len(encoded) <= budget else ''
 
 
 def _terms(text: str) -> tuple[set[str], set[str], set[str]]:

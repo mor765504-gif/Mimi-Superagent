@@ -279,6 +279,10 @@ def prepare_native_sources(root):
     planned['gateway/platforms/api_server_runs.py'] = native_turn.patched_runs_source(planned['gateway/platforms/api_server_runs.py'])
     planned['agent/memory_manager.py'] = native_turn.patch_memory_manager((root/'agent/memory_manager.py').read_text())
     planned['ui26_native_turn.py'] = Path(native_turn.__file__).with_name('ui26_native_turn.py').read_text()
+    from deploy.hermes import patch_hermes_v17r_reliability as v17r_reliability
+    for rel_path in v17r_reliability.PATCHERS:
+        base_source = planned[rel_path] if rel_path in planned else (root/rel_path).read_text()
+        planned[rel_path] = v17r_reliability.patch(base_source, rel_path)
     for path, source in planned.items():
         compile(source, path, 'exec')
     for path, source in planned.items():

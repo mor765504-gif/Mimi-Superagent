@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import secrets
@@ -84,6 +85,7 @@ from adapters.plugin_gateway.security import (
 )
 from adapters.plugin_gateway.store_adapter import (
     PluginStoreAdapter,
+    _write_json_atomic,
     assert_no_secrets_in_payload,
     utc_now_iso,
 )
@@ -300,6 +302,7 @@ class UnifiedPluginGateway:
         self._native_adapters: dict[str, tuple[str, Any]] = {}
         self._active_calls: dict[str, _ActiveCallControl] = {}
         self._app_sessions: dict[tuple[str, str, str, str], _McpAppSession] = {}
+        self._mutating_request_receipts: dict[str, dict[str, Any]] = {}
 
         # Active host-issued grants indexed for fast lookup and pre-activation promotion
         # (grant_id -> CapabilityGrant)
@@ -411,10 +414,67 @@ class UnifiedPluginGateway:
     # Cold hydration & reconciliation
     # ------------------------------------------------------------------
 
+    def _request_receipts_path(self) -> Path:
+        return self.store.layout.cache_entry("request-receipts.json")
+
+    def _load_request_receipts(self) -> None:
+        path = self._request_receipts_path()
+        if not path.is_file():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if isinstance(raw, dict) and isinstance(raw.get("requests"), dict):
+            with self._global_lock:
+                for rid, rec in raw["requests"].items():
+                    if isinstance(rid, str) and isinstance(rec, dict):
+                        self._mutating_request_receipts[rid] = dict(rec)
+
+    def _save_request_receipts_locked(self) -> None:
+        doc = {
+            "schema_version": "v17r-request-receipts/1",
+            "updated_at": utc_now_iso(),
+            "requests": {k: dict(v) for k, v in self._mutating_request_receipts.items()},
+        }
+        assert_no_secrets_in_payload(doc, "$.request_receipts")
+        _write_json_atomic(self._request_receipts_path(), doc, mode=0o600)
+
+    def reconcile_request_id(
+        self,
+        request_id: str,
+        *,
+        resolved_status: str,
+        evidence: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Resolve a durably gated UNKNOWN mutating request_id after authoritative readback."""
+        if resolved_status not in ("succeeded", "not_applied"):
+            raise PluginContractError(
+                "E_BAD_MANIFEST",
+                "resolved_status must be 'succeeded' or 'not_applied'",
+            )
+        with self._global_lock:
+            existing = self._mutating_request_receipts.get(request_id)
+            if existing is None:
+                return {"request_id": request_id, "status": "not_found"}
+            if resolved_status == "not_applied":
+                self._mutating_request_receipts.pop(request_id, None)
+                self._save_request_receipts_locked()
+                return {"request_id": request_id, "status": "not_applied", "retry_permitted": True}
+            updated = dict(existing)
+            updated["status"] = "succeeded"
+            updated["reconciled_at"] = utc_now_iso()
+            if evidence is not None:
+                updated["readback_evidence"] = self.credential_broker.sanitize_payload(dict(evidence))
+            self._mutating_request_receipts[request_id] = updated
+            self._save_request_receipts_locked()
+            return dict(updated)
+
     def _hydrate_from_store_cold(self) -> None:
         fence_snap = self.store.load_fence_state()
         if fence_snap:
             self.authority_adapter.restore_fence_state(fence_snap)
+        self._load_request_receipts()
 
         state_doc = self.store.read_state()
         meta = self.store.read_metadata()
@@ -1706,19 +1766,38 @@ class UnifiedPluginGateway:
                 self.inventory.upsert_plugin(entry)
                 self.inventory.set_plugin_capabilities(pid, discovered_caps, resources=discovered_resources)
             else:
+                is_empty_catalog = bool(
+                    healthy
+                    and probe_error is None
+                    and len(callable_names) == 0
+                    and entry.enabled
+                    and auth_enabled
+                    and entry.compatible
+                    and "incompatible" not in entry.projection_flags
+                    and "revoked" not in entry.projection_flags
+                    and not self.revocation_fence.is_plugin_disabled(pid)
+                )
+                entry.probe_observed_at = observed_at if healthy else None
                 if refusal_code in ("E_AUTH_REQUIRED", "E_AUTH_EXPIRED"):
                     entry.runtime_state = "auth_required"
                 elif not entry.enabled or not auth_enabled:
                     entry.runtime_state = "stopped"
-                elif probe_error and probe_error.get("code") in ("E_OS_ISOLATION_UNAVAILABLE", "E_TRANSPORT_FAILURE"):
+                elif probe_error and probe_error.get("code") in (
+                    "E_OS_ISOLATION_UNAVAILABLE",
+                    "E_TRANSPORT_FAILURE",
+                    "E_DEADLINE",
+                ):
                     entry.runtime_state = "failed"
                 else:
                     entry.runtime_state = "degraded"
-                entry.last_error = probe_error or (
-                    make_error_envelope(refusal_code, "Plugin did not satisfy strict readiness gate")
-                    if refusal_code
-                    else None
-                )
+                if is_empty_catalog:
+                    entry.last_error = None
+                else:
+                    entry.last_error = probe_error or (
+                        make_error_envelope(refusal_code, "Plugin did not satisfy strict readiness gate")
+                        if refusal_code
+                        else None
+                    )
                 self.inventory.retire_plugin(
                     pid,
                     runtime_state=entry.runtime_state,
@@ -1728,6 +1807,10 @@ class UnifiedPluginGateway:
                     generation=entry.generation,
                     last_error=entry.last_error,
                 )
+                if entry.last_error is None:
+                    inv_entry = self.inventory.get_plugin(pid)
+                    if inv_entry is not None:
+                        inv_entry.last_error = None
 
             return {
                 "plugin_id": pid,
@@ -1833,7 +1916,11 @@ class UnifiedPluginGateway:
                 generation=entry.generation,
             )
 
+        was_connected = self.mcp_manager.is_connected(owner_key)
         status = self.mcp_manager.ensure_connected(owner_key, timeout_s=timeout_s)
+        if was_connected:
+            self.mcp_manager.refresh_inventory(owner_key, timeout_s=timeout_s)
+            status = self.mcp_manager.get_status(owner_key)
         tools = self.mcp_manager.list_tools(owner_key)
         resources = self.mcp_manager.list_resources(owner_key)
         caps = [
@@ -1857,7 +1944,7 @@ class UnifiedPluginGateway:
         ]
         res_dicts = [r.to_dict() for r in resources]
         observed_at = status.probe_observed_at or utc_now_iso()
-        return (len(caps) > 0, caps, res_dicts, observed_at)
+        return (True, caps, res_dicts, observed_at)
 
     def _resolve_cordis_entry_path(self, entry: CatalogPluginEntry, cfg: Mapping[str, Any]) -> Path:
         if cfg.get("entry_path"):
@@ -2142,15 +2229,27 @@ class UnifiedPluginGateway:
         raw_server_id: str | None,
         raw_tool_name: str,
     ) -> tuple[CatalogPluginEntry, CatalogCapabilityEntry | None]:
-        # 1. Exact raw-key lookup in active inventory first
+        # 1. Exact raw-key lookup in active inventory first (scoped when plugin_id is known)
         if raw_provider_id and raw_server_id:
-            cap = self.inventory.get_capability(raw_provider_id, raw_server_id, raw_tool_name)
-            if cap is not None:
-                entry = self.inventory.get_plugin(cap.plugin_id)
-                if entry is not None:
-                    if plugin_id is not None and entry.plugin_id != plugin_id:
-                        raise PluginContractError("E_GRANT_DENIED", "plugin_id does not match raw capability identity")
-                    return entry, cap
+            if plugin_id is not None:
+                pid = validate_plugin_id(plugin_id, "$.plugin_id")
+                cap = self.inventory.get_capability(raw_provider_id, raw_server_id, raw_tool_name, plugin_id=pid)
+                if cap is not None:
+                    entry = self.inventory.get_plugin(cap.plugin_id)
+                    if entry is not None:
+                        return entry, cap
+            else:
+                matches = self.inventory.find_capabilities_by_raw_key(raw_provider_id, raw_server_id, raw_tool_name)
+                if len(matches) > 1:
+                    raise PluginContractError(
+                        "E_GRANT_DENIED",
+                        f"Ambiguous raw capability identity ({raw_provider_id!r}, {raw_server_id!r}, {raw_tool_name!r}) across multiple plugins; specify plugin_id",
+                    )
+                if len(matches) == 1:
+                    cap = matches[0]
+                    entry = self.inventory.get_plugin(cap.plugin_id)
+                    if entry is not None:
+                        return entry, cap
 
         # 2. Plugin-scoped lookup (also catches disabled/revoked plugins cleanly BEFORE transport!)
         if plugin_id is not None:
@@ -2162,9 +2261,18 @@ class UnifiedPluginGateway:
             return entry, cap
 
         if raw_provider_id and raw_server_id:
-            for entry in self.inventory.list_plugins():
-                if entry.raw_provider_id == raw_provider_id and entry.raw_server_id == raw_server_id:
-                    return entry, self.inventory.find_plugin_capability(entry.plugin_id, raw_tool_name)
+            matched_plugins = [
+                entry for entry in self.inventory.list_plugins()
+                if entry.raw_provider_id == raw_provider_id and entry.raw_server_id == raw_server_id
+            ]
+            if len(matched_plugins) > 1:
+                raise PluginContractError(
+                    "E_GRANT_DENIED",
+                    f"Ambiguous raw server identity ({raw_provider_id!r}, {raw_server_id!r}) across multiple plugins; specify plugin_id",
+                )
+            if len(matched_plugins) == 1:
+                entry = matched_plugins[0]
+                return entry, self.inventory.find_plugin_capability(entry.plugin_id, raw_tool_name)
 
         raise PluginContractError(
             "E_NOT_INSTALLED",
@@ -2222,6 +2330,7 @@ class UnifiedPluginGateway:
         raw_server_id: str | None = None,
         grant_id: str | None = None,
         grant_ref: str | None = None,
+        expected_generation: int | None = None,
         session_id: str = "session-default",
         run_id: str = "run-default",
         activity_id: str | None = None,
@@ -2246,11 +2355,24 @@ class UnifiedPluginGateway:
             raw_tool_name=raw_tool_name,
         )
 
+        # 1b. Explicit caller-pinned generation fence BEFORE transport (0 transport calls on mismatch)
+        if expected_generation is not None:
+            if type(expected_generation) is not int or expected_generation != entry.generation:
+                raise PluginContractError(
+                    "E_STALE_GENERATION",
+                    f"Expected generation {expected_generation!r} does not match current generation {entry.generation}",
+                )
+
         # 2. Pre-transport disabled / revoked check (transport counter delta == 0!)
         if self.revocation_fence.is_plugin_disabled(entry.plugin_id) or "revoked" in entry.projection_flags:
             raise PluginContractError("E_GRANT_REVOKED", f"Plugin {entry.plugin_id!r} is disabled or revoked")
         if not entry.enabled:
             raise PluginContractError("E_GRANT_DENIED", f"Plugin {entry.plugin_id!r} is disabled")
+        if grant_id is not None and (
+            self.revocation_fence.is_grant_revoked(grant_id)
+            or grant_id in self.authority_adapter._retired_grant_ids
+        ):
+            raise PluginContractError("E_GRANT_REVOKED", f"Grant {grant_id!r} has been revoked")
 
         eff_provider = raw_provider_id or (cap.raw_provider_id if cap else entry.raw_provider_id)
         eff_server = raw_server_id or (cap.raw_server_id if cap else entry.raw_server_id)
@@ -2297,6 +2419,114 @@ class UnifiedPluginGateway:
 
         req_id = request_id or f"req-{uuid.uuid4().hex[:16]}"
         act_id = activity_id or f"act-{uuid.uuid4().hex[:16]}"
+
+        # 4b. Durable request_id unknown/effect-receipt gate on mutating invocations (prevents blind 2x writes)
+        reserved_mutating_req = False
+        if cap.mutating and request_id is not None:
+            req_fingerprint = hashlib.sha256(
+                json.dumps(
+                    [
+                        hi_ref.principal,
+                        hi_ref.profile,
+                        entry.plugin_id,
+                        eff_provider,
+                        eff_server,
+                        raw_tool_name,
+                        clean_args,
+                    ],
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                ).encode("utf-8")
+            ).hexdigest()
+            gate_err: PluginContractError | None = None
+            cached_success_output: Any = None
+            is_cached_success = False
+            with self._global_lock:
+                existing_req = self._mutating_request_receipts.get(req_id)
+                if existing_req is not None:
+                    ex_status = existing_req.get("status")
+                    if ex_status in ("in_flight", "unknown"):
+                        gate_err = PluginContractError(
+                            "E_UNKNOWN_SIDE_EFFECT",
+                            f"Mutating request {req_id!r} has an unresolved UNKNOWN side effect; readback reconciliation is required before retry",
+                            details={
+                                "request_id": req_id,
+                                "reconciliation_id": existing_req.get("reconciliation_id"),
+                                "status": "unknown",
+                                "requires_readback": True,
+                            },
+                        )
+                    elif ex_status == "succeeded":
+                        if existing_req.get("fingerprint") != req_fingerprint:
+                            gate_err = PluginContractError(
+                                "E_BAD_MANIFEST",
+                                f"Mutating request_id {req_id!r} was already completed with different arguments",
+                                details={"request_id": req_id},
+                            )
+                        else:
+                            is_cached_success = True
+                            cached_success_output = existing_req.get("cached_output")
+                else:
+                    self._mutating_request_receipts[req_id] = {
+                        "request_id": req_id,
+                        "status": "in_flight",
+                        "fingerprint": req_fingerprint,
+                        "plugin_id": entry.plugin_id,
+                        "raw_provider_id": eff_provider,
+                        "raw_server_id": eff_server,
+                        "raw_tool_name": raw_tool_name,
+                        "recorded_at": utc_now_iso(),
+                    }
+                    self._save_request_receipts_locked()
+                    reserved_mutating_req = True
+
+            if gate_err is not None:
+                if raise_on_error:
+                    raise gate_err
+                inv_result = project_invocation_result(
+                    plugin_id=entry.plugin_id,
+                    version=entry.version,
+                    installation_id=entry.installation_id,
+                    generation=entry.generation,
+                    raw_provider_id=eff_provider,
+                    raw_server_id=eff_server,
+                    raw_tool_name=raw_tool_name,
+                    raw_output=None,
+                    transport_ok=False,
+                    error=gate_err,
+                    sanitizer=self.credential_broker.sanitize_payload,
+                )
+                return {
+                    "request_id": req_id,
+                    "activity_id": act_id,
+                    "result": inv_result.to_dict(),
+                    "capability_result": inv_result.to_capability_result().to_dict(),
+                    "events": [],
+                }
+            if is_cached_success:
+                inv_result = project_invocation_result(
+                    plugin_id=entry.plugin_id,
+                    version=entry.version,
+                    installation_id=entry.installation_id,
+                    generation=entry.generation,
+                    raw_provider_id=eff_provider,
+                    raw_server_id=eff_server,
+                    raw_tool_name=raw_tool_name,
+                    raw_output=cached_success_output,
+                    transport_ok=True,
+                    error=None,
+                    sanitizer=self.credential_broker.sanitize_payload,
+                )
+                return {
+                    "request_id": req_id,
+                    "activity_id": act_id,
+                    "deduplicated": True,
+                    "result": inv_result.to_dict(),
+                    "capability_result": inv_result.to_capability_result().to_dict(),
+                    "events": [],
+                }
+
         cancel_token = CancelToken()
 
         def _cancel_runtime(reason: str = "cancelled") -> None:
@@ -2358,8 +2588,11 @@ class UnifiedPluginGateway:
         raw_output: Any = None
         caught_err: PluginContractError | None = None
         transport_ok = False
+        dispatched = False
+        reconciliation_id: str | None = None
         try:
             self.revocation_fence.mark_dispatched(in_flight.call_id)
+            dispatched = True
             timeout_s = max(0.1, float(deadline_ms) / 1000.0)
 
             if entry.runtime_kind == "mcp":
@@ -2422,15 +2655,73 @@ class UnifiedPluginGateway:
             self.revocation_fence.complete_call(in_flight.call_id)
 
         except PluginContractError as exc:
-            caught_err = exc
-            if exc.code != "E_UNKNOWN_SIDE_EFFECT":
+            is_unknown = (
+                exc.code == "E_UNKNOWN_SIDE_EFFECT"
+                or (dispatched and in_flight.fenced and exc.code == "E_CANCELLED")
+                or (dispatched and cap.mutating and exc.code in ("E_DEADLINE",))
+            )
+            if is_unknown:
+                rec = self.revocation_fence.finalize_unknown(
+                    in_flight.call_id,
+                    reason=in_flight.fence_reason or exc.code,
+                )
+                reconciliation_id = rec.record_id if rec is not None else None
+                if exc.code != "E_UNKNOWN_SIDE_EFFECT":
+                    caught_err = PluginContractError(
+                        "E_UNKNOWN_SIDE_EFFECT",
+                        f"Invocation {raw_tool_name!r} outcome is UNKNOWN after dispatch ({exc.code}); requires reconciliation",
+                        details={
+                            "call_id": in_flight.call_id,
+                            "reconciliation_id": reconciliation_id,
+                            "status": "unknown",
+                            "rollback_claimed": False,
+                            "cause": exc.code,
+                        },
+                    )
+                else:
+                    caught_err = exc
+            else:
+                caught_err = exc
                 self.revocation_fence.abort_call(in_flight.call_id)
         except Exception as exc:
-            caught_err = PluginContractError("E_TRANSPORT_FAILURE", sanitize_error_message(str(exc)))
-            self.revocation_fence.abort_call(in_flight.call_id)
+            if dispatched and cap.mutating:
+                rec = self.revocation_fence.finalize_unknown(
+                    in_flight.call_id,
+                    reason=type(exc).__name__,
+                )
+                reconciliation_id = rec.record_id if rec is not None else None
+                caught_err = PluginContractError(
+                    "E_UNKNOWN_SIDE_EFFECT",
+                    f"Mutating invocation {raw_tool_name!r} failed after dispatch; outcome is UNKNOWN: {sanitize_error_message(str(exc))}",
+                    details={
+                        "call_id": in_flight.call_id,
+                        "reconciliation_id": reconciliation_id,
+                        "status": "unknown",
+                        "rollback_claimed": False,
+                    },
+                )
+            else:
+                caught_err = PluginContractError("E_TRANSPORT_FAILURE", sanitize_error_message(str(exc)))
+                self.revocation_fence.abort_call(in_flight.call_id)
         finally:
             with self._global_lock:
                 self._active_calls.pop(req_id, None)
+                if reserved_mutating_req:
+                    rec_entry = self._mutating_request_receipts.get(req_id)
+                    if rec_entry is not None:
+                        if caught_err is None:
+                            rec_entry["status"] = "succeeded"
+                            rec_entry["reconciliation_id"] = None
+                            rec_entry["cached_output"] = self.credential_broker.sanitize_payload(raw_output)
+                            rec_entry["completed_at"] = utc_now_iso()
+                        elif caught_err.code == "E_UNKNOWN_SIDE_EFFECT" or (dispatched and caught_err.code != "E_NOT_INSTALLED"):
+                            rec_entry["status"] = "unknown"
+                            rec_entry["reconciliation_id"] = reconciliation_id
+                            rec_entry["error_code"] = caught_err.code
+                            rec_entry["completed_at"] = utc_now_iso()
+                        else:
+                            self._mutating_request_receipts.pop(req_id, None)
+                        self._save_request_receipts_locked()
 
         inv_result = project_invocation_result(
             plugin_id=entry.plugin_id,

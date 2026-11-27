@@ -142,12 +142,37 @@ def _sanitize_public_tool(tool: Mapping[str, Any]) -> dict[str, Any]:
 class ScopedMcpBridge:
     """Fail-closed S1 PluginChatToolBridge consumer restricted to host-pinned mcp_tool_scopes."""
 
-    def __init__(self, bridge, identity, allowed_scopes, *, session_id: str | None = None, run_id: str | None = None):
+    def __init__(
+        self,
+        bridge,
+        identity,
+        allowed_scopes,
+        *,
+        session_id: str | None = None,
+        run_id: str | None = None,
+        pinned_generations: Mapping[str, int] | None = None,
+        pinned_grant_ids: Mapping[str, str] | None = None,
+    ):
         self.bridge = bridge
         self.identity = identity
         self.allowed_scopes = validate_mcp_tool_scopes(allowed_scopes)
         self.session_id = session_id or 'orchestration'
         self.run_id = run_id or 'orchestration-run'
+        self._pinned_generations: dict[str, int] = dict(pinned_generations or {})
+        self._pinned_grant_ids: dict[str, str] = dict(pinned_grant_ids or {})
+
+    def pin_snapshot(self, *, session_id: str | None = None, run_id: str | None = None) -> dict[str, Any]:
+        """Capture current generation/grant_id pins for all scoped tools so later revoke/re-grant fails closed."""
+        listed = self.list_scoped_tools(session_id=session_id, run_id=run_id)
+        if listed.get('ok'):
+            for tool in listed['tools']:
+                tkey = tool.get('tool_key')
+                if isinstance(tkey, str) and tkey:
+                    if tool.get('generation') is not None:
+                        self._pinned_generations[tkey] = tool['generation']
+                    if tool.get('grant_id') is not None:
+                        self._pinned_grant_ids[tkey] = tool['grant_id']
+        return listed
 
     def list_scoped_tools(self, *, session_id: str | None = None, run_id: str | None = None) -> dict[str, Any]:
         if not self.allowed_scopes:
@@ -183,6 +208,8 @@ class ScopedMcpBridge:
         session_id: str | None = None,
         run_id: str | None = None,
         request_id: str | None = None,
+        expected_generation: int | None = None,
+        grant_id: str | None = None,
     ) -> dict[str, Any]:
         if not isinstance(tool_key, str) or not tool_key.strip():
             return {'ok': False, 'error': 'E_SCOPE_DENIED', 'reason': 'tool_key_required'}
@@ -197,8 +224,9 @@ class ScopedMcpBridge:
         matched = next((t for t in listed['tools'] if t.get('tool_key') == tool_key), None)
         if matched is None:
             return {'ok': False, 'error': 'E_SCOPE_DENIED', 'tool_key': tool_key}
-        return dispatch_fn(
-            self.identity,
+        eff_expected_gen = expected_generation if expected_generation is not None else self._pinned_generations.get(tool_key)
+        eff_grant_id = grant_id if grant_id is not None else self._pinned_grant_ids.get(tool_key)
+        kwargs: dict[str, Any] = dict(
             tool_key=matched.get('tool_key'),
             plugin_id=matched.get('plugin_id'),
             raw_server_id=matched.get('raw_server_id'),
@@ -206,9 +234,12 @@ class ScopedMcpBridge:
             arguments=dict(arguments or {}),
             session_id=session_id or self.session_id,
             run_id=run_id or self.run_id,
-            grant_id=matched.get('grant_id'),
+            grant_id=eff_grant_id if eff_grant_id is not None else matched.get('grant_id'),
             request_id=request_id,
         )
+        if eff_expected_gen is not None:
+            kwargs['expected_generation'] = eff_expected_gen
+        return dispatch_fn(self.identity, **kwargs)
 
 
 def _extract_resume_session_id(binding: Mapping[str, Any]) -> tuple[bool, str | None]:

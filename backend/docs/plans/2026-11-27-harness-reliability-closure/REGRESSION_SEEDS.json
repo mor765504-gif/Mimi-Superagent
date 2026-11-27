@@ -1,0 +1,366 @@
+{
+  "schema": "v17r-regression-seeds/1",
+  "status": "PLANNED_NOT_EXECUTED",
+  "all_records_require_applicability_review": true,
+  "base_sha": "45809ae4848657ce43e6c2317268fc349e27639f",
+  "cases": [
+    {
+      "id": "R01",
+      "owner": "W01",
+      "title": "新会话发现托管任务",
+      "source_record_keys": [
+        "C:HERMES-08",
+        "C:R005"
+      ],
+      "stimulus": "创建两个真实托管任务，另开会话不提供ID",
+      "assertion": "发现授权范围任务和真实状态；其他scope不可见；无修改",
+      "observables": "mimi_status、console_snapshot、实际模型工具目录",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R02",
+      "owner": "W01",
+      "title": "三类任务库存与临时Todo",
+      "source_record_keys": [
+        "C:HERMES-08",
+        "C:R005"
+      ],
+      "stimulus": "用户待办、托管任务、定时安排、临时Todo同时存在，含同名项",
+      "assertion": "各类权威与数量正确，不把空ID查询当库存",
+      "observables": "get_tasks、get_schedule、orchestration",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R03",
+      "owner": "W01",
+      "title": "MCP失败不等于空目录",
+      "source_record_keys": [
+        "A:coding-021",
+        "A:OAR-04"
+      ],
+      "stimulus": "已授权健康目录；503、超时、成功空、撤权及代次变化",
+      "assertion": "区分失败/空；真实调用前校验；撤权后零调用",
+      "observables": "PluginChatToolBridge、McpManager、HostAuthority",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R04",
+      "owner": "W02",
+      "title": "正文与后续修订",
+      "source_record_keys": [
+        "C:R007",
+        "C:AMP-01"
+      ],
+      "stimulus": "受控HTTP正文、摘要、修订及撤回，再测授权真实网页",
+      "assertion": "取得必要正文、版本、读取范围；结论对应有效修订",
+      "observables": "search_sources、read_source、build_evidence、真实请求",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R05",
+      "owner": "W02",
+      "title": "长材料分页及并行读取",
+      "source_record_keys": [
+        "C:R007",
+        "C:SDK-03",
+        "A:coding-036"
+      ],
+      "stimulus": "带行号/唯一标记的材料、重复cursor、并行工具结果",
+      "assertion": "必要范围无遗漏，call ID配对；截断显式",
+      "observables": "extract、分页、结果传输和回注",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R06",
+      "owner": "W03",
+      "title": "连续两次压缩",
+      "source_record_keys": [
+        "A:coding-027",
+        "A:coding-030",
+        "A:PI-02",
+        "B:oc65136",
+        "C:OC-04"
+      ],
+      "stimulus": "两次压缩之间有新指令、撤回、未消费并行结果",
+      "assertion": "保留当前有效规则、任务和结果；不复活旧事实",
+      "observables": "provider、native history、compaction hooks",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R07",
+      "owner": "W04",
+      "title": "pending/idle 唤醒竞态",
+      "source_record_keys": [
+        "C:DSH-02"
+      ],
+      "stimulus": "最后检查与进入idle之间注入已接收输入，无后续用户消息",
+      "assertion": "真实host启动或明确等待；记录turn/start",
+      "observables": "Runtime wake、queue、实际run control",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R08",
+      "owner": "W04",
+      "title": "无客户端的定时任务",
+      "source_record_keys": [
+        "C:GOOSE-03",
+        "C:KILO-02",
+        "C:KILO-03",
+        "B:openclaw_206233"
+      ],
+      "stimulus": "关闭UI/CLI，独立时钟到期、暂停/删除、重启",
+      "assertion": "真实持久host执行；无重复触发；不承诺不存在的wake",
+      "observables": "schedule_worker及实际routine owner",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R09",
+      "owner": "W05",
+      "title": "子结果保存后未消费",
+      "source_record_keys": [
+        "A:HERMES-06",
+        "C:HERMES-04",
+        "C:HERMES-07",
+        "C:HERMES-10",
+        "C:CLAW-07"
+      ],
+      "stimulus": "结果落盘后、通知前或父唤醒前杀进程",
+      "assertion": "原结果可读、父实际消费、交付义务可恢复；不重做已完成动作",
+      "observables": "ResultCapsule、delivery、parent、notification",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R10",
+      "owner": "W05",
+      "title": "15并发成果召回",
+      "source_record_keys": [
+        "C:SDK-03",
+        "A:gap-coding-11"
+      ],
+      "stimulus": "15个独立任务含可核唯一结果、乱序和部分失败",
+      "assertion": "必要结果全部实际消费且汇总正确，失败/等待单列；容量不足不伪造",
+      "observables": "attempt/result/delivery、父模型请求",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R11",
+      "owner": "W05",
+      "title": "部分成功与晚到真实结果",
+      "source_record_keys": [
+        "A:gap-coding-05",
+        "A:coding-036",
+        "A:coding-037"
+      ],
+      "stimulus": "同批A成功B失败；placeholder后真实结果晚到及重复事件",
+      "assertion": "保留成功结果；真实结果不被占位遮盖；按效果分类重试",
+      "observables": "tool call/result、durable history",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R12",
+      "owner": "W06",
+      "title": "停止A立即启动B",
+      "source_record_keys": [
+        "C:CL-05",
+        "C:R036",
+        "B:openclaw_206080"
+      ],
+      "stimulus": "A有存活子进程或迟到事件，停止后启动B",
+      "assertion": "原进程实际quiet才释放资源；A事件不污染B",
+      "observables": "attempt/generation/native_ref/process tree",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R13",
+      "owner": "W06",
+      "title": "动作成功但返回失败",
+      "source_record_keys": [
+        "B:oc_extra_61254",
+        "B:RT-10",
+        "B:RT-11"
+      ],
+      "stimulus": "受控写入后响应超时、断线或schema失败",
+      "assertion": "实际副作用恰一次；UNKNOWN先读回，不盲重试",
+      "observables": "effect receipt/idempotency/readback",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R14",
+      "owner": "W06",
+      "title": "并行审批逐项恢复",
+      "source_record_keys": [
+        "A:gap-coding-08",
+        "A:FW005",
+        "C:R017",
+        "B:rome_2676"
+      ],
+      "stimulus": "同名工具，批准A拒绝B，重启及旧审批晚到",
+      "assertion": "审批绑定原调用和版本；已完成项不重复，旧批准不覆盖拒绝",
+      "observables": "approval_runtime、call ID、authority",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R15",
+      "owner": "W05",
+      "title": "真实产物跨重启续作",
+      "source_record_keys": [
+        "A:HERMES-06",
+        "C:HERMES-07"
+      ],
+      "stimulus": "普通对话生成文件、下载、选择版本、指定局部修改、重启",
+      "assertion": "核真实字节hash、版本、scope；后续读取的是所选产物",
+      "observables": "ResultCapsule、MaterialRef、turn_context、CLI/Web",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R16",
+      "owner": "W04",
+      "title": "初始化依赖超时",
+      "source_record_keys": [
+        "B:hermes_67999"
+      ],
+      "stimulus": "依赖探测挂起同时开新会话；对照provider慢",
+      "assertion": "定位是否首模型请求前阻塞；有限超时，独立会话不被全局锁堵住",
+      "observables": "host startup/process bridge/first request",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R17",
+      "owner": "W03",
+      "title": "记忆写读作用域与索引新鲜度",
+      "source_record_keys": [
+        "B:RT-25",
+        "C:R027",
+        "C:R045",
+        "C:R011"
+      ],
+      "stimulus": "写入/更正后不重启即查询；错scope、旧缓存及过滤截断",
+      "assertion": "新版本正确，撤回不复活，query fail与empty区分",
+      "observables": "Core memory、MimiMemoryProvider、模型请求",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R18",
+      "owner": "W06",
+      "title": "Broker 接管",
+      "source_record_keys": [
+        "C:QWEN-02",
+        "A:gap-coding-11"
+      ],
+      "stimulus": "原worker仍在、broker崩溃；另测全进程重启",
+      "assertion": "支持范围内恢复原身份、已完成结果不重做；未知路径诚实",
+      "observables": "native_ref、epoch、checkpoint",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R19",
+      "owner": "W05",
+      "title": "确认消息不能代替最终交付",
+      "source_record_keys": [
+        "C:AP05",
+        "C:AP06",
+        "C:HERMES-04",
+        "C:HERMES-10"
+      ],
+      "stimulus": "先输出收到，再正文；最终send失败或空内容",
+      "assertion": "持久结果、待投递与真实可见正文明确；不能空delivered",
+      "observables": "notification_delivery、visible message",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R20",
+      "owner": "W07",
+      "title": "真实入口与替身差异",
+      "source_record_keys": [
+        "C:SDK-01",
+        "C:R045",
+        "C:R058"
+      ],
+      "stimulus": "直连、实际授权proxy/provider/native入口与mock对照",
+      "assertion": "逐入口取证，不把mock或已知不支持测试绿当支持",
+      "observables": "CI、clean install、真实工具协议",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R21",
+      "owner": "W06",
+      "title": "审批排队与撤权",
+      "source_record_keys": [
+        "A:FW005",
+        "B:rome_2676",
+        "A:gap-coding-08"
+      ],
+      "stimulus": "排队后撤权或generation变化；旧卡与新卡同名",
+      "assertion": "不发送未授权调用；已发送需对账；卡与实际operation一致",
+      "observables": "RevocationFence、approval、传输计数",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R22",
+      "owner": "W05",
+      "title": "目标验收与消息终态",
+      "source_record_keys": [
+        "B:mika_751",
+        "B:openclaw_206233"
+      ],
+      "stimulus": "shell退出0但缺产物；验收partial；后台仍运行",
+      "assertion": "分离消息结束、worker状态、业务目标和交付",
+      "observables": "result_rule、verifier、external facts",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R23",
+      "owner": "W03",
+      "title": "检查点与兄弟节点恢复",
+      "source_record_keys": [
+        "A:FW001",
+        "A:FW009",
+        "C:R017",
+        "A:gap-coding-11"
+      ],
+      "stimulus": "写读namespace、pending writes、兄弟节点先完成、并发更新",
+      "assertion": "正确坐标、已完成不重做、并发状态不丢",
+      "observables": "checkpoint、adapter、runtime store",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    },
+    {
+      "id": "R24",
+      "owner": "W01",
+      "title": "工具schema跨入口与压缩",
+      "source_record_keys": [
+        "A:OAR-04",
+        "A:coding-021",
+        "B:oc43723"
+      ],
+      "stimulus": "发现后压缩、冷启动、namespace冲突、授权更新",
+      "assertion": "真实请求含当前schema，实际call可达，旧缓存不冒充",
+      "observables": "gateway、工具目录、actual request",
+      "status": "NOT_RUN",
+      "external_case_is_mimi_defect": false
+    }
+  ],
+  "source_index": "SEED_SOURCE_INDEX.json"
+}

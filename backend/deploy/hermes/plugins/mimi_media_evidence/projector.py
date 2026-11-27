@@ -169,6 +169,44 @@ class MediaEvidenceProjector:
                 continue
         return issued
 
+    def _extract_unavailable_gaps(self, payload: Any, inner: Any) -> list[Mapping[str, Any]]:
+        collected: list[Mapping[str, Any]] = []
+        candidates = []
+        if isinstance(inner, Mapping):
+            candidates.append(inner.get('gaps'))
+        if isinstance(payload, Mapping):
+            candidates.append(payload.get('gaps'))
+            candidates.append(payload.get('coverage_gaps'))
+            err = payload.get('error')
+            if isinstance(err, Mapping):
+                cap = err.get('capability_result')
+                if isinstance(cap, Mapping):
+                    candidates.append(cap.get('gaps'))
+        for raw_list in candidates:
+            if isinstance(raw_list, (list, tuple)):
+                for entry in raw_list:
+                    if isinstance(entry, Mapping):
+                        collected.append(entry)
+        return collected
+
+    def _error_reason_for_page(self, page: Mapping[str, Any]) -> str | None:
+        status_code = page.get('status_code')
+        raw_err = page.get('error')
+        err_text = ''
+        if isinstance(raw_err, str):
+            err_text = raw_err.strip()
+        elif isinstance(raw_err, Mapping):
+            err_text = str(raw_err.get('code') or raw_err.get('message') or 'remote_fetch_failed').strip()
+        if status_code == 410 or (err_text and '410' in err_text):
+            return 'source_retracted'
+        if status_code == 404 or (err_text and '404' in err_text):
+            return 'source_not_found'
+        if type(status_code) is int and status_code >= 400:
+            return f'http_{status_code}'
+        if err_text:
+            return err_text[:128]
+        return None
+
     def _bind_web_extract_items(self, payload: Any, scope: RefScope, *, query: str = '') -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         inner = _unwrap_capability_data(payload)
         pages: list[Mapping[str, Any]] = []
@@ -183,9 +221,20 @@ class MediaEvidenceProjector:
             pages = [r for r in payload if isinstance(r, Mapping)]
 
         src_refs: list[dict[str, Any]] = []
+        seen_src_refs: set[str] = set()
         img_refs: list[dict[str, Any]] = []
         evd_refs: list[dict[str, Any]] = []
         extract_imgs = _lazy_extract_page_images()
+
+        def _append_src(rec: dict[str, Any]) -> None:
+            if rec['ref'] in seen_src_refs:
+                for i, existing in enumerate(src_refs):
+                    if existing['ref'] == rec['ref']:
+                        src_refs[i] = rec
+                        return
+            else:
+                seen_src_refs.add(rec['ref'])
+                src_refs.append(rec)
 
         for page in pages:
             page_url = page.get('url') or page.get('source_url')
@@ -200,6 +249,34 @@ class MediaEvidenceProjector:
                 or (isinstance(page.get('content'), str) and bool(page['content'].strip()))
                 or (isinstance(page.get('markdown'), str) and bool(page['markdown'].strip()))
             )
+            err_reason = self._error_reason_for_page(page)
+            page_retrieved_at = (
+                page.get('retrieved_at')
+                or page.get('fetched_at')
+                or ((page.get('material_ref') or {}).get('fetched_at')
+                    if isinstance(page.get('material_ref'), Mapping) else None)
+            )
+            if err_reason is not None and (not has_body or page.get('status_code') in (404, 410)):
+                try:
+                    base_rec = self.registry.issue_source_ref(
+                        {
+                            'source_url': page_url,
+                            'provider': page.get('provider') or 'web_extract',
+                            'retrieved_at': page_retrieved_at,
+                        },
+                        scope=scope,
+                        read_depth='discovered',
+                    )
+                    unavail = self.registry.mark_remote_unavailable(
+                        base_rec['ref'],
+                        scope=scope,
+                        reason=err_reason,
+                    )
+                    _append_src(unavail if unavail is not None else base_rec)
+                except ValueError:
+                    pass
+                continue
+
             depth = 'extracted' if has_body else 'discovered'
             try:
                 src_rec = self.registry.issue_source_ref(
@@ -214,12 +291,12 @@ class MediaEvidenceProjector:
                         'revision': (page.get('material_ref') or {}).get('revision')
                         if isinstance(page.get('material_ref'), Mapping) else page.get('revision'),
                         'material_ref': page.get('material_ref'),
-                        'retrieved_at': page.get('retrieved_at'),
+                        'retrieved_at': page_retrieved_at,
                     },
                     scope=scope,
                     read_depth=depth,
                 )
-                src_refs.append(src_rec)
+                _append_src(src_rec)
             except ValueError:
                 continue
 
@@ -261,6 +338,38 @@ class MediaEvidenceProjector:
                     img_refs.append(img_rec)
                 except ValueError:
                     continue
+
+        # Also handle gap-only read_source / extract.read 410/404/error envelopes.
+        for gap in self._extract_unavailable_gaps(payload, inner):
+            code = gap.get('code')
+            status_code = gap.get('status_code')
+            if code not in ('source_retracted', 'source_not_found', 'fetch_failed', 'fetch_or_parse_failed') and not (
+                type(status_code) is int and status_code >= 400
+            ):
+                continue
+            gap_source = gap.get('source_ref')
+            gap_url = gap_source.get('url') if isinstance(gap_source, Mapping) else None
+            if not isinstance(gap_url, str) or not gap_url.strip():
+                continue
+            reason = code if isinstance(code, str) and code.strip() else f'http_{status_code}'
+            try:
+                base_rec = self.registry.issue_source_ref(
+                    {
+                        'source_url': gap_url,
+                        'provider': 'read_source',
+                        'retrieved_at': gap.get('retrieved_at'),
+                    },
+                    scope=scope,
+                    read_depth='discovered',
+                )
+                unavail = self.registry.mark_remote_unavailable(
+                    base_rec['ref'],
+                    scope=scope,
+                    reason=reason,
+                )
+                _append_src(unavail if unavail is not None else base_rec)
+            except ValueError:
+                continue
 
         return src_refs, img_refs, evd_refs
 

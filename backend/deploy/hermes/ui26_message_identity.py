@@ -54,6 +54,121 @@ def select_user_message(agent, message):
     agent._ui26_user_message = message if isinstance(message, dict) and message.get('role') == 'user' else None
 
 
+def _query_one(db_or_conn, sql, params):
+    reader = getattr(db_or_conn, '_read_one', None)
+    if callable(reader):
+        return reader(sql, params)
+    return db_or_conn.execute(sql, params).fetchone()
+
+
+def _is_compression_ancestor(db_or_conn, ancestor_sid, descendant_sid):
+    """True when ancestor_sid closed with end_reason='compression' on descendant_sid's parent chain."""
+    cur = descendant_sid
+    seen = set()
+    while cur and cur not in seen and len(seen) < 64:
+        seen.add(cur)
+        row = _query_one(db_or_conn, 'SELECT parent_session_id FROM sessions WHERE id=?', (cur,))
+        if row is None:
+            return False
+        parent = row['parent_session_id']
+        if not parent:
+            return False
+        parent_row = _query_one(db_or_conn, 'SELECT end_reason FROM sessions WHERE id=?', (parent,))
+        if parent_row is None or parent_row['end_reason'] != 'compression':
+            return False
+        if parent == ancestor_sid:
+            return True
+        cur = parent
+    return False
+
+
+def _resolve_active_user_row(db_or_conn, sid, old_id, *, before_id=None):
+    """Resolve an active, non-hidden user row for old_id, following in-place or rotated compaction."""
+    old_row = _query_one(
+        db_or_conn,
+        'SELECT id, session_id, role, content, active, compacted, display_kind FROM messages WHERE id=?',
+        (old_id,),
+    )
+    if old_row is None or old_row['role'] != 'user' or old_row['display_kind'] == 'hidden':
+        return None
+    if old_row['session_id'] == sid and old_row['active'] == 1 and old_row['compacted'] == 0:
+        return old_row
+    content = old_row['content']
+    if content is None:
+        return None
+    if old_row['session_id'] == sid and old_row['active'] == 0:
+        # In-place archive_and_compact archived old_id and inserted a fresh active copy with id > old_id.
+        sql = (
+            "SELECT id, session_id, role, content, active, compacted, display_kind FROM messages "
+            "WHERE session_id=? AND role='user' AND active=1 AND compacted=0 "
+            "AND COALESCE(display_kind,'')!='hidden' AND id>? AND content=?"
+        )
+        params = [sid, old_id, content]
+        if before_id is not None:
+            sql += ' AND id<?'
+            params.append(before_id)
+        sql += ' ORDER BY id DESC LIMIT 1'
+        return _query_one(db_or_conn, sql, tuple(params))
+    if old_row['session_id'] != sid and _is_compression_ancestor(db_or_conn, old_row['session_id'], sid):
+        # Rotated publish_compression_child closed parent with end_reason='compression' and cloned/carried rows.
+        sql = (
+            "SELECT id, session_id, role, content, active, compacted, display_kind FROM messages "
+            "WHERE session_id=? AND role='user' AND active=1 AND compacted=0 "
+            "AND COALESCE(display_kind,'')!='hidden' AND content=?"
+        )
+        params = [sid, content]
+        if before_id is not None:
+            sql += ' AND id<?'
+            params.append(before_id)
+        sql += ' ORDER BY id DESC LIMIT 1'
+        return _query_one(db_or_conn, sql, tuple(params))
+    return None
+
+
+def reanchor_user_message(agent, messages=None, *, before_id=None):
+    """Re-anchor agent._ui26_user_message onto the active compacted user row after in-place or rotated compaction."""
+    from agent.context_compressor import _DB_PERSISTED_MARKER
+
+    current = getattr(agent, '_ui26_user_message', None)
+    if not isinstance(current, dict) or current.get('role') != 'user':
+        return None
+
+    db = getattr(agent, '_session_db', None)
+    sid = getattr(agent, 'session_id', None)
+
+    if isinstance(messages, (list, tuple)):
+        target_content = current.get('content')
+        if target_content is None and db is not None and type(current.get('_row_id')) is int:
+            orig = _query_one(db, 'SELECT content FROM messages WHERE id=?', (current['_row_id'],))
+            if orig is not None:
+                target_content = orig['content']
+        if target_content is not None:
+            for candidate in reversed(messages):
+                if (isinstance(candidate, dict) and candidate.get('role') == 'user'
+                        and not candidate.get('_compressed_summary')
+                        and candidate.get('display_kind') != 'hidden'
+                        and candidate.get('content') == target_content):
+                    agent._ui26_user_message = candidate
+                    return candidate
+
+    if db is None or not sid or not current.get(_DB_PERSISTED_MARKER) or type(current.get('_row_id')) is not int:
+        return None
+    resolved = _resolve_active_user_row(db, sid, current['_row_id'], before_id=before_id)
+    if resolved is None:
+        return None
+    if resolved['id'] == current['_row_id']:
+        return current
+    # Never mutate the pre-compaction dict in place; rebind agent onto a fresh descriptor.
+    rebound = {
+        'role': 'user',
+        'content': resolved['content'],
+        _DB_PERSISTED_MARKER: True,
+        '_row_id': resolved['id'],
+    }
+    agent._ui26_user_message = rebound
+    return rebound
+
+
 def saved_identity(agent, *, run_status=None):
     """Commit links on existing native rows via SessionDB's transaction API.
 
@@ -74,9 +189,19 @@ def saved_identity(agent, *, run_status=None):
             candidates[role] = msg['_row_id']
     if not candidates:
         return {}
+    rebound_user = {}
     def commit(conn):
+        resolved = {}
+        if 'assistant' in candidates:
+            resolved['assistant'] = candidates['assistant']
+        if 'user' in candidates:
+            user_row = _resolve_active_user_row(conn, sid, candidates['user'], before_id=resolved.get('assistant'))
+            if user_row is not None:
+                resolved['user'] = user_row['id']
+                if user_row['id'] != candidates['user']:
+                    rebound_user['row'] = {'id': user_row['id'], 'content': user_row['content']}
         evidence = {}
-        for role, mid in candidates.items():
+        for role, mid in resolved.items():
             row = conn.execute('SELECT display_metadata,display_kind FROM messages WHERE id=? AND session_id=? AND role=? AND active=1',
                                (mid, sid, role)).fetchone()
             if row is None or row['display_kind'] == 'hidden':
@@ -101,8 +226,8 @@ def saved_identity(agent, *, run_status=None):
                     if 'edited_from_id' in tree_context:
                         tree_link['edited_from_id'] = tree_context['edited_from_id']
                 else:
-                    if 'user' in candidates:
-                        tree_link['parent_message_id'] = str(candidates['user'])
+                    if 'user' in resolved:
+                        tree_link['parent_message_id'] = str(resolved['user'])
                     elif 'parent_message_id' in tree_context:
                         tree_link['parent_message_id'] = tree_context['parent_message_id']
                 prev_tree = meta.get(TREE_META)
@@ -112,7 +237,15 @@ def saved_identity(agent, *, run_status=None):
                          (json.dumps(meta), mid, sid))
             evidence[role] = link
         return evidence
-    return db._execute_write(commit)
+    result = db._execute_write(commit)
+    if 'row' in rebound_user:
+        agent._ui26_user_message = {
+            'role': 'user',
+            'content': rebound_user['row']['content'],
+            _DB_PERSISTED_MARKER: True,
+            '_row_id': rebound_user['row']['id'],
+        }
+    return result
 
 
 def project_identity(message):
@@ -309,6 +442,11 @@ class NativeMessageEvidence:
                 or not isinstance(quote, str) or not quote.strip() or len(quote) > 500):
             return None
         row = self._row(message['_row_id'], source)
+        if row is None or row['session_id'] != self.agent.session_id:
+            reanchored = reanchor_user_message(self.agent)
+            if (isinstance(reanchored, dict) and reanchored.get('role') == 'user'
+                    and reanchored.get(_DB_PERSISTED_MARKER) and type(reanchored.get('_row_id')) is int):
+                row = self._row(reanchored['_row_id'], source)
         if (row is None or row['session_id'] != self.agent.session_id
                 or hashlib.sha256(row['content'].encode()).hexdigest() != self.binding.user_text_digest):
             return None

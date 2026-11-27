@@ -89,6 +89,8 @@ class NativeTransportTests(unittest.TestCase):
         self.assertNotIn('short replies', provider.system_prompt_block())
         forgotten = self.tool(provider, 'forget', subject_key='style', expected_revision=corrected['revision'])
         self.assertTrue(forgotten['applied'], forgotten)
+        self.assertIsNone(forgotten['context'])
+        self.assertEqual(forgotten['validity'], 'withdrawn')
         provider.on_turn_start(4, 'next')
         self.assertNotIn('detailed replies', provider.system_prompt_block())
         recalled = self.tool(provider, 'recall')
@@ -248,6 +250,52 @@ class NativeTransportTests(unittest.TestCase):
         self.assertTrue(port.close_context('s', expected_version=1)['applied'])
         self.assertEqual(port.get_context(), [])
         self.assertEqual(port.get_context(include_historical=True)[0]['lifecycle'], 'historical')
+
+    def test_write_only_scope_over_real_socket_remembers_cleanly_without_read_grant(self):
+        wo_scope = 'work:default'
+        self.binding['write_scopes'] = [self.scope, wo_scope]
+        self.config['selectors'][wo_scope] = dict(selector='opaque-wo', read=False, write=True)
+        self.save()
+        grants = {
+            'opaque': dict(owner_ref='synthetic-owner', scope=self.scope, read=True, write=True),
+            'opaque-wo': dict(owner_ref='synthetic-owner', scope=wo_scope, read=False, write=True),
+        }
+        server = CoreServer(self.root/'db', self.root/'blobs', self.root/'public',
+                            host_socket_path=self.root/'host', service_scopes={}, memory_bindings=grants)
+        server.start()
+        self.addCleanup(server.stop)
+
+        provider = self.load()
+        self.assertTrue(provider.is_available(), provider.unavailable_reason())
+        self.initialize(provider)
+        shared_res = self.tool(provider, 'remember', subject_key='shared_rule', summary='Keep shared visible')
+        self.assertTrue(shared_res['applied'], shared_res)
+
+        wo_res = json.loads(provider.handle_tool_call(
+            'mimi_memory_remember',
+            {'scope': wo_scope, 'subject_key': 'wo_fact', 'summary': 'Write-only fact'},
+        ))
+        self.assertTrue(wo_res['applied'], wo_res)
+        self.assertEqual(wo_res['validity'], 'active')
+        self.assertFalse(provider._write_readback_unknown)
+        self.assertIn('Keep shared visible', provider.system_prompt_block())
+
+        # Replay of same write-only remember is idempotent on Core without failing unavailable.
+        wo_replay = json.loads(provider.handle_tool_call(
+            'mimi_memory_remember',
+            {'scope': wo_scope, 'subject_key': 'wo_fact', 'summary': 'Write-only fact'},
+        ))
+        self.assertEqual(wo_replay['reason'], 'already_recorded')
+        self.assertTrue(wo_replay['success'])
+
+        # Recall on write-only scope is denied; forget returns explicit scope_read_required.
+        wo_recall = json.loads(provider.handle_tool_call('mimi_memory_recall', {'scope': wo_scope}))
+        self.assertEqual(wo_recall['reason'], 'scope_denied')
+        wo_forget = json.loads(provider.handle_tool_call(
+            'mimi_memory_forget',
+            {'scope': wo_scope, 'subject_key': 'wo_fact', 'expected_revision': '1'},
+        ))
+        self.assertEqual(wo_forget['reason'], 'scope_read_required')
 
 
 class RequestAssemblyTests(MemoryCase):

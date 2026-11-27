@@ -88,11 +88,19 @@ def summarize_plugin_chat_tools(
         if not isinstance(pid, str) or not pid.strip():
             continue
         if len(uncallable) < safe_max_uncallable:
-            uncallable.append({
+            entry = {
                 'plugin_id': _label(pid, limit=128),
                 'runtime_state': _label(item.get('runtime_state'), limit=64),
                 'reason': _label(item.get('reason'), limit=64),
-            })
+            }
+            err_code = item.get('error_code')
+            if not isinstance(err_code, str) or not err_code.strip():
+                last_err = item.get('last_error')
+                if isinstance(last_err, Mapping):
+                    err_code = last_err.get('code')
+            if isinstance(err_code, str) and err_code.strip():
+                entry['error_code'] = _label(err_code, limit=64)
+            uncallable.append(entry)
 
     ready_ids.sort()
     return {
@@ -112,13 +120,26 @@ def project_plugin_bridge_summary(
     max_tools: int = 32,
     max_uncallable: int = 16,
 ) -> dict:
-    """Fail-closed helper to project `PluginChatToolBridge` callable tools into `plugins_summary`."""
+    """Fail-closed helper to project `PluginChatToolBridge` callable tools into `plugins_summary`.
+
+    When the bridge raises an error (e.g. stale generation, auth required, transport error),
+    surfaces explicit unavailable/error markers instead of collapsing to an empty catalog.
+    """
     if bridge is None or not hasattr(bridge, 'list_callable_tools'):
         return summarize_plugin_chat_tools(None)
     try:
         projection = bridge.list_callable_tools(identity, session_id=session_id, run_id=run_id)
-    except Exception:
-        return summarize_plugin_chat_tools(None)
+    except Exception as exc:
+        raw_code = getattr(exc, 'code', None)
+        error_code = (
+            _label(raw_code, limit=64)
+            if isinstance(raw_code, str) and raw_code.strip()
+            else 'BRIDGE_UNAVAILABLE'
+        )
+        summary = summarize_plugin_chat_tools(None)
+        summary['bridge_status'] = 'unavailable'
+        summary['error_code'] = error_code
+        return summary
     return summarize_plugin_chat_tools(
         projection,
         max_tools=max_tools,
@@ -130,6 +151,9 @@ def format_plugin_tools_statement(plugins_summary: Mapping | None, *, max_tools:
     """Format bounded, truthful disclosure lines for ready plugin tools and uncallable plugins."""
     if not isinstance(plugins_summary, Mapping):
         return ''
+    if plugins_summary.get('bridge_status') == 'unavailable' or plugins_summary.get('error_code'):
+        err_code = _label(plugins_summary.get('error_code') or 'BRIDGE_UNAVAILABLE', limit=64)
+        return f'插件网关当前状态不可用（{err_code}），无法确认已就绪插件目录，不可将其视为空目录。'
     ready = plugins_summary.get('ready_ids') or ()
     ready_text = ', '.join(_label(x, limit=96) for x in ready[:16]) if ready else '无'
     lines = [f'插件网关当前已就绪插件：{ready_text}（安装与启用均须经宿主显式授权与健康探测）。']
@@ -154,8 +178,12 @@ def format_plugin_tools_statement(plugins_summary: Mapping | None, *, max_tools:
             if isinstance(entry, Mapping):
                 pid = entry.get('plugin_id')
                 reason = entry.get('reason') or entry.get('runtime_state')
+                err_code = entry.get('error_code')
                 if isinstance(pid, str) and pid.strip():
-                    blocked_labels.append(f"{_label(pid, limit=96)}({_label(reason, limit=48)})")
+                    detail = _label(reason, limit=48)
+                    if isinstance(err_code, str) and err_code.strip():
+                        detail = f"{detail}:{_label(err_code, limit=48)}"
+                    blocked_labels.append(f"{_label(pid, limit=96)}({detail})")
         if blocked_labels:
             lines.append(f"未就绪或未授权插件（当前不可调用）：{', '.join(blocked_labels)}。")
 

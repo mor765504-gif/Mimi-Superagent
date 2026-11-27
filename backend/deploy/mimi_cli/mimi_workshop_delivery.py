@@ -243,17 +243,103 @@ class NativeDelivery:
             out_ref = payload.get('output_ref') if isinstance(payload, dict) else None
             if not isinstance(out_ref, str) or not out_ref.strip():
                 raise WorkshopError(400, 'OUTPUT_REF_REQUIRED', 'output_ref is required')
+            req_ver_raw = payload.get('version') if payload.get('version') is not None else payload.get('revision')
+            req_ver = None
+            if req_ver_raw is not None:
+                req_ver_s = str(req_ver_raw).strip()
+                if re.fullmatch(r'r(?:[0-9]+|[0-9a-fA-F]{40}|[0-9a-fA-F]{64})', req_ver_s):
+                    req_ver_s = req_ver_s[1:]
+                req_ver = req_ver_s or None
+            req_res_id = payload.get('result_id')
+            req_att_id = payload.get('attempt_id')
             _,tasks,attempts,events,results=self.workshop._read(identity)
             matches=[
                 r for r in results
                 if r.get('result_ref')==out_ref or (isinstance(r.get('result_ref'), str) and out_ref.startswith(r['result_ref'] + '#'))
             ]
-            if len(matches)!=1: raise WorkshopError(404,'ARTIFACT_NOT_FOUND','Authorized native result unavailable')
-            task_id = matches[0]['task_id']
+            if req_res_id is not None:
+                matches = [r for r in matches if r.get('result_id') == req_res_id]
+            if req_att_id is not None:
+                matches = [r for r in matches if r.get('attempt_id') == req_att_id]
+            if req_ver is not None and len(matches) > 1:
+                def _ver_matches(row, idx):
+                    candidates = {
+                        str(row.get('version') or '').strip(),
+                        str(row.get('revision') or '').strip(),
+                        str(row.get('combined_sha') or '').strip(),
+                        str(row.get('result_id') or '').strip(),
+                        f'v{idx + 1}',
+                        str(idx + 1),
+                    }
+                    candidates.discard('')
+                    return req_ver in candidates
+                matches = [r for idx, r in enumerate(matches) if _ver_matches(r, idx)]
+            if not matches:
+                raise WorkshopError(404,'ARTIFACT_NOT_FOUND','Authorized native result unavailable')
+            task_ids = {r.get('task_id') for r in matches if r.get('task_id')}
+            if len(task_ids) != 1:
+                raise WorkshopError(404,'ARTIFACT_NOT_FOUND','Authorized native result unavailable')
+            task_id = next(iter(task_ids))
             view,result,sid=self._candidate({'task_id':task_id,'session_id':payload.get('session_id')},identity)
-            if result.get('result_id') != matches[0].get('result_id'):
-                raise WorkshopError(409, 'CANDIDATE_NOT_ACCEPTED', 'Artifact belongs to a superseded attempt')
-            item={'output_ref':result['result_ref']}
+            if len(matches) > 1:
+                current_match = [r for r in matches if r.get('result_id') == result.get('result_id')]
+                if len(current_match) == 1:
+                    matched = current_match[0]
+                else:
+                    raise WorkshopError(404,'ARTIFACT_NOT_FOUND','Ambiguous artifact version; specify version or result_id')
+            else:
+                matched = matches[0]
+
+            is_historical = result.get('result_id') != matched.get('result_id')
+            if is_historical:
+                if matched.get('valid') is False or matched.get('verified') is False or matched.get('draft') is True:
+                    raise WorkshopError(409, 'CANDIDATE_NOT_ACCEPTED', 'Historical artifact draft is not accepted')
+                hist_ver = matched.get('version') or matched.get('revision') or matched.get('combined_sha') or matched.get('result_id')
+                hist_sha = matched.get('sha256') or matched.get('capsule_sha256')
+                if isinstance(hist_sha, str):
+                    hist_sha = hist_sha.strip().lower().removeprefix('sha256:')
+                if req_ver is not None:
+                    allowed_vers = {
+                        str(matched.get('version') or '').strip(),
+                        str(matched.get('revision') or '').strip(),
+                        str(matched.get('combined_sha') or '').strip(),
+                        str(matched.get('result_id') or '').strip(),
+                    }
+                    allowed_vers.discard('')
+                    if allowed_vers and req_ver not in allowed_vers:
+                        raise WorkshopError(409, 'ARTIFACT_VERSION_MISMATCH', 'Requested artifact version does not match historical record')
+                item = {
+                    'output_ref': out_ref,
+                    'result_id': matched.get('result_id'),
+                    'attempt_id': matched.get('attempt_id'),
+                    'historical': True,
+                    'superseded_by': result.get('result_id'),
+                }
+                if hist_ver is not None:
+                    item['version'] = str(hist_ver)
+                if isinstance(hist_sha, str) and re.fullmatch(r'[0-9a-f]{64}', hist_sha):
+                    item['sha256'] = hist_sha
+                if isinstance(matched.get('material_ref'), dict):
+                    item['material_ref'] = dict(matched['material_ref'])
+                hist_sha_commit = matched.get('combined_sha') or (matched.get('revision') if isinstance(matched.get('revision'), str) and re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', matched['revision']) else None)
+                if self.materials is not None and hist_sha_commit:
+                    hist_run_id = stable_id('native-delivery-run', list(self.workshop.scope), view['task_id'], matched.get('attempt_id'), hist_sha_commit, matched.get('result_id'))
+                    try:
+                        entries = self.materials.call('lookup', {'run_id': hist_run_id, 'session_id': sid}, identity).get('items', [])
+                    except Exception as exc:
+                        _translate_material_error(exc)
+                    found = [e for e in entries if e.get('output_ref') == out_ref]
+                    if len(found) == 1:
+                        item = {**found[0], 'historical': True, 'superseded_by': result.get('result_id')}
+                return {'task_id': task_id, 'session_id': sid, 'item': item}
+
+            item={'output_ref':result['result_ref'], 'result_id': result.get('result_id')}
+            if matched.get('capsule_sha256'):
+                item['sha256'] = matched['capsule_sha256']
+            if matched.get('version') or matched.get('revision'):
+                item['version'] = str(matched.get('version') or matched.get('revision'))
+            elif view.get('combined_sha'):
+                item['version'] = str(view['combined_sha'])
             if self.materials is not None:
                 run_id=stable_id('native-delivery-run',list(self.workshop.scope),view['task_id'],view['attempt_id'],view['combined_sha'],result['result_id'])
                 try:

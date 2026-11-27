@@ -171,7 +171,9 @@ class TerminationEvidenceTests(unittest.IsolatedAsyncioTestCase):
             async def wait(self):
                 return self.returncode
         proc = Exiting()
-        def denied(*args):
+        def denied(_pid, sig):
+            if sig == 0 and proc.returncode is not None:
+                raise ProcessLookupError('process group already exited')
             proc.returncode = 0
             raise PermissionError('signal denied during exit')
         bridge = ProcessBridge(asyncio.get_running_loop(), {}, lambda *args: True)

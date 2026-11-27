@@ -318,7 +318,56 @@ def native_admission_gate(store,event_id,session_id,input_owner,row,append,query
         raise NativeAcceptanceUnknown('native_acceptance_unknown') from exc
 
 
+_ACK_ONLY_TEXTS=frozenset({
+    '收到','收到。','收到!','收到！','已收到','已收到。','已收到！',
+    '好的，收到','好的,收到','好的收到','收到，正在处理','收到，处理中',
+    'ack','ack_only','received',
+})
+
+
+def _extract_payload_text(kind,payload):
+    if not isinstance(payload,str) or not payload.strip():return ''
+    if kind=='text':
+        try:obj=json.loads(payload)
+        except ValueError:return payload
+        if isinstance(obj,dict):
+            return obj.get('text','') if isinstance(obj.get('text'),str) else ''
+        return payload
+    if kind=='post':
+        try:obj=json.loads(payload)
+        except ValueError:return payload
+        if not isinstance(obj,dict):return payload
+        chunks=[]
+        def walk(node):
+            if isinstance(node,dict):
+                for k in ('title','text'):
+                    if isinstance(node.get(k),str):chunks.append(node[k])
+                for v in node.values():walk(v)
+            elif isinstance(node,list):
+                for item in node:walk(item)
+        walk(obj)
+        return ''.join(chunks)
+    return payload
+
+
+def _validate_final_slot_payload(kind,payload):
+    """Ensure final result slot never marks empty or ack-only payloads as delivered."""
+    if not isinstance(payload,str) or not payload.strip():
+        return 'empty_final_body','empty'
+    if kind in ('text','post'):
+        extracted=_extract_payload_text(kind,payload)
+        if not extracted.strip():
+            return 'empty_final_body','empty'
+        if kind=='text' and ' '.join(extracted.strip().split()).lower() in _ACK_ONLY_TEXTS:
+            return 'ack_only_not_final','ack'
+    return None,'final'
+
+
 async def deliver_once(store,turn,kind,payload,send,readback,*,fallback=None,slot='result'):
+    if slot=='result':
+        err_reason,delivery_kind=_validate_final_slot_payload(kind,payload)
+        if err_reason is not None:
+            return dict(status='failed',reason=err_reason,delivery_kind=delivery_kind,delivered=False)
     fingerprint=digest([kind,payload]);d=store.begin_delivery(turn,fingerprint,slot=slot)
     if d['status']=='delivered':return d
     if d['status'] in ('attempting','unknown','fallback_attempting','fallback_unknown'):
@@ -427,7 +476,11 @@ def register_tool(registry):
 
 def validate_plain(text):
     # Bounded diagnostics, never truncate/omit facts or invoke a second model.
-    issues=[];parts=re.split(r'\n\s*\n',text.strip())
+    issues=[]
+    if not isinstance(text,str) or not text.strip():
+        issues.append('empty')
+        return (text if isinstance(text,str) else ''),issues
+    parts=re.split(r'\n\s*\n',text.strip())
     if len(parts)>3:issues.append('paragraphs')
     if any(len(re.findall(r'[。！？.!?](?:\s|$|[^0-9])',p))>3 for p in parts):issues.append('sentences')
     if text.count('**')>2:issues.append('emphasis')

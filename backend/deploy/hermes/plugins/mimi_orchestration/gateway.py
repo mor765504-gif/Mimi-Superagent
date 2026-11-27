@@ -2,8 +2,12 @@
 import asyncio
 from contextlib import contextmanager, ExitStack
 from contextvars import ContextVar, copy_context
+import hashlib
+import hmac
+import inspect
 import json
 from pathlib import Path
+import re
 import uuid
 import os
 import time
@@ -26,6 +30,7 @@ METHODS = {
     'stop_task': _fields(request_id='string', task_id='string', expected_generation='integer', reason='string'),
     'resume_task': _fields(request_id='string', task_id='string', expected_revision='integer'),
     'status': _fields(task_ids='array'),
+    'list_tasks': _fields(),
 }
 # Public v1 schemas describe data, never trusted identity or execution secrets.
 RESULT_RULE = {
@@ -33,9 +38,10 @@ RESULT_RULE = {
     'description': 'Declared result condition. Only a registered host verifier can mark it verified; an unregistered name remains unverified.',
     'properties': {
         'kind': {'type': 'string', 'enum': ['artifact_contract', 'native_check', 'core_readback', 'c0_judgement']},
-        'name': {'type': 'string', 'minLength': 1, 'description': 'Registered verifier name. native_summary_equals is the built-in exact native text check.'},
+        'name': {'type': 'string', 'minLength': 1, 'description': 'Registered verifier name. native_summary_equals and artifact_contract are built-in host verifiers.'},
         'expected': {'type': 'string', 'description': 'Required for native_summary_equals: exact expected summary from one completed native child.'},
         'refs': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Nonsecret artifact, check or Core readback references needed by the named condition.'},
+        'expected_sha256': {'type': 'string', 'description': 'Optional expected lowercase SHA-256 hex digest for artifact_contract.'},
     }, 'required': ['kind', 'name'], 'additionalProperties': False,
 }
 NODE = {
@@ -49,6 +55,11 @@ NODE = {
         'resource_claims': {'type': 'object', 'minProperties': 1, 'additionalProperties': {'type': 'integer', 'minimum': 1},
                             'description': 'Map configured resource keys to positive units, e.g. {"workspace-slots":1}. The host owns actual capacities.'},
         'retry_policy_ref': {'type': 'string', 'description': 'Existing native retry policy reference; omit to inherit the current native policy. No extra retry loop.'},
+        'effect_class': {'type': 'string', 'enum': ['read_only', 'idempotent', 'safe_retry', 'effectful', 'external_write', 'side_effect', 'non_idempotent', 'unknown'],
+                         'description': 'Optional side-effect class controlling whether stranded auto-retry is permitted.'},
+        'fan_in_policy': {'type': 'string', 'enum': ['all', 'best_effort', 'partial', 'quorum'],
+                          'description': 'Optional multi-dependency fan-in policy.'},
+        'min_quorum': {'type': 'integer', 'minimum': 1, 'description': 'Optional minimum succeeded upstream count for quorum fan-in.'},
         'priority': {'type': 'integer', 'description': 'Optional scheduling priority; does not expand resource or tool authority.'},
         'deadline': {'type': 'number', 'description': 'Optional epoch timestamp deadline; preserved across restart/recovery and never extended.'},
         'parent_task_id': {'type': 'string', 'minLength': 1, 'description': 'Optional parent task_id or node_key in the same plan for task tree lineage.'},
@@ -63,8 +74,10 @@ EDGE = {
         'upstream': {'type': 'string', 'minLength': 1, 'description': 'A node_key in this plan or existing same-scope task_id.'},
         'downstream': {'type': 'string', 'minLength': 1, 'description': 'A new node_key in this plan that depends on upstream.'},
         'required_revision': {'type': 'integer', 'minimum': 1, 'description': 'Exact current upstream requirement revision. New tasks start at 1; use status before referencing an existing task.'},
-        'result_gate': {'type': 'string', 'enum': ['result_verified', 'result_available'],
-                        'description': 'result_verified is the default. Choose result_available only for an explicitly allowed draft dependency.'},
+        'result_gate': {'type': 'string', 'enum': ['result_verified', 'result_available', 'result_capsule'],
+                        'description': 'result_verified is the default. Use result_capsule to require verified ResultCapsule body/sha256, or result_available for an explicitly allowed draft dependency.'},
+        'fan_in_policy': {'type': 'string', 'enum': ['all', 'best_effort', 'partial', 'quorum'],
+                          'description': 'Optional edge fan-in policy override.'},
     }, 'required': ['upstream', 'downstream', 'required_revision'], 'additionalProperties': False,
 }
 METHODS['submit_plan']['nodes'].update(items=NODE, minItems=1, description='New tasks, accepted atomically with their dependency edges.')
@@ -90,7 +103,7 @@ for method, fields in METHODS.items():
             field.update(minimum=1, description='Task requirement revision observed by status; mismatch is a conflict.')
         elif key == 'expected_generation':
             field.update(minimum=0, description='Attempt generation observed by status; queued tasks use 0. Stop remains pending until native quiet is known.')
-METHODS['status']['task_ids']['description'] = 'Task IDs in the current trusted scope. [] returns no tasks; retain IDs from submit_plan.'
+METHODS['status']['task_ids']['description'] = 'Managed orchestration task IDs in the current trusted scope. [] returns no tasks; obtain IDs from submit_plan or mimi_list_tasks.'
 METHODS['append_context']['content_ref']['description'] = 'Existing context reference; adds information without changing the requirement revision or authority.'
 
 METHOD_DESCRIPTIONS = {
@@ -99,7 +112,8 @@ METHOD_DESCRIPTIONS = {
     'append_context': 'Add a durable logical context input to an existing task without expanding permissions or silently changing its goal. Delivery acknowledgement does not prove consumption.',
     'stop_task': 'Persist stop intent for the observed attempt generation and request native interruption. Do not claim stopped or free resources until status has native quiet evidence.',
     'resume_task': 'Record an explicit continuation decision at the current requirement revision after reconciliation permits it. Does not resurrect an old attempt or automatically repeat unknown external actions.',
-    'status': 'Read named tasks in the trusted current scope: requirements, attempts, input delivery/consumption, results, resources and notification states. Unknown is not idle or successful.',
+    'status': 'Read detailed state of named durable managed orchestration tasks (托管任务状态) in the trusted current scope: requirements, attempts, input delivery/consumption, results, resources and notifications. [] returns []; use mimi_list_tasks to discover task IDs. Distinct from user to-dos (get_tasks), schedule (get_schedule) and ephemeral todo_list. Unknown is not idle or successful.',
+    'list_tasks': 'List durable managed orchestration tasks (托管任务清单) in the current trusted scope via a read-only console snapshot, without needing prior task_ids. Distinct from user to-dos (get_tasks), timed schedule commitments (get_schedule), and your ephemeral session working checklist (todo_list). Pass returned task_id values to mimi_status for detailed attempt and delivery state.',
 }
 
 _TURN = ContextVar('mimi_orchestration_turn', default=None)
@@ -170,7 +184,12 @@ class HostPolicy:
         self.parents = {}
         self.runtime = None
         self.restore_tasks, self.restore_reasons, self.retry_after, self.restore_errors = {}, {}, {}, {}
-        self.verifiers = {'native_summary_equals': self._summary_equals}
+        self.delivered_notifications = []
+        self.capsules = {}
+        self.verifiers = {
+            'native_summary_equals': self._summary_equals,
+            'artifact_contract': self._artifact_contract,
+        }
 
     @staticmethod
     def _summary_equals(task, event):
@@ -180,6 +199,134 @@ class HostPolicy:
         return (rule.get('kind') == 'native_check' and isinstance(expected, str)
                 and len(rows) == 1 and rows[0].get('status') == 'completed'
                 and rows[0].get('summary') == expected)
+
+    @staticmethod
+    def _artifact_contract(task, event):
+        """Built-in artifact contract verifier: verifies real file existence + byte SHA-256 or verified capsule."""
+        rule = task.get('result_rule', {}) if isinstance(task, dict) else {}
+        if rule.get('kind') != 'artifact_contract':
+            return False
+        receipt = event.get('receipt') if isinstance(event, dict) and isinstance(event.get('receipt'), dict) else {}
+        rows = receipt.get('results') if isinstance(receipt.get('results'), list) else []
+        if rows and not all(isinstance(r, dict) and r.get('status') == 'completed' for r in rows):
+            return False
+        refs = rule.get('refs')
+        rule_sha = rule.get('expected_sha256') or rule.get('sha256')
+        base_dir_raw = (
+            task.get('cwd')
+            or (event.get('cwd') if isinstance(event, dict) else None)
+            or receipt.get('cwd')
+        )
+        base_dir = Path(base_dir_raw).resolve() if isinstance(base_dir_raw, str) and base_dir_raw.strip() else None
+
+        if isinstance(refs, list) and refs:
+            for ref in refs:
+                if not isinstance(ref, str) or not ref.strip():
+                    return False
+                raw_path = ref.strip()
+                expected_sha = None
+                if '@sha256:' in raw_path:
+                    raw_path, expected_sha = raw_path.rsplit('@sha256:', 1)
+                elif isinstance(rule_sha, str) and rule_sha.strip() and len(refs) == 1:
+                    expected_sha = rule_sha.strip()
+                if expected_sha is not None:
+                    expected_sha = expected_sha.strip().lower().removeprefix('sha256:')
+                    if not re.fullmatch(r'[0-9a-f]{64}', expected_sha):
+                        return False
+                candidate = Path(raw_path)
+                if not candidate.is_absolute():
+                    if base_dir is None:
+                        return False
+                    candidate = (base_dir / candidate).resolve()
+                    if base_dir not in candidate.parents and candidate != base_dir:
+                        return False
+                if not candidate.is_file():
+                    return False
+                data = candidate.read_bytes()
+                if expected_sha is not None:
+                    actual_sha = hashlib.sha256(data).hexdigest()
+                    if not hmac.compare_digest(actual_sha, expected_sha):
+                        return False
+                elif len(data) == 0:
+                    return False
+            return True
+
+        # No explicit file refs: require a verified non-empty ResultCapsule (exit 0 + empty stdout never passes).
+        from .runtime import ResultCapsuleError, extract_and_verify_result_capsule
+        try:
+            cap = extract_and_verify_result_capsule(event, require_capsule=True)
+        except ResultCapsuleError:
+            return False
+        if cap is None or not cap.get('body', '').strip():
+            return False
+        if isinstance(rule_sha, str) and rule_sha.strip():
+            norm_sha = rule_sha.strip().lower().removeprefix('sha256:')
+            if not re.fullmatch(r'[0-9a-f]{64}', norm_sha) or not hmac.compare_digest(cap['sha256'], norm_sha):
+                return False
+        return True
+
+    def read_result_capsule(self, result_ref, event=None):
+        reader = getattr(self.runner, '_mimi_capsule_reader', None)
+        if callable(reader):
+            return reader(result_ref, event)
+        if isinstance(result_ref, str) and result_ref in self.capsules:
+            return copy.deepcopy(self.capsules[result_ref])
+        return None
+
+    async def notify(self, payload):
+        """Host notification delivery callback wired into Runtime._execute(kind='notify')."""
+        from .runtime import _classify_notify_result, _is_ack_only_text
+        enriched = dict(payload or {})
+        body = None
+        is_repair = False
+        if self.runtime is not None and enriched.get('task_id'):
+            task = self.runtime.store.get('tasks', enriched['task_id'])
+            if isinstance(task, dict):
+                is_repair = bool(task.get('repair_needed')) and task.get('disposition') != 'SATISFIED'
+            res_id = enriched.get('result_id')
+            res = self.runtime.store.get('results', res_id) if res_id else None
+            if isinstance(res, dict):
+                for ev in self.runtime.store.all('events'):
+                    if ev.get('kind') == 'execution_finished' and ev.get('attempt_id') == res.get('attempt_id') and ev.get('receipt_id') == res.get('receipt_id'):
+                        cap = ev.get('result_capsule') if isinstance(ev.get('result_capsule'), dict) else None
+                        if cap and isinstance(cap.get('body'), str) and cap['body'].strip():
+                            body = cap['body']
+                            break
+                        rec = ev.get('receipt') if isinstance(ev.get('receipt'), dict) else {}
+                        rows = rec.get('results') if isinstance(rec.get('results'), list) else []
+                        summaries = [r.get('summary') for r in rows if isinstance(r, dict) and isinstance(r.get('summary'), str) and r.get('summary').strip()]
+                        if summaries:
+                            body = '\n'.join(summaries)
+                            break
+        if body is not None:
+            enriched['body'] = body
+        sink = getattr(self.runner, '_mimi_orchestration_notify', None)
+        if not callable(sink) and isinstance(self.config, dict) and callable(self.config.get('notify')):
+            sink = self.config['notify']
+        if callable(sink):
+            out = sink(enriched)
+            if inspect.isawaitable(out):
+                out = await out
+            return _classify_notify_result(out)
+        if not is_repair:
+            text_val = enriched.get('body') if isinstance(enriched.get('body'), str) else enriched.get('text')
+            if text_val is not None:
+                if not text_val.strip():
+                    return {'status': 'WAIT_NOTIFICATION', 'delivered': False, 'delivery_kind': 'empty', 'reason': 'empty_final_body'}
+                if _is_ack_only_text(text_val):
+                    return {'status': 'WAIT_NOTIFICATION', 'delivered': False, 'delivery_kind': 'ack', 'reason': 'ack_only_not_final'}
+        record = {
+            'action_id': enriched.get('action_id'),
+            'task_id': enriched.get('task_id'),
+            'result_id': enriched.get('result_id'),
+            'delivery_kind': 'repair' if is_repair else 'final',
+            'delivered': True,
+            'delivered_at': time.time(),
+        }
+        if body is not None:
+            record['body'] = body
+        self.delivered_notifications.append(record)
+        return {'status': 'DONE', 'delivered': True, 'delivery_kind': record['delivery_kind'], 'body': body}
 
     def authorize_context(self, turn, agent):
         ref = getattr(turn, 'ui26_turn_ref', None)
@@ -588,8 +735,15 @@ class GatewayService:
     async def command(self, method, args, turn, agent):
         if method not in METHODS or not isinstance(args, dict) or set(args) != set(METHODS[method]):
             return rejected(args if isinstance(args, dict) else {}, 'INVALID_ARGUMENTS')
+        owner_state = (
+            self.runtime.wake_owner_state()
+            if hasattr(self.runtime, 'wake_owner_state')
+            else 'UNAVAILABLE_NO_OWNER'
+        )
         if self.closed or (not self.accepting and method in ('submit_plan', 'resume_task')):
-            return rejected(args, 'CAPABILITY_UNAVAILABLE:intake_disabled')
+            res = rejected(args, 'CAPABILITY_UNAVAILABLE:intake_disabled')
+            res['wake_owner_state'] = owner_state
+            return res
         # The trusted host resolves scope/authorization from the actual native turn, not tool JSON.
         try:
             ctx = await asyncio.to_thread(self.policy.authorize_context, turn, agent)
@@ -599,7 +753,19 @@ class GatewayService:
             return rejected(args, 'SCOPE_MISMATCH')
         ctx = {k: ctx[k] for k in ('principal_ref', 'scope_ref', 'origin_event_id', 'ui26_turn_ref') if k in ctx}
         ctx['writer_epoch'] = self.runtime.writer_epoch
-        return getattr(self.runtime, method)(ctx, **args)
+        if method == 'list_tasks':
+            snap = self.runtime.console_snapshot(ctx=ctx)
+            return {**snap, 'tasks': snap['task_tree'], 'count': len(snap['task_tree'])}
+        from .contracts import ContractError
+        try:
+            res = getattr(self.runtime, method)(ctx, **args)
+            if method != 'status' and isinstance(res, dict) and 'wake_owner_state' not in res:
+                res = dict(res, wake_owner_state=owner_state)
+                if owner_state != 'ACTIVE' and res.get('outcome') == 'ACCEPTED' and not res.get('waiting_reason'):
+                    res['waiting_reason'] = 'WAKE_OWNER_UNAVAILABLE'
+            return res
+        except ContractError as exc:
+            return rejected(args, str(exc))
 
     async def close(self):
         self.accepting = False
@@ -607,19 +773,47 @@ class GatewayService:
         self.closed = True
 
 
+def _runner_dead(runtime):
+    if runtime is None:
+        return True
+    if getattr(runtime, '_closed', False):
+        return True
+    runner = getattr(runtime, '_runner', None)
+    return runner is not None and runner.done()
+
+
 def capabilities(runner):
     service = getattr(runner, '_mimi_orchestration', None)
-    return {'enabled': service is not None and not service.closed,
-            'accepting': bool(service and service.accepting and not service.closed),
-            'waiting_reason': getattr(runner, '_mimi_orchestration_reason', None),
+    runtime = getattr(service, 'runtime', None) if service is not None else None
+    dead = _runner_dead(runtime) if service is not None else True
+    owner_state = (
+        runtime.wake_owner_state()
+        if runtime is not None and hasattr(runtime, 'wake_owner_state')
+        else 'UNAVAILABLE_NO_OWNER'
+    )
+    waiting_reason = getattr(runner, '_mimi_orchestration_reason', None)
+    if waiting_reason is None and service is not None and not service.closed:
+        if dead:
+            waiting_reason = 'RUNTIME_RUNNER_DEAD'
+        elif owner_state != 'ACTIVE':
+            waiting_reason = 'WAKE_OWNER_UNAVAILABLE'
+    healthy = service is not None and not service.closed and not dead
+    return {'enabled': healthy,
+            'accepting': bool(healthy and service.accepting),
+            'wake_owner_state': owner_state,
+            'waiting_reason': waiting_reason,
             'provider_verified': False, 'live_gateway_verified': False}
 
 
 async def start_gateway(runner):
     """Host startup hook; policy is installed by the authorized embedding host."""
     previous = getattr(runner, '_mimi_orchestration', None)
-    if previous is not None and not previous.closed:
+    if previous is not None and not previous.closed and not _runner_dead(getattr(previous, 'runtime', None)):
         return capabilities(runner)
+    if previous is not None and not previous.closed and _runner_dead(getattr(previous, 'runtime', None)):
+        previous.accepting = False
+        previous.closed = True
+        runner._mimi_orchestration = None
     # Use the same profile-local configuration source as the native gateway.
     from hermes_cli.config import load_config_readonly
     config = load_config_readonly().get('mimi_orchestration', {})
@@ -630,11 +824,13 @@ async def start_gateway(runner):
     from .runtime import Runtime
     from .native_executor import NativeExecutor
     from .native_bridge import HermesNativeBridge
-    host_db = getattr(runner._session_db, '_db', runner._session_db)
+    session_db = getattr(runner, '_session_db', None)
+    host_db = getattr(session_db, '_db', session_db)
     if host_db is None or getattr(host_db, '_conn', None) is None:
         runner._mimi_orchestration_reason = 'CAPABILITY_UNAVAILABLE:host_database'
         return capabilities(runner)
-    policy = previous.policy if previous is not None else HostPolicy(runner, config, host_db)
+    prev_policy = getattr(previous, 'policy', None) if previous is not None else None
+    policy = prev_policy if prev_policy is not None else HostPolicy(runner, config, host_db)
     runner._mimi_orchestration_policy = policy
     loop = asyncio.get_running_loop()
     store = Store(host_db._conn, lock=host_db._lock)
@@ -645,6 +841,7 @@ async def start_gateway(runner):
         runner._mimi_native_bridge = bridge
     runtime = Runtime(store, None, writer_epoch=epoch, resolve_binding=policy.resolve_binding,
                       verifiers=getattr(policy, 'verifiers', None), notify=getattr(policy, 'notify', None),
+                      capsule_reader=getattr(policy, 'read_result_capsule', None),
                       quiet_hours=config.get('quiet_hours'),
                       recovery_cooldown=config.get('recovery_cooldown', 0.5),
                       max_zero_progress_retries=config.get('max_zero_progress_retries', 3))

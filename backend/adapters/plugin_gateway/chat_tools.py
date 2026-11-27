@@ -144,7 +144,15 @@ class PluginChatToolBridge:
                 or "revoked" in entry.projection_flags
             )
             is_incompatible = (not entry.compatible) or ("incompatible" in entry.projection_flags)
-            healthy_probe = entry.runtime_state == "ready" and bool(entry.probe_observed_at)
+            is_empty_catalog = (
+                entry.runtime_state == "degraded"
+                and bool(entry.probe_observed_at)
+                and entry.last_error is None
+                and len(entry.capabilities) == 0
+                and not is_revoked
+                and not is_incompatible
+            )
+            healthy_probe = (entry.runtime_state == "ready" or is_empty_catalog) and bool(entry.probe_observed_at)
 
             grants_by_key, saw_expired = self._active_grants_for_entry(
                 entry,
@@ -154,7 +162,7 @@ class PluginChatToolBridge:
 
             live_matched_caps: list[tuple[CatalogCapabilityEntry, CapabilityGrant]] = []
             for cap in entry.capabilities:
-                live_cap = self.gateway.inventory.get_capability(*cap.raw_key())
+                live_cap = self.gateway.inventory.get_capability(*cap.raw_key(), plugin_id=entry.plugin_id)
                 if live_cap is None or live_cap.plugin_id != entry.plugin_id:
                     continue
                 if live_cap.generation != entry.generation:
@@ -214,7 +222,9 @@ class PluginChatToolBridge:
                 reasons.append("disabled")
             elif not auth_enabled:
                 reasons.append("reauth_required")
-            if entry.runtime_state == "stopped":
+            if is_empty_catalog:
+                reasons.append("empty_catalog")
+            elif entry.runtime_state == "stopped":
                 reasons.append("stopped")
             elif entry.runtime_state != "ready":
                 reasons.append(entry.runtime_state)
@@ -226,7 +236,14 @@ class PluginChatToolBridge:
                 reasons.append("no_callable_capabilities")
 
             primary_reason = reasons[0] if reasons else "unavailable"
-            uncallable_summary.append({
+            err_code: str | None = None
+            last_error_dict: dict[str, Any] | None = None
+            if isinstance(entry.last_error, Mapping):
+                last_error_dict = dict(entry.last_error)
+                raw_code = entry.last_error.get("code")
+                if isinstance(raw_code, str) and raw_code.strip():
+                    err_code = raw_code
+            unc_entry: dict[str, Any] = {
                 "plugin_id": entry.plugin_id,
                 "runtime_kind": entry.runtime_kind,
                 "package_state": entry.package_state,
@@ -241,7 +258,12 @@ class PluginChatToolBridge:
                     f"Plugin {entry.plugin_id!r} is not callable "
                     f"({', '.join(reasons)}; runtime_state={entry.runtime_state})."
                 ),
-            })
+            }
+            if err_code is not None:
+                unc_entry["error_code"] = err_code
+            if last_error_dict is not None:
+                unc_entry["last_error"] = last_error_dict
+            uncallable_summary.append(unc_entry)
 
         return self._sanitize({
             "contract_version": CONTRACT_VERSION,
@@ -336,7 +358,12 @@ class PluginChatToolBridge:
         resolved_server = eff_server or entry.raw_server_id
         if resolved_provider != entry.raw_provider_id or resolved_server != entry.raw_server_id:
             # Verify against live capability entry if provider/server differ from plugin defaults
-            cap = self.gateway.inventory.get_capability(resolved_provider, resolved_server, eff_tool)
+            cap = self.gateway.inventory.get_capability(
+                resolved_provider,
+                resolved_server,
+                eff_tool,
+                plugin_id=entry.plugin_id,
+            )
             if cap is None or cap.plugin_id != entry.plugin_id:
                 raise PluginContractError(
                     "E_GRANT_DENIED",

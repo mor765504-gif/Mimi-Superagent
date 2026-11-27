@@ -2,7 +2,7 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:7c6feb8a-86a4-57be-88be-885451741fe5",
+  "serialNumber": "urn:uuid:0f6bd23f-12b1-5eec-8a3f-5b68dad0d978",
   "version": 1,
   "metadata": {
     "timestamp": "2026-11-27T00:00:00Z",
@@ -31,7 +31,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "212f7630eb6b778d4e258449aeaff07cdff8a8873e5735883115770dd8ff6187"
+          "content": "0fe0fb656c61710615fd362c605c088686942fd231c447c2c9ea8f9ab1ff97fd"
         }
       ],
       "properties": [
@@ -53,11 +53,11 @@
         },
         {
           "name": "mimi:plugin_gateway_tree_sha256",
-          "value": "34c37fe45521df877205f065e4c1b133cbb4b51a36ddc39d29a7615fec7395a2"
+          "value": "537238932779ba42c750a67e80399df9f033290b074ddde6a336a3dd465d7a55"
         },
         {
           "name": "mimi:covered_file_count",
-          "value": "92"
+          "value": "93"
         },
         {
           "name": "mimi:external_runtime_npm_dependencies",
@@ -307,7 +307,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "34c37fe45521df877205f065e4c1b133cbb4b51a36ddc39d29a7615fec7395a2"
+          "content": "537238932779ba42c750a67e80399df9f033290b074ddde6a336a3dd465d7a55"
         }
       ],
       "properties": [
@@ -333,7 +333,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "26a81c43c175eca7e1fddd9a9c5a4a07fcd9034ec3453f594bfc1bd053a61bb8"
+          "content": "d3faa051c6c8e5fe0fca165b726660dceff15e5a16070664b4c4f02838f9c87d"
         }
       ],
       "properties": [
@@ -347,7 +347,41 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "1812"
+          "value": "2128"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/chat_tools.py",
+      "name": "adapters/plugin_gateway/chat_tools.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/chat_tools.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cd381853626642123ccc947979689c5f7ecb52bf97f730fc8a2d50dfeb562fe1"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/chat_tools.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "23497"
         }
       ]
     },
@@ -741,7 +775,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "156753a7001bcf8ad43c81a2ef3e7604979075ba64ab3b44f9e84efb73a1eef8"
+          "content": "29506aa0aad89d654d903dd1ccb02b515848877512614990d51f9dfeb6efdd4a"
         }
       ],
       "properties": [
@@ -755,7 +789,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "112998"
+          "value": "133811"
         }
       ]
     },
@@ -775,7 +809,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "39b5303d5db8ca5a9005ab7d640808f359fa8571423e5af5ad8f507fcece696f"
+          "content": "87a0e99f602f9909f868a7c2f78f6d0cc13ea3a753b1343d33da69cdb25c9e19"
         }
       ],
       "properties": [
@@ -789,7 +823,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "14712"
+          "value": "16766"
         }
       ]
     },
@@ -911,7 +945,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "0875f795a3c2e7f77b7636e9ee350c5d095685f1af08b31d9f164a88da20e6df"
+          "content": "d0c1c542cd03c7d232905cbb33d286db6bccccdb00baf374d40b0c826e613787"
         }
       ],
       "properties": [
@@ -925,7 +959,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "52200"
+          "value": "53534"
         }
       ]
     },
@@ -979,7 +1013,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "5fc6bd66feb71e2c75f3f136aaf3386d039a060c39aea753c297726f2e244ef1"
+          "content": "35d39ef68e568f3d3ae510a84a53b6df2e2d90c73728e72e875c72e051228a41"
         }
       ],
       "properties": [
@@ -993,7 +1027,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "29666"
+          "value": "30587"
         }
       ]
     },
@@ -1013,7 +1047,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "ccb9d4881f4efe2a1555a44df1b872889d9277bc938b17a503033b7c9c892085"
+          "content": "e6df63bdd2fc0995805d71bcd39b8361a1a90a281f2c097489ed0ab6be5e10dd"
         }
       ],
       "properties": [
@@ -1027,7 +1061,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "32924"
+          "value": "36585"
         }
       ]
     },
@@ -1149,7 +1183,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "a291d746af86dd25af24ead97113dcc48c56934c87783079ec0277d8d0aa6830"
+          "content": "bea1bf3fa485b05cb1f28764941c64b35ff3d73b095f3000685742ff377d455c"
         }
       ],
       "properties": [
@@ -1163,7 +1197,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "47336"
+          "value": "49271"
         }
       ]
     },
@@ -1217,7 +1251,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "fb31a973294ccb4da71bafe8c434ddf24f6564ae53c9af007e85e0995014d6f5"
+          "content": "236ac3bc4aa8c6584dcd4efdbc3d77fc783ebce23bed05f282c445ce948da2f2"
         }
       ],
       "properties": [
@@ -1231,7 +1265,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "24337"
+          "value": "26063"
         }
       ]
     },
@@ -1489,7 +1523,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "6877a4a32e44e9121a06192267d03f44b7731582810aca68b192bc2faf1c4899"
+          "content": "f59536a13bc86282a3fa3d85c9b7983c1eac4f770503584618df125e7f7e2348"
         }
       ],
       "properties": [
@@ -1503,7 +1537,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "9974"
+          "value": "10576"
         }
       ]
     },
@@ -1523,7 +1557,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "5d05dfc3f5808ba62cdeca2515115a291888d91684c1a38d00341cd154181650"
+          "content": "123551dbd8336d010902abafddc8b42b97bd8984249b729447d4c745d1fd2eab"
         }
       ],
       "properties": [
@@ -1537,7 +1571,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "53096"
+          "value": "114941"
         }
       ]
     },
@@ -1557,7 +1591,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "181563de85a0c69922f7ff75c9efa361452eff1751773af5a14d1d35879af02b"
+          "content": "d5ff35560c3dabd245bc8124714d0b1846ad8f38ce0810383dc3f8159701332e"
         }
       ],
       "properties": [
@@ -1571,7 +1605,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "5608"
+          "value": "6215"
         }
       ]
     },
@@ -4206,6 +4240,7 @@
         "pkg:workspace/installer",
         "pkg:workspace/market",
         "file:adapters/plugin_gateway/__init__.py",
+        "file:adapters/plugin_gateway/chat_tools.py",
         "file:adapters/plugin_gateway/cli_surface.py",
         "file:adapters/plugin_gateway/contracts/__init__.py",
         "file:adapters/plugin_gateway/contracts/authority.py",

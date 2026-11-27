@@ -1104,17 +1104,54 @@ class CredentialBroker:
 
         req = Request(url, data=body, headers=out_headers, method=method.upper())
 
+        dispatched = False
         try:
             # Mark dispatched immediately before network I/O (rejects if revoked in the meantime!)
             self.revocation_fence.mark_dispatched(call_handle.call_id)
+            dispatched = True
             if on_before_transport is not None:
                 on_before_transport(call_handle.call_id)
             opener = http_opener or _default_http_open
             status_code, resp_headers, raw_body = opener(req, timeout)
-        except PluginContractError:
+        except PluginContractError as exc:
+            if dispatched and (
+                (mutating and exc.code in ("E_UNKNOWN_SIDE_EFFECT", "E_DEADLINE", "E_TRANSPORT_FAILURE", "E_CANCELLED"))
+                or (call_handle.fenced and exc.code in ("E_CANCELLED", "E_UNKNOWN_SIDE_EFFECT"))
+            ):
+                rec = self.revocation_fence.finalize_unknown(
+                    call_handle.call_id,
+                    reason=call_handle.fence_reason or exc.code,
+                )
+                raise PluginContractError(
+                    "E_UNKNOWN_SIDE_EFFECT",
+                    f"Mutating HTTP call outcome is UNKNOWN after dispatch ({exc.code}); requires reconciliation",
+                    details={
+                        "call_id": call_handle.call_id,
+                        "reconciliation_id": rec.record_id if rec is not None else None,
+                        "status": "unknown",
+                        "rollback_claimed": False,
+                        "cause": exc.code,
+                    },
+                ) from exc
             self.revocation_fence.abort_call(call_handle.call_id)
             raise
         except Exception as exc:
+            if dispatched and mutating:
+                rec = self.revocation_fence.finalize_unknown(
+                    call_handle.call_id,
+                    reason=call_handle.fence_reason or type(exc).__name__,
+                )
+                raise PluginContractError(
+                    "E_UNKNOWN_SIDE_EFFECT",
+                    f"Mutating HTTP transport failed after dispatch; outcome is UNKNOWN and requires reconciliation: {self.sanitize_text(str(exc))}",
+                    details={
+                        "call_id": call_handle.call_id,
+                        "reconciliation_id": rec.record_id if rec is not None else None,
+                        "status": "unknown",
+                        "rollback_claimed": False,
+                        "error_type": type(exc).__name__,
+                    },
+                ) from exc
             self.revocation_fence.abort_call(call_handle.call_id)
             raise PluginContractError(
                 "E_TRANSPORT_FAILURE",

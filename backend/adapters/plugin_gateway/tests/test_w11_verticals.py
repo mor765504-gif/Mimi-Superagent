@@ -794,8 +794,8 @@ class P18CrossHostRunnerTests(unittest.TestCase):
         task_id = "cross-host-p18-01"
 
         # Inject a canary secret into parent process env to prove W04 Cordis sandbox scrubs it!
-        prev_secret = os.environ.get("ASSISTHUB_W11_CANARY_SECRET")
-        os.environ["ASSISTHUB_W11_CANARY_SECRET"] = "CANARY_SECRET_SHOULD_BE_SCRUBBED"
+        prev_secret = os.environ.get("ASSISTHUB_LEGACY_API_TOKEN")
+        os.environ["ASSISTHUB_LEGACY_API_TOKEN"] = "test-canary-scrubbed-by-cordis"
         try:
             # --- Step 1: Run Host A (real stdio Blueprint MCP), interrupt BEFORE Host B ---
             runner1 = CrossHostTaskRunner(
@@ -846,9 +846,9 @@ class P18CrossHostRunnerTests(unittest.TestCase):
             )
         finally:
             if prev_secret is None:
-                os.environ.pop("ASSISTHUB_W11_CANARY_SECRET", None)
+                os.environ.pop("ASSISTHUB_LEGACY_API_TOKEN", None)
             else:
-                os.environ["ASSISTHUB_W11_CANARY_SECRET"] = prev_secret
+                os.environ["ASSISTHUB_LEGACY_API_TOKEN"] = prev_secret
 
         # Host A was NOT re-executed across resume!
         self.assertEqual(completed["host_a_effect_count"], 1)

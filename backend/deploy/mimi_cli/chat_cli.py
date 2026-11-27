@@ -524,6 +524,32 @@ def _core_tool_executor(state_root: Path | None):
     return execute
 
 
+def _default_core_tool_defs(state_root: Path | None) -> list[dict]:
+    """Best-effort discovery of live reviewed Core tool schemas for standalone CLI turns."""
+    if state_root is None:
+        return []
+    root = Path(state_root).expanduser()
+    if not (root / 'authority' / 'native-binding.json').is_file() or not (root / 'core.sock').exists():
+        return []
+    try:
+        from . import backend_ops
+        client = backend_ops._client(str(root))
+        allowed = sorted(backend_ops._available(client))
+        return [
+            {
+                'type': 'function',
+                'function': {
+                    'name': name,
+                    'description': f'Authorized Mimi Core tool: {name}',
+                    'parameters': {'type': 'object', 'properties': {}},
+                },
+            }
+            for name in allowed
+        ]
+    except Exception:
+        return []
+
+
 def _default_privacy_hook(*, privacy_mode: str = 'auto', authority_check=None, env: dict | None = None):
     """Attach the real W05 SEAM-01 gateway when requested or provisioned; never bypass on explicit demand."""
     if privacy_mode == 'passthrough':
@@ -1304,7 +1330,7 @@ class StandaloneChatRuntime:
             self.usage_callback = None
         self.model_caller = model_caller or _http_model_caller
         self.tool_executor = tool_executor or _core_tool_executor(self.state_root)
-        self.tools = list(tools) if tools else []
+        self.tools = list(tools) if tools is not None else _default_core_tool_defs(self.state_root)
 
         self.store = SessionStore(self.state_root) if self.state_root is not None else None
         self.config_data = self._load_product_config()

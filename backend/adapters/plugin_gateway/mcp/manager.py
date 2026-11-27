@@ -575,6 +575,14 @@ class CanonicalMcpManager:
                 pass
         return status
 
+    def is_connected(self, owner_key: OwnerKey) -> bool:
+        """Return True if the owning transport for `owner_key` is already connected."""
+        entry = self._get_entry(owner_key)
+        with entry.lock:
+            if entry.config.transport == "external":
+                return entry.runtime_state == "ready"
+            return entry.transport is not None and entry.transport.is_connected
+
     def refresh_inventory(
         self,
         owner_key: OwnerKey,
@@ -586,12 +594,30 @@ class CanonicalMcpManager:
         """Re-fetch tools and resources on the live connection (e.g. after `tools/list_changed`)."""
         entry = self._get_entry(owner_key)
         with entry.lock:
-            tools, resources = self._sync_inventory_unlocked(
-                entry,
-                timeout_s=timeout_s,
-                cancel_token=cancel_token,
-                invocation_context=invocation_context,
-            )
+            try:
+                tools, resources = self._sync_inventory_unlocked(
+                    entry,
+                    timeout_s=timeout_s,
+                    cancel_token=cancel_token,
+                    invocation_context=invocation_context,
+                )
+            except PluginContractError as exc:
+                entry.last_error = exc.to_dict()
+                if exc.code in ("E_AUTH_REQUIRED", "E_AUTH_EXPIRED"):
+                    target_state = "auth_required"
+                elif exc.code in ("E_TRANSPORT_FAILURE", "E_DEADLINE", "E_OS_ISOLATION_UNAVAILABLE"):
+                    target_state = "failed"
+                else:
+                    target_state = "degraded"
+                self._transition_state(entry, target_state)
+                self._emit_status(entry)
+                raise
+            except Exception as exc:
+                wrapped = PluginContractError("E_TRANSPORT_FAILURE", f"Failed to refresh MCP inventory: {exc}")
+                entry.last_error = wrapped.to_dict()
+                self._transition_state(entry, "failed")
+                self._emit_status(entry)
+                raise wrapped from exc
             self._evaluate_and_set_readiness_unlocked(entry, healthy_probe=True)
         self._emit_status(entry)
         if self._on_inventory_change is not None:

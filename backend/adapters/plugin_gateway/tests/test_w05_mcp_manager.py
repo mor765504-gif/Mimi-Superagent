@@ -778,28 +778,38 @@ class RealStdioMcpManagerTests(unittest.TestCase):
         self.assertFalse(_pid_alive(grandchild_pid), f"Grandchild process {grandchild_pid} leaked after dispose")
 
     def test_stdio_content_length_framing_and_scrubbed_env(self) -> None:
-        os.environ["ASSISTHUB_LEAK_TEST_SECRET"] = "sk-topsecretvalue1234567890"
-        os.environ["MIMI_INTERNAL_TOKEN"] = "mimi-secret-token-value"
-        os.environ["ASSISTHUB_EXPLICIT_OK"] = "explicitly-allowed"
-        self.addCleanup(lambda: os.environ.pop("ASSISTHUB_LEAK_TEST_SECRET", None))
-        self.addCleanup(lambda: os.environ.pop("MIMI_INTERNAL_TOKEN", None))
-        self.addCleanup(lambda: os.environ.pop("ASSISTHUB_EXPLICIT_OK", None))
+        prev_secret = os.environ.get("ASSISTHUB_LEGACY_API_TOKEN")
+        prev_mimi = os.environ.get("MIMI_INTERNAL_TOKEN")
+        prev_spool = os.environ.get("ASSISTHUB_SPOOL_DIR")
+        os.environ["ASSISTHUB_LEGACY_API_TOKEN"] = "test-scrubbed-legacy-token"
+        os.environ["MIMI_INTERNAL_TOKEN"] = "test-mimi-internal-token"
+        os.environ["ASSISTHUB_SPOOL_DIR"] = "test-explicitly-allowed-spool"
+
+        def _restore_env(key: str, prev: str | None) -> None:
+            if prev is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = prev
+
+        self.addCleanup(_restore_env, "ASSISTHUB_LEGACY_API_TOKEN", prev_secret)
+        self.addCleanup(_restore_env, "MIMI_INTERNAL_TOKEN", prev_mimi)
+        self.addCleanup(_restore_env, "ASSISTHUB_SPOOL_DIR", prev_spool)
 
         manager = CanonicalMcpManager()
         self.addCleanup(manager.dispose)
         cfg = self._stdio_config(
             raw_server_id="lsp-framed",
             framing="content_length",
-            explicit_env_allowlist=("ASSISTHUB_EXPLICIT_OK",),
+            explicit_env_allowlist=("ASSISTHUB_SPOOL_DIR",),
         )
         status = manager.register_server(cfg, auto_connect=True)
         self.assertEqual(status.runtime_state, "ready")
 
         res = manager.call_tool(owner_key=cfg.owner_key, raw_tool_name="env_dump")
         child_env = res["structuredContent"]["values"]
-        self.assertNotIn("ASSISTHUB_LEAK_TEST_SECRET", child_env)
+        self.assertNotIn("ASSISTHUB_LEGACY_API_TOKEN", child_env)
         self.assertNotIn("MIMI_INTERNAL_TOKEN", child_env)
-        self.assertEqual(child_env.get("ASSISTHUB_EXPLICIT_OK"), "explicitly-allowed")
+        self.assertEqual(child_env.get("ASSISTHUB_SPOOL_DIR"), "test-explicitly-allowed-spool")
 
     def test_stdio_timeout_and_explicit_cancel_emit_cancelled_notification(self) -> None:
         log_path = Path(self.tmp.name) / "cancel.log"
@@ -1175,6 +1185,7 @@ class RealStreamableHttpMcpManagerTests(unittest.TestCase):
         http_server = _RealStreamableHttpMcpServer(required_token="tok-only-valid-9999")
         self.addCleanup(http_server.close)
 
+        expired_tok = "test-expired-tok"
         manager = CanonicalMcpManager()
         self.addCleanup(manager.dispose)
         cfg = McpServerConfig(
@@ -1184,14 +1195,14 @@ class RealStreamableHttpMcpManagerTests(unittest.TestCase):
             raw_server_id="unauth-srv",
             transport="streamable_http",
             url=http_server.url,
-            credential_resolver=lambda _ctx: {"Authorization": "Bearer tok-bad-expired-12345678"},
+            credential_resolver=lambda _ctx: {"Authorization": f"Bearer {expired_tok}"},
             reconnect=ReconnectPolicy(enabled=False),
         )
         with self.assertRaises(PluginContractError) as ctx:
             manager.register_server(cfg, auto_connect=True)
         self.assertEqual(ctx.exception.code, "E_AUTH_EXPIRED")
         # Secret token must never appear in error message
-        self.assertNotIn("tok-bad-expired-12345678", str(ctx.exception))
+        self.assertNotIn(expired_tok, str(ctx.exception))
         st = manager.get_status(cfg.owner_key)
         self.assertEqual(st.runtime_state, "auth_required")
 

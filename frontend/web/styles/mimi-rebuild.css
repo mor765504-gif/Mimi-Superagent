@@ -1696,7 +1696,6 @@ body {
 }
 
 .enterprise-surface button:not(.ghost):not(.iconbtn) {
-  min-height: 34px;
   padding: 0 14px;
   border-radius: 999px;
   border: 1px solid var(--line);
@@ -1704,6 +1703,14 @@ body {
   color: var(--ink);
   font-size: 13px;
   font-weight: 600;
+}
+
+.enterprise-surface button:not(.ghost):not(.iconbtn):not([style*="height"]) {
+  min-height: 34px;
+}
+
+.enterprise-surface #workspace-bar button:not(.ghost):not(.iconbtn) {
+  min-height: 0;
 }
 
 .enterprise-surface button:not(.ghost):not(.iconbtn):hover:not(:disabled) {

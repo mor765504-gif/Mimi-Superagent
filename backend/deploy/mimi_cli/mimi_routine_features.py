@@ -205,7 +205,10 @@ class RoutineFeatures:
                 hook.job_ids = {job_id}
                 try:
                     hook.tick()
-                except (PermissionError, RoutineError) as error:
+                except RoutineError as error:
+                    if error.code in ('JOB_DELETED', 'INVALID_SOURCE', 'SOURCE_ERROR') or error.status == 404:
+                        deferred.append(job_id)
+                        continue
                     identity = self._services['ui26.routine_identity'](self.producer_selector)
                     binding = self._services['routines_guard'].bindings.get(('hermes', job_id))
                     revoked = (not isinstance(identity, dict) or identity.get('authenticated') is not True or
@@ -213,9 +216,25 @@ class RoutineFeatures:
                          (binding.get('profile') and binding['profile'] != identity.get('profile')) or
                          (binding.get('seat_id') and binding['seat_id'] not in (identity.get('allowed_seats') or ())) or
                          (binding.get('session_id') and binding['session_id'] not in (identity.get('allowed_sessions') or ())))))
-                    if binding is None or not revoked or (isinstance(error, RoutineError) and error.code not in ('AUTH_REQUIRED','ROUTINE_FORBIDDEN')):
+                    if binding is None or not revoked or error.code not in ('AUTH_REQUIRED', 'ROUTINE_FORBIDDEN'):
                         raise
                     deferred.append(job_id)
+                except PermissionError:
+                    identity = self._services['ui26.routine_identity'](self.producer_selector)
+                    binding = self._services['routines_guard'].bindings.get(('hermes', job_id))
+                    revoked = (not isinstance(identity, dict) or identity.get('authenticated') is not True or
+                        (binding is not None and (identity.get('principal') not in binding.get('principals', ()) or
+                         (binding.get('profile') and binding['profile'] != identity.get('profile')) or
+                         (binding.get('seat_id') and binding['seat_id'] not in (identity.get('allowed_seats') or ())) or
+                         (binding.get('session_id') and binding['session_id'] not in (identity.get('allowed_sessions') or ())))))
+                    if binding is None or not revoked:
+                        raise
+                    deferred.append(job_id)
+                except Exception as error:
+                    if getattr(error, 'status', None) == 404 or getattr(error, 'code', None) == 404:
+                        deferred.append(job_id)
+                        continue
+                    raise
         finally:
             hook.job_ids = original
         return deferred

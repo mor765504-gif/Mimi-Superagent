@@ -67,6 +67,7 @@ CONFIG_KEYS = {
     "ASSISTHUB_WECOM_GROUP_WEBHOOK_URL": "Private WeCom group webhook URL (secret; value stays outside Git).",
     "ASSISTHUB_AI_DAILY_BACKEND": "AI daily notification backend selector: lark or wecom.",
     "ASSISTHUB_AI_DAILY_WECOM_FORMAT": "AI daily WeCom payload format selector; contains no credentials.",
+    "ASSISTHUB_SEARCH_MEDIA_TOOLS": "Host-controlled toggle enabling media discovery/resolution tools on the search_evidence MCP server; no secrets.",
 }
 
 # ---- sources ---------------------------------------------------------------

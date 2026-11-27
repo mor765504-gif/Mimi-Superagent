@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
 import hashlib
@@ -54,6 +55,28 @@ PAIRED_WORKFLOW_NAMES: tuple[str, ...] = (
 )
 
 PINNED_HERMES_COMMIT = "c07501ec411b5364e5b12b7258c25a6a4c758545"
+
+REQUIRED_CONVERGENCE_MOODLE_PACKAGE = "parse5"
+
+REQUIRED_PAYLOAD_CLOSURE_TARGETS: tuple[str, ...] = (
+    "deploy/hermes/patch_hermes_v17r_reliability.py",
+    "deploy/hermes/plugins/mimi_media_evidence/__init__.py",
+    "deploy/hermes/plugins/mimi_media_evidence/plugin.yaml",
+    "deploy/hermes/plugins/mimi_media_evidence/projector.py",
+    "adapters/search_evidence/__init__.py",
+    "adapters/search_evidence/cache.py",
+    "adapters/search_evidence/evidence.py",
+    "adapters/search_evidence/extract.py",
+    "adapters/search_evidence/host_web.py",
+    "adapters/search_evidence/image_ranking.py",
+    "adapters/search_evidence/mcp_server.py",
+    "adapters/search_evidence/occurrence.py",
+    "adapters/search_evidence/ranking.py",
+    "adapters/search_evidence/ref_binding.py",
+    "adapters/search_evidence/service.py",
+    "adapters/search_evidence/providers/__init__.py",
+    "engineering/parallel_control/runners.py",
+)
 
 EXPECTED_PAIRED_PATH_MAPPING: dict[str, str] = {
     "backend": ".",
@@ -838,7 +861,369 @@ def verify_workflow_targets_on_disk(
                 }
             )
 
+    # Verify `--prefix <dir>` npm package/lockfiles and Moodle `parse5` CI provisioning
+    moodle_npm_ci_found = False
+    for npm_cmd in summary["npm_commands"]:
+        prefix_match = re.search(r"--prefix\s+([^\s\"';|]+)", npm_cmd)
+        if prefix_match:
+            prefix_rel = prefix_match.group(1).strip()
+            if not prefix_rel.startswith("$"):
+                if _resolve_checkout_file(root, f"{prefix_rel}/package.json") is None:
+                    missing.append(
+                        {
+                            "workflow": wf_file,
+                            "kind": "npm_prefix_package_missing",
+                            "target": f"{prefix_rel}/package.json",
+                        }
+                    )
+                if npm_cmd.startswith("npm ci") and _resolve_checkout_file(root, f"{prefix_rel}/package-lock.json") is None:
+                    missing.append(
+                        {
+                            "workflow": wf_file,
+                            "kind": "npm_prefix_lock_missing",
+                            "target": f"{prefix_rel}/package-lock.json",
+                        }
+                    )
+                if npm_cmd.startswith("npm ci") and prefix_rel == "attendance/moodle":
+                    moodle_npm_ci_found = True
+
+    if wf_file == "convergence-tests.yml":
+        if not moodle_npm_ci_found:
+            missing.append(
+                {
+                    "workflow": wf_file,
+                    "kind": "moodle_npm_ci_missing",
+                    "target": "npm ci --prefix attendance/moodle",
+                }
+            )
+        moodle_lock = _resolve_checkout_file(root, "attendance/moodle/package-lock.json")
+        if moodle_lock is not None:
+            try:
+                lock_obj = json.loads(moodle_lock.read_text(encoding="utf-8"))
+                packages_map = lock_obj.get("packages") if isinstance(lock_obj, dict) else None
+                parse5_entry = (
+                    packages_map.get(f"node_modules/{REQUIRED_CONVERGENCE_MOODLE_PACKAGE}")
+                    if isinstance(packages_map, dict)
+                    else None
+                )
+                if not isinstance(parse5_entry, dict) or not parse5_entry.get("version"):
+                    missing.append(
+                        {
+                            "workflow": wf_file,
+                            "kind": "moodle_parse5_lock_missing",
+                            "target": f"attendance/moodle/package-lock.json:node_modules/{REQUIRED_CONVERGENCE_MOODLE_PACKAGE}",
+                        }
+                    )
+            except (OSError, ValueError):
+                missing.append(
+                    {
+                        "workflow": wf_file,
+                        "kind": "moodle_parse5_lock_invalid",
+                        "target": "attendance/moodle/package-lock.json",
+                    }
+                )
+
     return missing
+
+
+def _is_canonical_source_checkout(checkout_root: Path) -> bool:
+    root = Path(checkout_root)
+    if (root / "backend" / ".github" / "workflows").is_dir():
+        return False
+    if (root / "core" / "assisthub_core").is_dir() and not (root / "backend").exists():
+        return True
+    lock_path = root / "sources.lock.json"
+    if lock_path.is_file() and not lock_path.is_symlink():
+        try:
+            data = json.loads(lock_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("canonical"), dict):
+                return data["canonical"].get("layout") == "canonical"
+        except (OSError, ValueError):
+            pass
+    return False
+
+
+def audit_canonical_symlink_hygiene(source_root: Path) -> dict[str, Any]:
+    """Verify canonical checkouts do not retain temporary `frontend/.local/backend`
+    or any unexpected symlinks inside `frontend/.local`.
+    """
+    src = Path(source_root).resolve()
+    violations: list[str] = []
+    if _is_canonical_source_checkout(src):
+        fe_local = src / "frontend" / ".local"
+        if fe_local.is_symlink():
+            violations.append("frontend/.local")
+        elif fe_local.is_dir():
+            backend_link = fe_local / "backend"
+            if backend_link.exists() or backend_link.is_symlink():
+                violations.append("frontend/.local/backend")
+            for entry in sorted(fe_local.iterdir()):
+                rel = entry.relative_to(src).as_posix()
+                if entry.is_symlink() and rel not in violations:
+                    violations.append(rel)
+    return {
+        "ok": len(violations) == 0,
+        "is_canonical": _is_canonical_source_checkout(src),
+        "violations": violations,
+    }
+
+
+@contextmanager
+def temporary_frontend_backend_link(checkout_root: Path):
+    """Scoped temporary `frontend/.local/backend` symlink helper for disposable trees.
+    Fails closed if `frontend/.local` or `frontend/.local/backend` already exists as a
+    user file or unexpected link, and strictly cleans up on exit even on exceptions.
+    """
+    root = Path(checkout_root).resolve()
+    fe_dir = root / "frontend"
+    if not fe_dir.is_dir() or fe_dir.is_symlink():
+        raise ValueError(f"frontend_directory_missing_or_symlink:{fe_dir}")
+    local_dir = fe_dir / ".local"
+    if local_dir.is_symlink() or (local_dir.exists() and not local_dir.is_dir()):
+        raise ValueError(f"preserving_existing_path:{local_dir}")
+    link_path = local_dir / "backend"
+    if link_path.exists() or link_path.is_symlink():
+        raise ValueError(f"preserving_existing_backend_link:{link_path}")
+
+    created_local_dir = not local_dir.exists()
+    if created_local_dir:
+        local_dir.mkdir(mode=0o700)
+    target = (root / "backend") if (root / "backend").is_dir() else root
+    link_path.symlink_to(target, target_is_directory=True)
+    try:
+        yield link_path
+    finally:
+        if link_path.is_symlink() or link_path.exists():
+            link_path.unlink(missing_ok=True)
+        if created_local_dir and local_dir.is_dir() and not local_dir.is_symlink():
+            try:
+                if not any(local_dir.iterdir()):
+                    local_dir.rmdir()
+            except OSError:
+                pass
+
+
+def _resolve_internal_module_in_checkout(backend_base: Path, mod_name: str) -> str | None:
+    parts = mod_name.split(".")
+    for prefix_dir in (backend_base, backend_base / "core"):
+        cand_pkg = prefix_dir.joinpath(*parts, "__init__.py")
+        if cand_pkg.is_file() and not cand_pkg.is_symlink():
+            return cand_pkg.relative_to(backend_base).as_posix()
+        cand_mod = prefix_dir.joinpath(*parts[:-1], f"{parts[-1]}.py") if parts else None
+        if cand_mod is not None and cand_mod.is_file() and not cand_mod.is_symlink():
+            return cand_mod.relative_to(backend_base).as_posix()
+    return None
+
+
+def _eval_payload_tuple_expr(node: ast.AST, env: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
+    """Evaluate static string-tuple expressions in deploy/mimi_cli/payload.py without executing relative imports."""
+    if isinstance(node, ast.Name) and node.id in env:
+        return env[node.id]
+    if isinstance(node, (ast.Tuple, ast.List)):
+        items: list[str] = []
+        for elt in node.elts:
+            if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                items.append(elt.value)
+            elif isinstance(elt, ast.Starred):
+                items.extend(_eval_payload_tuple_expr(elt.value, env))
+        return tuple(items)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _eval_payload_tuple_expr(node.left, env) + _eval_payload_tuple_expr(node.right, env)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("tuple", "list") and len(node.args) == 1:
+        return _eval_payload_tuple_expr(node.args[0], env)
+    return ()
+
+
+def _read_payload_tuples(payload_file: Path) -> dict[str, tuple[str, ...]]:
+    """Parse top-level tuple/list assignments from deploy/mimi_cli/payload.py via AST."""
+    tree = ast.parse(payload_file.read_text(encoding="utf-8"), filename=str(payload_file))
+    env: dict[str, tuple[str, ...]] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign):
+            val = _eval_payload_tuple_expr(stmt.value, env)
+            for tgt in stmt.targets:
+                if isinstance(tgt, ast.Name):
+                    env[tgt.id] = val
+    return env
+
+
+def audit_payload_closure(
+    source_root: Path,
+    *,
+    host_platform: str | None = None,
+) -> dict[str, Any]:
+    """Verify `deploy/mimi_cli/payload.py` covers `mimi_media_evidence`,
+    `adapters/search_evidence/*`, `engineering/parallel_control/runners.py`,
+    all `ProductRuntime` plugin directories, and top-level internal Python imports.
+    """
+    src = Path(source_root).resolve()
+    plat = host_platform or detect_host_platform()
+    sha = resolve_git_sha(src)
+    backend_base = (src / "backend") if (src / "backend" / "deploy" / "mimi_cli" / "payload.py").is_file() else src
+    payload_file = backend_base / "deploy" / "mimi_cli" / "payload.py"
+    if not payload_file.is_file() or payload_file.is_symlink():
+        receipt = make_receipt(
+            status="FAIL",
+            stage="payload_closure_audit",
+            command=f"v17m_ci_audit.py payload-closure --source-root {src}",
+            exit_code=1,
+            sha=sha,
+            platform_id=plat,
+            blocker_class="PAYLOAD_FILE_MISSING",
+            suspected_class="PRODUCT_DEFECT",
+            expected="Readable deploy/mimi_cli/payload.py",
+            actual=f"Missing or symlink: {payload_file}",
+        )
+        return {"ok": False, "receipt": receipt}
+
+    payload_vars = _read_payload_tuples(payload_file)
+    shipped_set: set[str] = set(payload_vars.get("DISTRIBUTION_FILES", ()))
+    shipped_set.update(f"deploy/mimi_cli/{name}" for name in payload_vars.get("CLI_FILES", ()))
+    shipped_set.update(f"deploy/hermes/plugins/mimi_memory/{name}" for name in payload_vars.get("PLUGIN_FILES", ()))
+
+    missing_required_paths: list[str] = []
+    for req_rel in REQUIRED_PAYLOAD_CLOSURE_TARGETS:
+        disk_file = backend_base / req_rel
+        if disk_file.is_file() and not disk_file.is_symlink() and req_rel not in shipped_set:
+            missing_required_paths.append(req_rel)
+
+    missing_product_runtime_plugins: list[dict[str, Any]] = []
+    pr_file = backend_base / "deploy" / "mimi_cli" / "mimi_product_runtime.py"
+    referenced_plugins: list[str] = []
+    if pr_file.is_file() and not pr_file.is_symlink():
+        pr_text = pr_file.read_text(encoding="utf-8")
+        pr_match = re.search(r"for\s+plugin\s+in\s*\(([^)]+)\)\s*:", pr_text)
+        if pr_match:
+            referenced_plugins = re.findall(r"""['"]([^'"]+)['"]""", pr_match.group(1))
+        for plugin_name in referenced_plugins:
+            plugin_dir = backend_base / "deploy" / "hermes" / "plugins" / plugin_name
+            if not plugin_dir.is_dir():
+                continue
+            plugin_files = sorted(
+                p.relative_to(backend_base).as_posix()
+                for p in plugin_dir.rglob("*")
+                if (
+                    p.is_file()
+                    and not p.is_symlink()
+                    and "__pycache__" not in p.parts
+                    and "tests" not in p.parts
+                    and p.name != "C0_WIRING_NOTE.md"
+                    and p.name != "live_prototype.py"
+                )
+            )
+            omitted_files = [pf for pf in plugin_files if pf not in shipped_set]
+            if omitted_files:
+                missing_product_runtime_plugins.append(
+                    {"plugin": plugin_name, "missing_files": omitted_files}
+                )
+
+    internal_prefixes = ("assisthub_core", "adapters", "deploy", "engineering")
+    missing_top_level_imports: list[dict[str, Any]] = []
+    missing_lazy_imports: list[dict[str, Any]] = []
+
+    scan_py_paths = set(shipped_set)
+    for item in missing_product_runtime_plugins:
+        for mf in item["missing_files"]:
+            scan_py_paths.add(mf)
+
+    for rel in sorted(scan_py_paths):
+        if not rel.endswith(".py"):
+            continue
+        py_file = backend_base / rel
+        if not py_file.is_file() or py_file.is_symlink():
+            continue
+        try:
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=rel)
+        except (OSError, SyntaxError):
+            continue
+
+        pkg_parts = list(PurePosixPath(rel).with_suffix("").parts)
+        base_pkg = pkg_parts[:-1]
+        if len(base_pkg) >= 2 and base_pkg[0] == "core" and base_pkg[1] == "assisthub_core":
+            base_pkg = base_pkg[1:]
+
+        def _extract_import_names(stmt: ast.AST) -> list[tuple[int, str]]:
+            found: list[tuple[int, str]] = []
+            if isinstance(stmt, ast.Import):
+                for alias in stmt.names:
+                    found.append((stmt.lineno, alias.name))
+            elif isinstance(stmt, ast.ImportFrom):
+                if stmt.level and stmt.level > 0:
+                    up = stmt.level - 1
+                    anchor = base_pkg[: len(base_pkg) - up] if up <= len(base_pkg) else []
+                    if stmt.module:
+                        full = ".".join(anchor + [stmt.module])
+                        found.append((stmt.lineno, full))
+                        for alias in stmt.names:
+                            if alias.name != "*":
+                                found.append((stmt.lineno, f"{full}.{alias.name}"))
+                    else:
+                        for alias in stmt.names:
+                            if alias.name != "*":
+                                found.append((stmt.lineno, ".".join(anchor + [alias.name])))
+                elif stmt.module:
+                    found.append((stmt.lineno, stmt.module))
+            return found
+
+        top_stmt_ids = {id(stmt) for stmt in tree.body}
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            is_top_level = id(node) in top_stmt_ids
+            for lineno, mod_name in _extract_import_names(node):
+                if mod_name.split(".")[0] not in internal_prefixes:
+                    continue
+                resolved_rel = _resolve_internal_module_in_checkout(backend_base, mod_name)
+                if resolved_rel is not None and resolved_rel not in shipped_set:
+                    rec = {
+                        "importer": rel,
+                        "line": lineno,
+                        "imported_module": mod_name,
+                        "resolved_path": resolved_rel,
+                    }
+                    if is_top_level:
+                        missing_top_level_imports.append(rec)
+                    else:
+                        missing_lazy_imports.append(rec)
+
+    ok = not (missing_required_paths or missing_product_runtime_plugins or missing_top_level_imports)
+    receipt = make_receipt(
+        status="PASS" if ok else "FAIL",
+        stage="payload_closure_audit",
+        command=f"v17m_ci_audit.py payload-closure --source-root {src}",
+        exit_code=0 if ok else 1,
+        sha=sha,
+        platform_id=plat,
+        blocker_class=None if ok else "PAYLOAD_CLOSURE_INCOMPLETE",
+        suspected_class=None if ok else "PRODUCT_DEFECT",
+        expected="payload.py includes mimi_media_evidence, adapters/search_evidence, engineering/parallel_control/runners.py, and all top-level internal imports",
+        actual=(
+            f"Verified {len(shipped_set)} payload paths with complete ProductRuntime plugin and top-level import closure"
+            if ok
+            else (
+                f"Missing required={len(missing_required_paths)}, "
+                f"missing_plugins={len(missing_product_runtime_plugins)}, "
+                f"missing_top_level_imports={len(missing_top_level_imports)}"
+            )
+        ),
+        details={
+            "shipped_paths_count": len(shipped_set),
+            "referenced_product_runtime_plugins": referenced_plugins,
+            "missing_required_paths": missing_required_paths,
+            "missing_product_runtime_plugins": missing_product_runtime_plugins,
+            "missing_top_level_imports": missing_top_level_imports,
+            "missing_lazy_imports": missing_lazy_imports,
+        },
+    )
+    return {
+        "ok": ok,
+        "shipped_paths_count": len(shipped_set),
+        "missing_required_paths": missing_required_paths,
+        "missing_product_runtime_plugins": missing_product_runtime_plugins,
+        "missing_top_level_imports": missing_top_level_imports,
+        "missing_lazy_imports": missing_lazy_imports,
+        "receipt": receipt,
+    }
 
 
 def audit_workflows(
@@ -847,6 +1232,7 @@ def audit_workflows(
     paired_root: Path | None = None,
     host_platform: str | None = None,
     verify_paired_pytest_files: bool = True,
+    check_payload_closure: bool = False,
 ) -> dict[str, Any]:
     src = Path(source_root).resolve()
     plat = host_platform or detect_host_platform()
@@ -855,6 +1241,17 @@ def audit_workflows(
     source_workflows: dict[str, Any] = {}
     errors: list[dict[str, Any]] = []
     job_receipts: list[dict[str, Any]] = []
+
+    symlink_hygiene = audit_canonical_symlink_hygiene(src)
+    if not symlink_hygiene["ok"]:
+        for v_path in symlink_hygiene["violations"]:
+            errors.append(
+                {
+                    "workflow": "canonical-worktree",
+                    "kind": "canonical_symlink_leak",
+                    "target": v_path,
+                }
+            )
 
     for wf_name in SOURCE_WORKFLOW_NAMES:
         wf_path = src / ".github" / "workflows" / wf_name
@@ -980,7 +1377,29 @@ def audit_workflows(
                     )
                 )
 
+    payload_closure: dict[str, Any] | None = None
+    if check_payload_closure:
+        payload_closure = audit_payload_closure(src, host_platform=plat)
+        if not payload_closure["ok"]:
+            errors.append(
+                {
+                    "workflow": "public-extract.yml",
+                    "kind": "payload_closure_incomplete",
+                    "target": ",".join(payload_closure["missing_required_paths"]) or "top_level_imports",
+                }
+            )
+
     overall_ok = len(errors) == 0
+    if overall_ok:
+        wf_blocker: str | None = None
+    elif any("parse_error" in e["kind"] for e in errors):
+        wf_blocker = "WORKFLOW_PARSE_ERROR"
+    elif all(e["kind"] == "canonical_symlink_leak" for e in errors):
+        wf_blocker = "CANONICAL_TEMP_SYMLINK_LEAK"
+    elif all(e["kind"] == "payload_closure_incomplete" for e in errors):
+        wf_blocker = "PAYLOAD_CLOSURE_INCOMPLETE"
+    else:
+        wf_blocker = "WORKFLOW_TARGET_MISSING"
     receipt = make_receipt(
         status="PASS" if overall_ok else "FAIL",
         stage="workflow_audit",
@@ -988,22 +1407,26 @@ def audit_workflows(
         exit_code=0 if overall_ok else 1,
         sha=src_sha,
         platform_id=plat,
-        blocker_class=None if overall_ok else ("WORKFLOW_PARSE_ERROR" if any("parse_error" in e["kind"] for e in errors) else "WORKFLOW_TARGET_MISSING"),
+        blocker_class=wf_blocker,
         suspected_class=None if overall_ok else "PRODUCT_DEFECT",
         expected="All audited workflow files parse cleanly and reference existing repository scripts/suites",
         actual="All workflow definitions and referenced targets verified" if overall_ok else f"{len(errors)} workflow error(s) detected",
-        details={"errors": errors},
+        details={"errors": errors, "symlink_hygiene": symlink_hygiene},
     )
-    return {
+    out_report: dict[str, Any] = {
         "ok": overall_ok,
         "source_sha": src_sha,
         "platform": plat,
         "source_workflows": source_workflows,
         "paired_workflows": paired_workflows,
+        "symlink_hygiene": symlink_hygiene,
         "errors": errors,
         "job_receipts": job_receipts,
         "receipt": receipt,
     }
+    if payload_closure is not None:
+        out_report["payload_closure"] = payload_closure
+    return out_report
 
 
 # ---------------------------------------------------------------------------
@@ -1168,8 +1591,16 @@ def _walk_tree_entries(
                 continue
             if skip_private_prefixes and any(f"{rel_d}/".startswith(priv) for priv in CANONICAL_PRIVATE_PREFIXES):
                 continue
-            if d == ".local" and rel_d == "frontend/.local" and allow_frontend_backend_link:
-                kept_dirs.append(d)
+            if d == ".local" and rel_d == "frontend/.local":
+                if allow_frontend_backend_link:
+                    kept_dirs.append(d)
+                else:
+                    if d_path.is_symlink():
+                        symlink_errors.append(rel_d)
+                    elif d_path.is_dir():
+                        stale_link = d_path / "backend"
+                        if stale_link.exists() or stale_link.is_symlink():
+                            symlink_errors.append("frontend/.local/backend")
                 continue
             if d in EPHEMERAL_DIR_NAMES:
                 continue
@@ -2612,6 +3043,82 @@ def build_clean_release_pythonpath(source_root: Path = REPO_ROOT, *, ambient_pyt
     return os.pathsep.join(base_entries)
 
 
+def provision_isolated_moodle_parse5(
+    source_root: Path,
+    temp_dir: Path,
+    *,
+    env: dict[str, str] | None = None,
+    timeout: int = 120,
+) -> dict[str, Any]:
+    """Provision locked `attendance/moodle` `parse5` dependency in an isolated
+    `temp_dir` outside `source_root` and emit a read-only ESM `--import` hook.
+    Leaves `source_root` completely untouched (zero untracked `node_modules`).
+    """
+    src = Path(source_root).resolve()
+    moodle_src = src / "attendance" / "moodle"
+    pkg_json = moodle_src / "package.json"
+    pkg_lock = moodle_src / "package-lock.json"
+    if not pkg_json.is_file() or not pkg_lock.is_file():
+        raise ValueError("moodle_package_or_lock_missing")
+
+    moodle_tmp = Path(temp_dir).resolve() / "moodle_deps"
+    if moodle_tmp == src or moodle_tmp.is_relative_to(src):
+        raise ValueError("isolated_moodle_temp_overlaps_source_root")
+    moodle_tmp.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(pkg_json, moodle_tmp / "package.json")
+    shutil.copy2(pkg_lock, moodle_tmp / "package-lock.json")
+
+    run_env = dict(os.environ if env is None else env)
+    proc = subprocess.run(
+        ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", str(moodle_tmp)],
+        cwd=moodle_tmp,
+        env=run_env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return {
+            "ok": False,
+            "exit_code": proc.returncode,
+            "stderr": proc.stderr.strip(),
+            "node_options": None,
+        }
+
+    parse5_entry = moodle_tmp / "node_modules" / REQUIRED_CONVERGENCE_MOODLE_PACKAGE / "dist" / "index.js"
+    if not parse5_entry.is_file():
+        return {
+            "ok": False,
+            "exit_code": 1,
+            "stderr": f"missing_provisioned_entry:{parse5_entry}",
+            "node_options": None,
+        }
+
+    resolver_mjs = moodle_tmp / "resolve_hook.mjs"
+    resolver_mjs.write_text(
+        "import { register } from 'node:module';\n"
+        f"const PARSE5_URL = {json.dumps(parse5_entry.as_uri())};\n"
+        "const loaderCode = `\n"
+        "export async function resolve(specifier, context, nextResolve) {\n"
+        f"  if (specifier === {json.dumps(REQUIRED_CONVERGENCE_MOODLE_PACKAGE)}) {{\n"
+        "    return { url: ${JSON.stringify(PARSE5_URL)}, shortCircuit: true };\n"
+        "  }\n"
+        "  return nextResolve(specifier, context);\n"
+        "}\n"
+        "`;\n"
+        "register('data:text/javascript,' + encodeURIComponent(loaderCode));\n",
+        encoding="utf-8",
+    )
+    return {
+        "ok": True,
+        "exit_code": 0,
+        "parse5_entry": str(parse5_entry),
+        "node_options": f"--import={resolver_mjs.as_uri()}",
+    }
+
+
 def run_local_ci_suite(
     suite_kind: str,
     *,
@@ -2646,50 +3153,103 @@ def run_local_ci_suite(
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["TMPDIR"] = "/private/tmp" if Path("/private/tmp").is_dir() else tempfile.gettempdir()
 
-    if suite_kind == "release":
-        env["PYTHONPATH"] = build_clean_release_pythonpath(src)
-        cmd = [py_exe, "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*release*.py", "-v"]
-    elif suite_kind == "extract":
-        env["PYTHONPATH"] = os.pathsep.join((str(src / "core"), str(src)))
-        cmd = [py_exe, "-B", "-m", "unittest", "deploy/mimi_cli/tests/test_public_extract.py", "-v"]
-    elif suite_kind == "engineering":
-        env["PYTHONPATH"] = os.pathsep.join((str(src), str(src / "core")))
-        cmd = [py_exe, "-B", ".github/scripts/run_required_tests.py", "engineering/parallel_control/tests"]
-    elif suite_kind == "smoke-fixture":
-        env["PYTHONPATH"] = build_clean_release_pythonpath(src)
-        cmd = [py_exe, "-B", "tools/smoke_fixture.py"]
-    else:
-        raise ValueError(f"unsupported_local_ci_suite:{suite_kind}")
+    moodle_tmp_holder: tempfile.TemporaryDirectory[str] | None = None
+    try:
+        if suite_kind == "release":
+            env["PYTHONPATH"] = build_clean_release_pythonpath(src)
+            cmd = [py_exe, "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*release*.py", "-v"]
+        elif suite_kind == "extract":
+            env["PYTHONPATH"] = os.pathsep.join((str(src / "core"), str(src)))
+            cmd = [py_exe, "-B", "-m", "unittest", "deploy/mimi_cli/tests/test_public_extract.py", "-v"]
+        elif suite_kind == "engineering":
+            env["PYTHONPATH"] = os.pathsep.join((str(src), str(src / "core")))
+            cmd = [py_exe, "-B", ".github/scripts/run_required_tests.py", "engineering/parallel_control/tests"]
+        elif suite_kind == "smoke-fixture":
+            env["PYTHONPATH"] = build_clean_release_pythonpath(src)
+            cmd = [py_exe, "-B", "tools/smoke_fixture.py"]
+        elif suite_kind == "convergence-core":
+            env["PYTHONPATH"] = os.pathsep.join((str(src), str(src / "core"), str(src / "frontend")))
+            if not (src / "attendance" / "moodle" / "node_modules" / REQUIRED_CONVERGENCE_MOODLE_PACKAGE).is_dir():
+                moodle_tmp_holder = tempfile.TemporaryDirectory(prefix="w07-moodle-deps-", dir=env["TMPDIR"])
+                prov = provision_isolated_moodle_parse5(src, Path(moodle_tmp_holder.name), env=env)
+                if not prov["ok"]:
+                    receipt = make_receipt(
+                        status="FAIL",
+                        stage="local_ci:convergence-core",
+                        command="npm ci --ignore-scripts --prefix <isolated_moodle>",
+                        exit_code=prov["exit_code"],
+                        sha=sha,
+                        platform_id=plat,
+                        blocker_class="MOODLE_PARSE5_PROVISION_FAILED",
+                        suspected_class="ENVIRONMENT",
+                        expected="Provision locked parse5 for StudentDeadlineEntryCompositionTest",
+                        actual=str(prov.get("stderr") or "npm ci failed"),
+                    )
+                    return {"ok": False, "exit_code": prov["exit_code"], "receipt": receipt}
+                existing_node_opts = env.get("NODE_OPTIONS", "").strip()
+                env["NODE_OPTIONS"] = (
+                    f"{existing_node_opts} {prov['node_options']}".strip()
+                    if existing_node_opts
+                    else str(prov["node_options"])
+                )
+            cmd = [
+                py_exe,
+                "-B",
+                "-m",
+                "unittest",
+                "-v",
+                "core.tests.test_config_keys",
+                "core.tests.test_student_deadline_wiring",
+            ]
+        else:
+            raise ValueError(f"unsupported_local_ci_suite:{suite_kind}")
 
-    proc = subprocess.run(
-        cmd,
-        cwd=src,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-    )
-    ok = proc.returncode == 0
+        proc = subprocess.run(
+            cmd,
+            cwd=src,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+    finally:
+        if moodle_tmp_holder is not None:
+            moodle_tmp_holder.cleanup()
+
+    hygiene = audit_canonical_symlink_hygiene(src)
+    ok = proc.returncode == 0 and hygiene["ok"]
     combined = (proc.stdout + "\n" + proc.stderr).strip()
     tail_lines = "\n".join(combined.splitlines()[-20:])
+    if not hygiene["ok"]:
+        tail_lines = f"{tail_lines}\ncanonical_symlink_leak:{hygiene['violations']}".strip()
+    blocker = (
+        None
+        if ok
+        else (
+            "CANONICAL_TEMP_SYMLINK_LEAK"
+            if proc.returncode == 0 and not hygiene["ok"]
+            else f"LOCAL_CI_{suite_kind.upper().replace('-', '_')}_FAILED"
+        )
+    )
     receipt = make_receipt(
         status="PASS" if ok else "FAIL",
         stage=f"local_ci:{suite_kind}",
         command=shlex.join(cmd),
-        exit_code=proc.returncode,
+        exit_code=proc.returncode if proc.returncode != 0 else (0 if ok else 1),
         sha=sha,
         platform_id=plat,
-        blocker_class=None if ok else f"LOCAL_CI_{suite_kind.upper().replace('-', '_')}_FAILED",
+        blocker_class=blocker,
         suspected_class=None if ok else "PRODUCT_DEFECT",
-        expected=f"Suite {suite_kind} exits 0",
+        expected=f"Suite {suite_kind} exits 0 with clean canonical symlink hygiene",
         actual=tail_lines,
     )
     return {
         "ok": ok,
         "exit_code": proc.returncode,
         "output_tail": tail_lines,
+        "symlink_hygiene": hygiene,
         "receipt": receipt,
     }
 
@@ -2715,7 +3275,12 @@ def main(argv: list[str] | None = None) -> int:
     p_wf = sub.add_parser("workflows", help="Parse and audit canonical & optional paired workflows")
     p_wf.add_argument("--source-root", type=Path, default=REPO_ROOT)
     p_wf.add_argument("--paired-root", type=Path, default=None)
+    p_wf.add_argument("--check-payload-closure", action="store_true")
     p_wf.add_argument("--output", type=Path, default=None)
+
+    p_pay = sub.add_parser("payload-closure", help="Audit payload.py plugin, search_evidence, and parallel_control/runners closure")
+    p_pay.add_argument("--source-root", type=Path, default=REPO_ROOT)
+    p_pay.add_argument("--output", type=Path, default=None)
 
     p_pair = sub.add_parser("paired-verify", help="Verify paired Mimi-Superagent lock, exclusions, overlays, workflows & SHA-256 parity")
     p_pair.add_argument("--source-root", type=Path, default=REPO_ROOT)
@@ -2735,14 +3300,27 @@ def main(argv: list[str] | None = None) -> int:
     p_pre.add_argument("--output", type=Path, default=None)
 
     p_ci = sub.add_parser("run-local-ci", help="Execute a local CI suite with clean PYTHONPATH and emit receipt")
-    p_ci.add_argument("--suite", choices=("release", "extract", "engineering", "smoke-fixture", "installed-student"), required=True)
+    p_ci.add_argument(
+        "--suite",
+        choices=("release", "extract", "engineering", "smoke-fixture", "installed-student", "convergence-core"),
+        required=True,
+    )
     p_ci.add_argument("--source-root", type=Path, default=REPO_ROOT)
     p_ci.add_argument("--output", type=Path, default=None)
 
     args = parser.parse_args(argv)
 
     if args.subcommand == "workflows":
-        res = audit_workflows(args.source_root, paired_root=args.paired_root)
+        res = audit_workflows(
+            args.source_root,
+            paired_root=args.paired_root,
+            check_payload_closure=args.check_payload_closure,
+        )
+        _write_json_output(args.output, res)
+        return 0 if res["ok"] else 1
+
+    if args.subcommand == "payload-closure":
+        res = audit_payload_closure(args.source_root)
         _write_json_output(args.output, res)
         return 0 if res["ok"] else 1
 

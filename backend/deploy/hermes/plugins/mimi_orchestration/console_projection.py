@@ -27,6 +27,7 @@ FAILURE_REPAIR_KINDS = frozenset({
     'invalid_priority', 'executor_required_input_unsupported', 'executor_preflight_failed',
     'deadline_exceeded', 'zero_progress_limit_exceeded', 'result_capsule_invalid',
     'required_input_unconsumed', 'terminal_result_unresolved', 'premature_stop', 'stranded',
+    'provider_failed', 'effect_class_blocks_auto_retry',
 })
 
 
@@ -190,7 +191,7 @@ def _extract_activity(task, attempt=None, task_events=()):
         tool = stored_act['tool'][:120]
     if observed_at is None and isinstance(stored_act.get('observed_at'), (int, float)):
         observed_at = stored_act['observed_at']
-    active = bool(attempt and not quiet and phase in ('RESERVED', 'BOUND', 'STARTING', 'RUNNING', 'STOPPING'))
+    active = bool(attempt and not quiet and phase in ('RESERVED', 'BOUND', 'STARTING', 'RUNNING', 'STOPPING', 'TERMINAL'))
     if not any((kind, summary, tool, phase, attempt_id)):
         return None
     return {
@@ -401,15 +402,16 @@ def project_native_console(*, tasks, attempts, events, results, repo_id=None, re
             'log_refs': log_refs,
             'result_links': result_links,
         }
-        if not attempt.get('quiet') and attempt.get('phase') in ('RESERVED', 'BOUND', 'STARTING', 'RUNNING', 'STOPPING', 'RECONCILING', 'UNKNOWN'):
+        if not attempt.get('quiet') and attempt.get('phase') in ('RESERVED', 'BOUND', 'STARTING', 'RUNNING', 'STOPPING', 'RECONCILING', 'UNKNOWN', 'TERMINAL'):
             seat_key = seat or 'UNKNOWN'
             seat_counts[seat_key] = seat_counts.get(seat_key, 0) + 1
+            worker_state = 'AWAITING_QUIET' if attempt.get('phase') == 'TERMINAL' else attempt.get('phase')
             active_workers.append({
                 'attempt_id': aid,
                 'task_id': tid,
                 'parent_task_id': sanitize_id(task.get('parent_task_id')),
                 'seat': seat,
-                'state': attempt.get('phase'),
+                'state': worker_state,
                 'quiet': attempt.get('quiet'),
                 'stop_requested': task.get('stop_requested') is True,
                 'admission_held': task.get('admission_held') is True,
@@ -440,11 +442,12 @@ def project_native_console(*, tasks, attempts, events, results, repo_id=None, re
         log_refs, result_links = _extract_links(t_events, t_results)
         task_locks = list(per_attempt[current_aid]['locks']) if current_aid in per_attempt else []
         phase = attempt.get('phase') if attempt else None
-        is_running = bool(attempt and not attempt.get('quiet') and phase in ('BOUND', 'RUNNING', 'STOPPING'))
+        is_running = bool(attempt and not attempt.get('quiet') and phase in ('BOUND', 'RUNNING', 'STOPPING', 'TERMINAL'))
         queued = bool(
             task.get('disposition') == 'OPEN'
             and task.get('stop_requested') is not True
             and not is_running
+            and failure is None
             and (
                 attempt is None
                 or phase == 'RESERVED'
@@ -469,14 +472,21 @@ def project_native_console(*, tasks, attempts, events, results, repo_id=None, re
             'log_refs': log_refs,
             'result_links': result_links,
         }
+        raw_disp = str(task.get('disposition', 'UNKNOWN'))
+        task_state = (
+            'NATIVE_AWAITING_QUIET'
+            if raw_disp == 'SATISFIED' and attempt is not None and attempt.get('quiet') is False
+            else 'NATIVE_' + raw_disp
+        )
         task_tree.append({
             'task_id': tid,
             'parent_task_id': parent_id,
             'child_task_ids': child_ids,
             'dependencies': [d.get('task_id') for d in task.get('dependencies', []) if isinstance(d, dict) and d.get('task_id')],
             'goal': task.get('goal'),
-            'state': 'NATIVE_' + str(task.get('disposition', 'UNKNOWN')),
+            'state': task_state,
             'disposition': task.get('disposition'),
+            'goal_satisfied': bool(raw_disp == 'SATISFIED' and (attempt is None or attempt.get('quiet') is True)),
             'phase': phase,
             'quiet': attempt.get('quiet') if attempt else None,
             'current_attempt_id': current_aid,

@@ -157,6 +157,14 @@ class SocketCoreContextPort:
         self._selector = selector
         self._read, self._write = read, write
 
+    @property
+    def can_read(self) -> bool:
+        return self._read
+
+    @property
+    def can_write(self) -> bool:
+        return self._write
+
     def _call(self, operation, args, *, write=False):
         if not (self._write if write else self._read):
             raise ValueError('memory_transport_grant_denied')

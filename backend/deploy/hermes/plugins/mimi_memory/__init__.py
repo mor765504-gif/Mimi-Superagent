@@ -25,14 +25,35 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+def query_expressions_report(scope: str, *, situation: str | Sequence[str] | None = None,
+                             context_tags: Sequence[str] | None = None, limit: int = 8,
+                             provider: MimiMemoryProvider | None = None) -> dict:
+    """SEAM-03 facade: structured expression query distinguishing empty vs unavailable vs scope_denied."""
+    active = _default_provider() if provider is None else provider
+    if active is None:
+        return {
+            'status': 'unavailable',
+            'ok': False,
+            'scope': scope,
+            'revision': None,
+            'expressions': [],
+            'reason': 'unavailable',
+        }
+    return active.query_expressions_report(scope, situation=situation, context_tags=context_tags, limit=limit)
+
+
 def query_expressions(scope: str, *, situation: str | Sequence[str] | None = None,
                       context_tags: Sequence[str] | None = None, limit: int = 8,
+                      strict: bool = False,
                       provider: MimiMemoryProvider | None = None) -> list[dict]:
     """SEAM-03 facade: read active persona_expression entries without returning tombstones."""
     active = _default_provider() if provider is None else provider
     if active is None:
+        if strict:
+            raise RuntimeError('unavailable')
         return []
-    return active.query_expressions(scope, situation=situation, context_tags=context_tags, limit=limit)
+    return active.query_expressions(scope, situation=situation, context_tags=context_tags,
+                                    limit=limit, strict=strict)
 
 
 def record_expression_observation(scope: str, entry: dict, *,
@@ -75,6 +96,7 @@ __all__ = [
     'MimiMemoryProvider',
     'get_compaction_anchors',
     'query_expressions',
+    'query_expressions_report',
     'record_expression_observation',
     'register',
 ]

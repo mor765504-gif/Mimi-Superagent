@@ -8,7 +8,8 @@ from mimi_orchestration.gateway import METHODS, METHOD_DESCRIPTIONS, dispatch_to
 def register(ctx):
     for method, fields in METHODS.items():
         def handler(args, _method=method, **kwargs):
-            return dispatch_tool(_method, args)
+            effective_args = {} if args is None and not METHODS[_method] else args
+            return dispatch_tool(_method, effective_args)
         ctx.register_tool(
             name='mimi_' + method, toolset='mimi_orchestration',
             schema={'name': 'mimi_' + method,

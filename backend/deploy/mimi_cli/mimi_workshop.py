@@ -133,7 +133,7 @@ class NativeWorkshop:
                    'record_ui_decision': {'repo_id','request_key','incident_id','expected_version','action'},
                    'correct_ui_decision': {'repo_id','request_key','incident_id','expected_version','supersedes','reason'},
                    'resume_ui_redo': {'repo_id','decision_ref'},
-                   **{name: {'repo_id','task_id','session_id','request_key','run_id','op_id','target_ref','action_ref','expected_target_version','material_ref','output_ref'}
+                   **{name: {'repo_id','task_id','session_id','request_key','run_id','op_id','target_ref','action_ref','expected_target_version','material_ref','output_ref','version','revision','attempt_id','result_id'}
                       for name in ('delivery.describe','delivery.execute','delivery.reconcile','delivery.artifacts','delivery.resolve_artifact','delivery.preview','delivery.runs','delivery.github_status','delivery.github_refresh')}}
         if operation not in allowed:
             raise WorkshopError(503, 'NATIVE_OPERATION_UNAVAILABLE', 'Operation is not bound in this slice')

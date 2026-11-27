@@ -612,5 +612,219 @@ class TestV17MW11PrereqsAnd1125Audit(unittest.TestCase):
             _assert_valid_receipt(self, parsed["receipt"])
 
 
+class TestV17RW07CiAuditExtensions(unittest.TestCase):
+    def _write_file(self, root: Path, rel: str, text: str) -> Path:
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        return target
+
+    def test_convergence_workflow_enforces_moodle_npm_ci_and_parse5_lock(self) -> None:
+        real_report = audit.audit_workflows(REPO_ROOT, host_platform="darwin-arm64")
+        self.assertTrue(real_report["ok"], real_report["errors"])
+        conv_npm = real_report["source_workflows"]["convergence-tests.yml"]["summary"]["npm_commands"]
+        self.assertTrue(
+            any(cmd.startswith("npm ci") and "--prefix attendance/moodle" in cmd for cmd in conv_npm),
+            conv_npm,
+        )
+
+        # Tampered convergence-tests.yml without attendance/moodle npm ci or without parse5 lock must fail closed
+        with tempfile.TemporaryDirectory(prefix="w07-moodle-wf-") as tmp:
+            root = Path(tmp).resolve()
+            self._write_file(
+                root,
+                "attendance/moodle/package.json",
+                json.dumps({"name": "moodle-test", "dependencies": {"parse5": "8.0.1"}}) + "\n",
+            )
+            self._write_file(
+                root,
+                "attendance/moodle/package-lock.json",
+                json.dumps({"lockfileVersion": 3, "packages": {"node_modules/parse5": {"version": "8.0.1"}}}) + "\n",
+            )
+            wf_no_npm = self._write_file(
+                root,
+                ".github/workflows/convergence-tests.yml",
+                textwrap.dedent(
+                    """
+                    name: Convergence
+                    on:
+                      pull_request:
+                    jobs:
+                      required:
+                        runs-on: ubuntu-latest
+                        steps:
+                          - run: echo "omitted moodle npm ci"
+                    """
+                ).strip()
+                + "\n",
+            )
+            parsed_no_npm = audit.parse_workflow_file(wf_no_npm, host_platform="darwin-arm64")
+            missing_no_npm = audit.verify_workflow_targets_on_disk(root, parsed_no_npm)
+            self.assertIn("moodle_npm_ci_missing", {m["kind"] for m in missing_no_npm})
+
+            # Restore `npm ci --prefix attendance/moodle`, then strip `parse5` from package-lock.json
+            wf_with_npm = self._write_file(
+                root,
+                ".github/workflows/convergence-tests.yml",
+                textwrap.dedent(
+                    """
+                    name: Convergence
+                    on:
+                      pull_request:
+                    jobs:
+                      required:
+                        runs-on: ubuntu-latest
+                        steps:
+                          - run: npm ci --ignore-scripts --no-audit --no-fund --prefix attendance/moodle
+                    """
+                ).strip()
+                + "\n",
+            )
+            parsed_with_npm = audit.parse_workflow_file(wf_with_npm, host_platform="darwin-arm64")
+            self.assertEqual(audit.verify_workflow_targets_on_disk(root, parsed_with_npm), [])
+
+            self._write_file(
+                root,
+                "attendance/moodle/package-lock.json",
+                json.dumps({"lockfileVersion": 3, "packages": {}}) + "\n",
+            )
+            missing_parse5 = audit.verify_workflow_targets_on_disk(root, parsed_with_npm)
+            self.assertIn("moodle_parse5_lock_missing", {m["kind"] for m in missing_parse5})
+
+    def test_payload_closure_enforces_mimi_media_evidence_search_evidence_and_runners(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="w07-payload-closure-") as tmp:
+            root = Path(tmp).resolve()
+            # Populate all required targets and a supervisor importing engineering.parallel_control.runners
+            for req_rel in audit.REQUIRED_PAYLOAD_CLOSURE_TARGETS:
+                body = "# module\n" if req_rel.endswith(".py") else "name: mimi_media_evidence\n"
+                if req_rel == "deploy/hermes/plugins/mimi_media_evidence/__init__.py":
+                    body = "from adapters.search_evidence import ref_binding\n"
+                self._write_file(root, req_rel, body)
+            self._write_file(root, "engineering/parallel_control/__init__.py", "")
+            self._write_file(
+                root,
+                "engineering/parallel_control/supervisor.py",
+                "from engineering.parallel_control.runners import RunnerBinding\n",
+            )
+            self._write_file(
+                root,
+                "deploy/mimi_cli/mimi_product_runtime.py",
+                "def start():\n    for plugin in ('mimi_media_evidence',):\n        pass\n",
+            )
+
+            # 1) Incomplete payload.py omitting mimi_media_evidence, search_evidence & runners.py -> FAIL
+            self._write_file(
+                root,
+                "deploy/mimi_cli/payload.py",
+                textwrap.dedent(
+                    """
+                    CLI_FILES = ('mimi_product_runtime.py', 'payload.py')
+                    PLUGIN_FILES = ()
+                    DISTRIBUTION_FILES = (
+                        'engineering/parallel_control/__init__.py',
+                        'engineering/parallel_control/supervisor.py',
+                    )
+                    """
+                ).strip()
+                + "\n",
+            )
+            bad = audit.audit_payload_closure(root, host_platform="darwin-arm64")
+            self.assertFalse(bad["ok"])
+            _assert_valid_receipt(self, bad["receipt"])
+            self.assertEqual(bad["receipt"]["status"], "FAIL")
+            self.assertEqual(bad["receipt"]["blocker_class"], "PAYLOAD_CLOSURE_INCOMPLETE")
+            self.assertIn("deploy/hermes/plugins/mimi_media_evidence/__init__.py", bad["missing_required_paths"])
+            self.assertIn("adapters/search_evidence/mcp_server.py", bad["missing_required_paths"])
+            self.assertIn("engineering/parallel_control/runners.py", bad["missing_required_paths"])
+            self.assertTrue(
+                any(
+                    imp["imported_module"] == "engineering.parallel_control.runners"
+                    for imp in bad["missing_top_level_imports"]
+                )
+            )
+
+            # 2) Complete payload.py shipping all required targets & top-level imports -> PASS (including CLI)
+            complete_dist = list(audit.REQUIRED_PAYLOAD_CLOSURE_TARGETS) + [
+                "engineering/parallel_control/__init__.py",
+                "engineering/parallel_control/supervisor.py",
+            ]
+            self._write_file(
+                root,
+                "deploy/mimi_cli/payload.py",
+                f"CLI_FILES = ('mimi_product_runtime.py', 'payload.py')\n"
+                f"PLUGIN_FILES = ()\n"
+                f"DISTRIBUTION_FILES = {tuple(sorted(set(complete_dist)))!r}\n",
+            )
+            good = audit.audit_payload_closure(root, host_platform="darwin-arm64")
+            self.assertTrue(good["ok"], good)
+            _assert_valid_receipt(self, good["receipt"])
+            self.assertEqual(good["receipt"]["status"], "PASS")
+
+            out_json = root / "closure-out.json"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(AUDIT_TOOL),
+                    "payload-closure",
+                    "--source-root",
+                    str(root),
+                    "--output",
+                    str(out_json),
+                ],
+                cwd=REPO_ROOT,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            out_json.unlink()
+
+    def test_paired_repo_parity_for_media_search_and_runners_and_canonical_symlink_hygiene(self) -> None:
+        # Verify canonical mapping covers mimi_media_evidence, search_evidence & runners.py
+        for rel in (
+            "deploy/hermes/plugins/mimi_media_evidence/__init__.py",
+            "adapters/search_evidence/mcp_server.py",
+            "engineering/parallel_control/runners.py",
+        ):
+            self.assertEqual(audit.map_canonical_to_paired_path(rel), f"backend/{rel}")
+
+        # Verify temporary_frontend_backend_link cleans up on normal exit AND on exception,
+        # and that audit_canonical_symlink_hygiene rejects stale frontend/.local/backend links.
+        with tempfile.TemporaryDirectory(prefix="w07-symlink-hygiene-") as tmp:
+            root = Path(tmp).resolve()
+            (root / "core" / "assisthub_core").mkdir(parents=True)
+            (root / "frontend").mkdir(parents=True)
+
+            self.assertTrue(audit.audit_canonical_symlink_hygiene(root)["ok"])
+
+            with self.assertRaises(RuntimeError):
+                with audit.temporary_frontend_backend_link(root) as link:
+                    self.assertTrue(link.is_symlink())
+                    leaked = audit.audit_canonical_symlink_hygiene(root)
+                    self.assertFalse(leaked["ok"])
+                    self.assertEqual(leaked["violations"], ["frontend/.local/backend"])
+                    raise RuntimeError("simulated test failure")
+
+            # After exception exit, temporary symlink and created .local dir are completely gone!
+            self.assertFalse((root / "frontend" / ".local" / "backend").exists())
+            self.assertFalse((root / "frontend" / ".local" / "backend").is_symlink())
+            self.assertFalse((root / "frontend" / ".local").exists())
+            self.assertTrue(audit.audit_canonical_symlink_hygiene(root)["ok"])
+
+            # Pre-existing user file at frontend/.local/backend is preserved and never overwritten
+            user_file = self._write_file(root, "frontend/.local/backend", "keep-user-file\n")
+            with self.assertRaises(ValueError):
+                with audit.temporary_frontend_backend_link(root):
+                    pass
+            self.assertEqual(user_file.read_text(encoding="utf-8"), "keep-user-file\n")
+            shutil.rmtree(root / "frontend" / ".local")
+
+        # Verify real REPO_ROOT canonical worktree has clean symlink hygiene
+        self.assertTrue(audit.audit_canonical_symlink_hygiene(REPO_ROOT)["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

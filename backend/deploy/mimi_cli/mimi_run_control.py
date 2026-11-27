@@ -107,6 +107,9 @@ def _format_sse_frame(event_name: Optional[str], payload: Dict[str, Any]) -> byt
     return ('\n'.join(lines) + '\n\n').encode('utf-8')
 
 
+_ACK_ONLY_TEXTS = frozenset({'收到', '已收到', '好的', 'ok', 'ack', 'acknowledged'})
+
+
 def _extract_terminal_from_event(event_name: Optional[str], payload: Dict[str, Any]) -> Optional[str]:
     if not event_name:
         return None
@@ -115,6 +118,16 @@ def _extract_terminal_from_event(event_name: Optional[str], payload: Dict[str, A
             return 'cancelled'
         if payload.get('failed') or payload.get('unfinished') or payload.get('error'):
             return 'failed'
+        if payload.get('ack_only') is True:
+            return 'failed'
+        for key in ('output', 'text', 'content', 'final_text'):
+            if key in payload:
+                val = payload.get(key)
+                if not isinstance(val, str) or not val.strip():
+                    return 'failed'
+                if val.strip().lower() in _ACK_ONLY_TEXTS:
+                    return 'failed'
+                break
         return 'completed'
     if event_name in ('run.cancelled', 'run.interrupted'):
         return 'cancelled'
@@ -176,6 +189,57 @@ class _Subscriber:
         self.run.detach_subscriber(self)
 
 
+class RunReservation:
+    """Pre-stream active-session reservation visible before POST /chat/stream completes."""
+
+    def __init__(
+        self,
+        *,
+        origin_session_id: str,
+        effective_session_id: str,
+        session_scope_key: Tuple[str, str, str],
+    ) -> None:
+        self.origin_session_id = origin_session_id
+        self.effective_session_id = effective_session_id
+        self.session_scope_key = session_scope_key
+        self.run_id: Optional[str] = None
+        self.status: str = 'accepted'
+        self.raw_status: str = 'starting'
+        self.phase: str = 'STARTING'
+        self.created_at: float = time.time()
+        self.updated_at: float = self.created_at
+        self._finished_event = threading.Event()
+        self._lock = threading.RLock()
+        self.interrupt_request: Optional[Tuple[Dict[str, Any], str, str]] = None
+
+    def is_finished(self) -> bool:
+        return self._finished_event.is_set()
+
+    def is_terminal(self) -> bool:
+        return False
+
+    def finish(self) -> None:
+        self._finished_event.set()
+
+    def request_interrupt(self, auth: Dict[str, Any], sid: str, queue_id: str) -> None:
+        with self._lock:
+            if self.interrupt_request is None:
+                self.interrupt_request = (deepcopy(auth), sid, queue_id)
+
+    def snapshot(self) -> Dict[str, Any]:
+        return {
+            'run_id': None,
+            'session_id': self.effective_session_id,
+            'origin_session_id': self.origin_session_id,
+            'status': self.status,
+            'raw_status': self.raw_status,
+            'phase': self.phase,
+            'terminal': False,
+            'created_at': self.created_at,
+            'updated_at': self.updated_at,
+        }
+
+
 class ManagedRun:
     """Authoritative in-process fanout and lifecycle coordinator for one Hermes run.
 
@@ -196,6 +260,7 @@ class ManagedRun:
         observer: Any = None,
         on_release: Optional[Callable[['ManagedRun'], None]] = None,
         on_run_id: Optional[Callable[['ManagedRun', str], None]] = None,
+        on_reconciled: Optional[Callable[['ManagedRun'], None]] = None,
         initial_run_id: Optional[str] = None,
         source_kind: str = 'session_stream',
     ):
@@ -209,6 +274,7 @@ class ManagedRun:
         self.observer = observer
         self._on_release = on_release
         self._on_run_id = on_run_id
+        self._on_reconciled = on_reconciled
         self.source_kind = source_kind
 
         self._lock = threading.RLock()
@@ -216,11 +282,13 @@ class ManagedRun:
         self.run_id: Optional[str] = initial_run_id
         self.status: str = 'accepted'
         self.raw_status: str = 'queued'
+        self.phase: str = 'RUNNING' if initial_run_id else 'STARTING'
         self.error: Optional[str] = None
         self.output: Optional[str] = None
         self.created_at: float = time.time()
         self.updated_at: float = self.created_at
         self.last_seq: int = 0
+        self.interrupt_request: Optional[Tuple[Dict[str, Any], str, str]] = None
 
         # Buffered events: list of (seq, event_name, payload, raw_bytes)
         self._buffer: deque[Tuple[int, Optional[str], Optional[Dict[str, Any]], bytes]] = deque(
@@ -232,6 +300,8 @@ class ManagedRun:
         self._pump_thread: Optional[threading.Thread] = None
         self._started = False
         self._upstream_closed = False
+        self._released = False
+        self._reconciled_notified = False
 
         if self.receipt:
             dispatch_bytes = _format_sse_frame(
@@ -244,6 +314,11 @@ class ManagedRun:
                 },
             )
             self._preamble.append(dispatch_bytes)
+
+    def request_interrupt(self, auth: Dict[str, Any], sid: str, queue_id: str) -> None:
+        with self._lock:
+            if self.interrupt_request is None:
+                self.interrupt_request = (deepcopy(auth), sid, queue_id)
 
     def is_finished(self) -> bool:
         return self._finished_event.is_set()
@@ -331,16 +406,27 @@ class ManagedRun:
             if event_name == 'run.stopping' and self.status not in TERMINAL_STATUSES:
                 self.status = 'stopping'
                 self.raw_status = 'stopping'
+                self.phase = 'STOPPING'
             for sub in list(self._subscribers):
                 sub.push('chunk', raw)
 
     def record_status(self, status: str, *, raw_status: Optional[str] = None, error: Optional[str] = None,
                       output: Optional[str] = None, session_id: Optional[str] = None) -> None:
         canonical = normalize_run_status(status)
+        deferred_release = False
+        deferred_reconciled = False
         with self._lock:
             if self.status in TERMINAL_STATUSES and canonical not in TERMINAL_STATUSES:
                 return
             self.status = canonical
+            if canonical in TERMINAL_STATUSES:
+                self.phase = 'TERMINAL'
+            elif canonical == 'stopping':
+                self.phase = 'STOPPING'
+            elif canonical == 'running':
+                self.phase = 'RUNNING'
+            elif canonical == 'unknown':
+                self.phase = 'UNKNOWN'
             if raw_status is not None:
                 self.raw_status = str(raw_status)
             elif canonical != 'unknown':
@@ -352,6 +438,19 @@ class ManagedRun:
             if session_id:
                 self.effective_session_id = session_id
             self.updated_at = time.time()
+            if self._finished_event.is_set() and canonical in TERMINAL_STATUSES:
+                if not self._released:
+                    self._released = True
+                    deferred_release = True
+                elif not self._reconciled_notified:
+                    self._reconciled_notified = True
+                    deferred_reconciled = True
+        if deferred_release and self._on_release is not None:
+            with suppress(Exception):
+                self._on_release(self)
+        elif deferred_reconciled and self._on_reconciled is not None:
+            with suppress(Exception):
+                self._on_reconciled(self)
 
     def _emit_frame(self, seq: int, event_name: Optional[str], payload: Optional[Dict[str, Any]], raw: bytes) -> None:
         with self._lock:
@@ -386,7 +485,7 @@ class ManagedRun:
                     output=final_run.get('output') if isinstance(final_run.get('output'), str) else None,
                     session_id=final_run.get('session_id'),
                 )
-            elif not self.is_terminal():
+            elif not self.is_terminal() and self.status != 'stopping':
                 self.record_status('unknown')
 
             if self.receipt and self.dispatcher is not None:
@@ -419,15 +518,20 @@ class ManagedRun:
                 if self.observer is not None:
                     self.observer.close()
             finally:
+                should_release = False
                 with self._lock:
                     if fatal is not None:
                         self._fatal_error = fatal
                     self._finished_event.set()
                     subs = list(self._subscribers)
                     self._subscribers.clear()
+                    # AWC-3: never release active slot while run is still stopping.
+                    if self.status != 'stopping' and not self._released:
+                        self._released = True
+                        should_release = True
                 # Release lock / notify controller BEFORE waking subscribers so
                 # synchronous callers iterating the stream immediately see locks released.
-                if self._on_release is not None:
+                if should_release and self._on_release is not None:
                     with suppress(Exception):
                         self._on_release(self)
                 for sub in subs:
@@ -524,6 +628,7 @@ class SessionQueueManager:
         self._lock = threading.RLock()
         self._queues: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
         self._idempotency: Dict[Tuple[str, str, str, str], Tuple[str, Dict[str, Any]]] = {}
+        self._reconcile_state: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
 
     @staticmethod
     def _fingerprint(
@@ -608,6 +713,7 @@ class SessionQueueManager:
                         )
                     return deepcopy(prev_item), True
 
+            reconcile = self._reconcile_state.get(scope)
             item: Dict[str, Any] = {
                 'queue_id': f'q_{uuid.uuid4().hex[:16]}',
                 'session_id': session_id,
@@ -619,6 +725,7 @@ class SessionQueueManager:
                 'request_key': clean_key,
                 'dispatched_run_id': None,
                 'error': None,
+                **({'waiting_reason': reconcile['waiting_reason'], 'reconcile_run_id': reconcile.get('run_id')} if reconcile else {}),
                 **extras_copy,
                 **({'turn_context_snapshot': snapshot_copy} if snapshot_copy is not None else {}),
             }
@@ -668,13 +775,51 @@ class SessionQueueManager:
                     cancelled.append(deepcopy(item))
         return cancelled
 
+    def mark_waiting_reconcile(
+        self,
+        scope: Tuple[str, str, str],
+        *,
+        reason: str = 'WAITING_PREVIOUS_RUN_RECONCILE',
+        previous_run_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        with self._lock:
+            state = {
+                'waiting_reason': reason,
+                'run_id': previous_run_id,
+                'updated_at': time.time(),
+            }
+            self._reconcile_state[scope] = state
+            for item in self._queues.get(scope, []):
+                if item['status'] == 'queued':
+                    item['waiting_reason'] = reason
+                    if previous_run_id is not None:
+                        item['reconcile_run_id'] = previous_run_id
+            return deepcopy(state)
+
+    def clear_waiting_reconcile(self, scope: Tuple[str, str, str]) -> None:
+        with self._lock:
+            self._reconcile_state.pop(scope, None)
+            for item in self._queues.get(scope, []):
+                if item['status'] == 'queued' and item.get('waiting_reason') == 'WAITING_PREVIOUS_RUN_RECONCILE':
+                    item.pop('waiting_reason', None)
+                    item.pop('reconcile_run_id', None)
+
+    def get_reconcile_state(self, scope: Tuple[str, str, str]) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            state = self._reconcile_state.get(scope)
+            return deepcopy(state) if state is not None else None
+
     def pop_next_for_dispatch(self, scope: Tuple[str, str, str]) -> Optional[Dict[str, Any]]:
         """Atomically claim the next queued item in FIFO order for dispatch."""
         with self._lock:
+            if scope in self._reconcile_state:
+                return None
             for item in self._queues.get(scope, []):
                 if item['status'] == 'queued':
                     item['status'] = 'dispatched'
                     item['dispatched_at'] = time.time()
+                    item.pop('waiting_reason', None)
+                    item.pop('reconcile_run_id', None)
                     return deepcopy(item)
         return None
 
@@ -713,8 +858,29 @@ class RunController:
         self.worker_stopper = worker_stopper
         self.task_tree_stopper = task_tree_stopper
 
+    def reserve_active(
+        self,
+        *,
+        origin_session_id: str,
+        effective_session_id: Optional[str] = None,
+        session_scope_key: Tuple[str, str, str],
+    ) -> RunReservation:
+        reservation = RunReservation(
+            origin_session_id=origin_session_id,
+            effective_session_id=effective_session_id or origin_session_id,
+            session_scope_key=session_scope_key,
+        )
+        with self._lock:
+            self._active_by_scope[session_scope_key] = reservation  # type: ignore[assignment]
+        return reservation
+
     def register_run(self, managed: ManagedRun) -> ManagedRun:
         with self._lock:
+            previous = self._active_by_scope.get(managed.session_scope_key)
+            if isinstance(previous, RunReservation):
+                if previous.interrupt_request is not None and managed.interrupt_request is None:
+                    managed.interrupt_request = previous.interrupt_request
+                previous.finish()
             self._active_by_scope[managed.session_scope_key] = managed
             if managed.run_id:
                 self._index_run_locked(managed, managed.run_id)
@@ -736,19 +902,33 @@ class RunController:
         with self._lock:
             self._index_run_locked(managed, run_id)
 
-    def release_active(self, managed: ManagedRun) -> None:
+    def release_active(self, managed: Any) -> bool:
         with self._lock:
+            if getattr(managed, 'status', None) == 'stopping' and not managed.is_terminal():
+                return False
+            if isinstance(managed, RunReservation):
+                managed.finish()
             if self._active_by_scope.get(managed.session_scope_key) is managed:
                 self._active_by_scope.pop(managed.session_scope_key, None)
+                return True
+            return False
 
     def get_run(self, run_id: str) -> Optional[ManagedRun]:
         with self._lock:
             return self._runs_by_id.get(run_id)
 
+    @staticmethod
+    def _is_active_slot(managed: Any) -> bool:
+        if managed is None:
+            return False
+        if not managed.is_finished():
+            return True
+        return getattr(managed, 'status', None) == 'stopping' and not managed.is_terminal()
+
     def active_run_for_scope(self, scope_key: Tuple[str, str, str]) -> Optional[ManagedRun]:
         with self._lock:
             managed = self._active_by_scope.get(scope_key)
-            if managed is not None and not managed.is_finished():
+            if self._is_active_slot(managed):
                 return managed
             return None
 
@@ -756,7 +936,7 @@ class RunController:
         with self._lock:
             for (base_url, prof, sid), managed in self._active_by_scope.items():
                 if prof == str(profile) and (sid == session_id or managed.origin_session_id == session_id or managed.effective_session_id == session_id):
-                    if not managed.is_finished():
+                    if self._is_active_slot(managed):
                         return managed
             return None
 

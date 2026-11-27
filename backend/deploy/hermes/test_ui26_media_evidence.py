@@ -413,6 +413,98 @@ class UI26MediaEvidenceTests(unittest.TestCase):
         self.assertFalse(bad['ok'])
         self.assertEqual(bad['reason'], 'integrity_mismatch')
 
+    def test_projector_updates_revised_source_and_marks_410_404_error_remote_unavailable(self):
+        proj = MediaEvidenceProjector(hmac_key=HMAC_KEY)
+        sc = RefScope('owner', 'default', 'sess-rev-proj', 'run-1', '1')
+        policy_url = 'https://example.org/policy'
+        other_url = 'https://example.org/gone-via-gap'
+
+        mat_v1 = MaterialRef(
+            source_ref={'url': policy_url, 'access': 'public'},
+            revision='web:' + '1' * 64,
+            sha256='1' * 64,
+            mime='text/html',
+            original_name=None,
+            blob_ref='blob:v1',
+            fetched_at='2026-11-27T12:00:00+00:00',
+            locators=({'kind': 'paragraph', 'paragraph': 1},),
+            kind='web_snapshot',
+        )
+        mat_v2 = MaterialRef(
+            source_ref={'url': policy_url, 'access': 'public'},
+            revision='web:' + '2' * 64,
+            sha256='2' * 64,
+            mime='text/html',
+            original_name=None,
+            blob_ref='blob:v2',
+            fetched_at='2026-11-27T12:05:00+00:00',
+            locators=({'kind': 'paragraph', 'paragraph': 1},),
+            kind='web_snapshot',
+        )
+
+        out1 = proj.bind_tool_result(
+            'read_source',
+            {'status': 'ok', 'data': {
+                'url': policy_url, 'body_read': True, 'text': 'Limit is 1000 USD',
+                'content_fingerprint': 'a' * 64, 'material_ref': mat_v1.to_dict(),
+            }},
+            scope=sc,
+        )
+        src_ref = out1['source_refs'][0]['ref']
+
+        proj.bind_tool_result(
+            'read_source',
+            {'status': 'ok', 'data': {
+                'url': policy_url, 'body_read': True, 'text': 'Limit is 2500 USD',
+                'content_fingerprint': 'b' * 64, 'material_ref': mat_v2.to_dict(),
+            }},
+            scope=sc,
+        )
+        after_v2 = proj.registry.resolve_ref(src_ref, scope=sc)
+        self.assertEqual(after_v2['revision'], mat_v2.revision)
+        self.assertEqual(after_v2['content_fingerprint'], 'b' * 64)
+        self.assertEqual(after_v2['material_ref']['blob_ref'], 'blob:v2')
+        self.assertEqual(after_v2['snippet'], 'Limit is 2500 USD')
+        self.assertEqual(after_v2['retrieved_at'], '2026-11-27T12:05:00+00:00')
+        self.assertEqual(after_v2['prior_revisions'][0]['revision'], mat_v1.revision)
+
+        # Subsequent web_extract HTTP 410 marks bound src: ref remote_unavailable without dropping provenance.
+        out_410 = proj.bind_tool_result(
+            'web_extract',
+            {'results': [{'url': policy_url, 'title': '', 'content': '', 'error': 'HTTP 410 Gone'}]},
+            scope=sc,
+        )
+        after_410 = proj.registry.resolve_ref(src_ref, scope=sc)
+        self.assertEqual(after_410['status'], 'remote_unavailable')
+        self.assertEqual(after_410['unavailable_reason'], 'source_retracted')
+        self.assertEqual(after_410['revision'], mat_v2.revision)
+        self.assertEqual(out_410['source_refs'][0]['status'], 'remote_unavailable')
+
+        # Gap-only read_source 410/404 envelope also marks bound src: ref remote_unavailable.
+        out_other = proj.bind_tool_result(
+            'web_extract',
+            {'results': [{'url': other_url, 'title': 'Other', 'content': 'Original text'}]},
+            scope=sc,
+        )
+        other_ref = out_other['source_refs'][0]['ref']
+        proj.bind_tool_result(
+            'read_source',
+            {
+                'status': 'unavailable',
+                'data': None,
+                'coverage_gaps': [{
+                    'code': 'source_not_found',
+                    'source_ref': {'url': other_url, 'access': 'public'},
+                    'status_code': 404,
+                    'retrieved_at': '2026-11-27T12:10:00+00:00',
+                }],
+            },
+            scope=sc,
+        )
+        resolved_other = proj.registry.resolve_ref(other_ref, scope=sc)
+        self.assertEqual(resolved_other['status'], 'remote_unavailable')
+        self.assertEqual(resolved_other['unavailable_reason'], 'source_not_found')
+
 
 if __name__ == '__main__':
     unittest.main()

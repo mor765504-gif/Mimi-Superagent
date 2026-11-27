@@ -145,3 +145,82 @@ class SearchMCPTests(unittest.TestCase):
         for key in ('endpoint', 'base_url', 'native_http', 'resolver', 'transport', 'openalex_http', 'crossref_http'):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.m.call_tool('search_sources', {'query': 'x', key: 'http://127.0.0.1'}, host_ctx=host())
+
+    def test_read_source_continuation_schema_and_end_to_end_pagination(self):
+        from adapters.search_evidence.tests.test_evidence import Fetch, host as evidence_host
+        read_spec = {t['name']: t for t in self.m.tools_list()}['read_source']
+        self.assertIn('continuation', read_spec['inputSchema']['properties'])
+
+        body = ('<html><body>' + ''.join(f'<p>Clause {i:02d} text payload.</p>' for i in range(1, 11)) + '</body></html>').encode('utf-8')
+        ctx = evidence_host()
+        ctx['budget']['max_output_chars'] = 60
+        ctx['fetch_port'] = Fetch(body, final_url='https://example.org/clauses')
+
+        collected = []
+        cont = None
+        for _ in range(10):
+            args = {'ref': 'https://example.org/clauses'}
+            if cont is not None:
+                args['continuation'] = cont
+            res = self.m.call_tool('read_source', args, host_ctx=ctx)
+            data = res['data']['capability_result']['data']
+            self.assertIn('read_range', data)
+            self.assertTrue(data['body_read'])
+            collected.extend(b['text'] for b in data['blocks'])
+            cont = data['continuation']
+            if cont is None:
+                break
+        self.assertIsNone(cont)
+        self.assertEqual(len(collected), 10)
+        self.assertEqual(collected[0], 'Clause 01 text payload.')
+        self.assertEqual(collected[-1], 'Clause 10 text payload.')
+
+        # Negative cases: malformed continuation or injected host binding rejected.
+        for bad_cont in (
+            {'block_index': -1, 'material_ref': {}},
+            {'block_index': True, 'material_ref': {}},
+            {'block_index': 1, 'material_ref': {'owner_ref': 'evil'}},
+            {'block_index': 1},
+        ):
+            with self.assertRaises(ValueError):
+                self.m.call_tool('read_source', {'ref': 'https://example.org/clauses', 'continuation': bad_cont}, host_ctx=ctx)
+
+    def test_search_sources_continuation_carries_and_validates_visited_cursor_digests(self):
+        from adapters.capability_contracts import CapabilityResult
+        from .fakes import FakeProvider, candidate
+
+        class CyclingProvider(FakeProvider):
+            def __init__(self, name, seq):
+                super().__init__(name)
+                self.seq = seq
+
+            async def search(self, *args, **kwargs):
+                await super().search(*args, **kwargs)
+                nxt = self.seq[(len(self.calls) - 1) % len(self.seq)]
+                return CapabilityResult('ok', {'candidates': [candidate()], 'cursor': nxt}, (), (), (), None)
+
+        cyc = CyclingProvider('cyc', ['c1', 'c2'])
+        ctx = host([cyc], requests=1)
+        tok = None
+        caught = False
+        for _ in range(5):
+            args = {'query': 'synthetic', 'mode': 'coverage'}
+            if tok is not None:
+                args['continuation'] = tok
+            res = self.m.call_tool('search_sources', args, host_ctx=ctx)
+            gaps = res['coverage_gaps']
+            if any(g.get('code') == 'cursor_repeated' for g in gaps):
+                caught = True
+                break
+            tok = res['data']['capability_result']['data']['continuation']
+        self.assertTrue(caught)
+        self.assertEqual(len(cyc.calls), 3)
+
+        # Reject invalid visited_cursor_digests at MCP schema boundary.
+        with self.assertRaises(ValueError):
+            self.m.call_tool(
+                'search_sources',
+                {'query': 'synthetic', 'mode': 'coverage',
+                 'continuation': dict(tok, visited_cursor_digests=['not-hex!'])},
+                host_ctx=ctx,
+            )

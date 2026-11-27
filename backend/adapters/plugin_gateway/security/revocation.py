@@ -519,6 +519,48 @@ class RevocationFence:
                 return apply_trusted_mutation()
             return None
 
+    def finalize_unknown(
+        self,
+        call_id: str,
+        *,
+        reason: str = "unknown_side_effect",
+        now: datetime | None = None,
+    ) -> ReconciliationRecord | None:
+        """Remove an in-flight call and idempotently record ReconciliationRecord(status='unknown')."""
+        now_iso = _utc_now_iso(now)
+        with self._lock:
+            handle = self._active_calls.pop(call_id, None)
+            if handle is None:
+                for rec in reversed(self._reconciliation_records):
+                    if rec.call_id == call_id:
+                        return rec
+                return None
+            handle.completed = True
+            handle.outcome = "unknown"
+            if handle.reconciliation_record is not None:
+                return handle.reconciliation_record
+            rec = ReconciliationRecord(
+                record_id=f"recon-{uuid.uuid4().hex[:16]}",
+                call_id=handle.call_id,
+                installation_id=handle.installation_id,
+                plugin_id=handle.plugin_id,
+                grant_id=handle.grant_id,
+                generation=handle.generation,
+                raw_provider_id=handle.raw_provider_id,
+                raw_server_id=handle.raw_server_id,
+                raw_tool_name=handle.raw_tool_name,
+                reason=handle.fence_reason or reason,
+                status="unknown",
+                error_code="E_UNKNOWN_SIDE_EFFECT",
+                mutating=handle.mutating,
+                dispatched=True,
+                rollback_claimed=False,
+                recorded_at=now_iso,
+            )
+            handle.reconciliation_record = rec
+            self._reconciliation_records.append(rec)
+            return rec
+
     def abort_call(self, call_id: str) -> None:
         """Remove an in-flight call on local transport/pre-dispatch error."""
         with self._lock:

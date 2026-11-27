@@ -18,11 +18,12 @@ from .execution_port import (
 
 
 class ProcessBridge:
-    def __init__(self, loop, profiles, authorize, *, interval=.1, workdir_leases=None, mcp_bridge=None):
+    def __init__(self, loop, profiles, authorize, *, interval=.1, workdir_leases=None, mcp_bridge=None, preflight_timeout=5.0):
         if not callable(authorize) or not 0 < interval <= 5:
             raise ValueError('current_authorizer_and_interval_required')
         self.loop, self.profiles, self.authorize = loop, dict(profiles), authorize
         self.interval = interval
+        self.preflight_timeout = max(0.05, float(preflight_timeout))
         self.workdir_leases = workdir_leases if workdir_leases is not None else WorkdirLeaseRegistry()
         self.mcp_bridge = mcp_bridge
         self.instance_id = uuid.uuid4().hex
@@ -55,12 +56,22 @@ class ProcessBridge:
         scopes = validate_mcp_tool_scopes(requested) if requested is not None else profile.mcp_tool_scopes
         if not set(scopes) <= set(profile.mcp_tool_scopes):
             raise PermissionError('mcp_scope_escalation_denied')
+        pinned_gens = {}
+        pinned_grants = {}
+        for item in ((binding or {}).get('mcp_tools') or ()):
+            if isinstance(item, dict) and isinstance(item.get('tool_key'), str):
+                if item.get('generation') is not None:
+                    pinned_gens[item['tool_key']] = item['generation']
+                if item.get('grant_id') is not None:
+                    pinned_grants[item['tool_key']] = item['grant_id']
         return ScopedMcpBridge(
             self.mcp_bridge,
             identity,
             scopes,
             session_id=(binding or {}).get('native_session_key'),
             run_id=(binding or {}).get('task_id'),
+            pinned_generations=pinned_gens or None,
+            pinned_grant_ids=pinned_grants or None,
         )
 
     def _allowed(self, binding, profile):
@@ -108,6 +119,21 @@ class ProcessBridge:
             return {'status': 'WAIT_CAPABILITY', 'error': 'executor_input_invalid'}
         return None
 
+    async def preflight_async(self, binding, *, timeout=None):
+        """Run process preflight off-loop under a finite deadline (AWC-7)."""
+        budget = self.preflight_timeout if timeout is None else max(0.05, float(timeout))
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(self.preflight, copy.deepcopy(binding)),
+                timeout=budget,
+            )
+        except asyncio.TimeoutError:
+            return {
+                'status': 'WAIT_CAPABILITY',
+                'error': 'executor_preflight_timeout',
+                'phase': 'init_probe_timeout',
+            }
+
     def start(self, attempt_id, basis, binding, native_ref):
         if attempt_id in self.tickets:
             return
@@ -124,8 +150,19 @@ class ProcessBridge:
         ticket = self.tickets.get(attempt_id)
         if ticket is None:
             return False
-        if not ticket['finished']:
+        if not ticket['finished'] or not ticket['quiet']:
             ticket['reason'] = ticket['reason'] or 'CANCELLED'
+        proc = ticket.get('process')
+        if ticket['finished'] and not ticket['quiet'] and proc is not None and not self._quiet(proc):
+            reap = ticket.get('reap_future')
+            if reap is None or reap.done():
+                async def _reap_pgrp():
+                    await self._terminate(proc)
+                    ticket['quiet'] = ticket['quiet'] or self._quiet(proc)
+                    self._persist(attempt_id, ticket)
+                fut = self.loop.create_task(_reap_pgrp())
+                fut.add_done_callback(lambda f: None if f.cancelled() else f.exception())
+                ticket['reap_future'] = fut
         return True
 
     async def deliver(self, delivery_id, native_ref, input, basis):
@@ -171,22 +208,42 @@ class ProcessBridge:
     async def _terminate(self, proc):
         # A signal denial or exit race is not proof that the process stopped.
         # Only signal a live handle owned by this bridge; never a recovered PID.
-        if proc is None or proc.returncode is not None:
+        # Signal the entire process group (SIGTERM -> SIGKILL) whenever _quiet(proc)
+        # is False, even if the parent leader already exited while children survive.
+        if proc is None or self._quiet(proc):
             return True
         for sig in (signal.SIGTERM, signal.SIGKILL):
-            if proc.returncode is not None:
+            if self._quiet(proc):
                 break
             try:
                 os.killpg(proc.pid, sig)
             except (ProcessLookupError, PermissionError):
                 pass
             if sig == signal.SIGTERM:
-                await asyncio.sleep(.1)
-        try:
-            await asyncio.wait_for(proc.wait(), 1)
-        except TimeoutError:
-            return False
-        return proc.returncode is not None
+                deadline = self.loop.time() + 0.15
+                while not self._quiet(proc) and self.loop.time() < deadline:
+                    if proc.returncode is None:
+                        try:
+                            await asyncio.wait_for(proc.wait(), min(0.02, max(0.005, deadline - self.loop.time())))
+                        except TimeoutError:
+                            pass
+                    else:
+                        await asyncio.sleep(0.02)
+            else:
+                if proc.returncode is None:
+                    try:
+                        await asyncio.wait_for(proc.wait(), 1.0)
+                    except TimeoutError:
+                        return False
+                deadline = self.loop.time() + 0.25
+                while not self._quiet(proc) and self.loop.time() < deadline:
+                    await asyncio.sleep(0.01)
+        if proc.returncode is None:
+            try:
+                await asyncio.wait_for(proc.wait(), 1.0)
+            except TimeoutError:
+                return False
+        return self._quiet(proc)
 
     async def _run(self, attempt_id, t):
         profile = self.profiles[t['binding']['executor_ref']]
@@ -216,7 +273,7 @@ class ProcessBridge:
                 proc.stdin.close()
 
         try:
-            if t['reason'] or self.preflight(t['binding']) is not None:
+            if t['reason'] or (await self.preflight_async(t['binding'])) is not None:
                 t['reason'] = t['reason'] or 'AUTHORITY_REVOKED'
             else:
                 try:
@@ -337,7 +394,10 @@ class ProcessBridge:
         if t is None:
             return  # Cold unknown is not proof of no process or no external effect.
         if t['finished']:
-            t['quiet'] = t['quiet'] or self._quiet(t['process'])
+            proc = t.get('process')
+            if not t['quiet'] and t.get('reason') and proc is not None and not self._quiet(proc):
+                await self._terminate(proc)
+            t['quiet'] = t['quiet'] or self._quiet(proc)
             self._persist(attempt_id, t)
 
     async def close(self):

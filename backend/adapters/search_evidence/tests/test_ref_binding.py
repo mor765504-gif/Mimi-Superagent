@@ -369,6 +369,99 @@ class ScopedRefRegistryTests(unittest.TestCase):
         reg2 = ScopedRefRegistry(hmac_key=HMAC_KEY)
         self.assertTrue(restore_message_bindings(exp, scope=sc, registry=reg2)['ok'])
 
+    def test_store_record_updates_mutable_revision_fields_and_preserves_prior_revisions(self):
+        reg = ScopedRefRegistry(hmac_key=HMAC_KEY)
+        sc = _scope(session='sess-rev')
+        mat_v1 = replace(_material(url='https://example.org/policy', sha='1' * 64, blob='blob:v1'), revision='web:' + '1' * 64, fetched_at='2026-11-25T12:00:00+00:00')
+        mat_v2 = replace(_material(url='https://example.org/policy', sha='2' * 64, blob='blob:v2'), revision='web:' + '2' * 64, fetched_at='2026-11-25T12:05:00+00:00')
+
+        r1 = reg.issue_source_ref(
+            {
+                'url': 'https://example.org/policy',
+                'body_read': True,
+                'snippet': 'Limit is 1000 USD',
+                'content_fingerprint': 'a' * 64,
+                'revision': mat_v1.revision,
+                'material_ref': mat_v1,
+                'retrieved_at': '2026-11-25T12:00:00+00:00',
+            },
+            scope=sc,
+            read_depth='extracted',
+        )
+        r2 = reg.issue_source_ref(
+            {
+                'url': 'https://example.org/policy',
+                'body_read': True,
+                'snippet': 'Limit is 2500 USD',
+                'content_fingerprint': 'b' * 64,
+                'revision': mat_v2.revision,
+                'material_ref': mat_v2,
+                'retrieved_at': '2026-11-25T12:05:00+00:00',
+            },
+            scope=sc,
+            read_depth='extracted',
+        )
+        self.assertEqual(r1['ref'], r2['ref'])
+        self.assertEqual(r2['revision'], mat_v2.revision)
+        self.assertEqual(r2['content_fingerprint'], 'b' * 64)
+        self.assertEqual(r2['material_ref']['blob_ref'], 'blob:v2')
+        self.assertEqual(r2['snippet'], 'Limit is 2500 USD')
+        self.assertEqual(r2['retrieved_at'], '2026-11-25T12:05:00+00:00')
+        self.assertEqual(len(r2['prior_revisions']), 1)
+        self.assertEqual(r2['prior_revisions'][0]['revision'], mat_v1.revision)
+
+        # An older timestamp read must NOT regress the newer stored revision.
+        r_old = reg.issue_source_ref(
+            {
+                'url': 'https://example.org/policy',
+                'body_read': True,
+                'snippet': 'Stale v0',
+                'content_fingerprint': 'c' * 64,
+                'revision': 'web:' + '0' * 64,
+                'retrieved_at': '2026-11-25T11:00:00+00:00',
+            },
+            scope=sc,
+            read_depth='extracted',
+        )
+        self.assertEqual(r_old['revision'], mat_v2.revision)
+        self.assertEqual(r_old['snippet'], 'Limit is 2500 USD')
+        self.assertEqual(len(r_old['prior_revisions']), 2)
+
+        # Export & restore preserves updated revision and prior_revisions.
+        exported = reg.export_message_bindings(sc, claim_citations=[r2['ref']])
+        reg2 = ScopedRefRegistry(hmac_key=HMAC_KEY)
+        restored = reg2.restore_message_bindings(exported, scope=sc)
+        self.assertTrue(restored['ok'])
+        resolved = reg2.resolve_ref(r2['ref'], scope=sc)
+        self.assertEqual(resolved['revision'], mat_v2.revision)
+        self.assertEqual(len(resolved['prior_revisions']), 2)
+
+    def test_bind_evidence_pack_refs_marks_superseded_and_retracted_claim_support(self):
+        from adapters.capability_contracts import EvidencePack
+        reg = ScopedRefRegistry(hmac_key=HMAC_KEY)
+        sc = _scope(session='sess-ev-val')
+        sup_item = replace(
+            _evidence_item(excerpt='Old superseded claim.'),
+            derivation_refs=({'kind': 'superseded_by', 'revision': 'web:' + '9' * 64, 'canonical_url': 'https://example.org/dorm'},),
+        )
+        ret_item = replace(
+            _evidence_item(url='https://example.org/old', excerpt='Retracted claim.'),
+            evidence_id='d' * 64,
+            derivation_refs=({'kind': 'retracted_by', 'code': 'source_retracted', 'canonical_url': 'https://example.org/old'},),
+        )
+        pack = EvidencePack(
+            task_ref='task-1',
+            items=(sup_item, ret_item),
+            conflicts=(),
+            missing_items=(),
+            coverage={'status': 'complete', 'scope': 'dorm comparison'},
+            as_of=STAMP,
+        )
+        bound = evidence.bind_evidence_pack_refs(pack, scope=sc, registry=reg)
+        by_excerpt = {r['excerpt']: r for r in bound['evidence_refs']}
+        self.assertEqual(by_excerpt['Old superseded claim.']['claim_support'], 'superseded')
+        self.assertEqual(by_excerpt['Retracted claim.']['claim_support'], 'retracted')
+
 
 class MediaMCPAndHostWebTests(unittest.IsolatedAsyncioTestCase):
     def test_mcp_preserves_legacy_tools_and_exposes_media_tools(self):

@@ -1,8 +1,34 @@
-> Private release source snapshot from assisthub `45809ae4848657ce43e6c2317268fc349e27639f` (`integration/vnext17-personal-migration`, PR #476). Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). `RC_ACCEPTED=UNVERIFIED` and `PRODUCTION_ACCEPTED=NOT_RUN` preserve their explicit external prerequisites.
+> Private release source snapshot from assisthub `e252817c36253128622a8606dd32c2b31810a947` (`integration/v17r-harness-reliability-20261127`, PR #478). Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). `RC_ACCEPTED=UNVERIFIED` and `PRODUCTION_ACCEPTED=NOT_RUN` preserve their explicit external prerequisites.
 
 # Mimi 当前状态与工作入口
 
-核对日期：2026-11-27（保留下方历史检查点）。此处是唯一动态项目状态入口；稳定工程规则见根 AGENTS。下方旧章节保留各自日期、原验收范围与失败，不把历史记录自动升级为当前实现或部署。当前全量目标仍在执行。
+核对日期：2026-11-28（保留下方历史检查点）。此处是唯一动态项目状态入口；稳定工程规则见根 AGENTS。下方旧章节保留各自日期、原验收范围与失败，不把历史记录自动升级为当前实现或部署。当前全量目标仍在执行。
+
+## 2026-11-28 VNext17 · V17R Harness Reliability Closure 检查点
+
+- **施工指引与集成分支**：依据 PR `#477`（`docs/plans/2026-11-27-harness-reliability-closure/`，固定指导提交 `8f5c8b07b398424289400f10ebb43415d5e44656`），基于 V17M 代码基线 `45809ae4848657ce43e6c2317268fc349e27639f` 创建集成分支 `integration/v17r-harness-reliability-20261127`；沿用单一权威控制账本 `.build/gb4-t429u-control-20261122-0050HKT/state.sqlite3`（零第二 Agent Runtime / 零第二调度器 / 零第二 SQLite Authority）；严格保持钉扎 Hermes 上游 `c07501ec411b5364e5b12b7258c25a6a4c758545` 原目录只读未改（所有宿主验证仅在 `/private/tmp/v17r-*` 一次性隔离副本执行并清理）。
+- **冻结 D3 评测候选与 SBOM 收口提交**：
+  - **D3 主评测候选 SHA**：`7621e375f41dc459c619ee88f57c082e5e6b86f5`（在 `V17R-I0` `931c907b82303dc93fe0f9892415e1f73ad2dd59` 完成 6 条修复链 + `W07` 接线之上合入 CJK 自然句工具目录门控与已核验页面诚实性收敛，含 17 项 Hermes 可靠性补丁、共享运行控制/输入桥/交付门禁与 `payload.py` 740 源 / 747 编译路径闭合）。
+  - **SBOM 闭合修复提交**：`ba9a4addef1d78567c145d6076c7944e697d54fa`（针对 `D3-T03` 独立复现之 `SBOM_OMISSION`，仅更新 `runtime/plugin-host/packaging/sbom.cdx.json` 至 93/93 文件组件，补齐 `adapters/plugin_gateway/chat_tools.py` 与更新后的网关校验和）；后续配对 CI 收口将 `tests/test_execution_gateway_host.py` 的 `test_signal_denial_during_exit_does_not_escape` 伪 `killpg` 桩对齐 `R12.2` 的 `sig == 0` 存活探测契约（保持 `ProcessBridge._quiet` 安全边界不变）。
+- **非沙盒宿主机重现、本地 CI 与真机验证**：
+  - **隔离 Hermes 副本六链路复现（`7621e375f`）**：`ui26_host.prepare_native_sources` 两轮幂等（39 文件）；`test_ui26_native_turn.py` 同步 2 PASS + 异步 `test_true_handler_executor_submit_retry_and_revoke` PASS；`repro_w01` **`18/18 GREEN`**；`repro_w02` R04 `7G/0R/1 host` + R05 `5G/0R`；`repro_w03` `12/13 PASS`（strict/report 覆盖于 `test_seam03.py`）；`repro_w04` R07/R08/R16 均 `reproduced_defect=false`；`repro_w06` **`19 PASS_PRESERVED`**。
+  - **`v17m_ci_audit.py`（于 `7621e375f` 观察，且 `ba9a4addef` 复跑 `workflows` / `payload-closure` 通过）**：`workflows` **`PASS`**、`payload-closure` **`PASS`（740 源 / 747 编译路径）**、`release` **`77 PASS (exit 0)`**、`extract` **`13 PASS (exit 0)`**、`engineering` **`231 PASS (exit 0)`**、`smoke-fixture` **`PASS`（30 features, exit 0）**、`convergence-core` **`15 PASS (exit 0)`**、`packaging-smoke` **`PASS (exit 0)`**；`installed-student` 在 `darwin-arm64` 诚实记为 **`NOT_RUN / PLATFORM_LINUX_X64_REQUIRED`**。
+  - **产品闭环与端到端套件**：`tools/check_mcp_lifecycle.py` **`9/9 PASS`（含 `MCP meetings`）**；`mac/test_*.py` **`26 OK`** + `swiftc -typecheck mac/Mimi.swift` **`exit 0`**；真 Mac AppKit `WKWebView` + CLI 同态校验（`wkwebview_verify.json`）**`ok: true`、`cli_parity_matched: true`、`assertions_ok: true`、`isOledBlack: true`、`fitsViewport390: true`**。
+  - **Node / Bun / Python 回归**：`runtime/plugin-host/tests/test_w*.mjs` 于 `ba9a4addef` 重跑 **`52 pass, 0 fail`**（闭环 `SBOM_OMISSION`；注：此前一次全量合并跑曾偶现 `test_w03_installer.mjs` git archive 时间戳秒界漂移，单文件重跑与全量复跑均通过）；Bun 前端 **`157 pass, 1 fail, 1 error`**（仅余既有 `evidence/attempt2` `C0 producer probe` 负例快照）+ `v17_w05` **`8/8 pass`**；Node 前端 `138 pass, 3 fail`（2 项 `bun:` 仅 Bun 用例 + 1 项既有 `w09/capability-center-and-handoff.test.mjs`）；Python 套件合计 **`507/507 PASS`**（按分环境实跑：`py_suites.log` `494 passed, 6 skipped, 177 subtests` + `PY311` `test_input_adapter.py` `12 passed` + `RPY` `test_rebuild_routes_profile_db_and_keeps_service_tier_call_local` `PASS`；含 `deploy/mimi_cli/tests` `test_v17r_w04/w05/w07*` `13 passed`；合跑 `py_suites.log` 因基环境缺 `dotenv`/`pytest-asyncio` 曾报 13 项导入/插件错）。
+  - **关键窗口 20× 竞态证明（`race20_receipts.json`）**：8 组窗口（`R07-1..4`、`R13-20X`、`R21-20X`、`R19-20X`、`R06-20X`）共 **`160/160 PASS, 0 FAIL`**（独立验收席 `T01`/`T02` 同时指出：该自动化回执仍缺每次迭代独立外部崩溃/重启时序与逐次证据链，不足以单独替代完整 RC 证明）。
+  - **真实 2000 题实际秘秘评测（非 Codex 代答；盲测仅披露聚合统计，零题目/提示词/答案外泄）**：
+    - **非盲 1600 题 AB 与 30 题 Layer C（`7621e375f`）**：Layer AB `total=1600, pass_a=1287`（`web 503/503, no_tool 282/282, context 266/266, failure 137/137`, 零增强严格发现 `mcp 99/412`）, `pass_b=1600/1600`；Layer C `sample=30`：`25 PASS, 3 FAIL, 2 UNVERIFIED`（真 `deepseek-flash`）。
+    - **密封盲测 400 题（`7621e375f`，仅聚合计数）**：Layer AB `total=400, pass_a=319, pass_b=400`（`web 97/97, context 84/84, no_tool 68/68, failure 63/63, mcp 7/88`）；Layer C 全量 400 题实跑（`deepseek-flash` via `Mimi RC/config.json`）：**`total=400, passed=368, failed=27, external_or_unverified=5, pass_rate_executed=0.9316`**（分项：`web 94P/3F`、`mcp 84P/1F/3U`、`context 77P/7F`、`no_tool 65P/2F/1U`、`failure 48P/14F/1U`）。
+- **Terra (`gpt-6.1-terra` / `high` / `fast`) 三席独立只读验收（于 `7621e375f`）**：
+  - `D3-T01`（`rev=1203`）：`product_defect_count: 0`、`code_integrated: PASS`、`rc_accepted: UNVERIFIED`（要求每轮独立崩溃/重启证据与真路径端到端链）。
+  - `D3-T02`（`rev=1204`）：`status: UNVERIFIED`、`verdict: RC_NOT_ACCEPTED`（确认 1600 题清单及盲测 400 题 ID 互不相交；指出评测夹具含合成 Web 桩且盲测人工/独立真值托管链尚未独立建立）。
+  - `D3-T03`（`rev=1205`）：`status: FAIL_INCOMPLETE_ACCEPTANCE`、`product_defect_count: 1`（检出 `SBOM_OMISSION` 92 vs 93 文件，已由 `ba9a4addef` 修复并实测 `52/52 PASS`）；其余外部项 `P11` `UNVERIFIED`、`P17` `PARTIAL_UNVERIFIED`、`P19` `NOT_RUN`。
+- **严格分层判定**：
+  - **`CODE_INTEGRATED`**：**`PASS`**（6 条可靠性修复链 + 共享接入与 payload 闭合已集成，且 `D3-T03` 唯一复现产物缺陷 `SBOM_OMISSION` 已于 `ba9a4addef` 闭合验证）
+  - **`RC_ACCEPTED`**：**`UNVERIFIED`**（`EXTERNAL_UNAVAILABLE`：`V17R-evidence-handoff-20261127.zip` 外部交接包缺失、`P11` 真实第三方 OAuth、`P17` 非 DeepSeek 其余付费模型、`P19` Linux X64 `installed-student`、宿主机缺 `oar`/`gemini`/`ffmpeg`/`ffprobe`、远端 GitHub Actions checks/计费门禁及独立盲测真实外网/崩溃恢复全链未闭环；严禁跨越宣称 RC 完成）
+  - **`PRODUCTION_ACCEPTED`**：**`NOT_RUN`**
+- **回滚命令（不绕过保护、不改历史基线）**：
+  - `git -C /Users/jeonchoi/Dev/v17r-worktrees/rc checkout -B integration/v17r-harness-reliability-20261127 45809ae4848657ce43e6c2317268fc349e27639f`
 
 ## 2026-11-27 VNext17 · V17M 个人工作环境迁移与交互收敛检查点
 
@@ -271,7 +297,7 @@ Root另完成e19→cf8兼容Core42的实际隔离新写入/重开预检：真实
 | VPS磁盘/CI长尾 | 7b762aa2：已结束job克隆导致空间耗尽；root清理三个完整克隆，增加有界owned checkout回收 | 原Linux UID探测失败已保留；修复后实机UID988的20项通过。实际Linux extraction12/12和installed5/5通过，两个checkout回读已不存在 | runner已恢复online；Core/gateway保持active；服务UID文件fsync/读回与DBquick_check通过，未称生产业务请求已全部复验 |
 | 真实Git产物 | 固定2f43328c及后续c3e05628各自默认政策导出2686文件，不使用policy覆盖 | c3产物外116模块、schema42/30features、HTTP鉴权/任务目标幂等/撤权/重开通过；旧561文件11步离线CLI仍只属2f候选 | 私有候选SEALED_UNAPPROVED，未部署；VPS c3源文件字节不变，子进程生成11个pycache保留后转为只读安装树验证 |
 | GenUI v1.1已采用四包 | 独立分支02963441及后续closure；A/B/C/D单写，尚未整体接受 | D新固定App负载6组event→DOM p95为14.3–18.1ms、active-job p95为1.1–3.5ms；各102事件齐全，预览键盘/拖动及App持续实例有实际证据 | 6组原生rAF间隔均多次patch；实际main.js→ProductRuntime完成模型fixture回合但Core确认409身份冲突；另队列dispose未结算。A/B/C继续修，用户已选当前M6/12核16GiB为交付基准；M2仅为未验证兼容目标，物理IME/触摸仍未验 |
-| 全量审计/提案处置 | [Core](../reports/2026-11-11-audit/core-audit.md)、[runtime](../reports/2026-11-11-audit/runtime-audit.md)、[提案](https://github.com/mor765504-gif/assisthub/blob/c291b6be25c9e2dadf644ea587efd2a514695669/docs/reports/2026-11-11-audit/proposals-audit.md) | 固定源码子范围按coverage列明全文/结构/未查；不是对整个仓库或所有当前修复版本的自动验收 | adapters、CLI其余实现/测试、部署/依赖及其他有效方案继续分包；未知部署不补为已上线 |
+| 全量审计/提案处置 | [Core](../reports/2026-11-11-audit/core-audit.md)、[runtime](../reports/2026-11-11-audit/runtime-audit.md)、[提案](../reports/2026-11-11-audit/proposals-audit.md) | 固定源码子范围按coverage列明全文/结构/未查；不是对整个仓库或所有当前修复版本的自动验收 | adapters、CLI其余实现/测试、部署/依赖及其他有效方案继续分包；未知部署不补为已上线 |
 
 独立后续证据（2026-11-11 04:45+08）：CI修复 `a7e65f0b` 已在固定验证分支通过 hosted Linux/macOS extraction各12项和Linux installed5项，零skip，目录回收明确记为供应商VM teardown待执行；自托管清理边界未改。c3产品CI与两平台engineering各231项通过；完整required已结束FAIL：Core缺旧UI pin中的ProfilesHost、School旧metadata假设各1项；School实际receipt边界已修，CI canonical配对修复继续独立验证，不报全CI通过。
 

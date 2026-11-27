@@ -385,6 +385,7 @@ class StdioMcpTransport:
                 "params": dict(params) if params is not None else {},
             }
             self._write_frame(message, deadline=deadline, is_notification=False)
+            request_written = True
 
             while True:
                 if cancel_token is not None and cancel_token.is_cancelled:
@@ -399,6 +400,12 @@ class StdioMcpTransport:
                 if remaining <= 0:
                     self._send_cancelled_best_effort(request_id, "deadline_exceeded")
                     self.counters.record_error()
+                    if request_written and mutating:
+                        raise PluginContractError(
+                            "E_UNKNOWN_SIDE_EFFECT",
+                            f"MCP stdio mutating request {method!r} exceeded deadline ({req_timeout:.3f}s) after write; outcome requires reconciliation",
+                            details={"method": method, "request_id": request_id, "cause": "deadline_exceeded"},
+                        )
                     raise PluginContractError(
                         "E_DEADLINE",
                         f"MCP stdio request {method!r} exceeded deadline ({req_timeout:.3f}s)",
@@ -418,6 +425,13 @@ class StdioMcpTransport:
                 if isinstance(err, Mapping):
                     raise _map_rpc_error(err, method)
                 raise PluginContractError("E_TRANSPORT_FAILURE", f"MCP RPC error in {method!r}: {err}")
+            if mutating and "result" not in pending.response:
+                self.counters.record_error()
+                raise PluginContractError(
+                    "E_UNKNOWN_SIDE_EFFECT",
+                    f"MCP stdio mutating response for {method!r} missing 'result' field; outcome requires reconciliation",
+                    details={"method": method, "request_id": request_id, "cause": "missing_result"},
+                )
             return pending.response.get("result")
         finally:
             if unsub_cancel is not None:

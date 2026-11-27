@@ -521,7 +521,20 @@ class StreamableHttpMcpTransport:
             self.counters.record_response_received(len(raw_body))
             if not raw_body.strip():
                 raise EOFError("Empty HTTP response body for JSON-RPC request")
-            parsed = json.loads(raw_body.decode("utf-8"))
+            try:
+                parsed = json.loads(raw_body.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as exc:
+                if request_written and mutating:
+                    raise PluginContractError(
+                        "E_UNKNOWN_SIDE_EFFECT",
+                        f"MCP HTTP mutating call {method!r} returned malformed JSON response; outcome requires reconciliation",
+                        details={"method": method, "request_id": request_id, "cause": "malformed_json"},
+                    ) from exc
+                raise PluginContractError(
+                    "E_BAD_MANIFEST",
+                    f"Malformed MCP HTTP JSON response for {method!r}: {exc}",
+                    details={"method": method},
+                ) from exc
             if isinstance(parsed, list):
                 matched_item = None
                 for item in parsed:
@@ -534,9 +547,21 @@ class StreamableHttpMcpTransport:
                         elif str(item.get("id")) == request_id:
                             matched_item = dict(item)
                 if matched_item is None:
+                    if request_written and mutating:
+                        raise PluginContractError(
+                            "E_UNKNOWN_SIDE_EFFECT",
+                            f"MCP HTTP mutating call {method!r} returned no matching response id; outcome requires reconciliation",
+                            details={"method": method, "request_id": request_id, "cause": "missing_response_id"},
+                        )
                     raise PluginContractError("E_TRANSPORT_FAILURE", f"No matching response id for {method!r}")
                 return (status, matched_item, has_auth, www_auth)
             if not isinstance(parsed, Mapping):
+                if request_written and mutating:
+                    raise PluginContractError(
+                        "E_UNKNOWN_SIDE_EFFECT",
+                        f"MCP HTTP mutating call {method!r} returned non-object JSON-RPC response; outcome requires reconciliation",
+                        details={"method": method, "request_id": request_id, "cause": "invalid_response_schema"},
+                    )
                 raise PluginContractError("E_BAD_MANIFEST", "MCP HTTP JSON-RPC response must be an object")
             return (status, dict(parsed), has_auth, www_auth)
         except PluginContractError as exc:
@@ -545,12 +570,30 @@ class StreamableHttpMcpTransport:
                 self._send_cancelled_best_effort(request_id, reason, invocation_context)
             elif request_written and exc.code == "E_DEADLINE":
                 self._send_cancelled_best_effort(request_id, "deadline_exceeded", invocation_context)
+                if mutating:
+                    raise PluginContractError(
+                        "E_UNKNOWN_SIDE_EFFECT",
+                        f"MCP HTTP mutating request {method!r} exceeded deadline ({timeout_s:.3f}s) after write; outcome requires reconciliation",
+                        details={"method": method, "request_id": request_id, "cause": "deadline_exceeded"},
+                    ) from exc
+            elif request_written and mutating and exc.code == "E_BAD_MANIFEST":
+                raise PluginContractError(
+                    "E_UNKNOWN_SIDE_EFFECT",
+                    f"MCP HTTP mutating request {method!r} returned schema-invalid response after write; outcome requires reconciliation",
+                    details={"method": method, "request_id": request_id, "cause": "invalid_response_schema"},
+                ) from exc
             raise
         except (socket.timeout, TimeoutError) as exc:
             if cancel_token is not None and cancel_token.is_cancelled:
                 self._send_cancelled_best_effort(request_id, cancel_token.reason, invocation_context)
                 raise PluginContractError("E_CANCELLED", f"MCP HTTP {method!r} cancelled") from exc
             self._send_cancelled_best_effort(request_id, "deadline_exceeded", invocation_context)
+            if request_written and mutating:
+                raise PluginContractError(
+                    "E_UNKNOWN_SIDE_EFFECT",
+                    f"MCP HTTP mutating request {method!r} exceeded deadline ({timeout_s:.3f}s) after write; outcome requires reconciliation",
+                    details={"method": method, "request_id": request_id, "cause": "deadline_exceeded"},
+                ) from exc
             raise PluginContractError(
                 "E_DEADLINE",
                 f"MCP HTTP request {method!r} exceeded deadline ({timeout_s:.3f}s)",
@@ -681,6 +724,12 @@ class StreamableHttpMcpTransport:
 
             if response is None:
                 self.counters.record_error()
+                if mutating:
+                    raise PluginContractError(
+                        "E_UNKNOWN_SIDE_EFFECT",
+                        f"MCP HTTP mutating endpoint returned status {status} without JSON-RPC response for {method!r}; outcome requires reconciliation",
+                        details={"method": method, "request_id": request_id, "http_status": status},
+                    )
                 raise PluginContractError(
                     "E_TRANSPORT_FAILURE",
                     f"MCP HTTP endpoint returned status {status} without JSON-RPC response for {method!r}",
@@ -692,6 +741,14 @@ class StreamableHttpMcpTransport:
                 if isinstance(err, Mapping):
                     raise _map_http_rpc_error(err, method)
                 raise PluginContractError("E_TRANSPORT_FAILURE", f"MCP HTTP RPC error in {method!r}: {err}")
+
+            if mutating and "result" not in response:
+                self.counters.record_error()
+                raise PluginContractError(
+                    "E_UNKNOWN_SIDE_EFFECT",
+                    f"MCP HTTP mutating response for {method!r} missing 'result' field; outcome requires reconciliation",
+                    details={"method": method, "request_id": request_id, "cause": "missing_result"},
+                )
 
             return response.get("result")
 

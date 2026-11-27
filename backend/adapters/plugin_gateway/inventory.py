@@ -218,24 +218,32 @@ class CatalogPluginEntry:
 
 
 class PluginInventory:
-    """Thread-safe logical catalog indexed by `plugin_id` and raw `(provider, server, tool)`."""
+    """Thread-safe logical catalog indexed by `plugin_id` and isolated `(plugin_id, provider, server, tool)`."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._plugins: dict[str, CatalogPluginEntry] = {}
-        self._capabilities: dict[tuple[str, str, str], CatalogCapabilityEntry] = {}
+        self._capabilities: dict[tuple[str, str, str, str], CatalogCapabilityEntry] = {}
+
+    @staticmethod
+    def _cap_index_key(cap: CatalogCapabilityEntry) -> tuple[str, str, str, str]:
+        return (cap.plugin_id, cap.raw_provider_id, cap.raw_server_id, cap.raw_tool_name)
 
     def upsert_plugin(self, entry: CatalogPluginEntry) -> CatalogPluginEntry:
         with self._lock:
             old = self._plugins.get(entry.plugin_id)
             if old is not None:
-                for cap in old.capabilities:
-                    if self._capabilities.get(cap.raw_key()) == cap:
-                        self._capabilities.pop(cap.raw_key(), None)
+                for key in [k for k, existing in self._capabilities.items() if existing.plugin_id == entry.plugin_id]:
+                    self._capabilities.pop(key, None)
             self._plugins[entry.plugin_id] = entry
             if entry.enabled and entry.active_grant and "revoked" not in entry.projection_flags:
                 for cap in entry.capabilities:
-                    self._capabilities[cap.raw_key()] = cap
+                    if cap.plugin_id != entry.plugin_id:
+                        raise PluginContractError(
+                            "E_BAD_MANIFEST",
+                            f"Capability plugin_id {cap.plugin_id!r} does not match plugin {entry.plugin_id!r}",
+                        )
+                    self._capabilities[self._cap_index_key(cap)] = cap
             return entry
 
     def set_plugin_capabilities(
@@ -250,12 +258,18 @@ class PluginInventory:
             entry = self._plugins.get(pid)
             if entry is None:
                 raise PluginContractError("E_NOT_INSTALLED", f"Plugin {pid!r} not found in inventory")
-            # Clear previous capability keys owned by this plugin
+            new_caps = list(capabilities)
+            for cap in new_caps:
+                if cap.plugin_id != pid:
+                    raise PluginContractError(
+                        "E_BAD_MANIFEST",
+                        f"Capability plugin_id {cap.plugin_id!r} does not match plugin {pid!r}",
+                    )
+            # Clear previous capability keys owned by this plugin only
             for key, existing in list(self._capabilities.items()):
                 if existing.plugin_id == pid:
                     self._capabilities.pop(key, None)
 
-            new_caps = list(capabilities)
             entry.capabilities = new_caps
             if resources is not None:
                 entry.resources = [dict(r) for r in resources]
@@ -263,7 +277,7 @@ class PluginInventory:
             # Expose capabilities ONLY if plugin is enabled, granted, and not revoked
             if entry.enabled and entry.active_grant and "revoked" not in entry.projection_flags:
                 for cap in new_caps:
-                    self._capabilities[cap.raw_key()] = cap
+                    self._capabilities[self._cap_index_key(cap)] = cap
             return list(new_caps)
 
     def retire_plugin(
@@ -322,16 +336,42 @@ class PluginInventory:
         entries.sort(key=lambda e: e.plugin_id)
         return entries
 
+    def find_capabilities_by_raw_key(
+        self,
+        raw_provider_id: str,
+        raw_server_id: str,
+        raw_tool_name: str,
+    ) -> list[CatalogCapabilityEntry]:
+        """Return all callable capabilities matching `(raw_provider_id, raw_server_id, raw_tool_name)`."""
+        raw_key = (raw_provider_id, raw_server_id, raw_tool_name)
+        with self._lock:
+            matches = [cap for cap in self._capabilities.values() if cap.raw_key() == raw_key]
+        matches.sort(key=lambda c: c.plugin_id)
+        return matches
+
     def get_capability(
         self,
         raw_provider_id: str,
         raw_server_id: str,
         raw_tool_name: str,
+        *,
+        plugin_id: str | None = None,
     ) -> CatalogCapabilityEntry | None:
-        """Exact raw-identity lookup; NEVER falls back to `display_alias`."""
-        key = (raw_provider_id, raw_server_id, raw_tool_name)
+        """Exact raw-identity lookup; NEVER falls back to `display_alias`.
+
+        When `plugin_id` is provided, looks up the isolated `(plugin_id, provider, server, tool)` entry.
+        When `plugin_id` is omitted and multiple distinct plugins share the same raw triple,
+        fails closed by returning `None` instead of returning a clobbering owner.
+        """
         with self._lock:
-            return self._capabilities.get(key)
+            if plugin_id is not None:
+                pid = validate_plugin_id(plugin_id, "$.plugin_id")
+                return self._capabilities.get((pid, raw_provider_id, raw_server_id, raw_tool_name))
+            raw_key = (raw_provider_id, raw_server_id, raw_tool_name)
+            matches = [cap for cap in self._capabilities.values() if cap.raw_key() == raw_key]
+            if len(matches) == 1:
+                return matches[0]
+            return None
 
     def find_plugin_capability(
         self,
@@ -363,5 +403,5 @@ class PluginInventory:
             caps = [c for c in caps if c.plugin_id == plugin_id]
         if runtime_kind is not None:
             caps = [c for c in caps if c.runtime_kind == runtime_kind]
-        caps.sort(key=lambda c: c.raw_key())
+        caps.sort(key=lambda c: (c.raw_key(), c.plugin_id))
         return caps

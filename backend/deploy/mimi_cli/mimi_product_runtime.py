@@ -234,6 +234,27 @@ class ProductRuntime:
                 media = root/'materials'/hashlib.sha256(owner_ref.encode()).hexdigest()/'media'
                 if media.is_dir(): managed_mm = MMJobStore(media, control_root=root/'mm-asr-control')
                 else: managed_mm = False
+            if getattr(self.core, 'schedule_worker', None) is None and getattr(self.core, '_host_sock_server', None) is not None:
+                from adapters.notify.ui26_notifications import NotificationService, NotificationSources, ReservedOutbox, TrustedChannels
+                from adapters.ui26_connections import ScopedFeed
+                from deploy.mimi_cli.ui26_connections import compose as _compose_conns
+                _sched_identity = lambda selector: {'authenticated': True, 'principal': 'owner', 'profile': 'default'} if selector == 'live-owner' else None
+                _sched_conns = _compose_conns(self.core.store, sources={}, grants={})
+                _sched_notif = NotificationService(
+                    self.core.store,
+                    ReservedOutbox(root / 'outbox', source='ui26'),
+                    NotificationSources(lambda _path: {}, ScopedFeed(_sched_conns, {})),
+                    TrustedChannels(_sched_conns, {}),
+                )
+                self.core.configure_native_schedule_runtime(
+                    _sched_notif,
+                    identity_for=_sched_identity,
+                    notification_identity_for=lambda _b, _r: _sched_identity('live-owner'),
+                    can_read=lambda ident, _eid: bool(ident and ident.get('authenticated') is True and ident.get('principal') == 'owner'),
+                    channel_for=lambda _b, _p: None,
+                    quiet_for=lambda _sel: None,
+                )
+                self.core.enable_schedule_tick(float(config.get('schedule_tick_seconds', 1.0)))
             self.core.start()
             stage = root/'staging'; stage.mkdir(mode=0o700, exist_ok=True)
             self.core.services.material_staging_dir = str(stage)
@@ -366,6 +387,8 @@ class ProductRuntime:
             )
             self.plugin_chat_tools = PluginChatToolBridge(self.plugin_gateway)
             self.personal_migration = PersonalMigrationManager(gateway=self.plugin_gateway)
+            if getattr(self.kernel, 'runner', None) is not None:
+                self.kernel.runner._mimi_plugin_chat_tool_bridge = self.plugin_chat_tools
             options['services']['plugin_gateway'] = self.plugin_gateway
             options['services']['plugin_chat_tools'] = self.plugin_chat_tools
             options['services']['personal_migration'] = self.personal_migration
@@ -809,6 +832,8 @@ class ProductRuntime:
             self.workshop_cleanup(); self.workshop_cleanup = None
         if self.monitor_cleanup is not None:
             self.monitor_cleanup(); self.monitor_cleanup = None
+        if getattr(self.kernel, 'runner', None) is not None:
+            self.kernel.runner._mimi_plugin_chat_tool_bridge = None
         self.personal_migration = None
         self.plugin_chat_tools = None
         if self.plugin_gateway is not None:

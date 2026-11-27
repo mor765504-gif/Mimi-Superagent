@@ -193,10 +193,36 @@ class NativeExecutor:
     def waiting(self, attempt_id, status):
         self._write("UPDATE mimi_native_bindings SET phase=? WHERE attempt_id=? AND phase IN ('BOUND','STOPPING','RUNNING')", (status, attempt_id))
 
+    @staticmethod
+    def _is_placeholder_finish(evidence):
+        if not isinstance(evidence, dict):
+            return False
+        if evidence.get("placeholder") is True or evidence.get("synthetic") is True:
+            return True
+        rid = str(evidence.get("receipt_id") or "").strip().lower()
+        if rid.endswith((":placeholder", ":timeout", ":stalled")):
+            return True
+        receipt = evidence.get("receipt")
+        if isinstance(receipt, dict):
+            status = str(receipt.get("status") or "").strip().lower()
+            if status in ("timeout", "timed_out", "stalled", "placeholder"):
+                return True
+            rows = receipt.get("results")
+            if isinstance(rows, list) and rows and all(
+                isinstance(r, dict) and str(r.get("status") or "").strip().lower() in ("timeout", "timed_out", "stalled", "placeholder")
+                for r in rows
+            ):
+                return True
+        return False
+
     def event(self, attempt_id, kind, evidence, fact_id=None):
         row = self._row(attempt_id)
         reference = row["native_ref"]
-        event_id = (reference.get("execution_id") or reference["delegation_id"]) + ":" + (fact_id or kind)
+        effective_fact_id = fact_id
+        if effective_fact_id is None and kind == "execution_finished" and self._is_placeholder_finish(evidence):
+            rid_tag = str(evidence.get("receipt_id") or "stalled").strip()
+            effective_fact_id = f"{kind}:placeholder:{rid_tag}"
+        event_id = (reference.get("execution_id") or reference["delegation_id"]) + ":" + (effective_fact_id or kind)
         with self.lock:
             existing = self.connection.execute("SELECT payload,applied FROM mimi_native_events WHERE event_id=?", (event_id,)).fetchone()
             if existing:

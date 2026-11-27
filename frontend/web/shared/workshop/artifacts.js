@@ -174,20 +174,60 @@ export function normalizeSha256Hex(raw) {
   return trimmed || null;
 }
 
-function isSyntheticPlaceholderSha(hex) {
-  return typeof hex === 'string' && /^([0-9a-f])\1{63}$/.test(hex);
+export function canonicalArtifactRevision(raw) {
+  if (raw === null || raw === undefined) return null;
+  const text = String(raw).trim();
+  if (!text) return null;
+  if (/^r(?:[0-9]+|[0-9a-f]{40}|[0-9a-f]{64})$/i.test(text)) {
+    return text.slice(1);
+  }
+  return text;
 }
 
 export function expectedArtifactSha256(data) {
   return normalizeSha256Hex(
     data?.sha256 ??
+    data?.checksum ??
     data?.material_ref?.sha256 ??
     data?.result_capsule?.sha256 ??
     null,
   );
 }
 
-export function verifyArtifactIntegrity(bytes, { expectedBytes, expectedSha256, verifySha256, doc } = {}) {
+function isBinaryPayload(value) {
+  return (
+    value instanceof Uint8Array ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value) ||
+    typeof value === 'string'
+  );
+}
+
+export function verifyArtifactIntegrity(bytesOrMeta, optsOrBytes = {}) {
+  let bytes = bytesOrMeta;
+  let opts = optsOrBytes;
+  if (!isBinaryPayload(bytesOrMeta) && bytesOrMeta && typeof bytesOrMeta === 'object' && isBinaryPayload(optsOrBytes)) {
+    bytes = typeof optsOrBytes === 'string'
+      ? new TextEncoder().encode(optsOrBytes)
+      : optsOrBytes instanceof Uint8Array
+        ? optsOrBytes
+        : optsOrBytes instanceof ArrayBuffer
+          ? new Uint8Array(optsOrBytes)
+          : new Uint8Array(optsOrBytes.buffer, optsOrBytes.byteOffset, optsOrBytes.byteLength);
+    opts = {
+      expectedBytes: bytesOrMeta.bytes ?? bytesOrMeta.material_ref?.bytes,
+      expectedSha256: expectedArtifactSha256(bytesOrMeta),
+      verifySha256: bytesOrMeta.verifySha256,
+      doc: bytesOrMeta.doc,
+    };
+  } else if (typeof bytes === 'string') {
+    bytes = new TextEncoder().encode(bytes);
+  } else if (bytes instanceof ArrayBuffer) {
+    bytes = new Uint8Array(bytes);
+  } else if (ArrayBuffer.isView(bytes) && !(bytes instanceof Uint8Array)) {
+    bytes = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  const { expectedBytes, expectedSha256, verifySha256, doc } = opts && typeof opts === 'object' ? opts : {};
   if (expectedBytes !== undefined && expectedBytes !== null && expectedBytes !== '' && bytes.length !== Number(expectedBytes)) {
     throw Object.assign(
       new Error(tr(doc || globalThis.document, '原件长度不匹配', 'Original length mismatch')),
@@ -197,8 +237,7 @@ export function verifyArtifactIntegrity(bytes, { expectedBytes, expectedSha256, 
   const computedSha256 = computeSha256Hex(bytes);
   const normalizedExpected = normalizeSha256Hex(expectedSha256);
   if (normalizedExpected && verifySha256 !== false) {
-    const enforce = verifySha256 === true || !isSyntheticPlaceholderSha(normalizedExpected);
-    if (enforce && (!/^[0-9a-f]{64}$/.test(normalizedExpected) || computedSha256 !== normalizedExpected)) {
+    if (!/^[0-9a-f]{64}$/.test(normalizedExpected) || computedSha256 !== normalizedExpected) {
       throw Object.assign(
         new Error(tr(doc || globalThis.document, '产物内容 SHA-256 校验失败', 'Artifact content SHA-256 verification failed')),
         {
@@ -262,7 +301,7 @@ function normalizeSingleVersionEntry(entry, index, fallbackName) {
   if (!entry || typeof entry !== 'object') return null;
   const matRef = isValidMaterialRef(entry.material_ref) ? entry.material_ref : null;
   const cap = isValidResultCapsule(entry.result_capsule) ? entry.result_capsule : null;
-  const rawVer = nonEmptyStr(entry.version) ?? (matRef?.revision != null ? `r${matRef.revision}` : null) ?? (entry.revision != null ? `r${entry.revision}` : `v${index + 1}`);
+  const rawVer = nonEmptyStr(entry.version) ?? (matRef?.revision != null ? canonicalArtifactRevision(matRef.revision) : null) ?? (entry.revision != null ? canonicalArtifactRevision(entry.revision) : `v${index + 1}`);
   const ver = String(rawVer).trim();
   const sha = normalizeSha256Hex(entry.sha256 ?? matRef?.sha256 ?? cap?.sha256 ?? null);
   const rawBytes = entry.bytes ?? matRef?.bytes ?? cap?.bytes;
@@ -411,9 +450,9 @@ export function normalizeArtifactRecord(input = {}, { resolvedRef = null } = {})
 
   const versionRaw =
     nonEmptyStr(item.version) ??
-    (materialRef?.revision != null ? `r${materialRef.revision}` : null) ??
+    (materialRef?.revision != null ? canonicalArtifactRevision(materialRef.revision) : null) ??
     nonEmptyStr(resolved?.version) ??
-    (resolved?.revision != null ? `r${resolved.revision}` : null) ??
+    (resolved?.revision != null ? canonicalArtifactRevision(resolved.revision) : null) ??
     nonEmptyStr(resultCapsule?.version) ??
     null;
   const version = versionRaw !== null && versionRaw !== undefined && String(versionRaw).trim() !== ''
@@ -530,11 +569,50 @@ export function normalizeArtifactRecord(input = {}, { resolvedRef = null } = {})
 }
 
 /**
- * Session-scoped, non-destructive iterative artifact version store (P1).
- * Preserves immutable prior revisions (`v1..vN`) without cross-session leakage.
+ * Session-scoped, non-destructive iterative artifact version store (P1 / W05-5).
+ * Preserves immutable prior revisions (`v1..vN`) without cross-session leakage,
+ * persists across restarts via configured storage, and supports backend hydration.
  */
-export function createArtifactVersionStore() {
+export function createArtifactVersionStore({ storage = null, storageKey = 'mimi:artifact-versions:v1', backendFetcher = null } = {}) {
   const bySession = new Map();
+  const backing = storage || (typeof globalThis !== 'undefined' && globalThis.localStorage && typeof globalThis.localStorage.getItem === 'function' ? globalThis.localStorage : null);
+
+  function loadFromStorage() {
+    if (!backing || typeof backing.getItem !== 'function') return;
+    try {
+      const raw = backing.getItem(storageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      for (const [sid, entries] of Object.entries(parsed)) {
+        if (!nonEmptyStr(sid) || !entries || typeof entries !== 'object' || Array.isArray(entries)) continue;
+        const map = new Map();
+        for (const [aid, list] of Object.entries(entries)) {
+          if (nonEmptyStr(aid) && Array.isArray(list)) {
+            map.set(aid, list.filter(v => v && typeof v === 'object'));
+          }
+        }
+        bySession.set(sid, map);
+      }
+    } catch {
+      // Corrupt persisted cache never crashes rendering; backend hydrate remains authoritative.
+    }
+  }
+
+  function persistToStorage() {
+    if (!backing || typeof backing.setItem !== 'function') return;
+    try {
+      const serialized = {};
+      for (const [sid, map] of bySession.entries()) {
+        serialized[sid] = Object.fromEntries(map.entries());
+      }
+      backing.setItem(storageKey, JSON.stringify(serialized));
+    } catch {
+      // Ignore storage quota errors in restricted environments.
+    }
+  }
+
+  loadFromStorage();
 
   function bucket(sessionId) {
     const sid = nonEmptyStr(sessionId);
@@ -569,8 +647,8 @@ export function createArtifactVersionStore() {
     );
     const verLabel = norm.version || `v${existing.length + 1}`;
     const duplicateIdx = existing.findIndex(v =>
-      (computedSha && v.sha256 && v.sha256 === computedSha && v.version === verLabel) ||
-      (!computedSha && v.version === verLabel && v.preview_url === norm.preview_url && v.content === norm.content),
+      (computedSha && v.sha256 && v.sha256 === computedSha && canonicalArtifactRevision(v.version) === canonicalArtifactRevision(verLabel)) ||
+      (!computedSha && canonicalArtifactRevision(v.version) === canonicalArtifactRevision(verLabel) && v.preview_url === norm.preview_url && v.content === norm.content),
     );
     const snap = normalizeSingleVersionEntry(
       {
@@ -585,12 +663,42 @@ export function createArtifactVersionStore() {
       ? existing.map((item, idx) => (idx === duplicateIdx ? snap : item))
       : [...existing, snap];
     map.set(key, nextList);
+    persistToStorage();
     return {
       ...norm,
       version: snap.version,
       sha256: snap.sha256,
       versions: structuredClone(nextList),
     };
+  }
+
+  function hydrate(sessionId, items, { artifactId = null } = {}) {
+    const sid = nonEmptyStr(sessionId);
+    if (!sid || !Array.isArray(items)) return [];
+    const recorded = [];
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.session_id && String(item.session_id) !== sid) continue;
+      const res = record(sid, item, { artifactId: artifactId || item.artifact_id || null });
+      if (res.verified) recorded.push(res);
+    }
+    return recorded;
+  }
+
+  async function hydrateFromBackend(sessionId, { fetcher = backendFetcher, url = null, artifactId = null } = {}) {
+    const sid = nonEmptyStr(sessionId);
+    if (!sid || typeof fetcher !== 'function') return [];
+    const payload = await fetcher({ session_id: sid, url, artifact_id: artifactId });
+    const items = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.items)
+        ? payload.items
+        : Array.isArray(payload?.versions)
+          ? payload.versions
+          : payload?.item
+            ? [payload.item]
+            : [];
+    return hydrate(sid, items, { artifactId });
   }
 
   function listVersions(sessionId, artifactId) {
@@ -606,19 +714,37 @@ export function createArtifactVersionStore() {
     if (typeof versionOrIndex === 'number' && Number.isInteger(versionOrIndex)) {
       return list[versionOrIndex] || null;
     }
-    return list.find(v => v.version === String(versionOrIndex)) || null;
+    const target = canonicalArtifactRevision(versionOrIndex);
+    return list.find(v => v.version === String(versionOrIndex) || canonicalArtifactRevision(v.version) === target) || null;
+  }
+
+  function exportSnapshot(sessionId = null) {
+    if (sessionId !== null) {
+      const sid = nonEmptyStr(sessionId);
+      if (!sid || !bySession.has(sid)) return {};
+      return { [sid]: structuredClone(Object.fromEntries(bySession.get(sid).entries())) };
+    }
+    const out = {};
+    for (const [sid, map] of bySession.entries()) {
+      out[sid] = structuredClone(Object.fromEntries(map.entries()));
+    }
+    return out;
   }
 
   function clearSession(sessionId) {
     const sid = nonEmptyStr(sessionId);
-    if (sid) bySession.delete(sid);
+    if (sid) {
+      bySession.delete(sid);
+      persistToStorage();
+    }
   }
 
   function clear() {
     bySession.clear();
+    persistToStorage();
   }
 
-  return { record, listVersions, getVersion, clearSession, clear };
+  return { record, hydrate, hydrateFromBackend, listVersions, getVersion, exportSnapshot, clearSession, clear };
 }
 
 export function artifactKey(item) {

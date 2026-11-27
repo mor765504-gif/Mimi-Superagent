@@ -1024,7 +1024,204 @@ class TestV17MW01ChatToolsAndCredentialUnification(unittest.TestCase):
         fallback = policy.project_plugin_bridge_summary(_BrokenBridge(), self.alice_gen1)
         self.assertEqual(fallback["ready_ids"], [])
         self.assertEqual(fallback["callable_tools"], [])
+        self.assertEqual(fallback["bridge_status"], "unavailable")
+        self.assertEqual(fallback["error_code"], "BRIDGE_UNAVAILABLE")
         self.assertNotIn("sk-should-never-leak", json.dumps(fallback))
+
+    # ------------------------------------------------------------------
+    # 4. V17R-W01 regressions: failure != empty, live re-probe, inventory isolation
+    # ------------------------------------------------------------------
+
+    def test_04_r03_r24_failure_vs_empty_live_reprobe_and_inventory_isolation(self) -> None:
+        import time as _time
+        from adapters.plugin_gateway.inventory import (
+            CatalogCapabilityEntry,
+            CatalogPluginEntry,
+            PluginInventory,
+        )
+
+        # Controllable HTTP MCP server supporting healthy / http_503 / timeout / empty_200 / schema_v2
+        state = {"mode": "healthy", "delay": 0.6, "list_calls": 0}
+
+        class FaultHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format, *args):
+                return
+
+            def do_DELETE(self):
+                self.send_response(204)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                msg = json.loads(self.rfile.read(length).decode("utf-8"))
+                method = msg.get("method")
+                req_id = msg.get("id")
+                mode = state["mode"]
+                if method == "tools/list":
+                    state["list_calls"] += 1
+                if method == "notifications/initialized" or req_id is None:
+                    self.send_response(202)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if mode == "timeout":
+                    _time.sleep(state["delay"])
+                    return
+                if mode == "http_503":
+                    body = b"Service Unavailable"
+                    self.send_response(503)
+                    self.send_header("Content-Type", "text/plain")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if method == "initialize":
+                    res = {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}},
+                           "serverInfo": {"name": "w01-fault-srv", "version": "1.0.0"}}
+                elif method == "tools/list":
+                    if mode == "empty_200":
+                        res = {"tools": []}
+                    elif mode == "schema_v2":
+                        res = {"tools": [
+                            {"name": "echo", "description": "v2",
+                             "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}},
+                                             "required": ["message"], "additionalProperties": False}},
+                            {"name": "ping_v2", "description": "v2 ping",
+                             "inputSchema": {"type": "object", "properties": {}}},
+                        ]}
+                    else:
+                        res = {"tools": [
+                            {"name": "echo", "description": "v1",
+                             "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}},
+                                             "required": ["text"], "additionalProperties": False}},
+                        ]}
+                elif method == "tools/call":
+                    params = msg.get("params") or {}
+                    res = {"content": [{"type": "text", "text": json.dumps(params.get("arguments") or {})}], "isError": False}
+                else:
+                    res = {}
+                body = json.dumps({"jsonrpc": "2.0", "id": req_id, "result": res}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Mcp-Session-Id", "sess-fault-1")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), FaultHandler)
+        url = f"http://127.0.0.1:{srv.server_port}/mcp"
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            gw = self._new_gateway()
+            bridge = PluginChatToolBridge(gw)
+
+            def install_http(pid: str, tools: list[str]) -> None:
+                plan = gw.plan(
+                    self.alice_gen1, operation="install", plugin_id=pid,
+                    source_kind="remote_mcp", source_ref={"kind": "remote_mcp", "url": url},
+                    target_version="1.0.0", install_approved=True,
+                )
+                gw.apply(
+                    self.alice_gen1, plan=plan["plan"],
+                    runtime_config={"runtime_kind": "mcp", "transport": "streamable_http",
+                                    "url": url, "raw_provider_id": "mcp", "raw_server_id": pid},
+                )
+                gw.enable(self.alice_gen1, plugin_id=pid, grant_approved=True)
+                gw.grant(self.alice_gen1, plugin_id=pid, raw_provider_id="mcp", raw_server_id=pid,
+                         tool_names=tools, grant_approved=True)
+
+            # 1) 503 vs timeout vs 200 empty_catalog distinct states & error_code
+            state["mode"] = "http_503"
+            install_http("mcp.err503", ["echo"])
+            p503 = gw.probe(self.alice_gen1, plugin_id="mcp.err503", timeout_s=1.0)
+            self.assertEqual(p503["runtime_state"], "failed")
+            self.assertFalse(p503["healthy"])
+            self.assertEqual(p503["error"]["code"], "E_TRANSPORT_FAILURE")
+
+            state["mode"] = "timeout"
+            install_http("mcp.timeout", ["echo"])
+            pto = gw.probe(self.alice_gen1, plugin_id="mcp.timeout", timeout_s=0.15)
+            self.assertEqual(pto["runtime_state"], "failed")
+            self.assertFalse(pto["healthy"])
+            self.assertEqual(pto["error"]["code"], "E_DEADLINE")
+
+            state["mode"] = "empty_200"
+            install_http("mcp.empty", ["echo"])
+            pempty = gw.probe(self.alice_gen1, plugin_id="mcp.empty", timeout_s=2.0)
+            self.assertTrue(pempty["healthy"])
+            self.assertFalse(pempty["ready"])
+            self.assertIsNone(pempty["error"])
+
+            unc = {u["plugin_id"]: u for u in bridge.list_callable_tools(self.alice_gen1)["uncallable_summary"]}
+            self.assertEqual(unc["mcp.err503"]["error_code"], "E_TRANSPORT_FAILURE")
+            self.assertEqual(unc["mcp.timeout"]["error_code"], "E_DEADLINE")
+            self.assertEqual(unc["mcp.timeout"]["runtime_state"], "failed")
+            self.assertTrue(unc["mcp.empty"]["healthy_probe"])
+            self.assertEqual(unc["mcp.empty"]["reason"], "empty_catalog")
+            self.assertNotIn("error_code", unc["mcp.empty"])
+
+            # 2) Live re-probe on already-connected HTTP MCP detects 503 AND schema v2 update
+            state["mode"] = "healthy"
+            install_http("mcp.live", ["echo", "ping_v2"])
+            p1 = gw.probe(self.alice_gen1, plugin_id="mcp.live", timeout_s=2.0)
+            self.assertTrue(p1["ready"])
+
+            state["mode"] = "http_503"
+            calls_before = state["list_calls"]
+            p2 = gw.probe(self.alice_gen1, plugin_id="mcp.live", timeout_s=2.0)
+            self.assertGreater(state["list_calls"], calls_before)
+            self.assertFalse(p2["ready"])
+            self.assertEqual(p2["runtime_state"], "failed")
+            owner_key = gw._mcp_owner_keys["mcp.live"]
+            mgr_st = gw.mcp_manager.get_status(owner_key)
+            self.assertEqual(mgr_st.runtime_state, "failed")
+            self.assertIsNotNone(mgr_st.last_error)
+
+            state["mode"] = "schema_v2"
+            p3 = gw.probe(self.alice_gen1, plugin_id="mcp.live", timeout_s=2.0)
+            self.assertTrue(p3["ready"])
+            live_tools = {t["raw_tool_name"]: t for t in bridge.list_callable_tools(self.alice_gen1)["tools"]
+                          if t["plugin_id"] == "mcp.live"}
+            self.assertIn("message", live_tools["echo"]["input_schema"]["properties"])
+            self.assertIn("ping_v2", live_tools)
+            res_v2 = bridge.dispatch_chat_tool(
+                self.alice_gen1, tool_key=live_tools["echo"]["tool_key"], arguments={"message": "hi-v2"},
+            )
+            self.assertEqual(res_v2["result"]["status"], "ok")
+            self.assertIn("hi-v2", res_v2["result"]["data"]["content"][0]["text"])
+            gw.shutdown()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # 3) Inventory namespace isolation across distinct plugin_ids with colliding raw triple
+        inv = PluginInventory()
+        cap_a = CatalogCapabilityEntry(
+            plugin_id="plugin.alpha", installation_id="inst-a", version="1.0.0", generation=1,
+            runtime_kind="mcp", raw_provider_id="mcp", raw_server_id="shared-srv", raw_tool_name="search",
+        )
+        cap_b = CatalogCapabilityEntry(
+            plugin_id="plugin.beta", installation_id="inst-b", version="1.0.0", generation=1,
+            runtime_kind="mcp", raw_provider_id="mcp", raw_server_id="shared-srv", raw_tool_name="search",
+        )
+        inv.upsert_plugin(CatalogPluginEntry(
+            plugin_id="plugin.alpha", installation_id="inst-a", version="1.0.0", generation=1,
+            runtime_kind="mcp", source_kind="local_dir", runtime_state="ready", enabled=True, active_grant=True,
+            raw_provider_id="mcp", raw_server_id="shared-srv", capabilities=[cap_a],
+        ))
+        inv.upsert_plugin(CatalogPluginEntry(
+            plugin_id="plugin.beta", installation_id="inst-b", version="1.0.0", generation=1,
+            runtime_kind="mcp", source_kind="local_dir", runtime_state="ready", enabled=True, active_grant=True,
+            raw_provider_id="mcp", raw_server_id="shared-srv", capabilities=[cap_b],
+        ))
+        self.assertIsNone(inv.get_capability("mcp", "shared-srv", "search"))
+        self.assertEqual(inv.get_capability("mcp", "shared-srv", "search", plugin_id="plugin.alpha"), cap_a)
+        self.assertEqual(inv.get_capability("mcp", "shared-srv", "search", plugin_id="plugin.beta"), cap_b)
+        self.assertEqual(len(inv.find_capabilities_by_raw_key("mcp", "shared-srv", "search")), 2)
 
 
 if __name__ == "__main__":

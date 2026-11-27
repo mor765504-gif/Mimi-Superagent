@@ -65,6 +65,7 @@ class ChatService:
         self.locks=set()
         self.guard=threading.RLock()
         self._draining_queues=set()
+        self._redrain_pending=set()
         self.run_control=RunController(
             worker_stopper=config.get('worker_stopper') if isinstance(config,dict) else None,
             task_tree_stopper=config.get('task_tree_stopper') if isinstance(config,dict) else None,
@@ -164,6 +165,14 @@ class ChatService:
             )
         if isinstance(run,dict):
             canonical=normalize_run_status(run.get('status'),payload=run)
+            if is_terminal_status(canonical):
+                q_scope=self._queue_scope(auth,sid)
+                reconcile=self.run_control.queues.get_reconcile_state(q_scope)
+                if reconcile is not None and reconcile.get('run_id') in (None, rid):
+                    with self.guard:
+                        self.run_control.queues.clear_waiting_reconcile(q_scope)
+                    if self.run_control.queues.pending_count(q_scope) > 0:
+                        self._schedule_queue_drain(deepcopy(auth), sid)
             return {**run,'canonical_status':canonical,'terminal':is_terminal_status(canonical)}
         return run
 
@@ -241,13 +250,30 @@ class ChatService:
         auth=self.session(request,sid)
         q_scope=self._queue_scope(auth,sid)
         active=self.run_control.active_run_for_session(auth.get('principal'),auth.get('profile'),sid)
-        return {
+        reconcile=self.run_control.queues.get_reconcile_state(q_scope)
+        if active is not None:
+            active_status=active.status
+            waiting_reason=None
+        elif reconcile is not None:
+            active_status='reconciling'
+            waiting_reason=reconcile.get('waiting_reason') or 'WAITING_PREVIOUS_RUN_RECONCILE'
+        else:
+            active_status='idle'
+            waiting_reason=None
+        result={
             'session_id':sid,
             'active_run_id':active.run_id if active else None,
-            'active_status':active.status if active else 'idle',
+            'active_status':active_status,
             'items':self.run_control.queues.list_items(q_scope),
             'pending_count':self.run_control.queues.pending_count(q_scope),
         }
+        if active is not None and getattr(active,'phase',None):
+            result['active_phase']=active.phase
+        if waiting_reason is not None:
+            result['waiting_reason']=waiting_reason
+            if reconcile.get('run_id') is not None:
+                result['reconcile_run_id']=reconcile['run_id']
+        return result
 
     def enqueue_message(self,request,sid):
         auth=self.session(request,sid)
@@ -285,30 +311,52 @@ class ChatService:
             turn_context_snapshot=frozen_tc,
         )
         active=self.run_control.active_run_for_session(auth.get('principal'),auth.get('profile'),sid)
+        reconcile=self.run_control.queues.get_reconcile_state(q_scope)
         stop_receipt=None
         if not replayed:
-            if mode=='interrupt' and active is not None and active.run_id:
-                stop_receipt=self._rc_call(
-                    self.run_control.stop_run,
-                    auth=auth,
-                    client=self.client(auth,sid),
-                    sid=sid,
-                    rid=active.run_id,
-                    scope='current_turn',
-                    request_key='interrupt:'+item['queue_id'],
-                )
-            elif active is None:
+            if mode=='interrupt' and active is not None:
+                if active.run_id:
+                    stop_receipt=self._rc_call(
+                        self.run_control.stop_run,
+                        auth=auth,
+                        client=self.client(auth,sid),
+                        sid=sid,
+                        rid=active.run_id,
+                        scope='current_turn',
+                        request_key='interrupt:'+item['queue_id'],
+                    )
+                elif hasattr(active,'request_interrupt'):
+                    active.request_interrupt(auth,sid,item['queue_id'])
+            elif active is None and reconcile is None:
                 self._schedule_queue_drain(deepcopy(auth),sid)
             # Close the race where the active run settled between active lookup and enqueue.
-            if self.run_control.active_run_for_session(auth.get('principal'),auth.get('profile'),sid) is None and self.run_control.queues.pending_count(q_scope)>0:
+            if (
+                self.run_control.active_run_for_session(auth.get('principal'),auth.get('profile'),sid) is None
+                and self.run_control.queues.get_reconcile_state(q_scope) is None
+                and self.run_control.queues.pending_count(q_scope)>0
+            ):
                 self._schedule_queue_drain(deepcopy(auth),sid)
+        active=self.run_control.active_run_for_session(auth.get('principal'),auth.get('profile'),sid)
+        reconcile=self.run_control.queues.get_reconcile_state(q_scope)
+        if active is not None:
+            active_status=active.status
+            waiting_reason=None
+        elif reconcile is not None:
+            active_status='reconciling'
+            waiting_reason=reconcile.get('waiting_reason') or 'WAITING_PREVIOUS_RUN_RECONCILE'
+        else:
+            active_status='idle'
+            waiting_reason=None
         result={
             'session_id':sid,
             'item':item,
             'replayed':replayed,
             'active_run_id':active.run_id if active else None,
-            'active_status':active.status if active else 'idle',
+            'active_status':active_status,
             'pending_count':self.run_control.queues.pending_count(q_scope),
+            **({'active_phase':active.phase} if active is not None and getattr(active,'phase',None) else {}),
+            **({'waiting_reason':waiting_reason} if waiting_reason is not None else {}),
+            **({'reconcile_run_id':reconcile['run_id']} if waiting_reason is not None and reconcile.get('run_id') is not None else {}),
             **({'stop_receipt':stop_receipt} if stop_receipt is not None else {}),
         }
         return (200 if replayed else 201),result
@@ -339,12 +387,16 @@ class ChatService:
 
     def _schedule_queue_drain(self,auth,sid):
         q_scope=self._queue_scope(auth,sid)
-        if self.run_control.queues.pending_count(q_scope)<=0:
-            return
         with self.guard:
+            if self.run_control.queues.get_reconcile_state(q_scope) is not None:
+                return
+            if self.run_control.queues.pending_count(q_scope)<=0:
+                return
             if q_scope in self._draining_queues:
+                self._redrain_pending.add(q_scope)
                 return
             self._draining_queues.add(q_scope)
+            self._redrain_pending.discard(q_scope)
         thread=threading.Thread(
             target=self._drain_next_queued,
             args=(auth,sid),
@@ -355,36 +407,74 @@ class ChatService:
 
     def _drain_next_queued(self,auth,sid):
         q_scope=self._queue_scope(auth,sid)
+        exited_cleanly=False
         try:
-            if self.run_control.active_run_for_session(auth.get('principal'),auth.get('profile'),sid) is not None:
-                return
-            item=self.run_control.queues.pop_next_for_dispatch(q_scope)
-            if item is None:
-                return
-            live_auth=auth
-            refresher=self.config.get('refresh_auth')
-            if callable(refresher):
-                live_auth=refresher(auth)
-                if not isinstance(live_auth,dict):
-                    self.run_control.queues.mark_dispatch_failed(q_scope,item['queue_id'],'AUTH_REQUIRED')
+            while True:
+                with self.guard:
+                    self._redrain_pending.discard(q_scope)
+                    if (
+                        self.run_control.queues.get_reconcile_state(q_scope) is not None
+                        or self.run_control.active_run_for_session(auth.get('principal'),auth.get('profile'),sid) is not None
+                    ):
+                        self._draining_queues.discard(q_scope)
+                        self._redrain_pending.discard(q_scope)
+                        exited_cleanly=True
+                        return
+                item=self.run_control.queues.pop_next_for_dispatch(q_scope)
+                if item is None:
+                    with self.guard:
+                        can_continue=(
+                            self.run_control.queues.get_reconcile_state(q_scope) is None
+                            and self.run_control.active_run_for_session(auth.get('principal'),auth.get('profile'),sid) is None
+                            and (q_scope in self._redrain_pending or self.run_control.queues.pending_count(q_scope) > 0)
+                        )
+                        if can_continue:
+                            self._redrain_pending.discard(q_scope)
+                            continue
+                        self._draining_queues.discard(q_scope)
+                        self._redrain_pending.discard(q_scope)
+                        exited_cleanly=True
+                        return
+                live_auth=auth
+                refresher=self.config.get('refresh_auth')
+                if callable(refresher):
+                    live_auth=refresher(auth)
+                    if not isinstance(live_auth,dict):
+                        self.run_control.queues.mark_dispatch_failed(q_scope,item['queue_id'],'AUTH_REQUIRED')
+                        live_auth=None
+                if live_auth is not None:
+                    payload={'message':item['text']}
+                    for key in ('attachments','seat_id','expected_version','quote','group_id','group_expected_version'):
+                        if item.get(key):payload[key]=item[key]
+                    frozen_tc=item.get('turn_context_snapshot')
+                    req=Request('POST',BASE+'/sessions/'+escaped(sid)+'/chat/stream',{},{},payload,auth=live_auth)
+                    req.u01_stream=True
+                    try:
+                        response=self.chat(req,sid,queue_item_id=item['queue_id'],frozen_turn_context=frozen_tc)
+                        # Detach synthetic subscriber immediately; the ManagedRun pump drives
+                        # the turn to terminal completion and chains the next queued item.
+                        close=getattr(response.body,'close',None)
+                        if callable(close):close()
+                    except Exception as exc:
+                        self.run_control.queues.mark_dispatch_failed(q_scope,item['queue_id'],str(exc))
+                with self.guard:
+                    should_loop=(
+                        self.run_control.queues.get_reconcile_state(q_scope) is None
+                        and self.run_control.active_run_for_session(auth.get('principal'),auth.get('profile'),sid) is None
+                        and (q_scope in self._redrain_pending or self.run_control.queues.pending_count(q_scope) > 0)
+                    )
+                    if should_loop:
+                        self._redrain_pending.discard(q_scope)
+                        continue
+                    self._draining_queues.discard(q_scope)
+                    self._redrain_pending.discard(q_scope)
+                    exited_cleanly=True
                     return
-            payload={'message':item['text']}
-            for key in ('attachments','seat_id','expected_version','quote','group_id','group_expected_version'):
-                if item.get(key):payload[key]=item[key]
-            frozen_tc=item.get('turn_context_snapshot')
-            req=Request('POST',BASE+'/sessions/'+escaped(sid)+'/chat/stream',{},{},payload,auth=live_auth)
-            req.u01_stream=True
-            try:
-                response=self.chat(req,sid,queue_item_id=item['queue_id'],frozen_turn_context=frozen_tc)
-                # Detach synthetic subscriber immediately; the ManagedRun pump drives
-                # the turn to terminal completion and chains the next queued item.
-                close=getattr(response.body,'close',None)
-                if callable(close):close()
-            except Exception as exc:
-                self.run_control.queues.mark_dispatch_failed(q_scope,item['queue_id'],str(exc))
         finally:
-            with self.guard:
-                self._draining_queues.discard(q_scope)
+            if not exited_cleanly:
+                with self.guard:
+                    self._draining_queues.discard(q_scope)
+                    self._redrain_pending.discard(q_scope)
 
     def group_chat(self,request,sid,body,auth,group_admission=None,queue_item_id=None,frozen_turn_context=None):
         config=self.app.services.get('groups') if self.app else None
@@ -496,9 +586,18 @@ class ChatService:
                 raise ApiError(503,'GENUI_CAPABILITY_INVALID',str(error)) from error
         before=client.open('GET','/api/sessions/'+escaped(sid)+'/messages')
         key=(client.base_url,str(auth.get('profile')),before['session_id'])
+        q_scope=self._queue_scope(auth,sid)
+        auth_copy=deepcopy(auth)
         with self.guard:
             if key in self.locks:raise ApiError(409,'SESSION_BUSY','Session stream is already active')
             self.locks.add(key)
+            # AWC-2: reserve active-session slot (phase='STARTING') BEFORE HTTP POST /chat/stream.
+            reservation=self.run_control.reserve_active(
+                origin_session_id=sid,
+                effective_session_id=before['session_id'],
+                session_scope_key=key,
+            )
+            self.run_control.queues.clear_waiting_reconcile(q_scope)
         receipt=None;upstream=None
         dispatcher=self.config.get('dispatcher')
         stream_client=client.with_headers({'X-Mimi-Run-Control':'detach'}) if (stream and type(client) is HermesClient) else client
@@ -519,11 +618,19 @@ class ChatService:
             else:
                 upstream=stream_client.open('POST','/api/sessions/'+escaped(sid)+'/chat'+('/stream' if stream else ''),native,stream=stream)
         except DispatchRejected as error:
-            with self.guard:self.locks.discard(key)
+            with self.guard:
+                self.run_control.release_active(reservation)
+                self.locks.discard(key)
+            if self.run_control.queues.pending_count(q_scope)>0 and self.run_control.queues.get_reconcile_state(q_scope) is None:
+                self._schedule_queue_drain(auth_copy,sid)
             raise ApiError(error.status,error.code,str(error)) from error
         except Exception:
-            with self.guard:self.locks.discard(key)
+            with self.guard:
+                self.run_control.release_active(reservation)
+                self.locks.discard(key)
             if receipt:dispatcher.unknown(receipt)
+            if self.run_control.queues.pending_count(q_scope)>0 and self.run_control.queues.get_reconcile_state(q_scope) is None:
+                self._schedule_queue_drain(auth_copy,sid)
             raise
         def release():
             with self.guard:self.locks.discard(key)
@@ -533,21 +640,54 @@ class ChatService:
                 # link. No history search or text/order matching is permitted.
                 observer.completion(upstream)
                 return upstream
-            finally:release()
-        q_scope=self._queue_scope(auth,sid)
-        auth_copy=deepcopy(auth)
+            finally:
+                with self.guard:
+                    self.run_control.release_active(reservation)
+                    self.locks.discard(key)
+                if self.run_control.queues.pending_count(q_scope)>0 and self.run_control.queues.get_reconcile_state(q_scope) is None:
+                    self._schedule_queue_drain(auth_copy,sid)
         def on_run_id(managed_run, rid):
             self.run_control.bind_run_id(managed_run, rid)
             if queue_item_id is not None:
                 self.run_control.queues.mark_dispatched_run(q_scope, queue_item_id, rid)
+            pending_interrupt=getattr(managed_run,'interrupt_request',None)
+            if pending_interrupt is not None:
+                int_auth, int_sid, int_qid = pending_interrupt
+                managed_run.interrupt_request=None
+                try:
+                    self.run_control.stop_run(
+                        auth=int_auth,
+                        client=self.client(int_auth,int_sid),
+                        sid=int_sid,
+                        rid=rid,
+                        scope='current_turn',
+                        request_key='interrupt:'+int_qid,
+                    )
+                except Exception:
+                    pass
         def on_release(managed_run):
-            try:
+            if managed_run.status=='stopping' and not managed_run.is_terminal():
+                return
+            with self.guard:
                 self.run_control.release_active(managed_run)
-            finally:
-                release()
+                self.locks.discard(key)
+                if managed_run.is_terminal():
+                    self.run_control.queues.clear_waiting_reconcile(q_scope)
+                elif managed_run.status=='unknown':
+                    self.run_control.queues.mark_waiting_reconcile(
+                        q_scope,
+                        reason='WAITING_PREVIOUS_RUN_RECONCILE',
+                        previous_run_id=managed_run.run_id,
+                    )
             # Auto-drain next queued message ONLY after authoritative terminal settlement.
             if managed_run.is_terminal() and self.run_control.queues.pending_count(q_scope) > 0:
                 self._schedule_queue_drain(auth_copy, sid)
+        def on_reconciled(managed_run):
+            if managed_run.is_terminal():
+                with self.guard:
+                    self.run_control.queues.clear_waiting_reconcile(q_scope)
+                if self.run_control.queues.pending_count(q_scope) > 0:
+                    self._schedule_queue_drain(auth_copy, sid)
         managed=ManagedRun(
             origin_session_id=sid,
             session_scope_key=key,
@@ -558,8 +698,10 @@ class ChatService:
             observer=observer,
             on_release=on_release,
             on_run_id=on_run_id,
+            on_reconciled=on_reconciled,
         )
-        self.run_control.register_run(managed)
+        with self.guard:
+            self.run_control.register_run(managed)
         primary_sub=managed.subscribe(after_seq=0,is_primary=True)
         managed.start()
         return Response(primary_sub,'text/event-stream; charset=utf-8')

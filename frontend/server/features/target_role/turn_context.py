@@ -662,6 +662,17 @@ def _resolve_material_object(
     return resolved
 
 
+def _canonical_artifact_version(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if re.fullmatch(r'r(?:[0-9]+|[0-9a-fA-F]{40}|[0-9a-fA-F]{64})', text):
+        return text[1:]
+    return text
+
+
 def _resolve_artifact_object(
     obj: Dict[str, Any],
     *,
@@ -699,6 +710,10 @@ def _resolve_artifact_object(
         payload: Dict[str, Any] = {'output_ref': obj['ref_id'], 'session_id': session_id}
         if isinstance(repo_id, str) and repo_id:
             payload['repo_id'] = repo_id
+        if obj.get('version') is not None:
+            norm_ver = _canonical_artifact_version(obj['version'])
+            if norm_ver is not None:
+                payload['version'] = norm_ver
         try:
             result = control.call('delivery.resolve_artifact', payload, auth)
         except Exception as exc:
@@ -714,6 +729,9 @@ def _resolve_artifact_object(
 
     if not isinstance(result, dict):
         raise TurnContextError(404, 'TURN_CONTEXT_OBJECT_NOT_FOUND', f'Artifact not found: {obj["ref_id"]}')
+    top_sid = result.get('session_id')
+    if top_sid is not None and str(top_sid) != str(session_id):
+        raise TurnContextError(403, 'TURN_CONTEXT_OBJECT_FORBIDDEN', 'Artifact belongs to another session')
     item = result.get('item') if isinstance(result.get('item'), dict) else result
     if item.get('session_id') is not None and str(item['session_id']) != str(session_id):
         raise TurnContextError(403, 'TURN_CONTEXT_OBJECT_FORBIDDEN', 'Artifact belongs to another session')
@@ -725,21 +743,30 @@ def _resolve_artifact_object(
         raise TurnContextError(409, 'TURN_CONTEXT_CHECKSUM_MISMATCH', 'Artifact checksum does not match Core authority')
 
     core_ver = item.get('version') or mat_ref.get('revision') or item.get('revision')
-    if obj.get('version') is not None and core_ver is not None and str(obj['version']) != str(core_ver):
+    norm_req_ver = _canonical_artifact_version(obj.get('version'))
+    norm_core_ver = _canonical_artifact_version(core_ver)
+    if norm_req_ver is not None and norm_core_ver is not None and norm_req_ver != norm_core_ver:
         raise TurnContextError(409, 'TURN_CONTEXT_STALE_REVISION', 'Artifact version does not match Core authority')
+
+    unverified_fields: List[str] = []
+    if req_sha is not None and core_sha is None:
+        unverified_fields.append('checksum')
+    if norm_req_ver is not None and norm_core_ver is None:
+        unverified_fields.append('version')
+    authority_verified = bool(not unverified_fields and (core_sha is not None or norm_core_ver is not None))
 
     resolved: Dict[str, Any] = {
         'kind': 'artifact',
         'ref_id': str(item.get('output_ref') or obj['ref_id']),
-        'authority_verified': True,
+        'authority_verified': authority_verified,
         'authority_grant': False,
     }
-    final_ver = str(core_ver) if core_ver is not None else obj.get('version')
-    if final_ver is not None:
-        resolved['version'] = final_ver
-    final_sha = ('sha256:' + core_sha) if core_sha is not None else obj.get('checksum')
-    if final_sha is not None:
-        resolved['checksum'] = final_sha
+    if unverified_fields:
+        resolved['unverified_fields'] = unverified_fields
+    if norm_core_ver is not None:
+        resolved['version'] = norm_core_ver
+    if core_sha is not None:
+        resolved['checksum'] = 'sha256:' + core_sha
     title = item.get('name') or mat_ref.get('original_name') or obj.get('title')
     if isinstance(title, str) and title.strip():
         resolved['title'] = title.strip()[:512]

@@ -60,6 +60,26 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _parse_iso_ts(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    return parsed if parsed.utcoffset() is not None else None
+
+
+def _revision_entry(rec: Mapping[str, Any]) -> dict[str, Any]:
+    mat = rec.get('material_ref')
+    return {
+        'revision': rec.get('revision'),
+        'content_fingerprint': rec.get('content_fingerprint'),
+        'retrieved_at': rec.get('retrieved_at'),
+        'sha256': mat.get('sha256') if isinstance(mat, Mapping) else None,
+    }
+
+
 def _clean_token(value: Any, name: str, *, required: bool = True, max_len: int = 256) -> str | None:
     if value is None:
         if required:
@@ -386,16 +406,63 @@ class ScopedRefRegistry:
                 return deepcopy(record)
 
             # Immutable canonical fields never change; read_depth upgrades monotonically,
-            # occurrences merge without loss, and newly persisted material_ref may attach.
+            # occurrences merge without loss, and newer body reads update mutable
+            # read-observation fields while preserving prior_revisions provenance.
             merged = deepcopy(existing)
             merged['read_depth'] = _max_read_depth(existing['read_depth'], record['read_depth'])
             merged['is_candidate'] = merged['read_depth'] in ('discovered', 'snippet')
 
-            # Preserve remote_unavailable unless explicitly active with fresh bytes.
+            incoming_is_read = record.get('read_depth') in ('extracted', 'verified')
+            existing_was_candidate = existing.get('read_depth') in ('discovered', 'snippet')
+            old_ts = _parse_iso_ts(existing.get('retrieved_at'))
+            new_ts = _parse_iso_ts(record.get('retrieved_at'))
+            incoming_older = (old_ts is not None and new_ts is not None and new_ts < old_ts)
+
+            old_entry = _revision_entry(existing)
+            new_entry = _revision_entry(record)
+            revision_changed = (
+                (bool(new_entry['revision']) and old_entry['revision'] is not None
+                 and new_entry['revision'] != old_entry['revision'])
+                or (bool(new_entry['content_fingerprint']) and old_entry['content_fingerprint'] is not None
+                    and new_entry['content_fingerprint'] != old_entry['content_fingerprint'])
+                or (bool(new_entry['sha256']) and old_entry['sha256'] is not None
+                    and new_entry['sha256'] != old_entry['sha256'])
+            )
+
+            # Preserve remote_unavailable unless a newer body read with persisted bytes recovers it.
             if existing.get('status') == 'remote_unavailable':
-                merged['status'] = 'remote_unavailable'
-            if merged.get('material_ref') is None and record.get('material_ref') is not None:
-                merged['material_ref'] = deepcopy(record['material_ref'])
+                if (incoming_is_read and record.get('material_ref') is not None
+                        and record.get('status') == 'active' and not incoming_older):
+                    merged['status'] = 'active'
+                    merged.pop('unavailable_reason', None)
+                else:
+                    merged['status'] = 'remote_unavailable'
+
+            if incoming_is_read and revision_changed:
+                prior = list(merged.get('prior_revisions') or ())
+                if incoming_older:
+                    if any(new_entry.values()) and new_entry not in prior:
+                        prior.append(new_entry)
+                    merged['prior_revisions'] = prior
+                else:
+                    if any(old_entry.values()) and old_entry not in prior:
+                        prior.append(old_entry)
+                    merged['prior_revisions'] = prior
+                    if record.get('material_ref') is not None:
+                        merged['material_ref'] = deepcopy(record['material_ref'])
+                    for field in ('revision', 'content_fingerprint', 'snippet', 'retrieved_at', 'title', 'excerpt'):
+                        if record.get(field):
+                            merged[field] = record[field]
+            elif incoming_is_read and existing_was_candidate and not incoming_older:
+                if record.get('material_ref') is not None:
+                    merged['material_ref'] = deepcopy(record['material_ref'])
+                for field in ('revision', 'content_fingerprint', 'snippet', 'retrieved_at', 'title', 'excerpt'):
+                    if record.get(field):
+                        merged[field] = record[field]
+            else:
+                if merged.get('material_ref') is None and record.get('material_ref') is not None:
+                    merged['material_ref'] = deepcopy(record['material_ref'])
+
             if merged.get('cached_thumbnail_url') is None and record.get('cached_thumbnail_url') is not None:
                 merged['cached_thumbnail_url'] = record['cached_thumbnail_url']
 
@@ -406,6 +473,9 @@ class ScopedRefRegistry:
             for dim in ('width', 'height'):
                 if merged.get(dim) is None and record.get(dim) is not None:
                     merged[dim] = record[dim]
+
+            if record.get('claim_support') and record.get('claim_support') != merged.get('claim_support'):
+                merged['claim_support'] = record['claim_support']
 
             if record.get('occurrences'):
                 merged['occurrences'] = _normalize_occurrences(

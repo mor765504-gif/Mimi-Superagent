@@ -27,6 +27,34 @@ function tr(doc, zh, en) {
   return isEnglish(doc) ? en : zh;
 }
 
+function canonicalTurnVersion(meta, normalized) {
+  const stripRevPrefix = value => {
+    const text = String(value ?? '').trim();
+    if (!text) return null;
+    if (/^r(?:[0-9]+|[0-9a-f]{40}|[0-9a-f]{64})$/i.test(text)) {
+      return text.slice(1);
+    }
+    return text;
+  };
+  if (meta?.version != null && String(meta.version).trim()) {
+    const raw = String(meta.version).trim();
+    if (meta?.material_ref?.revision != null && stripRevPrefix(raw) === String(meta.material_ref.revision).trim()) {
+      return String(meta.material_ref.revision).trim();
+    }
+    return raw;
+  }
+  if (meta?.material_ref?.revision != null && String(meta.material_ref.revision).trim()) {
+    return String(meta.material_ref.revision).trim();
+  }
+  if (meta?.revision != null && String(meta.revision).trim()) {
+    return String(meta.revision).trim();
+  }
+  if (normalized?.material_ref?.revision != null && String(normalized.material_ref.revision).trim()) {
+    return String(normalized.material_ref.revision).trim();
+  }
+  return stripRevPrefix(normalized?.version);
+}
+
 export function artifactToTurnObject(meta = {}, { strict = true } = {}) {
   if (!meta || typeof meta !== 'object') {
     if (strict) throw Object.assign(chatError('INVALID_TURN_CONTEXT', 'Artifact metadata is required'), { status: 400 });
@@ -76,7 +104,7 @@ export function artifactToTurnObject(meta = {}, { strict = true } = {}) {
     return null;
   }
 
-  const version = normalized.version || (meta.version != null && String(meta.version).trim() ? String(meta.version).trim() : null);
+  const version = canonicalTurnVersion(meta, normalized);
   const shaHex = normalizeSha256Hex(meta.checksum ?? meta.sha256 ?? normalized.sha256 ?? null);
   const checksum = normalizeChecksum(shaHex);
   const title = String(normalized.name || rawName || '').trim() || null;
