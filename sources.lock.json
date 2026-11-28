@@ -22,7 +22,7 @@
   },
   "release_mapping": {
     "repository": "mor765504-gif/assisthub",
-    "source_commit": "61feee9dc40096a703852272b027ad6fae473cfd",
+    "source_commit": "ead9fcb3c4dc3f9f6b0ec5ee532b78c0fc9be064",
     "layout": "paired",
     "visibility": "private",
     "path_mapping": {
@@ -34,8 +34,8 @@
     "scope": "private rebuild, tests, deploy, migrate and maintenance source; unrelated consolidated projects excluded",
     "integration_baseline": "5d06e86955171b6d4254a4aa046f183281f73ace",
     "production": "UNVERIFIED; source mapping is not deployment",
-    "previous_source_commit": "b18ebd21b3d2d3d374a81f3a0e4a98ea94d18675",
-    "promotion": "exact accepted paired delta from assisthub V17R baseline e252817c3 to VNext18 61feee9dc (integration/vnext18-20261128: T0=C0 unified GPT controller, 7x24 deterministic maintenance & W04 H01-H21 reliability, WPE/Lima/Selkies native guest, Vault/Passkey/Cookie & MGRS continuous delegation, dual themes/MO01-MO09/RR01-RR06 & remote HTTPS; Gate I4 local CI PASS, iOS signing/Linux-x64 external prerequisites preserved; twelve exclusions, six documentation overlays and independent release assets preserved)",
+    "previous_source_commit": "61feee9dc40096a703852272b027ad6fae473cfd",
+    "promotion": "exact accepted paired delta from assisthub V17R baseline e252817c3 to VNext18 ead9fcb3c (integration/vnext18-20261128: T0=C0 unified GPT controller, 7x24 deterministic maintenance & W04 H01-H21 reliability, WPE/Lima/Selkies native guest, Vault/Passkey/Cookie & MGRS continuous delegation, dual themes/MO01-MO09/RR01-RR06 & remote HTTPS; Gate I4 local CI PASS, iOS signing/Linux-x64 external prerequisites preserved; twelve exclusions, six documentation overlays and independent release assets preserved)",
     "scope_policy": "docs/SOURCE-PROMOTION.md",
     "excluded_source_paths": [
       "docs/reports/2026-11-11-audit/repository-index.json",

@@ -188,25 +188,35 @@ function renderSettingsEnhancements(ctx) {
       </div>
       ${activeTopic ? `<div class="v18-notice-box" data-v18-about-detail style="margin:0"><b style="color:var(--ink)">${en ? activeTopic.enTitle : activeTopic.zhTitle}</b><p style="margin:0">${en ? activeTopic.enBody : activeTopic.zhBody}</p></div>` : ''}
     </div>`;
-  if (host.innerHTML !== html) host.innerHTML = html;
+  // Compare raw source template instead of browser-normalized host.innerHTML to avoid MutationObserver loops.
+  if (host._v18RenderedHtml !== html) {
+    host._v18RenderedHtml = html;
+    host.innerHTML = html;
+  }
 }
 function paintStatus(ctx) {
   const s = state(ctx), doc = documentOf(ctx);
-  ctx.root.dataset.preferencesStatus = statusText(ctx);
-  const body = doc.getElementById('p-body');
-  if (!body?.querySelector('[data-act="pref"]')) return;
-  renderSettingsEnhancements(ctx);
-  let note = body.querySelector('[data-preferences-status]');
-  if (!note) {
-    note = doc.createElement('p'); note.dataset.preferencesStatus = '';
-    note.className = 't-foot'; note.setAttribute('role', 'status'); body.appendChild(note);
+  if (s._painting) return;
+  s._painting = true;
+  try {
+    ctx.root.dataset.preferencesStatus = statusText(ctx);
+    const body = doc.getElementById('p-body');
+    if (!body?.querySelector('[data-act="pref"]')) return;
+    renderSettingsEnhancements(ctx);
+    let note = body.querySelector('[data-preferences-status]');
+    if (!note) {
+      note = doc.createElement('p'); note.dataset.preferencesStatus = '';
+      note.className = 't-foot'; note.setAttribute('role', 'status'); body.appendChild(note);
+    }
+    const text = visibleStatusText(ctx);
+    if (note.textContent !== text) note.textContent = text;
+    body.querySelectorAll('[data-act="pref"]').forEach(button => {
+      button.setAttribute('aria-busy', String(s.pending));
+      if (!s.current) button.setAttribute('aria-checked', 'mixed');
+    });
+  } finally {
+    s._painting = false;
   }
-  const text = visibleStatusText(ctx);
-  if (note.textContent !== text) note.textContent = text;
-  body.querySelectorAll('[data-act="pref"]').forEach(button => {
-    button.setAttribute('aria-busy', String(s.pending));
-    if (!s.current) button.setAttribute('aria-checked', 'mixed');
-  });
 }
 const ACTIVE_RUN_STATUSES = new Set(['submitting', 'running', 'stopping']);
 function isRunActive(ctx) {
@@ -272,7 +282,10 @@ export default {
     try { await reload(ctx); }
     catch (error) { s.error = error; ctx.ui.toast(mapUserError(error, { lang: language(doc) })); paintStatus(ctx); }
     const Observer = doc.defaultView?.MutationObserver;
-    const observer = Observer && new Observer(() => paintStatus(ctx));
+    const observer = Observer && new Observer(() => {
+      paintStatus(ctx);
+      observer?.takeRecords?.();
+    });
     observer?.observe(doc.getElementById('p-body') || ctx.root, { childList: true, subtree: true });
     const onSettingsClick = event => {
       const btn = event?.target?.closest?.('[data-v18-act]');
