@@ -6,6 +6,7 @@ export const HABITS = Object.freeze({
   p2: 'auto_collect_follow_enabled',
   p3: 'proactive_suggestions_enabled',
 });
+export const THEME_MODES = Object.freeze(['system', 'light', 'dark']);
 export const COLOR_THEMES = Object.freeze(['mist-blue', 'quiet-violet']);
 export const PRESENTATION_MODES = Object.freeze(['normal', 'performance']);
 export const PRODUCT_VERSION = '1.8.0 (1800)';
@@ -52,6 +53,17 @@ function state(ctx) {
 }
 function documentOf(ctx) { return ctx.root.ownerDocument; }
 function storage(ctx) { return documentOf(ctx).defaultView?.localStorage; }
+function normalizeThemeMode(value) {
+  if (value === 'system' || value === 'light' || value === 'dark') return value;
+  if (value === '') return 'light';
+  return 'system';
+}
+function resolveEffectiveTheme(doc, mode) {
+  if (mode === 'dark') return 'dark';
+  if (mode === 'light') return '';
+  const mq = doc?.defaultView?.matchMedia?.('(prefers-color-scheme: dark)');
+  return mq?.matches ? 'dark' : '';
+}
 function normalizeColorTheme(value) {
   return COLOR_THEMES.includes(value) ? value : 'mist-blue';
 }
@@ -65,8 +77,9 @@ function syncThemeMeta(doc) {
 }
 function displaySave(ctx) {
   const doc = documentOf(ctx);
+  const mode = normalizeThemeMode(doc.documentElement.dataset.themeMode ?? (doc.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'));
   const value = {
-    theme: doc.documentElement.dataset.theme === 'dark' ? 'dark' : '',
+    theme: mode === 'system' ? 'system' : (mode === 'dark' ? 'dark' : ''),
     colorTheme: normalizeColorTheme(doc.documentElement.dataset.colorTheme),
     presentationMode: normalizePresentationMode(doc.documentElement.dataset.presentationMode),
     font: ctx.prototype.get('FONT'),
@@ -88,11 +101,14 @@ function fontApply(ctx, id) {
 }
 function themeApply(ctx, value) {
   const doc = documentOf(ctx);
-  const normalized = value === 'dark' ? 'dark' : '';
+  const mode = normalizeThemeMode(value);
+  const normalized = resolveEffectiveTheme(doc, mode);
+  doc.documentElement.dataset.themeMode = mode;
   doc.documentElement.dataset.theme = normalized;
   doc.getElementById('theme-ico')?.setAttribute('href', normalized === 'dark' ? '#i-sun' : '#i-moon');
   ctx.root.querySelector('[data-act="theme"]')?.setAttribute('aria-label', normalized === 'dark' ? say('切到浅色', 'Switch to light theme') : say('切到深色', 'Switch to dark theme'));
   syncThemeMeta(doc);
+  return { mode, theme: normalized };
 }
 function colorThemeApply(ctx, value) {
   const doc = documentOf(ctx);
@@ -154,16 +170,18 @@ function renderSettingsEnhancements(ctx) {
   }
   const activeTopic = s.aboutTopic && ABOUT_TOPICS[s.aboutTopic] ? ABOUT_TOPICS[s.aboutTopic] : null;
   const betaHtml = appStore ? '' : `<p style="margin:0" data-v18-beta-notice>${en ? PRODUCT_NOTICES.beta.en : PRODUCT_NOTICES.beta.zh}</p>`;
+  const themeMode = normalizeThemeMode(doc.documentElement?.dataset?.themeMode ?? (dark ? 'dark' : 'light'));
   const html = `
     <div class="d-h" style="margin-top:6px">${t('外观与配色', 'Appearance & Color Theme')}</div>
     <div class="v18-settings-group" data-v18-theme-controls>
-      <div class="v18-seg-row" role="group" aria-label="${t('明暗外观', 'Appearance')}">
-        <button type="button" class="v18-choice-btn" data-v18-act="theme-mode" data-value="light" aria-pressed="${String(!dark)}">${t('浅色', 'Light')}</button>
-        <button type="button" class="v18-choice-btn" data-v18-act="theme-mode" data-value="dark" aria-pressed="${String(dark)}">${t('深色 (OLED)', 'Dark (OLED)')}</button>
+      <div class="v18-seg-row v18-seg-3" role="group" aria-label="${t('明暗外观', 'Appearance')}">
+        <button type="button" class="v18-choice-btn" data-v18-act="theme-mode" data-value="system" aria-pressed="${String(themeMode === 'system')}">${t('跟随系统', 'System')}</button>
+        <button type="button" class="v18-choice-btn" data-v18-act="theme-mode" data-value="light" aria-pressed="${String(themeMode === 'light')}">${t('浅色', 'Light')}</button>
+        <button type="button" class="v18-choice-btn" data-v18-act="theme-mode" data-value="dark" aria-pressed="${String(themeMode === 'dark')}">${t('深色 (OLED)', 'Dark (OLED)')}</button>
       </div>
       <div class="v18-seg-row" role="group" aria-label="${t('主题色', 'Color theme')}">
-        <button type="button" class="v18-choice-btn" data-v18-act="color-theme" data-value="mist-blue" aria-pressed="${String(colorTheme === 'mist-blue')}"><span class="v18-swatch" data-swatch="mist-blue" aria-hidden="true"></span><span>${t('雾蓝', 'Mist Blue')}</span></button>
-        <button type="button" class="v18-choice-btn" data-v18-act="color-theme" data-value="quiet-violet" aria-pressed="${String(colorTheme === 'quiet-violet')}"><span class="v18-swatch" data-swatch="quiet-violet" aria-hidden="true"></span><span>${t('静紫', 'Quiet Violet')}</span></button>
+        <button type="button" class="v18-choice-btn" data-v18-act="color-theme" data-value="mist-blue" aria-pressed="${String(colorTheme === 'mist-blue')}"><span class="v18-swatch" data-swatch="mist-blue" aria-hidden="true"></span><span>${t('雾霾蓝', 'Mist Blue')}</span></button>
+        <button type="button" class="v18-choice-btn" data-v18-act="color-theme" data-value="quiet-violet" aria-pressed="${String(colorTheme === 'quiet-violet')}"><span class="v18-swatch" data-swatch="quiet-violet" aria-hidden="true"></span><span>${t('静谧紫', 'Quiet Violet')}</span></button>
       </div>
     </div>
     <div class="d-h">${t('画面与性能', 'Display & Performance')}</div>
@@ -173,10 +191,10 @@ function renderSettingsEnhancements(ctx) {
         <button type="button" class="v18-choice-btn" data-v18-act="presentation-mode" data-value="performance" aria-pressed="${String(presMode === 'performance')}">${t('性能模式', 'Performance')}</button>
       </div>
     </div>
-    <div class="d-h">${t('关于秘秘', 'About Mimi')}</div>
+    <div class="d-h">${t('关于 Mimi', 'About Mimi')}</div>
     <div class="v18-about-card" data-v18-about-mimi>
       <div>
-        <b style="display:block;font-size:14.5px">${t('秘秘 · Mimi', 'Mimi')}</b>
+        <b style="display:block;font-size:14.5px">Mimi</b>
         <span style="font-size:12.5px;color:var(--ink-3)">${t('版本', 'Version')} ${PRODUCT_VERSION}</span>
       </div>
       <div class="v18-notice-box" style="margin:0">
@@ -261,11 +279,23 @@ export default {
     colorThemeApply(ctx, display?.colorTheme);
     presentationModeApply(ctx, display?.presentationMode);
     if (display && typeof display === 'object') {
-      if (display.theme === '' || display.theme === 'dark') themeApply(ctx, display.theme);
+      if (display.theme === 'system' || display.theme === '' || display.theme === 'dark' || display.theme === 'light') {
+        themeApply(ctx, display.theme);
+      } else {
+        themeApply(ctx, 'system');
+      }
       if (ctx.prototype.get('FONTS').some(font => font.id === display.font)) fontApply(ctx, display.font);
     } else {
-      syncThemeMeta(doc);
+      themeApply(ctx, 'system');
     }
+    const systemMedia = doc.defaultView?.matchMedia?.('(prefers-color-scheme: dark)');
+    const onSystemThemeChange = () => {
+      if (normalizeThemeMode(doc.documentElement?.dataset?.themeMode) !== 'system') return;
+      const applied = themeApply(ctx, 'system');
+      renderSettingsEnhancements(ctx);
+      ctx.emit('shell:theme', { theme: applied.theme, themeMode: 'system' });
+    };
+    systemMedia?.addEventListener?.('change', onSystemThemeChange);
     // Preserve the prototype's native layout keys, including changes made by
     // shell-owned panel controls after the last theme/font change.
     try {
@@ -292,11 +322,12 @@ export default {
       if (!btn) return;
       const act = btn.dataset?.v18Act || btn.getAttribute?.('data-v18-act');
       if (act === 'theme-mode') {
-        const val = btn.dataset?.value === 'dark' ? 'dark' : '';
-        themeApply(ctx, val);
+        const raw = btn.dataset?.value;
+        const val = raw === 'system' ? 'system' : (raw === 'dark' ? 'dark' : 'light');
+        const applied = themeApply(ctx, val);
         displaySave(ctx);
         renderSettingsEnhancements(ctx);
-        ctx.emit('shell:theme', { theme: val });
+        ctx.emit('shell:theme', { theme: applied.theme, themeMode: applied.mode });
       } else if (act === 'color-theme') {
         const nextColor = colorThemeApply(ctx, btn.dataset?.value);
         displaySave(ctx);
@@ -332,7 +363,7 @@ export default {
       ctx.on('auth:stale', () => invalidateAuth('AUTH_STALE')),
       ctx.on('auth:retired', () => invalidateAuth('AUTH_RETIRED')),
     ];
-    return () => { doc.removeEventListener?.('click', onSettingsClick); doc.removeEventListener?.('mimi:language', localeChanged); observer?.disconnect(); unsubs.forEach(fn => fn?.()); states.delete(ctx); };
+    return () => { systemMedia?.removeEventListener?.('change', onSystemThemeChange); doc.removeEventListener?.('click', onSettingsClick); doc.removeEventListener?.('mimi:language', localeChanged); observer?.disconnect(); unsubs.forEach(fn => fn?.()); states.delete(ctx); };
   },
   actions: {
     async pref(payload, ctx) {
@@ -376,17 +407,17 @@ export default {
     theme(payload, ctx) {
       const doc = documentOf(ctx);
       const explicit = payload?.value ?? payload?.id;
-      const nextTheme = explicit === 'dark' || explicit === '' || explicit === 'light'
-        ? (explicit === 'dark' ? 'dark' : '')
-        : (doc.documentElement.dataset.theme === 'dark' ? '' : 'dark');
-      themeApply(ctx, nextTheme);
+      const requested = (explicit === 'system' || explicit === 'dark' || explicit === '' || explicit === 'light')
+        ? explicit
+        : (doc.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+      const applied = themeApply(ctx, requested);
       displaySave(ctx);
       renderSettingsEnhancements(ctx);
       // Preserve live streaming/GenUI DOM during active runs or incremental rendering.
       if (!ctx.genuiFlags?.incremental_rendering && !isRunActive(ctx) && doc.querySelector('.gu-app')) {
         ctx.prototype.call('renderThread');
       }
-      ctx.emit('shell:theme', { theme: nextTheme });
+      ctx.emit('shell:theme', { theme: applied.theme, themeMode: applied.mode });
     },
     'color-theme'(payload, ctx) {
       const nextColor = colorThemeApply(ctx, payload?.id ?? payload?.value ?? payload?.args?.[0]);

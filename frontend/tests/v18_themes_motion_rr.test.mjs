@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import preferencesFeature, { COLOR_THEMES, PRESENTATION_MODES } from '../web/features/preferences/feature.js';
+import preferencesFeature, { THEME_MODES, COLOR_THEMES, PRESENTATION_MODES } from '../web/features/preferences/feature.js';
 import { mountOverview, shellText } from '../web/shell/overview.js';
 import { mapUserError, sanitizeUserText, PRODUCT_NOTICES, isAppStoreChannel } from '../web/shared/i18n.js';
 import {
@@ -21,12 +21,14 @@ import { renderRuntimeConsole } from '../web/shared/workshop/monitor.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIR = path.resolve(__dirname, '..');
 
-function makePrefsHarness(initialSaved = new Map(), { channel = 'beta' } = {}) {
+function makePrefsHarness(initialSaved = new Map(), { channel = 'beta', systemDark = false } = {}) {
   const saved = new Map(initialSaved);
   const metaAttrs = new Map([['content', '#F2F3F7']]);
   const bodyChildren = [];
   const docListeners = new Map();
   const rootListeners = new Map();
+  const mediaListeners = new Set();
+  let isSystemDark = Boolean(systemDark);
   let settingsRoot = null;
   let statusNote = null;
 
@@ -72,6 +74,11 @@ function makePrefsHarness(initialSaved = new Map(), { channel = 'beta' } = {}) {
     documentElement: { lang: 'zh-CN', dataset: { channel } },
     defaultView: {
       __mimiHost: { channel },
+      matchMedia: () => ({
+        get matches() { return isSystemDark; },
+        addEventListener: (_t, fn) => mediaListeners.add(fn),
+        removeEventListener: (_t, fn) => mediaListeners.delete(fn),
+      }),
       localStorage: {
         getItem: k => (saved.has(k) ? saved.get(k) : null),
         setItem: (k, v) => saved.set(k, String(v)),
@@ -118,12 +125,37 @@ function makePrefsHarness(initialSaved = new Map(), { channel = 'beta' } = {}) {
     emit: (name, detail) => events.push({ name, detail }),
   };
 
-  return { ctx, doc, saved, metaAttrs, events, toasts, getSettingsHtml: () => settingsRoot?._html || '', getStatusNote: () => statusNote?.textContent || '', getRenderThreadCalls: () => renderThreadCalls };
+  return {
+    ctx, doc, saved, metaAttrs, events, toasts,
+    triggerSystemDark(nextDark) {
+      isSystemDark = Boolean(nextDark);
+      for (const fn of mediaListeners) fn({ matches: isSystemDark });
+    },
+    getSettingsHtml: () => settingsRoot?._html || '',
+    getStatusNote: () => statusNote?.textContent || '',
+    getRenderThreadCalls: () => renderThreadCalls,
+  };
 }
 
-test('W23 Dual Themes: Mist Blue default (#5C7CF6) & Quiet Violet (#72246C) x Light/Dark OLED, persistence, and live non-destructive switching', async () => {
+test('W23 Dual Themes: Mist Blue default (#5C7CF6) & Quiet Violet (#72246C) x System/Light/Dark OLED, persistence, and live non-destructive switching', async () => {
+  assert.deepEqual(THEME_MODES, ['system', 'light', 'dark']);
   assert.deepEqual(COLOR_THEMES, ['mist-blue', 'quiet-violet']);
   assert.deepEqual(PRESENTATION_MODES, ['normal', 'performance']);
+
+  // New user without saved display preference defaults to follow-system + mist-blue
+  const sysH = makePrefsHarness(new Map(), { systemDark: true });
+  const stopSys = await preferencesFeature.mount(sysH.ctx);
+  try {
+    assert.equal(sysH.doc.documentElement.dataset.themeMode, 'system');
+    assert.equal(sysH.doc.documentElement.dataset.theme, 'dark');
+    sysH.triggerSystemDark(false);
+    assert.equal(sysH.doc.documentElement.dataset.theme, '');
+    assert.match(sysH.getSettingsHtml(), /跟随系统/);
+    assert.match(sysH.getSettingsHtml(), /雾霾蓝/);
+    assert.match(sysH.getSettingsHtml(), /静谧紫/);
+  } finally {
+    stopSys();
+  }
 
   // Existing user with legacy DISPLAY_KEY (no colorTheme) defaults cleanly to mist-blue
   const legacySaved = new Map([['ui26.preferences.display.v1', JSON.stringify({ theme: 'dark', font: 'sys' })]]);
@@ -191,7 +223,18 @@ test('W23 CSS Dual Theme & MO01-MO09 Motion Rules: Mist Blue #5C7CF6, Quiet Viol
   assert.match(rebuildCss, /data-color-theme="quiet-violet"[\s\S]*?#72246C/i);
   assert.match(rebuildCss, /\[data-theme="dark"\]\[data-color-theme="quiet-violet"\][\s\S]*?--page:\s*#000000/);
   assert.equal(rebuildCss.includes('CUHK'), false, 'No university badge/name/affiliation in CSS');
+  assert.equal(rebuildCss.includes('--cuhk-purple'), false, 'No purple theme token in mimi-rebuild.css');
+  assert.match(rebuildCss, /--glass-specular:/);
+  assert.match(rebuildCss, /--radius-sheet:\s*26px;/);
+  assert.match(rebuildCss, /@media \(max-width:\s*360px\)/);
+  assert.match(rebuildCss, /@media \(min-width:\s*600px\) and \(max-width:\s*760px\)/);
+  assert.match(rebuildCss, /\.menu-mode-pills/);
   assert.match(actCss, /--act-accent:\s*var\(--gold-ink,/);
+
+  const protoJs = fs.readFileSync(path.join(FRONTEND_DIR, 'web/shell/prototype.js'), 'utf8');
+  assert.match(protoJs, /titleEl\.textContent='Mimi'/);
+  assert.match(protoJs, /data-helper-mode-pick/);
+  assert.match(protoJs, /hasActiveThreadMessages/);
 
   // MO02 sticky + safe-area scroll-padding, MO04 hover:hover & pointer:fine, MO06 marquee, MO07 horizontal scroll, MO08 clip-path, MO09 progress
   assert.match(rebuildCss, /scroll-padding-top:\s*calc\(64px \+ env\(safe-area-inset-top/);

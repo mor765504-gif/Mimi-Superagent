@@ -418,16 +418,11 @@ function dockOverviewEntry(){
 function renderBrand(todo){
  const brand=$('.brand'); if(!brand) return;
  let me=brand.querySelector('.me-brand');
- if(!me){ const old=brand.querySelector(':scope > b'); me=document.createElement('button'); me.className='me-brand'; me.dataset.act='view'; me.dataset.id='mimi'; me.setAttribute('aria-label','和秘秘聊'); me.innerHTML='<b>秘秘</b>'; old.replaceWith(me) }
+ if(!me){ const old=brand.querySelector(':scope > b'); me=document.createElement('button'); me.className='me-brand'; me.dataset.act='view'; me.dataset.id='mimi'; me.setAttribute('aria-label','和秘秘聊'); me.innerHTML='<b>Mimi</b>'; old.replaceWith(me) }
  dockOverviewEntry();
  const mk=me.querySelector('.mark'); if(mk) mk.dataset.mood=mood;
- const inWork=view==='g1'||view==='c0'||panelSub==='workers'||BOTS.some(b=>b.kind==='w'&&b.id===view);
  const titleEl=me.querySelector('b');
- if(titleEl){
-  const zh=view==='org'?'组织':inWork?'工坊':'秘秘';
-  const en=view==='org'?'Organization':inWork?'Workshop':'Mimi';
-  titleEl.innerHTML=L(zh,en);
- }
+ if(titleEl) titleEl.textContent='Mimi';
 }
 function renderList(){
  const todo=decisions();
@@ -790,6 +785,7 @@ function reconcileThreadMessages(messages){
  for(const child of [...thread.children])if(!child.dataset.messageRowKey&&!child.classList.contains('hero'))child.remove();
  const hero=thread.querySelector(':scope > .hero');if(messages.length)hero?.remove();
  else if(!hero){const welcome=doc.createElement('div');welcome.className='hero';welcome.innerHTML=`<b>秘秘</b><span></span>`;thread.append(welcome);}
+ syncHelperModeBarVisibility();
  threadScroll.changed();
 }
 
@@ -818,7 +814,7 @@ function renderThread(){
   h+=isMimiView()?`<div class="bub mb${m.ui?' gu-bub':''}" data-mid="${m.id}">${body}<span class="macts">${m.ui&&m.ui.done?`<button data-act="m-src" data-id="${m.id}" aria-pressed="${!!m.ui.show}" aria-label="看源码和企业微信里的样子">${ic('info','ico s')}</button>`:''}<button data-act="m-quote" data-id="${m.id}" aria-label="引用">${ic('quote','ico s')}</button><button data-act="m-copy" data-id="${m.id}" aria-label="复制">${ic('copy','ico s')}</button><button data-act="m-rate" data-id="${m.id}" data-v="up" aria-pressed="${rated[m.id]==='up'}" aria-label="有用">${ic('up','ico s')}</button><button data-act="m-rate" data-id="${m.id}" data-v="down" aria-pressed="${rated[m.id]==='down'}" aria-label="没用">${ic('down','ico s')}</button></span></div>`:`<div class="bub${m.ui?' gu-bub':''}">${body}</div>`;
   const next=ms[ms.indexOf(m)+1]; if(!next||next.who!==m.who||next.me||next.stamp||next.handoff||next.guard||next.working){ h+='</div>'; last=null }
  });
- thread.innerHTML=h; bottom();
+ thread.innerHTML=h; syncHelperModeBarVisibility(); bottom();
 }
 
 /* ================= 运行面板 ================= */
@@ -938,7 +934,24 @@ const readSessionStoredMode=sid=>{
  }catch{return null;}
 };
 let helperModeBar=null;
+function hasActiveThreadMessages(){
+ const list=THREADS[view];
+ if(Array.isArray(list)&&list.some(m=>m&&!m.stamp))return true;
+ return Boolean(thread?.querySelector?.('.bub, .mine, .handoff, .guard, [data-message-row-key]'));
+}
+function syncHelperModeBarVisibility(){
+ if(!helperModeBar)return;
+ const allowEmptyNewWindow=view!=='org'&&(view==='mimi'||isSide(view))&&!hasActiveThreadMessages();
+ helperModeBar.hidden=!allowEmptyNewWindow;
+}
+function helperModeMenuHTML({heading=true}={}){
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ const pills=HELPER_MODES.map(m=>`<button type="button" role="menuitemradio" class="menu-mode-pill" data-helper-mode-pick="${m.id}" aria-checked="${String(helperMode===m.id)}" title="${en?m.hintEn:m.hintZh}">${en?m.en:m.zh}</button>`).join('');
+ return `${heading?`<h6>${en?'Response mode':'回复方式'}</h6>`:`<div class="menu-mode-lbl">${en?'Response mode':'回复方式'}</div>`}<div class="menu-mode-pills" role="group" aria-label="${en?'Response mode':'回复方式'}">${pills}</div>`;
+}
 function syncHelperModeBar(){
+ const addBtn=$('.comp .add');
+ if(addBtn?.dataset)addBtn.dataset.helperMode=helperMode;
  if(!helperModeBar)return;
  const en=document.documentElement.lang.toLowerCase().startsWith('en');
  helperModeBar.dataset.helperMode=helperMode;
@@ -957,6 +970,11 @@ function syncHelperModeBar(){
   btn.title=en?m.hintEn:m.hintZh;
   btn.textContent=en?m.en:m.zh;
  }
+ const menuEl=$('#menu');
+ if(menuEl)for(const btn of menuEl.querySelectorAll('[data-helper-mode-pick]')){
+  btn.setAttribute('aria-checked',String(btn.dataset.helperModePick===helperMode));
+ }
+ syncHelperModeBarVisibility();
 }
 function setHelperMode(nextMode,{dispatch=true}={}){
  const normalized=HELPER_MODES.some(m=>m.id===nextMode)?nextMode:'normal';
@@ -1057,6 +1075,8 @@ const offHelperSession=ctx.on?.('chat:session',p=>{
  }
 });
 
+const offHelperProjection=ctx.on?.('chat:projection',()=>syncHelperModeBarVisibility());
+
 /* ================= 输入 ================= */
 const input=$('#input');
 function grow(){ input.style.height='auto'; input.style.height=Math.min(input.scrollHeight,160)+'px' }
@@ -1096,6 +1116,8 @@ async function handleAction(e){
  if(e.target.closest('#overview-entry, #mimi-overview') || e.composedPath?.().some(node=>node?.id==='mimi-overview')) return;
  const dismissMig=e.target.closest?.('[data-dismiss-migration-hint]');
  if(dismissMig){ e.preventDefault(); dismissMigrationHint(); dismissMig.closest('[data-onboarding-migration]')?.remove(); return }
+ const pickModeBtn=e.target.closest?.('[data-helper-mode-pick]');
+ if(pickModeBtn){ e.preventDefault(); setHelperMode(pickModeBtn.dataset.helperModePick,{dispatch:true}); if(!menu.querySelector('#mf-name')) closeMenu(); return }
  const b=e.target.closest('[data-act]'); if(!b){ if(!menu.contains(e.target)) closeMenu(); return }
  const a=b.dataset.act, id=b.dataset.id; if(!['mention-menu','new-group','quote'].includes(a)&&!menu.contains(b)) closeMenu();
  if(await ctx.route(a,{id,value:b.dataset.v,element:b,event:e,dataset:{...b.dataset}})) return;
@@ -1120,9 +1142,9 @@ async function handleAction(e){
   case 'worker': panelSub='wk:'+id; renderPanel(); break;
   case 'wcollect': case 'wredo': case 'wstop': { const w=WORKERS.find(x=>x.id===id); w.st=a==='wcollect'?'done':a==='wredo'?'run':'done'; w.what=a==='wcollect'?'结果已收':a==='wredo'?'换思路重派，在跑':'已停掉'; logTo('c0',(a==='wcollect'?'收结果 ':a==='wredo'?'重派 ':'停掉 ')+w.pkg); panelSub='workers'; renderPanel(); renderList(); break }
   case 'find': { const f=$('#find'), on=!f.classList.contains('on'); f.classList.toggle('on',on); b.setAttribute('aria-pressed',on); if(on) $('#find-in').focus(); else { q=''; $('#find-in').value=''; renderList() } break }
-  case 'new-group': if(owner===b){ closeMenu(); break } openMenu(b,'<div class="seg mseg" role="tablist"><button role="tab" data-act="nk" data-id="side" aria-selected="true">侧聊</button><button role="tab" data-act="nk" data-id="group" aria-selected="false">群聊</button></div><div class="mform"><input id="mf-name" maxlength="20" placeholder="聊什么，比如 公司法作业" autocomplete="off"><div class="mbtns"><button data-act="menu-cancel">取消</button><button class="primary" id="mf-ok" data-act="create-side">建好</button></div></div>'); setTimeout(()=>$('#mf-name')?.focus()); break;
+  case 'new-group': if(owner===b){ closeMenu(); break } openMenu(b,`<div class="seg mseg" role="tablist"><button role="tab" data-act="nk" data-id="side" aria-selected="true">侧聊</button><button role="tab" data-act="nk" data-id="group" aria-selected="false">群聊</button></div><div class="mform"><input id="mf-name" maxlength="20" placeholder="聊什么，比如 公司法作业" autocomplete="off"><div class="menu-mode-box">${helperModeMenuHTML({heading:false})}</div><div class="mbtns"><button data-act="menu-cancel">取消</button><button class="primary" id="mf-ok" data-act="create-side">建好</button></div></div>`); setTimeout(()=>$('#mf-name')?.focus()); break;
   case 'menu-cancel': closeMenu(); break;
-  case 'create-group': { const nm=($('#mf-name')?.value||'').trim(); closeMenu(); const g={id:'g'+Date.now(),name:nm||'新群聊 '+(GROUPS.length+1),members:['c0'],act:'刚建好',t:nowT(),mine:true}; GROUPS.push(g); manageMembers=true; go(g.id); if(!isSmall()) openPanel(); break }
+  case 'create-group': { const chosenMode=helperMode; const nm=($('#mf-name')?.value||'').trim(); closeMenu(); const g={id:'g'+Date.now(),name:nm||'新群聊 '+(GROUPS.length+1),members:['c0'],act:'刚建好',t:nowT(),mine:true}; GROUPS.push(g); manageMembers=true; go(g.id); setHelperMode(chosenMode,{dispatch:true}); if(!isSmall()) openPanel(); break }
   case 'drop-group': { const i=GROUPS.findIndex(x=>x.id===id); if(i>=0) GROUPS.splice(i,1); delete THREADS[id]; manageMembers=false; go('c0'); break }
   case 'theme': { const d=document.documentElement.dataset.theme==='dark'; document.documentElement.dataset.theme=d?'':'dark'; $('#theme-ico').setAttribute('href',d?'#i-moon':'#i-sun'); if(!ctx.genuiFlags?.incremental_rendering&&thread.querySelector('.gu-app')) renderThread();ctx.emit('shell:theme',{theme:document.documentElement.dataset.theme}); b.setAttribute('aria-label',d?'切到深色':'切到浅色'); break }
   case 'drawer': $('#app').classList.add('drawer'); break;
@@ -1168,7 +1190,7 @@ async function handleAction(e){
   case 'gu-btn': { const m=guMsg(b.dataset.mid), x=m&&m.ui.acts[b.dataset.k]; if(!x) break; if(x.copy!=null){ try{ navigator.clipboard.writeText(String(x.copy)) }catch(e){} toast('已复制') } if(x.turn!=null) send(String(x.turn)); break }
   case 'm-rate': { rated[id]=rated[id]===b.dataset.v?null:b.dataset.v; renderThread(); if(rated[id]) toast(rated[id]==='up'?'记下了，这类回答多来点':'记下了，下次换个说法'); break }
   case 'nk': { menu.querySelectorAll('.mseg button').forEach(x=>x.setAttribute('aria-selected',x===b)); const g=id==='group'; $('#mf-ok').dataset.act=g?'create-group':'create-side'; localizeShellCopy(); $('#mf-name').focus(); break }
-  case 'create-side': { const nm=($('#mf-name')?.value||'').trim(); closeMenu(); const x={id:'s'+Date.now(),name:nm||'新侧聊 '+(SIDES.length+1),act:'刚建好',t:nowT()}; SIDES.push(x); go(x.id); break }
+  case 'create-side': { const chosenMode=helperMode; const nm=($('#mf-name')?.value||'').trim(); closeMenu(); const x={id:'s'+Date.now(),name:nm||'新侧聊 '+(SIDES.length+1),act:'刚建好',t:nowT()}; SIDES.push(x); go(x.id); setHelperMode(chosenMode,{dispatch:true}); break }
   case 'drop-side': { const i=SIDES.findIndex(x=>x.id===view); if(i>=0){ SIDES.splice(i,1); delete THREADS[view] } go('mimi'); if(!isWide()) closePanel(); break }
   case 'sub-back': if(panelSub&&(panelSub.startsWith('feed:')||panelSub.startsWith('goal:')||panelSub==='new-goal')){ panelSub=null; renderPanel(); break } if(panelSub==='memory'){ panelSub='settings'; renderPanel(); break } panelSub=panelSub&&panelSub.startsWith('art:')&&panelPrev?panelPrev:panelSub&&panelSub.startsWith('wk:')?'workers':null; panelPrev=null; renderPanel(); renderList(); break;
   case 'pools': panelSub='pools'; renderPanel(); openPanel(); break;
@@ -1190,7 +1212,7 @@ async function handleAction(e){
   case 'undo': { const m=THREADS[view].find(x=>x.id===id); if(m.ask.state==='yes'&&m.task&&m.prevAt!=null){ const t=TASKS.find(x=>x.id===m.task); if(t){ t.at=m.prevAt; if(m.wasStuck) t.stuck=true } } m.ask.state=null; renderThread(); renderPanel(); renderList(); break }
   case 'guard': { const m=THREADS[view].find(x=>x.id===id); const r=ROUTINES.find(x=>x.id==='r1'); m.state={pause:'已暂停「谷时刷 B 站」',snooze:'30 天内不再问',keep:'继续跑，下次 20 次后再问'}[b.dataset.v]; if(b.dataset.v==='pause') r.on=false; renderThread(); renderPanel(); break }
   case 'guard-undo': { const m=THREADS[view].find(x=>x.id===id); m.state=null; ROUTINES.find(x=>x.id==='r1').on=true; renderThread(); renderPanel(); break }
-  case 'mention-menu': { if(owner===b){ closeMenu(); break } if(isMimiView()){ openMenu(b,`<button role="menuitem" data-act="mic">${ic('mic')}语音输入</button><button role="menuitem" data-act="pick-img">${ic('image')}发图片</button><button role="menuitem" data-act="pick-file">${ic('file')}上传文件</button><button role="menuitem" data-act="quote">${ic('quote')}引用昨夜刷到的</button>`); break } const g=grp(view); const ids=g?g.members:[view]; openMenu(b,'<h6>@ 谁</h6>'+ids.map(m=>{const x=bot(m); const mk=x.kind==='seat'?seatIco(x,18):x.kind==='cond'?conductor(22,false):x.kind==='mimi'?mimiMark(x.face,24,22):`<i class="pip" style="background:${ST[x.st]}"></i>`; return `<button role="menuitem" data-act="mention" data-id="${m}"><span class="mk">${mk}</span>${esc(x.name)}${x.model?`<small>${esc(x.model)}</small>`:''}</button>`}).join('')); break }
+  case 'mention-menu': { if(owner===b){ closeMenu(); break } if(isMimiView()){ openMenu(b,`<button role="menuitem" data-act="mic">${ic('mic')}语音输入</button><button role="menuitem" data-act="pick-img">${ic('image')}发图片</button><button role="menuitem" data-act="pick-file">${ic('file')}上传文件</button><button role="menuitem" data-act="quote">${ic('quote')}引用昨夜刷到的</button><div class="menu-sep"></div>${helperModeMenuHTML({heading:true})}`); break } const g=grp(view); const ids=g?g.members:[view]; openMenu(b,'<h6>@ 谁</h6>'+ids.map(m=>{const x=bot(m); const mk=x.kind==='seat'?seatIco(x,18):x.kind==='cond'?conductor(22,false):x.kind==='mimi'?mimiMark(x.face,24,22):`<i class="pip" style="background:${ST[x.st]}"></i>`; return `<button role="menuitem" data-act="mention" data-id="${m}"><span class="mk">${mk}</span>${esc(x.name)}${x.model?`<small>${esc(x.model)}</small>`:''}</button>`}).join('')+`<div class="menu-sep"></div>${helperModeMenuHTML({heading:true})}`); break }
   case 'mention': { closeMenu(); const n=bot(id).name; input.value='@'+n+' '+input.value; grow(); input.focus(); break }
  }
 }
@@ -1404,6 +1426,7 @@ if(!ctx.fixture){
   $('#app').classList.toggle('org-mode',view==='org');
   thread.innerHTML=view==='org'?`<div class="org-tabs"><button data-act="orgmode" data-id="formal">正式组织</button><button data-act="orgmode" data-id="actual">实际协作</button></div><p class="ro">组织数据尚未连接</p>`:`<div class="hero"><b>秘秘</b><span>会话尚未连接</span></div>`;
   ctx.emit('shell:render-thread',{view,element:thread});
+  syncHelperModeBarVisibility();
  };
  renderPanel=function(){
   // Render the original native views from the real owner-populated models.
@@ -1595,6 +1618,7 @@ openPkg:()=>openPkg,
 openFlag:()=>openFlag,
 mid:()=>mid,
 helperMode:()=>helperMode,
+helperModeMenuHTML:()=>helperModeMenuHTML,
 setHelperMode:()=>setHelperMode};
 const setters={conductor:v=>conductor=v,
 crew:v=>crew=v,
@@ -1718,6 +1742,6 @@ mid:v=>mid=v,
 getBlockState:v=>getBlockState=v,
 flushPendingControlState:v=>flushPendingControlState=v,
 helperMode:v=>setHelperMode(v,{dispatch:false})};
-return Object.freeze({dispose(){threadScroll.dispose();localeObserver.disconnect();stopFlowMotion();stopLoopMotion();stopMascotMotion();offHelperModeChanged?.();offHelperSession?.();helperModeBar?.remove?.();document.removeEventListener('mimi:language',languageChanged);document.removeEventListener('click',handleAction);cancelAnimationFrame(flowRAF);},action(name,payload={}){const element=payload.element||document.createElement('button'); if(!payload.element){Object.assign(element.dataset,payload.dataset||{}, {act:name}); if(payload.id!=null)element.dataset.id=payload.id;if(payload.value!=null)element.dataset.v=payload.value}return handleAction(payload.event||{target:element})},get(name){if(name.startsWith("original:")){const fn=originalRenderers[name.slice(9)];if(!fn) throw new Error("Unknown original renderer: "+name);return fn} if(!getters[name]) throw new Error("Unknown prototype port: "+name); return getters[name]()},set(name,value){const old=this.get(name); if(setters[name]) return setters[name](value); if(Array.isArray(old)&&Array.isArray(value)){old.splice(0,old.length,...value);return old} if(old&&typeof old==="object"&&value&&typeof value==="object"){Object.keys(old).forEach(k=>delete old[k]);Object.assign(old,value);return old} throw new Error("Read-only prototype port: "+name)},call(name,...args){const fn=this.get(name); if(typeof fn!=="function") throw new Error("Not callable: "+name); return fn(...args)}});
+return Object.freeze({dispose(){threadScroll.dispose();localeObserver.disconnect();stopFlowMotion();stopLoopMotion();stopMascotMotion();offHelperModeChanged?.();offHelperSession?.();offHelperProjection?.();helperModeBar?.remove?.();document.removeEventListener('mimi:language',languageChanged);document.removeEventListener('click',handleAction);cancelAnimationFrame(flowRAF);},action(name,payload={}){const element=payload.element||document.createElement('button'); if(!payload.element){Object.assign(element.dataset,payload.dataset||{}, {act:name}); if(payload.id!=null)element.dataset.id=payload.id;if(payload.value!=null)element.dataset.v=payload.value}return handleAction(payload.event||{target:element})},get(name){if(name.startsWith("original:")){const fn=originalRenderers[name.slice(9)];if(!fn) throw new Error("Unknown original renderer: "+name);return fn} if(!getters[name]) throw new Error("Unknown prototype port: "+name); return getters[name]()},set(name,value){const old=this.get(name); if(setters[name]) return setters[name](value); if(Array.isArray(old)&&Array.isArray(value)){old.splice(0,old.length,...value);return old} if(old&&typeof old==="object"&&value&&typeof value==="object"){Object.keys(old).forEach(k=>delete old[k]);Object.assign(old,value);return old} throw new Error("Read-only prototype port: "+name)},call(name,...args){const fn=this.get(name); if(typeof fn!=="function") throw new Error("Not callable: "+name); return fn(...args)}});
 
 }
