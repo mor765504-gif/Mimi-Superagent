@@ -83,6 +83,9 @@ jobs:
           security list-keychain -d user -s "$KEYCHAIN_PATH"
 
       - name: Archive IPA for App Store
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
         run: |
           xcodebuild archive \
             -project ios/Mimi.xcodeproj \
@@ -90,7 +93,10 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -archivePath "$RUNNER_TEMP/Mimi.xcarchive" \
-            -destination 'generic/platform=iOS'
+            -destination 'generic/platform=iOS' \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            PRODUCT_BUNDLE_IDENTIFIER="${IOS_BUNDLE_ID:-com.mimi.ios}" \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
 
       - name: Export IPA & Upload to TestFlight
         env:
