@@ -4,6 +4,7 @@
 export function beam(from, to, delay = 0, signal) {
   const doc = from?.ownerDocument;
   if (!from?.isConnected || !to?.isConnected || signal?.aborted || !doc?.defaultView?.matchMedia || doc.hidden) return null;
+  if (doc.documentElement?.dataset?.presentationMode === 'performance') return null;
   const view = doc.defaultView, media = view.matchMedia('(prefers-reduced-motion:reduce)');
   if (media.matches) return null;
   delay = Math.min(2000, Math.max(0, Number(delay) || 0));

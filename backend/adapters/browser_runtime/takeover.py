@@ -199,6 +199,7 @@ class AsyncTakeover:
 # --- SEAM-05 / VNext17 Seam-4: EgoLite Bidirectional Handoff, Pause/Resume & Secret Redaction ---
 
 HANDOFF_BROWSER_APP = 'ego_lite'
+MIMI_BROWSER_APP = 'mimi_browser'
 HANDOFF_REASONS = frozenset({'login', 'mfa', 'payment', 'captcha'})
 USER_TAKEOVER_REASONS = frozenset({'manual'})
 ALL_HANDOFF_REASONS = HANDOFF_REASONS | USER_TAKEOVER_REASONS
@@ -384,11 +385,13 @@ class HandoffCoordinator:
         clock: Callable[[], float] = time.time,
         readiness_check: Callable[[str, dict], bool | dict] | None = None,
         event_sink: Callable[[dict], None] | None = None,
+        browser_app: str = HANDOFF_BROWSER_APP,
     ):
         self._lock = threading.RLock()
         self._clock = clock
         self._readiness_check = readiness_check
         self._event_sink = event_sink
+        self._browser_app = str(browser_app or HANDOFF_BROWSER_APP)
         self._handoffs: dict[str, dict] = {}
         self._session_handoffs: dict[str, list[str]] = {}
         self._provider_auth: dict[str, dict] = {}

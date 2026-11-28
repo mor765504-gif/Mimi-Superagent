@@ -3,7 +3,7 @@ import { guMorph, guMorphWork, guWorkCounters, clearRenderStamps, trackControlIn
 import { renderMarkdown } from '../../shared/genui/markdown.js';
 import { projectMessagePlainText } from '../../shared/genui/plain-projector.js';
 import { applyGenuiCardTransition } from '../../shared/activity/index.js';
-import {translator} from '../../shared/i18n.js';
+import {translator, mapUserError, language} from '../../shared/i18n.js';
 
 const copy={src:['秘秘写的','Mimi’s source'],plain:['企业微信里','Plain text'],diag:['诊断','Diagnostics']};
 
@@ -377,7 +377,7 @@ export default {
     const version=JSON.stringify([record.presentation_key,record.content_generation]);
     if(materializing.has(version))return;
     materializing.set(version,true);
-    void restoreControl(record).catch(error=>{if(!disposed)ctx.ui.toast('UI 确认失败：'+error.message);});
+    void restoreControl(record).catch(error=>{if(!disposed)ctx.ui.toast(mapUserError(error,{lang:language(doc),fallbackZh:'界面状态确认未能完成，请稍后重试。',fallbackEn:'Could not confirm interactive view state. Please retry.'}));});
   }
   const store=createBlockStore(incremental?{observe,onDirty:schedule,authoritative:false,localInteraction:ctx.genuiFlags?.local_streaming_interaction===true,leaves:initialLeaves,resolveRef:initialResolveRef,catalog:customCatalog,emit:emitSeamlessEvent}:{observe,authoritative:false,leaves:initialLeaves,resolveRef:initialResolveRef,catalog:customCatalog,emit:emitSeamlessEvent,onChange:record=>{project(record);ctx.emit('genui:message',record);queueMicrotask(()=>{if(!disposed){const current=store.snapshot(record.session_id,record.presentation_key);if(current)maybeMaterialize(current);}});}});
   store.capabilities=sid=>Object.freeze({...capabilityBySession.get(sid)||{absoluteChecklist:false}});
@@ -403,7 +403,7 @@ export default {
       let expected=latest.state_revision;
       for(const wireValue of targets){
         const saved=await ctx.http('/api/features/gu_renderer/state',{method:'PUT',body:{session_id:sid,message_id:snap.message_id,block_id:bid,name:edit.name,value:wireValue,expected_version:expected}});
-        if(!saved?.record)throw new Error('Core returned no UI state record');
+        if(!saved?.record)throw new Error('UI state record missing');
         await restoreControl({session_id:sid,message_id:snap.message_id});
         expected++;
       }
@@ -444,7 +444,7 @@ export default {
     if(!current||current.content_generation!==prior.content_generation||current.content!==prior.content||current.run_id!==prior.run_id)throw new Error('UI content changed during readback');
     const canonical=response.record;acceptCapabilities(sid,response);
     if(!canonical||canonical.session_id!==sid||String(canonical.message_id)!==prior.message_id||canonical.run_id!==prior.run_id)
-      throw new Error('Core UI state identity mismatch');
+      throw new Error('UI state identity mismatch');
     observe({phase:'readback',at:performance.now(),presentation_key:prior.presentation_key,content_generation:prior.content_generation});
     return store.restore(canonical,{provenance:'core'});
   }
@@ -518,12 +518,13 @@ export default {
     yield;
     const target=slot.cloneNode(false);target.innerHTML=orderedHTML(record);
     yield;
-    const motionFlag=ctx.genuiFlags?.motion===true?'true':'false';
+    const perfMode=doc?.documentElement?.dataset?.presentationMode==='performance';
+    const motionFlag=(ctx.genuiFlags?.motion===true&&!perfMode)?'true':'false';
     if(slot.dataset.genuiMotion!==motionFlag)slot.dataset.genuiMotion=motionFlag;
     const animate=incremental&&['assistant.delta','message.started'].includes(renderingReason)&&record.terminal===null;
     const before=new Set(slot.querySelectorAll('[data-render-key]'));
     const ops={create:0,set:0,place:0,remove:0};
-    const reduced=win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const reduced=win.matchMedia?.('(prefers-reduced-motion: reduce)').matches||perfMode;
     yield* guMorphWork(slot,target,ops,detail=>observe({...detail,...correlation}));
     bindLeavesToSlot(slot,record);
     const source=node.querySelector?.('[data-act="m-src"]');
@@ -554,8 +555,13 @@ export default {
       for(const target of targets)if(!observer.targets.has(target))observer.observe(target);
       observer.targets=targets;
     }
-    if(animate&&ctx.genuiFlags?.motion===true)for(const node of slot.querySelectorAll('[data-render-key]')){
+    if(animate&&ctx.genuiFlags?.motion===true&&!reduced)for(const node of slot.querySelectorAll('[data-render-key]')){
       if(before.has(node)||node.tagName==='IFRAME'||node.querySelector('iframe')||!node.matches('.gu-card,.gu-stat,.gu-choice,.gu-slider,.gu-check'))continue;
+      const hasKeyedInputs=Boolean(node.querySelector?.('[data-gu-text-input],[data-gu-number-input],[data-gu-slider],input,textarea,select'));
+      if(!hasKeyedInputs){
+        node.dataset.motionClipReveal='true';
+        node.addEventListener('animationend',()=>delete node.dataset.motionClipReveal,{once:true});
+      }
       node.dataset.guEnter='true';node.addEventListener('animationend',()=>delete node.dataset.guEnter,{once:true});
       applyGenuiCardTransition(node,'enter');
     }
@@ -601,13 +607,13 @@ export default {
     return ctx.http('/api/features/gu_renderer/blocks?session_id='+encodeURIComponent(sid)).then(response=>{
       if(disposed||epoch!==authorityEpoch)return;
       acceptCapabilities(sid,response);for(const record of response.records||[])store.restore(record,{provenance:'core'});
-    }).catch(error=>{if(!disposed&&epoch===authorityEpoch)ctx.ui.toast('UI 历史恢复失败：'+error.message);});
+    }).catch(error=>{if(!disposed&&epoch===authorityEpoch)ctx.ui.toast(mapUserError(error,{lang:language(doc),fallbackZh:'历史界面恢复失败，请重试。',fallbackEn:'Could not restore view history. Please retry.'}));});
   }
   const off=[ctx.on('chat:event',e=>store.consume(e)),ctx.on('chat:identity',p=>store.bindIdentity(p)),ctx.on('chat:projection',p=>{remember(p?.messages);for(const m of p?.messages||[]){const record=store.snapshot(m.session_id,m.presentation_key);if(record)project(record,false);}}),ctx.on('chat:history',history=>{
     // Historical native text proves no run outcome. Restore trusted persisted blocks separately.
     restoreNativeHistory(store,history);
     if(history.session_id)void loadHistory(history.session_id);
-  }),ctx.on('genui:restore',record=>restoreControl(record).catch(error=>{if(!disposed)ctx.ui.toast('UI 状态恢复失败：'+error.message)})),ctx.on('genui:leaves',payload=>{if(payload&&typeof payload==='object'){if(payload.leaves)store.setLeaves(payload.leaves);if(typeof payload.resolveRef==='function')store.setResolveRef(payload.resolveRef);textCache.clear();}}),ctx.on('genui:refs',payload=>{if(payload?.session_id&&(payload.message_id!=null||payload.presentation_key)&&payload.refs){store.bindRefs(payload.session_id,payload.message_id??payload.presentation_key,payload.refs);}}),ctx.on('genui:media-slot',payload=>{if(payload?.ref||payload?.render_key)store.updateMediaSlot(payload.ref||payload.render_key,payload.state||'loaded');}),ctx.on('shell:view',()=>{for(const r of store.all())project(r)}),ctx.on('auth:stale',()=>{retireRendering('auth_stale');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();}),ctx.on('auth:restored',()=>{authorityEpoch++;store.restoreAuthority();}),ctx.on('auth:retired',()=>{retireRendering('auth_retired');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();})];
+  }),ctx.on('genui:restore',record=>restoreControl(record).catch(error=>{if(!disposed)ctx.ui.toast(mapUserError(error,{lang:language(doc),fallbackZh:'界面状态同步失败，请重试。',fallbackEn:'Could not sync view state. Please retry.'}))})),ctx.on('genui:leaves',payload=>{if(payload&&typeof payload==='object'){if(payload.leaves)store.setLeaves(payload.leaves);if(typeof payload.resolveRef==='function')store.setResolveRef(payload.resolveRef);textCache.clear();}}),ctx.on('genui:refs',payload=>{if(payload?.session_id&&(payload.message_id!=null||payload.presentation_key)&&payload.refs){store.bindRefs(payload.session_id,payload.message_id??payload.presentation_key,payload.refs);}}),ctx.on('genui:media-slot',payload=>{if(payload?.ref||payload?.render_key)store.updateMediaSlot(payload.ref||payload.render_key,payload.state||'loaded');}),ctx.on('shell:view',()=>{for(const r of store.all())project(r)}),ctx.on('auth:stale',()=>{retireRendering('auth_stale');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();}),ctx.on('auth:restored',()=>{authorityEpoch++;store.restoreAuthority();}),ctx.on('auth:retired',()=>{retireRendering('auth_retired');authorityEpoch++;for(const observer of sizeObservers.values())observer.disconnect();sizeObservers.clear();clearRenderStamps();store.invalidateAuthority();capabilityBySession.clear();pending.clear();indexed.clear();nodesByKey.clear();textCache.clear();received.clear();patchJobs.clear();preparedJobs.clear();lastCommitFrames.clear();resizeJobs.clear();})];
   // U01 mounts first and may have loaded history before this subscriber existed.
   const initial=Object.values(ctx.prototype.get('THREADS')).flat();
   remember(initial);
@@ -663,7 +669,7 @@ export async function persistControl(payload,ctx) {
  // State is persisted by Core first; local success is never invented on a failed adapter call.
  const saved=await ctx.http('/api/features/gu_renderer/state',{method:'PUT',body:{session_id:b.session_id,message_id:b.message_id,block_id:b.block_id,
    name:d.name,value,expected_version:Number(d.stateRevision)}});
- if(!saved.record)throw new Error('Core returned no UI state record');
+ if(!saved.record)throw new Error('UI state record missing');
  const record=await store.reconcileControl({session_id:b.session_id,message_id:b.message_id});
  return {...saved,record};
 }

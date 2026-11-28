@@ -714,9 +714,12 @@ def _patch_registry(source: str) -> str:
         '        value, outcome, exc_info = False, "raised", exc'
     )
     new = (
-        '    # v17r-reliability-v1: single-flight + bounded timeout on check_fn probes.\n'
-        '    import os as _os\n'
+        '    # v17r-reliability-v1: single-flight + bounded executor + negative TTL cache on check_fn probes.\n'
+        '    import concurrent.futures as _cf, os as _os, time as _time\n'
         '    _inflight_map = globals().setdefault("_v17r_check_fn_inflight", {})\n'
+        '    _neg_cache = globals().setdefault("_v17r_check_fn_neg_cache", {})\n'
+        '    _neg_ttl_s = max(0.05, float(_os.environ.get("HERMES_CHECK_FN_NEG_TTL_S", "30.0")))\n'
+        '    _max_workers = max(1, int(_os.environ.get("HERMES_CHECK_FN_MAX_WORKERS", "4")))\n'
         '    _is_leader = False\n'
         '    _ev = None\n'
         '    with _check_fn_cache_lock:\n'
@@ -724,6 +727,15 @@ def _patch_registry(source: str) -> str:
         '        cached = _check_fn_cache.get(cache_key)\n'
         '        if cached is not None:\n'
         '            return cached[1]\n'
+        '        _neg_exp = _neg_cache.get(cache_key)\n'
+        '        if _neg_exp is not None:\n'
+        '            if _time.monotonic() < _neg_exp:\n'
+        '                return False\n'
+        '            _neg_cache.pop(cache_key, None)\n'
+        '        _executor = globals().get("_v17r_check_fn_executor")\n'
+        '        if _executor is None:\n'
+        '            _executor = _cf.ThreadPoolExecutor(max_workers=_max_workers, thread_name_prefix="v17r-check-fn")\n'
+        '            globals()["_v17r_check_fn_executor"] = _executor\n'
         '        _ev = _inflight_map.get(cache_key)\n'
         '        if _ev is None:\n'
         '            _ev = {"event": threading.Event(), "value": False, "outcome": "returned False", "exc": None}\n'
@@ -747,19 +759,33 @@ def _patch_registry(source: str) -> str:
         '            _ev["value"], _ev["outcome"], _ev["exc"] = False, "raised", exc\n'
         '        finally:\n'
         '            _done.set()\n'
-        '    threading.Thread(target=_run_probe, daemon=True, name="v17r-check-fn").start()\n'
-        '    if not _done.wait(timeout=_timeout_s):\n'
+        '    _executor.submit(_run_probe)\n'
+        '    _timed_out = not _done.wait(timeout=_timeout_s)\n'
+        '    if _timed_out:\n'
         '        _ev["value"], _ev["outcome"], _ev["exc"] = False, "timed_out", TimeoutError("check_fn_timeout")\n'
         '        _done.set()\n'
         '    with _check_fn_cache_lock:\n'
+        '        if _timed_out:\n'
+        '            _neg_cache[cache_key] = _time.monotonic() + _neg_ttl_s\n'
+        '        else:\n'
+        '            _neg_cache.pop(cache_key, None)\n'
         '        if _inflight_map.get(cache_key) is _ev:\n'
         '            _inflight_map.pop(cache_key, None)\n'
         '    value, outcome, exc_info = _ev["value"], _ev["outcome"], _ev["exc"]'
     )
     if MARK in source:
+        if '_v17r_check_fn_executor' in source and '_v17r_check_fn_neg_cache' in source:
+            return source
         if source.count('_v17r_check_fn_inflight') != 1:
             raise ValueError(f'partial {MARK} patch in {path}')
-        return source
+        # Upgrade earlier v17r patch cleanly
+        legacy_head = '    # v17r-reliability-v1: single-flight + bounded timeout on check_fn probes.\n'
+        legacy_tail = '    value, outcome, exc_info = _ev["value"], _ev["outcome"], _ev["exc"]'
+        start_idx = source.find(legacy_head)
+        end_idx = source.find(legacy_tail, start_idx) if start_idx >= 0 else -1
+        if start_idx < 0 or end_idx < 0:
+            raise ValueError(f'partial {MARK} patch in {path}')
+        return source[:start_idx] + new + source[end_idx + len(legacy_tail):]
     return _replace_once(source, old, new, path)
 
 
@@ -783,11 +809,18 @@ def _patch_run_notifications(source: str) -> str:
     path = 'gateway/run_notifications.py'
     old = '        shown = entries[:10]'
     new = (
-        '        # v17r-reliability-v1: avoid truncating 15+ parallel completions at 10.\n'
-        '        shown = entries[:64]'
+        '        # v17r-reliability-v1: keep full pending notifications without silent truncation.\n'
+        '        shown = list(entries)'
     )
     if MARK in source:
-        if source.count('shown = entries[:64]') != 1:
+        if 'shown = entries[:64]' in source:
+            return source.replace(
+                '        # v17r-reliability-v1: avoid truncating 15+ parallel completions at 10.\n'
+                '        shown = entries[:64]',
+                new,
+                1,
+            )
+        if source.count('shown = list(entries)') != 1:
             raise ValueError(f'partial {MARK} patch in {path}')
         return source
     return _replace_once(source, old, new, path)
@@ -803,20 +836,55 @@ def _patch_async_delegation(source: str) -> str:
         '        record["status"] = "finalizing"'
     )
     new = (
-        '    # v17r-reliability-v1: allow late real completion to supersede stalled placeholder.\n'
+        '    # v17r-reliability-v1: require attempt_id/generation match before superseding stalled records.\n'
+        '    _loc = locals()\n'
+        '    _inc_attempt = _loc.get("attempt_id")\n'
+        '    _inc_gen = _loc.get("generation")\n'
+        '    if _inc_attempt is None and isinstance(_loc.get("result"), dict):\n'
+        '        _inc_attempt = _loc["result"].get("attempt_id")\n'
+        '    if _inc_gen is None and isinstance(_loc.get("result"), dict):\n'
+        '        _inc_gen = _loc["result"].get("generation")\n'
         '    with _records_lock:\n'
         '        record = _records.get(delegation_id)\n'
         '        if record is None:\n'
         '            return\n'
-        '        cur_st = record.get("status")\n'
-        '        if cur_st not in _ACTIVE_STATES and not (cur_st == "stalled" and status not in ("stalled", "timeout")):\n'
+        '        _rec_attempt = record.get("attempt_id")\n'
+        '        _rec_gen = record.get("generation")\n'
+        '        if _rec_attempt is not None and _inc_attempt is not None and _inc_attempt != _rec_attempt:\n'
         '            return\n'
+        '        if _rec_gen is not None and _inc_gen is not None and _inc_gen != _rec_gen:\n'
+        '            return\n'
+        '        cur_st = record.get("status")\n'
+        '        if cur_st not in _ACTIVE_STATES:\n'
+        '            if not (cur_st == "stalled" and status not in ("stalled", "timeout")):\n'
+        '                return\n'
+        '            _has_attempt_match = _rec_attempt is not None and _inc_attempt == _rec_attempt\n'
+        '            _has_gen_match = _rec_gen is not None and _inc_gen == _rec_gen\n'
+        '            if not (_has_attempt_match or _has_gen_match):\n'
+        '                return\n'
+        '            if _rec_attempt is not None and _inc_attempt != _rec_attempt:\n'
+        '                return\n'
+        '            if _rec_gen is not None and _inc_gen != _rec_gen:\n'
+        '                return\n'
         '        record["status"] = "finalizing"'
     )
     if MARK in source:
-        if source.count('cur_st == "stalled"') != 1:
-            raise ValueError(f'partial {MARK} patch in {path}')
-        return source
+        if '_has_attempt_match' in source:
+            return source
+        legacy_block = (
+            '    # v17r-reliability-v1: allow late real completion to supersede stalled placeholder.\n'
+            '    with _records_lock:\n'
+            '        record = _records.get(delegation_id)\n'
+            '        if record is None:\n'
+            '            return\n'
+            '        cur_st = record.get("status")\n'
+            '        if cur_st not in _ACTIVE_STATES and not (cur_st == "stalled" and status not in ("stalled", "timeout")):\n'
+            '            return\n'
+            '        record["status"] = "finalizing"'
+        )
+        if legacy_block in source:
+            return source.replace(legacy_block, new, 1)
+        raise ValueError(f'partial {MARK} patch in {path}')
     return _replace_once(source, old, new, path)
 
 

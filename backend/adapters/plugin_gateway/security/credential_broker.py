@@ -37,6 +37,7 @@ from adapters.plugin_gateway.contracts import (
 )
 from adapters.plugin_gateway.contracts.manifest import CREDENTIAL_REF_ID_RE
 from .revocation import RevocationFence, RevocationReport
+from .vault import MimiVault, VaultEntryMetadata, is_vault_handle
 
 
 def _utc_now(now: str | datetime | None = None) -> datetime:
@@ -433,8 +434,9 @@ class CredentialBroker:
       invalidates cached handles BEFORE transport.
     """
 
-    def __init__(self, *, revocation_fence: RevocationFence | None = None):
+    def __init__(self, *, revocation_fence: RevocationFence | None = None, vault: MimiVault | None = None):
         self.revocation_fence = revocation_fence or RevocationFence()
+        self._vault = vault
         self._lock = threading.RLock()
         self._records: dict[str, _SecretCredentialRecord] = {}
         self._pkce_sessions: dict[str, _PendingPkceSession] = {}
@@ -444,6 +446,13 @@ class CredentialBroker:
         # Enforce unique (principal, profile) runtime ownership
         self._handle_owner_scope: dict[int, tuple[str, str]] = {}
         self.revocation_fence.register_listener(self._on_revocation_event)
+
+    def attach_vault(self, vault: MimiVault) -> None:
+        """Attach a host-owned MimiVault for sealed `vault://...` credential resolution."""
+        if not isinstance(vault, MimiVault):
+            raise PluginContractError("E_BAD_MANIFEST", "vault must be a MimiVault instance")
+        with self._lock:
+            self._vault = vault
 
     def _on_revocation_event(self, kind: str, target_id: str, reason: str) -> None:
         with self._lock:
@@ -497,6 +506,8 @@ class CredentialBroker:
         if not isinstance(text, str):
             return ""
         out = sanitize_error_message(text, max_len=16384)
+        if self._vault is not None:
+            out = self._vault.sanitize_text(out)
         with self._lock:
             secrets_snapshot = tuple(self._known_secret_literals)
         for secret_val in secrets_snapshot:
@@ -507,6 +518,8 @@ class CredentialBroker:
     def sanitize_payload(self, value):
         """Recursively scrub secrets and known broker token literals from receipts/UI/logs."""
         redacted = redact_secrets(value)
+        if self._vault is not None:
+            redacted = self._vault.sanitize_payload(redacted)
         with self._lock:
             secrets_snapshot = tuple(self._known_secret_literals)
 
@@ -606,6 +619,105 @@ class CredentialBroker:
             self._remember_secret_locked(refresh_token)
             self._records[ref_id] = rec
             return rec.metadata(now_dt)
+
+    def store_vault_credential(
+        self,
+        *,
+        host_identity: HostIdentityRef,
+        installation_id: str,
+        plugin_id: str,
+        grant_id: str,
+        generation: int,
+        origin: str,
+        access_token: str,
+        token_type: str = "Bearer",
+        ttl_seconds: int = 300,
+        handle: str | None = None,
+        now: str | datetime | None = None,
+    ) -> VaultEntryMetadata:
+        """Seal an external credential inside the attached MimiVault and return an opaque `vault://...` handle."""
+        if self._vault is None:
+            raise PluginContractError("E_UNSUPPORTED", "MimiVault is not attached to CredentialBroker")
+        if not isinstance(host_identity, HostIdentityRef):
+            raise PluginContractError("E_BAD_MANIFEST", "host_identity must be HostIdentityRef")
+        if not isinstance(access_token, str) or not access_token.strip():
+            raise PluginContractError("E_BAD_MANIFEST", "access_token must be a non-empty string")
+        payload = json.dumps({"token_type": token_type, "access_token": access_token}, separators=(",", ":"))
+        with self._lock:
+            self._remember_secret_locked(access_token)
+        return self._vault.store_secret(
+            secret_value=payload,
+            principal=host_identity.principal,
+            profile=host_identity.profile,
+            account=host_identity.account,
+            origin=origin,
+            scope="credential.use",
+            grant_id=grant_id,
+            grant_generation=generation,
+            host_generation=host_identity.generation,
+            ttl_seconds=ttl_seconds,
+            namespace="credentials",
+            handle=handle,
+            plugin_id=plugin_id,
+            installation_id=installation_id,
+            now=now,
+        )
+
+    def acquire_vault_connection_handle(
+        self,
+        vault_handle: str,
+        *,
+        host_identity: HostIdentityRef,
+        installation_id: str,
+        plugin_id: str,
+        grant_id: str,
+        generation: int,
+        endpoint: str,
+        now: str | datetime | None = None,
+    ) -> ScopedConnectionHandle:
+        """Acquire a ScopedConnectionHandle backed by an opaque `vault://...` handle."""
+        if self._vault is None:
+            raise PluginContractError("E_UNSUPPORTED", "MimiVault is not attached to CredentialBroker")
+        if not is_vault_handle(vault_handle):
+            raise PluginContractError("E_BAD_MANIFEST", "vault_handle must be a valid vault:// handle")
+        norm_ep = _normalize_endpoint(endpoint)
+        origin = f"{norm_ep[0]}://{norm_ep[1]}:{norm_ep[2]}"
+        now_dt = _utc_now(now)
+        self.revocation_fence.assert_not_revoked(
+            grant_id=grant_id,
+            plugin_id=plugin_id,
+            installation_id=installation_id,
+            generation=generation,
+        )
+        # Verify existence, scope, origin, expiry, and ABA generation without returning secrets.
+        self._vault.resolve_secret_bytes(
+            vault_handle,
+            principal=host_identity.principal,
+            profile=host_identity.profile,
+            account=host_identity.account,
+            origin=origin,
+            scope="credential.use",
+            grant_id=grant_id,
+            grant_generation=generation,
+            host_generation=host_identity.generation,
+            now=now_dt,
+        )
+        handle = ScopedConnectionHandle(
+            handle_id=f"ch-{uuid.uuid4().hex[:16]}",
+            ref_id=vault_handle,
+            principal=host_identity.principal,
+            profile=host_identity.profile,
+            account=host_identity.account,
+            installation_id=installation_id,
+            plugin_id=plugin_id,
+            grant_id=grant_id,
+            generation=generation,
+            endpoint=endpoint,
+        )
+        with self._lock:
+            self._handles[handle.handle_id] = handle
+            self._handle_owner_scope[id(handle)] = handle.profile_scope
+        return handle
 
     # ------------------------------------------------------------------
     # OAuth 2.0 Authorization Code + PKCE (S256)
@@ -1058,27 +1170,47 @@ class CredentialBroker:
                     "Cached connection handle was invalidated by revocation",
                     details={"handle_id": handle.handle_id, "reason": handle.invalidation_reason or "revoked"},
                 )
-            rec = self._records.get(handle.ref_id)
-            if rec is None:
-                raise PluginContractError("E_AUTH_REQUIRED", "Credential record not found")
-            self._verify_record_binding_locked(
-                rec,
-                principal=host_identity.principal,
-                profile=host_identity.profile,
-                account=host_identity.account,
-                installation_id=handle.installation_id,
-                grant_id=handle.grant_id,
-                generation=handle.generation,
-                endpoint=url,
-                check_expiry=True,
-                now_dt=now_dt,
-            )
             if not _endpoint_matches(url, (handle.endpoint,)):
                 raise PluginContractError(
                     "E_GRANT_DENIED",
                     "Request URL does not match handle's bound endpoint",
                 )
-            auth_header_value = f"{rec.token_type} {rec.access_token}"
+            if is_vault_handle(handle.ref_id):
+                if self._vault is None:
+                    raise PluginContractError("E_UNSUPPORTED", "MimiVault is not attached to CredentialBroker")
+                ep = _normalize_endpoint(url)
+                origin = f"{ep[0]}://{ep[1]}:{ep[2]}"
+                raw_json = self._vault.resolve_secret(
+                    handle.ref_id,
+                    principal=host_identity.principal,
+                    profile=host_identity.profile,
+                    account=host_identity.account,
+                    origin=origin,
+                    scope="credential.use",
+                    grant_id=handle.grant_id,
+                    grant_generation=handle.generation,
+                    host_generation=host_identity.generation,
+                    now=now_dt,
+                )
+                parsed = json.loads(raw_json)
+                auth_header_value = f"{parsed['token_type']} {parsed['access_token']}"
+            else:
+                rec = self._records.get(handle.ref_id)
+                if rec is None:
+                    raise PluginContractError("E_AUTH_REQUIRED", "Credential record not found")
+                self._verify_record_binding_locked(
+                    rec,
+                    principal=host_identity.principal,
+                    profile=host_identity.profile,
+                    account=host_identity.account,
+                    installation_id=handle.installation_id,
+                    grant_id=handle.grant_id,
+                    generation=handle.generation,
+                    endpoint=url,
+                    check_expiry=True,
+                    now_dt=now_dt,
+                )
+                auth_header_value = f"{rec.token_type} {rec.access_token}"
 
         # 2. Register in-flight call under RevocationFence BEFORE transport
         call_handle = self.revocation_fence.begin_call(
@@ -1192,10 +1324,14 @@ class CredentialBroker:
         """Immediately wipe tokens, invalidate all cached handles, and fence grant_id."""
         with self._lock:
             self._invalidate_for_grant_locked(grant_id, reason)
+        if self._vault is not None:
+            self._vault.revoke_grant(grant_id, reason=reason)
         return self.revocation_fence.revoke(grant_id, plugin_id=plugin_id, reason=reason)
 
     def revoke_credential(self, ref_id: str, *, reason: str = "credential_revoked") -> RevocationReport | None:
-        """Revoke a specific credential_ref and invalidate all associated handles."""
+        """Revoke a specific credential_ref or vault:// handle and invalidate all associated handles."""
+        if is_vault_handle(ref_id) and self._vault is not None:
+            self._vault.revoke_handle(ref_id, reason=reason)
         grant_id = None
         plugin_id = None
         with self._lock:

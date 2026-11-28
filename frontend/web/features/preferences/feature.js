@@ -1,4 +1,4 @@
-import {language} from '../../shared/i18n.js';
+import { language, mapUserError, PRODUCT_NOTICES, isAppStoreChannel } from '../../shared/i18n.js';
 const say = (zh, en) => language() === 'en' ? en : zh;
 // Original renderers, markup, mascot and responsive shell remain the UI.
 export const HABITS = Object.freeze({
@@ -6,22 +6,73 @@ export const HABITS = Object.freeze({
   p2: 'auto_collect_follow_enabled',
   p3: 'proactive_suggestions_enabled',
 });
+export const COLOR_THEMES = Object.freeze(['mist-blue', 'quiet-violet']);
+export const PRESENTATION_MODES = Object.freeze(['normal', 'performance']);
+export const PRODUCT_VERSION = '1.8.0 (1800)';
 const CONSUMERS = { bili_browse: ['刷站', 'Browsing'], bili_collect: ['收藏', 'Collecting'], bili_follow: ['关注', 'Following'], proactive: ['主动提议', 'Suggestions'] };
 const states = new WeakMap();
 const DISPLAY_KEY = 'ui26.preferences.display.v1';
 
+const ABOUT_TOPICS = Object.freeze({
+  terms: {
+    zhTitle: '服务条款',
+    enTitle: 'Terms of Service',
+    zhBody: '使用秘秘即表示你同意仅在合法授权范围内处理个人与工作区资料，并对重要决策保留最终判断。',
+    enBody: 'By using Mimi, you agree to process personal and workspace materials within authorized boundaries and retain final judgment on critical decisions.',
+  },
+  privacy: {
+    zhTitle: '隐私政策',
+    enTitle: 'Privacy Policy',
+    zhBody: '你的本地设置与对话历史按当前账号与权限边界保存；外部服务连接仅在你明确授权后启用。',
+    enBody: 'Local preferences and conversation records remain scoped to your signed-in profile; external services run only when you explicitly authorize them.',
+  },
+  support: {
+    zhTitle: '反馈与支持',
+    enTitle: 'Feedback & Support',
+    zhBody: '如遇异常或需要建议支持，可通过应用内「设置与连接」导出诊断信息或联系支持团队（support@mimi.local）。',
+    enBody: 'If you encounter an issue or need assistance, use Settings & Connections or contact support (support@mimi.local).',
+  },
+  licenses: {
+    zhTitle: '第三方开源许可',
+    enTitle: 'Third-Party Licenses',
+    zhBody: '秘秘包含遵循 MIT、Apache-2.0 与 BSD 许可的开源组件，完整声明随应用分发包提供。',
+    enBody: 'Mimi includes open-source components licensed under MIT, Apache-2.0, and BSD licenses, distributed with the application bundle.',
+  },
+  account: {
+    zhTitle: '数据与账号管理',
+    enTitle: 'Data & Account Management',
+    zhBody: '你可以在本面板管理外部账号连接、查看或删除「秘秘记得的事」，以及随时撤销已授出的服务权限。',
+    enBody: 'Manage connected accounts, review or delete saved memories, and revoke service authorizations anytime from this panel.',
+  },
+});
+
 function state(ctx) {
-  if (!states.has(ctx)) states.set(ctx, { current: null, pending: false, error: null, retry: null });
+  if (!states.has(ctx)) states.set(ctx, { current: null, pending: false, error: null, retry: null, aboutTopic: null });
   return states.get(ctx);
 }
 function documentOf(ctx) { return ctx.root.ownerDocument; }
 function storage(ctx) { return documentOf(ctx).defaultView?.localStorage; }
+function normalizeColorTheme(value) {
+  return COLOR_THEMES.includes(value) ? value : 'mist-blue';
+}
+function normalizePresentationMode(value) {
+  return PRESENTATION_MODES.includes(value) ? value : 'normal';
+}
+function syncThemeMeta(doc) {
+  const dark = doc?.documentElement?.dataset?.theme === 'dark';
+  const meta = doc?.querySelector?.('meta[name="theme-color"]');
+  if (meta?.setAttribute) meta.setAttribute('content', dark ? '#000000' : '#F2F3F7');
+}
 function displaySave(ctx) {
   const doc = documentOf(ctx);
-  const value = { theme: doc.documentElement.dataset.theme === 'dark' ? 'dark' : '',
-    font: ctx.prototype.get('FONT') };
+  const value = {
+    theme: doc.documentElement.dataset.theme === 'dark' ? 'dark' : '',
+    colorTheme: normalizeColorTheme(doc.documentElement.dataset.colorTheme),
+    presentationMode: normalizePresentationMode(doc.documentElement.dataset.presentationMode),
+    font: ctx.prototype.get('FONT'),
+  };
   try { storage(ctx)?.setItem(DISPLAY_KEY, JSON.stringify(value)); }
-  catch { ctx.ui.toast('浏览器未保存展示设置，刷新后可能恢复默认'); }
+  catch { ctx.ui.toast(say('浏览器未保存展示设置，刷新后可能恢复默认', 'Display preferences could not be saved locally.')); }
 }
 function fontApply(ctx, id) {
   if (!ctx.prototype.get('FONTS').some(font => font.id === id)) throw new Error('未知字体');
@@ -37,9 +88,23 @@ function fontApply(ctx, id) {
 }
 function themeApply(ctx, value) {
   const doc = documentOf(ctx);
-  doc.documentElement.dataset.theme = value;
-  doc.getElementById('theme-ico')?.setAttribute('href', value === 'dark' ? '#i-sun' : '#i-moon');
-  ctx.root.querySelector('[data-act="theme"]')?.setAttribute('aria-label', value === 'dark' ? say('切到浅色', 'Switch to light theme') : say('切到深色', 'Switch to dark theme'));
+  const normalized = value === 'dark' ? 'dark' : '';
+  doc.documentElement.dataset.theme = normalized;
+  doc.getElementById('theme-ico')?.setAttribute('href', normalized === 'dark' ? '#i-sun' : '#i-moon');
+  ctx.root.querySelector('[data-act="theme"]')?.setAttribute('aria-label', normalized === 'dark' ? say('切到浅色', 'Switch to light theme') : say('切到深色', 'Switch to dark theme'));
+  syncThemeMeta(doc);
+}
+function colorThemeApply(ctx, value) {
+  const doc = documentOf(ctx);
+  const normalized = normalizeColorTheme(value);
+  doc.documentElement.dataset.colorTheme = normalized;
+  return normalized;
+}
+function presentationModeApply(ctx, value) {
+  const doc = documentOf(ctx);
+  const normalized = normalizePresentationMode(value);
+  doc.documentElement.dataset.presentationMode = normalized;
+  return normalized;
 }
 function statusText(ctx) {
   const s = state(ctx);
@@ -50,17 +115,93 @@ function statusText(ctx) {
   const saved = s.current.version === 0 ? say('默认习惯 v0', 'Default habits v0') : `${say('已保存', 'Saved')} v${s.current.version}`;
   return `${saved} · ${waiting.length ? `${say('等待下次消费者读取', 'Waiting for consumers to read this version')} (${waiting.map(name => say(...CONSUMERS[name])).join(', ')})` : say('消费者已读取此版本', 'Consumers have read this version')}`;
 }
+function visibleStatusText(ctx) {
+  const s = state(ctx);
+  if (s.pending) return say('正在保存习惯…', 'Saving habits…');
+  if (s.error) {
+    const clean = mapUserError(s.error, { lang: language(documentOf(ctx)) });
+    return `${say('习惯未保存', 'Habits not saved')}：${clean} ${say('再次点击可重试。', 'Click again to retry.')}`;
+  }
+  if (!s.current) return say('习惯尚未读取', 'Habits have not been loaded');
+  const waiting = Object.keys(CONSUMERS).filter(name => s.current.consumers?.[name]?.version !== s.current.version);
+  const saved = s.current.version === 0 ? say('默认习惯 v0', 'Default habits v0') : `${say('已保存', 'Saved')} v${s.current.version}`;
+  return `${saved} · ${waiting.length ? `${say('等待下次消费者读取', 'Waiting for consumers to read this version')} (${waiting.map(name => say(...CONSUMERS[name])).join(', ')})` : say('消费者已读取此版本', 'Consumers have read this version')}`;
+}
+function renderSettingsEnhancements(ctx) {
+  const doc = documentOf(ctx);
+  const body = doc?.getElementById?.('p-body');
+  if (!body || typeof body.querySelector !== 'function' || typeof doc.createElement !== 'function') return;
+  if (!body.querySelector('[data-act="pref"]')) return;
+  const s = state(ctx);
+  const en = language(doc) === 'en';
+  const t = (zh, english) => (en ? english : zh);
+  const dark = doc.documentElement?.dataset?.theme === 'dark';
+  const colorTheme = normalizeColorTheme(doc.documentElement?.dataset?.colorTheme);
+  const presMode = normalizePresentationMode(doc.documentElement?.dataset?.presentationMode);
+  const appStore = isAppStoreChannel(doc);
+
+  let host = body.querySelector('[data-v18-settings-root]');
+  if (!host) {
+    host = doc.createElement('section');
+    if (host.dataset) host.dataset.v18SettingsRoot = 'true';
+    host.setAttribute?.('data-v18-settings-root', 'true');
+    const firstPrefHeading = body.querySelector('.d-h');
+    if (firstPrefHeading && typeof body.insertBefore === 'function') {
+      body.insertBefore(host, firstPrefHeading);
+    } else {
+      body.appendChild?.(host);
+    }
+  }
+  const activeTopic = s.aboutTopic && ABOUT_TOPICS[s.aboutTopic] ? ABOUT_TOPICS[s.aboutTopic] : null;
+  const betaHtml = appStore ? '' : `<p style="margin:0" data-v18-beta-notice>${en ? PRODUCT_NOTICES.beta.en : PRODUCT_NOTICES.beta.zh}</p>`;
+  const html = `
+    <div class="d-h" style="margin-top:6px">${t('外观与配色', 'Appearance & Color Theme')}</div>
+    <div class="v18-settings-group" data-v18-theme-controls>
+      <div class="v18-seg-row" role="group" aria-label="${t('明暗外观', 'Appearance')}">
+        <button type="button" class="v18-choice-btn" data-v18-act="theme-mode" data-value="light" aria-pressed="${String(!dark)}">${t('浅色', 'Light')}</button>
+        <button type="button" class="v18-choice-btn" data-v18-act="theme-mode" data-value="dark" aria-pressed="${String(dark)}">${t('深色 (OLED)', 'Dark (OLED)')}</button>
+      </div>
+      <div class="v18-seg-row" role="group" aria-label="${t('主题色', 'Color theme')}">
+        <button type="button" class="v18-choice-btn" data-v18-act="color-theme" data-value="mist-blue" aria-pressed="${String(colorTheme === 'mist-blue')}"><span class="v18-swatch" data-swatch="mist-blue" aria-hidden="true"></span><span>${t('雾蓝', 'Mist Blue')}</span></button>
+        <button type="button" class="v18-choice-btn" data-v18-act="color-theme" data-value="quiet-violet" aria-pressed="${String(colorTheme === 'quiet-violet')}"><span class="v18-swatch" data-swatch="quiet-violet" aria-hidden="true"></span><span>${t('静紫', 'Quiet Violet')}</span></button>
+      </div>
+    </div>
+    <div class="d-h">${t('画面与性能', 'Display & Performance')}</div>
+    <div class="v18-settings-group" data-v18-presentation-mode>
+      <div class="v18-seg-row" role="group" aria-label="${t('显示模式', 'Presentation mode')}">
+        <button type="button" class="v18-choice-btn" data-v18-act="presentation-mode" data-value="normal" aria-pressed="${String(presMode === 'normal')}">${t('普通模式', 'Normal')}</button>
+        <button type="button" class="v18-choice-btn" data-v18-act="presentation-mode" data-value="performance" aria-pressed="${String(presMode === 'performance')}">${t('性能模式', 'Performance')}</button>
+      </div>
+    </div>
+    <div class="d-h">${t('关于秘秘', 'About Mimi')}</div>
+    <div class="v18-about-card" data-v18-about-mimi>
+      <div>
+        <b style="display:block;font-size:14.5px">${t('秘秘 · Mimi', 'Mimi')}</b>
+        <span style="font-size:12.5px;color:var(--ink-3)">${t('版本', 'Version')} ${PRODUCT_VERSION}</span>
+      </div>
+      <div class="v18-notice-box" style="margin:0">
+        ${betaHtml}
+        <p style="margin:0" data-v18-ai-disclaimer>${en ? PRODUCT_NOTICES.aiDisclaimer.en : PRODUCT_NOTICES.aiDisclaimer.zh}</p>
+      </div>
+      <div class="v18-about-links">
+        ${Object.entries(ABOUT_TOPICS).map(([key, item]) => `<button type="button" class="v18-about-link" data-v18-act="about-topic" data-topic="${key}" aria-expanded="${String(s.aboutTopic === key)}"><span>${en ? item.enTitle : item.zhTitle}</span><span>${s.aboutTopic === key ? '−' : '›'}</span></button>`).join('')}
+      </div>
+      ${activeTopic ? `<div class="v18-notice-box" data-v18-about-detail style="margin:0"><b style="color:var(--ink)">${en ? activeTopic.enTitle : activeTopic.zhTitle}</b><p style="margin:0">${en ? activeTopic.enBody : activeTopic.zhBody}</p></div>` : ''}
+    </div>`;
+  if (host.innerHTML !== html) host.innerHTML = html;
+}
 function paintStatus(ctx) {
   const s = state(ctx), doc = documentOf(ctx);
   ctx.root.dataset.preferencesStatus = statusText(ctx);
   const body = doc.getElementById('p-body');
   if (!body?.querySelector('[data-act="pref"]')) return;
+  renderSettingsEnhancements(ctx);
   let note = body.querySelector('[data-preferences-status]');
   if (!note) {
     note = doc.createElement('p'); note.dataset.preferencesStatus = '';
     note.className = 't-foot'; note.setAttribute('role', 'status'); body.appendChild(note);
   }
-  const text = statusText(ctx);
+  const text = visibleStatusText(ctx);
   if (note.textContent !== text) note.textContent = text;
   body.querySelectorAll('[data-act="pref"]').forEach(button => {
     button.setAttribute('aria-busy', String(s.pending));
@@ -82,7 +223,7 @@ function shouldRenderPanel(ctx) {
 function project(ctx, current) {
   if (!current || !Number.isInteger(current.version) || current.version < 0 ||
       Object.values(HABITS).some(key => typeof current.values?.[key] !== 'boolean')) {
-    throw new Error('Core 习惯回读格式错误');
+    throw new Error('习惯回读格式错误');
   }
   const s = state(ctx);
   if (s.current && current.version < s.current.version) return;
@@ -103,12 +244,17 @@ export default {
   id: 'preferences',
   async mount(ctx) {
     const s = state(ctx);
+    const doc = documentOf(ctx);
     let display;
     try { display = JSON.parse(storage(ctx)?.getItem(DISPLAY_KEY) || 'null'); }
-    catch { ctx.ui.toast('展示设置读取失败，将使用当前界面设置'); }
+    catch { ctx.ui.toast(say('展示设置读取失败，将使用当前界面设置', 'Could not read display preferences; using defaults.')); }
+    colorThemeApply(ctx, display?.colorTheme);
+    presentationModeApply(ctx, display?.presentationMode);
     if (display && typeof display === 'object') {
       if (display.theme === '' || display.theme === 'dark') themeApply(ctx, display.theme);
       if (ctx.prototype.get('FONTS').some(font => font.id === display.font)) fontApply(ctx, display.font);
+    } else {
+      syncThemeMeta(doc);
     }
     // Preserve the prototype's native layout keys, including changes made by
     // shell-owned panel controls after the last theme/font change.
@@ -117,19 +263,46 @@ export default {
         const saved = storage(ctx)?.getItem(key);
         if (saved !== null && saved !== undefined) ctx.prototype.call('setLayout', key, saved === '1');
       }
-    } catch { ctx.ui.toast('布局设置读取失败，将保留当前布局'); }
+    } catch { ctx.ui.toast(say('布局设置读取失败，将保留当前布局', 'Could not read layout preferences.')); }
     if (!ctx.fixture) {
       ctx.prototype.get('PREFS').forEach(pref => { if (HABITS[pref.id]) pref.on = false; });
     }
     ctx.prototype.call('applyCalm');
     if (shouldRenderPanel(ctx)) ctx.prototype.call('renderPanel');
     try { await reload(ctx); }
-    catch (error) { s.error = error; ctx.ui.toast(error.message); paintStatus(ctx); }
-    const Observer = documentOf(ctx).defaultView?.MutationObserver;
+    catch (error) { s.error = error; ctx.ui.toast(mapUserError(error, { lang: language(doc) })); paintStatus(ctx); }
+    const Observer = doc.defaultView?.MutationObserver;
     const observer = Observer && new Observer(() => paintStatus(ctx));
-    observer?.observe(documentOf(ctx).getElementById('p-body') || ctx.root, { childList: true, subtree: true });
-    const localeChanged = () => { paintStatus(ctx); const dark = documentOf(ctx).documentElement.dataset.theme === 'dark'; ctx.root.querySelector('[data-act="theme"]')?.setAttribute('aria-label', dark ? say('切到浅色', 'Switch to light theme') : say('切到深色', 'Switch to dark theme')); };
-    documentOf(ctx).addEventListener?.('mimi:language', localeChanged);
+    observer?.observe(doc.getElementById('p-body') || ctx.root, { childList: true, subtree: true });
+    const onSettingsClick = event => {
+      const btn = event?.target?.closest?.('[data-v18-act]');
+      if (!btn) return;
+      const act = btn.dataset?.v18Act || btn.getAttribute?.('data-v18-act');
+      if (act === 'theme-mode') {
+        const val = btn.dataset?.value === 'dark' ? 'dark' : '';
+        themeApply(ctx, val);
+        displaySave(ctx);
+        renderSettingsEnhancements(ctx);
+        ctx.emit('shell:theme', { theme: val });
+      } else if (act === 'color-theme') {
+        const nextColor = colorThemeApply(ctx, btn.dataset?.value);
+        displaySave(ctx);
+        renderSettingsEnhancements(ctx);
+        ctx.emit('shell:color-theme', { colorTheme: nextColor });
+      } else if (act === 'presentation-mode') {
+        const nextMode = presentationModeApply(ctx, btn.dataset?.value);
+        displaySave(ctx);
+        renderSettingsEnhancements(ctx);
+        ctx.emit('shell:presentation-mode', { presentationMode: nextMode });
+      } else if (act === 'about-topic') {
+        const topic = btn.dataset?.topic;
+        s.aboutTopic = s.aboutTopic === topic ? null : topic;
+        renderSettingsEnhancements(ctx);
+      }
+    };
+    doc.addEventListener?.('click', onSettingsClick);
+    const localeChanged = () => { paintStatus(ctx); renderSettingsEnhancements(ctx); const dark = doc.documentElement.dataset.theme === 'dark'; ctx.root.querySelector('[data-act="theme"]')?.setAttribute('aria-label', dark ? say('切到浅色', 'Switch to light theme') : say('切到深色', 'Switch to dark theme')); };
+    doc.addEventListener?.('mimi:language', localeChanged);
     const invalidateAuth = code => {
       s.current = null; s.retry = null; s.error = Object.assign(new Error(say('身份状态需要重新确认', 'Identity requires re-confirmation')), { code });
       ctx.prototype.get('PREFS').forEach(pref => { if (HABITS[pref.id]) pref.on = false; });
@@ -140,10 +313,13 @@ export default {
       ctx.on('preferences:refresh', () => {
         void reload(ctx).catch(error => { s.error = error; paintStatus(ctx); });
       }),
+      ctx.on('shell:render-panel', detail => {
+        if (detail?.panelSub === 'settings') renderSettingsEnhancements(ctx);
+      }),
       ctx.on('auth:stale', () => invalidateAuth('AUTH_STALE')),
       ctx.on('auth:retired', () => invalidateAuth('AUTH_RETIRED')),
     ];
-    return () => { documentOf(ctx).removeEventListener?.('mimi:language', localeChanged); observer?.disconnect(); unsubs.forEach(fn => fn?.()); states.delete(ctx); };
+    return () => { doc.removeEventListener?.('click', onSettingsClick); doc.removeEventListener?.('mimi:language', localeChanged); observer?.disconnect(); unsubs.forEach(fn => fn?.()); states.delete(ctx); };
   },
   actions: {
     async pref(payload, ctx) {
@@ -186,14 +362,32 @@ export default {
     },
     theme(payload, ctx) {
       const doc = documentOf(ctx);
-      const nextTheme = doc.documentElement.dataset.theme === 'dark' ? '' : 'dark';
+      const explicit = payload?.value ?? payload?.id;
+      const nextTheme = explicit === 'dark' || explicit === '' || explicit === 'light'
+        ? (explicit === 'dark' ? 'dark' : '')
+        : (doc.documentElement.dataset.theme === 'dark' ? '' : 'dark');
       themeApply(ctx, nextTheme);
       displaySave(ctx);
+      renderSettingsEnhancements(ctx);
       // Preserve live streaming/GenUI DOM during active runs or incremental rendering.
       if (!ctx.genuiFlags?.incremental_rendering && !isRunActive(ctx) && doc.querySelector('.gu-app')) {
         ctx.prototype.call('renderThread');
       }
       ctx.emit('shell:theme', { theme: nextTheme });
+    },
+    'color-theme'(payload, ctx) {
+      const nextColor = colorThemeApply(ctx, payload?.id ?? payload?.value ?? payload?.args?.[0]);
+      displaySave(ctx);
+      renderSettingsEnhancements(ctx);
+      ctx.emit('shell:color-theme', { colorTheme: nextColor });
+      return nextColor;
+    },
+    'presentation-mode'(payload, ctx) {
+      const nextMode = presentationModeApply(ctx, payload?.id ?? payload?.value ?? payload?.args?.[0]);
+      displaySave(ctx);
+      renderSettingsEnhancements(ctx);
+      ctx.emit('shell:presentation-mode', { presentationMode: nextMode });
+      return nextMode;
     },
     'roster-toggle'(payload, ctx) {
       ctx.prototype.call('setLayout', 'no-roster', !ctx.root.classList.contains('no-roster'));

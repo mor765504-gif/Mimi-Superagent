@@ -108,7 +108,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 22px;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) 22px 16px;
   border-bottom: 1px solid var(--line);
   position: sticky;
   top: 0;
@@ -139,11 +139,13 @@
   box-shadow: var(--shadow-1);
 }
 .cap-body {
-  padding: 18px 22px 24px;
+  padding: 18px 22px calc(24px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   gap: 18px;
   overflow: auto;
+  scroll-padding-top: calc(64px + env(safe-area-inset-top, 0px));
+  scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
 }
 .cap-honesty-note {
   margin: 0;

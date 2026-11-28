@@ -31,6 +31,8 @@ EGOLITE_BUNDLE_ID = 'com.citrolabs.ego.lite'
 DEFAULT_EGOLITE_APP_PATH = Path('/Applications/ego lite.app')
 EGOLITE_EXECUTABLE_NAME = 'ego lite'
 EGOLITE_CLI_NAME = 'ego-browser'
+ENGINE_FAMILY_WPE = 'wpe-webkit'
+ENGINE_FAMILY_EGOLITE = 'ego-lite'
 
 VALID_ENV_KINDS = frozenset({'host', 'vm', 'sandbox'})
 VALID_ENV_LIFECYCLE = frozenset({
@@ -629,11 +631,36 @@ class BrowserEngine:
         transport: BrowserTransportPort | None = None,
         session_id: str | None = None,
         accept_downloads: bool = True,
+        engine_family: str | None = None,
+        wpe_platform: str = 'wayland',
+        wpe_backend: Any = None,
     ):
-        """Launch EgoLite (ephemeral, persistent profile, or VM/remote CDP transport).
+        """Launch Mimi Browser (WPE WebKit 2.54.x native) or legacy EgoLite.
 
         Never silently falls back to the local host when a VM environment is selected.
         """
+        from .wpe_driver import WPEBrowserTransport, WPENativeDriver
+
+        if engine_family == ENGINE_FAMILY_WPE or isinstance(transport, WPEBrowserTransport):
+            if cdp_url:
+                raise EnvironmentTransportError(
+                    400,
+                    'CDP_SHIM_FORBIDDEN',
+                    'WPE WebKit native launch forbids Chromium/CDP proxy shims',
+                )
+            wpe_driver = WPENativeDriver(
+                environment=environment,
+                transport=transport if isinstance(transport, WPEBrowserTransport) else None,
+                backend=wpe_backend,
+                session_id=session_id,
+                profile_dir=user_data_dir,
+                downloads_dir=downloads_path,
+                viewport=viewport,
+                wpe_platform=wpe_platform,
+            )
+            await wpe_driver.start(headless=headless)
+            return wpe_driver
+
         env_binding: BrowserEnvironmentBinding | None = None
         if environment is not None:
             env_binding = validate_environment_binding(
@@ -808,6 +835,34 @@ class BrowserEngine:
             session_id=session_id,
             downloads_path=downloads_path,
             viewport=viewport,
+        )
+
+    @classmethod
+    async def launch_wpe(
+        cls,
+        *,
+        user_data_dir: str | Path | None = None,
+        downloads_path: str | Path | None = None,
+        headless: bool = True,
+        viewport: dict[str, int] | None = None,
+        environment: BrowserEnvironmentBinding | dict[str, Any] | None = None,
+        transport: Any = None,
+        backend: Any = None,
+        session_id: str | None = None,
+        wpe_platform: str = 'wayland',
+    ):
+        """Launch native WPE WebKit 2.54.x + WPEPlatform without Chromium or CDP."""
+        return await cls.launch(
+            user_data_dir=user_data_dir,
+            downloads_path=downloads_path,
+            headless=headless,
+            viewport=viewport,
+            environment=environment,
+            transport=transport,
+            session_id=session_id,
+            engine_family=ENGINE_FAMILY_WPE,
+            wpe_platform=wpe_platform,
+            wpe_backend=backend,
         )
 
     def is_ready(self) -> bool:
@@ -1049,3 +1104,13 @@ class BoundBrowserSession:
 
     async def close(self, actor, session):
         return (await self._execute('close', actor, session, self.engine.close))[0]
+
+
+def __getattr__(name: str) -> Any:
+    if name in ('WPEBrowserTransport', 'WPENativeDriver'):
+        from . import wpe_driver
+        return getattr(wpe_driver, name)
+    if name == 'WPEAgentContract':
+        from . import actions
+        return actions.WPEAgentContract
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

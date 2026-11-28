@@ -54,7 +54,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         let menu = NSMenu()
         let appItem = NSMenuItem(); menu.addItem(appItem)
         let appMenu = NSMenu(); appItem.submenu = appMenu
+        appMenu.addItem(withTitle: "About Mimi / 关于秘秘", action: #selector(showAboutMimi), keyEquivalent: "")
+        appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: "Quit Mimi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        if let aboutItem = appMenu.items.first { aboutItem.target = self }
         let viewItem = NSMenuItem(); menu.addItem(viewItem)
         let viewMenu = NSMenu(title: "View"); viewItem.submenu = viewMenu
         let reload = NSMenuItem(title: "Reconnect / Reload", action: #selector(reconnect), keyEquivalent: "r")
@@ -83,7 +86,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
                 openCapabilityCenter(preset: preset)
             } else if op == "activate_browser" {
                 guard body["browser_app"] == "ego_lite" else { return }
-                activateEgoLite()
+                activateMimiBrowser()
             } else if op == "manual_fallback", let raw = body["url"], let url = URL(string: raw) {
                 handleMimiScheme(url)
             }
@@ -108,13 +111,28 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         let arg = (preset == "cn" || preset == "global") ? "\"\(preset)\"" : "undefined"
         web.evaluateJavaScript("window.ui26CapabilityCenter?.open?.(\(arg))")
     }
-    func activateEgoLite() {
+    @objc func showAboutMimi() {
+        let alert = NSAlert()
+        alert.messageText = "秘秘 · Mimi 1.8.0 (Build 1800)"
+        alert.informativeText = """
+        此为测试版，部分功能仅供预览。
+        AI 生成的信息需要结合实际情况进行甄别，重要内容请参考可靠来源进一步核实。
+
+        Terms of Service & Privacy Policy: available in Settings -> About Mimi.
+        Support: support@mimi.local
+        """
+        alert.addButton(withTitle: "OK / 确定")
+        alert.beginSheetModal(for: window)
+    }
+    func activateMimiBrowser() {
         let candidates = [
+            URL(fileURLWithPath: "/Applications/Mimi Browser.app", isDirectory: true),
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Mimi Browser.app", isDirectory: true),
             URL(fileURLWithPath: "/Applications/ego lite.app", isDirectory: true),
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/ego lite.app", isDirectory: true)
         ]
         guard let appURL = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
-            message("EgoLite (/Applications/ego lite.app) was not found. Install or open EgoLite manually, complete verification, then click Resume. / 未找到 EgoLite (/Applications/ego lite.app)，请手动打开完成后点击继续。")
+            message("Mimi Browser was not found. Install or open Mimi Browser manually, complete verification, then click Resume. / 未找到 Mimi Browser，请手动打开完成后点击继续。")
             return
         }
         let cfg = NSWorkspace.OpenConfiguration()
@@ -122,7 +140,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         NSWorkspace.shared.openApplication(at: appURL, configuration: cfg) { _, error in
             if error != nil {
                 DispatchQueue.main.async {
-                    self.message("Could not activate EgoLite. Switch to EgoLite manually to finish verification. / 无法唤起 EgoLite，请手动切换窗口完成验证。")
+                    self.message("Could not activate Mimi Browser. Switch to Mimi Browser manually to finish verification. / 无法唤起 Mimi Browser，请手动切换窗口完成验证。")
                 }
             }
         }

@@ -101,6 +101,7 @@ class _ManagedEntry:
     config: McpServerConfig
     counters: TransportCounters = field(default_factory=TransportCounters)
     lock: threading.RLock = field(default_factory=threading.RLock)
+    policy_lock: threading.RLock = field(default_factory=threading.RLock)
     transport: StdioMcpTransport | StreamableHttpMcpTransport | None = None
     runtime_state: str = "stopped"
     protocol_version: str | None = None
@@ -272,7 +273,7 @@ class CanonicalMcpManager:
     ) -> McpServerStatus:
         """Update enable/grant/revocation state and recompute readiness honestly."""
         entry = self._get_entry(owner_key)
-        with entry.lock:
+        with entry.policy_lock:
             if enabled is not None:
                 entry.enabled = bool(enabled)
             if active_grant is not None:
@@ -281,11 +282,21 @@ class CanonicalMcpManager:
                 entry.projection_flags = tuple(projection_flags)
             if generation is not None:
                 entry.generation = int(generation)
+            revoked_or_disabled = not entry.enabled or not entry.active_grant or "revoked" in entry.projection_flags
 
-            if not entry.enabled or not entry.active_grant or "revoked" in entry.projection_flags:
-                if entry.runtime_state == "ready":
+        acquired = entry.lock.acquire(blocking=False)
+        try:
+            if acquired:
+                if revoked_or_disabled and entry.runtime_state == "ready":
                     self._transition_state(entry, "degraded")
-            status = self._build_status_unlocked(entry)
+                status = self._build_status_unlocked(entry)
+            else:
+                # ensure_connected/inventory sync is currently holding entry.lock; policy fields
+                # are already live under policy_lock and will be checked before any dispatch.
+                status = self._build_status_unlocked(entry)
+        finally:
+            if acquired:
+                entry.lock.release()
         self._emit_status(entry)
         return status
 
@@ -548,9 +559,14 @@ class CanonicalMcpManager:
                     entry.connected_at = time.monotonic()
                     self._evaluate_and_set_readiness_unlocked(entry, healthy_probe=True)
                 except PluginContractError as exc:
+                    try:
+                        transport.close(timeout_s=entry.config.close_timeout_s)
+                    except Exception:
+                        pass
                     entry.last_error = exc.to_dict()
                     entry.transport = None
                     entry.pid = None
+                    entry.session_id = None
                     if exc.code in ("E_AUTH_REQUIRED", "E_AUTH_EXPIRED"):
                         self._transition_state(entry, "auth_required")
                     else:
@@ -558,10 +574,15 @@ class CanonicalMcpManager:
                     self._emit_status(entry)
                     raise
                 except Exception as exc:
+                    try:
+                        transport.close(timeout_s=entry.config.close_timeout_s)
+                    except Exception:
+                        pass
                     wrapped = PluginContractError("E_TRANSPORT_FAILURE", f"Failed to connect MCP server: {exc}")
                     entry.last_error = wrapped.to_dict()
                     entry.transport = None
                     entry.pid = None
+                    entry.session_id = None
                     self._transition_state(entry, "failed")
                     self._emit_status(entry)
                     raise wrapped from exc
@@ -823,17 +844,21 @@ class CanonicalMcpManager:
             assert_no_model_authority_claims(arguments, "$.arguments")
 
         # Disabled capability / server policy check BEFORE transport
-        if not entry.enabled:
+        with entry.policy_lock:
+            is_enabled = entry.enabled
+            proj_flags = entry.projection_flags
+            has_active_grant = entry.active_grant
+        if not is_enabled:
             raise PluginContractError(
                 "E_GRANT_DENIED",
                 f"MCP server {cfg.raw_server_id!r} is disabled",
             )
-        if "revoked" in entry.projection_flags:
+        if "revoked" in proj_flags:
             raise PluginContractError(
                 "E_GRANT_REVOKED",
                 f"MCP server {cfg.raw_server_id!r} grant has been revoked",
             )
-        if not entry.active_grant:
+        if not has_active_grant:
             raise PluginContractError(
                 "E_GRANT_DENIED",
                 f"MCP server {cfg.raw_server_id!r} does not have an active grant",
@@ -993,6 +1018,22 @@ class CanonicalMcpManager:
         # Ensure connection is live
         if entry.config.transport != "external" and (entry.transport is None or not entry.transport.is_connected):
             self.ensure_connected(entry.config.owner_key, cancel_token=cancel_token, invocation_context=invocation_context)
+
+        # Recheck retirement & authority gate AFTER ensure_connected() and immediately before transport dispatch
+        with entry.lock:
+            if entry.retired:
+                raise PluginContractError(
+                    "E_GRANT_REVOKED",
+                    f"MCP server {entry.config.raw_server_id!r} has been retired",
+                )
+        self._run_authority_gate(
+            entry,
+            operation="tools/call",
+            raw_tool_name=raw_tool_name,
+            arguments=args,
+            invocation_context=invocation_context,
+            phase="pre_transport",
+        )
 
         raw_key = (entry.config.raw_provider_id, entry.config.raw_server_id, raw_tool_name)
         with entry.lock:

@@ -210,6 +210,10 @@ class _ActiveCallControl:
     version: str = "0.0.0"
     tool_name: str = ""
     generation: int = 1
+    principal: str = ""
+    profile: str = ""
+    account: str = ""
+    task_scope: str = "default"
 
 
 @dataclass
@@ -303,6 +307,9 @@ class UnifiedPluginGateway:
         self._active_calls: dict[str, _ActiveCallControl] = {}
         self._app_sessions: dict[tuple[str, str, str, str], _McpAppSession] = {}
         self._mutating_request_receipts: dict[str, dict[str, Any]] = {}
+        self._receipt_store_corrupted: bool = False
+        self._receipt_store_error: str | None = None
+        self._event_owners: dict[int, tuple[str, str, str]] = {}
 
         # Active host-issued grants indexed for fast lookup and pre-activation promotion
         # (grant_id -> CapabilityGrant)
@@ -417,21 +424,55 @@ class UnifiedPluginGateway:
     def _request_receipts_path(self) -> Path:
         return self.store.layout.cache_entry("request-receipts.json")
 
+    @staticmethod
+    def _receipt_scope_key(hi_ref: HostIdentityRef, request_id: str) -> str:
+        payload = json.dumps(
+            [hi_ref.principal, hi_ref.profile, hi_ref.account, hi_ref.task_scope, request_id],
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        return f"{request_id}::{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:16]}"
+
+    def _record_event_owner(self, event: Mapping[str, Any], hi_ref: HostIdentityRef) -> None:
+        seq = event.get("seq")
+        if type(seq) is not int:
+            return
+        with self._global_lock:
+            self._event_owners[seq] = (hi_ref.principal, hi_ref.profile, hi_ref.account)
+            cutoff = seq - (self.events._max_events * 2)
+            if cutoff > 0 and len(self._event_owners) > self.events._max_events * 2:
+                stale = [k for k in self._event_owners if k < cutoff]
+                for k in stale:
+                    self._event_owners.pop(k, None)
+
     def _load_request_receipts(self) -> None:
         path = self._request_receipts_path()
         if not path.is_file():
             return
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        if isinstance(raw, dict) and isinstance(raw.get("requests"), dict):
+        except (OSError, ValueError) as exc:
             with self._global_lock:
-                for rid, rec in raw["requests"].items():
-                    if isinstance(rid, str) and isinstance(rec, dict):
-                        self._mutating_request_receipts[rid] = dict(rec)
+                self._receipt_store_corrupted = True
+                self._receipt_store_error = sanitize_error_message(f"Corrupt request receipt journal: {exc}")
+            return
+        if not isinstance(raw, dict) or not isinstance(raw.get("requests"), dict):
+            with self._global_lock:
+                self._receipt_store_corrupted = True
+                self._receipt_store_error = "Corrupt request receipt journal: invalid schema"
+            return
+        with self._global_lock:
+            for rid, rec in raw["requests"].items():
+                if isinstance(rid, str) and isinstance(rec, dict):
+                    self._mutating_request_receipts[rid] = dict(rec)
 
     def _save_request_receipts_locked(self) -> None:
+        if self._receipt_store_corrupted:
+            raise PluginContractError(
+                "E_UNKNOWN_SIDE_EFFECT",
+                self._receipt_store_error or "Mutating request receipt journal is corrupted; refusing blind write",
+                details={"corrupted": True, "requires_readback": True},
+            )
         doc = {
             "schema_version": "v17r-request-receipts/1",
             "updated_at": utc_now_iso(),
@@ -444,29 +485,78 @@ class UnifiedPluginGateway:
         self,
         request_id: str,
         *,
+        identity: Any = None,
         resolved_status: str,
         evidence: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Resolve a durably gated UNKNOWN mutating request_id after authoritative readback."""
+        _, hi_ref = self._resolve_identity(identity)
         if resolved_status not in ("succeeded", "not_applied"):
             raise PluginContractError(
                 "E_BAD_MANIFEST",
                 "resolved_status must be 'succeeded' or 'not_applied'",
             )
+        if not isinstance(evidence, Mapping) or len(evidence) == 0:
+            raise PluginContractError(
+                "E_BAD_MANIFEST",
+                "Non-empty readback proof/evidence mapping is required for reconciliation",
+                path="$.evidence",
+            )
+        clean_evidence = self.credential_broker.sanitize_payload(dict(evidence))
+        if not isinstance(clean_evidence, Mapping) or len(clean_evidence) == 0:
+            raise PluginContractError(
+                "E_BAD_MANIFEST",
+                "Readback proof/evidence must contain at least one non-secret field",
+                path="$.evidence",
+            )
+        scoped_key = self._receipt_scope_key(hi_ref, request_id)
         with self._global_lock:
-            existing = self._mutating_request_receipts.get(request_id)
-            if existing is None:
+            if self._receipt_store_corrupted:
+                raise PluginContractError(
+                    "E_UNKNOWN_SIDE_EFFECT",
+                    self._receipt_store_error or "Mutating request receipt journal is corrupted",
+                    details={"corrupted": True, "requires_readback": True},
+                )
+            found_key: str | None = None
+            existing = self._mutating_request_receipts.get(scoped_key)
+            if existing is not None:
+                found_key = scoped_key
+            else:
+                legacy = self._mutating_request_receipts.get(request_id)
+                if legacy is not None:
+                    found_key = request_id
+                    existing = legacy
+                else:
+                    for k, rec in self._mutating_request_receipts.items():
+                        if rec.get("request_id") == request_id:
+                            found_key = k
+                            existing = rec
+                            break
+            if existing is None or found_key is None:
                 return {"request_id": request_id, "status": "not_found"}
+            owner_principal = existing.get("principal")
+            owner_profile = existing.get("profile")
+            owner_account = existing.get("account")
+            if (owner_principal, owner_profile, owner_account) != (hi_ref.principal, hi_ref.profile, hi_ref.account):
+                raise PluginContractError(
+                    "E_GRANT_DENIED",
+                    f"Caller is not authorized to reconcile request_id {request_id!r}",
+                    details={"request_id": request_id},
+                )
             if resolved_status == "not_applied":
-                self._mutating_request_receipts.pop(request_id, None)
+                self._mutating_request_receipts.pop(found_key, None)
                 self._save_request_receipts_locked()
-                return {"request_id": request_id, "status": "not_applied", "retry_permitted": True}
+                return {
+                    "request_id": request_id,
+                    "status": "not_applied",
+                    "retry_permitted": True,
+                    "readback_evidence": dict(clean_evidence),
+                }
             updated = dict(existing)
             updated["status"] = "succeeded"
             updated["reconciled_at"] = utc_now_iso()
-            if evidence is not None:
-                updated["readback_evidence"] = self.credential_broker.sanitize_payload(dict(evidence))
-            self._mutating_request_receipts[request_id] = updated
+            updated["readback_evidence"] = dict(clean_evidence)
+            self._mutating_request_receipts[found_key] = updated
             self._save_request_receipts_locked()
             return dict(updated)
 
@@ -2420,14 +2510,20 @@ class UnifiedPluginGateway:
         req_id = request_id or f"req-{uuid.uuid4().hex[:16]}"
         act_id = activity_id or f"act-{uuid.uuid4().hex[:16]}"
 
-        # 4b. Durable request_id unknown/effect-receipt gate on mutating invocations (prevents blind 2x writes)
+        # 4b. Durable request_id unknown/effect-receipt gate on ALL mutating invocations (prevents blind 2x writes)
         reserved_mutating_req = False
-        if cap.mutating and request_id is not None:
+        receipt_key: str | None = None
+        if cap.mutating:
+            receipt_key = self._receipt_scope_key(hi_ref, req_id)
             req_fingerprint = hashlib.sha256(
                 json.dumps(
                     [
                         hi_ref.principal,
                         hi_ref.profile,
+                        hi_ref.account,
+                        hi_ref.task_scope,
+                        hi_ref.generation,
+                        authorized.grant.generation,
                         entry.plugin_id,
                         eff_provider,
                         eff_server,
@@ -2443,43 +2539,73 @@ class UnifiedPluginGateway:
             cached_success_output: Any = None
             is_cached_success = False
             with self._global_lock:
-                existing_req = self._mutating_request_receipts.get(req_id)
-                if existing_req is not None:
-                    ex_status = existing_req.get("status")
-                    if ex_status in ("in_flight", "unknown"):
-                        gate_err = PluginContractError(
-                            "E_UNKNOWN_SIDE_EFFECT",
-                            f"Mutating request {req_id!r} has an unresolved UNKNOWN side effect; readback reconciliation is required before retry",
-                            details={
-                                "request_id": req_id,
-                                "reconciliation_id": existing_req.get("reconciliation_id"),
-                                "status": "unknown",
-                                "requires_readback": True,
-                            },
-                        )
-                    elif ex_status == "succeeded":
-                        if existing_req.get("fingerprint") != req_fingerprint:
-                            gate_err = PluginContractError(
-                                "E_BAD_MANIFEST",
-                                f"Mutating request_id {req_id!r} was already completed with different arguments",
-                                details={"request_id": req_id},
-                            )
-                        else:
-                            is_cached_success = True
-                            cached_success_output = existing_req.get("cached_output")
+                if self._receipt_store_corrupted:
+                    gate_err = PluginContractError(
+                        "E_UNKNOWN_SIDE_EFFECT",
+                        self._receipt_store_error
+                        or "Mutating request receipt journal is corrupted; refusing blind mutating retry",
+                        details={
+                            "request_id": req_id,
+                            "corrupted": True,
+                            "status": "unknown",
+                            "requires_readback": True,
+                        },
+                    )
                 else:
-                    self._mutating_request_receipts[req_id] = {
-                        "request_id": req_id,
-                        "status": "in_flight",
-                        "fingerprint": req_fingerprint,
-                        "plugin_id": entry.plugin_id,
-                        "raw_provider_id": eff_provider,
-                        "raw_server_id": eff_server,
-                        "raw_tool_name": raw_tool_name,
-                        "recorded_at": utc_now_iso(),
-                    }
-                    self._save_request_receipts_locked()
-                    reserved_mutating_req = True
+                    existing_req = self._mutating_request_receipts.get(receipt_key)
+                    if existing_req is None:
+                        legacy_req = self._mutating_request_receipts.get(req_id)
+                        if legacy_req is not None and (
+                            legacy_req.get("principal"),
+                            legacy_req.get("profile"),
+                            legacy_req.get("account"),
+                            legacy_req.get("task_scope"),
+                        ) == (hi_ref.principal, hi_ref.profile, hi_ref.account, hi_ref.task_scope):
+                            existing_req = legacy_req
+                            receipt_key = req_id
+                    if existing_req is not None:
+                        ex_status = existing_req.get("status")
+                        if ex_status in ("in_flight", "unknown"):
+                            gate_err = PluginContractError(
+                                "E_UNKNOWN_SIDE_EFFECT",
+                                f"Mutating request {req_id!r} has an unresolved UNKNOWN side effect; readback reconciliation is required before retry",
+                                details={
+                                    "request_id": req_id,
+                                    "reconciliation_id": existing_req.get("reconciliation_id"),
+                                    "status": "unknown",
+                                    "requires_readback": True,
+                                },
+                            )
+                        elif ex_status == "succeeded":
+                            if existing_req.get("fingerprint") != req_fingerprint:
+                                gate_err = PluginContractError(
+                                    "E_BAD_MANIFEST",
+                                    f"Mutating request_id {req_id!r} was already completed with different arguments or authority scope",
+                                    details={"request_id": req_id},
+                                )
+                            else:
+                                is_cached_success = True
+                                cached_success_output = existing_req.get("cached_output")
+                    else:
+                        self._mutating_request_receipts[receipt_key] = {
+                            "request_id": req_id,
+                            "status": "in_flight",
+                            "fingerprint": req_fingerprint,
+                            "principal": hi_ref.principal,
+                            "profile": hi_ref.profile,
+                            "account": hi_ref.account,
+                            "task_scope": hi_ref.task_scope,
+                            "host_generation": hi_ref.generation,
+                            "grant_generation": authorized.grant.generation,
+                            "grant_id": authorized.grant.grant_id,
+                            "plugin_id": entry.plugin_id,
+                            "raw_provider_id": eff_provider,
+                            "raw_server_id": eff_server,
+                            "raw_tool_name": raw_tool_name,
+                            "recorded_at": utc_now_iso(),
+                        }
+                        self._save_request_receipts_locked()
+                        reserved_mutating_req = True
 
             if gate_err is not None:
                 if raise_on_error:
@@ -2564,25 +2690,29 @@ class UnifiedPluginGateway:
             version=entry.version,
             tool_name=raw_tool_name,
             generation=entry.generation,
+            principal=hi_ref.principal,
+            profile=hi_ref.profile,
+            account=hi_ref.account,
+            task_scope=hi_ref.task_scope,
         )
         with self._global_lock:
             self._active_calls[req_id] = ctrl
 
         emitted_events: list[dict[str, Any]] = []
-        emitted_events.append(
-            self.events.emit(
-                event_type="tool.status",
-                session_id=session_id,
-                run_id=run_id,
-                activity_id=act_id,
-                plugin_id=entry.plugin_id,
-                version=entry.version,
-                tool_name=raw_tool_name,
-                generation=entry.generation,
-                status="running",
-                payload={"request_id": req_id, "runtime_kind": entry.runtime_kind},
-            )
+        ev_start = self.events.emit(
+            event_type="tool.status",
+            session_id=session_id,
+            run_id=run_id,
+            activity_id=act_id,
+            plugin_id=entry.plugin_id,
+            version=entry.version,
+            tool_name=raw_tool_name,
+            generation=entry.generation,
+            status="running",
+            payload={"request_id": req_id, "runtime_kind": entry.runtime_kind},
         )
+        self._record_event_owner(ev_start, hi_ref)
+        emitted_events.append(ev_start)
 
         # 6. Dispatch to owning runtime host
         raw_output: Any = None
@@ -2658,7 +2788,7 @@ class UnifiedPluginGateway:
             is_unknown = (
                 exc.code == "E_UNKNOWN_SIDE_EFFECT"
                 or (dispatched and in_flight.fenced and exc.code == "E_CANCELLED")
-                or (dispatched and cap.mutating and exc.code in ("E_DEADLINE",))
+                or (dispatched and cap.mutating and exc.code in ("E_DEADLINE", "E_CANCELLED"))
             )
             if is_unknown:
                 rec = self.revocation_fence.finalize_unknown(
@@ -2679,7 +2809,18 @@ class UnifiedPluginGateway:
                         },
                     )
                 else:
-                    caught_err = exc
+                    merged_details = dict(exc.details or {})
+                    merged_details.setdefault("call_id", in_flight.call_id)
+                    if reconciliation_id is not None:
+                        merged_details["reconciliation_id"] = reconciliation_id
+                    merged_details.setdefault("status", "unknown")
+                    merged_details.setdefault("rollback_claimed", False)
+                    caught_err = PluginContractError(
+                        "E_UNKNOWN_SIDE_EFFECT",
+                        exc.message,
+                        path=exc.path,
+                        details=merged_details,
+                    )
             else:
                 caught_err = exc
                 self.revocation_fence.abort_call(in_flight.call_id)
@@ -2706,8 +2847,8 @@ class UnifiedPluginGateway:
         finally:
             with self._global_lock:
                 self._active_calls.pop(req_id, None)
-                if reserved_mutating_req:
-                    rec_entry = self._mutating_request_receipts.get(req_id)
+                if reserved_mutating_req and receipt_key is not None:
+                    rec_entry = self._mutating_request_receipts.get(receipt_key)
                     if rec_entry is not None:
                         if caught_err is None:
                             rec_entry["status"] = "succeeded"
@@ -2720,7 +2861,7 @@ class UnifiedPluginGateway:
                             rec_entry["error_code"] = caught_err.code
                             rec_entry["completed_at"] = utc_now_iso()
                         else:
-                            self._mutating_request_receipts.pop(req_id, None)
+                            self._mutating_request_receipts.pop(receipt_key, None)
                         self._save_request_receipts_locked()
 
         inv_result = project_invocation_result(
@@ -2743,24 +2884,24 @@ class UnifiedPluginGateway:
             if caught_err is not None
             else inv_result.status
         )
-        emitted_events.append(
-            self.events.emit(
-                event_type="auth.required" if term_status == "needs_authorization" else "tool.status",
-                session_id=session_id,
-                run_id=run_id,
-                activity_id=act_id,
-                plugin_id=entry.plugin_id,
-                version=entry.version,
-                tool_name=raw_tool_name,
-                generation=entry.generation,
-                status=term_status,
-                payload={
-                    "request_id": req_id,
-                    "transport_ok": inv_result.transport_ok,
-                    **({"error": inv_result.error} if inv_result.error else {}),
-                },
-            )
+        ev_term = self.events.emit(
+            event_type="auth.required" if term_status == "needs_authorization" else "tool.status",
+            session_id=session_id,
+            run_id=run_id,
+            activity_id=act_id,
+            plugin_id=entry.plugin_id,
+            version=entry.version,
+            tool_name=raw_tool_name,
+            generation=entry.generation,
+            status=term_status,
+            payload={
+                "request_id": req_id,
+                "transport_ok": inv_result.transport_ok,
+                **({"error": inv_result.error} if inv_result.error else {}),
+            },
         )
+        self._record_event_owner(ev_term, hi_ref)
+        emitted_events.append(ev_term)
 
         if caught_err is not None and raise_on_error:
             raise caught_err
@@ -2781,11 +2922,17 @@ class UnifiedPluginGateway:
         reason: str = "cancelled_by_caller",
     ) -> dict[str, Any]:
         """Cancel an in-flight plugin invocation by request_id."""
-        self._resolve_identity(identity)
+        _, hi_ref = self._resolve_identity(identity)
         with self._global_lock:
             ctrl = self._active_calls.get(request_id)
         if ctrl is None:
             return {"cancelled": False, "request_id": request_id, "reason": "not_found_or_completed"}
+        if (ctrl.principal, ctrl.profile, ctrl.account) != (hi_ref.principal, hi_ref.profile, hi_ref.account):
+            raise PluginContractError(
+                "E_GRANT_DENIED",
+                f"Caller is not authorized to cancel request_id {request_id!r}",
+                details={"request_id": request_id},
+            )
         ctrl.cancel_fn(reason)
         return {"cancelled": True, "request_id": request_id, "reason": reason}
 
@@ -2803,14 +2950,38 @@ class UnifiedPluginGateway:
         plugin_id: str | None = None,
         limit: int = 100,
     ) -> dict[str, Any]:
-        self._resolve_identity(identity)
-        return self.events.read(
-            cursor=cursor,
+        _, hi_ref = self._resolve_identity(identity)
+        caller_scope = (hi_ref.principal, hi_ref.profile, hi_ref.account)
+        safe_cursor = max(0, int(cursor))
+        safe_limit = max(1, min(int(limit), self.events._max_events))
+        raw = self.events.read(
+            cursor=safe_cursor,
             session_id=session_id,
             run_id=run_id,
             plugin_id=plugin_id,
-            limit=limit,
+            limit=self.events._max_events,
         )
+        with self._global_lock:
+            scoped_events = [
+                ev for ev in raw.get("events", ())
+                if self._event_owners.get(int(ev.get("seq", 0))) == caller_scope
+            ]
+        has_more = len(scoped_events) > safe_limit
+        page = scoped_events[:safe_limit]
+        latest_seq = int(raw.get("latest_seq", safe_cursor))
+        next_cursor = (
+            int(page[-1]["seq"])
+            if page
+            else max(safe_cursor, latest_seq if not (session_id or run_id or plugin_id) else safe_cursor)
+        )
+        return {
+            "contract": raw["contract"],
+            "cursor": next_cursor,
+            "latest_seq": latest_seq,
+            "dropped_before": int(raw.get("dropped_before", 0)),
+            "has_more": has_more,
+            "events": page,
+        }
 
     # ------------------------------------------------------------------
     # MCP Apps Broker (`v17p-mcp-app/1`)

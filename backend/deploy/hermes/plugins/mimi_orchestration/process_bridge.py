@@ -18,12 +18,13 @@ from .execution_port import (
 
 
 class ProcessBridge:
-    def __init__(self, loop, profiles, authorize, *, interval=.1, workdir_leases=None, mcp_bridge=None, preflight_timeout=5.0):
+    def __init__(self, loop, profiles, authorize, *, interval=.1, workdir_leases=None, mcp_bridge=None, preflight_timeout=5.0, reap_pgid_on_normal_exit: bool = False):
         if not callable(authorize) or not 0 < interval <= 5:
             raise ValueError('current_authorizer_and_interval_required')
         self.loop, self.profiles, self.authorize = loop, dict(profiles), authorize
         self.interval = interval
         self.preflight_timeout = max(0.05, float(preflight_timeout))
+        self.reap_pgid_on_normal_exit = bool(reap_pgid_on_normal_exit)
         self.workdir_leases = workdir_leases if workdir_leases is not None else WorkdirLeaseRegistry()
         self.mcp_bridge = mcp_bridge
         self.instance_id = uuid.uuid4().hex
@@ -350,6 +351,13 @@ class ProcessBridge:
                 except Exception:
                     pass
             t['finished'] = True
+            reap_on_exit = bool(
+                self.reap_pgid_on_normal_exit
+                or (isinstance(t.get('binding'), dict) and t['binding'].get('reap_pgid_on_normal_exit'))
+                or getattr(profile, 'reap_pgid_on_normal_exit', False)
+            )
+            if proc is not None and reap_on_exit and not self._quiet(proc):
+                await self._terminate(proc)
             t['quiet'] = self._quiet(proc)
             if lease_acquired and t['quiet']:
                 self.workdir_leases.release(attempt_id)

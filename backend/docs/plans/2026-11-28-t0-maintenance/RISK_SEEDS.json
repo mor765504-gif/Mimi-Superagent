@@ -1,0 +1,205 @@
+{
+  "schema": "mimi-maintenance-risk-seeds/1",
+  "candidate_sha": "e252817c36253128622a8606dd32c2b31810a947",
+  "status": "HYPOTHESIS_NOT_RUN",
+  "risks": [
+    {
+      "id": "H01",
+      "mechanism": "F10",
+      "priority": "P0",
+      "title": "MCP目录失败后遗留transport",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/adapters/plugin_gateway/mcp/manager.py#L524-L569",
+      "repro": "真实stdio初始化成功、tools/list失败，20次连接后核对进程组和连接数。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H02",
+      "mechanism": "F07",
+      "priority": "P0",
+      "title": "取消请求与未知外部效果",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/adapters/plugin_gateway/mcp/stdio_transport.py#L389-L411",
+      "repro": "实际写入后延迟回复并取消，比较用户状态、回执与真实效果次数。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H03",
+      "mechanism": "F10",
+      "priority": "P1",
+      "title": "分页总deadline",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/adapters/plugin_gateway/mcp/stdio_transport.py#L442-L473",
+      "repro": "每页慢但未超单页超时，核总耗时和取消；HTTP同测。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H04",
+      "mechanism": "F10",
+      "priority": "P1",
+      "title": "健康探针超时后残留线程",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/deploy/hermes/patch_hermes_v17r_reliability.py#L699-L765",
+      "repro": "永久阻塞探针，跨TTL重复调用，量线程数与scope绑定。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H05",
+      "mechanism": "F07",
+      "priority": "P0",
+      "title": "普通取消与持久回执状态不一致",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/adapters/plugin_gateway/gateway.py#L2654-L2724",
+      "repro": "取消发生于远端效果前后，核状态、读回与重复写入。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H06",
+      "mechanism": "F07",
+      "priority": "P0",
+      "title": "隐式request ID未经过持久幂等门禁",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/adapters/plugin_gateway/gateway.py#L2423-L2484",
+      "repro": "遍历所有写入入口，断线重试是否使用原稳定ID。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H07",
+      "mechanism": "F07",
+      "priority": "P0",
+      "title": "回执损坏恢复",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/adapters/plugin_gateway/gateway.py#L417-L441",
+      "repro": "已写后损坏回执文件，重启后尝试同一操作，核是否拒绝盲重试。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H08",
+      "mechanism": "F07",
+      "priority": "P0",
+      "title": "对账证据边界",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/adapters/plugin_gateway/gateway.py#L443-L470",
+      "repro": "无证据、错账户、未确认效果对账必须拒绝。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H09",
+      "mechanism": "F07",
+      "priority": "P0",
+      "title": "取消操作的跨身份隔离",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/adapters/plugin_gateway/gateway.py#L2769-L2805",
+      "repro": "隔离fixture中不同principal/profile/account尝试取消目标，传输取消计数为0。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H10",
+      "mechanism": "F01",
+      "priority": "P0",
+      "title": "事件读取的跨身份隔离",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/adapters/plugin_gateway/gateway.py#L2769-L2805",
+      "repro": "不同principal/profile以空和他人session/run过滤请求，核零跨scope返回。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H11",
+      "mechanism": "F07",
+      "priority": "P0",
+      "title": "幂等指纹缺少完整scope候选",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/adapters/plugin_gateway/gateway.py#L2423-L2484",
+      "repro": "不同账户/代次同request_id，核不得错误返回历史结果。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H12",
+      "mechanism": "F07",
+      "priority": "P0",
+      "title": "连接期间撤权",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/adapters/plugin_gateway/mcp/manager.py#L947-L1049",
+      "repro": "卡住连接，撤权后继续，核实际tools/call发送计数。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H13",
+      "mechanism": "F06",
+      "priority": "P0",
+      "title": "恢复遗留INFLIGHT交付",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/deploy/hermes/plugins/mimi_orchestration/runtime.py#L2080-L2149",
+      "repro": "外部交付成功、账本更新前kill，重启后副作用仍恰一次。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H14",
+      "mechanism": "F10",
+      "priority": "P1",
+      "title": "单个慢动作拖累其他任务",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/deploy/hermes/plugins/mimi_orchestration/runtime.py#L2121-L2149",
+      "repro": "15席中1席慢，核其他14席调度延迟和公平性。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H15",
+      "mechanism": "F05",
+      "priority": "P1",
+      "title": "调度循环异常后自愈",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/deploy/hermes/plugins/mimi_orchestration/runtime.py#L2162-L2200",
+      "repro": "注入未预期异常，确认owner可恢复且无双owner。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H16",
+      "mechanism": "F08",
+      "priority": "P1",
+      "title": "迟到完成与新attempt冲突",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/deploy/hermes/patch_hermes_v17r_reliability.py#L796-L821",
+      "repro": "原stalled后新attempt已启动，旧完成事件迟到，核不覆盖新版本。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H17",
+      "mechanism": "F08",
+      "priority": "P1",
+      "title": "批量完成通知上限",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/deploy/hermes/patch_hermes_v17r_reliability.py#L782-L794",
+      "repro": "65/100个结果、重复通知和重启，核全部结果可读且实际消费。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H18",
+      "mechanism": "F06",
+      "priority": "P0",
+      "title": "普通聊天队列冷恢复",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/deploy/mimi_cli/mimi_run_control.py#L624-L859",
+      "repro": "接收后kill控制进程，检查接受消息不丢、顺序与幂等。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H19",
+      "mechanism": "F09",
+      "priority": "P1",
+      "title": "SSE终态快照游标",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/deploy/mimi_cli/mimi_run_control.py#L1436-L1519",
+      "repro": "客户端已有高cursor、重启、GET恢复；不重发用户消息且终态完整。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H20",
+      "mechanism": "F10",
+      "priority": "P1",
+      "title": "执行器退出后残留子进程",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/deploy/hermes/plugins/mimi_orchestration/process_bridge.py#L248-L418",
+      "repro": "子进程脱离、保留pipe、正常父退出；核资源租约与真实清理。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H21",
+      "mechanism": "F02",
+      "priority": "P1",
+      "title": "可见工具摘要上限与发现",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/deploy/hermes/plugins/mimi_capabilities/policy.py",
+      "repro": "超过12/32/100工具，尾部目标、不同语言和schema变化。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    },
+    {
+      "id": "H22",
+      "mechanism": "F02",
+      "priority": "P1",
+      "title": "严格发现与真实任务结果差异",
+      "source_ref": "https://github.com/mor765504-gif/assisthub/blob/e252817c36253128622a8606dd32c2b31810a947/docs/program/NEXT.md",
+      "repro": "取真实失败轨迹，区分评分、工具可见性、授权、检索与模型选择。",
+      "status": "HYPOTHESIS_NOT_RUN"
+    }
+  ]
+}

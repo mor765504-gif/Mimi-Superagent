@@ -5,7 +5,7 @@
 //   resumable native agent histories vs read-only artifact/summary distinction, single-owner routine handoff,
 //   idempotent `apply`, and safe `rollback` leaving pre-existing connections/grants intact.
 
-import { language } from '../../shared/i18n.js';
+import { language, mapUserError } from '../../shared/i18n.js';
 import { renderIconHTML } from '../../shared/icons/resolve.js';
 
 export const MIGRATION_CONTRACT_VERSION = 'v17m-personal-migration/1';
@@ -49,14 +49,7 @@ export function validateSafeCredentialRef(value) {
 }
 
 function sanitizeMessage(raw, fallback = 'Migration operation failed') {
-  const text = String(
-    raw?.details?.message
-      || raw?.error?.message
-      || raw?.message
-      || raw
-      || fallback,
-  );
-  return text.replace(SECRET_LITERAL_RE, '[REDACTED]').slice(0, 320);
+  return mapUserError(raw, { fallbackZh: fallback, fallbackEn: fallback });
 }
 
 function makeMigrationIdempotencyKey(prefix = 'v17m-mig') {
@@ -228,7 +221,7 @@ export function renderPersonalMigrationHTML(state, { say, en, theme }) {
       <div class="pmig-scan-bar">
         <label class="pmig-field">
           <span>${esc(say('允许只读扫描的目录根路径（逗号或换行分隔，越界软链自动拒绝）', 'Allowed read-only scan roots (comma or newline separated; symlink escapes rejected)'))}</span>
-          <input type="text" class="pmig-input" data-pmig-roots-input value="${esc(state.rootsInput)}" placeholder="${esc(say('/Users/you/.claude, /Users/you/.codex, /path/to/project', '/Users/you/.claude, /Users/you/.codex, /path/to/project'))}" />
+          <input type="text" class="pmig-input" data-pmig-roots-input value="${esc(state.rootsInput)}" placeholder="${esc(say('~/.claude, ~/.codex, /path/to/project', '~/.claude, ~/.codex, /path/to/project'))}" />
         </label>
         <label class="pmig-field pmig-scope-select-wrap">
           <span>${esc(say('默认作用域', 'Default scope'))}</span>
@@ -346,8 +339,8 @@ export function renderPersonalMigrationHTML(state, { say, en, theme }) {
         <label class="pmig-check-consent">
           <input type="checkbox" data-pmig-install-approved ${state.installApproved ? 'checked' : ''} />
           <span>
-            <b>${esc(say('我已核对差异计划，确认以安全受控状态（installed_disabled）导入所选项目', 'I have reviewed the dry-run diff and approve staging selected items via UnifiedPluginGateway'))}</b>
-            <small>${esc(say('导入仅通过 W01 插件网关创建受控绑定，不修改原客户端配置，不自动执行未知脚本，不自动启用双端重复定时任务。', 'Applies strictly via W01 UnifiedPluginGateway; never mutates source clients, auto-runs unknown scripts, or enables duplicate schedulers.'))}</small>
+            <b>${esc(say('我已核对差异计划，确认以受控停用状态导入所选项目', 'I have reviewed the dry-run diff and approve importing selected items in a safe disabled state'))}</b>
+            <small>${esc(say('导入仅创建受控扩展绑定，不会修改原客户端配置、不会自动执行未知脚本，也不会同时开启重复定时任务。', 'Imports safely into Mimi without modifying original apps, auto-running unknown scripts, or enabling duplicate schedules.'))}</small>
           </span>
         </label>
         <div class="pmig-foot-btns">

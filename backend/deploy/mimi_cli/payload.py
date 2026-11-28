@@ -799,6 +799,19 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'adapters/web_search/__init__.py',
     'adapters/web_search/transport.py',
     'deploy/mimi_cli/patch_bili_round_scoring.py',
+    # VNext18 unified T0=C0, maintenance, Vault/Passkey/Cookie, and WPE/Selkies browser runtime closure.
+    'deploy/hermes/plugins/mimi_orchestration/t0_bridge.py',
+    'deploy/hermes/patch_hermes_codex_loop.py',
+    'engineering/parallel_control/t0_unified_controller.py',
+    'engineering/parallel_control/t0_eval_benchmark.py',
+    'deploy/mimi_cli/mimi_maintenance_daemon.py',
+    'adapters/plugin_gateway/security/vault.py',
+    'adapters/plugin_gateway/security/passkey_rp.py',
+    'adapters/plugin_gateway/security/cookie_import.py',
+    'adapters/browser_runtime/wpe_driver.py',
+    'adapters/browser_runtime/perception.py',
+    'adapters/browser_runtime/actions.py',
+    'adapters/browser_runtime/selkies_stream.py',
 ))
 
 

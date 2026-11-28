@@ -1,0 +1,497 @@
+"""Selkies single graphics transport contract with Normal/Performance hot-switching."""
+from __future__ import annotations
+
+import asyncio
+import base64
+from copy import deepcopy
+from dataclasses import dataclass, field
+import hashlib
+import json
+import platform
+import secrets
+import socket
+import struct
+import threading
+import time
+from typing import Any, Mapping, Sequence
+
+STREAM_PROTOCOL = 'selkies/1'
+STREAM_TRANSPORT = 'selkies-webrtc-ws'
+VALID_STREAM_MODES = frozenset({'normal', 'performance'})
+VALID_INPUT_OWNERS = frozenset({'agent', 'human'})
+
+
+class SelkiesTransportError(RuntimeError):
+    """Typed Selkies graphics transport failure."""
+
+    def __init__(self, code: str, message: str | None = None):
+        self.code = str(code)
+        super().__init__(message or code)
+
+
+def probe_encoder_capabilities(*, is_vz_guest: bool | None = None) -> dict[str, Any]:
+    """Honest encoder capability report (VZ ARM64 Linux guests have no HW GPU/WebCodecs)."""
+    if is_vz_guest is None:
+        sys_name = platform.system().lower()
+        is_vz_guest = sys_name == 'linux'
+    if is_vz_guest:
+        return {
+            'gpu_accel': False,
+            'webcodecs_available': False,
+            'hardware_encoder': None,
+            'software_fallback': True,
+            'normal_codec': 'png-delta',
+            'performance_codec': 'vp8-sw',
+            'reason': 'apple_vz_guest_software_compositor',
+        }
+    return {
+        'gpu_accel': False,
+        'webcodecs_available': False,
+        'hardware_encoder': None,
+        'software_fallback': True,
+        'normal_codec': 'png-delta',
+        'performance_codec': 'vp8-sw',
+        'reason': 'software_fallback_active',
+    }
+
+
+@dataclass
+class SelkiesStreamSession:
+    """Single active Selkies stream binding preserving identity across mode hot-switches."""
+
+    stream_id: str
+    session_id: str
+    environment_id: str
+    profile_dir: str
+    mode: str = 'normal'
+    input_owner: str = 'agent'
+    scene_generation: int = 1
+    window_generation: int = 1
+    connected: bool = True
+    reconnect_token: str = field(default_factory=lambda: f'selkies_{secrets.token_hex(12)}')
+    keyframe_seq: int = 1
+    keyframe_required: bool = True
+    frame_seq: int = 0
+    disconnect_count: int = 0
+    reconnect_count: int = 0
+    mode_switch_count: int = 0
+    dirty_regions: list[dict[str, int]] = field(default_factory=list)
+    scroll_deltas: list[dict[str, int]] = field(default_factory=list)
+    encoder: dict[str, Any] = field(default_factory=probe_encoder_capabilities)
+    last_frame_sha256: str | None = None
+    updated_at: float = field(default_factory=time.time)
+
+    @property
+    def target_fps(self) -> int:
+        return 15 if self.mode == 'normal' else 60
+
+    @property
+    def codec(self) -> str:
+        if self.mode == 'normal':
+            return str(self.encoder.get('normal_codec') or 'png-delta')
+        return str(self.encoder.get('performance_codec') or 'vp8-sw')
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            'protocol': STREAM_PROTOCOL,
+            'transport': STREAM_TRANSPORT,
+            'stream_id': self.stream_id,
+            'session_id': self.session_id,
+            'environment_id': self.environment_id,
+            'profile_dir': self.profile_dir,
+            'mode': self.mode,
+            'codec': self.codec,
+            'target_fps': self.target_fps,
+            'input_owner': self.input_owner,
+            'scene_generation': self.scene_generation,
+            'window_generation': self.window_generation,
+            'connected': self.connected,
+            'keyframe_seq': self.keyframe_seq,
+            'keyframe_required': self.keyframe_required,
+            'frame_seq': self.frame_seq,
+            'disconnect_count': self.disconnect_count,
+            'reconnect_count': self.reconnect_count,
+            'mode_switch_count': self.mode_switch_count,
+            'dirty_regions': list(self.dirty_regions),
+            'scroll_deltas': list(self.scroll_deltas),
+            'encoder': deepcopy(self.encoder),
+            'gpu_accel': bool(self.encoder.get('gpu_accel', False)),
+            'webcodecs_available': bool(self.encoder.get('webcodecs_available', False)),
+            'last_frame_sha256': self.last_frame_sha256,
+            'updated_at': self.updated_at,
+        }
+
+
+class SelkiesStreamManager:
+    """Manages Selkies single-transport streams, Normal<->Performance hot-switch, and reconnect."""
+
+    def __init__(self, *, is_vz_guest: bool | None = None) -> None:
+        self._lock = threading.RLock()
+        self._sessions: dict[str, SelkiesStreamSession] = {}
+        self._events: list[dict[str, Any]] = []
+        self._encoder_caps = probe_encoder_capabilities(is_vz_guest=is_vz_guest)
+
+    def _emit(self, event_type: str, session: SelkiesStreamSession, **extra: Any) -> dict[str, Any]:
+        event = {
+            'protocol': STREAM_PROTOCOL,
+            'transport': STREAM_TRANSPORT,
+            'type': event_type,
+            'stream_id': session.stream_id,
+            'session_id': session.session_id,
+            'environment_id': session.environment_id,
+            'mode': session.mode,
+            'input_owner': session.input_owner,
+            'scene_generation': session.scene_generation,
+            'window_generation': session.window_generation,
+            'keyframe_seq': session.keyframe_seq,
+            'keyframe_required': session.keyframe_required,
+            'timestamp': time.time(),
+            **extra,
+        }
+        self._events.append(event)
+        if len(self._events) > 256:
+            del self._events[:-256]
+        return deepcopy(event)
+
+    def open_stream(
+        self,
+        *,
+        session_id: str,
+        environment_id: str,
+        profile_dir: str,
+        mode: str = 'normal',
+        input_owner: str = 'agent',
+        scene_generation: int = 1,
+        window_generation: int = 1,
+    ) -> dict[str, Any]:
+        if mode not in VALID_STREAM_MODES:
+            raise SelkiesTransportError('INVALID_STREAM_MODE', f'unsupported mode: {mode!r}')
+        if input_owner not in VALID_INPUT_OWNERS:
+            raise SelkiesTransportError('INVALID_INPUT_OWNER', f'unsupported input_owner: {input_owner!r}')
+        with self._lock:
+            existing = self._sessions.get(session_id)
+            if existing is not None:
+                return existing.to_dict()
+            stream = SelkiesStreamSession(
+                stream_id=f'str_{secrets.token_hex(8)}',
+                session_id=session_id,
+                environment_id=environment_id,
+                profile_dir=profile_dir,
+                mode=mode,
+                input_owner=input_owner,
+                scene_generation=int(scene_generation),
+                window_generation=int(window_generation),
+                encoder=deepcopy(self._encoder_caps),
+            )
+            self._sessions[session_id] = stream
+            self._emit('stream.opened', stream)
+            return stream.to_dict()
+
+    def get_stream(self, session_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            stream = self._sessions.get(session_id)
+            return stream.to_dict() if stream is not None else None
+
+    def get_reconnect_token(self, session_id: str) -> str:
+        with self._lock:
+            stream = self._require(session_id)
+            return stream.reconnect_token
+
+    def _require(self, session_id: str) -> SelkiesStreamSession:
+        stream = self._sessions.get(session_id)
+        if stream is None:
+            raise SelkiesTransportError('STREAM_NOT_FOUND', f'no Selkies stream for session {session_id!r}')
+        return stream
+
+    def sync_generation(
+        self,
+        session_id: str,
+        *,
+        scene_generation: int | None = None,
+        window_generation: int | None = None,
+        input_owner: str | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            stream = self._require(session_id)
+            if scene_generation is not None:
+                stream.scene_generation = int(scene_generation)
+            if window_generation is not None:
+                stream.window_generation = int(window_generation)
+            if input_owner is not None:
+                if input_owner not in VALID_INPUT_OWNERS:
+                    raise SelkiesTransportError('INVALID_INPUT_OWNER', f'unsupported input_owner: {input_owner!r}')
+                stream.input_owner = input_owner
+            stream.updated_at = time.time()
+            return stream.to_dict()
+
+    def switch_mode(self, session_id: str, mode: str) -> dict[str, Any]:
+        """Hot-switch Normal <-> Performance preserving session, profile, owner & generations."""
+        if mode not in VALID_STREAM_MODES:
+            raise SelkiesTransportError('INVALID_STREAM_MODE', f'unsupported mode: {mode!r}')
+        with self._lock:
+            stream = self._require(session_id)
+            prev_mode = stream.mode
+            if prev_mode != mode:
+                stream.mode = mode
+                stream.mode_switch_count += 1
+                stream.keyframe_seq += 1
+                stream.keyframe_required = True
+                stream.updated_at = time.time()
+                self._emit('stream.keyframe_resync', stream, previous_mode=prev_mode, reason='mode_switch')
+            state = stream.to_dict()
+            state['previous_mode'] = prev_mode
+            state['session_preserved'] = True
+            return state
+
+    def record_frame(
+        self,
+        session_id: str,
+        frame_bytes: bytes,
+        *,
+        dirty_regions: Sequence[Mapping[str, int]] | None = None,
+        scroll_delta: Mapping[str, int] | None = None,
+        keyframe: bool | None = None,
+    ) -> dict[str, Any]:
+        """Deliver a frame (full keyframe or Normal-mode dirty-region / scroll-delta update)."""
+        with self._lock:
+            stream = self._require(session_id)
+            if not stream.connected:
+                raise SelkiesTransportError('STREAM_DISCONNECTED', 'cannot emit frame on disconnected stream')
+            stream.frame_seq += 1
+            is_keyframe = bool(keyframe) if keyframe is not None else stream.keyframe_required
+            if is_keyframe:
+                stream.keyframe_required = False
+            stream.last_frame_sha256 = hashlib.sha256(frame_bytes).hexdigest()
+            if dirty_regions:
+                stream.dirty_regions = [
+                    {
+                        'x': int(r.get('x', 0)),
+                        'y': int(r.get('y', 0)),
+                        'w': int(r.get('w', 0)),
+                        'h': int(r.get('h', 0)),
+                    }
+                    for r in dirty_regions
+                ]
+            if scroll_delta:
+                stream.scroll_deltas.append({
+                    'dx': int(scroll_delta.get('dx', 0)),
+                    'dy': int(scroll_delta.get('dy', 0)),
+                    'frame_seq': stream.frame_seq,
+                })
+                if len(stream.scroll_deltas) > 32:
+                    del stream.scroll_deltas[:-32]
+            stream.updated_at = time.time()
+            return {
+                'stream_id': stream.stream_id,
+                'session_id': stream.session_id,
+                'mode': stream.mode,
+                'codec': stream.codec,
+                'frame_seq': stream.frame_seq,
+                'keyframe': is_keyframe,
+                'keyframe_seq': stream.keyframe_seq,
+                'frame_sha256': stream.last_frame_sha256,
+                'bytes_len': len(frame_bytes),
+                'dirty_regions': list(stream.dirty_regions),
+                'scroll_delta': dict(scroll_delta) if scroll_delta else None,
+            }
+
+    def disconnect(self, session_id: str, *, reason: str = 'transport_drop') -> dict[str, Any]:
+        with self._lock:
+            stream = self._require(session_id)
+            stream.connected = False
+            stream.disconnect_count += 1
+            stream.updated_at = time.time()
+            self._emit('stream.disconnected', stream, reason=reason)
+            return stream.to_dict()
+
+    def reconnect(self, session_id: str, *, reconnect_token: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            stream = self._require(session_id)
+            if reconnect_token is not None and reconnect_token != stream.reconnect_token:
+                raise SelkiesTransportError('STALE_RECONNECT_TOKEN', 'reconnect token mismatch')
+            stream.connected = True
+            stream.reconnect_count += 1
+            stream.keyframe_seq += 1
+            stream.keyframe_required = True
+            stream.reconnect_token = f'selkies_{secrets.token_hex(12)}'
+            stream.updated_at = time.time()
+            self._emit('stream.reconnected', stream, reason='keyframe_resync')
+            out = stream.to_dict()
+            out['new_reconnect_token'] = stream.reconnect_token
+            return out
+
+    def close_stream(self, session_id: str) -> bool:
+        with self._lock:
+            removed = self._sessions.pop(session_id, None)
+            if removed is None:
+                return False
+            removed.connected = False
+            self._emit('stream.closed', removed)
+            return True
+
+    def drain_events(self) -> list[dict[str, Any]]:
+        with self._lock:
+            out = deepcopy(self._events)
+            self._events.clear()
+            return out
+
+
+def _ws_send_frame(sock: socket.socket, payload: bytes, *, masked: bool = False, opcode: int = 0x1) -> None:
+    length = len(payload)
+    first = 0x80 | (opcode & 0x0F)
+    mask_bit = 0x80 if masked else 0x00
+    if length < 126:
+        header = struct.pack('!BB', first, mask_bit | length)
+    elif length < 65536:
+        header = struct.pack('!BBH', first, mask_bit | 126, length)
+    else:
+        header = struct.pack('!BBQ', first, mask_bit | 127, length)
+    if masked:
+        key = secrets.token_bytes(4)
+        body = bytes(b ^ key[i % 4] for i, b in enumerate(payload))
+        sock.sendall(header + key + body)
+    else:
+        sock.sendall(header + payload)
+
+
+def _ws_recv_exact(sock: socket.socket, count: int, buf: bytearray | None = None) -> bytes:
+    if buf is None:
+        buf = bytearray()
+    while len(buf) < count:
+        chunk = sock.recv(max(4096, count - len(buf)))
+        if not chunk:
+            raise EOFError('websocket connection closed')
+        buf.extend(chunk)
+    out = bytes(buf[:count])
+    del buf[:count]
+    return out
+
+
+def _ws_recv_frame(sock: socket.socket, buf: bytearray | None = None) -> tuple[int, bytes]:
+    if buf is None:
+        buf = bytearray()
+    b1, b2 = struct.unpack('!BB', _ws_recv_exact(sock, 2, buf))
+    opcode = b1 & 0x0F
+    masked = bool(b2 & 0x80)
+    length = b2 & 0x7F
+    if length == 126:
+        length = struct.unpack('!H', _ws_recv_exact(sock, 2, buf))[0]
+    elif length == 127:
+        length = struct.unpack('!Q', _ws_recv_exact(sock, 8, buf))[0]
+    mask_key = _ws_recv_exact(sock, 4, buf) if masked else b''
+    data = _ws_recv_exact(sock, length, buf)
+    if masked:
+        data = bytes(b ^ mask_key[i % 4] for i, b in enumerate(data))
+    return opcode, data
+
+
+def run_ws_loopback_probe(
+    manager: SelkiesStreamManager,
+    *,
+    session_id: str,
+    environment_id: str,
+    profile_dir: str,
+    frame_bytes: bytes,
+) -> dict[str, Any]:
+    """Verify real RFC6455 WebSocket loopback frame delivery + Normal->Performance resync."""
+    manager.open_stream(
+        session_id=session_id,
+        environment_id=environment_id,
+        profile_dir=profile_dir,
+        mode='normal',
+        input_owner='agent',
+    )
+    server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server_sock.bind(('127.0.0.1', 0))
+    server_sock.listen(1)
+    port = server_sock.getsockname()[1]
+    received: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    def _serve() -> None:
+        conn, _ = server_sock.accept()
+        try:
+            req = conn.recv(4096).decode('utf-8', errors='replace')
+            ws_key = ''
+            for line in req.splitlines():
+                if line.lower().startswith('sec-websocket-key:'):
+                    ws_key = line.split(':', 1)[1].strip()
+                    break
+            accept_raw = hashlib.sha1(
+                (ws_key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode('ascii')
+            ).digest()
+            accept = base64.b64encode(accept_raw).decode('ascii')
+            conn.sendall(
+                (
+                    'HTTP/1.1 101 Switching Protocols\r\n'
+                    'Upgrade: websocket\r\n'
+                    'Connection: Upgrade\r\n'
+                    f'Sec-WebSocket-Accept: {accept}\r\n\r\n'
+                ).encode('ascii')
+            )
+            f1 = manager.record_frame(
+                session_id,
+                frame_bytes,
+                dirty_regions=[{'x': 0, 'y': 0, 'w': 320, 'h': 180}],
+                scroll_delta={'dx': 0, 'dy': 120},
+            )
+            _ws_send_frame(conn, json.dumps(f1).encode('utf-8'))
+            switched = manager.switch_mode(session_id, 'performance')
+            f2 = manager.record_frame(session_id, frame_bytes)
+            f2['switched_from'] = switched['previous_mode']
+            _ws_send_frame(conn, json.dumps(f2).encode('utf-8'))
+            _ws_send_frame(conn, b'', opcode=0x8)
+        except Exception as exc:
+            errors.append(str(exc))
+        finally:
+            conn.close()
+            server_sock.close()
+
+    thread = threading.Thread(target=_serve, daemon=True)
+    thread.start()
+
+    client = socket.create_connection(('127.0.0.1', port), timeout=5.0)
+    try:
+        client_key = base64.b64encode(secrets.token_bytes(16)).decode('ascii')
+        client.sendall(
+            (
+                'GET /selkies/ws HTTP/1.1\r\n'
+                f'Host: 127.0.0.1:{port}\r\n'
+                'Upgrade: websocket\r\n'
+                'Connection: Upgrade\r\n'
+                f'Sec-WebSocket-Key: {client_key}\r\n'
+                'Sec-WebSocket-Version: 13\r\n\r\n'
+            ).encode('ascii')
+        )
+        raw_buf = bytearray()
+        while b'\r\n\r\n' not in raw_buf:
+            chunk = client.recv(4096)
+            if not chunk:
+                break
+            raw_buf.extend(chunk)
+        sep_idx = raw_buf.find(b'\r\n\r\n')
+        handshake = bytes(raw_buf[:sep_idx + 4] if sep_idx >= 0 else raw_buf).decode('utf-8', errors='replace')
+        if sep_idx >= 0:
+            del raw_buf[:sep_idx + 4]
+        if '101 Switching Protocols' not in handshake:
+            raise SelkiesTransportError('WS_HANDSHAKE_FAILED', handshake[:200])
+        while True:
+            opcode, data = _ws_recv_frame(client, raw_buf)
+            if opcode == 0x8:
+                break
+            if opcode == 0x1:
+                received.append(json.loads(data.decode('utf-8')))
+    finally:
+        client.close()
+        thread.join(timeout=5.0)
+
+    if errors:
+        raise SelkiesTransportError('WS_LOOPBACK_ERROR', '; '.join(errors))
+    return {
+        'protocol': STREAM_PROTOCOL,
+        'transport': STREAM_TRANSPORT,
+        'ws_url': f'ws://127.0.0.1:{port}/selkies/ws',
+        'frames_delivered': len(received),
+        'messages': received,
+        'stream_state': manager.get_stream(session_id),
+    }

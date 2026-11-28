@@ -23,8 +23,9 @@ from mimi_orchestration.console_projection import project_native_console, saniti
 
 
 class NativeWorkshop:
-    def __init__(self, *, core_host, profile_host, native, scope, workspace, repo_id, journal_path):
+    def __init__(self, *, core_host, profile_host, native, scope, workspace, repo_id, journal_path, unified_controller=None):
         self.core, self.profiles, self.native = core_host, profile_host, native
+        self.unified_controller = unified_controller
         self.scope, self.repo_id = tuple(scope), repo_id
         if len(self.scope) != 2 or not all(isinstance(x, str) and x for x in (*self.scope, repo_id)):
             raise ValueError('trusted_scope_and_repo_required')
@@ -133,12 +134,28 @@ class NativeWorkshop:
                    'record_ui_decision': {'repo_id','request_key','incident_id','expected_version','action'},
                    'correct_ui_decision': {'repo_id','request_key','incident_id','expected_version','supersedes','reason'},
                    'resume_ui_redo': {'repo_id','decision_ref'},
+                   't0_unified.status': {'repo_id'},
+                   't0_unified.list_tasks': {'repo_id'},
+                   't0_unified.recover': {'repo_id'},
+                   't0_unified.submit_goal': {'repo_id', 'request_key', 'goal'},
                    **{name: {'repo_id','task_id','session_id','request_key','run_id','op_id','target_ref','action_ref','expected_target_version','material_ref','output_ref','version','revision','attempt_id','result_id'}
                       for name in ('delivery.describe','delivery.execute','delivery.reconcile','delivery.artifacts','delivery.resolve_artifact','delivery.preview','delivery.runs','delivery.github_status','delivery.github_refresh')}}
         if operation not in allowed:
             raise WorkshopError(503, 'NATIVE_OPERATION_UNAVAILABLE', 'Operation is not bound in this slice')
         if set(payload) - allowed[operation]:
             raise WorkshopError(400, 'HOST_FIELDS_FORBIDDEN', 'Unexpected host or browser fields')
+        if operation.startswith('t0_unified.'):
+            if getattr(self, 'unified_controller', None) is None:
+                raise WorkshopError(503, 'T0_UNIFIED_UNCONFIGURED', 'Unified T0 controller is not bound')
+            from mimi_orchestration.t0_bridge import UnifiedT0SessionBridge
+            bridge = UnifiedT0SessionBridge(self.unified_controller)
+            if operation == 't0_unified.status':
+                return bridge.status()
+            if operation == 't0_unified.list_tasks':
+                return bridge.list_tasks()
+            if operation == 't0_unified.recover':
+                return bridge.recover()
+            return bridge.submit_goal(request_id=payload['request_key'], goal=payload['goal'])
         if operation.startswith('workshop_accept.'):
             if getattr(self, 'acceptance', None) is None:
                 raise WorkshopError(503, 'ACCEPTANCE_UNCONFIGURED', 'Trusted project checks are not configured')

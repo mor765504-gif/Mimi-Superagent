@@ -132,6 +132,76 @@ class CrossEnvironmentTransferError(EnvironmentErrorBase):
     code = "CROSS_ENV_TRANSFER_DENIED"
 
 
+class EnvironmentIsolationError(EnvironmentErrorBase):
+    code = "ENV_ISOLATION_VIOLATION"
+
+
+def audit_environment_isolation(
+    binding: "EnvironmentBinding | Mapping[str, Any]",
+    *,
+    mounts: Sequence[str] | None = None,
+    listening_ports: Sequence[str | int] | None = None,
+    host_home: str | None = None,
+) -> dict[str, Any]:
+    """Verify strict VM/sandbox isolation: no_host_home_mount and no_public_cdp."""
+    if isinstance(binding, EnvironmentBinding):
+        kind = binding.kind
+        ws = binding.workspace_root
+        ho = binding.handoff_dir
+        meta = binding.metadata
+        env_id = binding.environment_id
+    else:
+        kind = str(binding.get("kind") or "")
+        ws = str(binding.get("workspace_root") or "")
+        ho = str(binding.get("handoff_dir") or "")
+        meta = dict(binding.get("metadata") or {})
+        env_id = str(binding.get("environment_id") or "")
+
+    observed_mounts = list(mounts if mounts is not None else meta.get("mounts") or [])
+    observed_ports = [str(p) for p in (listening_ports if listening_ports is not None else meta.get("listening_ports") or [])]
+    resolved_home = str(Path(host_home or os.path.expanduser("~")).resolve())
+    violations: list[str] = []
+
+    no_host_home_mount = True
+    if kind in ("vm", "sandbox"):
+        for raw_m in observed_mounts:
+            m_str = str(raw_m).strip()
+            if not m_str:
+                continue
+            src = m_str.split(":", 1)[0].strip()
+            if src in ("/Users", "/home", resolved_home) or (
+                resolved_home.startswith("/Users/") and src.startswith(resolved_home)
+                and not src.startswith(ws) and not src.startswith(ho)
+            ):
+                no_host_home_mount = False
+                violations.append(f"host_home_mounted:{src}")
+            elif src == "/Users" or (src.startswith("/Users/") and not src.startswith(ws) and not src.startswith(ho) and "/vnext18-runtime/guest-workspace" not in src):
+                no_host_home_mount = False
+                violations.append(f"host_users_mounted:{src}")
+
+    no_public_cdp = True
+    cdp_url = str(meta.get("cdp_url") or "").strip()
+    if cdp_url:
+        no_public_cdp = False
+        violations.append(f"cdp_url_present:{cdp_url}")
+    for port_entry in observed_ports:
+        low = port_entry.lower()
+        if "9222" in low or "0.0.0.0:922" in low or "cdp" in low:
+            no_public_cdp = False
+            violations.append(f"public_cdp_port:{port_entry}")
+
+    return {
+        "environment_id": env_id,
+        "kind": kind,
+        "ok": no_host_home_mount and no_public_cdp,
+        "no_host_home_mount": no_host_home_mount,
+        "no_public_cdp": no_public_cdp,
+        "violations": violations,
+        "observed_mounts": observed_mounts,
+        "observed_ports": observed_ports,
+    }
+
+
 def normalize_os(raw_os: str) -> str:
     value = str(raw_os or "").strip().lower()
     if value in ("darwin", "macos", "osx"):
@@ -1208,3 +1278,32 @@ class EnvironmentRegistry:
     def transfer_history(self) -> list[dict[str, Any]]:
         with self._lock:
             return [dict(item) for item in self._transfers]
+
+    def verify_isolation(
+        self,
+        environment_id: str,
+        *,
+        mounts: Sequence[str] | None = None,
+        listening_ports: Sequence[str | int] | None = None,
+        host_home: str | None = None,
+        strict: bool = False,
+    ) -> dict[str, Any]:
+        """Audit and persist `no_host_home_mount` + `no_public_cdp` isolation invariants."""
+        with self._lock:
+            binding = self._require(environment_id)
+            report = audit_environment_isolation(
+                binding,
+                mounts=mounts,
+                listening_ports=listening_ports,
+                host_home=host_home,
+            )
+            binding.metadata["isolation_audit"] = dict(report)
+            binding.updated_at = time.time()
+            self._persist()
+            if strict and not report["ok"]:
+                raise EnvironmentIsolationError(
+                    f"Isolation check failed for {environment_id!r}: {report['violations']}",
+                    environment_id=environment_id,
+                    details=report,
+                )
+            return report

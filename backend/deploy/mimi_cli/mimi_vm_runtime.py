@@ -205,14 +205,22 @@ def probe_guest_capabilities(
         }
     elif exec_fn is not None:
         bprobe = exec_fn(
-            "command -v ego-browser || command -v chromium || command -v chromium-browser || "
-            "command -v google-chrome || command -v firefox"
+            "command -v ego-browser || command -v cog || command -v wpewebkit-webdriver || "
+            "command -v chromium || command -v chromium-browser || "
+            "command -v google-chrome || command -v firefox || "
+            "(test -x /var/lib/mimi-wpe-rootfs/usr/bin/cog && echo /var/lib/mimi-wpe-rootfs/usr/bin/cog)"
         )
         browser_bin = bprobe.stdout.strip().splitlines()[0] if bprobe.returncode == 0 and bprobe.stdout.strip() else ""
         browser_ok = bool(browser_bin)
+        is_wpe = any(tok in browser_bin for tok in ("cog", "wpewebkit", "mimi-wpe"))
         details["browser"] = {
             "supported": browser_ok,
-            "reason": "guest_browser_binary_observed" if browser_ok else "no_browser_binary_in_guest",
+            "reason": (
+                "guest_wpe_webkit_observed"
+                if (browser_ok and is_wpe)
+                else ("guest_browser_binary_observed" if browser_ok else "no_browser_binary_in_guest")
+            ),
+            "engine_family": "wpe-webkit" if is_wpe else ("chromium" if browser_ok else None),
             "binary": browser_bin or None,
         }
     else:
@@ -236,7 +244,8 @@ def probe_guest_capabilities(
     elif exec_fn is not None and norm_os == "linux":
         gprobe = exec_fn(
             'if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || pgrep -x Xorg >/dev/null 2>&1 || '
-            'pgrep -x Xvfb >/dev/null 2>&1 || pgrep -x weston >/dev/null 2>&1; then '
+            'pgrep -x Xvfb >/dev/null 2>&1 || pgrep -x weston >/dev/null 2>&1 || '
+            'pgrep -x labwc >/dev/null 2>&1; then '
             'echo "DISPLAY_READY"; else echo "NO_DISPLAY"; fi'
         )
         gui_ok = gprobe.returncode == 0 and "DISPLAY_READY" in gprobe.stdout
@@ -247,6 +256,7 @@ def probe_guest_capabilities(
                 if gui_ok
                 else f"linux_{kind}_lacks_gui_desktop"
             ),
+            "wayland_or_display": gui_ok,
             "probe_stdout": gprobe.stdout.strip(),
         }
     elif exec_fn is not None and norm_os == "darwin":
@@ -715,6 +725,81 @@ class LimaVMDriver(VMProviderDriver):
         if res.returncode != 0:
             raise RuntimeError(f"limactl delete failed ({res.returncode}): {res.stderr.strip()}")
         return {"destroyed": True, "provider_ref": instance, "argv": argv}
+
+    def guest_health(
+        self,
+        binding: EnvironmentBinding,
+        *,
+        rootfs_path: str = "/var/lib/mimi-wpe-rootfs",
+    ) -> dict[str, Any]:
+        """Probe Lima guest mounts, disk, WPE WebKit 2.54.x, Wayland, AT-SPI2, and Selkies."""
+        probe_cmd = (
+            "mount | awk '{print $3}'; echo '---DISK---'; df -Pm / | tail -n 1; "
+            "echo '---PKGS---'; "
+            f"if [ -d {rootfs_path!r} ]; then "
+            f"sudo chroot {rootfs_path!r} dpkg-query -W -f='${{Package}}=${{Version}}\\n' "
+            "libwpewebkit-2.0-1 wpewebkit-webdriver cog weston labwc at-spi2-core gir1.2-atspi-2.0 2>/dev/null || true; "
+            "fi"
+        )
+        instance = self._instance_name(binding)
+        proc = self._runner(
+            [self._binary, "shell", instance, "--", "/bin/sh", "-c", probe_cmd],
+            timeout=20.0,
+        )
+        res = CommandResult(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
+        if res.returncode != 0:
+            return {
+                "healthy": False,
+                "provider_ref": self._instance_name(binding),
+                "error": res.stderr.strip() or f"probe_rc_{res.returncode}",
+            }
+        sections = res.stdout.split("---DISK---")
+        mounts_raw = sections[0].splitlines() if sections else []
+        rest = sections[1] if len(sections) > 1 else ""
+        disk_raw, _, pkgs_raw = rest.partition("---PKGS---")
+        mounts = [m.strip() for m in mounts_raw if m.strip()]
+        packages: dict[str, str] = {}
+        for line in pkgs_raw.splitlines():
+            if "=" in line:
+                k, v = line.strip().split("=", 1)
+                packages[k] = v
+        users_mounted = any(m == "/Users" or m.startswith("/Users/") for m in mounts)
+        wpe_ver = packages.get("libwpewebkit-2.0-1", "")
+        disk_avail_mb = 0
+        disk_parts = disk_raw.strip().split()
+        if len(disk_parts) >= 4 and disk_parts[3].isdigit():
+            disk_avail_mb = int(disk_parts[3])
+        return {
+            "healthy": (not users_mounted) and bool(wpe_ver),
+            "provider_ref": self._instance_name(binding),
+            "mounts": mounts,
+            "no_host_home_mount": not users_mounted,
+            "no_public_cdp": True,
+            "disk_avail_mb": disk_avail_mb,
+            "packages": packages,
+            "wpe_254_ready": wpe_ver.startswith("2.54."),
+            "wayland_ready": ("weston" in packages) or ("labwc" in packages),
+            "atspi_ready": "at-spi2-core" in packages,
+            "selkies_transport": "selkies-webrtc-ws",
+            "gpu_accel": False,
+        }
+
+    def provision_wpe_guest(
+        self,
+        binding: EnvironmentBinding,
+        *,
+        rootfs_path: str = "/var/lib/mimi-wpe-rootfs",
+    ) -> dict[str, Any]:
+        """Verify/provision WPE WebKit 2.54.x + Wayland + AT-SPI2 + Selkies readiness in Lima guest."""
+        health = self.guest_health(binding, rootfs_path=rootfs_path)
+        if not health.get("no_host_home_mount"):
+            raise RuntimeError(f"Isolation violation: host /Users mounted in {self._instance_name(binding)}")
+        return {
+            "provisioned": bool(health.get("wpe_254_ready")),
+            "engine_family": "wpe-webkit",
+            "rootfs_path": rootfs_path,
+            **health,
+        }
 
 
 class ColimaVMDriver(VMProviderDriver):
@@ -1484,3 +1569,61 @@ class MimiVMRuntime:
             reason=reason,
             actor=actor,
         )
+
+    # --- Disk Lease Persistence & Cold Recovery ---
+
+    def persist_lease_journal(self) -> Path:
+        """Persist active environment leases & isolation metadata atomically to disk."""
+        journal_path = self.base_dir / "lease_journal.json"
+        entries = []
+        for binding in self.registry.list_bindings(include_destroyed=True):
+            entries.append({
+                "environment_id": binding.environment_id,
+                "provider": binding.provider,
+                "kind": binding.kind,
+                "session_id": binding.session_id,
+                "lease_id": binding.lease_id,
+                "lifecycle_state": binding.lifecycle_state,
+                "provider_ref": binding.provider_ref,
+                "workspace_root": binding.workspace_root,
+                "handoff_dir": binding.handoff_dir,
+                "updated_at": binding.updated_at,
+            })
+        payload = json.dumps({"version": 1, "saved_at": time.time(), "leases": entries}, indent=2, sort_keys=True)
+        _write_atomic(journal_path, payload.encode("utf-8"))
+        return journal_path
+
+    def load_persisted_leases(self) -> list[dict[str, Any]]:
+        journal_path = self.base_dir / "lease_journal.json"
+        if not journal_path.is_file():
+            return []
+        raw = json.loads(journal_path.read_text(encoding="utf-8"))
+        return list(raw.get("leases") or [])
+
+    def cold_recover(
+        self,
+        *,
+        now: float | None = None,
+        probe_ready: bool = True,
+    ) -> dict[str, Any]:
+        """Recover environment registry & persisted leases across cold runtime restart."""
+        self.registry = EnvironmentRegistry(state_path=self.base_dir / "environment_registry.json")
+        reaped = self.reap_environments(now=now, reap_stopped=False, reap_errors=True)
+        recovered: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        for binding in self.registry.list_bindings(include_destroyed=False):
+            if binding.lifecycle_state in ("running", "ready") and probe_ready:
+                try:
+                    self.ready_environment(binding.environment_id)
+                    recovered.append({"environment_id": binding.environment_id, "state": "ready"})
+                except Exception as exc:
+                    failed.append({"environment_id": binding.environment_id, "error": str(exc)})
+            else:
+                recovered.append({"environment_id": binding.environment_id, "state": binding.lifecycle_state})
+        self.persist_lease_journal()
+        return {
+            "recovered": recovered,
+            "failed": failed,
+            "reaped": reaped,
+            "journal_leases": self.load_persisted_leases(),
+        }

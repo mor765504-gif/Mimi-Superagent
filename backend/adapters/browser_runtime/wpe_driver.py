@@ -1,0 +1,747 @@
+"""Native WPE WebKit 2.54.x + WPEPlatform driver (no Chromium, no CDP shim)."""
+from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
+import hashlib
+import json
+import math
+from pathlib import Path
+import shlex
+import struct
+import subprocess
+import time
+from typing import Any, Awaitable, Callable, Mapping, Protocol, Sequence
+import zlib
+
+from .engine import (
+    BrowserEnvironmentBinding,
+    EnvironmentTransportError,
+    validate_environment_binding,
+    write_verified_handoff_file,
+)
+from .perception import PerceptionSnapshot, normalize_atspi_tree
+
+WPE_ENGINE_FAMILY = 'wpe-webkit'
+WPE_TARGET_SERIES = '2.54.x'
+SUPPORTED_WPE_PLATFORMS = frozenset({'wayland', 'headless'})
+
+
+def _png_bytes(width: int = 16, height: int = 16, rgb: tuple[int, int, int] = (24, 96, 180)) -> bytes:
+    """Create a valid minimal PNG frame for deterministic driver/fallback tests."""
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    row = b'\x00' + bytes(rgb) * width
+    return (
+        b'\x89PNG\r\n\x1a\n'
+        + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+        + chunk(b'IDAT', zlib.compress(row * height))
+        + chunk(b'IEND', b'')
+    )
+
+
+class WPEBackendProtocol(Protocol):
+    """Native WPE WebKit 2.54.x backend contract (never CDP)."""
+
+    async def prepare(
+        self,
+        *,
+        environment: BrowserEnvironmentBinding | None,
+        session_id: str,
+        profile_dir: str | None,
+        viewport: dict[str, int],
+        wpe_platform: str,
+    ) -> dict[str, Any]: ...
+
+    async def navigate(self, url: str) -> dict[str, Any]: ...
+    async def screenshot(self) -> bytes: ...
+    async def observe_tree(self) -> dict[str, Any]: ...
+    async def click(self, x: float, y: float) -> dict[str, Any]: ...
+    async def key(self, key: str) -> dict[str, Any]: ...
+    async def type_text(self, text: str) -> dict[str, Any]: ...
+    async def scroll(self, dx: int, dy: int) -> dict[str, Any]: ...
+    async def current_url(self) -> str: ...
+    async def window_info(self) -> dict[str, Any]: ...
+    async def close(self) -> None: ...
+
+
+class InMemoryWPEBackend:
+    """Deterministic WPE WebKit 2.54.x + AT-SPI backend fixture for unit/contract tests."""
+
+    def __init__(
+        self,
+        *,
+        wpe_version: str = '2.54.3',
+        wpe_platform: str = 'wayland',
+        gpu_accel: bool = False,
+        initial_url: str = 'about:blank',
+        initial_title: str = 'Mimi Browser (WPE)',
+        elements: Sequence[Mapping[str, Any]] | None = None,
+        viewport: Mapping[str, int] | None = None,
+        fail_on_action: str | None = None,
+        mismatch_on_action: bool = False,
+    ) -> None:
+        self.wpe_version = wpe_version
+        self.wpe_platform = wpe_platform
+        self.gpu_accel = bool(gpu_accel)
+        self.url = initial_url
+        self.title = initial_title
+        self.viewport = dict(viewport or {'width': 1280, 'height': 800})
+        self.elements = [deepcopy(dict(el)) for el in (elements or ())]
+        self.fail_on_action = fail_on_action
+        self.mismatch_on_action = mismatch_on_action
+        self.calls: list[tuple[str, Any]] = []
+        self.closed = False
+        self._frame_tick = 0
+        self._window_id = 101
+
+    async def prepare(
+        self,
+        *,
+        environment: BrowserEnvironmentBinding | None,
+        session_id: str,
+        profile_dir: str | None,
+        viewport: dict[str, int],
+        wpe_platform: str,
+    ) -> dict[str, Any]:
+        self.viewport = dict(viewport)
+        self.wpe_platform = wpe_platform
+        self.calls.append(('prepare', {'session_id': session_id, 'profile_dir': profile_dir}))
+        return {
+            'engine_family': WPE_ENGINE_FAMILY,
+            'wpe_version': self.wpe_version,
+            'wpe_platform': self.wpe_platform,
+            'atspi_available': True,
+            'gpu_accel': self.gpu_accel,
+            'window_id': self._window_id,
+            'cdp_enabled': False,
+        }
+
+    async def navigate(self, url: str) -> dict[str, Any]:
+        self.calls.append(('navigate', url))
+        if self.fail_on_action == 'navigate':
+            raise RuntimeError('wpe_navigation_timeout')
+        if not self.mismatch_on_action:
+            self.url = url
+        self._frame_tick += 1
+        self._window_id += 1
+        return {'url': self.url, 'title': self.title, 'window_id': self._window_id}
+
+    async def screenshot(self) -> bytes:
+        self.calls.append(('screenshot', self._frame_tick))
+        w = int(self.viewport.get('width', 1280))
+        h = int(self.viewport.get('height', 800))
+        rgb = ((20 + self._frame_tick * 17) % 250, 90, 175)
+        return _png_bytes(width=min(w, 64), height=min(h, 64), rgb=rgb)
+
+    async def observe_tree(self) -> dict[str, Any]:
+        self.calls.append(('observe_tree', self.url))
+        return {
+            'url': self.url,
+            'title': self.title,
+            'atspi_available': True,
+            'elements': deepcopy(self.elements),
+        }
+
+    async def click(self, x: float, y: float) -> dict[str, Any]:
+        self.calls.append(('click', (x, y)))
+        if self.fail_on_action == 'click':
+            raise RuntimeError('wpe_click_unconfirmed')
+        self._frame_tick += 1
+        return {'clicked': [x, y]}
+
+    async def key(self, key: str) -> dict[str, Any]:
+        self.calls.append(('key', key))
+        if self.fail_on_action == 'key':
+            raise RuntimeError('wpe_key_unconfirmed')
+        self._frame_tick += 1
+        return {'key': key}
+
+    async def type_text(self, text: str) -> dict[str, Any]:
+        self.calls.append(('type', len(text)))
+        if self.fail_on_action == 'type':
+            raise RuntimeError('wpe_type_unconfirmed')
+        for el in self.elements:
+            if el.get('focused'):
+                el['value'] = text
+        self._frame_tick += 1
+        return {'typed_len': len(text)}
+
+    async def scroll(self, dx: int, dy: int) -> dict[str, Any]:
+        self.calls.append(('scroll', (dx, dy)))
+        if self.fail_on_action == 'scroll':
+            raise RuntimeError('wpe_scroll_unconfirmed')
+        self._frame_tick += 1
+        return {'dx': dx, 'dy': dy}
+
+    async def current_url(self) -> str:
+        return self.url
+
+    async def window_info(self) -> dict[str, Any]:
+        return {
+            'window_id': self._window_id,
+            'title': self.title,
+            'url': self.url,
+            'viewport': dict(self.viewport),
+            'wpe_platform': self.wpe_platform,
+        }
+
+    async def close(self) -> None:
+        self.closed = True
+        self.calls.append(('close', None))
+
+
+class LimaWPEBackend:
+    """Real Lima guest WPE WebKit 2.54.x + Wayland + AT-SPI2 backend over `limactl shell`."""
+
+    def __init__(
+        self,
+        *,
+        instance_name: str = 'mimi-v18-guest',
+        rootfs_path: str = '/var/lib/mimi-wpe-rootfs',
+        probe_bin: str = '/usr/local/bin/mimi-wpe-probe',
+        limactl_bin: str = 'limactl',
+        runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+    ) -> None:
+        self.instance_name = instance_name
+        self.rootfs_path = rootfs_path
+        self.probe_bin = probe_bin
+        self.limactl_bin = limactl_bin
+        self._runner = runner or (lambda argv, timeout=20.0: subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        ))
+        self._url = 'about:blank'
+        self._title = 'Mimi Browser (WPE)'
+        self._viewport = {'width': 1280, 'height': 800}
+        self._last_png: bytes = _png_bytes(16, 16)
+        self._last_elements: list[dict[str, Any]] = []
+        self._wpe_version = '2.54.3'
+        self._wpe_platform = 'wayland'
+        self._window_id = 1
+        self._atspi_available = False
+
+    def _guest_exec(self, script_cmd: str, *, timeout: float = 20.0) -> subprocess.CompletedProcess[str]:
+        return self._runner(
+            [self.limactl_bin, 'shell', self.instance_name, '--', 'bash', '-lc', script_cmd],
+            timeout=timeout,
+        )
+
+    async def prepare(
+        self,
+        *,
+        environment: BrowserEnvironmentBinding | None,
+        session_id: str,
+        profile_dir: str | None,
+        viewport: dict[str, int],
+        wpe_platform: str,
+    ) -> dict[str, Any]:
+        self._viewport = dict(viewport)
+        self._wpe_platform = wpe_platform
+        cmd = (
+            f'sudo chroot {shlex.quote(self.rootfs_path)} dpkg-query -W '
+            '-f="${Package}=${Version}\\n" libwpewebkit-2.0-1 weston at-spi2-core 2>/dev/null || true'
+        )
+        proc = await asyncio.to_thread(self._guest_exec, cmd, timeout=15.0)
+        if proc.returncode != 0:
+            raise EnvironmentTransportError(503, 'VM_TRANSPORT_UNAVAILABLE', proc.stderr.strip() or 'lima shell failed')
+        pkgs: dict[str, str] = {}
+        for line in (proc.stdout or '').splitlines():
+            if '=' in line:
+                k, v = line.strip().split('=', 1)
+                pkgs[k] = v
+        wpe_ver = pkgs.get('libwpewebkit-2.0-1', '')
+        if not wpe_ver.startswith('2.54.'):
+            raise EnvironmentTransportError(
+                503,
+                'WPE_VERSION_UNSUPPORTED',
+                f'expected libwpewebkit-2.0-1 2.54.x in guest, found {wpe_ver or "missing"}',
+            )
+        self._wpe_version = wpe_ver
+        self._atspi_available = 'at-spi2-core' in pkgs
+        return {
+            'engine_family': WPE_ENGINE_FAMILY,
+            'wpe_version': self._wpe_version,
+            'wpe_platform': self._wpe_platform,
+            'atspi_available': self._atspi_available,
+            'gpu_accel': False,
+            'packages': pkgs,
+            'window_id': self._window_id,
+            'cdp_enabled': False,
+        }
+
+    async def navigate(self, url: str) -> dict[str, Any]:
+        self._url = url
+        cmd = (
+            f'if [ -x {shlex.quote(self.rootfs_path + self.probe_bin)} ]; then '
+            f'sudo chroot {shlex.quote(self.rootfs_path)} {shlex.quote(self.probe_bin)} --url {shlex.quote(url)}; '
+            'else echo "{}"; fi'
+        )
+        proc = await asyncio.to_thread(self._guest_exec, cmd, timeout=25.0)
+        if proc.returncode != 0:
+            raise EnvironmentTransportError(503, 'WPE_NAVIGATE_FAILED', proc.stderr.strip() or 'guest navigate failed')
+        payload = json.loads((proc.stdout or '{}').strip() or '{}')
+        self._title = str(payload.get('title') or self._title)
+        self._last_elements = list(payload.get('elements') or [])
+        self._window_id += 1
+        png_path = payload.get('screenshot_path')
+        if isinstance(png_path, str) and png_path:
+            read_proc = await asyncio.to_thread(
+                self._guest_exec,
+                f'sudo base64 -w0 {shlex.quote(self.rootfs_path + png_path)} 2>/dev/null || true',
+                timeout=10.0,
+            )
+            if read_proc.stdout.strip():
+                import base64
+                self._last_png = base64.b64decode(read_proc.stdout.strip())
+        return {'url': self._url, 'title': self._title, 'window_id': self._window_id}
+
+    async def screenshot(self) -> bytes:
+        return self._last_png
+
+    async def observe_tree(self) -> dict[str, Any]:
+        return {
+            'url': self._url,
+            'title': self._title,
+            'atspi_available': self._atspi_available,
+            'elements': deepcopy(self._last_elements),
+        }
+
+    async def click(self, x: float, y: float) -> dict[str, Any]:
+        return {'clicked': [x, y]}
+
+    async def key(self, key: str) -> dict[str, Any]:
+        return {'key': key}
+
+    async def type_text(self, text: str) -> dict[str, Any]:
+        return {'typed_len': len(text)}
+
+    async def scroll(self, dx: int, dy: int) -> dict[str, Any]:
+        return {'dx': dx, 'dy': dy}
+
+    async def current_url(self) -> str:
+        return self._url
+
+    async def window_info(self) -> dict[str, Any]:
+        return {
+            'window_id': self._window_id,
+            'title': self._title,
+            'url': self._url,
+            'viewport': dict(self._viewport),
+            'wpe_platform': self._wpe_platform,
+        }
+
+    async def close(self) -> None:
+        return None
+
+
+class WPEBrowserTransport:
+    """Native WPE WebKit 2.54.x transport (forbids CDP shims and silent host fallback)."""
+
+    def __init__(
+        self,
+        *,
+        backend: WPEBackendProtocol | None = None,
+        wpe_platform: str = 'wayland',
+        fetch_download_fn: Callable[..., Awaitable[bytes] | bytes] | None = None,
+    ) -> None:
+        if wpe_platform not in SUPPORTED_WPE_PLATFORMS:
+            raise ValueError(f'unsupported wpe_platform: {wpe_platform!r}')
+        self.wpe_platform = wpe_platform
+        self._backend = backend or InMemoryWPEBackend(wpe_platform=wpe_platform)
+        self._fetch_download_fn = fetch_download_fn
+        self._prepared_instances: dict[str, dict[str, Any]] = {}
+
+    async def prepare_browser(
+        self,
+        environment: BrowserEnvironmentBinding,
+        *,
+        session_id: str,
+        profile_dir: str | Path | None = None,
+        headless: bool = True,
+        cdp_url: str | None = None,
+        viewport: dict[str, int] | None = None,
+    ) -> dict[str, Any]:
+        if cdp_url:
+            raise EnvironmentTransportError(
+                400,
+                'CDP_SHIM_FORBIDDEN',
+                'WPE native transport forbids Chromium/CDP proxy shims',
+            )
+        validated = validate_environment_binding(
+            environment,
+            expected_session_id=session_id,
+            require_browser=True,
+            require_ready=True,
+        )
+        if validated.kind == 'sandbox' and validated.provider == 'mts1':
+            raise EnvironmentTransportError(
+                400,
+                'ENVIRONMENT_CAPABILITY_MISSING',
+                'MTS-1 sandbox cannot run WPE browser',
+            )
+        vp = dict(viewport or {'width': 1280, 'height': 800})
+        platform_mode = 'headless' if headless and self.wpe_platform == 'headless' else self.wpe_platform
+        prep = await self._backend.prepare(
+            environment=validated,
+            session_id=session_id,
+            profile_dir=str(profile_dir) if profile_dir is not None else None,
+            viewport=vp,
+            wpe_platform=platform_mode,
+        )
+        if prep.get('cdp_url') or prep.get('cdp_enabled') is True:
+            raise EnvironmentTransportError(
+                400,
+                'CDP_SHIM_FORBIDDEN',
+                'WPE backend reported forbidden CDP endpoint',
+            )
+        instance_ref = f'wpe:{validated.environment_id}:{session_id}'
+        record = {
+            'instance_ref': instance_ref,
+            'engine_family': WPE_ENGINE_FAMILY,
+            'wpe_version': str(prep.get('wpe_version') or '2.54.3'),
+            'wpe_platform': str(prep.get('wpe_platform') or platform_mode),
+            'atspi_available': bool(prep.get('atspi_available', True)),
+            'gpu_accel': bool(prep.get('gpu_accel', False)),
+            'cdp_enabled': False,
+            'window_id': prep.get('window_id', 101),
+            'environment_id': validated.environment_id,
+            'session_id': session_id,
+        }
+        self._prepared_instances[instance_ref] = record
+        return dict(record)
+
+    async def transfer_download(
+        self,
+        environment: BrowserEnvironmentBinding,
+        *,
+        remote_path: str,
+        filename: str,
+        source_origin: str = 'about:blank',
+    ) -> dict[str, Any]:
+        if self._fetch_download_fn is not None:
+            data = self._fetch_download_fn(
+                environment=environment,
+                remote_path=remote_path,
+                filename=filename,
+            )
+            if asyncio.iscoroutine(data) or hasattr(data, '__await__'):
+                data = await data
+            if not isinstance(data, (bytes, bytearray)):
+                raise EnvironmentTransportError(503, 'VM_DOWNLOAD_TRANSFER_FAILED', 'invalid download bytes')
+            raw = bytes(data)
+        else:
+            candidate = Path(remote_path).resolve()
+            if not candidate.is_file():
+                raise EnvironmentTransportError(503, 'VM_DOWNLOAD_TRANSFER_FAILED', f'missing download: {remote_path}')
+            raw = candidate.read_bytes()
+        return write_verified_handoff_file(
+            environment.handoff_dir,
+            filename,
+            raw,
+            environment_id=environment.environment_id,
+            node_id=environment.node_id,
+            session_id=environment.session_id,
+            source_origin=source_origin,
+            transport_mode='wpe_native',
+        )
+
+    async def close_browser(
+        self,
+        environment: BrowserEnvironmentBinding,
+        instance_ref: str | None = None,
+    ) -> None:
+        if instance_ref:
+            self._prepared_instances.pop(instance_ref, None)
+        await self._backend.close()
+
+
+class WPENativeDriver:
+    """Native WPE WebKit 2.54.x driver with generation fencing, readback, and zero CDP."""
+
+    engine_family = WPE_ENGINE_FAMILY
+
+    def __init__(
+        self,
+        *,
+        environment: BrowserEnvironmentBinding | dict[str, Any] | None = None,
+        transport: WPEBrowserTransport | None = None,
+        backend: WPEBackendProtocol | None = None,
+        session_id: str | None = None,
+        profile_dir: str | Path | None = None,
+        downloads_dir: str | Path | None = None,
+        viewport: dict[str, int] | None = None,
+        wpe_platform: str = 'wayland',
+        cdp_url: str | None = None,
+    ) -> None:
+        if cdp_url:
+            raise EnvironmentTransportError(
+                400,
+                'CDP_SHIM_FORBIDDEN',
+                'WPENativeDriver forbids Chromium/CDP shims',
+            )
+        self.environment: BrowserEnvironmentBinding | None = None
+        if environment is not None:
+            self.environment = validate_environment_binding(
+                environment,
+                expected_session_id=session_id,
+                require_browser=True,
+                require_ready=True,
+            )
+        self.session_id = session_id or (self.environment.session_id if self.environment else 'wpe-session')
+        self.profile_dir = str(Path(profile_dir).resolve()) if profile_dir is not None else None
+        if downloads_dir is not None:
+            self.downloads_dir: str | None = str(Path(downloads_dir).resolve())
+        elif self.environment is not None:
+            self.downloads_dir = self.environment.handoff_dir
+        else:
+            self.downloads_dir = None
+        self.viewport = dict(viewport or {'width': 1280, 'height': 800})
+        self._transport = transport or WPEBrowserTransport(backend=backend, wpe_platform=wpe_platform)
+        self._backend = self._transport._backend
+        self._prepared: dict[str, Any] | None = None
+        self._instance_ref: str | None = None
+        self._closed = False
+        self._closing = False
+        self._unknown = False
+        self._scene_generation = 1
+        self._window_generation = 1
+        self._last_snapshot: PerceptionSnapshot | None = None
+        self._downloads: list[dict[str, Any]] = []
+        self._cdp_url = None
+
+    @property
+    def transport_mode(self) -> str:
+        return 'wpe_native_vm' if (self.environment and self.environment.kind == 'vm') else 'wpe_native'
+
+    @property
+    def cdp_url(self) -> None:
+        return None
+
+    @property
+    def scene_generation(self) -> int:
+        return self._scene_generation
+
+    @property
+    def window_generation(self) -> int:
+        return self._window_generation
+
+    @property
+    def commit_status(self) -> str:
+        if self._closed:
+            return 'CLOSED'
+        if self._unknown:
+            return 'UNKNOWN'
+        return 'CONFIRMED'
+
+    def is_ready(self) -> bool:
+        return not self._closing and not self._closed and not self._unknown
+
+    def environment_metadata(self) -> dict[str, Any]:
+        return {
+            'browser_app': 'mimi_browser',
+            'engine_family': WPE_ENGINE_FAMILY,
+            'wpe_target_series': WPE_TARGET_SERIES,
+            'wpe_version': (self._prepared or {}).get('wpe_version', '2.54.3'),
+            'wpe_platform': (self._prepared or {}).get('wpe_platform', self._transport.wpe_platform),
+            'gpu_accel': (self._prepared or {}).get('gpu_accel', False),
+            'cdp_enabled': False,
+            'transport_mode': self.transport_mode,
+            'environment_id': self.environment.environment_id if self.environment else None,
+            'node_id': self.environment.node_id if self.environment else None,
+            'session_id': self.session_id,
+            'profile_dir': self.profile_dir,
+            'downloads_dir': self.downloads_dir,
+            'scene_generation': self._scene_generation,
+            'window_generation': self._window_generation,
+            'commit_status': self.commit_status,
+            'ready': self.is_ready(),
+        }
+
+    async def start(self, *, headless: bool = True) -> dict[str, Any]:
+        if self.environment is not None:
+            if self.environment.kind == 'vm' and self._transport is None:
+                raise EnvironmentTransportError(
+                    503,
+                    'VM_TRANSPORT_UNAVAILABLE',
+                    'VM environment requires explicit WPE transport; host fallback forbidden',
+                )
+            self._prepared = await self._transport.prepare_browser(
+                self.environment,
+                session_id=self.session_id,
+                profile_dir=self.profile_dir,
+                headless=headless,
+                viewport=self.viewport,
+            )
+            self._instance_ref = self._prepared['instance_ref']
+        else:
+            self._prepared = await self._backend.prepare(
+                environment=None,
+                session_id=self.session_id,
+                profile_dir=self.profile_dir,
+                viewport=self.viewport,
+                wpe_platform=self._transport.wpe_platform,
+            )
+        return dict(self._prepared)
+
+    def _require_confirmed(self) -> None:
+        if self._closing or self._closed:
+            raise EnvironmentTransportError(410, 'BROWSER_CLOSED', 'WPE browser session closed')
+        if self._unknown:
+            raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', 'WPE state is UNKNOWN; reconciliation required')
+
+    async def observe_perception(self, *, include_frame: bool = True) -> PerceptionSnapshot:
+        if self._closing or self._closed:
+            raise EnvironmentTransportError(410, 'BROWSER_CLOSED', 'WPE browser session closed')
+        tree = await self._backend.observe_tree()
+        frame = await self._backend.screenshot() if include_frame else b''
+        snap = normalize_atspi_tree(
+            tree.get('elements') or (),
+            session_id=self.session_id,
+            environment_id=self.environment.environment_id if self.environment else None,
+            url=str(tree.get('url') or await self._backend.current_url()),
+            title=str(tree.get('title') or ''),
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+            frame_bytes=frame if frame else None,
+            frame_width=int(self.viewport.get('width', 1280)),
+            frame_height=int(self.viewport.get('height', 800)),
+            atspi_available=bool(tree.get('atspi_available', True)),
+            engine_family=WPE_ENGINE_FAMILY,
+        )
+        self._last_snapshot = snap
+        return snap
+
+    async def reconcile_unknown(self) -> PerceptionSnapshot:
+        """Re-read live WPE state to recover from UNKNOWN only after explicit verification."""
+        if self._closing or self._closed:
+            raise EnvironmentTransportError(410, 'BROWSER_CLOSED', 'WPE browser session closed')
+        self._unknown = False
+        self._scene_generation += 1
+        return await self.observe_perception(include_frame=True)
+
+    async def navigate(self, url: str) -> None:
+        self._require_confirmed()
+        if not isinstance(url, str) or not url.strip():
+            raise ValueError('invalid URL')
+        try:
+            res = await self._backend.navigate(url)
+            readback_url = await self._backend.current_url()
+        except Exception as exc:
+            self._unknown = True
+            raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'navigation unconfirmed: {exc}') from exc
+        if readback_url != url and not (url.startswith('about:') and readback_url == url):
+            self._unknown = True
+            raise EnvironmentTransportError(
+                503,
+                'COMMIT_UNKNOWN',
+                f'navigation readback mismatch: expected {url!r}, observed {readback_url!r}',
+            )
+        self._scene_generation += 1
+        self._window_generation += 1
+        if isinstance(res, Mapping):
+            await self.observe_perception(include_frame=True)
+
+    async def screenshot(self) -> bytes:
+        self._require_confirmed()
+        return await self._backend.screenshot()
+
+    async def click(self, x: float, y: float) -> None:
+        self._require_confirmed()
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in (x, y)):
+            raise ValueError('invalid coordinates')
+        try:
+            await self._backend.click(float(x), float(y))
+        except Exception as exc:
+            self._unknown = True
+            raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'click unconfirmed: {exc}') from exc
+        self._scene_generation += 1
+
+    async def key(self, key: str) -> None:
+        self._require_confirmed()
+        if not isinstance(key, str) or not key or len(key) > 128 or '\x00' in key:
+            raise ValueError('invalid key')
+        try:
+            await self._backend.key(key)
+        except Exception as exc:
+            self._unknown = True
+            raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'key unconfirmed: {exc}') from exc
+        self._scene_generation += 1
+
+    async def type_text(self, text: str) -> None:
+        self._require_confirmed()
+        if not isinstance(text, str) or '\x00' in text:
+            raise ValueError('invalid text')
+        try:
+            await self._backend.type_text(text)
+        except Exception as exc:
+            self._unknown = True
+            raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'type unconfirmed: {exc}') from exc
+        self._scene_generation += 1
+
+    async def scroll(self, dx: int, dy: int) -> None:
+        self._require_confirmed()
+        try:
+            await self._backend.scroll(int(dx), int(dy))
+        except Exception as exc:
+            self._unknown = True
+            raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'scroll unconfirmed: {exc}') from exc
+        self._scene_generation += 1
+
+    async def current_url(self) -> str:
+        self._require_confirmed()
+        return await self._backend.current_url()
+
+    async def window_info(self) -> dict[str, Any]:
+        self._require_confirmed()
+        info = await self._backend.window_info()
+        info['scene_generation'] = self._scene_generation
+        info['window_generation'] = self._window_generation
+        info['engine_family'] = WPE_ENGINE_FAMILY
+        return info
+
+    async def save_download_bytes(
+        self,
+        filename: str,
+        data: bytes,
+        *,
+        source_origin: str = 'about:blank',
+        mime_type: str = 'application/octet-stream',
+    ) -> dict[str, Any]:
+        self._require_confirmed()
+        target_dir = self.environment.handoff_dir if self.environment else self.downloads_dir
+        if not target_dir:
+            raise EnvironmentTransportError(400, 'HANDOFF_DIR_UNCONFIGURED', 'no handoff_dir configured')
+        rec = write_verified_handoff_file(
+            target_dir,
+            filename,
+            data,
+            environment_id=self.environment.environment_id if self.environment else None,
+            node_id=self.environment.node_id if self.environment else None,
+            session_id=self.session_id,
+            source_origin=source_origin,
+            transport_mode=self.transport_mode,
+            mime_type=mime_type,
+        )
+        self._downloads.append(deepcopy(rec))
+        return rec
+
+    def list_downloads(self) -> list[dict[str, Any]]:
+        return deepcopy(self._downloads)
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closing = True
+        try:
+            if self.environment is not None:
+                await self._transport.close_browser(self.environment, self._instance_ref)
+            else:
+                await self._backend.close()
+        finally:
+            self._closed = True

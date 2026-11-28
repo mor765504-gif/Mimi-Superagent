@@ -1,5 +1,6 @@
 import {copy as ui} from './copy.js';
 import { escapeHTML as e, TERMINAL } from './workers.js';
+import { mapUserError } from '../i18n.js';
 
 export const UNKNOWN = 'UNKNOWN';
 
@@ -306,10 +307,10 @@ export function renderRuntimeConsole(snapshot, {
 
   let body = '';
   if (error) {
-    body += `<p class="ro rt-alert" role="alert">${e(error)}</p>`;
+    body += `<p class="ro rt-alert" role="alert">${e(typeof error === 'string' ? error : mapUserError(error))}</p>`;
   }
   if (!c.available) {
-    body += `<div class="rt-card"><div class="rt-kv"><span><b>${ui('席位占用','Seat occupancy')}</b> ${UNKNOWN}</span><span><b>environment_id</b> ${UNKNOWN}</span><span><b>node_id</b> ${UNKNOWN}</span><span><b>window</b> ${UNKNOWN}</span></div><p class="ro">${unavailableReason ? e(unavailableReason) : ui('运行控制台尚未连接可信工坊宿主；缺失指标保持 UNKNOWN。','Runtime console is not connected to a trusted workshop host; missing metrics stay UNKNOWN.')}</p><button type="button" ${actAttr('refresh')}>${ui('刷新控制台','Refresh console')}</button></div>`;
+    body += `<div class="rt-card"><div class="rt-kv"><span><b>${ui('席位占用','Seat occupancy')}</b> ${UNKNOWN}</span><span><b>${ui('运行环境','Environment')}</b> ${UNKNOWN}</span><span><b>${ui('节点','Node')}</b> ${UNKNOWN}</span><span><b>${ui('窗口','Window')}</b> ${UNKNOWN}</span></div><p class="ro">${unavailableReason ? e(unavailableReason) : ui('运行控制台尚未连接工坊服务；缺失指标保持 UNKNOWN。','Runtime console is not connected to workshop services; missing metrics stay UNKNOWN.')}</p><button type="button" ${actAttr('refresh')}>${ui('刷新控制台','Refresh console')}</button></div>`;
   } else {
     const bySeatHTML = c.seat_occupancy.by_seat.length
       ? c.seat_occupancy.by_seat.map(s => `<span class="rt-pill">${e(displayOrUnknown(s.seat))}: ${e(displayOrUnknown(s.occupied))} / ${e(displayOrUnknown(s.capacity))}</span>`).join('')
@@ -329,8 +330,8 @@ export function renderRuntimeConsole(snapshot, {
       const actStr = node.activity ? [node.activity.kind, node.activity.tool, node.activity.summary].filter(Boolean).join(' · ') : null;
       const lockStr = (node.locks || []).map(l => `${displayOrUnknown(l.resource)}${l.units != null ? `×${l.units}` : ''}`).join(', ');
       const stopBtn = aid
-        ? `<button type="button" ${actAttr('stop')} data-id="${e(aid)}" data-task-id="${e(tid)}" data-attempt-id="${e(aid)}"${busy ? ' disabled' : ''}>${ui('停止 Worker','Stop worker')}</button>`
-        : `<button type="button" disabled title="${UNKNOWN}">${ui('停止 Worker','Stop worker')}</button>`;
+        ? `<button type="button" ${actAttr('stop')} data-id="${e(aid)}" data-task-id="${e(tid)}" data-attempt-id="${e(aid)}"${busy ? ' disabled' : ''}>${ui('停止执行','Stop task')}</button>`
+        : `<button type="button" disabled title="${UNKNOWN}">${ui('停止执行','Stop task')}</button>`;
       const holdBtn = `<button type="button" ${actAttr('hold')} data-id="${e(tid)}" data-task-id="${e(tid)}"${busy ? ' disabled' : ''}>${ui('暂停准入','Hold')}</button>`;
       const resumeBtn = `<button type="button" ${actAttr('resume')} data-id="${e(tid)}" data-task-id="${e(tid)}"${busy ? ' disabled' : ''}>${ui('恢复','Resume')}</button>`;
       const linkSummary = [
@@ -340,12 +341,12 @@ export function renderRuntimeConsole(snapshot, {
       return `<div class="rt-node" data-rt-task="${e(tid)}" data-depth="${node.depth || 0}" style="--rt-depth:${node.depth || 0}">
         <div class="rt-node-top"><b>${e(displayOrUnknown(node.goal))}</b><span class="rt-pill">${e(displayOrUnknown(node.state))}${node.phase ? ` · ${e(node.phase)}` : ''}</span></div>
         <div class="rt-kv">
-          <span><b>task_id</b> ${e(displayOrUnknown(tid))}</span>
+          <span><b>${ui('任务编号','Task')}</b> ${e(displayOrUnknown(tid))}</span>
           <span><b>${ui('父任务','Parent')}</b> ${e(displayOrUnknown(node.parent_task_id))}</span>
           <span><b>${ui('席位','Seat')}</b> ${e(displayOrUnknown(node.seat))}</span>
-          <span><b>environment_id</b> ${e(displayOrUnknown(node.environment_id))}</span>
-          <span><b>node_id</b> ${e(displayOrUnknown(node.node_id))}</span>
-          <span><b>window</b> ${e(displayOrUnknown(node.window_id))}</span>
+          <span><b>${ui('运行环境','Environment')}</b> ${e(displayOrUnknown(node.environment_id))}</span>
+          <span><b>${ui('节点','Node')}</b> ${e(displayOrUnknown(node.node_id))}</span>
+          <span><b>${ui('窗口','Window')}</b> ${e(displayOrUnknown(node.window_id))}</span>
           <span><b>${ui('实时活动','Activity')}</b> ${e(displayOrUnknown(actStr))}</span>
           <span><b>${ui('资源锁','Locks')}</b> ${lockStr ? e(lockStr) : UNKNOWN}</span>
         </div>
@@ -354,13 +355,13 @@ export function renderRuntimeConsole(snapshot, {
         ${node.cancellation ? `<p class="ro rt-cancel">${ui('取消状态','Cancellation')}: ${node.cancellation.confirmed ? ui('静默已确认','Quiet confirmed') : ui('停止请求已记录，等待静默','Stop requested, awaiting quiet')}${node.cancellation.reason ? ` · ${e(node.cancellation.reason)}` : ''}</p>` : ''}
         ${linkSummary ? `<div class="rt-links">${linkSummary}</div>` : `<div class="rt-links"><span class="rt-unknown">${ui('日志/结果','Logs/Results')}: ${UNKNOWN}</span></div>`}
         <div class="rt-actions">${holdBtn}${resumeBtn}${stopBtn}</div>
-        ${pendingInfo?.error ? `<p class="ro rt-alert" role="alert">${e(pendingInfo.error)}</p>` : pendingInfo?.state ? `<p class="ro" role="status">${e(pendingInfo.state)}</p>` : ''}
+        ${pendingInfo?.error ? `<p class="ro rt-alert" role="alert">${e(mapUserError(pendingInfo.error))}</p>` : pendingInfo?.state ? `<p class="ro" role="status">${e(pendingInfo.state)}</p>` : ''}
       </div>`;
     }).join('') : `<p class="ro">${ui('当前没有活动或已记录的任务树。','No active or recorded task tree yet.')}</p>`;
     body += `<div class="rt-card" data-rt-section="tree"><div class="rt-head"><b>${ui('任务树与实时控制','Task tree & live controls')}</b></div><div class="rt-tree">${treeRows}</div></div>`;
 
     const takeoverHTML = c.waiting_takeover.length
-      ? c.waiting_takeover.map(item => `<li><b>${e(displayOrUnknown(item.task_id))}</b> · ${e(displayOrUnknown(item.kind))} · ${e(displayOrUnknown(item.prompt || item.reason))} · env ${e(displayOrUnknown(item.environment_id))} · node ${e(displayOrUnknown(item.node_id))} · win ${e(displayOrUnknown(item.window_id))}</li>`).join('')
+      ? c.waiting_takeover.map(item => `<li><b>${e(displayOrUnknown(item.task_id))}</b> · ${e(displayOrUnknown(item.kind))} · ${e(displayOrUnknown(item.prompt || item.reason))} · ${e(displayOrUnknown(item.environment_id))} · ${e(displayOrUnknown(item.node_id))} · ${e(displayOrUnknown(item.window_id))}</li>`).join('')
       : `<li>${ui('无待接管任务','No tasks waiting for takeover')}</li>`;
     const failureHTML = c.failures.length
       ? c.failures.map(item => `<li><b>${e(displayOrUnknown(item.task_id))}</b> · ${e(displayOrUnknown(item.kind))} · ${e(displayOrUnknown(item.error))}</li>`).join('')
@@ -372,7 +373,7 @@ export function renderRuntimeConsole(snapshot, {
       ? c.queues.map(item => `<li><b>${e(displayOrUnknown(item.task_id))}</b> · ${e(displayOrUnknown(item.waiting_reason || (item.admission_held ? 'WAIT_HOLD' : item.phase)))} · deps ${item.dependencies?.length ? e(item.dependencies.join(', ')) : '0'}</li>`).join('')
       : `<li>${ui('队列为空','Queue is empty')}</li>`;
     const lockHTML = c.locks.length
-      ? c.locks.map(l => `<li><b>${e(displayOrUnknown(l.resource))}</b> × ${e(displayOrUnknown(l.units))} · owner ${e(displayOrUnknown(l.owner_ref))} · task ${e(displayOrUnknown(l.task_id))} · env ${e(displayOrUnknown(l.environment_id))}</li>`).join('')
+      ? c.locks.map(l => `<li><b>${e(displayOrUnknown(l.resource))}</b> × ${e(displayOrUnknown(l.units))} · ${ui('执行方','Assignee')} ${e(displayOrUnknown(l.owner_ref))} · ${ui('任务','Task')} ${e(displayOrUnknown(l.task_id))} · ${e(displayOrUnknown(l.environment_id))}</li>`).join('')
       : `<li>${ui('无占用中的资源锁','No active resource locks')}</li>`;
     const linksHTML = (c.links.logs.length || c.links.results.length)
       ? [
@@ -389,7 +390,7 @@ export function renderRuntimeConsole(snapshot, {
       <div class="rt-card" data-rt-section="locks"><b>${ui('资源锁','Resource locks')}</b><ul class="rt-list">${lockHTML}</ul></div>
       <div class="rt-card" data-rt-section="links"><b>${ui('日志与结果入口','Log & result links')}</b><ul class="rt-list">${linksHTML}</ul></div>
     </div>`;
-    body += `<p class="ro">${ui('来源','Source')} ${e(displayOrUnknown(c.source))} · revision ${e(displayOrUnknown(c.revision))} · ${ui('观察于','Observed at')} ${e(formatClock(c.observed_at))}</p>`;
+    body += `<p class="ro">${ui('来源','Source')} ${e(displayOrUnknown(c.source))} · ${ui('版本','Version')} ${e(displayOrUnknown(c.revision))} · ${ui('观察于','Observed at')} ${e(formatClock(c.observed_at))}</p>`;
   }
 
   return `<details class="rt-console" data-runtime-console${open ? ' open' : ''}>

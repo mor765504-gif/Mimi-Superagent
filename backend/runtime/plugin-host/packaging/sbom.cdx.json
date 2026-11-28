@@ -2,7 +2,7 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:0f6bd23f-12b1-5eec-8a3f-5b68dad0d978",
+  "serialNumber": "urn:uuid:967d32d7-0308-5b9d-83ab-2fa60c65f26f",
   "version": 1,
   "metadata": {
     "timestamp": "2026-11-27T00:00:00Z",
@@ -31,7 +31,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "0fe0fb656c61710615fd362c605c088686942fd231c447c2c9ea8f9ab1ff97fd"
+          "content": "7f99d98685433db76d9fd63b2ec24f2830e3cab9e4c43b6985646cf84b7c7d1a"
         }
       ],
       "properties": [
@@ -53,11 +53,11 @@
         },
         {
           "name": "mimi:plugin_gateway_tree_sha256",
-          "value": "537238932779ba42c750a67e80399df9f033290b074ddde6a336a3dd465d7a55"
+          "value": "12eb65fdd0191e39f6f94ebba543e709d9623c183422a4ffbb6017977af527a6"
         },
         {
           "name": "mimi:covered_file_count",
-          "value": "93"
+          "value": "96"
         },
         {
           "name": "mimi:external_runtime_npm_dependencies",
@@ -307,7 +307,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "537238932779ba42c750a67e80399df9f033290b074ddde6a336a3dd465d7a55"
+          "content": "12eb65fdd0191e39f6f94ebba543e709d9623c183422a4ffbb6017977af527a6"
         }
       ],
       "properties": [
@@ -775,7 +775,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "29506aa0aad89d654d903dd1ccb02b515848877512614990d51f9dfeb6efdd4a"
+          "content": "b094565f36bfdb7dae189fae79495e89f49dd4aba01374cb02b57aac13e0a89b"
         }
       ],
       "properties": [
@@ -789,7 +789,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "133811"
+          "value": "142451"
         }
       ]
     },
@@ -945,7 +945,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "d0c1c542cd03c7d232905cbb33d286db6bccccdb00baf374d40b0c826e613787"
+          "content": "9d32fb54f93a7e5c8a982942a4af4e02127b5cb731b41baeeabb9c7f26675f84"
         }
       ],
       "properties": [
@@ -959,7 +959,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "53534"
+          "value": "55291"
         }
       ]
     },
@@ -1013,7 +1013,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "35d39ef68e568f3d3ae510a84a53b6df2e2d90c73728e72e875c72e051228a41"
+          "content": "565464f586028d7f9cc607bfd5309e174147bd279e9493e6574f3b16961288a6"
         }
       ],
       "properties": [
@@ -1027,7 +1027,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "30587"
+          "value": "31715"
         }
       ]
     },
@@ -1115,7 +1115,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "24bb79b2e294c27662b126986fb5aec13568970955e129ae5452775948b2205c"
+          "content": "37508f624d3c87ea33d6404d6e73b5a8de2ed8946130fc260edd9db6c1da10d8"
         }
       ],
       "properties": [
@@ -1129,7 +1129,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "1497"
+          "value": "3209"
         }
       ]
     },
@@ -1149,7 +1149,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "ed949eca32e716d343cc3b811df7d86f9c1bf4f59ca3f4b7bda5b1f6986f3cd9"
+          "content": "4ad8ea9c9926c19c129327520ef9a184ba8a3cf9803ca03384c5513dc0e68220"
         }
       ],
       "properties": [
@@ -1163,7 +1163,41 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "33494"
+          "value": "50402"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/security/cookie_import.py",
+      "name": "adapters/plugin_gateway/security/cookie_import.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/security/cookie_import.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "633ddff036947172b1a342aae3cd5f5edbe38189846ba3daf80fd3750c7bf2df"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/security/cookie_import.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "22333"
         }
       ]
     },
@@ -1183,7 +1217,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "bea1bf3fa485b05cb1f28764941c64b35ff3d73b095f3000685742ff377d455c"
+          "content": "1ad1920cd8d7a9ce93bdfe6f477f0415a06fbcd6ccb51a159d38da8f51e2d00a"
         }
       ],
       "properties": [
@@ -1197,7 +1231,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "49271"
+          "value": "55211"
         }
       ]
     },
@@ -1237,6 +1271,40 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/security/passkey_rp.py",
+      "name": "adapters/plugin_gateway/security/passkey_rp.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/security/passkey_rp.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "036a17e4dabf9ecf6f8ee042ba3b985e0f829fccf4aa65e4c8c754f3ae627b6d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/security/passkey_rp.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "28222"
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:adapters/plugin_gateway/security/revocation.py",
       "name": "adapters/plugin_gateway/security/revocation.py",
       "version": "0.1.0",
@@ -1266,6 +1334,40 @@
         {
           "name": "mimi:bytes",
           "value": "26063"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/security/vault.py",
+      "name": "adapters/plugin_gateway/security/vault.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/security/vault.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e6a757a67da6d8d7dd64bfe6788e8514bb9e060b4a7f3ebf18e9d397b56f93fe"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/security/vault.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "41150"
         }
       ]
     },
@@ -4264,9 +4366,12 @@
         "file:adapters/plugin_gateway/projection.py",
         "file:adapters/plugin_gateway/security/__init__.py",
         "file:adapters/plugin_gateway/security/authority_adapter.py",
+        "file:adapters/plugin_gateway/security/cookie_import.py",
         "file:adapters/plugin_gateway/security/credential_broker.py",
         "file:adapters/plugin_gateway/security/os_isolation.py",
+        "file:adapters/plugin_gateway/security/passkey_rp.py",
         "file:adapters/plugin_gateway/security/revocation.py",
+        "file:adapters/plugin_gateway/security/vault.py",
         "file:adapters/plugin_gateway/store_adapter.py",
         "file:adapters/plugin_gateway/verticals/__init__.py",
         "file:adapters/plugin_gateway/verticals/blueprint_mcp_server.py",

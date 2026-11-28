@@ -4,6 +4,8 @@ import { createRuntime } from './runtime.js';
 import { mountPrototype } from './prototype.js';
 import { createEnterpriseSurface } from './enterprise-surface.js';
 import { mountCapabilityCenter } from './capability-center.js';
+import { mountMotionSystem } from '../shared/ui/motion.js';
+import { mapUserError, language, PRODUCT_NOTICES, isAppStoreChannel } from '../shared/i18n.js';
 import pluginAppsFeature from '../features/plugin_apps/index.js';
 import { resolveIcon } from '../shared/icons/resolve.js';
 import { renderActivityGroup } from '../shared/activity/index.js';
@@ -15,12 +17,16 @@ import { featureEntries, bootstrap } from './feature-registry.generated.js';
 
 const root = document.querySelector('#app');
 const overview = mountOverview(root);
-addEventListener('pagehide', () => overview.dispose(), {once:true});
+const stopMotionSystem = mountMotionSystem(root);
+addEventListener('pagehide', () => { stopMotionSystem?.(); overview.dispose(); }, {once:true});
 function toast(text) {
   let el = document.querySelector('#shell-status');
   if (!el) { el = document.createElement('div'); el.id = 'shell-status'; el.className = 'toast'; el.setAttribute('role', 'status'); document.body.append(el); }
   el.textContent = text; el.classList.add('on'); clearTimeout(el._timer);
   el._timer = setTimeout(() => el.classList.remove('on'), 4500);
+}
+function toastError(error, fallbackZh, fallbackEn) {
+  toast(mapUserError(error, { lang: language(document), fallbackZh, fallbackEn }));
 }
 
 function showRecovery(kind) {
@@ -70,7 +76,7 @@ try {
     let bar=document.querySelector('#authority-stale');if(bar)return;
     bar=document.createElement('div');bar.id='authority-stale';bar.className='authority-stale';bar.setAttribute('role','alert');
     const message=document.createElement('span');message.textContent=document.documentElement.lang.startsWith('en')?'Identity could not be refreshed. Existing work may continue. Retry the connection and check the result before repeating an action.':'身份刷新失败。已接收的工作可能继续；请重试连接并回读结果，再决定是否重复操作。';
-    const retry=document.createElement('button');retry.textContent=document.documentElement.lang.startsWith('en')?'Retry':'重试';retry.onclick=async()=>{retry.disabled=true;try{await runtime.refreshAuth();}catch(error){toast(error.message);}finally{retry.disabled=false;}};
+    const retry=document.createElement('button');retry.textContent=document.documentElement.lang.startsWith('en')?'Retry':'重试';retry.onclick=async()=>{retry.disabled=true;try{await runtime.refreshAuth();}catch(error){toastError(error,'刷新连接失败，请重试。','Could not refresh connection. Please retry.');}finally{retry.disabled=false;}};
     bar.append(message,retry);document.body.append(bar);
   });
   runtime.ctx.on('auth:restored',()=>{document.querySelector('#authority-stale')?.remove();document.querySelector('#shell-status')?.classList.remove('on');});
@@ -88,7 +94,7 @@ try {
       const {startEnterpriseProducer}=await import('./enterprise.js');
       if(stopped || token!==epoch)return;
       stopEnterprise=startEnterpriseProducer(runtime.ctx,{domains:[id]});
-    } catch(error) {if(token===epoch){runtime.deactivate(id);toast(error.message);}}
+    } catch(error) {if(token===epoch){runtime.deactivate(id);toastError(error,'当前页面暂时无法打开，请稍后重试。','Could not open this view right now. Please retry.');}}
   };
   stopSurface = createEnterpriseSurface(runtime.ctx,{open,close(){retire();demand=null;}});
   capabilityCenter = mountCapabilityCenter(runtime.ctx);
@@ -112,32 +118,50 @@ try {
           offHandoffDemand();
           browserHandoff = mountBrowserHandoff(runtime.ctx);
           while (pendingHandoffs.length) {
-            try { browserHandoff.controller.requestHandoff(pendingHandoffs.shift()); } catch (e) { toast(e.message); }
+            try { browserHandoff.controller.requestHandoff(pendingHandoffs.shift()); } catch (e) { toastError(e,'浏览器接管请求未完成，请重试。','Could not start browser handoff. Please retry.'); }
           }
         })
         .catch(error => {
           pendingHandoffs.length = 0;
           browserHandoffPromise = null;
-          toast(error.message);
+          toastError(error,'浏览器接管组件暂时不可用。','Browser handoff is temporarily unavailable.');
         });
     }
   });
   if (!context.fixture) document.querySelector('.mebtn .who b').textContent = context.auth.profile?.display_name || '访客';
   const banner = document.createElement('div'); banner.className = 'shell-mode'; banner.setAttribute('role', 'status');
-  const updateBanner = () => { banner.textContent = shellText(context.fixture ? 'fixture' : 'candidate'); };
+  const composerEl = root.querySelector('#composer');
+  let noticeBar = root.querySelector('.product-notice-bar');
+  if (!noticeBar && composerEl) {
+    noticeBar = document.createElement('div');
+    noticeBar.className = 'product-notice-bar';
+    noticeBar.setAttribute('role', 'note');
+    composerEl.append(noticeBar);
+  }
+  const updateBanner = () => {
+    const en = language(document) === 'en';
+    banner.textContent = shellText(context.fixture ? 'fixture' : 'candidate');
+    if (noticeBar) {
+      const appStore = isAppStoreChannel(document);
+      const parts = [];
+      if (!appStore) parts.push(en ? PRODUCT_NOTICES.beta.en : PRODUCT_NOTICES.beta.zh);
+      parts.push(en ? PRODUCT_NOTICES.aiDisclaimer.en : PRODUCT_NOTICES.aiDisclaimer.zh);
+      noticeBar.textContent = parts.join(' · ');
+    }
+  };
   updateBanner(); document.addEventListener('mimi:language', updateBanner);
   addEventListener('pagehide', () => document.removeEventListener('mimi:language', updateBanner), {once:true});
   (root.querySelector('.head') || document.body).append(banner);
   const failed = [];
   for (const id of bootstrap) {
-    try {await runtime.ensure(id);} catch(error){failed.push(id);toast(`${id}: ${error.message}`);console.error(error);}
+    try {await runtime.ensure(id);} catch(error){failed.push(id);toastError(error,'部分模块未能加载，请稍后重试。','Some features could not be loaded. Please retry.');console.error(error);}
   }
   if(context.features?.includes('mimi_today_brief')) {
-    try {await runtime.ensure('mimi_today_brief');} catch(error) {failed.push('mimi_today_brief');toast(`${shellText('unavailable')} (mimi_today_brief)`);console.error(error);}
+    try {await runtime.ensure('mimi_today_brief');} catch(error) {failed.push('mimi_today_brief');toastError(error,'今日简报暂未就绪。','Today brief is not ready yet.');console.error(error);}
   }
   if(context.features?.includes('mimi_profiles')) {
     try {await runtime.mount((await import('../features/mimi_profiles/feature.js')).default,'mimi_profiles');}
-    catch(error) {failed.push('mimi_profiles');toast(error.message);}
+    catch(error) {failed.push('mimi_profiles');toastError(error,'账号配置未能加载，请重试。','Could not load profile settings. Please retry.');}
   }
   if(!stopped)await runtime.ctx.dispatch('chat:restore-selection');
   if (stopped) throw Object.assign(new Error('runtime disposed'), {code:'RUNTIME_DISPOSED'});
@@ -157,7 +181,7 @@ try {
   const failure = document.createElement('p'); failure.className='ro'; failure.setAttribute('role','alert'); failure.textContent=shellText('unavailable'); root.querySelector('#thread').replaceChildren(failure);
   root.setAttribute('data-shell-error', error.code || 'BOOT_FAILED');
   showRecovery(error.status===401 || error.code==='AUTH_REQUIRED' ? 'auth' : 'config');
-  toast(`${shellText('unavailable')} (${error.code || 'BOOT_FAILED'})`); console.error(error);
+  toast(shellText('unavailable')); console.error(error);
   }
 }
 

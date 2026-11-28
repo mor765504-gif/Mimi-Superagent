@@ -20,6 +20,7 @@ from .engine import (
     discover_egolite_app,
     validate_environment_binding,
 )
+from .selkies_stream import SelkiesStreamManager, SelkiesTransportError
 from .takeover import AtomicSessionAuthority, HandoffCoordinator
 
 
@@ -40,7 +41,7 @@ def _text(value):
 class BrowserHostService:
     """Trusted registrations and all browser effects live on a single owner loop."""
     def __init__(self, loop, authorizer, *, clock=time.monotonic, timeout=30,
-                 reconcile_verifier=None, handoffs=None, egolite_app_path=None):
+                 reconcile_verifier=None, handoffs=None, egolite_app_path=None, streams=None):
         if not isinstance(loop, asyncio.AbstractEventLoop) or not loop.is_running() or loop.is_closed():
             raise ValueError('running_owner_loop_required')
         if not callable(authorizer) or not callable(clock) or type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
@@ -52,6 +53,7 @@ class BrowserHostService:
         self.loop, self.authorizer, self.clock, self.timeout = loop, authorizer, clock, timeout
         self.reconcile_verifier = reconcile_verifier
         self.handoffs = handoffs if handoffs is not None else HandoffCoordinator()
+        self.streams = streams if streams is not None else SelkiesStreamManager()
         self.egolite_app_path = egolite_app_path
         self._bindings, self._handles = {}, {}
         self._closed = False
@@ -157,7 +159,7 @@ class BrowserHostService:
         # Never allow a VM environment binding to execute on a local host engine.
         engine = binding['bound'].engine
         engine_transport = getattr(engine, 'transport_mode', None)
-        if validated.kind == 'vm' and engine_transport in ('egolite_persistent', 'egolite_ephemeral'):
+        if validated.kind == 'vm' and engine_transport in ('egolite_persistent', 'egolite_ephemeral', 'wpe_native'):
             raise _error(503, 'VM_TRANSPORT_UNAVAILABLE')
         return validated
 
@@ -323,6 +325,8 @@ class BrowserHostService:
                 return self._state(binding,row,current,False)
         if operation in ('handoff_request','handoff_resume','handoff_cancel','handoff_status'):
             return await self._call_handoff(operation,payload,principal,profile,ticket)
+        if operation in ('stream_status', 'stream_mode'):
+            return await self._call_stream(operation, payload, principal, profile, ticket)
         if operation == 'downloads':
             return await self._call_downloads(payload,principal,profile,ticket)
         if operation not in ('status','frame','takeover','release','renew','input','disconnect'):
@@ -479,6 +483,56 @@ class BrowserHostService:
                 'handoff_dir': env.handoff_dir if env else getattr(engine, 'downloads_dir', None),
                 'downloads': deepcopy(items),
             }
+
+    async def _call_stream(self, operation, payload, principal, profile, ticket):
+        allowed_keys = {'session_id', 'mode'} if operation == 'stream_mode' else {'session_id'}
+        if 'session_id' not in payload or not set(payload).issubset(allowed_keys):
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+        sid = payload.get('session_id')
+        if not _text(sid):
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+        scope = (principal, profile, sid)
+        self._authorize(scope)
+        binding = self._bindings.get(scope)
+        if binding is None:
+            raise _error(503, 'BROWSER_UNAVAILABLE')
+        self._attach(ticket, binding)
+        async with binding['lock']:
+            self._authorize(scope)
+            current = await binding['authority'].query()
+            self._validate_current(binding, current)
+            ref = current['session']
+            env = binding.get('environment')
+            env_id = env.environment_id if isinstance(env, BrowserEnvironmentBinding) else 'env:host:local'
+            engine = binding['bound'].engine
+            profile_dir = getattr(engine, 'profile_dir', None) or getattr(engine, 'user_data_dir', None) or ''
+            input_owner = 'agent' if ref['control_owner'] == ref['identity'] else 'human'
+            scene_gen = getattr(engine, 'scene_generation', ref['generation'])
+            win_gen = getattr(engine, 'window_generation', ref['generation'])
+            if self.streams.get_stream(sid) is None:
+                self.streams.open_stream(
+                    session_id=sid,
+                    environment_id=env_id,
+                    profile_dir=str(profile_dir),
+                    mode='normal',
+                    input_owner=input_owner,
+                    scene_generation=scene_gen,
+                    window_generation=win_gen,
+                )
+            else:
+                self.streams.sync_generation(
+                    sid,
+                    scene_generation=scene_gen,
+                    window_generation=win_gen,
+                    input_owner=input_owner,
+                )
+            if operation == 'stream_status':
+                return self.streams.get_stream(sid)
+            mode = payload.get('mode')
+            try:
+                return self.streams.switch_mode(sid, str(mode or ''))
+            except SelkiesTransportError:
+                raise _error(400, 'BROWSER_BAD_REQUEST') from None
 
     async def _call_handoff(self, operation, payload, principal, profile, ticket):
         sid = payload.get('session_id')

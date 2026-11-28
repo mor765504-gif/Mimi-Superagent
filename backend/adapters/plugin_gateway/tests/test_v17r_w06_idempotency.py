@@ -197,7 +197,7 @@ def test_w06_2_http_mcp_timeout_bad_json_schema_disconnect_and_durable_request_i
         assert srv.write_count == 1
 
         # Explicit readback reconciliation ('not_applied') permits controlled retry
-        rec_out = gw_cold.reconcile_request_id("req-idem-1", resolved_status="not_applied")
+        rec_out = gw_cold.reconcile_request_id("req-idem-1", identity=ident, resolved_status="not_applied", evidence={"checked": True, "source": "readback"})
         assert rec_out["retry_permitted"] is True
         res_after_rec = gw_cold.invoke(
             ident, plugin_id="w06-mcp", raw_tool_name="write_record",

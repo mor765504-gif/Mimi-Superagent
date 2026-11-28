@@ -28,9 +28,9 @@
   --act-ink-3: var(--ink-3, #979DA7);
   --act-line: var(--line, rgba(24, 28, 38, .08));
 
-  --act-accent: var(--cuhk-purple, #6A1B9A);
-  --act-accent-soft: rgba(106, 27, 154, .10);
-  --act-accent-border: rgba(106, 27, 154, .24);
+  --act-accent: var(--gold-ink, var(--cuhk-purple, #4A68E0));
+  --act-accent-soft: var(--accent-soft, rgba(92, 124, 246, .10));
+  --act-accent-border: var(--accent-border, rgba(92, 124, 246, .26));
 
   --act-ok: var(--ok, #2AA172);
   --act-ok-soft: rgba(42, 161, 114, .13);
@@ -55,9 +55,9 @@
   --act-ink-3: var(--ink-3, #777B85);
   --act-line: var(--line, rgba(255, 255, 255, .08));
 
-  --act-accent: var(--cuhk-purple, #B388FF);
-  --act-accent-soft: rgba(179, 136, 255, .15);
-  --act-accent-border: rgba(179, 136, 255, .32);
+  --act-accent: var(--gold-ink, #C5D1FF);
+  --act-accent-soft: var(--accent-soft, rgba(143, 166, 255, .15));
+  --act-accent-border: var(--accent-border, rgba(143, 166, 255, .32));
 
   --act-ok-soft: rgba(42, 161, 114, .18);
   --act-busy-soft: rgba(224, 138, 30, .20);

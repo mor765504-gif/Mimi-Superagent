@@ -11,13 +11,15 @@ and `deploy.mimi_cli.native_mcp_authority` raw-pair semantics to provide:
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+import math
 from pathlib import Path
 import secrets
 import sys
 import threading
+import uuid
 
 from adapters.plugin_gateway.contracts import (
     CapabilityGrant,
@@ -34,6 +36,7 @@ from adapters.plugin_gateway.contracts import (
     validate_semver,
 )
 from .revocation import RevocationFence, RevocationReport
+from .vault import normalize_origin
 
 
 def _ensure_core_importable() -> None:
@@ -103,6 +106,85 @@ class AuthorizedInvocation:
     clean_args: dict
 
 
+@dataclass(frozen=True)
+class ContinuousDelegationGrant:
+    """Scoped MGRS continuous delegation grant allowing bounded steps without per-step prompts."""
+
+    grant_id: str
+    host_identity: HostIdentityRef
+    allowed_sites: tuple[str, ...]
+    allowed_actions: tuple[str, ...]
+    max_budget: float
+    issued_at: str
+    expires_at: str
+    installation_id: str | None = None
+    plugin_id: str | None = None
+    generation: int = 1
+    revoked: bool = False
+
+    def to_dict(self) -> dict:
+        return {
+            "grant_id": self.grant_id,
+            "host_identity": self.host_identity.to_dict(),
+            "allowed_sites": list(self.allowed_sites),
+            "allowed_actions": list(self.allowed_actions),
+            "max_budget": self.max_budget,
+            "issued_at": self.issued_at,
+            "expires_at": self.expires_at,
+            "installation_id": self.installation_id,
+            "plugin_id": self.plugin_id,
+            "generation": self.generation,
+            "revoked": self.revoked,
+        }
+
+
+@dataclass(frozen=True)
+class DelegationStepRequest:
+    """Candidate step evaluated under an active MGRS continuous delegation grant."""
+
+    grant_id: str
+    site: str
+    account: str
+    action: str
+    task_scope: str | None = None
+    cost: float = 1.0
+    external_auth_prompt: bool = False
+    auth_prompt_kind: str | None = None
+    effect_status: str = "known"
+
+
+@dataclass(frozen=True)
+class DelegationDecision:
+    """Outcome of `evaluate_continuous_delegation`: continuous pass OR takeover/reconciliation/stop."""
+
+    decision: str  # "allow_continuous" | "require_takeover" | "require_reconciliation" | "denied_revoked"
+    proceed_without_confirmation: bool
+    requires_takeover: bool
+    requires_reconciliation: bool
+    stopped: bool
+    reason_code: str
+    reason: str
+    grant_id: str
+    remaining_budget: float
+    steps_used: int
+    reconciliation_record_id: str | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "decision": self.decision,
+            "proceed_without_confirmation": self.proceed_without_confirmation,
+            "requires_takeover": self.requires_takeover,
+            "requires_reconciliation": self.requires_reconciliation,
+            "stopped": self.stopped,
+            "reason_code": self.reason_code,
+            "reason": self.reason,
+            "grant_id": self.grant_id,
+            "remaining_budget": self.remaining_budget,
+            "steps_used": self.steps_used,
+            "reconciliation_record_id": self.reconciliation_record_id,
+        }
+
+
 class HostAuthorityAdapter:
     """Host-owned dynamic plugin authority adapter wrapping Core HostAuthority.
 
@@ -144,6 +226,11 @@ class HostAuthorityAdapter:
         self._retired_grant_refs: set[str] = set()
         # Known revoked host refs for explicit error classification
         self._revoked_host_refs: set[str] = set()
+        # V18-W16 MGRS continuous delegation state
+        self._delegations: dict[str, ContinuousDelegationGrant] = {}
+        self._delegation_budget_used: dict[str, float] = {}
+        self._delegation_steps_used: dict[str, int] = {}
+        self._delegation_unknown_effects: dict[str, list[str]] = {}
 
     def assert_core_capabilities_untouched(self) -> None:
         """Invariant check: dynamic plugin registration never widens Core CAPABILITIES."""
@@ -506,6 +593,11 @@ class HostAuthorityAdapter:
                 inst_id = grant.installation_id
                 plugin_id = grant.plugin_id
                 self._grants[grant_id] = replace(grant, revoked=True)
+            deleg = self._delegations.get(grant_id)
+            if deleg is not None:
+                inst_id = inst_id or deleg.installation_id
+                plugin_id = plugin_id or deleg.plugin_id
+                self._delegations[grant_id] = replace(deleg, revoked=True)
             for ref, mapped_gid in list(self._grant_refs.items()):
                 if mapped_gid == grant_id:
                     self._grant_refs.pop(ref, None)
@@ -536,6 +628,10 @@ class HostAuthorityAdapter:
             for gid, grant in list(self._grants.items()):
                 if grant.plugin_id == plugin_id:
                     self._grants[gid] = replace(grant, revoked=True)
+                    self._retired_grant_ids.add(gid)
+            for gid, deleg in list(self._delegations.items()):
+                if deleg.plugin_id == plugin_id:
+                    self._delegations[gid] = replace(deleg, revoked=True)
                     self._retired_grant_ids.add(gid)
             for ref, mapped_gid in list(self._grant_refs.items()):
                 if mapped_gid in self._retired_grant_ids:
@@ -678,6 +774,279 @@ class HostAuthorityAdapter:
             grant=grant,
             clean_args=clean_args,
         )
+
+    # ------------------------------------------------------------------
+    # V18-W16 MGRS Continuous Delegation & Boundary Takeover
+    # ------------------------------------------------------------------
+
+    def register_continuous_delegation(
+        self,
+        host_ref: str,
+        *,
+        allowed_sites: Sequence[str],
+        allowed_actions: Sequence[str],
+        max_budget: float = 10.0,
+        ttl_seconds: int = 300,
+        grant_id: str | None = None,
+        installation_id: str | None = None,
+        plugin_id: str | None = None,
+        grant_approved: bool = True,
+        now: str | datetime | None = None,
+    ) -> ContinuousDelegationGrant:
+        """Issue a bounded MGRS continuous delegation grant anchored to live HostIdentity."""
+        self.assert_core_capabilities_untouched()
+        if not grant_approved:
+            raise PluginContractError("E_GRANT_DENIED", "Explicit grant_approved=True is required")
+        if not allowed_sites:
+            raise PluginContractError("E_BAD_MANIFEST", "allowed_sites must be non-empty")
+        if not allowed_actions:
+            raise PluginContractError("E_BAD_MANIFEST", "allowed_actions must be non-empty")
+        if not isinstance(max_budget, (int, float)) or type(max_budget) is bool or not math.isfinite(max_budget) or max_budget <= 0:
+            raise PluginContractError("E_BAD_MANIFEST", "max_budget must be a positive finite number")
+        if type(ttl_seconds) is not int or not (1 <= ttl_seconds <= 86400):
+            raise PluginContractError("E_BAD_MANIFEST", "ttl_seconds must be an integer in [1, 86400]")
+
+        norm_sites = tuple(normalize_origin(s) for s in allowed_sites)
+        clean_actions = tuple(str(a).strip() for a in allowed_actions if isinstance(a, str) and a.strip())
+        if len(clean_actions) != len(allowed_actions):
+            raise PluginContractError("E_BAD_MANIFEST", "allowed_actions must be non-empty strings")
+
+        core_id, hi_ref = self._resolve_current_host_identity(host_ref)
+        if self._admin_permits is not None:
+            target_pid = plugin_id or "mgrs.continuous.delegation"
+            if self._admin_permits(core_id, "grant_issue", target_pid) is not True:
+                raise PluginContractError("E_GRANT_DENIED", "Host admin policy denied continuous delegation grant")
+        elif plugin_id is not None:
+            raise PluginContractError("E_GRANT_DENIED", "Admin policy callback required for plugin-bound delegation")
+
+        gen = 1
+        with self._lock:
+            if installation_id is not None:
+                inst = self._installations.get(installation_id)
+                if inst is None:
+                    raise PluginContractError("E_NOT_INSTALLED", f"Installation {installation_id!r} not found")
+                if plugin_id is not None and inst.plugin_id != plugin_id:
+                    raise PluginContractError("E_GRANT_DENIED", "Delegation plugin_id mismatch")
+                plugin_id = inst.plugin_id
+                gen = inst.generation
+
+        gid = grant_id or f"mgrs-{secrets.token_hex(12)}"
+        now_dt = _utc_now(now)
+        expires_dt = now_dt + timedelta(seconds=ttl_seconds)
+
+        with self._lock:
+            if gid in self._retired_grant_ids or self.revocation_fence.is_grant_revoked(gid):
+                raise PluginContractError("E_GRANT_REVOKED", f"Retired grant_id {gid!r} cannot be resurrected")
+            grant = ContinuousDelegationGrant(
+                grant_id=gid,
+                host_identity=hi_ref,
+                allowed_sites=norm_sites,
+                allowed_actions=clean_actions,
+                max_budget=float(max_budget),
+                issued_at=_iso_z(now_dt),
+                expires_at=_iso_z(expires_dt),
+                installation_id=installation_id,
+                plugin_id=plugin_id,
+                generation=gen,
+                revoked=False,
+            )
+            self._delegations[gid] = grant
+            self._delegation_budget_used[gid] = 0.0
+            self._delegation_steps_used[gid] = 0
+            self._delegation_unknown_effects[gid] = []
+            return grant
+
+    def resolve_delegation_reconciliation(self, grant_id: str, reconciliation_id: str) -> bool:
+        """Clear a reconciled UNKNOWN side effect on `grant_id` after explicit host verification."""
+        with self._lock:
+            pending = self._delegation_unknown_effects.get(grant_id)
+            if not pending or reconciliation_id not in pending:
+                return False
+            pending.remove(reconciliation_id)
+            return True
+
+    def evaluate_continuous_delegation(
+        self,
+        host_ref: str,
+        request: DelegationStepRequest | None = None,
+        *,
+        grant_id: str | None = None,
+        site: str | None = None,
+        account: str | None = None,
+        action: str | None = None,
+        task_scope: str | None = None,
+        cost: float = 1.0,
+        external_auth_prompt: bool = False,
+        auth_prompt_kind: str | None = None,
+        effect_status: str = "known",
+        now: str | datetime | None = None,
+        consume_budget: bool = True,
+    ) -> DelegationDecision:
+        """Evaluate whether an operation proceeds continuously under an active MGRS grant or triggers takeover."""
+        if request is not None:
+            grant_id = request.grant_id
+            site = request.site
+            account = request.account
+            action = request.action
+            task_scope = request.task_scope
+            cost = request.cost
+            external_auth_prompt = request.external_auth_prompt
+            auth_prompt_kind = request.auth_prompt_kind
+            effect_status = request.effect_status
+
+        gid = grant_id or ""
+        if not gid:
+            raise PluginContractError("E_BAD_MANIFEST", "grant_id is required")
+
+        try:
+            _, current_hi = self._resolve_current_host_identity(host_ref)
+        except PluginContractError as exc:
+            is_revoked = exc.code == "E_GRANT_REVOKED"
+            return DelegationDecision(
+                decision="denied_revoked" if is_revoked else "require_takeover",
+                proceed_without_confirmation=False,
+                requires_takeover=True,
+                requires_reconciliation=False,
+                stopped=is_revoked,
+                reason_code=exc.code,
+                reason=exc.message,
+                grant_id=gid,
+                remaining_budget=0.0,
+                steps_used=0,
+            )
+
+        now_dt = _utc_now(now)
+
+        with self._lock:
+            grant = self._delegations.get(gid)
+            used = self._delegation_budget_used.get(gid, 0.0)
+            steps = self._delegation_steps_used.get(gid, 0)
+            remaining = max(0.0, (grant.max_budget - used) if grant is not None else 0.0)
+
+            def _reject(
+                decision: str,
+                code: str,
+                reason: str,
+                *,
+                reconcile: bool = False,
+                stopped: bool = False,
+                recon_id: str | None = None,
+            ) -> DelegationDecision:
+                return DelegationDecision(
+                    decision=decision,
+                    proceed_without_confirmation=False,
+                    requires_takeover=True,
+                    requires_reconciliation=reconcile,
+                    stopped=stopped,
+                    reason_code=code,
+                    reason=reason,
+                    grant_id=gid,
+                    remaining_budget=remaining,
+                    steps_used=steps,
+                    reconciliation_record_id=recon_id,
+                )
+
+            if grant is None:
+                return _reject("require_takeover", "E_GRANT_DENIED", f"Unknown delegation grant {gid!r}")
+
+            # 1. Immediate revocation & fencing stop new effects before anything else
+            if (
+                grant.revoked
+                or gid in self._retired_grant_ids
+                or self.revocation_fence.is_grant_revoked(gid)
+                or (grant.plugin_id is not None and self.revocation_fence.is_plugin_disabled(grant.plugin_id))
+                or (
+                    grant.installation_id is not None
+                    and grant.generation < self.revocation_fence.min_allowed_generation(grant.installation_id)
+                )
+            ):
+                return _reject(
+                    "denied_revoked",
+                    "E_GRANT_REVOKED",
+                    "Delegation grant has been revoked; new effects stopped immediately",
+                    stopped=True,
+                )
+
+            # 2. UNKNOWN side effects trigger reconciliation & takeover (never blindly continue)
+            existing_recon = self._delegation_unknown_effects.get(gid, [])
+            fence_recon = self.revocation_fence.reconciliation_records(grant_id=gid)
+            if str(effect_status).upper() == "UNKNOWN" or existing_recon or fence_recon:
+                recon_id = existing_recon[-1] if existing_recon else (
+                    fence_recon[-1].record_id if fence_recon else f"recon-{uuid.uuid4().hex[:16]}"
+                )
+                if str(effect_status).upper() == "UNKNOWN" and recon_id not in existing_recon:
+                    existing_recon.append(recon_id)
+                return _reject(
+                    "require_reconciliation",
+                    "UNKNOWN_SIDE_EFFECT",
+                    "UNKNOWN remote effect requires MGRS reconciliation and user takeover",
+                    reconcile=True,
+                    recon_id=recon_id,
+                )
+
+            # 3. External auth prompts (OAuth, Passkey, MFA, Password, CAPTCHA) require takeover
+            if external_auth_prompt or (isinstance(auth_prompt_kind, str) and auth_prompt_kind.strip()):
+                kind = auth_prompt_kind.strip() if isinstance(auth_prompt_kind, str) and auth_prompt_kind.strip() else "external_auth"
+                return _reject(
+                    "require_takeover",
+                    "EXTERNAL_AUTH_PROMPT",
+                    f"External auth prompt ({kind}) requires MGRS user takeover",
+                )
+
+            # 4. Expiry boundary
+            expires_dt = datetime.fromisoformat(grant.expires_at.replace("Z", "+00:00"))
+            if now_dt >= expires_dt:
+                return _reject("require_takeover", "BOUNDARY_EXPIRED", "Continuous delegation grant has expired")
+
+            # 5. Principal / Profile / Account / Task / ABA generation boundaries
+            if current_hi.principal != grant.host_identity.principal:
+                return _reject("require_takeover", "BOUNDARY_PRINCIPAL", "Cross-principal boundary crossed")
+            if current_hi.profile != grant.host_identity.profile:
+                return _reject("require_takeover", "BOUNDARY_PROFILE", "Cross-profile boundary crossed")
+            if account != grant.host_identity.account or current_hi.account != grant.host_identity.account:
+                return _reject("require_takeover", "BOUNDARY_ACCOUNT", "Cross-account boundary crossed")
+            effective_task = task_scope if task_scope is not None else current_hi.task_scope
+            if effective_task != grant.host_identity.task_scope:
+                return _reject("require_takeover", "BOUNDARY_TASK", "Cross-task boundary crossed")
+            if current_hi.generation != grant.host_identity.generation:
+                return _reject("require_takeover", "E_STALE_GENERATION", "Host identity generation changed")
+
+            # 6. Site / origin boundary
+            try:
+                norm_site = normalize_origin(site or "")
+            except PluginContractError:
+                return _reject("require_takeover", "BOUNDARY_SITE", "Invalid or unauthorized target site")
+            if norm_site not in grant.allowed_sites:
+                return _reject("require_takeover", "BOUNDARY_SITE", f"Target site {norm_site!r} is outside grant")
+
+            # 7. Action boundary
+            if not isinstance(action, str) or action not in grant.allowed_actions:
+                return _reject("require_takeover", "BOUNDARY_ACTION", f"Action {action!r} is outside grant")
+
+            # 8. Budget boundary
+            if not isinstance(cost, (int, float)) or type(cost) is bool or not math.isfinite(cost) or cost <= 0:
+                return _reject("require_takeover", "BOUNDARY_BUDGET", "Step cost must be positive finite number")
+            if used + float(cost) > grant.max_budget + 1e-12:
+                return _reject("require_takeover", "BOUNDARY_BUDGET", "Delegation budget exhausted")
+
+            # Inside active grant boundaries: proceed continuously without per-step confirmation
+            if consume_budget:
+                used += float(cost)
+                steps += 1
+                self._delegation_budget_used[gid] = used
+                self._delegation_steps_used[gid] = steps
+            return DelegationDecision(
+                decision="allow_continuous",
+                proceed_without_confirmation=True,
+                requires_takeover=False,
+                requires_reconciliation=False,
+                stopped=False,
+                reason_code="OK_CONTINUOUS",
+                reason="Step is within active continuous delegation grant",
+                grant_id=gid,
+                remaining_budget=max(0.0, grant.max_budget - used),
+                steps_used=steps,
+            )
 
     # ------------------------------------------------------------------
     # Core HostAuthority & native_mcp_authority compatibility bridge

@@ -641,6 +641,7 @@ class EnvironmentProfileStore:
         *,
         instance_id: str | None = None,
         recover_dirty: Callable[[dict[str, Any]], None] | None = None,
+        engine_family: str = 'wpe-webkit',
     ) -> IsolatedProfileLease:
         profile_dir = self.profile_dir_for(environment_id, session_id)
         user_data_dir = profile_dir / 'user_data'
@@ -673,6 +674,7 @@ class EnvironmentProfileStore:
                     'owner_pid': os.getpid(),
                     'browser_pid': None,
                     'user_data_dir': str(user_data_dir),
+                    'engine_family': str(engine_family or 'wpe-webkit'),
                     'status': 'active',
                     'updated_at': time.time(),
                 })
@@ -699,7 +701,14 @@ class EnvironmentProfileStore:
     @staticmethod
     def _cleanup_stale_chromium_locks(user_data_dir: Path) -> list[str]:
         removed = []
-        for marker in ('SingletonLock', 'SingletonCookie', 'SingletonSocket', 'DevToolsActivePort'):
+        for marker in (
+            'SingletonLock',
+            'SingletonCookie',
+            'SingletonSocket',
+            'DevToolsActivePort',
+            'wpe-profile.lock',
+            'WebKitWebsiteData.lock',
+        ):
             target = user_data_dir / marker
             if target.exists() or target.is_symlink():
                 try:
@@ -708,6 +717,8 @@ class EnvironmentProfileStore:
                 except OSError:
                     pass
         return removed
+
+    _cleanup_stale_browser_locks = _cleanup_stale_chromium_locks
 
     def _reap_locked_entry(
         self,

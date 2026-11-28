@@ -22,10 +22,12 @@ from collections import deque
 from contextlib import suppress
 from copy import deepcopy
 import json
+import os
+from pathlib import Path
 import queue as stdlib_queue
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from urllib.parse import quote
 import uuid
 
@@ -624,11 +626,87 @@ class ManagedRun:
 class SessionQueueManager:
     """Server-authoritative ordered pending queue per (principal, profile, session_id)."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, state_dir: Optional[Union[str, Path]] = None) -> None:
         self._lock = threading.RLock()
         self._queues: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
         self._idempotency: Dict[Tuple[str, str, str, str], Tuple[str, Dict[str, Any]]] = {}
         self._reconcile_state: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+        self._state_path: Optional[Path] = (
+            (Path(state_dir) / 'session_queues.json') if state_dir is not None else None
+        )
+        if self._state_path is not None:
+            self._load_locked()
+
+    def _load_locked(self) -> None:
+        if self._state_path is None or not self._state_path.is_file():
+            return
+        try:
+            raw = json.loads(self._state_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError) as exc:
+            raise RunControlError(500, 'QUEUE_STATE_CORRUPTED', f'Corrupt queue state file: {exc}') from exc
+        if not isinstance(raw, dict):
+            raise RunControlError(500, 'QUEUE_STATE_CORRUPTED', 'Queue state payload must be a JSON object')
+        queues_list = raw.get('queues')
+        idem_list = raw.get('idempotency')
+        recon_list = raw.get('reconcile_state')
+        if not isinstance(queues_list, list) or not isinstance(idem_list, list) or not isinstance(recon_list, list):
+            raise RunControlError(500, 'QUEUE_STATE_CORRUPTED', 'Queue state schema fields must be lists')
+        loaded_queues: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
+        for entry in queues_list:
+            if not isinstance(entry, dict) or not isinstance(entry.get('scope'), list) or len(entry['scope']) != 3 or not isinstance(entry.get('items'), list):
+                raise RunControlError(500, 'QUEUE_STATE_CORRUPTED', 'Invalid queue entry in state file')
+            scope = (str(entry['scope'][0]), str(entry['scope'][1]), str(entry['scope'][2]))
+            loaded_queues[scope] = [dict(i) for i in entry['items'] if isinstance(i, dict)]
+        loaded_idem: Dict[Tuple[str, str, str, str], Tuple[str, Dict[str, Any]]] = {}
+        for entry in idem_list:
+            if not isinstance(entry, dict) or not isinstance(entry.get('key'), list) or len(entry['key']) != 4 or not isinstance(entry.get('fingerprint'), str) or not isinstance(entry.get('item'), dict):
+                raise RunControlError(500, 'QUEUE_STATE_CORRUPTED', 'Invalid idempotency entry in state file')
+            k = (str(entry['key'][0]), str(entry['key'][1]), str(entry['key'][2]), str(entry['key'][3]))
+            loaded_idem[k] = (entry['fingerprint'], dict(entry['item']))
+        loaded_recon: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+        for entry in recon_list:
+            if not isinstance(entry, dict) or not isinstance(entry.get('scope'), list) or len(entry['scope']) != 3 or not isinstance(entry.get('state'), dict):
+                raise RunControlError(500, 'QUEUE_STATE_CORRUPTED', 'Invalid reconcile entry in state file')
+            scope = (str(entry['scope'][0]), str(entry['scope'][1]), str(entry['scope'][2]))
+            loaded_recon[scope] = dict(entry['state'])
+        self._queues = loaded_queues
+        self._idempotency = loaded_idem
+        self._reconcile_state = loaded_recon
+
+    def _save_locked(self) -> None:
+        if self._state_path is None:
+            return
+        self._state_path.parent.mkdir(parents=True, exist_ok=True)
+        doc = {
+            'schema': 'v18-session-queues/1',
+            'updated_at': time.time(),
+            'queues': [
+                {'scope': list(scope), 'items': items}
+                for scope, items in self._queues.items()
+            ],
+            'idempotency': [
+                {'key': list(k), 'fingerprint': fp, 'item': item}
+                for k, (fp, item) in self._idempotency.items()
+            ],
+            'reconcile_state': [
+                {'scope': list(scope), 'state': st}
+                for scope, st in self._reconcile_state.items()
+            ],
+        }
+        tmp_path = self._state_path.with_name(f'.{self._state_path.name}.{uuid.uuid4().hex[:8]}.tmp')
+        raw = json.dumps(doc, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+                fh.write(raw)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, self._state_path)
+            os.chmod(self._state_path, 0o600)
+        except Exception:
+            with suppress(OSError):
+                tmp_path.unlink()
+            raise
 
     @staticmethod
     def _fingerprint(
@@ -743,6 +821,7 @@ class SessionQueueManager:
             self._prune_locked(items)
             if clean_key is not None:
                 self._idempotency[(*scope, clean_key)] = (fp, item)
+            self._save_locked()
             return deepcopy(item), False
 
     def cancel(self, scope: Tuple[str, str, str], queue_id: str) -> Dict[str, Any]:
@@ -753,6 +832,7 @@ class SessionQueueManager:
                     if item['status'] == 'queued':
                         item['status'] = 'cancelled'
                         item['cancelled_at'] = time.time()
+                        self._save_locked()
                         return deepcopy(item)
                     if item['status'] == 'cancelled':
                         return deepcopy(item)
@@ -773,6 +853,8 @@ class SessionQueueManager:
                     item['status'] = 'cancelled'
                     item['cancelled_at'] = now
                     cancelled.append(deepcopy(item))
+            if cancelled:
+                self._save_locked()
         return cancelled
 
     def mark_waiting_reconcile(
@@ -794,15 +876,20 @@ class SessionQueueManager:
                     item['waiting_reason'] = reason
                     if previous_run_id is not None:
                         item['reconcile_run_id'] = previous_run_id
+            self._save_locked()
             return deepcopy(state)
 
     def clear_waiting_reconcile(self, scope: Tuple[str, str, str]) -> None:
         with self._lock:
-            self._reconcile_state.pop(scope, None)
+            removed = self._reconcile_state.pop(scope, None)
+            changed = removed is not None
             for item in self._queues.get(scope, []):
                 if item['status'] == 'queued' and item.get('waiting_reason') == 'WAITING_PREVIOUS_RUN_RECONCILE':
                     item.pop('waiting_reason', None)
                     item.pop('reconcile_run_id', None)
+                    changed = True
+            if changed:
+                self._save_locked()
 
     def get_reconcile_state(self, scope: Tuple[str, str, str]) -> Optional[Dict[str, Any]]:
         with self._lock:
@@ -820,6 +907,7 @@ class SessionQueueManager:
                     item['dispatched_at'] = time.time()
                     item.pop('waiting_reason', None)
                     item.pop('reconcile_run_id', None)
+                    self._save_locked()
                     return deepcopy(item)
         return None
 
@@ -828,6 +916,7 @@ class SessionQueueManager:
             for item in self._queues.get(scope, []):
                 if item['queue_id'] == queue_id:
                     item['dispatched_run_id'] = run_id
+                    self._save_locked()
                     return
 
     def mark_dispatch_failed(self, scope: Tuple[str, str, str], queue_id: str, error: str) -> None:
@@ -836,6 +925,7 @@ class SessionQueueManager:
                 if item['queue_id'] == queue_id:
                     item['status'] = 'failed'
                     item['error'] = error
+                    self._save_locked()
                     return
 
 
@@ -847,6 +937,7 @@ class RunController:
         *,
         worker_stopper: Optional[Callable[[Dict[str, Any], str, str, str], Dict[str, Any]]] = None,
         task_tree_stopper: Optional[Callable[[Dict[str, Any], str, str, Optional[str]], Dict[str, Any]]] = None,
+        state_dir: Optional[Union[str, Path]] = None,
     ) -> None:
         self._lock = threading.RLock()
         self._runs_by_id: Dict[str, ManagedRun] = {}
@@ -854,7 +945,7 @@ class RunController:
         self._active_by_scope: Dict[Tuple[str, str, str], ManagedRun] = {}
         self._stop_receipts: Dict[Tuple[str, str, str, str, str], Tuple[Tuple[str, Optional[str]], Dict[str, Any]]] = {}
         self._steer_receipts: Dict[Tuple[str, str, str, str, str], Tuple[str, Dict[str, Any]]] = {}
-        self.queues = SessionQueueManager()
+        self.queues = SessionQueueManager(state_dir=state_dir)
         self.worker_stopper = worker_stopper
         self.task_tree_stopper = task_tree_stopper
 
@@ -1461,19 +1552,20 @@ class RunController:
 
         if norm_status in TERMINAL_STATUSES:
             def _terminal_snapshot_stream():
+                term_seq = max(1, int(after_seq) + 1)
+                done_seq = term_seq + 1
                 payload = {
                     'session_id': effective_sid,
                     'origin_session_id': sid,
                     'run_id': rid,
-                    'seq': 1,
+                    'seq': term_seq,
                     'status': norm_status,
                     'terminal': True,
                     **({'output': run_info['output']} if isinstance(run_info.get('output'), str) else {}),
                     **({'error': run_info['error']} if run_info.get('error') else {}),
                 }
-                if after_seq < 1:
-                    yield _format_sse_frame(f'run.{norm_status}', payload)
-                yield _format_sse_frame('done', {'session_id': effective_sid, 'run_id': rid, 'seq': 2})
+                yield _format_sse_frame(f'run.{norm_status}', payload)
+                yield _format_sse_frame('done', {'session_id': effective_sid, 'run_id': rid, 'seq': done_seq})
             return _terminal_snapshot_stream()
 
         # Live upstream run (e.g. started directly via Hermes POST /v1/runs):

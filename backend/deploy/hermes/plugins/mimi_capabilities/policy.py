@@ -33,8 +33,8 @@ def _label(value, limit=256):
 def summarize_plugin_chat_tools(
     projection: Mapping | None,
     *,
-    max_tools: int = 32,
-    max_uncallable: int = 16,
+    max_tools: int | None = None,
+    max_uncallable: int | None = None,
 ) -> dict:
     """Build a bounded, secret-free `plugins_summary` dict from `PluginChatToolBridge.list_callable_tools()`."""
     if not isinstance(projection, Mapping):
@@ -49,7 +49,7 @@ def summarize_plugin_chat_tools(
     tool_items = raw_tools if isinstance(raw_tools, Sequence) and not isinstance(raw_tools, (str, bytes)) else ()
     ready_ids: list[str] = []
     callable_tools: list[dict] = []
-    safe_max_tools = max(1, int(max_tools))
+    safe_max_tools = max(1, int(max_tools)) if max_tools is not None else None
 
     for item in tool_items:
         if not isinstance(item, Mapping):
@@ -62,7 +62,7 @@ def summarize_plugin_chat_tools(
         clean_pid = _label(pid, limit=128)
         if clean_pid not in ready_ids:
             ready_ids.append(clean_pid)
-        if len(callable_tools) < safe_max_tools:
+        if safe_max_tools is None or len(callable_tools) < safe_max_tools:
             callable_tools.append({
                 'tool_key': _label(tool_key, limit=256) if isinstance(tool_key, str) and tool_key.strip() else _label(raw_tool, limit=128),
                 'plugin_id': clean_pid,
@@ -80,14 +80,14 @@ def summarize_plugin_chat_tools(
         else ()
     )
     uncallable: list[dict] = []
-    safe_max_uncallable = max(1, int(max_uncallable))
+    safe_max_uncallable = max(1, int(max_uncallable)) if max_uncallable is not None else None
     for item in uncallable_items:
         if not isinstance(item, Mapping):
             continue
         pid = item.get('plugin_id')
         if not isinstance(pid, str) or not pid.strip():
             continue
-        if len(uncallable) < safe_max_uncallable:
+        if safe_max_uncallable is None or len(uncallable) < safe_max_uncallable:
             entry = {
                 'plugin_id': _label(pid, limit=128),
                 'runtime_state': _label(item.get('runtime_state'), limit=64),
@@ -117,8 +117,8 @@ def project_plugin_bridge_summary(
     *,
     session_id: str | None = None,
     run_id: str | None = None,
-    max_tools: int = 32,
-    max_uncallable: int = 16,
+    max_tools: int | None = None,
+    max_uncallable: int | None = None,
 ) -> dict:
     """Fail-closed helper to project `PluginChatToolBridge` callable tools into `plugins_summary`.
 
@@ -147,7 +147,12 @@ def project_plugin_bridge_summary(
     )
 
 
-def format_plugin_tools_statement(plugins_summary: Mapping | None, *, max_tools: int = 12) -> str:
+def format_plugin_tools_statement(
+    plugins_summary: Mapping | None,
+    *,
+    max_tools: int | None = None,
+    max_chars: int = 3200,
+) -> str:
     """Format bounded, truthful disclosure lines for ready plugin tools and uncallable plugins."""
     if not isinstance(plugins_summary, Mapping):
         return ''
@@ -155,26 +160,45 @@ def format_plugin_tools_statement(plugins_summary: Mapping | None, *, max_tools:
         err_code = _label(plugins_summary.get('error_code') or 'BRIDGE_UNAVAILABLE', limit=64)
         return f'插件网关当前状态不可用（{err_code}），无法确认已就绪插件目录，不可将其视为空目录。'
     ready = plugins_summary.get('ready_ids') or ()
-    ready_text = ', '.join(_label(x, limit=96) for x in ready[:16]) if ready else '无'
+    ready_text = ', '.join(_label(x, limit=96) for x in ready) if ready else '无'
     lines = [f'插件网关当前已就绪插件：{ready_text}（安装与启用均须经宿主显式授权与健康探测）。']
 
     callable_tools = plugins_summary.get('callable_tools')
     if isinstance(callable_tools, Sequence) and not isinstance(callable_tools, (str, bytes)) and callable_tools:
+        selected = callable_tools[:max(1, int(max_tools))] if max_tools is not None else callable_tools
         tool_labels: list[str] = []
-        for tool in callable_tools[:max(1, int(max_tools))]:
+        compact_groups: dict[str, list[str]] = {}
+        for tool in selected:
             if isinstance(tool, Mapping):
                 key = tool.get('tool_key') or tool.get('raw_tool_name')
                 if isinstance(key, str) and key.strip():
                     tool_labels.append(_label(key, limit=128))
+                pid = _label(tool.get('plugin_id'), limit=64)
+                raw_name = tool.get('raw_tool_name') or key
+                if isinstance(raw_name, str) and raw_name.strip():
+                    compact_groups.setdefault(pid, []).append(_label(raw_name, limit=64))
             elif isinstance(tool, str) and tool.strip():
-                tool_labels.append(_label(tool, limit=128))
+                lbl = _label(tool, limit=128)
+                tool_labels.append(lbl)
+                compact_groups.setdefault('_', []).append(lbl)
         if tool_labels:
-            lines.append(f"当前可调用插件工具：{', '.join(tool_labels)}（仅限当前会话有效授权与探测就绪状态）。")
+            full_line = f"当前可调用插件工具：{', '.join(tool_labels)}（仅限当前会话有效授权与探测就绪状态）。"
+            budget = max(256, int(max_chars))
+            if len('\n'.join(lines)) + 1 + len(full_line) <= budget:
+                lines.append(full_line)
+            else:
+                # Compact grouped representation preserves full active tool inventory within budget.
+                grouped_parts = [
+                    f"{pid}[{','.join(names)}]" if pid != '_' else ','.join(names)
+                    for pid, names in compact_groups.items()
+                ]
+                compact_line = f"当前可调用插件工具（共{len(tool_labels)}个）：{'; '.join(grouped_parts)}（仅限当前会话有效授权与探测就绪状态）。"
+                lines.append(compact_line)
 
     uncallable = plugins_summary.get('uncallable')
     if isinstance(uncallable, Sequence) and not isinstance(uncallable, (str, bytes)) and uncallable:
         blocked_labels: list[str] = []
-        for entry in uncallable[:8]:
+        for entry in uncallable:
             if isinstance(entry, Mapping):
                 pid = entry.get('plugin_id')
                 reason = entry.get('reason') or entry.get('runtime_state')

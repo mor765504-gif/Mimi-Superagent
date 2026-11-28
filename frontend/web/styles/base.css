@@ -1271,3 +1271,12 @@ b,strong{font-weight:600}
 .comp .round.stop-gen{display:flex;color:var(--on-solid,#fff);background:var(--solid,radial-gradient(120% 120% at 30% 20%,#5A606E,#1A1C22))}
 .comp .round.stop-gen[hidden],.comp.recording .round.stop-gen{display:none}
 .comp .round.stop-gen[data-stop-state="stopping"]{opacity:.58;cursor:progress}
+
+/* VNext18 MO04 hover-only reveal gated behind pointer:fine + explicit touch affordance */
+@media (hover:hover) and (pointer:fine){
+  .bub.mb .mbar{opacity:0;pointer-events:none;transition:opacity 150ms var(--ease)}
+  .bub.mb:hover .mbar,.bub.mb:focus-within .mbar,.bub.mb.show .mbar{opacity:1;pointer-events:auto}
+}
+@media (hover:none),(pointer:coarse){
+  .bub.mb .mbar{opacity:1;pointer-events:auto;min-height:36px}
+}

@@ -29,10 +29,13 @@ from adapters.browser_runtime.takeover import (
 
 TOOL_NAME = 'mimi_browser_navigate'
 TOOLSET = 'mimi_orchestration'
+PRODUCT_BROWSER_APP = 'mimi_browser'
+DEFAULT_ENGINE_FAMILY = 'wpe-webkit'
+LEGACY_ENGINE_FAMILY = 'ego-lite'
 SCHEMA = {
     'name': TOOL_NAME,
     'description': (
-        'Navigate the current managed EgoLite browser session to a URL. '
+        'Navigate the current managed Mimi Browser (WPE WebKit 2.54.x native) session to a URL. '
         'A user takeover or SEAM-05 handoff pauses agent control immediately. '
         'Optional environment_id must match the active execution environment (no host fallback).'
     ),
@@ -59,11 +62,13 @@ class NativeBrowserBridge:
         event_sink=None,
         handoffs=None,
         environment_resolver: Callable[[str], BrowserEnvironmentBinding | dict[str, Any] | None] | None = None,
+        engine_family: str = DEFAULT_ENGINE_FAMILY,
     ):
         from tools.registry import registry
         self.app, self.kernel, self.selector, self.registry = app, kernel, selector, registry
         self.browser = app.services['browser_runtime']
         self.egolite_app_path = egolite_app_path
+        self.engine_family = str(engine_family or DEFAULT_ENGINE_FAMILY)
         self._event_sink = event_sink
         self._environment_resolver = environment_resolver
         self._lock = threading.RLock()
@@ -110,6 +115,69 @@ class NativeBrowserBridge:
     def discover_egolite(self) -> dict:
         """Inspect local /Applications/ego lite.app bundle without fabricating readiness."""
         return discover_egolite_app(self.egolite_app_path)
+
+    def get_runtime_routing(self, session_id: str | None = None) -> dict:
+        """Return product-facing Mimi Browser / WPE routing & legacy EgoLite compatibility info."""
+        active_engine = self.engine_family
+        stream_state = None
+        service = getattr(self.browser, 'service', None)
+        if service is not None and session_id:
+            for scope, binding in getattr(service, '_bindings', {}).items():
+                if len(scope) == 3 and scope[2] == session_id:
+                    eng = binding['bound'].engine
+                    active_engine = getattr(eng, 'engine_family', None) or (
+                        DEFAULT_ENGINE_FAMILY
+                        if str(getattr(eng, 'transport_mode', '')).startswith('wpe_')
+                        else LEGACY_ENGINE_FAMILY
+                    )
+                    streams = getattr(service, 'streams', None)
+                    if streams is not None:
+                        stream_state = streams.get_stream(session_id)
+                    break
+        return {
+            'browser_app': PRODUCT_BROWSER_APP,
+            'engine_family': active_engine,
+            'default_engine_family': DEFAULT_ENGINE_FAMILY,
+            'legacy_engine_family': LEGACY_ENGINE_FAMILY,
+            'legacy_migration_compatible': True,
+            'cdp_enabled': active_engine == LEGACY_ENGINE_FAMILY,
+            'stream': stream_state,
+        }
+
+    def set_stream_mode(self, session_id: str, mode: str) -> dict:
+        """Hot-switch Selkies Normal <-> Performance mode while preserving session & owner."""
+        service = getattr(self.browser, 'service', None)
+        if service is None:
+            raise PermissionError('browser_unavailable')
+        matching = [
+            scope for scope in getattr(service, '_bindings', {})
+            if len(scope) == 3 and scope[2] == session_id
+        ]
+        if not matching:
+            raise PermissionError('browser_unavailable')
+        principal, profile, _ = matching[0]
+        return service.call(
+            'stream_mode',
+            {'session_id': session_id, 'mode': mode},
+            {'authenticated': True, 'principal': principal, 'profile': profile},
+        )
+
+    def get_stream_state(self, session_id: str) -> dict:
+        service = getattr(self.browser, 'service', None)
+        if service is None:
+            raise PermissionError('browser_unavailable')
+        matching = [
+            scope for scope in getattr(service, '_bindings', {})
+            if len(scope) == 3 and scope[2] == session_id
+        ]
+        if not matching:
+            raise PermissionError('browser_unavailable')
+        principal, profile, _ = matching[0]
+        return service.call(
+            'stream_status',
+            {'session_id': session_id},
+            {'authenticated': True, 'principal': principal, 'profile': profile},
+        )
 
     def _resolve_environment(
         self,
@@ -600,7 +668,7 @@ class NativeBrowserBridge:
                     self.browser.navigate(*scope, args['url'])
                 finally:
                     self._guards.pop(scope, None)
-            out = {'status': 'ok'}
+            out = {'status': 'ok', 'engine_family': self.get_runtime_routing(scope[2])['engine_family']}
             if resolved_env is not None:
                 out['environment_id'] = resolved_env.environment_id
                 out['handoff_dir'] = resolved_env.handoff_dir
@@ -644,6 +712,7 @@ def mount(
     event_sink=None,
     handoffs=None,
     environment_resolver=None,
+    engine_family=DEFAULT_ENGINE_FAMILY,
 ):
     return NativeBrowserBridge(
         app,
@@ -653,4 +722,5 @@ def mount(
         event_sink=event_sink,
         handoffs=handoffs,
         environment_resolver=environment_resolver,
+        engine_family=engine_family,
     )

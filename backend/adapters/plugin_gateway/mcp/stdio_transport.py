@@ -390,6 +390,13 @@ class StdioMcpTransport:
             while True:
                 if cancel_token is not None and cancel_token.is_cancelled:
                     self._send_cancelled_best_effort(request_id, cancel_token.reason)
+                    if request_written and mutating:
+                        self.counters.record_error()
+                        raise PluginContractError(
+                            "E_UNKNOWN_SIDE_EFFECT",
+                            f"MCP stdio mutating request {method!r} cancelled after write ({cancel_token.reason}); outcome requires reconciliation",
+                            details={"method": method, "request_id": request_id, "cause": "cancelled"},
+                        )
                     raise PluginContractError(
                         "E_CANCELLED",
                         f"MCP stdio request {method!r} cancelled: {cancel_token.reason}",
@@ -445,14 +452,25 @@ class StdioMcpTransport:
         list_key: str,
         *,
         timeout_s: float | None = None,
+        deadline_s: float | None = None,
         cancel_token: CancelToken | None = None,
     ) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         cursor: str | None = None
         seen_cursors: set[str] = set()
+        per_page_timeout = float(timeout_s if timeout_s is not None else self.config.request_timeout_s)
+        total_budget = float(deadline_s if deadline_s is not None else per_page_timeout)
+        total_deadline = time.monotonic() + total_budget
         for _ in range(MAX_MCP_PAGES):
+            remaining = total_deadline - time.monotonic()
+            if remaining <= 0:
+                raise PluginContractError(
+                    "E_DEADLINE",
+                    f"MCP stdio pagination {method!r} exceeded shared deadline ({total_budget:.3f}s)",
+                )
             params = {"cursor": cursor} if cursor is not None else {}
-            result = self.request(method, params, timeout_s=timeout_s, cancel_token=cancel_token, mutating=False)
+            page_budget = min(per_page_timeout, remaining)
+            result = self.request(method, params, timeout_s=page_budget, cancel_token=cancel_token, mutating=False)
             if not isinstance(result, Mapping):
                 raise PluginContractError("E_BAD_MANIFEST", f"Expected object from {method}")
             page_items = result.get(list_key, [])

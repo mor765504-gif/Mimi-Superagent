@@ -9,6 +9,7 @@ import {
 } from '../shared/capabilities/catalog.js';
 import { renderIconHTML } from '../shared/icons/resolve.js';
 import { SOURCE_ROWS } from '../features/connections/feature.js';
+import { mapUserError, language } from '../shared/i18n.js';
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -184,7 +185,7 @@ export function mountCapabilityCenter(ctx) {
         }
       }
     } catch (err) {
-      loadError = err?.message || ' catalog_unavailable';
+      loadError = mapUserError(err, { lang: language(doc), fallbackZh: '目录暂不可用', fallbackEn: 'Catalog unavailable' });
     } finally {
       catalogLoadedOnce = true;
       loading = false;
@@ -488,7 +489,7 @@ export function mountCapabilityCenter(ctx) {
         target_url_origin: providerId === 'bilibili' ? 'https://passport.bilibili.com' : 'https://localhost',
         status: 'waiting_user',
       });
-      ctx.ui?.toast?.(say('已在当前会话发起 EgoLite 浏览器登录接管', 'Opened EgoLite browser login handoff in session'));
+      ctx.ui?.toast?.(say('已在当前会话发起 Mimi 浏览器登录接管', 'Opened Mimi Browser sign-in handoff in session'));
       render();
       return;
     }
@@ -517,10 +518,10 @@ export function mountCapabilityCenter(ctx) {
           await refreshFromHost();
           return;
         } catch (connErr) {
-          ctx.ui?.toast?.(connErr.message);
+          ctx.ui?.toast?.(mapUserError(connErr, { lang: language(doc) }));
         }
       } else {
-        ctx.ui?.toast?.(err?.message || say('请在宿主手动配置路径完成授权', 'Complete setup via manual fallback path'));
+        ctx.ui?.toast?.(mapUserError(err, { lang: language(doc), fallbackZh: '请通过手动配置路径完成授权', fallbackEn: 'Complete setup via manual fallback path' }));
       }
     }
     render();
@@ -550,7 +551,7 @@ export function mountCapabilityCenter(ctx) {
         await refreshFromHost();
         return null;
       }
-      ctx.ui?.toast?.(err?.message || say('状态回读失败', 'Status readback failed'));
+      ctx.ui?.toast?.(mapUserError(err, { lang: language(doc), fallbackZh: '状态回读失败，请重试', fallbackEn: 'Status readback failed. Please retry.' }));
       render();
       throw err;
     }
@@ -576,10 +577,10 @@ export function mountCapabilityCenter(ctx) {
           await ctx.dispatch('connect', { id: rowId, operation: 'disconnect' });
           disconnected = true;
         } catch (connErr) {
-          ctx.ui?.toast?.(connErr?.message || say('撤权失败，请重试或使用手动配置路径', 'Revoke failed; please retry or use manual fallback'));
+          ctx.ui?.toast?.(say('撤权失败：', 'Revoke failed: ') + mapUserError(connErr, { lang: language(doc), fallbackZh: '请重试或使用手动配置路径', fallbackEn: 'please retry or use manual fallback' }));
         }
       } else {
-        ctx.ui?.toast?.(err?.message || say('撤权失败，请重试或使用手动配置路径', 'Revoke failed; please retry or use manual fallback'));
+        ctx.ui?.toast?.(say('撤权失败：', 'Revoke failed: ') + mapUserError(err, { lang: language(doc), fallbackZh: '请重试或使用手动配置路径', fallbackEn: 'please retry or use manual fallback' }));
       }
       if (disconnected) {
         authStatuses[providerId] = { ...(authStatuses[providerId] || {}), state: 'REVOKED' };

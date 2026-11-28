@@ -1,8 +1,35 @@
-> Private release source snapshot from assisthub `e252817c36253128622a8606dd32c2b31810a947` (`integration/v17r-harness-reliability-20261127`, PR #478). Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). `RC_ACCEPTED=UNVERIFIED` and `PRODUCTION_ACCEPTED=NOT_RUN` preserve their explicit external prerequisites.
+> Private release source snapshot from assisthub `fa831a6a85889259f75c5852d3b2d078a04b0a6e` (`integration/vnext18-20261128`). Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). External `Xcode.app` / `IOS01` / `IOS08` / `PLATFORM_LINUX_X64_REQUIRED` / `WAIT_AUTH` prerequisites remain explicitly guarded.
 
 # Mimi 当前状态与工作入口
 
 核对日期：2026-11-28（保留下方历史检查点）。此处是唯一动态项目状态入口；稳定工程规则见根 AGENTS。下方旧章节保留各自日期、原验收范围与失败，不把历史记录自动升级为当前实现或部署。当前全量目标仍在执行。
+
+## 2026-11-28 VNext18 · 统一 GPT 主控、WPE/Lima/Selkies、Vault/MGRS、双主题/九动效与 iOS 全量施工检查点
+
+- **施工依据与基线合流**：于集成工作树 `/Users/jeonchoi/Dev/vnext18-worktrees/assisthub-vnext18`（分支 `integration/vnext18-20261128`）以 `e252817c36253128622a8606dd32c2b31810a947`（`#478` V17R）为底座，整合 `#479`（`245e0d57`，`T0=C0`）与 `#480`（`d73af16a`，VNext18 十份施工合同），并同步公开治理仓 `mor765504-gif/MGRS`（`docs/vnext18-governance-20261128`）与私有配对发布仓 `mor765504-gif/Mimi-Superagent`（`release/paired-vnext18-20261128`）。
+- **第一优先级：真实 Codex 订阅认证与统一 `T0=C0=秘秘` 主控接管（W01 + W02 + T0-12）**：
+  - 验证官方 `codex-cli 0.166.0`（`auth_mode="chatgpt"`, `planType="prolite"`, `ordinaryUsageAllowed=true`）；固定 `gpt-6.2-sol` (`effort="high"`, `features.multi_agent=false`) 结构化只读诊断通过（`thread_id=01a22187-d25d-7d50-8f5b-1a6f34055994`；回执 `w01_codex_smoke.json`）。
+  - 在单一权威账本 `.build/gb4-t429u-control-20261122-0050HKT/state.sqlite3` 完成真实 `Succession` 原子交接：`c0:neon:vnext15-9b829bf9-e3`（`epoch=3, rev=1209`）→ `t0:mimi:gpt-unified-e4`（`epoch=4, rev=1212`），旧代次写入按 `stale` 拒绝（回执 `w02_succession_e3_to_e4.json`）。
+  - 实测真 GPT 闭环交付（`run_t0_closed_loop.py` / `w02_t0_closed_loop.json`）：`submit_engineering_goal`（`01a221ab-...`）→ `dispatch_worker`（`01a221ac-...`, 修复过程中自动刷新活跃 C0 租约）→ 独立只读 `consume_and_verify`（`INTEGRATION_READY`）→ `deliver_candidate`（`commit_sha=99d9048b55418475eca569d4865abeed4a68972e`, `ACCEPTED`）→ 闭库冷重启 `recover()`（`RECOVERED`, `epoch=4, rev=16`）。
+  - `deploy/hermes/plugins/mimi_orchestration/t0_bridge.py` + `deploy/hermes/patch_hermes_codex_loop.py` + `NativeWorkshop` 统一桥接上线；独立沙盒对照评测 `engineering/parallel_control/t0_eval_benchmark.py` 实跑 `gpt_codex_harness` **2/2 PASS**（`track_a_w03_w04_t012.json`），`deepseek_mimi_native` 因宿主缺 `DEEPSEEK_API_KEY` 诚实记为 `WAIT_AUTH`。
+- **7×24 维护守护与 V17R 22 风险收口（W03 + W04）**：
+  - 重建 `maintenance.sqlite3`（771 `evidence_record` / 1106 `source_url` / 24 `regression_seed` / 22 `risk_observation`，`LOCATOR_INDEX` 模式因外部 `V17R-evidence-handoff-20261127.zip` 缺失）；`deploy/mimi_cli/mimi_maintenance_daemon.py` 落实确定性触发、空闲零 token 守卫、SHA-256 指纹去重与两轮熔断。
+  - 修复并回归验证全部 21 项源码可复现 V17R 风险 **`H01`–`H21`**（`w04_risk_triage_resolved.json`：`mcp/manager.py`、`mcp/stdio_transport.py`、`gateway.py`、`runtime.py` `RECONCILING` + `asyncio.gather`、`process_bridge.py` 可配 PGID 回收、`patch_hermes_v17r_reliability.py`、`mimi_run_control.py` 持久化队列与终端 SSE `seq`、`policy.py` 无盲截断；`H22` 保持 `external-blocked`）。
+- **WPE WebKit 2.54.x、Lima ARM64、AT-SPI、Linux GUI 与 Selkies（Track B: W05–W13）**：
+  - 新增 `adapters/browser_runtime/{wpe_driver,perception,actions,selkies_stream}.py` 并重构 `engine/host/profiles/takeover` 与 `deploy/mimi_cli/{mimi_environment,mimi_vm_runtime,native_gui_runtime,native_browser_bridge}.py`（强制无 CDP 假壳、无静默 VM→宿主回退、AT-SPI 密码脱敏、普通/性能热切换保留会话与 `input_owner`）。
+  - 在宿主 `limactl` ARM64 隔离 VM `mimi-v18-guest`（`/workspace` 挂接、无 `/Users` 挂载）通过 Debian `forky` rootfs 实测 **`libwpewebkit-2.0-1` `2.54.3-1` + `weston` `16.0.2-1` + `at-spi2-core` `2.62.1-1`**：真实 `1280x800` PNG 帧抓取、`WPEEvent` 点击驱动 DOM 变更（`INIT`→`CLICKED`、`frame_changed_on_input: true`）、AT-SPI2 节点回读及 `websockets` 关键帧同步，同时如实记录 VZ 下软件渲染（`gpu_accel: false`）。
+- **Vault、Passkey RP、授权 Cookie、MGRS 持续委托（Track C+D: W14–W20）**：
+  - 新增 `adapters/plugin_gateway/security/{vault,passkey_rp,cookie_import}.py`（AES-GCM+HKDF + Keychain + `vault://` 句柄、自有 `fido2==2.2.1` Passkey RP vs 第三方站点用户接管分离、`Secure/HttpOnly/SameSite/expiry` Cookie 校验与密码安全注入；含纯 stdlib Python 惰性导入保护）及 `authority_adapter.py` 持续委托与 `UNKNOWN` 对账；更新 `sbom.cdx.json` 至 **96 组件 (`mismatches: []`)**。
+- **双主题、九类动效、产品化清理、远程 HTTPS、iOS 与配对验证（Track E: W21–W24 + Gate I4）**：
+  - 前端落实现代化双主题（云雾蓝 `#5C7CF6` 默认 / 静谧紫 `#72246C` × 浅色 `#F2F3F7` / OLED 暗色 `#000000`，零大学标识）、MO01–MO09 动效（尊重 `prefers-reduced-motion`/`visibilitychange`/`performance`）、RR01–RR06 工程字样清理与版本化关于页、Opt-in HTTPS 远程会话网关、完整 `ios/` SwiftUI/WKWebView 工程及 `.github/workflows/ios-testflight.yml`。
+  - **Gate I4 宿主全量验证（最终编辑后复验）**：
+    - `v17m_ci_audit.py`：`workflows` **`PASS`**、`payload-closure` **`PASS`（752 源闭合）**、`release` **`77 OK`**、`extract` **`13 OK`**、`engineering` **`238 OK`**、`smoke-fixture` **`PASS`**、`convergence-core` **`15 OK`**、`packaging-smoke` **`PASS`（752 文件 + macOS Bundle 全闭环）**。
+    - `tools/check_mcp_lifecycle.py` **`9/9 GATES PASS`**；`mac/test_*.py` **`29 OK`** + `swiftc -typecheck mac/Mimi.swift` **`exit 0`** + `swiftc -parse ios/Mimi/*.swift ios/MimiTests/*.swift` **`exit 0`** + `ios/scripts/bundle_assets.sh` **`PASS`**。
+    - `node --test runtime/plugin-host/tests/test_w*.mjs` **`50 pass, 0 fail (2 skipped)`**；Bun 前端目标全套 **`75 pass, 0 fail (16 files)`**；Python 各域专项套件全通过（`parallel_control` `238`、`plugin_gateway` `80`、`browser_runtime/vm/gui` `122 pass, 1 skipped`、`w04` `117+117`、`extract+packaging+v18` `33`、`hermes_codex_bridge` `2`、`workshop` `6`、`t0_12+w03` `9`）。
+- **诚实外部阻塞保留项（不降标、不伪造）**：
+  - `IOS01` / `IOS08`（iOS 真机签名构建、Archive 与 TestFlight 上传）：宿主仅安装 `CommandLineTools`，无 `Xcode.app` 与 Apple 签名证书/ASC 凭据，标为 **`NOT_RUN / EXTERNAL_UNAVAILABLE`**（CI 工作流与源码工程已就绪并过 `swiftc -parse` 与资源打包检查）。
+  - `installed-linux`（`installed-student.yml`）：宿主为 `darwin-arm64`，按规诚实记 **`PLATFORM_LINUX_X64_REQUIRED`**。
+  - `deepseek_mimi_native` 与 `H22` 原始盲测失败轨迹：`DEEPSEEK_API_KEY` 与 `V17R-evidence-handoff-20261127.zip` 宿主缺失，分别记 **`WAIT_AUTH`** / **`external-blocked`**。
 
 ## 2026-11-28 VNext17 · V17R Harness Reliability Closure 检查点
 

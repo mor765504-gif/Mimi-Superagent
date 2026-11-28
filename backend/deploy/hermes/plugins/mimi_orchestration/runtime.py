@@ -365,10 +365,14 @@ class Runtime:
         self.recovery_cooldown = float(recovery_cooldown)
         self.max_zero_progress_retries = int(max_zero_progress_retries)
         self.interval, self.action_timeout, self.batch_size = interval, action_timeout, batch_size
+        self.max_concurrency = max(1, int(batch_size))
         self._loop = self._runner = None
         self._wake = asyncio.Event()
         self._pump_lock = asyncio.Lock()
         self._closed = False
+        self._consecutive_loop_errors = 0
+        self._last_loop_error = None
+        self._loop_errors = []
 
     def wake_owner_state(self):
         runner = self._runner
@@ -2102,8 +2106,32 @@ class Runtime:
                             follow = self.store.get('actions', key)
                             follow.update(state='PENDING', due=0)
                             self.store.put('actions', key, follow)
+                        elif (
+                            action['kind'] in ('stop', 'observe', 'advance')
+                            or action.get('idempotent') is True
+                            or action.get('payload', {}).get('idempotent') is True
+                        ):
+                            action['state'] = 'PENDING'
                         else:
-                            action['state'] = 'PENDING'  # stable delivery/notification IDs
+                            # Non-start mutating INFLIGHT actions enter RECONCILING readback state
+                            # before any retry unless explicitly proven idempotent.
+                            action.update(state='RECONCILING', last_status=action.get('last_status') or 'UNKNOWN')
+                            deliv_id = action.get('payload', {}).get('delivery_id')
+                            if action['kind'] == 'deliver' and deliv_id:
+                                deliv = self.store.get('deliveries', deliv_id)
+                                if deliv is not None and deliv.get('phase') != 'STEP_OBSERVED':
+                                    deliv['phase'] = 'RECONCILING'
+                                    self.store.put('deliveries', deliv_id, deliv)
+                            att_id = action.get('payload', {}).get('attempt_id')
+                            if att_id:
+                                att_row = self.store.get('attempts', att_id)
+                                if att_row is not None and att_row.get('phase') != 'TERMINAL':
+                                    att_row['phase'] = 'RECONCILING'
+                                    self.store.put('attempts', att_id, att_row)
+                                obs_key = self._action('observe', att_id, attempt_id=att_id)
+                                obs_follow = self.store.get('actions', obs_key)
+                                obs_follow.update(state='PENDING', due=0)
+                                self.store.put('actions', obs_key, obs_follow)
                         self.store.put('actions', action['action_id'], action)
                 now = self._now()
                 in_quiet = self._in_quiet_hours(now)
@@ -2120,34 +2148,63 @@ class Runtime:
                     for bucket in buckets:
                         if bucket and len(pending) < self.batch_size:
                             pending.append(bucket.pop(0))
-            for action in pending:
+            claimed = []
+            if pending:
                 with self.store.atomic(self.writer_epoch):
-                    fresh = self.store.get('actions', action['action_id'])
-                    if fresh['state'] != 'PENDING':
-                        continue
-                    fresh.update(state='INFLIGHT', epoch=self.writer_epoch)
-                    self.store.put('actions', fresh['action_id'], fresh)
-                try:
-                    # Python 3.11+ wait_for can await a coroutine inline. Explicit
-                    # scheduling preserves the dispatch-turn writer fence.
-                    dispatch = asyncio.create_task(self._execute(fresh))
-                    answer = await asyncio.wait_for(dispatch, self.action_timeout)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    answer = {'status': 'UNKNOWN', 'error': type(exc).__name__}
-                not_started_preflight = _UNSET
-                if answer.get('status') == 'NOT_STARTED' and answer.get('evidence_ref'):
-                    attempt_id = fresh['payload'].get('attempt_id')
-                    if attempt_id:
-                        with self.store.lock:
-                            attempt_snap = self.store.get('attempts', attempt_id)
-                        binding_snap = attempt_snap.get('execution_binding') if attempt_snap else None
-                        if isinstance(binding_snap, dict) and binding_snap.get('backend_kind') == 'process':
-                            not_started_preflight = await self._process_preflight_async(binding_snap)
+                    for action in pending:
+                        fresh = self.store.get('actions', action['action_id'])
+                        if fresh is None or fresh['state'] != 'PENDING':
+                            continue
+                        fresh.update(state='INFLIGHT', epoch=self.writer_epoch)
+                        self.store.put('actions', fresh['action_id'], fresh)
+                        claimed.append(fresh)
+            if claimed:
+                sem = asyncio.Semaphore(max(1, int(getattr(self, 'max_concurrency', self.batch_size))))
+
+                async def _exec_claimed(fresh_action):
+                    async with sem:
+                        try:
+                            # Python 3.11+ wait_for can await a coroutine inline. Explicit
+                            # scheduling preserves the dispatch-turn writer fence.
+                            dispatch = asyncio.create_task(self._execute(fresh_action))
+                            answer = await asyncio.wait_for(dispatch, self.action_timeout)
+                        except asyncio.CancelledError:
+                            raise
+                        except ContractError as exc:
+                            if str(exc) == 'STALE_WRITER':
+                                raise
+                            answer = {'status': 'UNKNOWN', 'error': str(exc)}
+                        except Exception as exc:
+                            answer = {'status': 'UNKNOWN', 'error': type(exc).__name__}
+                        not_started_preflight = _UNSET
+                        if isinstance(answer, dict) and answer.get('status') == 'NOT_STARTED' and answer.get('evidence_ref'):
+                            attempt_id = fresh_action['payload'].get('attempt_id')
+                            if attempt_id:
+                                try:
+                                    with self.store.lock:
+                                        attempt_snap = self.store.get('attempts', attempt_id)
+                                    binding_snap = attempt_snap.get('execution_binding') if attempt_snap else None
+                                    if isinstance(binding_snap, dict) and binding_snap.get('backend_kind') == 'process':
+                                        not_started_preflight = await self._process_preflight_async(binding_snap)
+                                except Exception:
+                                    not_started_preflight = _UNSET
+                        return fresh_action, answer, not_started_preflight
+
+                results = await asyncio.gather(*(_exec_claimed(f) for f in claimed), return_exceptions=True)
+                for item in results:
+                    if isinstance(item, asyncio.CancelledError):
+                        raise item
+                for item in results:
+                    if isinstance(item, ContractError) and str(item) == 'STALE_WRITER':
+                        raise item
                 with self.store.atomic(self.writer_epoch):
-                    self._complete(fresh, answer, not_started_preflight=not_started_preflight)
-            return len(pending)
+                    for idx, item in enumerate(results):
+                        if isinstance(item, BaseException):
+                            self._complete(claimed[idx], {'status': 'UNKNOWN', 'error': type(item).__name__})
+                        else:
+                            fresh_action, answer, not_started_preflight = item
+                            self._complete(fresh_action, answer, not_started_preflight=not_started_preflight)
+            return len(claimed)
 
     async def start(self):
         if self._runner and not self._runner.done():
@@ -2164,10 +2221,41 @@ class Runtime:
             self._wake.clear()  # BEFORE processing; a commit during pump cannot lose its wake
             try:
                 count = await self.pump()
+                self._consecutive_loop_errors = 0
+            except asyncio.CancelledError:
+                raise
             except ContractError as exc:
                 if str(exc) == 'STALE_WRITER':
                     return
-                raise
+                self._consecutive_loop_errors += 1
+                diag = {
+                    'at': self._now(),
+                    'error_type': type(exc).__name__,
+                    'error': str(exc),
+                    'consecutive': self._consecutive_loop_errors,
+                }
+                self._last_loop_error = diag
+                self._loop_errors.append(diag)
+                if len(self._loop_errors) > 50:
+                    self._loop_errors = self._loop_errors[-50:]
+                backoff_s = min(max(self.interval, 1.0), 0.02 * (2 ** min(self._consecutive_loop_errors - 1, 6)))
+                await asyncio.sleep(backoff_s)
+                continue
+            except Exception as exc:
+                self._consecutive_loop_errors += 1
+                diag = {
+                    'at': self._now(),
+                    'error_type': type(exc).__name__,
+                    'error': str(exc),
+                    'consecutive': self._consecutive_loop_errors,
+                }
+                self._last_loop_error = diag
+                self._loop_errors.append(diag)
+                if len(self._loop_errors) > 50:
+                    self._loop_errors = self._loop_errors[-50:]
+                backoff_s = min(max(self.interval, 1.0), 0.02 * (2 ** min(self._consecutive_loop_errors - 1, 6)))
+                await asyncio.sleep(backoff_s)
+                continue
             if count >= self.batch_size:
                 await asyncio.sleep(0)
                 continue
