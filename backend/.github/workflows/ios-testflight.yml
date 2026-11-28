@@ -14,6 +14,10 @@ on:
       - '.github/workflows/ios-testflight.yml'
   workflow_dispatch:
     inputs:
+      build_unsigned_ipa:
+        description: 'Build unsigned .ipa for 7-day free sideloading (no Apple Developer account required)'
+        required: false
+        default: 'true'
       upload_testflight:
         description: 'Archive and upload signed IPA to TestFlight (requires App Store Connect secrets)'
         required: false
@@ -131,3 +135,28 @@ jobs:
             -t ios \
             --apiKey "$APP_STORE_CONNECT_API_KEY_ID" \
             --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+
+  build-unsigned-ipa:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_unsigned_ipa == 'true'
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Build unsigned IPA
+        run: |
+          chmod +x ios/scripts/build_unsigned_ipa.sh ios/scripts/bundle_assets.sh
+          bash ios/scripts/build_unsigned_ipa.sh ios/build/unsigned-ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mimi-ios-unsigned-ipa
+          path: |
+            ios/build/unsigned-ipa/Mimi-*.ipa
+            ios/build/unsigned-ipa/SHA256SUMS.txt
