@@ -1,5 +1,21 @@
 # VNext18 · 统一验收矩阵与真实交付
+
+> **下一阶段实际启动：** [EXECUTION_HANDOFF](EXECUTION_HANDOFF.md) 统一0级指令、#481/#482三方合流、既有32席滚动分工、全量增量合同、原失败复验及双仓交付。已有效主控移交直接继承；本说明不创建第二权威或宣称实施完成。
+
+> **可靠性与修复扩展（NOT_RUN）：** [REPAIR_BENCH](REPAIR_BENCH.md) 与 [120个开发测试种子](REPAIR_SEEDS.json) 增加96单故障、24复合故障、12个关联代码修复模板。实际复现、静默错误、根因定位、运行恢复、FAIL_TO_PASS/PASS_TO_PASS、第二故障、独立回归及原RC门禁一并执行；不得把静态种子算已运行或密封盲题。沿原测试入口/账本/预算，先复原历史失败，再持续补齐实际测试。
+
+> **开屏 MO05：** [原版开屏及毛玻璃加载合同](../../../design-system/motion/OPENING.md)，原三份HTML/JS已按原字节入库。Reduce Motion直接静态毛玻璃（Reduce Transparency时实色），跳过品牌运动，就绪即淡出/移除。UFG-19–22 NOT_RUN。
+
+> **Apple 26/27 长期设计合同：** [design-system](../../../design-system/README.md) 是本轮材质、几何、动态状态、组件映射、原生/Web适配与量化测量的详细依据；先读官方Markdown/27 Kit/官方Skills索引，实际获取/导出按许可和宿主能力执行。新增 [UF-G](../../../design-system/acceptance/UF-G.md)，仍保留UF-A–F及原门禁，沿原型和当前唯一renderer实现，NOT_RUN。
+
+> **最新布局决定：** [DESIGN_REFERENCE §1.1–1.3](DESIGN_REFERENCE.md) 明确桌面沿用上一条28秒原比例，iPad/iPhone Duo 内屏参考本次B站先导片适配比例，窄屏/外屏单栏。采用同组件/renderer和实际窗口空间、原生size class/安全区/折叠保留区适配，不全端强制统一比例；保留原玻璃、四主题、去丸子和派工逻辑。新增 UF-F 独立跨端验收，触控精确参考画面尚缺原视频/23张图片，不伪造测量。
 2026-11-28，全部新增门禁 NOT_RUN。总入口 [MASTER_CONTROL](MASTER_CONTROL.md)，详细 [EXECUTION_RUNTIME](EXECUTION_RUNTIME.md)、[TESTFLIGHT](TESTFLIGHT.md)、[MOTION](MOTION.md)、[RELEASE_READINESS](RELEASE_READINESS.md)。验收独立于实施者，使用原账本/receipt schema，不另建动态验收权威。
+
+> **用户最新视觉基准：** 施工必须先读 [DESIGN_REFERENCE](DESIGN_REFERENCE.md) 与 [MOTION_REFERENCE](MOTION_REFERENCE.md)，查看仓内实际原图/关键帧预览；恢复中央悬浮整板和 iOS26 原生浮动玻璃/选中透镜，独立深色语义token，移除丸子可见UI及其素材依赖。旧指导中保留丸子/像素角色或补画表情的要求以此为准；不改Persona和业务能力。完整素材按 [assets/README](assets/README.md) 所列边界取得，实际视觉和真机验收仍NOT_RUN。
+
+> 下一阶段增量门禁：[NEXT_STAGE](NEXT_STAGE.md) §9 与 [RELIABILITY](RELIABILITY.md)（MimiBench/MGRSBench、五模型同 Harness、G01–G14、六治理面、故障注入及长期运行）。原门禁和分母保留，不以新增任务替代原失败复验，不以 API 直调或替代路径冒充完整 Harness。
+
+> 另加 [UI_FIDELITY](UI_FIDELITY.md) UF-A–E：实际组件排列比例、多视口与四主题、真实工坊派工细线/流光、跨窗口与重派/恢复、独立视觉录屏、原版雾面 Liquid Glass 与内容/控制层材质分离；已有 fixture 动效测试不替代真实全链。
 
 ## 1. 共同验收约束
 固定候选源 SHA、实际制品/依赖 hash、平台/设备/host/guest 架构、配置、实际模型/provider/effort/tier、预算、授权、测试输入、预期断言与评分器，再执行。记录真实 producer→consumer→外部效果、命令/退出、时间、观察、复现、下游影响；区分 mock/fixture/真实路径/用户授权测试账号/生产。保留原失败和复测证据，不修改评分器/删除断言或用旧候选 PASS 冒充新证据。待外部账户/签名/环境/预算缺口为 NOT_RUN/UNVERIFIED，实际失败为 FAIL。未查明原因不认定产品缺陷。独立席保持源码只读，测试工件隔离，T0 裁定影响与复验范围。

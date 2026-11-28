@@ -1,12 +1,30 @@
 // A short streak of light from a sent message to the lane view (the 总控 node or a
 // lane), showing where the work went. Display only: callers fire it after the host
 // accepted the message, never on a guess. Coordinates are taken once at call time.
-export function beam(from, to, delay = 0, signal) {
+const firedKeys = new Set();
+
+export function resetBeamHistory() {
+  firedKeys.clear();
+}
+
+export function beam(from, to, delay = 0, signal, options = {}) {
   const doc = from?.ownerDocument;
   if (!from?.isConnected || !to?.isConnected || signal?.aborted || !doc?.defaultView?.matchMedia || doc.hidden) return null;
   if (doc.documentElement?.dataset?.presentationMode === 'performance') return null;
+  if (options.scopeOk === false) return null;
   const view = doc.defaultView, media = view.matchMedia('(prefers-reduced-motion:reduce)');
   if (media.matches) return null;
+
+  const dedupeKey = options.dedupeKey ? String(options.dedupeKey) : '';
+  if (dedupeKey) {
+    if (firedKeys.has(dedupeKey)) return null;
+    firedKeys.add(dedupeKey);
+    if (firedKeys.size > 512) {
+      const oldest = firedKeys.values().next().value;
+      firedKeys.delete(oldest);
+    }
+  }
+
   delay = Math.min(2000, Math.max(0, Number(delay) || 0));
   const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
   if (!a.width || !b.width) return null;
@@ -15,6 +33,7 @@ export function beam(from, to, delay = 0, signal) {
   const el = doc.createElement('i');
   el.className = 'beam';
   el.setAttribute('aria-hidden', 'true');
+  if (dedupeKey) el.dataset.beamKey = dedupeKey;
   el.style.offsetPath = `path("M ${x0} ${y0} C ${x0 + (x1 - x0) * .4} ${Math.min(y0, y1) - lift}, ${x1 - (x1 - x0) * .25} ${y1 - lift * .3}, ${x1} ${y1}")`;
   if (delay) el.style.setProperty('--bdelay', `${delay}ms`);
   let timer;

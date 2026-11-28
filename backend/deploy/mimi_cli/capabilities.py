@@ -488,3 +488,65 @@ def check_skill_external_action_guard(
     """Shared SEAM-04 external-send guard facade for skills (delegates to mimi_skill_features)."""
     from .mimi_skill_features import check_skill_external_action_guard as _guard
     return _guard(skill_meta, action, user_confirmed=user_confirmed)
+
+
+# --- NS01: Canonical Native Service Registry & Orthogonal State Projection ---
+
+NS01_PROVENANCES = ('official_mcp', 'official_sdk', 'community_mcp', 'excluded')
+NS01_TIERS = ('A', 'B', 'C', 'D', 'E', 'EXCLUDED')
+NS01_ORTHOGONAL_STATES = ('discovery_state', 'auth_state', 'probe_state', 'readback_state')
+
+
+def resolve_native_service_availability(
+    *,
+    enabled: bool,
+    excluded: bool,
+    channel_only: bool,
+    provenance: str,
+    official_mcp_verified: bool,
+    auth_state: str,
+    probe_state: str,
+    readback_state: str,
+) -> str:
+    """Honesty invariant: unverified, excluded, or channel-only providers NEVER report READY."""
+    if excluded or channel_only or provenance == 'excluded':
+        return 'EXCLUDED'
+    if not enabled:
+        return 'DISABLED'
+    if probe_state != 'PROBED_OK' or readback_state != 'READBACK_OK':
+        return 'UNVERIFIED'
+    if provenance == 'official_mcp' and not official_mcp_verified:
+        return 'UNVERIFIED'
+    if auth_state not in ('AUTHORIZED', 'NOT_REQUIRED'):
+        return 'AUTH_REQUIRED'
+    return 'READY'
+
+
+def get_native_service_registry(*, grant_manager=None, channel_registry=None, clock=None):
+    """Instantiate the canonical 277-record NS01-NS02 NativeServiceRegistry."""
+    from .native_service_registry import NativeServiceRegistry
+    return NativeServiceRegistry(
+        grant_manager=grant_manager,
+        channel_registry=channel_registry,
+        clock=clock,
+    )
+
+
+def get_channel_registry():
+    """Return the separated NS01 ChannelRegistry projection."""
+    from .native_service_registry import ChannelRegistry
+    return ChannelRegistry()
+
+
+def build_native_service_catalog(
+    *,
+    tier: str | None = None,
+    provenance: str | None = None,
+    include_excluded: bool = True,
+) -> list[dict]:
+    """Return canonical NS01 candidate records with orthogonal state & availability."""
+    return get_native_service_registry().list_records(
+        tier=tier,
+        provenance=provenance,
+        include_excluded=include_excluded,
+    )

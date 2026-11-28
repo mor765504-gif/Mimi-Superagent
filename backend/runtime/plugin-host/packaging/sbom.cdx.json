@@ -2,7 +2,7 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:967d32d7-0308-5b9d-83ab-2fa60c65f26f",
+  "serialNumber": "urn:uuid:f7c457de-db72-575c-839b-a0a26edb609e",
   "version": 1,
   "metadata": {
     "timestamp": "2026-11-27T00:00:00Z",
@@ -31,7 +31,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "7f99d98685433db76d9fd63b2ec24f2830e3cab9e4c43b6985646cf84b7c7d1a"
+          "content": "a6415f6880586084be9ab433362c4a27ccaa85958690caf6e8d8bef558055047"
         }
       ],
       "properties": [
@@ -53,11 +53,11 @@
         },
         {
           "name": "mimi:plugin_gateway_tree_sha256",
-          "value": "12eb65fdd0191e39f6f94ebba543e709d9623c183422a4ffbb6017977af527a6"
+          "value": "6edadd27a227945dda70eedcc3b6a32885ddfb39afcd5a22470cc891e0f56a80"
         },
         {
           "name": "mimi:covered_file_count",
-          "value": "96"
+          "value": "98"
         },
         {
           "name": "mimi:external_runtime_npm_dependencies",
@@ -307,7 +307,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "12eb65fdd0191e39f6f94ebba543e709d9623c183422a4ffbb6017977af527a6"
+          "content": "6edadd27a227945dda70eedcc3b6a32885ddfb39afcd5a22470cc891e0f56a80"
         }
       ],
       "properties": [
@@ -1237,6 +1237,40 @@
     },
     {
       "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/security/device_attestation.py",
+      "name": "adapters/plugin_gateway/security/device_attestation.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/security/device_attestation.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "30b4d116066b40826cd17d582a1b56f37ac7db69b7b3b0c397a0ee1957b5a3f9"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/security/device_attestation.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "31539"
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "file:adapters/plugin_gateway/security/os_isolation.py",
       "name": "adapters/plugin_gateway/security/os_isolation.py",
       "version": "0.1.0",
@@ -1251,7 +1285,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "953bb92adbc05a5b672ad4350a6c08dafa99b38a37c1b4508cbe6cdd2b7cb59a"
+          "content": "e36b8d8656f54aa2fba4fa8e6b7a8049207b6d7729be8a7536aa43999e2f3d95"
         }
       ],
       "properties": [
@@ -1265,7 +1299,7 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "21156"
+          "value": "21836"
         }
       ]
     },
@@ -1353,7 +1387,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "e6a757a67da6d8d7dd64bfe6788e8514bb9e060b4a7f3ebf18e9d397b56f93fe"
+          "content": "d1486d8726f78a8b95fafa3651d4e16df7e37d827132572e2f0fc8b0d00fdd8e"
         }
       ],
       "properties": [
@@ -1367,7 +1401,41 @@
         },
         {
           "name": "mimi:bytes",
-          "value": "41150"
+          "value": "42725"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file:adapters/plugin_gateway/security/workspace_crypto.py",
+      "name": "adapters/plugin_gateway/security/workspace_crypto.py",
+      "version": "0.1.0",
+      "purl": "pkg:generic/mimi-plugin-gateway@0.1.0#adapters/plugin_gateway/security/workspace_crypto.py",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mimi First-Party"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "df43b970d7b30c7dfc7ef8097edd04a5ebeac924d0c5c362e648fda890f5eec9"
+        }
+      ],
+      "properties": [
+        {
+          "name": "mimi:path",
+          "value": "adapters/plugin_gateway/security/workspace_crypto.py"
+        },
+        {
+          "name": "mimi:group",
+          "value": "plugin_gateway"
+        },
+        {
+          "name": "mimi:bytes",
+          "value": "21762"
         }
       ]
     },
@@ -4368,10 +4436,12 @@
         "file:adapters/plugin_gateway/security/authority_adapter.py",
         "file:adapters/plugin_gateway/security/cookie_import.py",
         "file:adapters/plugin_gateway/security/credential_broker.py",
+        "file:adapters/plugin_gateway/security/device_attestation.py",
         "file:adapters/plugin_gateway/security/os_isolation.py",
         "file:adapters/plugin_gateway/security/passkey_rp.py",
         "file:adapters/plugin_gateway/security/revocation.py",
         "file:adapters/plugin_gateway/security/vault.py",
+        "file:adapters/plugin_gateway/security/workspace_crypto.py",
         "file:adapters/plugin_gateway/store_adapter.py",
         "file:adapters/plugin_gateway/verticals/__init__.py",
         "file:adapters/plugin_gateway/verticals/blueprint_mcp_server.py",

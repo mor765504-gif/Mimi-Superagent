@@ -21,7 +21,7 @@ export function isAppStoreChannel(doc = globalThis.document) {
 }
 
 const SECRET_RE = /(?:\bBearer\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:sk|rk|pk)-[A-Za-z0-9_-]{10,}|\b(?:gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,}|ntn_[A-Za-z0-9]{10,}|secret_[A-Za-z0-9]{10,})\b|-----BEGIN\s+[A-Z0-9 ]*PRIVATE KEY-----|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b|https?:\/\/[^/\s:@]+:[^/\s@]+@)/gi;
-const INTERNAL_JARGON_RE = /\b(AssistHub\s*Core|Hermes|Harness|UnifiedPluginGateway|EgoLite|C0|T0|W\d{2}|V\d{2}[a-z]?|epoch|lease|fixture|candidate|traceback)\b/i;
+const INTERNAL_JARGON_RE = /\b(AssistHub\s*Core|Hermes(?:Client)?|Harness|UnifiedPluginGateway|EgoLite|C0|T0|W\d{2}|V\d{2}[a-z]?|epoch|lease|fixture|candidate|traceback)\b/i;
 const STACK_OR_PATH_RE = /(?:^\s*at\s+.+\(.+:\d+:\d+\)|\/(?:Users|home|var|tmp|private|opt|etc)\/[^\s,;]+|[A-Za-z]:\\[^\s,;]+|Traceback\s*\(most recent call last\)|HTTP\s+\d{3})/im;
 
 const ERROR_CATALOG = Object.freeze({

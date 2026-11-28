@@ -1,11 +1,12 @@
 import { mountOverview, shellText } from './overview.js';
+import { mountOpeningSplash } from '../shared/motion/opening-splash.js';
 import { http } from '../shared/http.js';
 import { createRuntime } from './runtime.js';
 import { mountPrototype } from './prototype.js';
 import { createEnterpriseSurface } from './enterprise-surface.js';
 import { mountCapabilityCenter } from './capability-center.js';
 import { mountMotionSystem } from '../shared/ui/motion.js';
-import { mapUserError, language, PRODUCT_NOTICES, isAppStoreChannel } from '../shared/i18n.js';
+import { mapUserError, sanitizeUserText, language, PRODUCT_NOTICES, isAppStoreChannel } from '../shared/i18n.js';
 import pluginAppsFeature from '../features/plugin_apps/index.js';
 import { resolveIcon } from '../shared/icons/resolve.js';
 import { renderActivityGroup } from '../shared/activity/index.js';
@@ -16,13 +17,16 @@ import { renderInlineCite, renderSourcesPanel, openImageLightbox, bindResearchIn
 import { featureEntries, bootstrap } from './feature-registry.generated.js';
 
 const root = document.querySelector('#app');
+const openingSplash = mountOpeningSplash({ doc: document });
 const overview = mountOverview(root);
 const stopMotionSystem = mountMotionSystem(root);
-addEventListener('pagehide', () => { stopMotionSystem?.(); overview.dispose(); }, {once:true});
+addEventListener('pagehide', () => { openingSplash?.dispose?.(); stopMotionSystem?.(); overview.dispose(); }, {once:true});
 function toast(text) {
   let el = document.querySelector('#shell-status');
   if (!el) { el = document.createElement('div'); el.id = 'shell-status'; el.className = 'toast'; el.setAttribute('role', 'status'); document.body.append(el); }
-  el.textContent = text; el.classList.add('on'); clearTimeout(el._timer);
+  const clean = sanitizeUserText(text, '');
+  el.textContent = clean || mapUserError(text, { lang: language(document), fallbackZh: '当前功能暂未连接或尚未就绪，请稍后再试。', fallbackEn: 'This feature is not connected or ready yet. Please try again later.' });
+  el.classList.add('on'); clearTimeout(el._timer);
   el._timer = setTimeout(() => el.classList.remove('on'), 4500);
 }
 function toastError(error, fallbackZh, fallbackEn) {
@@ -174,8 +178,10 @@ try {
     if (stopped) return;
     const id=demand;retire();if(id)void open(id);
   });
+  openingSplash?.markReady?.();
   runtime.ctx.emit('shell:ready', { mounted: [...runtime.mounted] });
 } catch (error) {
+  openingSplash?.fail?.();
   if (error.code !== 'RUNTIME_DISPOSED') {
   overview.status('unavailable');
   const failure = document.createElement('p'); failure.className='ro'; failure.setAttribute('role','alert'); failure.textContent=shellText('unavailable'); root.querySelector('#thread').replaceChildren(failure);

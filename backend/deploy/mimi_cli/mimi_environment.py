@@ -46,6 +46,12 @@ MTS1_MAX_CAPABILITIES = frozenset({"shell", "files"})
 
 VALID_OS = frozenset({"darwin", "linux"})
 VALID_ARCH = frozenset({"arm64", "x86_64"})
+VALID_SECURITY_TIERS = frozenset({
+    "MAC_LOCAL_CONFIDENTIAL",
+    "GENERIC_VPS",
+    "HARDWARE_CVM",
+    "UNVERIFIED",
+})
 CANONICAL_CAPABILITIES = ("shell", "files", "browser", "gui")
 VALID_CAPABILITIES = frozenset(CANONICAL_CAPABILITIES)
 
@@ -163,13 +169,18 @@ def audit_environment_isolation(
     violations: list[str] = []
 
     no_host_home_mount = True
+    sensitive_home_tokens = ("/.ssh", "/.codex", "/.aws", "/.hermes", "/.mimi", "/.gnupg", "/library/keychains")
     if kind in ("vm", "sandbox"):
         for raw_m in observed_mounts:
             m_str = str(raw_m).strip()
             if not m_str:
                 continue
             src = m_str.split(":", 1)[0].strip()
-            if src in ("/Users", "/home", resolved_home) or (
+            low_src = src.lower()
+            if any(tok in low_src for tok in sensitive_home_tokens):
+                no_host_home_mount = False
+                violations.append(f"sensitive_host_path_mounted:{src}")
+            elif src in ("/Users", "/home", resolved_home) or (
                 resolved_home.startswith("/Users/") and src.startswith(resolved_home)
                 and not src.startswith(ws) and not src.startswith(ho)
             ):
@@ -311,6 +322,8 @@ class EnvironmentBinding:
     updated_at: float = field(default_factory=time.time)
     lease_expires_at: float | None = None
     last_error: str | None = None
+    security_tier: str = "UNVERIFIED"
+    security_evidence: dict[str, Any] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -322,6 +335,16 @@ class EnvironmentBinding:
             provider=self.provider,
             capabilities=self.capabilities,
         )
+        if self.security_tier not in VALID_SECURITY_TIERS:
+            raise ValueError(
+                f"Invalid security_tier {self.security_tier!r}; "
+                f"expected one of {sorted(VALID_SECURITY_TIERS)}"
+            )
+        if self.security_tier == "HARDWARE_CVM" and (self.os == "darwin" or self.provider == "macos-host"):
+            raise EnvironmentIsolationError(
+                "macOS host or Apple Virtualization cannot claim HARDWARE_CVM (SNP/TDX)",
+                environment_id=self.environment_id,
+            )
         if not isinstance(self.environment_id, str) or not _ENV_ID_RE.match(self.environment_id):
             raise ValueError(f"Invalid environment_id: {self.environment_id!r}")
         expected_prefix = f"env:{self.kind}:"
@@ -383,6 +406,8 @@ class EnvironmentBinding:
             "updated_at": self.updated_at,
             "lease_expires_at": self.lease_expires_at,
             "last_error": self.last_error,
+            "security_tier": self.security_tier,
+            "security_evidence": dict(self.security_evidence),
             "metadata": dict(self.metadata),
         })
         return payload
@@ -428,6 +453,8 @@ class EnvironmentBinding:
                 None if data.get("lease_expires_at") is None else float(data["lease_expires_at"])
             ),
             last_error=data.get("last_error"),
+            security_tier=str(data.get("security_tier") or "UNVERIFIED"),
+            security_evidence=dict(data.get("security_evidence") or {}),
             metadata=dict(data.get("metadata") or {}),
         )
 
@@ -1307,3 +1334,26 @@ class EnvironmentRegistry:
                     details=report,
                 )
             return report
+
+    def attach_security_evidence(
+        self,
+        environment_id: str,
+        *,
+        security_tier: str,
+        evidence: Mapping[str, Any],
+    ) -> EnvironmentBinding:
+        """Persist verified MC01/MC06 security tier & evidence without silently upgrading Mac to CVM."""
+        if security_tier not in VALID_SECURITY_TIERS:
+            raise ValueError(f"Invalid security_tier {security_tier!r}")
+        with self._lock:
+            binding = self._require(environment_id)
+            if security_tier == "HARDWARE_CVM" and (binding.os == "darwin" or binding.provider == "macos-host"):
+                raise EnvironmentIsolationError(
+                    "macOS host or Apple Virtualization cannot claim HARDWARE_CVM (SNP/TDX)",
+                    environment_id=environment_id,
+                )
+            binding.security_tier = security_tier
+            binding.security_evidence = dict(evidence)
+            binding.updated_at = time.time()
+            self._persist()
+            return self._clone(binding)

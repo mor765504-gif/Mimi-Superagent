@@ -1060,3 +1060,45 @@ class MimiVault:
         for secret_val in literals:
             if secret_val and secret_val in serialized:
                 raise PluginContractError("E_GRANT_DENIED", "Payload contains a vault-protected raw secret")
+
+    def get_or_create_workspace_kek(
+        self,
+        *,
+        profile_id: str,
+        workspace_id: str,
+        service_name: str = "ai.mimi.workspace.kek",
+    ) -> bytes:
+        """Load or create a 32-byte workspace KEK in the Vault's KeychainBackend."""
+        pid = self._validate_nonempty(profile_id, "profile_id")
+        wid = self._validate_nonempty(workspace_id, "workspace_id")
+        account = f"{pid}:{wid}"
+        with self._lock:
+            return self._backend.get_or_create_master_key(service_name, account)
+
+    def load_workspace_kek(
+        self,
+        *,
+        profile_id: str,
+        workspace_id: str,
+        service_name: str = "ai.mimi.workspace.kek",
+    ) -> bytes | None:
+        """Load an existing 32-byte workspace KEK from the Vault's KeychainBackend."""
+        pid = self._validate_nonempty(profile_id, "profile_id")
+        wid = self._validate_nonempty(workspace_id, "workspace_id")
+        account = f"{pid}:{wid}"
+        with self._lock:
+            return self._backend.load_master_key(service_name, account)
+
+    def delete_workspace_kek(
+        self,
+        *,
+        profile_id: str,
+        workspace_id: str,
+        service_name: str = "ai.mimi.workspace.kek",
+    ) -> None:
+        """Delete a workspace KEK from the Vault's KeychainBackend."""
+        pid = self._validate_nonempty(profile_id, "profile_id")
+        wid = self._validate_nonempty(workspace_id, "workspace_id")
+        account = f"{pid}:{wid}"
+        with self._lock:
+            self._backend.delete_master_key(service_name, account)

@@ -48,6 +48,27 @@ export function turnErrorForSession(ctx, sessionId) {
   const s = state(ctx);
   return (s && sessionId ? s.turnErrors.get(sessionId) : null) || null;
 }
+export function unreadCountForSession(ctx, sessionId) {
+  const s = state(ctx);
+  return (s && sessionId ? s.unreadCounts.get(sessionId) : 0) || 0;
+}
+export function handoffsForSession(ctx, sessionId) {
+  const s = state(ctx);
+  return (s && sessionId ? s.handoffInbox.get(sessionId) : null) || [];
+}
+export function windowFlagsForSession(ctx, sessionId) {
+  const s = state(ctx);
+  return (s && sessionId ? s.windowFlags.get(sessionId) : null) || {muted:false,dnd:false,stop_forwarding:false};
+}
+export function parseMentions(text) {
+  if (typeof text !== 'string' || !text) return [];
+  const out = [];
+  const seen = new Set();
+  for (const m of text.matchAll(/(?<!\S)@([A-Za-z0-9._:/-]+)/g)) {
+    if (m[1] && !seen.has(m[1])) { seen.add(m[1]); out.push(m[1]); }
+  }
+  return out;
+}
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const english = () => globalThis.document?.documentElement?.lang?.startsWith('en');
 const words = (zh, en) => english() ? en : zh;
@@ -1106,7 +1127,7 @@ export default {
   if(!ctx.fixture){ctx.prototype.set('GROUPS',[]);ctx.prototype.set('SIDES',[]);ctx.prototype.call('renderList');}
   const style=ctx.root.ownerDocument?.createElement?.('style');
   if(style){style.textContent=`[data-chat-tool-activity]{font-size:13px;white-space:normal;max-width:100%;color:var(--ink-2)}[data-chat-tool-activity] summary{cursor:pointer;font-weight:600}[data-chat-tool-activity] pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;font:inherit;margin:4px 0 8px}${FALLBACK_ACTIVITY_CSS}${COMPOSER_CONTROL_CSS}`;ctx.root.ownerDocument.head?.append(style);}
-  const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),mappingStatus:'loading',sessionList:[],initialPending:true,selectionGeneration:0,publishingSelection:null,pendingSeatOpen:null,restoreFlight:null,outgoing:new Map(),queuedIncoming:new Map(),stagedAttachments:new Map(),composerObjects:new Map(),dismissedControls:new Map(),turnModes:new Map(),turnErrors:new Map(),followupDedupe:new Map(),followupHadObjects:new Map(),genuiPort:null,feedbackQueue:createFeedbackTurnQueue(),disposed:false};mounted.set(ctx,s);mounted.set(mountKey(ctx),s);
+  const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),mappingStatus:'loading',sessionList:[],initialPending:true,selectionGeneration:0,publishingSelection:null,pendingSeatOpen:null,restoreFlight:null,outgoing:new Map(),queuedIncoming:new Map(),stagedAttachments:new Map(),composerObjects:new Map(),dismissedControls:new Map(),turnModes:new Map(),turnErrors:new Map(),followupDedupe:new Map(),followupHadObjects:new Map(),unreadCounts:new Map(),handoffInbox:new Map(),windowFlags:new Map(),genuiPort:null,feedbackQueue:createFeedbackTurnQueue(),disposed:false};mounted.set(ctx,s);mounted.set(mountKey(ctx),s);
   s.presentMaterials=createMaterialPresentation(ctx);
   s.draftStore=createDrafts(ctx.root.ownerDocument?.defaultView?.sessionStorage,ctx.auth);
   const safely=fn=>Promise.resolve().then(fn).catch(e=>{ctx.ui.toast(e.message);ctx.emit('chat:error',{error:e});});
@@ -1208,7 +1229,8 @@ export default {
   };
   const off=[ctx.on('shell:before-render-thread',detail=>{s.shellHook=true;const b=s.bindings.get(detail.view);if(!b){s.activityPanel.clearAll();s.composerControl.sync(null);ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();return;}detail.handled=true;const previous=s.drawing;s.drawing=true;try{project(ctx,s.sender.get(b.session_id),true);}finally{s.drawing=previous;}}),
    ctx.on('shell:render-thread',({view,handled})=>{const b=s.bindings.get(view);if(b && !handled)project(ctx,s.sender.get(b.session_id),true);else if(!b){s.activityPanel.clearAll();s.composerControl.sync(null);emptyComposer(ctx);}}),
-   ctx.on('shell:view',({id})=>{const samePendingSeat=s.pendingSeatOpen?.seat_id===id && s.pendingSeatOpen.generation===s.selectionGeneration;if(s.publishingSelection===null && !samePendingSeat)explicitSelection(ctx);edited();s.composerSession=null;input(ctx).value='';composerTarget(ctx,id);const b=s.bindings.get(id);if(b){activateDraft(ctx,id);project(ctx,s.sender.get(b.session_id),true);}else{s.activityPanel.clearAll();s.composerControl.sync(null);}}),
+   ctx.on('shell:view',({id})=>{const samePendingSeat=s.pendingSeatOpen?.seat_id===id && s.pendingSeatOpen.generation===s.selectionGeneration;if(s.publishingSelection===null && !samePendingSeat)explicitSelection(ctx);edited();s.composerSession=null;input(ctx).value='';composerTarget(ctx,id);const b=s.bindings.get(id);if(b){const sid=s.sender.get(b.session_id).session_id;s.unreadCounts.set(sid,0);ctx.emit('chat:unread-changed',{session_id:sid,unread_count:0});activateDraft(ctx,id);project(ctx,s.sender.get(b.session_id),true);}else{s.activityPanel.clearAll();s.composerControl.sync(null);}}),
+   ctx.on('collab:handoff-received',p=>{const sid=p?.target_session_id||p?.session_id;if(!sid)return;const list=s.handoffInbox.get(sid)||[];if(!list.some(x=>x.delivery_id&&x.delivery_id===p.delivery_id)){s.handoffInbox.set(sid,[...list,p]);const flags=s.windowFlags.get(sid)||{};const activeSid=activeBindingSessionId(ctx);if(activeSid!==sid&&!flags.muted&&!flags.dnd){const next=(s.unreadCounts.get(sid)||0)+1;s.unreadCounts.set(sid,next);ctx.emit('chat:unread-changed',{session_id:sid,unread_count:next});}}}),
    ctx.on('org:seat-open',p=>void safely(()=>openSeat(p,ctx))),
    ctx.on('chat:bind',p=>{const generation=explicitSelection(ctx);void safely(()=>bind(ctx,p.view,p.session_id,p.seat_id,generation));}),
    ctx.on('groups:changed',({items,status='ready'})=>{s.mappingStatus=status;if(status!=='ready')return;s.groups=new Map(items.map(x=>[x.resource_id,x]));for(const item of items)s.bindings.set(item.resource_id,{session_id:item.session_id});if(s.booted && s.initialPending)void safely(()=>restoreSelection(ctx));}),
@@ -1470,6 +1492,81 @@ export default {
    const s=state(ctx);if(s.mappingStatus!=='ready'){try{await ctx.dispatch('groups:refresh');}catch(error){ctx.ui.toast(error.message);}}const list=await s.sender.api.list();s.sessionList=list.data || [];
    const el=p.element || ctx.root.querySelector('[data-act="mention-menu"]');
    ctx.prototype.call('openMenu',el,`<h6>${words('会话','Sessions')}</h6>`+s.sessionList.map(x=>`<button role="menuitem" data-act="chat:open" data-id="${esc(x.id)}">${esc([...s.groups.values()].find(item=>item.session_id===x.id)?.name || x.title || x.id)}</button>`).join('')+(s.mappingStatus!=='ready'?`<button data-act="groups:refresh">${words('重试群与侧聊读取','Retry group and side chat history')}</button>`:'')+`<button data-act="chat:new">${words('新会话','New session')}</button>`);
+  },
+  'chat:handoff':async(p={},ctx)=>{
+   const sourceSid=p.source_session_id || activeBindingSessionId(ctx);
+   if(!sourceSid)throw chatError('SESSION_REQUIRED',words('请先选择真实会话','Select a session first'));
+   const res=await ctx.http(`${CHAT_BASE}/handoffs`,{method:'POST',body:{...p,source_session_id:sourceSid}});
+   ctx.emit('chat:handoff-sent',res);
+   return res;
+  },
+  'chat:inbox':async(p={},ctx)=>{
+   const s=state(ctx), sid=p.session_id || activeBindingSessionId(ctx);
+   if(!sid)throw chatError('SESSION_REQUIRED',words('请先选择真实会话','Select a session first'));
+   const q=new URLSearchParams();
+   if(p.window_id)q.set('window_id',p.window_id);
+   if(p.group_id)q.set('group_id',p.group_id);
+   const suffix=q.toString()?`?${q.toString()}`:'';
+   const res=await ctx.http(`${CHAT_BASE}/sessions/${encodeURIComponent(sid)}/inbox${suffix}`);
+   s.handoffInbox.set(sid,Array.isArray(res?.items)?res.items:[]);
+   const flags=s.windowFlags.get(sid)||{};
+   const count=(flags.muted||flags.dnd)?0:(res?.unread_count??0);
+   s.unreadCounts.set(sid,count);
+   ctx.emit('chat:inbox-synced',{session_id:sid,items:s.handoffInbox.get(sid),unread_count:count});
+   ctx.emit('chat:unread-changed',{session_id:sid,unread_count:count});
+   return res;
+  },
+  'chat:mark-read':async(p={},ctx)=>{
+   const s=state(ctx), sid=p.session_id || activeBindingSessionId(ctx);
+   if(!sid)throw chatError('SESSION_REQUIRED',words('请先选择真实会话','Select a session first'));
+   s.unreadCounts.set(sid,0);
+   ctx.emit('chat:unread-changed',{session_id:sid,unread_count:0});
+   if(p.remote===false)return {session_id:sid,unread_count:0};
+   return ctx.http(`${CHAT_BASE}/sessions/${encodeURIComponent(sid)}/read`,{method:'POST',body:{...(p.window_id?{window_id:p.window_id}:{}),...(p.up_to_seq!=null?{up_to_seq:p.up_to_seq}:{})}});
+  },
+  'chat:window-flags':async(p={},ctx)=>{
+   const s=state(ctx), sid=p.session_id || activeBindingSessionId(ctx), wid=p.window_id || sid;
+   if(!wid)throw chatError('SESSION_REQUIRED',words('请先选择真实会话','Select a session first'));
+   const body={};
+   for(const k of ['muted','dnd','stop_forwarding','steer_supported']){
+    if(p[k]!==undefined)body[k]=p[k];
+   }
+   const prev=s.windowFlags.get(sid)||{};
+   const next={...prev,...body};
+   if(sid)s.windowFlags.set(sid,next);
+   ctx.emit('chat:window-flags-changed',{session_id:sid,window_id:wid,flags:next});
+   if(p.remote===false)return {window:{window_id:wid,...next}};
+   return ctx.http(`${CHAT_BASE}/windows/${encodeURIComponent(wid)}/flags`,{method:'PATCH',body});
+  },
+  'chat:revise-requirement':async(p={},ctx)=>{
+   const sid=p.source_session_id || activeBindingSessionId(ctx);
+   if(!sid)throw chatError('SESSION_REQUIRED',words('请先选择真实会话','Select a session first'));
+   const res=await ctx.http(`${CHAT_BASE}/requirements/revise`,{method:'POST',body:{...p,source_session_id:sid}});
+   ctx.emit('chat:requirement-revised',res);
+   return res;
+  },
+  'chat:jump-source':async(p={},ctx)=>{
+   const jump=p.source_jump || p;
+   const targetSid=jump.source_session_id || jump.session_id;
+   if(!targetSid)throw chatError('SESSION_REQUIRED',words('缺少来源会话标识','Source session_id is required'));
+   const s=state(ctx);
+   const view=jump.source_group_id || (s.profileMode && s.sessionList.find(row=>row.id===targetSid)?.bot_id);
+   let opened;
+   if(view){
+    const generation=explicitSelection(ctx);
+    const x=await bind(ctx,view,targetSid,null,generation);
+    if(x && publishView(ctx,view,generation))project(ctx,x,true);
+    opened=x;
+   }else{
+    opened=await selectConversation(ctx,targetSid);
+   }
+   ctx.emit('chat:source-jumped',{
+    source_session_id:targetSid,
+    source_group_id:jump.source_group_id||null,
+    source_window_id:jump.source_window_id||null,
+    source_message_id:jump.source_message_id||null,
+   });
+   return opened;
   }
  }
 };

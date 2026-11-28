@@ -42,7 +42,13 @@
         "chat:restore-selection",
         "chat:open",
         "chat:new",
-        "chat:sessions"
+        "chat:sessions",
+        "chat:handoff",
+        "chat:inbox",
+        "chat:mark-read",
+        "chat:window-flags",
+        "chat:revise-requirement",
+        "chat:jump-source"
       ],
       "views": [
         "view:mimi",
@@ -71,7 +77,12 @@
         "member",
         "fork-side",
         "groups:retry",
-        "groups:refresh"
+        "groups:refresh",
+        "groups:set-flags",
+        "groups:discuss",
+        "groups:handoff",
+        "groups:inbox",
+        "groups:jump-source"
       ],
       "views": [
         "view:group",

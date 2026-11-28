@@ -63,6 +63,14 @@ export const V17M_EXTENSION_TAGS = freeze({
  Point:{p:{label:'s',x:'s',name:'s',value:'n',y:'n',tone:['plain','ok','warn']}},
 });
 
-export const GU_EXTENDED_CAT = freeze({ ...GU_CAT, ...V17M_EXTENSION_TAGS });
+import {
+  COMMERCE_PAYMENT_EXTENSION_VERSION,
+  COMMERCE_PAYMENT_TAGS,
+} from './templates/commerce-payment.js';
+
+export const V18_COMMERCE_EXTENSION_VERSION = COMMERCE_PAYMENT_EXTENSION_VERSION;
+export const V18_COMMERCE_TAGS = COMMERCE_PAYMENT_TAGS;
+
+export const GU_EXTENDED_CAT = freeze({ ...GU_CAT, ...V17M_EXTENSION_TAGS, ...V18_COMMERCE_TAGS });
 // Derived alias for consumers expecting a catalog default export.
 export default GU_CAT;

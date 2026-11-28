@@ -1,7 +1,65 @@
 import AppKit
+import CryptoKit
+import Security
 import WebKit
 import Darwin
 import UserNotifications
+
+enum DeviceAttestationHook {
+    static func capabilityStatus() -> [String: Any] {
+        let seAvailable = SecureEnclave.isAvailable
+        var hasAppIdEntitlement = false
+        var appIdentifier: String? = nil
+        var selfCode: SecCode?
+        if SecCodeCopySelf(SecCSFlags(), &selfCode) == errSecSuccess, let code = selfCode {
+            var staticCode: SecStaticCode?
+            if SecCodeCopyStaticCode(code, SecCSFlags(), &staticCode) == errSecSuccess, let sCode = staticCode {
+                var infoRef: CFDictionary?
+                if SecCodeCopySigningInformation(sCode, SecCSFlags(rawValue: kSecCSSigningInformation), &infoRef) == errSecSuccess,
+                   let info = infoRef as? [String: Any],
+                   let ents = info[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
+                   let appId = ents["com.apple.application-identifier"] as? String, !appId.isEmpty {
+                    hasAppIdEntitlement = true
+                    appIdentifier = appId
+                }
+            }
+        }
+        let hardwareBacked = seAvailable && hasAppIdEntitlement
+        let status = hardwareBacked ? "secure_enclave_entitled" : (seAvailable ? "keychain_software_fallback_no_app_id_entitlement" : "keychain_software_fallback")
+        return [
+            "secure_enclave_available": seAvailable,
+            "app_id_entitled": hasAppIdEntitlement,
+            "app_identifier": appIdentifier ?? "",
+            "hardware_attested_storage": hardwareBacked,
+            "status": status
+        ]
+    }
+
+    static func signChallenge(_ challengePayload: String) -> [String: Any]? {
+        let cap = capabilityStatus()
+        let hardwareBacked = (cap["hardware_attested_storage"] as? Bool) == true
+        let data = Data(challengePayload.utf8)
+        if hardwareBacked, let seKey = try? SecureEnclave.P256.Signing.PrivateKey() {
+            guard let sig = try? seKey.signature(for: data) else { return nil }
+            return [
+                "algorithm": "ecdsa-p256",
+                "key_backing": "secure_enclave",
+                "hardware_attested": true,
+                "public_key_x963_b64": seKey.publicKey.x963Representation.base64EncodedString(),
+                "signature_der_b64": sig.derRepresentation.base64EncodedString()
+            ]
+        }
+        let softKey = P256.Signing.PrivateKey()
+        guard let sig = try? softKey.signature(for: data) else { return nil }
+        return [
+            "algorithm": "ecdsa-p256",
+            "key_backing": "keychain_software_fallback",
+            "hardware_attested": false,
+            "public_key_x963_b64": softKey.publicKey.x963Representation.base64EncodedString(),
+            "signature_der_b64": sig.derRepresentation.base64EncodedString()
+        ]
+    }
+}
 
 final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, URLSessionTaskDelegate {
     var window: NSWindow!
@@ -38,6 +96,9 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             },
             openManualFallback(url = '') {
               window.webkit?.messageHandlers?.mimiHost?.postMessage({op:'manual_fallback', url:String(url || '').slice(0, 256)});
+            },
+            probeDeviceAttestation() {
+              window.webkit?.messageHandlers?.mimiHost?.postMessage({op:'device_capabilities'});
             }
           });
         })();
@@ -89,6 +150,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
                 activateMimiBrowser()
             } else if op == "manual_fallback", let raw = body["url"], let url = URL(string: raw) {
                 handleMimiScheme(url)
+            } else if op == "device_capabilities" {
+                let status = DeviceAttestationHook.capabilityStatus()
+                if let jsonData = try? JSONSerialization.data(withJSONObject: status),
+                   let jsonText = String(data: jsonData, encoding: .utf8) {
+                    DispatchQueue.main.async {
+                        self.web.evaluateJavaScript("window.__mimiDeviceCapabilities = \(jsonText);")
+                    }
+                }
             }
             return
         }
@@ -445,6 +514,15 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         panel.canChooseDirectories = parameters.allowsDirectories; panel.canChooseFiles = !parameters.allowsDirectories
         panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.urls : nil) }
     }
+}
+if CommandLine.arguments.contains("--probe-mac-confidential") {
+    let status = DeviceAttestationHook.capabilityStatus()
+    if let data = try? JSONSerialization.data(withJSONObject: status, options: [.sortedKeys]),
+       let text = String(data: data, encoding: .utf8) {
+        print(text)
+        exit(0)
+    }
+    exit(1)
 }
 if CommandLine.arguments.contains("--verify-local-login") {
     let verifier = App(); let semaphore = DispatchSemaphore(value: 0); var result = false

@@ -1,5 +1,7 @@
 # WORK_PACKAGES · 32席准入、写集与依赖
 
+> **下一阶段实际启动：** [EXECUTION_HANDOFF](EXECUTION_HANDOFF.md) 统一0级指令、#481/#482三方合流、既有32席滚动分工、全量增量合同、原失败复验及双仓交付。已有效主控移交直接继承；本说明不创建第二权威或宣称实施完成。
+
 预置静态合同 / NOT_RUN。席位名称、总目标服从 [MASTER_CONTROL](MASTER_CONTROL.md)；启动方式见 [START](START.md)。1 T0 + 24 W + 3 E + 4 T 是同一工程的逻辑责任分工。表中路径是固定 V17R 已知接缝与建议责任边界，不是允许修改整个目录的 grant。T0 在实际 checkout 内核对 producer/consumer，冻结每个 attempt 的精确文件级 write set、版本、接口和测试；新增文件由对应 owner 明确登记。公共文件一时只有一个 owner；没有全局等待锁。若实际源码/接口与表不一致，先对账，按当前事实微调写集及依赖，不复制旧文件覆盖新实现。
 
 ## 1. 共享接口冻结点

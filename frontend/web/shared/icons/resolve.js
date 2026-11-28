@@ -1,46 +1,63 @@
-// SEAM-UI / UI01: Static Brand & System Icon Resolver
-// Strict 4-tier resolution priority, zero eager network fetches, strict SVG/URL sanitization.
+// IC01-IC03: Unified Icon Registry & Sanitized Resolver
+// Strict 4-tier resolution priority, zero eager network fetches, strict SVG/URL sanitization,
+// and honest brandHit vs genericFallback telemetry (never inflates brandHit on fallback).
+
+import {
+  sanitizeSvgMarkup,
+  validateMcpIconEntry,
+  validateCachedFavicon,
+  escAttr,
+} from './sanitize.js';
+
+export { sanitizeSvgMarkup };
 
 const LOBE_COMMIT = '05260484d9f4de68f90cc87a634ae68fa4043efd';
 const THESVG_COMMIT = '926287a24607a7e814514e2b99dc6742551a3cf1';
 const LUCIDE_COMMIT = 'd912cb423d7822204e40ecd9f1d043c870fb8676';
 
-const BRAND_REGISTRY = Object.freeze({
+export const BRAND_REGISTRY = Object.freeze({
   // AI Providers, Models & External Agents (Lobe Icons)
-  deepseek: { file: 'deepseek.svg', label: 'DeepSeek', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
-  openrouter: { file: 'openrouter.svg', label: 'OpenRouter', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
-  openai: { file: 'openai.svg', label: 'OpenAI', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT', monochrome: true },
-  anthropic: { file: 'anthropic.svg', label: 'Anthropic', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT', monochrome: true },
-  claude: { file: 'claude.svg', label: 'Claude', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
-  claudecode: { file: 'claudecode.svg', label: 'Claude Code', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
-  google: { file: 'google.svg', label: 'Google', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
-  gemini: { file: 'gemini.svg', label: 'Gemini', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
-  geminicli: { file: 'geminicli.svg', label: 'Gemini CLI', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
-  qwen: { file: 'qwen.svg', label: 'Qwen', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
-  bailian: { file: 'bailian.svg', label: 'Bailian', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
-  kimi: { file: 'kimi.svg', label: 'Kimi', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
+  deepseek: { file: 'deepseek.svg', label: 'DeepSeek', kind: 'model', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
+  openrouter: { file: 'openrouter.svg', label: 'OpenRouter', kind: 'model', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
+  openai: { file: 'openai.svg', label: 'OpenAI', kind: 'model', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT', monochrome: true },
+  anthropic: { file: 'anthropic.svg', label: 'Anthropic', kind: 'model', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT', monochrome: true },
+  claude: { file: 'claude.svg', label: 'Claude', kind: 'model', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
+  claudecode: { file: 'claudecode.svg', label: 'Claude Code', kind: 'agent', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
+  google: { file: 'google.svg', label: 'Google', kind: 'service', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
+  gemini: { file: 'gemini.svg', label: 'Gemini', kind: 'model', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
+  geminicli: { file: 'geminicli.svg', label: 'Gemini CLI', kind: 'agent', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
+  qwen: { file: 'qwen.svg', label: 'Qwen', kind: 'model', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
+  bailian: { file: 'bailian.svg', label: 'Bailian', kind: 'cloud', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
+  kimi: { file: 'kimi.svg', label: 'Kimi', kind: 'model', upstream: 'lobehub/lobe-icons', commit: LOBE_COMMIT, license: 'MIT' },
 
-  // MCP, Apps & Service Brands (TheSVG + compliant CN local marks)
-  bilibili: { file: 'bilibili.svg', label: 'Bilibili', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
-  gmail: { file: 'gmail.svg', label: 'Gmail', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
-  calendar: { file: 'calendar.svg', label: 'Google Calendar', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
-  github: { file: 'github.svg', label: 'GitHub', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT', monochrome: true },
-  youtube: { file: 'youtube.svg', label: 'YouTube', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
-  zotero: { file: 'zotero.svg', label: 'Zotero', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
-  feishu: { file: 'feishu.svg', label: 'Feishu / Lark', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
-  tencent_cos: { file: 'tencent_cos.svg', label: 'Tencent COS', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
-  tencent: { file: 'tencent.svg', label: 'Tencent', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
-  douyin: { file: 'douyin.svg', label: 'Douyin', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
-  wecom: { file: 'wecom.svg', label: 'WeCom (Tencent)', upstream: 'local_cn_fallback', commit: 'local', license: 'Apache-2.0' },
-  tencent_docs: { file: 'tencent_docs.svg', label: 'Tencent Docs', upstream: 'local_cn_fallback', commit: 'local', license: 'Apache-2.0' },
+  // MCP, Apps, Cloud & Service Brands (TheSVG + compliant CN local marks)
+  bilibili: { file: 'bilibili.svg', label: 'Bilibili', kind: 'service', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
+  gmail: { file: 'gmail.svg', label: 'Gmail', kind: 'service', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
+  calendar: { file: 'calendar.svg', label: 'Google Calendar', kind: 'service', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
+  github: { file: 'github.svg', label: 'GitHub', kind: 'service', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT', monochrome: true },
+  youtube: { file: 'youtube.svg', label: 'YouTube', kind: 'service', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
+  zotero: { file: 'zotero.svg', label: 'Zotero', kind: 'service', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
+  feishu: { file: 'feishu.svg', label: 'Feishu / Lark', kind: 'service', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
+  tencent_cos: { file: 'tencent_cos.svg', label: 'Tencent COS', kind: 'cloud', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
+  tencent: { file: 'tencent.svg', label: 'Tencent', kind: 'cloud', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
+  douyin: { file: 'douyin.svg', label: 'Douyin', kind: 'service', upstream: 'glincker/thesvg', commit: THESVG_COMMIT, license: 'MIT' },
+  wecom: { file: 'wecom.svg', label: 'WeCom (Tencent)', kind: 'service', upstream: 'local_cn_fallback', commit: 'local', license: 'Apache-2.0' },
+  tencent_docs: { file: 'tencent_docs.svg', label: 'Tencent Docs', kind: 'service', upstream: 'local_cn_fallback', commit: 'local', license: 'Apache-2.0' },
 });
 
-const BRAND_ALIASES = Object.freeze({
+export const BRAND_ALIASES = Object.freeze({
   'claude-code': 'claudecode',
   claude_code: 'claudecode',
   'gemini-cli': 'geminicli',
   gemini_cli: 'geminicli',
   codex: 'openai',
+  'gpt-4': 'openai',
+  'gpt-5': 'openai',
+  'gpt-6': 'openai',
+  chatgpt: 'openai',
+  opus: 'anthropic',
+  haiku: 'anthropic',
+  sonnet: 'anthropic',
   'google-calendar': 'calendar',
   google_calendar: 'calendar',
   lark: 'feishu',
@@ -52,9 +69,12 @@ const BRAND_ALIASES = Object.freeze({
   'deepseek-flash': 'deepseek',
   'deepseek-chat': 'deepseek',
   'deepseek-reasoner': 'deepseek',
+  'qwen-plus': 'qwen',
+  'qwen-max': 'qwen',
+  moonshot: 'kimi',
 });
 
-const SYSTEM_REGISTRY = Object.freeze({
+export const SYSTEM_REGISTRY = Object.freeze({
   messaging: 'messaging.svg',
   docs: 'docs.svg',
   storage: 'storage.svg',
@@ -85,134 +105,60 @@ const SYSTEM_REGISTRY = Object.freeze({
   task_recovery: 'clock.svg',
   check: 'check.svg',
   clock: 'clock.svg',
+  // Roles
+  coordinator: 'agent.svg',
+  worker: 'code.svg',
+  reviewer: 'check.svg',
+  auditor: 'auth.svg',
+  finance: 'docs.svg',
+  law: 'docs.svg',
+  security: 'auth.svg',
+  ops: 'tool.svg',
+  // Cloud & payment providers without dedicated local brand SVGs fall back honestly
+  cloudflare: 'globe.svg',
+  netlify: 'globe.svg',
+  vercel: 'globe.svg',
+  aws: 'storage.svg',
+  gcp: 'storage.svg',
+  azure: 'storage.svg',
+  cloud: 'storage.svg',
+  stripe: 'auth.svg',
+  alipay: 'auth.svg',
+  wechat_pay: 'auth.svg',
+  apple_pay: 'auth.svg',
+  payment: 'auth.svg',
+  commerce: 'auth.svg',
   generic: 'generic.svg',
 });
 
-const UNSAFE_SVG_PATTERN = /<\s*(script|foreignObject|iframe|object|embed|link|meta)\b|\son[a-z0-9_-]+\s*=|javascript:|data\s*:\s*text\/html|expression\s*\(|<\s*(?:use|image)\b[^>]*(?:https?:|\/\/)/i;
+const resolutionStats = {
+  total: 0,
+  brandHits: 0,
+  genericFallbacks: 0,
+};
 
-function escAttr(v) {
-  return String(v ?? '').replace(/[&<>"']/g, c => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
+export function getIconResolutionStats() {
+  return { ...resolutionStats };
+}
+
+export function resetIconResolutionStats() {
+  resolutionStats.total = 0;
+  resolutionStats.brandHits = 0;
+  resolutionStats.genericFallbacks = 0;
 }
 
 function normalizeId(raw) {
   const s = String(raw || '').trim().toLowerCase();
   if (!s) return '';
-  return BRAND_ALIASES[s] || s;
-}
-
-/**
- * Strictly sanitize SVG markup by stripping dangerous elements, event handlers,
- * javascript:/data:text/html URIs, and external references.
- * Returns empty string if no valid <svg> root remains.
- */
-export function sanitizeSvgMarkup(svgText) {
-  if (typeof svgText !== 'string' || !svgText.trim()) return '';
-  let s = svgText
-    .replace(/<\?xml[\s\S]*?\?>/gi, '')
-    .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '');
-
-  s = s.replace(/<\s*(script|foreignObject|iframe|object|embed|link|meta)\b[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
-  s = s.replace(/<\s*(script|foreignObject|iframe|object|embed|link|meta)\b[^>]*\/?>/gi, '');
-  s = s.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  s = s.replace(/\s+(?:xlink:)?(?:href|src)\s*=\s*(["'])\s*(?:javascript:|data\s*:\s*text\/html|vbscript:|https?:|\/\/)[^"']*\1/gi, '');
-  s = s.replace(/<\s*(use|image)\b[^>]*(?:https?:|\/\/|javascript:|data\s*:\s*text\/html)[^>]*\/?>/gi, '');
-
-  const match = s.match(/<svg\b[\s\S]*?<\/svg>/i);
-  if (!match) return '';
-  return match[0].trim();
-}
-
-function decodeSvgDataUri(uri) {
-  const m = String(uri).match(/^data:image\/svg\+xml(?:;(charset=[^;,]+|base64))*,([\s\S]*)$/i);
-  if (!m) return null;
-  const isBase64 = /;base64/i.test(uri.split(',')[0]);
-  const payload = m[2] || '';
-  try {
-    if (isBase64) {
-      if (typeof atob === 'function') return atob(payload);
-      if (typeof Buffer !== 'undefined') return Buffer.from(payload, 'base64').toString('utf-8');
-      return null;
-    }
-    return decodeURIComponent(payload);
-  } catch {
-    return null;
-  }
-}
-
-function isSafeHttpUrl(rawUrl, { allowCredentials = false } = {}) {
-  try {
-    const parsed = new URL(String(rawUrl));
-    if (parsed.protocol !== 'https:') return false;
-    if (!allowCredentials && (parsed.username || parsed.password)) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function validateMcpIconEntry(entry, { allowRemote = false } = {}) {
-  if (!entry) return null;
-  if (typeof entry === 'string') {
-    const trimmed = entry.trim();
-    if (trimmed.startsWith('<')) {
-      if (UNSAFE_SVG_PATTERN.test(trimmed)) return null;
-      const clean = sanitizeSvgMarkup(trimmed);
-      return clean ? { inlineSvg: clean, src: null } : null;
-    }
-    entry = { src: trimmed };
-  }
-  if (typeof entry !== 'object') return null;
-
-  const rawSvg = typeof entry.svg === 'string' ? entry.svg : typeof entry.inlineSvg === 'string' ? entry.inlineSvg : null;
-  if (rawSvg) {
-    if (UNSAFE_SVG_PATTERN.test(rawSvg)) return null;
-    const clean = sanitizeSvgMarkup(rawSvg);
-    return clean ? { inlineSvg: clean, src: null } : null;
-  }
-
-  const src = typeof entry.src === 'string' ? entry.src.trim() : typeof entry.url === 'string' ? entry.url.trim() : '';
-  if (!src) return null;
-  if (/^(?:javascript:|vbscript:|file:|data\s*:\s*text\/html)/i.test(src)) return null;
-
-  if (/^data:image\/svg\+xml/i.test(src)) {
-    const decoded = decodeSvgDataUri(src);
-    if (!decoded || UNSAFE_SVG_PATTERN.test(decoded)) return null;
-    const clean = sanitizeSvgMarkup(decoded);
-    return clean ? { inlineSvg: clean, src: null } : null;
-  }
-
-  if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(src)) {
-    return { inlineSvg: null, src };
-  }
-
-  if (src.startsWith('/web/') && !src.includes('..')) {
-    return { inlineSvg: null, src };
-  }
-
-  if (allowRemote && isSafeHttpUrl(src)) {
-    return { inlineSvg: null, src };
-  }
-
-  return null;
-}
-
-function validateCachedFavicon(rawUrl) {
-  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
-  const s = rawUrl.trim();
-  if (/^(?:javascript:|vbscript:|file:|data\s*:\s*text\/html)/i.test(s)) return null;
-  if (/^data:image\/(?:png|jpeg|jpg|webp|gif|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i.test(s)) {
-    return s;
-  }
-  if ((s.startsWith('/web/') || s.startsWith('/cache/')) && !s.includes('..')) {
-    return s;
-  }
-  if (isSafeHttpUrl(s)) {
-    return s;
-  }
-  return null;
+  if (BRAND_ALIASES[s]) return BRAND_ALIASES[s];
+  // Match model families by prefix (e.g. gpt-6.1-sol -> openai, claude-3.7 -> claude, deepseek-v4 -> deepseek)
+  if (/^(gpt-|o[134]-|chatgpt)/.test(s)) return 'openai';
+  if (/^claude/.test(s)) return s.includes('code') ? 'claudecode' : 'claude';
+  if (/^gemini/.test(s)) return s.includes('cli') ? 'geminicli' : 'gemini';
+  if (/^deepseek/.test(s)) return 'deepseek';
+  if (/^qwen/.test(s)) return 'qwen';
+  if (/^kimi/.test(s)) return 'kimi';
+  return s;
 }
 
 function parseIdentity(identity) {
@@ -221,10 +167,11 @@ function parseIdentity(identity) {
   }
   if (identity && typeof identity === 'object') {
     return {
-      id: String(identity.id || identity.provider || identity.agent_id || identity.tool_name || '').trim(),
+      id: String(identity.id || identity.provider || identity.agent_id || identity.tool_name || identity.model || '').trim(),
       name: String(identity.name || identity.title || identity.label || identity.id || '').trim(),
       kind: identity.kind ? String(identity.kind).trim().toLowerCase() : '',
       category: identity.category ? String(identity.category).trim().toLowerCase() : '',
+      role: identity.role ? String(identity.role).trim().toLowerCase() : '',
       mcp_icons: identity.mcp_icons,
       cached_favicon_url: identity.cached_favicon_url,
       domain: identity.domain ? String(identity.domain).trim() : '',
@@ -233,12 +180,18 @@ function parseIdentity(identity) {
   return { id: '', name: '' };
 }
 
+function recordResolution(brandHit) {
+  resolutionStats.total += 1;
+  if (brandHit) resolutionStats.brandHits += 1;
+  else resolutionStats.genericFallbacks += 1;
+}
+
 /**
  * Resolve an icon following strict 4-tier priority:
- * 1. Trusted & validated MCP icons metadata
- * 2. Local static brand SVG (/web/assets/icons/brand/...)
- * 3. Existing trusted cached favicon (never eager network fetch)
- * 4. Local Lucide system functional fallback (/web/assets/icons/system/...)
+ * 1. Trusted & validated MCP icons metadata (brandHit: true)
+ * 2. Local static brand SVG (/web/assets/icons/brand/...) (brandHit: true)
+ * 3. Existing trusted cached favicon (never eager network fetch) (brandHit: true)
+ * 4. Local Lucide system functional fallback (/web/assets/icons/system/...) (brandHit: false, genericFallback: true)
  */
 export function resolveIcon(identity, options = {}) {
   const parsed = parseIdentity(identity);
@@ -255,6 +208,7 @@ export function resolveIcon(identity, options = {}) {
   for (const entry of mcpList) {
     const valid = validateMcpIconEntry(entry, { allowRemote });
     if (valid) {
+      recordResolution(true);
       return {
         id: canonicalId || 'mcp',
         src: valid.src,
@@ -262,6 +216,8 @@ export function resolveIcon(identity, options = {}) {
         alt: label,
         label,
         source: 'mcp_metadata',
+        brandHit: true,
+        genericFallback: false,
         brandColorPreserved: true,
         monochrome: false,
         upstream: 'mcp_metadata',
@@ -272,6 +228,7 @@ export function resolveIcon(identity, options = {}) {
   // Tier 2: Local static brand SVG
   const brand = BRAND_REGISTRY[canonicalId];
   if (brand) {
+    recordResolution(true);
     return {
       id: canonicalId,
       src: `/web/assets/icons/brand/${brand.file}`,
@@ -279,6 +236,8 @@ export function resolveIcon(identity, options = {}) {
       alt: brand.label || label,
       label: brand.label || label,
       source: 'brand_local',
+      brandHit: true,
+      genericFallback: false,
       brandColorPreserved: true,
       monochrome: Boolean(brand.monochrome),
       upstream: `${brand.upstream}@${brand.commit}`,
@@ -287,6 +246,7 @@ export function resolveIcon(identity, options = {}) {
 
   const fallbackKey =
     (SYSTEM_REGISTRY[canonicalId] && canonicalId) ||
+    (SYSTEM_REGISTRY[parsed.role] && parsed.role) ||
     (SYSTEM_REGISTRY[parsed.category] && parsed.category) ||
     (SYSTEM_REGISTRY[parsed.kind] && parsed.kind) ||
     'generic';
@@ -296,6 +256,7 @@ export function resolveIcon(identity, options = {}) {
   // Tier 3: Existing trusted cached favicon (supplied/cached only; zero startup fetch)
   const favicon = validateCachedFavicon(parsed.cached_favicon_url);
   if (favicon) {
+    recordResolution(true);
     return {
       id: canonicalId || parsed.domain || 'favicon',
       src: favicon,
@@ -304,13 +265,16 @@ export function resolveIcon(identity, options = {}) {
       alt: label,
       label,
       source: 'cached_favicon',
+      brandHit: true,
+      genericFallback: false,
       brandColorPreserved: true,
       monochrome: false,
       upstream: 'cached_favicon',
     };
   }
 
-  // Tier 4: Local Lucide system functional fallback
+  // Tier 4: Local Lucide system functional fallback (honestly marked genericFallback: true, brandHit: false)
+  recordResolution(false);
   return {
     id: fallbackKey,
     src: fallbackSrc,
@@ -319,6 +283,8 @@ export function resolveIcon(identity, options = {}) {
     alt: label,
     label,
     source: 'system_fallback',
+    brandHit: false,
+    genericFallback: true,
     brandColorPreserved: false,
     monochrome: true,
     upstream: `lucide-icons/lucide@${LUCIDE_COMMIT}`,
@@ -333,13 +299,14 @@ export function renderIconHTML(identity, options = {}) {
   const resolved = resolveIcon(identity, options);
   const extraClass = options.className ? ` ${escAttr(options.className)}` : '';
   const colorAttr = resolved.brandColorPreserved ? 'data-brand-color="true"' : 'data-brand-color="false"';
+  const hitAttr = `data-brand-hit="${resolved.brandHit ? 'true' : 'false'}" data-generic-fallback="${resolved.genericFallback ? 'true' : 'false'}"`;
   const monoAttr = resolved.monochrome === true ? ' data-icon-monochrome="true"' : '';
 
   if (resolved.inlineSvg) {
-    return `<span class="mimi-icon mimi-icon--inline${extraClass}" data-icon-id="${escAttr(resolved.id)}" data-icon-source="${escAttr(resolved.source)}" ${colorAttr}${monoAttr} style="width:${size}px;height:${size}px" role="img" aria-label="${escAttr(resolved.alt)}">${resolved.inlineSvg}</span>`;
+    return `<span class="mimi-icon mimi-icon--inline${extraClass}" data-icon-id="${escAttr(resolved.id)}" data-icon-source="${escAttr(resolved.source)}" ${hitAttr} ${colorAttr}${monoAttr} style="width:${size}px;height:${size}px" role="img" aria-label="${escAttr(resolved.alt)}">${resolved.inlineSvg}</span>`;
   }
 
-  return `<img class="mimi-icon${extraClass}" src="${escAttr(resolved.src)}" alt="${escAttr(resolved.alt)}" width="${size}" height="${size}" loading="lazy" decoding="async" data-icon-id="${escAttr(resolved.id)}" data-icon-source="${escAttr(resolved.source)}" ${colorAttr}${monoAttr} />`;
+  return `<img class="mimi-icon${extraClass}" src="${escAttr(resolved.src)}" alt="${escAttr(resolved.alt)}" width="${size}" height="${size}" loading="lazy" decoding="async" data-icon-id="${escAttr(resolved.id)}" data-icon-source="${escAttr(resolved.source)}" ${hitAttr} ${colorAttr}${monoAttr} />`;
 }
 
 /**
@@ -358,6 +325,8 @@ export function createIconElement(doc, identity, options = {}) {
     wrap.setAttribute('aria-label', resolved.alt);
     wrap.setAttribute('data-icon-id', resolved.id);
     wrap.setAttribute('data-icon-source', resolved.source);
+    wrap.setAttribute('data-brand-hit', String(Boolean(resolved.brandHit)));
+    wrap.setAttribute('data-generic-fallback', String(Boolean(resolved.genericFallback)));
     wrap.setAttribute('data-brand-color', String(resolved.brandColorPreserved));
     if (resolved.monochrome === true) wrap.setAttribute('data-icon-monochrome', 'true');
     if (wrap.style) {
@@ -378,6 +347,8 @@ export function createIconElement(doc, identity, options = {}) {
   img.setAttribute('decoding', 'async');
   img.setAttribute('data-icon-id', resolved.id);
   img.setAttribute('data-icon-source', resolved.source);
+  img.setAttribute('data-brand-hit', String(Boolean(resolved.brandHit)));
+  img.setAttribute('data-generic-fallback', String(Boolean(resolved.genericFallback)));
   img.setAttribute('data-brand-color', String(resolved.brandColorPreserved));
   if (resolved.monochrome === true) img.setAttribute('data-icon-monochrome', 'true');
   if (resolved.fallbackSrc && resolved.fallbackSrc !== resolved.src && typeof img.addEventListener === 'function') {
@@ -385,6 +356,8 @@ export function createIconElement(doc, identity, options = {}) {
       if (img.getAttribute?.('src') !== resolved.fallbackSrc) {
         img.setAttribute('src', resolved.fallbackSrc);
         img.setAttribute('data-icon-source', 'system_fallback');
+        img.setAttribute('data-brand-hit', 'false');
+        img.setAttribute('data-generic-fallback', 'true');
         img.setAttribute('data-brand-color', 'false');
         img.setAttribute('data-icon-monochrome', 'true');
       }

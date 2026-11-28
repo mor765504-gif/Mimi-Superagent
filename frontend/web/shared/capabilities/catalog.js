@@ -394,3 +394,136 @@ export function buildAuthQueue(allEntriesById, selectedIds, authRequiredIds, aut
   }
   return queue;
 }
+
+// --- NS01: Canonical Native Service Provenance, Channel Separation & Orthogonal State ---
+
+export const SERVICE_PROVENANCES = Object.freeze([
+  'official_mcp', 'official_sdk', 'community_mcp', 'excluded',
+]);
+export const SERVICE_TIERS = Object.freeze(['A', 'B', 'C', 'D', 'E', 'EXCLUDED']);
+export const CHANNEL_ROLES = Object.freeze([
+  'channel_only', 'native_channel', 'api_consumer_channel', 'optional_org_channel_and_service',
+]);
+
+export const CHANNEL_ONLY_IDS = Object.freeze([
+  'wechat', 'qq', 'telegram', 'whatsapp', 'line', 'discord',
+]);
+export const ORG_CHANNEL_SERVICE_IDS = Object.freeze([
+  'wecom', 'feishu', 'dingtalk', 'slack', 'microsoft_teams', 'google_chat',
+]);
+export const EXCLUDED_PRIVATE_SOCIAL_IDS = Object.freeze(['qzone', 'tantan', 'momo']);
+export const EXCLUDED_FINANCIAL_TRADING_IDS = Object.freeze([
+  'icbc', 'icbc_hq', 'icbc_sz_life', 'icbc_asia',
+  'cmb', 'cmb_life', 'alipay_personal_finance',
+  'xiaoyuan_anxinfu', 'tencent_licaotong', 'cqrcb',
+]);
+
+export const DISCOVERY_STATES = Object.freeze([
+  'CANDIDATE', 'CATALOGED', 'TOOLS_DISCOVERED', 'EXCLUDED',
+]);
+export const AUTH_STATES = Object.freeze([
+  'UNCONFIGURED', 'WAIT_AUTH', 'AUTH_REQUIRED', 'AUTHORIZED', 'EXPIRED', 'REVOKED', 'NOT_REQUIRED', 'DENIED',
+]);
+export const PROBE_STATES = Object.freeze([
+  'NOT_PROBED', 'PROBED_OK', 'PROBE_FAILED', 'UNSUPPORTED',
+]);
+export const READBACK_STATES = Object.freeze([
+  'NOT_VERIFIED', 'READBACK_OK', 'READBACK_FAILED', 'STALE',
+]);
+
+const CHANNEL_ONLY_SET = new Set(CHANNEL_ONLY_IDS);
+const HARD_EXCLUDED_SET = new Set([
+  ...EXCLUDED_PRIVATE_SOCIAL_IDS,
+  ...EXCLUDED_FINANCIAL_TRADING_IDS,
+]);
+
+export function isChannelOnlyService(serviceId) {
+  return CHANNEL_ONLY_SET.has(String(serviceId || '').trim());
+}
+
+export function isExcludedService(serviceId) {
+  const id = String(serviceId || '').trim();
+  return HARD_EXCLUDED_SET.has(id) || CHANNEL_ONLY_SET.has(id);
+}
+
+export function resolveOrthogonalServiceReadiness({
+  enabled = true,
+  excluded = false,
+  channel_only = false,
+  provenance = 'official_sdk',
+  official_mcp_verified = false,
+  auth_state = 'UNCONFIGURED',
+  probe_state = 'NOT_PROBED',
+  readback_state = 'NOT_VERIFIED',
+} = {}) {
+  if (excluded || channel_only || provenance === 'excluded') return 'EXCLUDED';
+  if (!enabled) return 'DISABLED';
+  if (probe_state !== 'PROBED_OK' || readback_state !== 'READBACK_OK') return 'UNVERIFIED';
+  if (provenance === 'official_mcp' && official_mcp_verified !== true) return 'UNVERIFIED';
+  if (auth_state !== 'AUTHORIZED' && auth_state !== 'NOT_REQUIRED') return 'AUTH_REQUIRED';
+  return 'READY';
+}
+
+export function validateNativeServiceRecord(record) {
+  if (!record || typeof record !== 'object' || typeof record.service_id !== 'string' || !record.service_id.trim()) {
+    throw new Error('native_service_record_invalid');
+  }
+  const id = record.service_id.trim();
+  const provenance = SERVICE_PROVENANCES.includes(record.provenance) ? record.provenance : null;
+  if (!provenance) throw new Error(`invalid_service_provenance:${id}`);
+  const tier = SERVICE_TIERS.includes(record.tier) ? record.tier : null;
+  if (!tier) throw new Error(`invalid_service_tier:${id}`);
+  const channelOnly = record.channel_only === true || isChannelOnlyService(id);
+  const excluded = record.excluded === true || isExcludedService(id) || provenance === 'excluded';
+  const discovery_state = DISCOVERY_STATES.includes(record.discovery_state)
+    ? record.discovery_state
+    : (excluded ? 'EXCLUDED' : 'CANDIDATE');
+  const auth_state = AUTH_STATES.includes(record.auth_state)
+    ? record.auth_state
+    : (excluded ? 'DENIED' : 'UNCONFIGURED');
+  const probe_state = PROBE_STATES.includes(record.probe_state)
+    ? record.probe_state
+    : (excluded ? 'UNSUPPORTED' : 'NOT_PROBED');
+  const readback_state = READBACK_STATES.includes(record.readback_state)
+    ? record.readback_state
+    : 'NOT_VERIFIED';
+
+  const availability = resolveOrthogonalServiceReadiness({
+    enabled: record.enabled !== false && !excluded,
+    excluded,
+    channel_only: channelOnly,
+    provenance,
+    official_mcp_verified: record.official_mcp_verified === true,
+    auth_state,
+    probe_state,
+    readback_state,
+  });
+
+  if (availability === 'READY' && (excluded || channelOnly || probe_state !== 'PROBED_OK' || readback_state !== 'READBACK_OK')) {
+    throw new Error(`honesty_invariant_violation:${id}`);
+  }
+
+  return {
+    ...record,
+    service_id: id,
+    tier,
+    provenance,
+    channel_only: channelOnly,
+    excluded,
+    discovery_state,
+    auth_state,
+    probe_state,
+    readback_state,
+    availability,
+  };
+}
+
+export function buildNativeServiceCatalogView(records, { includeExcluded = true } = {}) {
+  const out = [];
+  for (const raw of records || []) {
+    const normalized = validateNativeServiceRecord(raw);
+    if (!includeExcluded && normalized.excluded) continue;
+    out.push(normalized);
+  }
+  return out;
+}

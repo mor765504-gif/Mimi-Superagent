@@ -1,7 +1,8 @@
 // Canonical native parser/evaluator used by the backend, not a second handwritten catalog.
 import { createBlockStore } from '../genui-state.js';
-import { GU_CAT, CATALOG_VERSION, V17M_EXTENSION_VERSION, V17M_EXTENSION_TAGS, GENUI_BUDGETS } from './catalog.js';
+import { GU_CAT, CATALOG_VERSION, V17M_EXTENSION_VERSION, V17M_EXTENSION_TAGS, V18_COMMERCE_EXTENSION_VERSION, V18_COMMERCE_TAGS, GENUI_BUDGETS } from './catalog.js';
 import { compileBlock } from './blocks.js';
+import { validateCommercePaymentBlock, hasCommercePaymentTags } from './templates/commerce-payment.js';
 
 let raw=''; for await(const chunk of process.stdin) raw+=chunk;
 try {
@@ -12,30 +13,68 @@ try {
    tags:GU_CAT,
    extension_version:V17M_EXTENSION_VERSION,
    extension_tags:V17M_EXTENSION_TAGS,
+   commerce_extension_version:V18_COMMERCE_EXTENSION_VERSION,
+   commerce_tags:V18_COMMERCE_TAGS,
    budgets:GENUI_BUDGETS,
    validator_version:'genui-v1.1-absolute-1',
-   capabilities:{absoluteChecklist:true,boundedV17m:true},
+   capabilities:{absoluteChecklist:true,boundedV17m:true,commercePayment:true},
+  }));
+ } else if(req.operation==='validate_commerce') {
+  const res=validateCommercePaymentBlock(req.commerce_block||req.block||{}, {
+   secretKey:req.secret_key||req.secretKey,
+   hostOrders:req.host_orders||req.hostOrders,
+  });
+  console.log(JSON.stringify({
+   valid:res.valid,
+   diagnostics:res.diagnostics,
+   budgets:GENUI_BUDGETS,
+   block:res.redacted,
   }));
  } else if(req.operation==='validate') {
   const b=req.block||{};
-  const compiled=compileBlock({
-   raw_markup:String(b.raw_markup??''),
-   closed:b.closed!==false,
-   catalog_version:b.catalog_version||CATALOG_VERSION,
-   status:b.status||'complete',
-   session_id:b.session_id||'validate',
-   message_id:b.message_id||'validate',
-   block_id:b.block_id||'ui_0',
-   state_revision:b.state_revision??0,
-   state:b.state,
-   native_identity:b.native_identity,
-  });
-  console.log(JSON.stringify({
-   valid:compiled.valid,
-   diagnostics:compiled.diagnostics,
-   budgets:GENUI_BUDGETS,
-   block:compiled,
-  }));
+  if(req.commerce_block || b.kind==='commerce_payment' || b.commerce_block || hasCommercePaymentTags(String(b.raw_markup??''))) {
+   const target=req.commerce_block||b.commerce_block||{
+    raw_markup:String(b.raw_markup??''),
+    closed:b.closed!==false,
+    catalog_version:b.catalog_version||CATALOG_VERSION,
+    status:b.status||'complete',
+    session_id:b.session_id||'validate',
+    message_id:b.message_id||'validate',
+    block_id:b.block_id||'ui_0',
+    state_revision:b.state_revision??0,
+    native_identity:b.native_identity,
+    kind:'commerce_payment',
+   };
+   const compiled=compileBlock(target, undefined, {
+    secretKey:req.secret_key||b.secret_key,
+    hostOrders:req.host_orders||b.host_orders,
+   });
+   console.log(JSON.stringify({
+    valid:compiled.valid,
+    diagnostics:compiled.diagnostics,
+    budgets:GENUI_BUDGETS,
+    block:compiled,
+   }));
+  } else {
+   const compiled=compileBlock({
+    raw_markup:String(b.raw_markup??''),
+    closed:b.closed!==false,
+    catalog_version:b.catalog_version||CATALOG_VERSION,
+    status:b.status||'complete',
+    session_id:b.session_id||'validate',
+    message_id:b.message_id||'validate',
+    block_id:b.block_id||'ui_0',
+    state_revision:b.state_revision??0,
+    state:b.state,
+    native_identity:b.native_identity,
+   });
+   console.log(JSON.stringify({
+    valid:compiled.valid,
+    diagnostics:compiled.diagnostics,
+    budgets:GENUI_BUDGETS,
+    block:compiled,
+   }));
+  }
  } else {
   const store=createBlockStore();
   if(req.record) store.restore(req.record,{provenance:'core'});

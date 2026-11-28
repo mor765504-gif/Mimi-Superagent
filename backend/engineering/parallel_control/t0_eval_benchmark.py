@@ -26,6 +26,7 @@ CODEX_EVAL_MODEL = 'gpt-6.2-sol'
 DEEPSEEK_EVAL_MODEL = 'deepseek-chat'
 CONTROLLER_AUTHORITY_ISOLATED = True
 ALLOW_CONTROLLER_MODEL_SWITCH = False
+DIAGNOSTIC_HTTP_ONLY = True
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -288,6 +289,7 @@ def _default_deepseek_http_call(
     prompt: str,
     timeout: float = 60.0,
 ) -> dict[str, Any]:
+    """Diagnostic HTTP-only call (not full Mimi native harness; see mimi_native_eval_runner.py)."""
     url = base_url.rstrip('/') + '/chat/completions'
     body = json.dumps({
         'model': model_id,
@@ -434,6 +436,7 @@ def run_side_by_side_benchmark(
     ]
     return {
         'benchmark_version': BENCHMARK_VERSION,
+        'diagnostic_http_only': DIAGNOSTIC_HTTP_ONLY,
         'controller_authority_isolated': CONTROLLER_AUTHORITY_ISOLATED,
         'controller_model_switch_forbidden': not ALLOW_CONTROLLER_MODEL_SWITCH,
         'task_ids': [t.task_id for t in tasks],
@@ -442,3 +445,9 @@ def run_side_by_side_benchmark(
             'deepseek_mimi_native': _summarize_arm('deepseek_mimi_native', 'mimi_native_harness', deepseek_model, deepseek_results),
         },
     }
+
+
+def run_mimi_native_five_model_adapter(**kwargs: Any) -> dict[str, Any]:
+    """Adapter delegating full 5-model Mimi native + Codex reference evaluation to `mimi_native_eval_runner`."""
+    from engineering.parallel_control.mimi_native_eval_runner import run_five_model_harness_eval
+    return run_five_model_harness_eval(**kwargs)

@@ -1,0 +1,40 @@
+# MOTION_REFERENCE · 原派工细线与流光复原
+
+> **Apple 26/27 长期设计合同：** [design-system](../../../design-system/README.md) 是本轮材质、几何、动态状态、组件映射、原生/Web适配与量化测量的详细依据；先读官方Markdown/27 Kit/官方Skills索引，实际获取/导出按许可和宿主能力执行。新增 [UF-G](../../../design-system/acceptance/UF-G.md)，仍保留UF-A–F及原门禁，沿原型和当前唯一renderer实现，NOT_RUN。
+
+> **最新布局决定：** [DESIGN_REFERENCE §1.1–1.3](DESIGN_REFERENCE.md) 明确桌面沿用上一条28秒原比例，iPad/iPhone Duo 内屏参考本次B站先导片适配比例，窄屏/外屏单栏。采用同组件/renderer和实际窗口空间、原生size class/安全区/折叠保留区适配，不全端强制统一比例；保留原玻璃、四主题、去丸子和派工逻辑。新增 UF-F 独立跨端验收，触控精确参考画面尚缺原视频/23张图片，不伪造测量。
+
+用户原设计，2026-11-28重新锁定。参考用户原28秒视频和拆帧分析，保留旧设计，不以Grok Bot的外观替代。Grok Bot只参考组间协作语义。真实状态仍遵守MGRS、[UI_FIDELITY](UI_FIDELITY.md)和原权威回执。
+
+![原视频10、14、16、21、25秒右侧细线面板实拍缩略图](assets/dispatch-frames-preview.webp)
+
+![22秒完整原版构图预览](assets/original-layout-preview.webp)
+
+缩略帧是实际视频像素裁剪，非重画。清晰原件、逐秒帧和源文件见assets/README.md的完整包说明。原报告的时间线是演示观察，不是强制业务等待时间；真实状态与演示冲突时以MGRS/后端回执为事实权威。
+
+| 原视频时间 | 实际参考及对应真实事件 | 动效要求 |
+|---|---|---|
+| 0–2s | 片头/渐显三栏 | 仅参考视觉，不加到每次使用流程 |
+| 3–7s | 人在工坊@总控发出要求，既有阻塞/待收/交付并存 | 消息真实进入对应会话；不把发送等同派工 |
+| 7–10s | 总控实际拆包并派三包，消息飞光 | 对应message_id实际投影后一次弧形beam，真实任务从总控主干长出支线 |
+| 10–12s | Sol等worker实际运行 | 蓝色沿线流光、节点微脉冲 |
+| 12–14s | worker完成但总控尚未收 | 琥珀待收，不显示交付 |
+| 14–16s | 红色阻塞/定位后重派 | 红色虚线、根因、旧attempt和quiet；新attempt有真实启动才长新段 |
+| 16–19s | 结果收取及跨助手引用 | 已收节点推进，实际交接有源消息/目标身份与材料引用；回流仅在真实交接可证实后 |
+| 19–23s | 只读独立验收、相应节点转绿 | 绑定当前结果/版本验收proof，验收绿与终点交付绿区分 |
+| 23–27s | 合main、有交付回执，部署另算 | 交付终点落定，展示实际目标和回执；merge不冒充deploy |
+| 27–28s | 片尾 | 不纳入产品动作 |
+
+### 动画实现的源接缝与明确的参数
+
+固定读回旧候选的 frontend/web/shared/workshop/lanes.css、tasks.js、beam.js、features/workshop_redo/feature.js，复用现有组件。原CSS参数是已读源码值，第一轮保持：主干/支线1.5px，node8px，末端绿勾12px，行内track20px，fork26×20px；lborn 0.5s、ldraw 0.45s、lgrow 0.6s、lpop 0.55s、lflow循环1.7s、lpulse 1.8s、beam 0.9s（72×5px尾光，offset-path弧线）。按真实DPR/缩放验证，不把演示28秒当运行时计划。若原视频细节与这些源码不同，以原件及同场景录屏比对修正，记录差异。动画不改变任何业务状态。
+
+### 六节点事实合同
+
+派出(admitted/reserved) → 运行(actual execution_started/active) → worker完成(terminal/result ready，失败另标) → 已收结果(父真实收取) → 已验收(当前版本独立验收proof) → 已交付(目标系统receipt)。NATIVE_SATISFIED不自动跨后三阶段；quiet不等于成功。读NativeWorkshop及实际NativeAcceptance/NativeDelivery，保留UNKNOWN对账，不伪造绿勾。
+
+使用当前可信scope/group/session/message/task/attempt/event/seq/revision。现有4s polling仅降级；优先消费现有事件游标+初始/重连快照，稳定key更新而不是重建所有DOM。beam在当前真实消息DOM提交后定位对应工坊/总控；不取全局最后一条消息或任意节点。快速事件按真实顺序合并可视化，完成状态立即可见，不人工拖延。跨窗消息需真正进入接收者模型请求，UI只投影真实消费证据。暂停/后台/减少动效/性能模式停装饰但不丢事实。首次冷加载不重播历史，重派保留旧尝试和证据，不跨窗口串动画。
+
+### 验收
+
+UF-B/C/E和REL：用真实工坊一句话派三包，录屏比对原视频的构图、流光、分叉、待收、阻塞/重派、交接、验收及交付；同步保存每段真实event_id/task_id/attempt_id/receipt。实际录制含快速推进、重复乱序、跨组切窗、无权/撤回、失败及重启。验证颜色/玻璃在四主题与reduce设置下保持语义，未完成不假绿；用户不人工搬运结果。不以手工触发beam或静态fixture冒充真实全链。

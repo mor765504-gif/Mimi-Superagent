@@ -31,20 +31,20 @@ test('accepted work never claims delivery; projection still carries no stage num
   assert.equal(t.at, undefined);
   const html = tasksHTML([t]);
   assert.match(html, /class="nd ok"/);
-  assert.doesNotMatch(html, /已交付<\/span>/);
+  assert.doesNotMatch(html, /data-ok-stage="delivered"|data-stage-at="5"|·\s*<span[^>]*>已交付<\/span>/);
   assert.equal(html.match(/class="nd ok"/g).length, 1);
 });
 
-test('lanes escape names, keep the raw state visible and sort by urgency', () => {
+test('lanes escape names, keep the raw state visible and preserve stable trunk order', () => {
   const tasks = projectTasks(snapshot([['done', 'ACCEPTED', 'EXITED'], ['run', 'RUNNING', 'RUNNING'],
     ['gap', 'RUNNING', 'EXITED'], ['stuck', 'BLOCKED', 'FAILED']]));
   const html = tasksHTML(tasks);
   assert.doesNotMatch(html, /<stuck>/); assert.match(html, /&lt;stuck&gt;/);
   assert.match(html, /title="BLOCKED · FAILED"/);
   const order = [...html.matchAll(/data-id="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(order, ['stuck', 'gap', 'run', 'done']);
+  assert.deepEqual(order, ['done', 'run', 'gap', 'stuck']);
   assert.match(html, /派出 4 包/);
-  assert.equal(taskSummary(tasks), '4 包：1 包等你定，1 包写完没人收，1 包在做，1 包已验收');
+  assert.equal(taskSummary(tasks), '4 包：1 包等你定，1 包写完没人收，1 包在做，1 包已收口');
   assert.equal(tasksHTML([]), '<p class="ro">没有任务记录。</p>');
 });
 

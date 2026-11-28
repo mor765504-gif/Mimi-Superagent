@@ -1,6 +1,22 @@
 # START · VNext18 实际施工入口
 
+> **下一阶段实际启动：** [EXECUTION_HANDOFF](EXECUTION_HANDOFF.md) 统一0级指令、#481/#482三方合流、既有32席滚动分工、全量增量合同、原失败复验及双仓交付。已有效主控移交直接继承；本说明不创建第二权威或宣称实施完成。
+
+> **可靠性与修复扩展（NOT_RUN）：** [REPAIR_BENCH](REPAIR_BENCH.md) 与 [120个开发测试种子](REPAIR_SEEDS.json) 增加96单故障、24复合故障、12个关联代码修复模板。实际复现、静默错误、根因定位、运行恢复、FAIL_TO_PASS/PASS_TO_PASS、第二故障、独立回归及原RC门禁一并执行；不得把静态种子算已运行或密封盲题。沿原测试入口/账本/预算，先复原历史失败，再持续补齐实际测试。
+
+> **开屏 MO05：** [原版开屏及毛玻璃加载合同](../../../design-system/motion/OPENING.md)，原三份HTML/JS已按原字节入库。Reduce Motion直接静态毛玻璃（Reduce Transparency时实色），跳过品牌运动，就绪即淡出/移除。UFG-19–22 NOT_RUN。
+
+> **侧栏信息层级：** [NAVIGATION](../../../design-system/components/NAVIGATION.md) 冻结用户最新截图对应的一级导航、置顶、最近对话、全局操作四层，触控/桌面分别密度，实际路由与状态保留。新增 UFG-15–18，原图裁剪和合成结构示意在fixtures。NOT_RUN。
+
+> **Apple 26/27 长期设计合同：** [design-system](../../../design-system/README.md) 是本轮材质、几何、动态状态、组件映射、原生/Web适配与量化测量的详细依据；先读官方Markdown/27 Kit/官方Skills索引，实际获取/导出按许可和宿主能力执行。新增 [UF-G](../../../design-system/acceptance/UF-G.md)，仍保留UF-A–F及原门禁，沿原型和当前唯一renderer实现，NOT_RUN。
+
+> **最新布局决定：** [DESIGN_REFERENCE §1.1–1.3](DESIGN_REFERENCE.md) 明确桌面沿用上一条28秒原比例，iPad/iPhone Duo 内屏参考本次B站先导片适配比例，窄屏/外屏单栏。采用同组件/renderer和实际窗口空间、原生size class/安全区/折叠保留区适配，不全端强制统一比例；保留原玻璃、四主题、去丸子和派工逻辑。新增 UF-F 独立跨端验收，触控精确参考画面尚缺原视频/23张图片，不伪造测量。
+
+
+> **用户最新视觉基准：** 施工必须先读 [DESIGN_REFERENCE](DESIGN_REFERENCE.md) 与 [MOTION_REFERENCE](MOTION_REFERENCE.md)，查看仓内实际原图/关键帧预览；恢复中央悬浮整板和 iOS26 原生浮动玻璃/选中透镜，独立深色语义token，移除丸子可见UI及其素材依赖。旧指导中保留丸子/像素角色或补画表情的要求以此为准；不改Persona和业务能力。完整素材按 [assets/README](assets/README.md) 所列边界取得，实际视觉和真机验收仍NOT_RUN。
 状态：预置静态指引 / NOT_RUN。适用于 2026-11-28 VNext18；非历史 10-18 run。收到用户实际启动指令后按本文件行动，不再输出另一份总方案代替施工。总范围和32逻辑席位见 [MASTER_CONTROL](MASTER_CONTROL.md)，分包与接口冻结见 [WORK_PACKAGES](WORK_PACKAGES.md)，集成与恢复见 [INTEGRATION](INTEGRATION.md)，验收见 [V18_ACCEPTANCE](V18_ACCEPTANCE.md)。本文件本身不触发执行、消费或生产发布。
+
+> 下一阶段启动须同时读取 [NEXT_STAGE.md](NEXT_STAGE.md) 与 [NATIVE_SERVICE_CANDIDATES.md](NATIVE_SERVICE_CANDIDATES.md)。先对齐 #481 实际最新候选和原控制账本，按增量合同补齐新目标、文件级写集与独立验收，Mac Confidential 优先，组间讨论/跨窗口消息、原生 MCP、支付、图标及部署按可用容量并行。不得把上一阶段的 PASS 直接计入新增门禁。读取 [UI_FIDELITY.md](UI_FIDELITY.md)，以用户原型与真实界面测量、录屏及原生工坊事件为依据，复用现有 lanes/tasks/beam 和 GenUI；按用户早期视频/原型与 Apple iOS 26 规范恢复比例、雾面玻璃及原始动效，不能以重做组件、增加全局CSS层或孤立动效测试替代。同步读取 [RELIABILITY.md](RELIABILITY.md)，先恢复历史题库、原失败轨迹与独立封存，冻结评分、真实模型身份、预算及 MGRS 覆盖矩阵；验证原生执行路径后滚动进行五模型对照与自动故障回归，不等待全题库完成才修复已证实问题。
 
 ## 0. 取得真实工程状态
 
@@ -21,9 +37,9 @@ xcodebuild -showsdks
 ```
 仅在实际存在相应命令和适用平台执行。GitHub/CI 的账户额度状态、Apple Team/签名/App Store Connect 与目标网站授权按可用工具查询。没有环境不等于产品失败。无需为 D0 发现的每个缺口阻塞全部施工。
 
-## 1. 启动次序：先实现主控接管，同时推进无依赖叶子
+## 1. 启动次序：先核实主控接续，同时推进无依赖叶子
 
-原授权施工负责人是 bootstrap 期间唯一有效 C0，不新增长期第二主控。先 W01 在已登录官方 Codex 真实宿主用批准的固定 GPT model/effort/tier 做订阅只读调用与身份/额度核验，沿原 host binding 读取实际 account/model 能力；再 W02 接上统一秘秘 T0=C0 的持久决策/命名派工/停止/结果消费能力，验证旧 owner 退出、epoch 转移和未知效果协调。完成实际 lease handover 后由同一秘秘持续掌握工程，原 bootstrap C0 不再独立规划。账号/订阅不可用保持明确 WAIT 状态，不自动切换 DS、不自动增加 API 消费。现有独立、已受权的 W 工作可继续，无需等待 GPT smoke 才做源码取证、WPE/Lima 最小构建、iOS 构建预检或视觉清点。
+优先核实实际现有 T0=C0 及已完成移交的证据；仍有效则直接接续，不重复移交。仅未完成/确实失效时按以下原 bootstrap 路径修复。原授权施工负责人是 bootstrap 期间唯一有效 C0，不新增长期第二主控。先 W01 在已登录官方 Codex 真实宿主用批准的固定 GPT model/effort/tier 做订阅只读调用与身份/额度核验，沿原 host binding 读取实际 account/model 能力；再 W02 接上统一秘秘 T0=C0 的持久决策/命名派工/停止/结果消费能力，验证旧 owner 退出、epoch 转移和未知效果协调。完成实际 lease handover 后由同一秘秘持续掌握工程，原 bootstrap C0 不再独立规划。账号/订阅不可用保持明确 WAIT 状态，不自动切换 DS、不自动增加 API 消费。现有独立、已受权的 W 工作可继续，无需等待 GPT smoke 才做源码取证、WPE/Lima 最小构建、iOS 构建预检或视觉清点。
 
 启动实际 D0：
 1. E01–E03 和 T01–T04 先固定证据与独立断言，W01/W02 优先。

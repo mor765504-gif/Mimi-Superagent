@@ -45,7 +45,7 @@ _FORBIDDEN_ENV_KEY_RE = re.compile(
 
 _SAFE_ENV_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 
-_SENSITIVE_HOME_SUBDIRS = (".ssh", ".aws", ".hermes", ".mimi", ".gnupg")
+_SENSITIVE_HOME_SUBDIRS = (".ssh", ".aws", ".hermes", ".mimi", ".gnupg", ".codex", "Library/Keychains")
 
 
 @dataclass(frozen=True)
@@ -527,3 +527,21 @@ def run_isolated(
         sandbox_backend=status.backend,
         platform_key=status.platform_key,
     )
+
+
+def audit_cross_profile_isolation(
+    profile_a_paths: Sequence[str | Path],
+    profile_b_paths: Sequence[str | Path],
+) -> dict:
+    """Verify two profile isolation scopes have completely disjoint directories."""
+    resolved_a = [os.path.realpath(str(p)) for p in profile_a_paths]
+    resolved_b = [os.path.realpath(str(p)) for p in profile_b_paths]
+    overlaps: list[str] = []
+    for pa in resolved_a:
+        for pb in resolved_b:
+            if _is_same_or_child(pa, pb) or _is_same_or_child(pb, pa):
+                overlaps.append(f"{pa}<->{pb}")
+    return {
+        "isolated": len(overlaps) == 0,
+        "overlaps": overlaps,
+    }

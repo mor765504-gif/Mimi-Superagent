@@ -15,19 +15,33 @@ function requireItem(ctx, id) {
 }
 
 // Public U01 consumer port. Native IDs are never inferred from UI labels.
-export function resolveChatTarget(ctx, view, seat_id) {
+export function resolveChatTarget(ctx, view, seat_id, options = {}) {
   const item=state(ctx).items.find(x => x.resource_id === view);
   if(!item) return null;
   if(item.kind==='side') return {session_id:item.session_id, side_id:item.side_id};
+  if(options?.allowAutonomous && !seat_id) {
+    return {session_id:item.session_id, group_id:item.group_id, seat_id:null, group_expected_version:item.version, autonomous:true};
+  }
   if(!seat_id || !item.members.includes(seat_id)) throw new Error('请选择当前群成员');
   return {session_id:item.session_id, group_id:item.group_id, seat_id, group_expected_version:item.version};
 }
 export function groupItems(ctx) { return state(ctx).items.map(x=>({...x,members:[...x.members]})); }
+export function groupCollabState(ctx, groupId) {
+  const s = state(ctx);
+  return {...(s.collab.get(groupId) || {muted:false,dnd:false,stop_forwarding:false,reply_in_group_only:false,unread_count:0})};
+}
 
 function project(ctx) {
   const s=state(ctx);
-  const rows=kind=>s.items.filter(x=>x.kind===kind).map(x=>({...x,id:x.resource_id,mine:true,
-    act:x.kind==='group'?`${x.members.length} ${t('位成员')}`:t('独立会话'),t:''}));
+  const rows=kind=>s.items.filter(x=>x.kind===kind).map(x=>{
+    const meta = s.collab.get(x.resource_id) || {};
+    return {...x,id:x.resource_id,mine:true,
+      unread_count: meta.unread_count ?? x.unread_count ?? 0,
+      muted: meta.muted ?? x.muted ?? false,
+      dnd: meta.dnd ?? x.dnd ?? false,
+      stop_forwarding: meta.stop_forwarding ?? x.stop_forwarding ?? false,
+      act:x.kind==='group'?`${x.members.length} ${t('位成员')}`:t('独立会话'),t:''};
+  });
   ctx.prototype.set('GROUPS',rows('group'));
   ctx.prototype.set('SIDES',rows('side'));
   ctx.emit('groups:changed',{items:groupItems(ctx),status:s.status});
@@ -178,7 +192,7 @@ async function rename(ctx,payload) {
 export default {
   id:'groups',
   async mount(ctx) {
-    const s={status:'loading',items:[],seats:[],seatError:null,requests:new Map(),retries:new Map(),nameDrafts:new Map(),histories:new Map(),chatViews:new Set(),
+    const s={status:'loading',items:[],seats:[],seatError:null,requests:new Map(),retries:new Map(),nameDrafts:new Map(),histories:new Map(),chatViews:new Set(),collab:new Map(),
       load:0,historyLoad:0,pending:false,disposed:false,sides:new SideChats(ctx.http)};
     s.retryElement=ctx.root.ownerDocument.createElement('div');
     s.retryElement.className='ro';s.retryElement.setAttribute('role','status');s.retryElement.hidden=true;
@@ -224,5 +238,59 @@ export default {
     },
     'groups:retry':async(p,ctx)=>{const retries=state(ctx).retries;const retry=p.id?retries.get(p.id):[...retries.values()].at(-1);if(!retry)throw new Error('没有待重试的操作');const result=await mutate(ctx,retry.operation,retry.run,retry.requestInfo);if(result?.item?.state==='active')await open(ctx,result.item);return result;},
     'groups:refresh':async(_,ctx)=>{await loadSeats(ctx);await reloadGroups(ctx);const item=current(ctx);if(item)await selectHistory(ctx,item.resource_id);},
+    'groups:set-flags':async(p={},ctx)=>{
+      const s=state(ctx), item=requireItem(ctx, p.group_id || p.id);
+      const body={};
+      for(const k of ['muted','dnd','stop_forwarding','reply_in_group_only','hop_budget']){
+        if(p[k]!==undefined) body[k]=p[k];
+      }
+      const res=await ctx.http(`/api/features/groups/items/${encodeURIComponent(item.resource_id)}/flags`,{method:'PATCH',body});
+      const prev=s.collab.get(item.resource_id)||{};
+      const next={...prev,...body,...(res?.group||{})};
+      s.collab.set(item.resource_id,next);
+      project(ctx);
+      ctx.emit('groups:flags-changed',{group_id:item.resource_id,flags:next});
+      return res;
+    },
+    'groups:discuss':async(p={},ctx)=>{
+      const s=state(ctx), item=requireItem(ctx, p.group_id || p.id);
+      const body={text:p.text||p.message||'',...(p.sender_seat?{sender_seat:p.sender_seat}:{}),...(p.mentions?{mentions:p.mentions}:{}),...(p.reply_to?{reply_to:p.reply_to}:{}),...(p.attachments?{attachments:p.attachments}:{}),...(p.idempotency_key?{idempotency_key:p.idempotency_key}:{}),...(p.kind?{kind:p.kind}:{}),...(p.takeover_window_id?{takeover_window_id:p.takeover_window_id}:{})};
+      const res=await ctx.http(`/api/features/groups/items/${encodeURIComponent(item.resource_id)}/discuss`,{method:'POST',body});
+      ctx.emit('groups:discussion-result',{group_id:item.resource_id,...res});
+      return res;
+    },
+    'groups:handoff':async(p={},ctx)=>{
+      const res=await ctx.http('/api/features/groups/handoffs',{method:'POST',body:p});
+      ctx.emit('groups:handoff-sent',res);
+      return res;
+    },
+    'groups:inbox':async(p={},ctx)=>{
+      const s=state(ctx), item=p.group_id||p.id ? requireItem(ctx, p.group_id||p.id) : current(ctx);
+      const params=new URLSearchParams();
+      if(p.session_id) params.set('session_id', p.session_id);
+      else if(item?.session_id) params.set('session_id', item.session_id);
+      if(item?.resource_id) params.set('group_id', item.resource_id);
+      const res=await ctx.http(`/api/features/groups/handoffs?${params.toString()}`);
+      if(item){
+        const prev=s.collab.get(item.resource_id)||{};
+        s.collab.set(item.resource_id,{...prev,unread_count:res.unread_count??0});
+        project(ctx);
+      }
+      ctx.emit('groups:handoff-inbox',{group_id:item?.resource_id||null,...res});
+      return res;
+    },
+    'groups:jump-source':async(p={},ctx)=>{
+      const jump=p.source_jump||p;
+      const s=state(ctx);
+      const targetGroup=jump.source_group_id ? s.items.find(x=>x.resource_id===jump.source_group_id || x.group_id===jump.source_group_id) : null;
+      if(targetGroup) await open(ctx, targetGroup);
+      ctx.emit('collab:jump-source',{
+        source_group_id: jump.source_group_id||null,
+        source_session_id: jump.source_session_id||null,
+        source_window_id: jump.source_window_id||null,
+        source_message_id: jump.source_message_id||null,
+      });
+      return {jumped:true,source_jump:jump};
+    },
   },
 };

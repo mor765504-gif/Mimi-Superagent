@@ -1,8 +1,14 @@
 # VNext18 · 总施工合同：完整执行环境、统一主控与 Alpha 交付
 
+> **下一阶段实际启动：** [EXECUTION_HANDOFF](EXECUTION_HANDOFF.md) 统一0级指令、#481/#482三方合流、既有32席滚动分工、全量增量合同、原失败复验及双仓交付。已有效主控移交直接继承；本说明不创建第二权威或宣称实施完成。
+
+
+> **用户最新视觉基准：** 施工必须先读 [DESIGN_REFERENCE](DESIGN_REFERENCE.md) 与 [MOTION_REFERENCE](MOTION_REFERENCE.md)，查看仓内实际原图/关键帧预览；恢复中央悬浮整板和 iOS26 原生浮动玻璃/选中透镜，独立深色语义token，移除丸子可见UI及其素材依赖。旧指导中保留丸子/像素角色或补画表情的要求以此为准；不改Persona和业务能力。完整素材按 [assets/README](assets/README.md) 所列边界取得，实际视觉和真机验收仍NOT_RUN。
 2026-11-28。PLANNED / NOT_RUN。此文件把本日用户明确决定与此前 V18 子计划合流；不宣称已施工。名称 VNext18 指 2026-11-28 这轮，不复活 10-18 历史 vNext18 run。
 
 实际启动读 [START.md](START.md)，每席准入、写集/接口冻结及依赖见 [WORK_PACKAGES.md](WORK_PACKAGES.md)，滚动集成、交付门禁与故障回滚见 [INTEGRATION.md](INTEGRATION.md)。32 个逻辑席位沿用本文件总范围；上述文件是施工执行合同，不另建任务权威。
+
+> **下一阶段用户新增目标（2026-11-28）：** [NEXT_STAGE.md](NEXT_STAGE.md) 是本 VNext18 的增量施工与验收合同，包含 Mac Confidential Workspace、原生服务与 0 级 API、支付、用户自有云电脑接入、图标组件库匹配、工坊组间讨论及跨窗口交接；[RELIABILITY.md](RELIABILITY.md) 为独立可靠性施工与验收合同，涵盖扩充题库、五模型真实同 Harness 对照、完整 MGRS 机制及故障回归。保留本轮已实现候选和有效证据；新增项全部 NOT_RUN，不另开 VNext19。新增 [UI_FIDELITY.md](UI_FIDELITY.md)，独立收敛跨端组件比例、恢复原细线派工动画并验收真实端到端状态映射。
 
 ## 1. 目标与用户决定
 

@@ -17,7 +17,15 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 import uuid
 from zoneinfo import ZoneInfo
-from .contracts import ContractError, canonical, claims, response, stable_id
+from .contracts import (
+    ContractError,
+    canonical,
+    claims,
+    response,
+    stable_id,
+    validate_handoff_envelope,
+    verify_handoff_grant,
+)
 
 
 _UNSET = object()
@@ -350,7 +358,8 @@ class Runtime:
                  verifiers=None, notify=None, interval=1.0, action_timeout=5.0, batch_size=32,
                  routine_verifier=None, clock=None, quiet_hours=None,
                  recovery_cooldown=0.5, max_zero_progress_retries=3,
-                 capsule_reader=None, require_result_capsule=False):
+                 capsule_reader=None, require_result_capsule=False,
+                 grant_verifier=None, artifact_reader=None):
         if interval <= 0 or action_timeout <= 0 or batch_size <= 0:
             raise ValueError('positive pump bounds required')
         if recovery_cooldown < 0 or max_zero_progress_retries < 0:
@@ -360,6 +369,9 @@ class Runtime:
         self.routine_verifier = routine_verifier
         self.capsule_reader = capsule_reader
         self.require_result_capsule = bool(require_result_capsule)
+        self.grant_verifier = grant_verifier
+        self.artifact_reader = artifact_reader
+        self._collab_mem = {'grants': {}, 'handoffs': {}, 'revisions': {}, 'events': []}
         self._now = clock if callable(clock) else time.time
         self.quiet_hours = quiet_hours
         self.recovery_cooldown = float(recovery_cooldown)
@@ -596,6 +608,7 @@ class Runtime:
             self._ensure_routine_inputs(task)
             self.store.put('tasks', task_id, task)
             self._invalidate_dependents(task_id)
+            self._invalidate_collab_handoffs_for_task(task_id, task['revision'], reason='task_amended')
             self._action('advance', request_id)
             return {'task_id': task_id, 'message_id': message_id}, task['revision']
         return self._command(ctx, request_id, dict(command='amend_task', task_id=task_id, expected_revision=expected_revision, message_id=message_id, amendment=amendment), apply)
@@ -853,7 +866,7 @@ class Runtime:
                 allow_partial = len(deps) >= 1 and len(failed_deps) >= 1 and not has_unstarted_pending
             if not allow_partial:
                 return None
-        required = [i['message_id'] for i in self.store.all('inputs') if i['task_id'] == task['task_id'] and i['kind'] == 'amendment']
+        required = [i['message_id'] for i in self.store.all('inputs') if i['task_id'] == task['task_id'] and i['kind'] in ('amendment', 'handoff')]
         for item in self.store.all('inputs'):
             if item['task_id'] == task['task_id'] and item['kind'] == 'context':
                 try:
@@ -2295,3 +2308,654 @@ class Runtime:
                 pass
             self._runner = None
         self._loop = None
+
+    # ------------------------------------------------------------------
+    # COL02-COL04: Durable cross-window / cross-group handoffs & MGRS grants
+    # ------------------------------------------------------------------
+
+    def _collab_conn(self):
+        return getattr(self.store, 'connection', None)
+
+    def _ensure_collab_tables_in_tx(self):
+        conn = self._collab_conn()
+        if conn is None:
+            return None
+        conn.execute(
+            'CREATE TABLE IF NOT EXISTS mimi_collab_grants '
+            '(grant_id TEXT PRIMARY KEY, data TEXT NOT NULL)'
+        )
+        conn.execute(
+            'CREATE TABLE IF NOT EXISTS mimi_collab_handoffs '
+            '(delivery_id TEXT PRIMARY KEY, idempotency_key TEXT UNIQUE NOT NULL, '
+            'source_session_id TEXT NOT NULL, target_session_id TEXT NOT NULL, '
+            'task_id TEXT, revision INTEGER NOT NULL, stage TEXT NOT NULL, data TEXT NOT NULL)'
+        )
+        conn.execute(
+            'CREATE TABLE IF NOT EXISTS mimi_collab_revisions '
+            '(rev_key TEXT PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL)'
+        )
+        conn.execute(
+            'CREATE TABLE IF NOT EXISTS mimi_collab_events '
+            '(seq INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT UNIQUE NOT NULL, '
+            'kind TEXT NOT NULL, scope_ref TEXT, group_id TEXT, session_id TEXT, '
+            'task_id TEXT, delivery_id TEXT, data TEXT NOT NULL)'
+        )
+        return conn
+
+    def _collab_put_grant_in_tx(self, grant):
+        conn = self._ensure_collab_tables_in_tx()
+        if conn is None:
+            self._collab_mem['grants'][grant['grant_id']] = copy.deepcopy(grant)
+            return
+        conn.execute(
+            'INSERT INTO mimi_collab_grants VALUES (?,?) ON CONFLICT(grant_id) DO UPDATE SET data=excluded.data',
+            (grant['grant_id'], canonical(grant)),
+        )
+
+    def _collab_get_grant_in_tx(self, grant_id):
+        conn = self._ensure_collab_tables_in_tx()
+        if conn is None:
+            g = self._collab_mem['grants'].get(grant_id)
+            return copy.deepcopy(g) if g else None
+        row = conn.execute('SELECT data FROM mimi_collab_grants WHERE grant_id=?', (grant_id,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def _collab_put_handoff_in_tx(self, record):
+        conn = self._ensure_collab_tables_in_tx()
+        if conn is None:
+            self._collab_mem['handoffs'][record['delivery_id']] = copy.deepcopy(record)
+            return
+        conn.execute(
+            'INSERT INTO mimi_collab_handoffs VALUES (?,?,?,?,?,?,?,?) '
+            'ON CONFLICT(delivery_id) DO UPDATE SET '
+            'revision=excluded.revision, stage=excluded.stage, data=excluded.data',
+            (
+                record['delivery_id'],
+                record['idempotency_key'],
+                record['envelope']['source_session_id'],
+                record['envelope']['target_session_id'],
+                record['envelope'].get('task_id'),
+                record['envelope']['revision'],
+                record['stage'],
+                canonical(record),
+            ),
+        )
+
+    def _collab_get_handoff_in_tx(self, delivery_id):
+        conn = self._ensure_collab_tables_in_tx()
+        if conn is None:
+            h = self._collab_mem['handoffs'].get(delivery_id)
+            return copy.deepcopy(h) if h else None
+        row = conn.execute('SELECT data FROM mimi_collab_handoffs WHERE delivery_id=?', (delivery_id,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def _collab_all_handoffs_in_tx(self):
+        conn = self._ensure_collab_tables_in_tx()
+        if conn is None:
+            return [copy.deepcopy(v) for v in self._collab_mem['handoffs'].values()]
+        rows = conn.execute('SELECT data FROM mimi_collab_handoffs ORDER BY rowid').fetchall()
+        return [json.loads(r[0]) for r in rows]
+
+    def _collab_get_revision_in_tx(self, rev_key):
+        conn = self._ensure_collab_tables_in_tx()
+        if conn is None:
+            rec = self._collab_mem['revisions'].get(rev_key)
+            return copy.deepcopy(rec) if rec else None
+        row = conn.execute('SELECT data FROM mimi_collab_revisions WHERE rev_key=?', (rev_key,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def _collab_put_revision_in_tx(self, rev_key, revision, data):
+        conn = self._ensure_collab_tables_in_tx()
+        if conn is None:
+            self._collab_mem['revisions'][rev_key] = copy.deepcopy(data)
+            return
+        conn.execute(
+            'INSERT INTO mimi_collab_revisions VALUES (?,?,?) '
+            'ON CONFLICT(rev_key) DO UPDATE SET revision=excluded.revision, data=excluded.data',
+            (rev_key, int(revision), canonical(data)),
+        )
+
+    def _collab_emit_event_in_tx(self, *, event_id, kind, scope_ref=None, group_id=None, session_id=None, task_id=None, delivery_id=None, payload=None):
+        conn = self._ensure_collab_tables_in_tx()
+        record = {
+            'event_id': event_id,
+            'kind': kind,
+            'scope_ref': scope_ref,
+            'group_id': group_id,
+            'session_id': session_id,
+            'task_id': task_id,
+            'delivery_id': delivery_id,
+            'occurred_at': self._now(),
+            **(payload or {}),
+        }
+        if conn is None:
+            existing = next((e for e in self._collab_mem['events'] if e['event_id'] == event_id), None)
+            if existing is not None:
+                return copy.deepcopy(existing)
+            record['seq'] = len(self._collab_mem['events']) + 1
+            self._collab_mem['events'].append(copy.deepcopy(record))
+            return record
+        existing = conn.execute('SELECT seq, data FROM mimi_collab_events WHERE event_id=?', (event_id,)).fetchone()
+        if existing is not None:
+            loaded = json.loads(existing[1])
+            loaded['seq'] = existing[0]
+            return loaded
+        cur = conn.execute(
+            'INSERT INTO mimi_collab_events (event_id, kind, scope_ref, group_id, session_id, task_id, delivery_id, data) '
+            'VALUES (?,?,?,?,?,?,?,?)',
+            (event_id, kind, scope_ref, group_id, session_id, task_id, delivery_id, canonical(record)),
+        )
+        record['seq'] = cur.lastrowid
+        return record
+
+    def _current_requirement_revision_in_tx(self, envelope):
+        revs = []
+        task_id = envelope.get('task_id')
+        if task_id:
+            t = self.store.get('tasks', task_id)
+            if t is not None:
+                revs.append(int(t.get('revision', 1)))
+            t_rev = self._collab_get_revision_in_tx('task:' + task_id)
+            if t_rev:
+                revs.append(int(t_rev['revision']))
+        src_sid = envelope.get('source_session_id')
+        if src_sid:
+            s_rev = self._collab_get_revision_in_tx('session:' + src_sid)
+            if s_rev:
+                revs.append(int(s_rev['revision']))
+        return max(revs) if revs else None
+
+    def _invalidate_collab_handoffs_for_task(self, task_id, new_revision, *, reason='requirement_updated'):
+        affected = []
+        for rec in self._collab_all_handoffs_in_tx():
+            env = rec['envelope']
+            if env.get('task_id') == task_id and env.get('revision', 1) < new_revision and not rec.get('invalidated'):
+                rec['invalidated'] = True
+                rec['invalidated_reason'] = 'STALE_REVISION'
+                rec['invalidated_detail'] = reason
+                rec['current_revision'] = new_revision
+                self._collab_put_handoff_in_tx(rec)
+                self._collab_emit_event_in_tx(
+                    event_id=stable_id('collab-rev-inv', rec['delivery_id'], new_revision),
+                    kind='revision_invalidated',
+                    scope_ref=env.get('scope_ref'),
+                    group_id=env.get('target_group_id') or env.get('source_group_id'),
+                    session_id=env.get('target_session_id'),
+                    task_id=task_id,
+                    delivery_id=rec['delivery_id'],
+                    payload={'revision': env['revision'], 'new_revision': new_revision, 'reason': reason},
+                )
+                affected.append(rec['delivery_id'])
+        return affected
+
+    def register_collab_grant(self, ctx, request_id, *, grant_id, profile, allowed_groups=None, allowed_sessions=None, allowed_artifacts=None, min_revision=1):
+        def apply():
+            grant = {
+                'grant_id': grant_id,
+                'scope_ref': ctx['scope_ref'],
+                'principal_ref': ctx['principal_ref'],
+                'profile': profile,
+                'allowed_groups': sorted(set(allowed_groups)) if allowed_groups is not None else None,
+                'allowed_sessions': sorted(set(allowed_sessions)) if allowed_sessions is not None else None,
+                'allowed_artifacts': sorted(set(allowed_artifacts)) if allowed_artifacts is not None else None,
+                'min_revision': int(min_revision),
+                'revoked': False,
+                'grant_version': 1,
+            }
+            self._collab_put_grant_in_tx(grant)
+            return {'grant_id': grant_id}, 1
+        return self._command(
+            ctx,
+            request_id,
+            dict(
+                command='register_collab_grant',
+                grant_id=grant_id,
+                profile=profile,
+                allowed_groups=allowed_groups,
+                allowed_sessions=allowed_sessions,
+                allowed_artifacts=allowed_artifacts,
+                min_revision=min_revision,
+            ),
+            apply,
+        )
+
+    def revoke_collab_grant(self, ctx, request_id, *, grant_id, reason='revoked'):
+        def apply():
+            grant = self._collab_get_grant_in_tx(grant_id)
+            if grant is None:
+                raise ContractError('GRANT_MISSING')
+            if (grant['scope_ref'], grant['principal_ref']) != (ctx['scope_ref'], ctx['principal_ref']):
+                raise ContractError('SCOPE_MISMATCH')
+            grant['revoked'] = True
+            grant['revoke_reason'] = reason
+            grant['grant_version'] = int(grant.get('grant_version', 1)) + 1
+            self._collab_put_grant_in_tx(grant)
+            invalidated = []
+            for rec in self._collab_all_handoffs_in_tx():
+                env = rec['envelope']
+                gref = env.get('grant_ref')
+                gid = gref.get('grant_id') if isinstance(gref, dict) else gref
+                if gid == grant_id and not rec.get('invalidated'):
+                    rec['invalidated'] = True
+                    rec['invalidated_reason'] = 'GRANT_REVOKED'
+                    rec['invalidated_detail'] = reason
+                    self._collab_put_handoff_in_tx(rec)
+                    self._collab_emit_event_in_tx(
+                        event_id=stable_id('collab-grant-inv', rec['delivery_id'], grant['grant_version']),
+                        kind='grant_revoked',
+                        scope_ref=env.get('scope_ref'),
+                        group_id=env.get('target_group_id') or env.get('source_group_id'),
+                        session_id=env.get('target_session_id'),
+                        task_id=env.get('task_id'),
+                        delivery_id=rec['delivery_id'],
+                        payload={'grant_id': grant_id, 'reason': reason, 'revision': env['revision']},
+                    )
+                    invalidated.append(rec['delivery_id'])
+            return {'grant_id': grant_id, 'invalidated_delivery_ids': invalidated}, grant['grant_version']
+        return self._command(ctx, request_id, dict(command='revoke_collab_grant', grant_id=grant_id, reason=reason), apply)
+
+    def get_collab_grant(self, grant_id):
+        with self.store.lock:
+            return self._collab_get_grant_in_tx(grant_id)
+
+    def verify_handoff_grant(self, envelope, state=None):
+        """Live MGRS G05/G07 verifier port for InputAdapter & Runtime."""
+        if callable(self.grant_verifier):
+            res = self.grant_verifier(copy.deepcopy(envelope), copy.deepcopy(state))
+            if res is False:
+                raise ContractError('GRANT_REVOKED')
+        env = validate_handoff_envelope(envelope)
+        gref = env.get('grant_ref')
+        grant_id = gref.get('grant_id') if isinstance(gref, dict) else gref
+        with self.store.lock:
+            grant = self._collab_get_grant_in_tx(grant_id)
+            if grant is None:
+                raise ContractError('GRANT_MISSING')
+            cur_rev = self._current_requirement_revision_in_tx(env)
+            verify_handoff_grant(
+                env,
+                grant,
+                target_group_id=env.get('target_group_id'),
+                target_profile=env.get('profile'),
+                target_session_id=env.get('target_session_id'),
+                current_revision=cur_rev,
+            )
+        return True
+
+    def propagate_requirement_revision(self, ctx, request_id, *, source_session_id, new_revision, task_id=None, source_group_id=None, reason='requirement_updated'):
+        def apply():
+            if type(new_revision) is not int or new_revision < 1:
+                raise ContractError('REVISION_INVALID')
+            rev_data = {
+                'source_session_id': source_session_id,
+                'source_group_id': source_group_id,
+                'task_id': task_id,
+                'revision': new_revision,
+                'reason': reason,
+                'updated_at': self._now(),
+            }
+            self._collab_put_revision_in_tx('session:' + source_session_id, new_revision, rev_data)
+            if task_id:
+                self._collab_put_revision_in_tx('task:' + task_id, new_revision, rev_data)
+            invalidated = []
+            for rec in self._collab_all_handoffs_in_tx():
+                env = rec['envelope']
+                matches_source = env.get('source_session_id') == source_session_id or (
+                    task_id is not None and env.get('task_id') == task_id
+                ) or any(
+                    (isinstance(c, dict) and (c.get('session_id') == source_session_id or (task_id and c.get('task_id') == task_id)))
+                    for c in env.get('causality_chain', ())
+                )
+                if matches_source and env.get('revision', 1) < new_revision and not rec.get('invalidated'):
+                    rec['invalidated'] = True
+                    rec['invalidated_reason'] = 'STALE_REVISION'
+                    rec['invalidated_detail'] = reason
+                    rec['current_revision'] = new_revision
+                    self._collab_put_handoff_in_tx(rec)
+                    self._collab_emit_event_in_tx(
+                        event_id=stable_id('collab-prop-inv', rec['delivery_id'], new_revision),
+                        kind='revision_invalidated',
+                        scope_ref=env.get('scope_ref'),
+                        group_id=env.get('target_group_id') or env.get('source_group_id'),
+                        session_id=env.get('target_session_id'),
+                        task_id=env.get('task_id'),
+                        delivery_id=rec['delivery_id'],
+                        payload={'revision': env['revision'], 'new_revision': new_revision, 'reason': reason, 'source_session_id': source_session_id},
+                    )
+                    invalidated.append(rec['delivery_id'])
+            return {'source_session_id': source_session_id, 'new_revision': new_revision, 'invalidated_delivery_ids': invalidated}, new_revision
+        return self._command(
+            ctx,
+            request_id,
+            dict(command='propagate_requirement_revision', source_session_id=source_session_id, new_revision=new_revision, task_id=task_id, reason=reason),
+            apply,
+        )
+
+    def submit_handoff(self, ctx, request_id, envelope):
+        def apply():
+            env = validate_handoff_envelope(
+                envelope,
+                expected_scope=ctx.get('scope_ref'),
+            )
+            gref = env.get('grant_ref')
+            grant_id = gref.get('grant_id') if isinstance(gref, dict) else gref
+            grant = self._collab_get_grant_in_tx(grant_id)
+            cur_rev = self._current_requirement_revision_in_tx(env)
+            verify_handoff_grant(
+                env,
+                grant,
+                target_group_id=env.get('target_group_id'),
+                target_profile=env.get('profile'),
+                target_session_id=env.get('target_session_id'),
+                current_revision=cur_rev,
+            )
+            for cap in env.get('capsule_refs', ()):
+                extract_and_verify_result_capsule(cap, capsule_reader=self.capsule_reader, require_capsule=True)
+            conn = self._ensure_collab_tables_in_tx()
+            existing = None
+            if conn is not None:
+                row = conn.execute('SELECT data FROM mimi_collab_handoffs WHERE idempotency_key=?', (env['idempotency_key'],)).fetchone()
+                existing = json.loads(row[0]) if row else None
+            else:
+                existing = next((h for h in self._collab_mem['handoffs'].values() if h['idempotency_key'] == env['idempotency_key']), None)
+            if existing is not None:
+                if existing['envelope']['envelope_sha256'] != env['envelope_sha256']:
+                    raise ContractError('IDEMPOTENCY_CONFLICT')
+                return {'delivery_id': existing['delivery_id'], 'message_id': existing['message_id'], 'stage': existing['stage']}, env['revision']
+            record = {
+                'delivery_id': env['delivery_id'],
+                'message_id': env['message_id'],
+                'idempotency_key': env['idempotency_key'],
+                'envelope': env,
+                'stage': 'Durable',
+                'durable': True,
+                'routed': False,
+                'consumed': False,
+                'accepted': False,
+                'invalidated': False,
+                'invalidated_reason': None,
+                'request_included': False,
+                'step_observed': False,
+                'request_trace_id': None,
+                'acceptance_proof': None,
+                'delivery_receipt': {
+                    'delivery_id': env['delivery_id'],
+                    'idempotency_key': env['idempotency_key'],
+                    'status': 'DURABLE',
+                    'source_session_id': env['source_session_id'],
+                    'target_session_id': env['target_session_id'],
+                },
+                'created_at': self._now(),
+                'updated_at': self._now(),
+            }
+            self._collab_put_handoff_in_tx(record)
+            ev = self._collab_emit_event_in_tx(
+                event_id=stable_id('collab-durable', env['delivery_id']),
+                kind='handoff_durable',
+                scope_ref=env.get('scope_ref') or ctx['scope_ref'],
+                group_id=env.get('target_group_id') or env.get('source_group_id'),
+                session_id=env['target_session_id'],
+                task_id=env.get('task_id'),
+                delivery_id=env['delivery_id'],
+                payload={'message_id': env['message_id'], 'revision': env['revision'], 'stage': 'Durable'},
+            )
+            record['seq'] = ev['seq']
+            self._collab_put_handoff_in_tx(record)
+            if env.get('task_id'):
+                task = self.store.get('tasks', env['task_id'])
+                if task is not None and (task['scope_ref'], task['principal_ref']) == (ctx['scope_ref'], ctx['principal_ref']):
+                    self._input(task, env['message_id'], 'handoff', {'handoff_envelope': env})
+                    self._action('advance', ('handoff', env['delivery_id']))
+            return {'delivery_id': env['delivery_id'], 'message_id': env['message_id'], 'stage': 'Durable', 'seq': ev['seq']}, env['revision']
+        return self._command(ctx, request_id, dict(command='submit_handoff', envelope=envelope), apply)
+
+    def route_handoff(self, ctx, request_id, delivery_id, *, target_session_id=None, target_group_id=None, attempt_id=None):
+        def apply():
+            rec = self._collab_get_handoff_in_tx(delivery_id)
+            if rec is None:
+                raise ContractError('HANDOFF_NOT_FOUND')
+            if rec.get('invalidated'):
+                raise ContractError(rec.get('invalidated_reason') or 'HANDOFF_INVALIDATED')
+            env = rec['envelope']
+            if target_session_id is not None and env['target_session_id'] != target_session_id:
+                raise ContractError('SESSION_FORBIDDEN')
+            if target_group_id is not None and env.get('target_group_id') != target_group_id:
+                raise ContractError('WRONG_GROUP')
+            gref = env.get('grant_ref')
+            grant_id = gref.get('grant_id') if isinstance(gref, dict) else gref
+            grant = self._collab_get_grant_in_tx(grant_id)
+            verify_handoff_grant(
+                env,
+                grant,
+                target_group_id=target_group_id or env.get('target_group_id'),
+                target_profile=env.get('profile'),
+                target_session_id=target_session_id or env.get('target_session_id'),
+                current_revision=self._current_requirement_revision_in_tx(env),
+            )
+            if not rec['routed']:
+                rec['routed'] = True
+                if rec['stage'] == 'Durable':
+                    rec['stage'] = 'Routed'
+                rec['routed_attempt_id'] = attempt_id or env.get('attempt_id')
+                rec['delivery_receipt'] = {
+                    **rec['delivery_receipt'],
+                    'status': 'ROUTED',
+                    'target_session_id': env['target_session_id'],
+                    'target_group_id': env.get('target_group_id'),
+                    'attempt_id': rec['routed_attempt_id'],
+                }
+                rec['updated_at'] = self._now()
+                ev = self._collab_emit_event_in_tx(
+                    event_id=stable_id('collab-routed', delivery_id),
+                    kind='handoff_routed',
+                    scope_ref=env.get('scope_ref') or ctx['scope_ref'],
+                    group_id=env.get('target_group_id') or env.get('source_group_id'),
+                    session_id=env['target_session_id'],
+                    task_id=env.get('task_id'),
+                    delivery_id=delivery_id,
+                    payload={'message_id': env['message_id'], 'revision': env['revision'], 'stage': rec['stage'], 'attempt_id': rec['routed_attempt_id']},
+                )
+                rec['seq'] = ev['seq']
+                self._collab_put_handoff_in_tx(rec)
+            return {'delivery_id': delivery_id, 'stage': rec['stage'], 'seq': rec.get('seq')}, env['revision']
+        return self._command(ctx, request_id, dict(command='route_handoff', delivery_id=delivery_id, target_session_id=target_session_id, target_group_id=target_group_id, attempt_id=attempt_id), apply)
+
+    def record_handoff_consumption(self, ctx, request_id, delivery_id, *, request_trace_id, request_included=True, step_observed=False, proof=None):
+        def apply():
+            rec = self._collab_get_handoff_in_tx(delivery_id)
+            if rec is None:
+                raise ContractError('HANDOFF_NOT_FOUND')
+            if rec.get('invalidated'):
+                raise ContractError(rec.get('invalidated_reason') or 'HANDOFF_INVALIDATED')
+            env = rec['envelope']
+            gref = env.get('grant_ref')
+            grant_id = gref.get('grant_id') if isinstance(gref, dict) else gref
+            grant = self._collab_get_grant_in_tx(grant_id)
+            verify_handoff_grant(
+                env,
+                grant,
+                target_group_id=env.get('target_group_id'),
+                target_profile=env.get('profile'),
+                target_session_id=env.get('target_session_id'),
+                current_revision=self._current_requirement_revision_in_tx(env),
+            )
+            if not isinstance(request_trace_id, str) or not request_trace_id.strip():
+                raise ContractError('REQUEST_TRACE_REQUIRED')
+            if not rec['routed']:
+                rec['routed'] = True
+                if rec['stage'] == 'Durable':
+                    rec['stage'] = 'Routed'
+            if request_included:
+                rec['request_included'] = True
+                rec['request_trace_id'] = request_trace_id
+            if step_observed and rec['request_included'] and rec.get('request_trace_id') == request_trace_id:
+                rec['step_observed'] = True
+                rec['consumed'] = True
+                if rec['stage'] in ('Durable', 'Routed'):
+                    rec['stage'] = 'Consumed'
+            rec['consumption_proof'] = {
+                'request_trace_id': request_trace_id,
+                'request_included': rec['request_included'],
+                'step_observed': rec['step_observed'],
+                **(proof if isinstance(proof, dict) else {}),
+            }
+            rec['updated_at'] = self._now()
+            ev = self._collab_emit_event_in_tx(
+                event_id=stable_id('collab-consume', delivery_id, request_trace_id, bool(rec['step_observed'])),
+                kind='handoff_consumed' if rec['consumed'] else 'handoff_request_included',
+                scope_ref=env.get('scope_ref') or ctx['scope_ref'],
+                group_id=env.get('target_group_id') or env.get('source_group_id'),
+                session_id=env['target_session_id'],
+                task_id=env.get('task_id'),
+                delivery_id=delivery_id,
+                payload={
+                    'message_id': env['message_id'],
+                    'revision': env['revision'],
+                    'stage': rec['stage'],
+                    'request_included': rec['request_included'],
+                    'step_observed': rec['step_observed'],
+                    'request_trace_id': request_trace_id,
+                },
+            )
+            rec['seq'] = ev['seq']
+            self._collab_put_handoff_in_tx(rec)
+            return {'delivery_id': delivery_id, 'stage': rec['stage'], 'consumed': rec['consumed'], 'seq': ev['seq']}, env['revision']
+        return self._command(
+            ctx,
+            request_id,
+            dict(command='record_handoff_consumption', delivery_id=delivery_id, request_trace_id=request_trace_id, request_included=bool(request_included), step_observed=bool(step_observed)),
+            apply,
+        )
+
+    def accept_handoff(self, ctx, request_id, delivery_id, *, result_ref=None, capsule=None, acceptance_proof=None):
+        def apply():
+            rec = self._collab_get_handoff_in_tx(delivery_id)
+            if rec is None:
+                raise ContractError('HANDOFF_NOT_FOUND')
+            if rec.get('invalidated'):
+                raise ContractError(rec.get('invalidated_reason') or 'HANDOFF_INVALIDATED')
+            if not (rec.get('consumed') and rec.get('request_included') and rec.get('step_observed')):
+                raise ContractError('HANDOFF_NOT_CONSUMED')
+            env = rec['envelope']
+            gref = env.get('grant_ref')
+            grant_id = gref.get('grant_id') if isinstance(gref, dict) else gref
+            grant = self._collab_get_grant_in_tx(grant_id)
+            verify_handoff_grant(
+                env,
+                grant,
+                target_group_id=env.get('target_group_id'),
+                target_profile=env.get('profile'),
+                target_session_id=env.get('target_session_id'),
+                current_revision=self._current_requirement_revision_in_tx(env),
+            )
+            cap_info = None
+            if capsule is not None:
+                cap_info = extract_and_verify_result_capsule(capsule, capsule_reader=self.capsule_reader, require_capsule=True)
+            rec['accepted'] = True
+            rec['stage'] = 'Accepted'
+            rec['acceptance_proof'] = {
+                'result_ref': result_ref or (cap_info['result_ref'] if cap_info else None),
+                'capsule_sha256': cap_info['sha256'] if cap_info else None,
+                'request_trace_id': rec.get('request_trace_id'),
+                'revision': env['revision'],
+                **(acceptance_proof if isinstance(acceptance_proof, dict) else {}),
+            }
+            rec['delivery_receipt'] = {
+                **rec['delivery_receipt'],
+                'status': 'ACCEPTED',
+                'result_ref': rec['acceptance_proof']['result_ref'],
+            }
+            rec['updated_at'] = self._now()
+            ev = self._collab_emit_event_in_tx(
+                event_id=stable_id('collab-accepted', delivery_id),
+                kind='handoff_accepted',
+                scope_ref=env.get('scope_ref') or ctx['scope_ref'],
+                group_id=env.get('target_group_id') or env.get('source_group_id'),
+                session_id=env['target_session_id'],
+                task_id=env.get('task_id'),
+                delivery_id=delivery_id,
+                payload={
+                    'message_id': env['message_id'],
+                    'revision': env['revision'],
+                    'stage': 'Accepted',
+                    'acceptance_proof': rec['acceptance_proof'],
+                    'delivery_receipt': rec['delivery_receipt'],
+                },
+            )
+            rec['seq'] = ev['seq']
+            self._collab_put_handoff_in_tx(rec)
+            return {'delivery_id': delivery_id, 'stage': 'Accepted', 'acceptance_proof': rec['acceptance_proof'], 'seq': ev['seq']}, env['revision']
+        return self._command(
+            ctx,
+            request_id,
+            dict(command='accept_handoff', delivery_id=delivery_id, result_ref=result_ref, capsule=capsule, acceptance_proof=acceptance_proof),
+            apply,
+        )
+
+    def reconcile_handoff(self, delivery_id=None, *, idempotency_key=None):
+        with self.store.lock:
+            if delivery_id is not None:
+                rec = self._collab_get_handoff_in_tx(delivery_id)
+                if rec is not None:
+                    return rec
+            if idempotency_key is not None:
+                conn = self._ensure_collab_tables_in_tx()
+                if conn is not None:
+                    row = conn.execute('SELECT data FROM mimi_collab_handoffs WHERE idempotency_key=?', (idempotency_key,)).fetchone()
+                    if row is not None:
+                        return json.loads(row[0])
+                else:
+                    match = next((h for h in self._collab_mem['handoffs'].values() if h['idempotency_key'] == idempotency_key), None)
+                    if match is not None:
+                        return copy.deepcopy(match)
+            return {'status': 'UNKNOWN', 'delivery_id': delivery_id, 'idempotency_key': idempotency_key}
+
+    def get_handoff(self, delivery_id):
+        with self.store.lock:
+            return self._collab_get_handoff_in_tx(delivery_id)
+
+    def list_handoffs(self, *, session_id=None, group_id=None, task_id=None):
+        with self.store.lock:
+            out = []
+            for rec in self._collab_all_handoffs_in_tx():
+                env = rec['envelope']
+                if session_id is not None and session_id not in (env.get('source_session_id'), env.get('target_session_id')):
+                    continue
+                if group_id is not None and group_id not in (env.get('source_group_id'), env.get('target_group_id')):
+                    continue
+                if task_id is not None and env.get('task_id') != task_id:
+                    continue
+                out.append(rec)
+            return out
+
+    def collab_events(self, *, after_seq=0, limit=100, scope_ref=None, group_id=None, session_id=None, task_id=None):
+        if type(after_seq) is not int or after_seq < 0 or type(limit) is not int or not 1 <= limit <= 1000:
+            raise ContractError('INVALID_QUERY')
+        with self.store.lock:
+            conn = self._ensure_collab_tables_in_tx()
+            if conn is None:
+                rows = [copy.deepcopy(e) for e in self._collab_mem['events'] if e['seq'] > after_seq]
+            else:
+                db_rows = conn.execute(
+                    'SELECT seq, data FROM mimi_collab_events WHERE seq > ? ORDER BY seq ASC',
+                    (after_seq,),
+                ).fetchall()
+                rows = []
+                for seq, raw in db_rows:
+                    item = json.loads(raw)
+                    item['seq'] = seq
+                    rows.append(item)
+            filtered = []
+            for ev in rows:
+                if scope_ref is not None and ev.get('scope_ref') != scope_ref:
+                    continue
+                if group_id is not None and ev.get('group_id') != group_id:
+                    continue
+                if session_id is not None and ev.get('session_id') != session_id:
+                    continue
+                if task_id is not None and ev.get('task_id') != task_id:
+                    continue
+                filtered.append(ev)
+                if len(filtered) >= limit:
+                    break
+            return filtered

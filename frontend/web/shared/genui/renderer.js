@@ -2,6 +2,9 @@
 import { GU_CAT, V17M_EXTENSION_TAGS, GENUI_BUDGETS } from './catalog.js';
 import { safeHref, safeMediaUrl } from './markdown.js';
 import { projectNodePlainLines, redactSecrets, isSecretKey } from './plain-projector.js';
+import { renderIconHTML } from '../icons/resolve.js';
+import { renderCommercePaymentBlock } from './templates/commerce-payment.js';
+
 export const esc = v => String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ic = name => `<svg class="ico"><use href="#i-${esc(name)}"/></svg>`;
 const GU_FN={ceil:Math.ceil,floor:Math.floor,round:(x,d=0)=>Math.round(x*10**d)/10**d,min:Math.min,max:Math.max,abs:Math.abs};
@@ -655,11 +658,17 @@ const GU_R={
   if(typeof leaf==='function'){
    try{ const out=leaf(props,leafCtxOf(n,X)); if(typeof out==='string'&&out.trim()) return wrapLeafHTML(out,n,X,'gu-sources'); }catch{}
   }
+  const sourceIc=(resolved)=>{
+   const url=safeHref(resolved?.source_url||resolved?.url||'');
+   let host='';
+   if(url){try{host=new URL(url).hostname;}catch{}}
+   return renderIconHTML({id:host||'docs',url:url||undefined,domain:host||undefined,alt:''},{size:14,className:'gu-source-ic'});
+  };
   return `<section class="gu-sources" data-render-key="${esc(renderKeyOf(n,X))}" data-k="${n.key}"><header class="gu-sources-h"><b>${esc(title)}</b><button type="button" class="gu-sources-open" data-mimi-sources-open="true" data-refs="${esc(refList.join(','))}" data-session-id="${esc(X.identity.session_id||'')}" data-message-id="${esc(X.identity.message_id||'')}">查看全部</button></header><ul class="gu-sources-list">${entries.map(({ref,verified,resolved})=>{
-   if(!verified) return `<li class="gu-source-item gu-source-unverified" data-ref="${esc(ref)}" data-ref-status="unverified"><span>${esc(ref)}（未核实）</span></li>`;
+   if(!verified) return `<li class="gu-source-item gu-source-unverified" data-ref="${esc(ref)}" data-ref-status="unverified">${renderIconHTML({id:'docs',alt:''},{size:14,className:'gu-source-ic'})}<span>${esc(ref)}（未核实）</span></li>`;
    const url=safeHref(resolved.source_url||resolved.url||'');
    const name=resolved.title||resolved.source_title||ref;
-   return `<li class="gu-source-item" data-ref="${esc(ref)}" data-ref-status="verified">${url?`<a class="md-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>`:`<span>${esc(name)}</span>`}${resolved.read_depth?` <small>${esc(resolved.read_depth)}</small>`:''}</li>`;
+   return `<li class="gu-source-item" data-ref="${esc(ref)}" data-ref-status="verified">${sourceIc(resolved)}${url?`<a class="md-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>`:`<span>${esc(name)}</span>`}${resolved.read_depth?` <small>${esc(resolved.read_depth)}</small>`:''}</li>`;
   }).join('')}</ul>${guPend(n)}</section>`;
  },
  Artifact:(n,X)=>{
@@ -707,7 +716,8 @@ const GU_R={
   const verified=Boolean(!missingState&&(resValid||props.material_ref||props.result_capsule||(!ref&&props.preview_url)));
   const statusLabel=missingState?'missing':(verified?(props.status||'ready'):'unverified');
   const meta=[props.mime,props.version,formatBytes(props.bytes),statusLabel].filter(Boolean).join(' · ');
-  return `<article class="gu-artifact" data-render-key="${esc(renderKeyOf(n,X))}" data-k="${n.key}" data-ref="${esc(ref)}" data-material-id="${esc(props.material_id||'')}" data-artifact-verified="${verified?'true':'false'}" data-artifact-status="${esc(statusLabel)}"${props.sha256?` data-sha256="${esc(props.sha256)}"`:''}><div class="gu-artifact-body"><b>${esc(props.name)}</b>${meta?`<small>${esc(meta)}</small>`:''}</div>${verified&&props.preview_url?`<a class="md-link gu-artifact-link" href="${esc(props.preview_url)}" target="_blank" rel="noopener noreferrer">预览 / 下载</a>`:''}</article>`;
+  const artIcon=renderIconHTML({id:props.mime?.includes('pdf')?'docs':props.mime?.startsWith('image/')?'image':'docs',alt:''},{size:16,className:'gu-art-ic'});
+  return `<article class="gu-artifact" data-render-key="${esc(renderKeyOf(n,X))}" data-k="${n.key}" data-ref="${esc(ref)}" data-material-id="${esc(props.material_id||'')}" data-artifact-verified="${verified?'true':'false'}" data-artifact-status="${esc(statusLabel)}"${props.sha256?` data-sha256="${esc(props.sha256)}"`:''}><div class="gu-artifact-body">${artIcon}<b>${esc(props.name)}</b>${meta?`<small>${esc(meta)}</small>`:''}</div>${verified&&props.preview_url?`<a class="md-link gu-artifact-link" href="${esc(props.preview_url)}" target="_blank" rel="noopener noreferrer">预览 / 下载</a>`:''}</article>`;
  },
  GithubCard:(n,X)=>{
   const sourceRef=evalOptStr(n.a.source_ref,X);
@@ -731,7 +741,8 @@ const GU_R={
    try{ const out=leaf(props,leafCtxOf(n,X)); if(typeof out==='string'&&out.trim()) return wrapLeafHTML(out,n,X,'gu-github-card'); }catch{}
   }
   const head=[props.repo,props.number?`#${props.number}`:''].filter(Boolean).join(' ');
-  return `<article class="gu-github-card" data-kind="${esc(props.kind)}" data-render-key="${esc(renderKeyOf(n,X))}" data-k="${n.key}"><header><span class="gu-gh-kind">${esc(props.kind)}</span>${head?` <code>${esc(head)}</code>`:''}${props.status?` <span class="gu-gh-status">${esc(props.status)}</span>`:''}</header><b>${props.url?`<a class="md-link" href="${esc(props.url)}" target="_blank" rel="noopener noreferrer">${esc(props.title)}</a>`:esc(props.title)}</b>${props.branch?`<small>branch: ${esc(props.branch)}</small>`:''}${props.summary?`<p class="gu-text">${esc(props.summary)}</p>`:''}</article>`;
+  const ghIc=renderIconHTML({id:'github',alt:''},{size:16,className:'gu-gh-ic'});
+  return `<article class="gu-github-card" data-kind="${esc(props.kind)}" data-render-key="${esc(renderKeyOf(n,X))}" data-k="${n.key}"><header>${ghIc}<span class="gu-gh-kind">${esc(props.kind)}</span>${head?` <code>${esc(head)}</code>`:''}${props.status?` <span class="gu-gh-status">${esc(props.status)}</span>`:''}</header><b>${props.url?`<a class="md-link" href="${esc(props.url)}" target="_blank" rel="noopener noreferrer">${esc(props.title)}</a>`:esc(props.title)}</b>${props.branch?`<small>branch: ${esc(props.branch)}</small>`:''}${props.summary?`<p class="gu-text">${esc(props.summary)}</p>`:''}</article>`;
  },
  ToolCard:(n,X)=>{
   const ref=evalOptStr(n.a.ref,X);
@@ -753,13 +764,22 @@ const GU_R={
   if(typeof leaf==='function'){
    try{ const out=leaf(props,leafCtxOf(n,X)); if(typeof out==='string'&&out.trim()) return wrapLeafHTML(out,n,X,'gu-tool-card'); }catch{}
   }
+  if(/commerce|payment|checkout|order/i.test(String(props.template||''))){
+   const payload=(parsedData&&typeof parsedData==='object'&&!Array.isArray(parsedData))?parsedData:{};
+   const tmpl=String(props.template||'').toLowerCase();
+   const guessedTag=tmpl.includes('takeover')?'UserTakeoverGate':tmpl.includes('receipt')?'PaymentReceipt':tmpl.includes('price')?'PriceChangeAlert':tmpl.includes('unknown')?'PaymentUnknownReconcile':tmpl.includes('product')?'ProductCard':'CheckoutSummary';
+   const res=renderCommercePaymentBlock({type:payload.type||payload.tag||guessedTag,...payload},{...leafCtxOf(n,X),resolveRef:X.resolveRef});
+   if(res&&typeof res.html==='string'&&res.html.trim()) return wrapLeafHTML(res.html,n,X,'gu-tool-card');
+  }
   let bodyHtml='';
   if(parsedData&&typeof parsedData==='object'&&!Array.isArray(parsedData)){
    bodyHtml=`<dl class="gu-tool-kv">${Object.entries(parsedData).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(typeof v==='object'&&v!==null?JSON.stringify(v):v)}</dd>`).join('')}</dl>`;
   }else if(rawData||props.body){
    bodyHtml=`<p class="gu-text">${esc(props.body||rawData)}</p>`;
   }
-  return `<article class="gu-tool-card" data-template="${esc(props.template)}" data-status="${esc(props.status)}" data-render-key="${esc(renderKeyOf(n,X))}" data-k="${n.key}"><header><b>${esc(props.title)}</b>${props.status?` <span>${esc(props.status)}</span>`:''}</header>${bodyHtml}${guPend(n)}</article>`;
+  const providerKey=(parsedData&&typeof parsedData==='object'&&(parsedData.provider||parsedData.service))||props.template||props.title||'tool';
+  const toolIc=renderIconHTML({id:String(providerKey),name:props.title,url:parsedData?.url,alt:''},{size:16,className:'gu-tool-ic'});
+  return `<article class="gu-tool-card" data-template="${esc(props.template)}" data-status="${esc(props.status)}" data-render-key="${esc(renderKeyOf(n,X))}" data-k="${n.key}"><header>${toolIc}<b>${esc(props.title)}</b>${props.status?` <span>${esc(props.status)}</span>`:''}</header>${bodyHtml}${guPend(n)}</article>`;
  },
 
  // V17M bounded incremental primitives (SEAM-V17M S5): zero eval, zero arbitrary network, accessible.

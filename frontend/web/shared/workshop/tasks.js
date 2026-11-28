@@ -43,6 +43,8 @@ export function projectTasks(snapshot) {
       takeover: task.takeover ?? null,
       failure: task.failure ?? null,
       cancellation: task.cancellation ?? null,
+      acceptance: task.acceptance ?? null,
+      delivery: task.delivery ?? null,
       queued: typeof task.queued === 'boolean' ? task.queued : false,
       log_refs: Array.isArray(task.log_refs) ? task.log_refs : [...new Set(attempts.flatMap(a => a.log_refs ?? []))],
       result_links: Array.isArray(task.result_links) ? task.result_links : [],
@@ -55,23 +57,52 @@ export function projectTasks(snapshot) {
 }
 
 // Lane view: one thin line per task under a 总控 trunk. laneOf only reads the
-// authoritative task state and the current attempt's state at render time; it is
-// a display mapping, never stored on the projection and never a transition.
+// authoritative task state, current attempt state, and real acceptance/delivery
+// receipts at render time; never a client-side transition or faked green delivery.
 const LANE_NODES = ['派出', '运行中', 'worker 完成', '已收结果', '已验收', '已交付'];
 const LANE_NODES_EN=['Dispatched','Running','Worker completed','Collected','Accepted','Delivered'];
 const LAST = LANE_NODES.length - 1;
 
+function hasVerifiedAcceptance(t, acc) {
+  return Boolean(acc && acc.accepted === true && acc.state === 'ACCEPTED');
+}
+
+function hasVerifiedDelivery(del) {
+  return Boolean(
+    del && del.state === 'SUCCEEDED' && del.desired_version &&
+    del.observed_version === del.desired_version &&
+    Array.isArray(del.result_refs) && del.result_refs.length > 0
+  );
+}
+
 // at: index of the furthest node reached (-1 = not dispatched yet).
 // kind: run (flowing toward the next node), wait (worker exited, result not
 // collected), bad (needs a decision), queue, hold, done.
-// ACCEPTED stops at 已验收: delivery is a separate service and not in this snapshot.
-export function laneOf(t) {
+// NATIVE_SATISFIED never skips to node 4/5; ACCEPTED stops at node 4 unless
+// a real NativeDelivery receipt confirms node 5 (已交付).
+export function laneOf(t, { acceptance = null, delivery = null } = {}) {
   const a = t.attempt?.state, reached = a === 'EXITED' ? 2 : t.attempt ? 1 : 0;
+  const acc = acceptance ?? t.acceptance ?? null;
+  const del = delivery ?? t.delivery ?? null;
+
   if(t.state?.startsWith('NATIVE_')) {
     const quiet=t.attempt?.quiet===true, at=quiet?2:t.attempt?1:-1;
     if(t.stop_requested)return {at,kind:'hold',label:quiet?'停止请求已记录，静默已确认':'停止请求已记录，等待静默'};
     if(t.admission_held)return {at,kind:'hold',label:t.attempt && !quiet?'暂停新尝试，当前尝试继续':'暂停新尝试'};
-    if(t.state==='NATIVE_SATISFIED')return {at,kind:'wait',label:'原生结果已验证'};
+    if(t.state==='NATIVE_SATISFIED') {
+      if (hasVerifiedDelivery(del)) return {at: 5, kind: 'done', label: '已交付'};
+      if (hasVerifiedAcceptance(t, acc)) {
+        if (del && ['FAILED','DENIED','BLOCKED','STALE'].includes(del.state)) return {at: 4, kind: 'bad', label: '交付受阻'};
+        if (del && ['RUNNING','ACCEPTED'].includes(del.state)) return {at: 4, kind: 'run', label: '正在交付'};
+        if (del?.state === 'UNKNOWN') return {at: 4, kind: 'wait', label: '交付结果待核实'};
+        return {at: 4, kind: 'done', label: '已验收'};
+      }
+      if (acc && ['FAILED','FAIL','REJECTED','DENIED','STALE','BLOCKED'].includes(acc.state)) {
+        return {at: 3, kind: 'bad', label: '验收未通过'};
+      }
+      if (acc?.state === 'RUNNING') return {at: 3, kind: 'run', label: '已收结果，等验收'};
+      return {at: 2, kind: 'wait', label: '原生结果已验证'};
+    }
     if(a==='RUNNING')return {at:1,kind:'run',label:'在做'};
     if(a==='TERMINAL' && !quiet)return {at:1,kind:'wait',label:'等待静默确认'};
     if(t.waiting_reason)return {at,kind:'bad',label:'等待处理'};
@@ -88,9 +119,18 @@ export function laneOf(t) {
       if (a === 'CANCEL_REQUESTED') return {at: 1, kind: 'hold', label: '正在停止 worker'};
       if (a === 'CANCELLED') return {at: 1, kind: 'hold', label: '已停止'};
       return {at: 1, kind: 'bad', label: '进程状态不明，正在核实'};
-    case 'REVIEW_READY': return {at: 3, kind: 'run', label: '已收结果，等验收'};
+    case 'REVIEW_READY':
+      if (acc?.state === 'RUNNING') return {at: 3, kind: 'run', label: '正在只读验收'};
+      if (acc && ['FAILED','FAIL','REJECTED','DENIED','STALE','BLOCKED'].includes(acc.state)) return {at: 3, kind: 'bad', label: '验收未通过'};
+      return {at: 3, kind: 'run', label: '已收结果，等验收'};
     case 'INTEGRATION_READY': return {at: 3, kind: 'run', label: '验收检查已过，正在记录'};
-    case 'ACCEPTED': return {at: 4, kind: 'done', label: '已验收'};
+    case 'ACCEPTED': {
+      if (hasVerifiedDelivery(del)) return {at: 5, kind: 'done', label: '已交付'};
+      if (del && ['FAILED','DENIED','BLOCKED','STALE'].includes(del.state)) return {at: 4, kind: 'bad', label: '交付受阻'};
+      if (del && ['RUNNING','ACCEPTED'].includes(del.state)) return {at: 4, kind: 'run', label: '正在交付'};
+      if (del?.state === 'UNKNOWN') return {at: 4, kind: 'wait', label: '交付结果待核实'};
+      return {at: 4, kind: 'done', label: '已验收'};
+    }
     case 'BLOCKED': return {at: reached, kind: 'bad', label: '卡住了，等你定要不要重派'};
     case 'CANCEL_REQUESTED': return {at: reached, kind: 'hold', label: '正在停止'};
     case 'CANCELLED': return {at: reached, kind: 'hold', label: '已停止'};
@@ -98,20 +138,58 @@ export function laneOf(t) {
   }
 }
 
-const LANE_LABEL_EN={'排队，等依赖':'Queued for dependencies','待派出':'Ready to dispatch','刚派出，正在启动':'Dispatched, starting','在做':'In progress','写完了，等总控收结果':'Completed, awaiting collection','worker 失败了，收结果后可重派':'Worker failed; collect the result before redo','正在停止 worker':'Stopping worker','进程状态不明，正在核实':'Process state unknown; checking','已收结果，等验收':'Collected, awaiting acceptance','验收检查已过，正在记录':'Acceptance checks passed; recording','已验收':'Accepted','卡住了，等你定要不要重派':'Blocked, awaiting a redo decision','正在停止':'Stopping','已停止':'Stopped'};
+const LANE_LABEL_EN={'排队，等依赖':'Queued for dependencies','待派出':'Ready to dispatch','刚派出，正在启动':'Dispatched, starting','在做':'In progress','写完了，等总控收结果':'Completed, awaiting collection','worker 失败了，收结果后可重派':'Worker failed; collect the result before redo','正在停止 worker':'Stopping worker','进程状态不明，正在核实':'Process state unknown; checking','已收结果，等验收':'Collected, awaiting acceptance','正在只读验收':'Read-only acceptance running','验收未通过':'Acceptance failed','验收检查已过，正在记录':'Acceptance checks passed; recording','已验收':'Accepted','正在交付':'Delivering','交付受阻':'Delivery blocked','交付结果待核实':'Delivery status unknown','已交付':'Delivered','卡住了，等你定要不要重派':'Blocked, awaiting a redo decision','正在停止':'Stopping','已停止':'Stopped'};
 Object.assign(LANE_LABEL_EN,{'停止请求已记录，静默已确认':'Stop requested; quiet confirmed','停止请求已记录，等待静默':'Stop requested; awaiting quiet','暂停新尝试，当前尝试继续':'New attempts held; current attempt continues','暂停新尝试':'New attempts held','原生结果已验证':'Native result verified','等待静默确认':'Awaiting quiet','等待处理':'Waiting for action'});
-export function taskSummaryEnglish(tasks){const count=k=>tasks.filter(t=>laneOf(t).kind===k).length;return `${tasks.length} tasks: ${[['bad','awaiting decision'],['wait','awaiting collection'],['run','in progress'],['queue','queued'],['hold','on hold'],['done','accepted']].filter(([k])=>count(k)).map(([k,label])=>`${count(k)} ${label}`).join(', ')}`;}
-const LANE_ORDER = {bad: 0, wait: 1, run: 2, queue: 3, hold: 4, done: 5};
-// Remembers how far each lane was drawn, so a refresh that advances a lane plays
-// the grow animation once and a newly appearing task grows out of the trunk.
-// Panels re-render back to back, so a negative delay resumes instead of restarting.
-const laneSeen = new Map(), FRESH_MS = 1200;
+export function taskSummaryEnglish(tasks, opts = {}){const count=k=>tasks.filter(t=>laneOf(t, optsForTask(t, opts)).kind===k).length;return `${tasks.length} tasks: ${[['bad','awaiting decision'],['wait','awaiting collection'],['run','in progress'],['queue','queued'],['hold','on hold'],['done','accepted']].filter(([k])=>count(k)).map(([k,label])=>`${count(k)} ${label}`).join(', ')}`;}
 
-function laneTrack(t, lane) {
+// Composite-scoped laneSeen prevents cross-window/group/session/attempt animation leakage.
+const laneSeen = new Map(), hydratedScopes = new Set(), FRESH_MS = 1200;
+
+export function laneKeyOf(t, { scope = 'default', groupId = '', sessionId = '' } = {}) {
+  const tid = t?.id ?? t?.spec?.task_id ?? '';
+  const aid = t?.attempt_id ?? t?.current_attempt_id ?? t?.attempt?.attempt_id ?? '';
+  return `${scope}:${groupId}:${sessionId}:${tid}:${aid}`;
+}
+
+export function resetLaneTracking(scope = null) {
+  if (!scope) {
+    laneSeen.clear();
+    hydratedScopes.clear();
+    return;
+  }
+  const prefix = `${scope}:`;
+  for (const k of [...laneSeen.keys()]) {
+    if (k.startsWith(prefix)) laneSeen.delete(k);
+  }
+  for (const s of [...hydratedScopes]) {
+    if (s === scope || s.startsWith(prefix)) hydratedScopes.delete(s);
+  }
+}
+
+function optsForTask(t, opts = {}) {
+  return {
+    acceptance: opts.acceptanceByTask?.get?.(t.id) ?? opts.acceptanceByTask?.[t.id] ?? null,
+    delivery: opts.deliveryByTask?.get?.(t.id) ?? opts.deliveryByTask?.[t.id] ?? null,
+  };
+}
+
+function laneTrack(t, lane, ctxOpts = {}) {
+  const scope = ctxOpts.scope || 'default';
+  const groupId = ctxOpts.groupId || '';
+  const sessionId = ctxOpts.sessionId || '';
+  const scopeTag = `${scope}:${groupId}:${sessionId}`;
+  const isColdHydration = ctxOpts.coldLoad === true || (ctxOpts.coldLoad !== false && !hydratedScopes.has(scopeTag) && laneSeen.size === 0);
+  const key = laneKeyOf(t, { scope, groupId, sessionId });
   const at = lane.at, now = performance.now();
-  let r = laneSeen.get(t.id);
-  if (!r) { r = {at, from: null, t: now, born: laneSeen.size ? now : null}; laneSeen.set(t.id, r); }
-  else if (at !== r.at) { r = {at, from: at > r.at ? r.at : null, t: now, born: r.born}; laneSeen.set(t.id, r); }
+  let r = laneSeen.get(key);
+  if (!r) {
+    const canBorn = !isColdHydration && hydratedScopes.has(scopeTag);
+    r = {at, from: null, t: now, born: canBorn ? now : null};
+    laneSeen.set(key, r);
+  } else if (at !== r.at) {
+    r = {at, from: at > r.at ? r.at : null, t: now, born: r.born};
+    laneSeen.set(key, r);
+  }
   const age = now - r.t, live = r.from != null && age < FRESH_MS;
   const fresh = i => live && i > r.from && i <= at ? ` fresh" style="--ld:${-Math.round(age)}ms` : '';
   const k = lane.kind;
@@ -121,30 +199,42 @@ function laneTrack(t, lane) {
       const c = i <= at ? 'done' + fresh(i) : i === at + 1 ? ({run: 'flow', wait: 'gap', bad: 'bad'}[k] ?? '') : '';
       h += `<i class="sg ${c}"></i>`;
     }
-    const c = k === 'done' && i === at ? 'ok' : i < at ? 'done' : i === at ? ({run: 'now', done: 'done', hold: 'done'}[k] ?? k) : '';
-    h += `<i class="nd ${c}${fresh(i)}" title="${LANE_NODES[i]}" data-workshop-title-zh="${LANE_NODES[i]}" data-workshop-title-en="${LANE_NODES_EN[i]}">${c === 'ok' ? '<svg viewBox="0 0 8 8"><path d="M1.6 4.2l1.6 1.6 3.2-3.4" fill="none" stroke="var(--sheet)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ''}</i>`;
+    let c = '', okStage = '';
+    if (k === 'done' && i === at) { c = 'ok'; okStage = at === 5 ? 'delivered' : 'accepted'; }
+    else if (i < at) c = 'done';
+    else if (i === at) c = ({run: 'now', done: 'done', hold: 'done'}[k] ?? k);
+    const isOk = c === 'ok';
+    const stageAttr = okStage ? ` data-ok-stage="${okStage}"` : '';
+    h += `<i class="nd ${c}${fresh(i)}"${stageAttr} title="${LANE_NODES[i]}" data-workshop-title-zh="${LANE_NODES[i]}" data-workshop-title-en="${LANE_NODES_EN[i]}">${isOk ? '<svg viewBox="0 0 8 8"><path d="M1.6 4.2l1.6 1.6 3.2-3.4" fill="none" stroke="var(--sheet)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ''}</i>`;
   }
   const bornAge = r.born == null ? Infinity : now - r.born;
-  return {html: h, born: bornAge < FRESH_MS ? ` style="--bd:${-Math.round(bornAge)}ms" data-born="1"` : ''};
+  return {key, html: h, born: bornAge < FRESH_MS ? ` style="--bd:${-Math.round(bornAge)}ms" data-born="1"` : ''};
 }
 
-export function tasksHTML(tasks, {localizeEmpty=false}={}) {
+export function tasksHTML(tasks, opts = {}) {
+  const {localizeEmpty=false, scope='default', groupId='', sessionId=''} = opts;
   if (!tasks.length) return localizeEmpty?`<p class="ro">${ui('没有任务记录。','No task records.')}</p>`:'<p class="ro">没有任务记录。</p>';
-  const lanes = tasks.map(t => ({t, lane: laneOf(t)}))
-    .sort((x, y) => LANE_ORDER[x.lane.kind] - LANE_ORDER[y.lane.kind]);
+  const scopeTag = `${scope}:${groupId}:${sessionId}`;
+  // Preserve stable trunk/creation order so status updates never cause rows to jump.
+  const lanes = tasks.map(t => ({t, lane: laneOf(t, optsForTask(t, opts))}));
   const row = ({t, lane}) => {
-    const trk = laneTrack(t, lane);
+    const trk = laneTrack(t, lane, opts);
     const when = shortClock(t.events.at(-1)?.occurred_at ?? t.events.at(-1)?.observed_at);
-    return `<button class="lane st-${lane.kind}"${trk.born} data-act="tdetail" data-id="${esc(t.id)}" title="${esc(t.state)}${t.attempt ? ' · ' + esc(t.attempt.state) : ''}" aria-label="${esc(t.name)}：${esc(lane.label)}（${esc(t.state)}）" data-workshop-aria-zh="${esc(t.name)}：${esc(lane.label)}（${esc(t.state)}）" data-workshop-aria-en="${esc(t.name)}: ${esc(LANE_LABEL_EN[lane.label]||lane.label)} (${esc(t.state)})"><svg class="fork" viewBox="0 0 26 20" aria-hidden="true"><path d="M7.25 0C7.25 7 9 10 16 10H26"/></svg><span class="lt"><b>${esc(t.name)}</b><time>${esc(when)}</time></span><span class="ls">${t.owner ? esc(t.owner) + ' · ' : ''}${LANE_LABEL_EN[lane.label]?ui(lane.label,LANE_LABEL_EN[lane.label]):esc(lane.label)}</span><span class="trk" aria-hidden="true">${trk.html}</span></button>`;
+    const retryNote = (t.attempts?.length > 1 || t.links?.length > 0)
+      ? ` · ${ui(`第${t.attempts?.length || 2}次尝试`, `Attempt ${t.attempts?.length || 2}`)}`
+      : '';
+    return `<button class="lane st-${lane.kind}"${trk.born} data-act="tdetail" data-id="${esc(t.id)}" data-lane-key="${esc(trk.key)}" data-task-id="${esc(t.id)}" data-attempt-id="${esc(t.attempt_id || '')}" data-stage-at="${lane.at}" data-stage-kind="${esc(lane.kind)}" title="${esc(t.state)}${t.attempt ? ' · ' + esc(t.attempt.state) : ''}" aria-label="${esc(t.name)}：${esc(lane.label)}（${esc(t.state)}）" data-workshop-aria-zh="${esc(t.name)}：${esc(lane.label)}（${esc(t.state)}）" data-workshop-aria-en="${esc(t.name)}: ${esc(LANE_LABEL_EN[lane.label]||lane.label)} (${esc(t.state)})"><svg class="fork" viewBox="0 0 26 20" aria-hidden="true"><path d="M7.25 0C7.25 7 9 10 16 10H26"/></svg><span class="lt"><b>${esc(t.name)}</b><time>${esc(when)}</time></span><span class="ls">${t.owner ? esc(t.owner) + ' · ' : ''}${LANE_LABEL_EN[lane.label]?ui(lane.label,LANE_LABEL_EN[lane.label]):esc(lane.label)}${retryNote}</span><span class="trk" aria-hidden="true">${trk.html}</span></button>`;
   };
-  return `<div class="lanes"><div class="lhead"><i></i><b>${ui('总控','Coordinator')}</b><span>${ui(`派出 ${lanes.filter(x => x.lane.at >= 0).length} 包`,`Dispatched ${lanes.filter(x => x.lane.at >= 0).length} tasks`)}</span></div>${lanes.map(row).join('')}</div>` +
-    `<div class="llegend"><span><i style="background:var(--steel)"></i>${ui('在做','In progress')}</span><span><i style="background:var(--busy)"></i>${ui('写完没人收','Awaiting collection')}</span><span><i style="background:var(--bad)"></i>${ui('卡住','Blocked')}</span><span><i style="background:var(--ok)"></i>${ui('已验收','Accepted')}</span></div>`;
+  const out = `<div class="lanes" data-lane-scope="${esc(scopeTag)}"><div class="lhead"><i></i><b>${ui('总控','Coordinator')}</b><span>${ui(`派出 ${lanes.filter(x => x.lane.at >= 0).length} 包`,`Dispatched ${lanes.filter(x => x.lane.at >= 0).length} tasks`)}</span></div>${lanes.map(row).join('')}</div>` +
+    `<div class="llegend"><span><i style="background:var(--lane-run, #5C7CF6)"></i>${ui('在做','In progress')}</span><span><i style="background:var(--lane-wait, #E08A1E)"></i>${ui('写完没人收','Awaiting collection')}</span><span><i style="background:var(--lane-bad, var(--bad))"></i>${ui('卡住','Blocked')}</span><span><i style="background:var(--lane-ok, var(--ok))"></i>${ui('已验收 / 已交付','Accepted / Delivered')}</span></div>`;
+  hydratedScopes.add(scopeTag);
+  return out;
 }
 
-export function taskSummary(tasks) {
-  const n = kind => tasks.filter(t => laneOf(t).kind === kind).length;
+export function taskSummary(tasks, opts = {}) {
+  const n = kind => tasks.filter(t => laneOf(t, optsForTask(t, opts)).kind === kind).length;
   const parts = [[n('bad'), '包等你定'], [n('wait'), '包写完没人收'], [n('run'), '包在做'],
-    [n('queue'), '包排队'], [n('hold'), '包已停'], [n('done'), '包已验收']].filter(([count]) => count);
+    [n('queue'), '包排队'], [n('hold'), '包已停'], [n('done'), '包已收口']].filter(([count]) => count);
   return `${tasks.length} 包：${parts.map(([count, text]) => `${count} ${text}`).join('，')}`;
 }
 

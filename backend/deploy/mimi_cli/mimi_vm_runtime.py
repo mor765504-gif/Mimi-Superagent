@@ -1627,3 +1627,223 @@ class MimiVMRuntime:
             "reaped": reaped,
             "journal_leases": self.load_persisted_leases(),
         }
+
+
+# --- MC04: Strict Lima / Apple Virtualization Isolation Verification ---
+
+
+_SENSITIVE_MOUNT_SUBSTRINGS = (
+    "/.ssh",
+    "/.codex",
+    "/.aws",
+    "/.hermes",
+    "/.mimi",
+    "/.gnupg",
+    "/library/keychains",
+)
+
+
+def _parse_lima_yaml_mounts_fallback(text: str) -> dict[str, Any]:
+    """Minimal read-only fallback parser for `lima.yaml` when PyYAML is unavailable."""
+    cfg: dict[str, Any] = {"mounts": [], "ssh": {}}
+    lines = text.splitlines()
+    in_mounts = False
+    in_ssh = False
+    cur_mount: dict[str, Any] | None = None
+    for raw in lines:
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        stripped = raw.strip()
+        if indent == 0:
+            in_mounts = stripped == "mounts:"
+            in_ssh = stripped == "ssh:"
+            if cur_mount is not None:
+                cfg["mounts"].append(cur_mount)
+                cur_mount = None
+            if ":" in stripped and not stripped.endswith(":"):
+                k, v = stripped.split(":", 1)
+                cfg[k.strip()] = v.strip().strip('"').strip("'")
+            continue
+        if in_mounts:
+            if stripped.startswith("- "):
+                if cur_mount is not None:
+                    cfg["mounts"].append(cur_mount)
+                cur_mount = {}
+                rest = stripped[2:].strip()
+                if ":" in rest:
+                    k, v = rest.split(":", 1)
+                    cur_mount[k.strip()] = v.strip().strip('"').strip("'")
+            elif cur_mount is not None and ":" in stripped:
+                k, v = stripped.split(":", 1)
+                val: Any = v.strip().strip('"').strip("'")
+                if val in ("true", "false"):
+                    val = val == "true"
+                cur_mount[k.strip()] = val
+        elif in_ssh and ":" in stripped:
+            k, v = stripped.split(":", 1)
+            val_s = v.strip().strip('"').strip("'")
+            cfg["ssh"][k.strip()] = val_s == "true" if val_s in ("true", "false") else val_s
+    if cur_mount is not None:
+        cfg["mounts"].append(cur_mount)
+    return cfg
+
+
+def inspect_lima_instance_config(
+    instance_name: str = "mimi-v18-guest",
+    *,
+    lima_home: str | Path | None = None,
+    runner: CommandRunner = _default_runner,
+    host_home: str | None = None,
+    allowed_workspace_roots: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Read-only isolation check for Lima (`mimi-v18-guest`) / Apple Virtualization config.
+
+    Verifies workspace-only mount, ZERO host `$HOME` / `~/.ssh` / `~/.codex` / Keychain mounts,
+    and disabled SSH agent/pubkey forwarding.
+    """
+    resolved_home = str(Path(host_home or os.path.expanduser("~")).resolve())
+    limactl_bin = find_host_binary("limactl")
+    config_obj: dict[str, Any] | None = None
+    config_source = "unavailable"
+    status = "unknown"
+
+    if limactl_bin:
+        res = _run_probe([limactl_bin, "list", "--json", instance_name], runner=runner)
+        if res.returncode == 0 and res.stdout.strip():
+            for line in res.stdout.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    parsed = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if parsed.get("name") == instance_name and isinstance(parsed.get("config"), dict):
+                    config_obj = parsed["config"]
+                    status = str(parsed.get("status") or "unknown")
+                    config_source = "limactl_list_json"
+                    break
+
+    if config_obj is None:
+        base_lima = Path(lima_home) if lima_home is not None else Path.home() / ".lima"
+        yaml_path = base_lima / instance_name / "lima.yaml"
+        if yaml_path.is_file():
+            text = yaml_path.read_text(encoding="utf-8")
+            try:
+                import yaml  # type: ignore[import-not-found]
+                loaded = yaml.safe_load(text)
+                if isinstance(loaded, dict):
+                    config_obj = loaded
+            except Exception:
+                config_obj = _parse_lima_yaml_mounts_fallback(text)
+            config_source = str(yaml_path)
+
+    if config_obj is None:
+        return {
+            "ok": False,
+            "instance_name": instance_name,
+            "found": False,
+            "config_source": config_source,
+            "status": status,
+            "violations": ["lima_instance_config_not_found"],
+        }
+
+    vm_type = str(config_obj.get("vmType") or "")
+    mounts_raw = config_obj.get("mounts") or []
+    ssh_cfg = config_obj.get("ssh") or {}
+    load_dot_ssh = bool(ssh_cfg.get("loadDotSSHPubKeys", False))
+    forward_agent = bool(ssh_cfg.get("forwardAgent", False))
+
+    violations: list[str] = []
+    if vm_type and vm_type != "vz":
+        violations.append(f"unexpected_vm_type:{vm_type}")
+    if load_dot_ssh:
+        violations.append("ssh_loadDotSSHPubKeys_enabled")
+    if forward_agent:
+        violations.append("ssh_forwardAgent_enabled")
+
+    allowed_roots = [str(Path(p).resolve()) for p in (allowed_workspace_roots or [])]
+    observed_mounts: list[dict[str, Any]] = []
+    no_host_home_mount = True
+    no_sensitive_host_mounts = True
+    workspace_only_mount = len(mounts_raw) > 0
+
+    for entry in mounts_raw:
+        if not isinstance(entry, Mapping):
+            continue
+        loc = str(entry.get("location") or "").strip()
+        mp = str(entry.get("mountPoint") or "").strip()
+        writable = bool(entry.get("writable", False))
+        resolved_loc = str(Path(loc.replace("~", resolved_home)).resolve()) if loc else ""
+        observed_mounts.append({"location": loc, "mountPoint": mp, "writable": writable})
+
+        low_loc = resolved_loc.lower()
+        if any(tok in low_loc for tok in _SENSITIVE_MOUNT_SUBSTRINGS):
+            no_sensitive_host_mounts = False
+            workspace_only_mount = False
+            violations.append(f"sensitive_host_mount:{loc}")
+        if resolved_loc in ("/", "/Users", "/home", resolved_home):
+            no_host_home_mount = False
+            workspace_only_mount = False
+            violations.append(f"broad_host_home_mount:{loc}")
+        if allowed_roots:
+            if not any(resolved_loc == r or resolved_loc.startswith(r + "/") for r in allowed_roots):
+                workspace_only_mount = False
+                violations.append(f"mount_outside_allowed_workspace:{loc}")
+        else:
+            if "/vnext18-runtime/guest-workspace" not in resolved_loc and "/workspace" not in mp:
+                workspace_only_mount = False
+                violations.append(f"non_workspace_mount:{loc}->{mp}")
+
+    return {
+        "ok": len(violations) == 0,
+        "instance_name": instance_name,
+        "found": True,
+        "status": status,
+        "config_source": config_source,
+        "vm_type": vm_type,
+        "mounts": observed_mounts,
+        "workspace_only_mount": workspace_only_mount,
+        "no_host_home_mount": no_host_home_mount,
+        "no_sensitive_host_mounts": no_sensitive_host_mounts,
+        "no_ssh_agent_or_pubkey_forwarding": (not load_dot_ssh) and (not forward_agent),
+        "violations": violations,
+    }
+
+
+def verify_cross_profile_vm_isolation(
+    binding_a: EnvironmentBinding,
+    binding_b: EnvironmentBinding,
+) -> dict[str, Any]:
+    """Verify two VM/sandbox bindings share zero workspace, handoff, browser profile, or provider_ref."""
+    violations: list[str] = []
+    pairs = (
+        ("workspace_root", binding_a.workspace_root, binding_b.workspace_root),
+        ("handoff_dir", binding_a.handoff_dir, binding_b.handoff_dir),
+        (
+            "browser_profile_dir",
+            str(binding_a.metadata.get("browser_profile_dir") or ""),
+            str(binding_b.metadata.get("browser_profile_dir") or ""),
+        ),
+    )
+    for label, pa, pb in pairs:
+        if not pa or not pb:
+            continue
+        ra = Path(pa).resolve()
+        rb = Path(pb).resolve()
+        if ra == rb or ra in rb.parents or rb in ra.parents:
+            violations.append(f"shared_or_nested_{label}:{ra}<->{rb}")
+    if (
+        (binding_a.kind in ("vm", "sandbox") or binding_b.kind in ("vm", "sandbox"))
+        and binding_a.provider_ref
+        and binding_b.provider_ref
+        and binding_a.provider_ref == binding_b.provider_ref
+    ):
+        violations.append(f"shared_provider_ref:{binding_a.provider_ref}")
+    return {
+        "ok": len(violations) == 0,
+        "env_a": binding_a.environment_id,
+        "env_b": binding_b.environment_id,
+        "violations": violations,
+    }

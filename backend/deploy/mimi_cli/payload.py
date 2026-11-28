@@ -812,6 +812,17 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'adapters/browser_runtime/perception.py',
     'adapters/browser_runtime/actions.py',
     'adapters/browser_runtime/selkies_stream.py',
+    # VNext18 next-stage Mac Confidential, Cloud Onboarding, Native Services, Payment Sandbox & RepairBench closure.
+    'deploy/mimi_cli/mac_confidential.py',
+    'deploy/mimi_cli/cloud_onboarding.py',
+    'deploy/mimi_cli/native_service_registry.py',
+    'deploy/mimi_cli/level0_api.py',
+    'deploy/mimi_cli/payment_sandbox.py',
+    'adapters/plugin_gateway/security/device_attestation.py',
+    'adapters/plugin_gateway/security/workspace_crypto.py',
+    'engineering/parallel_control/repair_bench.py',
+    'engineering/parallel_control/mimi_native_eval_runner.py',
+    'engineering/parallel_control/mgrs_coverage_matrix.py',
 ))
 
 

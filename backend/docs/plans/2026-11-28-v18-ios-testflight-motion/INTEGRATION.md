@@ -1,5 +1,7 @@
 # INTEGRATION · 滚动集成、独立验收与恢复
 
+> **下一阶段实际启动：** [EXECUTION_HANDOFF](EXECUTION_HANDOFF.md) 统一0级指令、#481/#482三方合流、既有32席滚动分工、全量增量合同、原失败复验及双仓交付。已有效主控移交直接继承；本说明不创建第二权威或宣称实施完成。
+
 预置静态指导 / NOT_RUN。总入口 [START](START.md)，席位/依赖与公共接口见 [WORK_PACKAGES](WORK_PACKAGES.md)，原 [MASTER_CONTROL](MASTER_CONTROL.md) 与 [V18_ACCEPTANCE](V18_ACCEPTANCE.md) 为实际范围/验收权威。复用根 AGENTS、原 run ledger、真实 host dispatcher/lease 与现有 release policy；本文件不创建第二控制器、状态库、部署机制或授权。
 
 ## 1. 滚动集成
@@ -14,7 +16,7 @@
 
 | Gate | 进入条件 | 必须留下的证据 |
 |---|---|---|
-| I0 固定基线 | 实际 repo/ref/账本/授权/预算/claims 已查；两份指导 #479/#480 合流，当前实际源码冲突处理 | 当前实际 SHA、在途任务/owner 与冻结工作范围；不是新账本 |
+| I0 固定基线 | 实际 repo/ref/账本/授权/预算/claims 已查；继承已合流 #479/#480、#481 实际候选及新增 #482 指导三方合流，当前实际源码冲突处理 | 当前实际 SHA、在途任务/owner 与冻结工作范围；不是新账本 |
 | I1 统一主控 | W01 真实 Codex 订阅 smoke；W02 原 owner/epoch 实际移交；T01 核对 | 同一秘秘发计划、直接派工、父消费、用户回执；无第二主控。其他独立叶子不必等 I1 |
 | I2 执行环境 | WPE/Lima/GUI/Vault/图形对应合同及最小路径实际成立 | Guest 真实 frame/input/readback、身份/撤权/UNKNOWN/文件验证；故障恢复及对照证据；未验边界保留 |
 | I3 产品内测 | 实际移动 host、真实登录、普通聊天与任务状态；对应 IOS/RR/MO 可用范围门禁 | 洁净签名 build、ASC 上传/处理/内部组/本人安装读回，文案/隐私/授权真实；版本号与源码固定。未实现 T0 不宣称手机自维护完成 |

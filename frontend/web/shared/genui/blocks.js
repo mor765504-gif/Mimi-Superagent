@@ -2,6 +2,7 @@ import { CATALOG_VERSION, GENUI_BUDGETS } from './catalog.js';
 import { guBuild, guHTML, guPlainText, guEval, guScope, guV, guN, guPrepareSyntax, guPrepareRender, guPreparePlain, guCountWork, guDependencyValues, esc, parseDataListProp, extractChartData } from './renderer.js';
 import { projectBlockPlainText } from './plain-projector.js';
 import { actionKind } from '../../features/gu_actions/actions.js';
+import { hasCommercePaymentTags, renderCommercePaymentBlock } from './templates/commerce-payment.js';
 
 const CONTROL_TAGS = new Set(['Slider', 'Choice', 'Checklist', 'TextInput', 'NumberInput', 'Tabs', 'Fold']);
 const RAW_DATA_ATTRS = Object.freeze({
@@ -56,6 +57,43 @@ export function extractBlocks(content){return createIncrementalParser().full(con
 const inspectionCache=new WeakMap(),controlTreeCache=new WeakMap(),openControlCache=new WeakMap(),openInspection=new WeakMap();
 export function compileBlock(block,parsed,options){const work=compileBlockWork(block,parsed,options);let step;do{step=work.next();}while(!step.done);return step.value;}
 export function* compileBlockWork(block, parsed, options = {}) {
+  if (block && (block.kind === 'commerce_payment' || block.commerce_block || block.type && ['ProductCard','CheckoutSummary','UserTakeoverGate','PaymentReceipt','PriceChangeAlert','PaymentUnknownReconcile'].includes(block.type) || Array.isArray(block.blocks) || hasCommercePaymentTags(block.raw_markup))) {
+    const state = structuredClone(block.state || { __cl: {} });
+    state.__cl ||= {};
+    const { leaves: _l, resolveRef: _r, catalog: _c, emit: _e, verifySignature: _vs, ...cleanBlock } = block;
+    const isStructured = Boolean(block.commerce_block || block.type || Array.isArray(block.blocks)) && typeof block.raw_markup !== 'string';
+    const target = block.commerce_block || cleanBlock;
+    const rendered = renderCommercePaymentBlock(target, {
+      secretKey: options?.secretKey ?? block.secretKey ?? block.secret_key,
+      verifySignature: options?.verifySignature ?? block.verifySignature,
+      resolveRef: options?.resolveRef ?? block.resolveRef,
+      hostOrders: options?.hostOrders ?? block.hostOrders ?? block.host_orders,
+    });
+    const diagnostics = [...(rendered.diagnostics || [])];
+    if (!isStructured) {
+      if (cleanBlock.closed === false) diagnostics.push('mimi-ui 围栏尚未闭合');
+      if (cleanBlock.catalog_version !== CATALOG_VERSION) diagnostics.push('目录版本不匹配');
+    }
+    const valid = diagnostics.length === 0 && rendered.valid;
+    const identityReady = cleanBlock.native_identity === undefined || (cleanBlock.native_identity === 'verified' && cleanBlock.message_id != null);
+    const statusVal = cleanBlock.status || (isStructured ? 'complete' : 'incomplete');
+    const enabled = valid && statusVal === 'complete' && identityReady && cleanBlock.core_confirmed !== false;
+    return {
+      ...cleanBlock,
+      state,
+      valid,
+      render_ready: rendered.blocks.length > 0,
+      local_interactive: false,
+      action_ready: enabled,
+      controls: {},
+      actions_enabled: enabled,
+      diagnostics,
+      html: rendered.html,
+      plain_text: rendered.plain_text,
+      actions: {},
+      commerce_blocks: rendered.blocks,
+    };
+  }
   const catalog = options?.catalog ?? block.catalog;
   const leaves = options?.leaves ?? block.leaves;
   const resolveRef = options?.resolveRef ?? block.resolveRef;

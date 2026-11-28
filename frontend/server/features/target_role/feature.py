@@ -874,3 +874,115 @@ def register(app):
     def delete_queue_item(request):return service.delete_queue_item(request,request.params['session_id'],request.params['queue_id'])
     @app.route('POST',BASE+'/sessions/<session_id>/chat/stream')
     def chat(request):return service.chat(request,request.params['session_id'])
+
+    def _collab():
+        hub = app.services.get('workshop_collaboration')
+        if hub is None:
+            control = app.services.get('workshop_control')
+            hub = getattr(control, 'collaboration', None)
+        if hub is None:
+            raise ApiError(503, 'COLLABORATION_UNAVAILABLE', 'Workshop collaboration hub is not configured')
+        return hub
+
+    def _hub_call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except ApiError:
+            raise
+        except Exception as error:
+            if hasattr(error, 'status') and hasattr(error, 'code'):
+                raise ApiError(error.status, error.code, str(error), getattr(error, 'details', None)) from error
+            raise
+
+    @app.route('GET', BASE + '/sessions/<session_id>/inbox')
+    def session_inbox(request):
+        sid = request.params['session_id']
+        auth = service.session(request, sid)
+        window_id = (request.query.get('window_id') or [None])[0]
+        group_id = (request.query.get('group_id') or [None])[0]
+        return _hub_call(_collab().inbox, auth, window_id=window_id, session_id=sid, group_id=group_id)
+
+    @app.route('POST', BASE + '/sessions/<session_id>/discuss')
+    def session_discuss(request):
+        sid = request.params['session_id']
+        auth = service.session(request, sid)
+        body = request.json
+        allowed = {'group_id', 'window_id', 'text', 'sender_seat', 'mentions', 'reply_to', 'attachments', 'idempotency_key', 'kind', 'takeover_window_id', 'causality_chain', 'allow_everyone'}
+        if not isinstance(body, dict) or set(body) - allowed:
+            raise ApiError(400, 'INVALID_INPUT', 'Unexpected discussion fields')
+        return _hub_call(_collab().discuss, auth, session_id=sid, **body)
+
+    @app.route('POST', BASE + '/sessions/<session_id>/read')
+    def mark_session_read(request):
+        sid = request.params['session_id']
+        auth = service.session(request, sid)
+        body = request.json or {}
+        if not isinstance(body, dict) or set(body) - {'window_id', 'up_to_seq'}:
+            raise ApiError(400, 'INVALID_INPUT', 'Unexpected read cursor fields')
+        window_id = body.get('window_id') or sid
+        return _hub_call(_collab().mark_read, auth, window_id=window_id, session_id=sid, up_to_seq=body.get('up_to_seq'))
+
+    @app.route('PATCH', BASE + '/windows/<window_id>/flags')
+    def window_flags(request):
+        auth = service.identity(request)
+        body = request.json
+        allowed = {'muted', 'dnd', 'stop_forwarding', 'active_turn_id', 'steer_supported', 'clear_active_turn'}
+        if not isinstance(body, dict) or set(body) - allowed or not body:
+            raise ApiError(400, 'INVALID_INPUT', 'Expected window collaboration flag fields')
+        return _hub_call(_collab().set_flags, auth, window_id=request.params['window_id'], **body)
+
+    @app.route('POST', BASE + '/handoffs')
+    def create_handoff(request):
+        auth = service.identity(request)
+        body = request.json
+        allowed = {
+            'source_session_id', 'target_session_id', 'grant_ref', 'message_id',
+            'source_group_id', 'target_group_id', 'source_window_id', 'target_window_id',
+            'source_seat_id', 'target_seat_id', 'task_id', 'attempt_id', 'revision',
+            'causality_chain', 'hop_budget', 'body', 'summary', 'reply_to', 'mentions',
+            'attachments', 'capsule_refs', 'idempotency_key', 'requires_formal_task', 'steer', 'kind',
+        }
+        if not isinstance(body, dict) or set(body) - allowed:
+            raise ApiError(400, 'INVALID_INPUT', 'Unexpected handoff fields')
+        for sid_key in ('source_session_id', 'target_session_id'):
+            sid = body.get(sid_key)
+            if not isinstance(sid, str) or not sid or not service.allowed(auth, sid):
+                raise ApiError(403, 'SESSION_FORBIDDEN', f'{sid_key} is not authorized')
+        return 201, _hub_call(_collab().send_handoff, auth, **body)
+
+    @app.route('POST', BASE + '/requirements/revise')
+    def revise_requirement(request):
+        auth = service.identity(request)
+        body = request.json or {}
+        if not isinstance(body, dict) or set(body) - {'source_session_id', 'new_revision', 'task_id', 'source_group_id', 'reason'}:
+            raise ApiError(400, 'INVALID_INPUT', 'Unexpected revision fields')
+        sid = body.get('source_session_id')
+        if not isinstance(sid, str) or not sid or not service.allowed(auth, sid):
+            raise ApiError(403, 'SESSION_FORBIDDEN', 'source_session_id is not authorized')
+        return _hub_call(_collab().revise_requirement, auth, **body)
+
+    @app.route('GET', BASE + '/collab/events')
+    def collab_events(request):
+        auth = service.identity(request)
+        allowed_q = {'after_seq', 'limit', 'group_id', 'session_id', 'task_id'}
+        if set(request.query) - allowed_q:
+            raise ApiError(400, 'INVALID_QUERY', 'Unexpected event query parameter')
+        for v in request.query.values():
+            if len(v) != 1 or not v[0]:
+                raise ApiError(400, 'INVALID_QUERY', 'Invalid query parameter')
+        raw_after = request.query.get('after_seq', ['0'])[0]
+        raw_limit = request.query.get('limit', ['100'])[0]
+        if not re.fullmatch(r'0|[1-9][0-9]*', raw_after) or not re.fullmatch(r'[1-9][0-9]*', raw_limit):
+            raise ApiError(400, 'INVALID_QUERY', 'after_seq and limit must be integers')
+        sid = request.query.get('session_id', [None])[0]
+        if sid and not service.allowed(auth, sid):
+            raise ApiError(403, 'SESSION_FORBIDDEN', 'Session is not authorized')
+        return _hub_call(
+            _collab().events,
+            auth,
+            after_seq=int(raw_after),
+            limit=int(raw_limit),
+            group_id=request.query.get('group_id', [None])[0],
+            session_id=sid,
+            task_id=request.query.get('task_id', [None])[0],
+        )

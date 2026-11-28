@@ -2,25 +2,24 @@ import { createThreadScroll } from '../shared/ui/thread-scroll.js';
 import { scrollMotion, watchMotion, mountLoopMotion } from '../shared/ui/motion.js';
 import { shellText, isMigrationHintDismissed, dismissMigrationHint } from './overview.js';
 import { mountMascotMotion } from './mascot-motion.js';
+import { renderIconHTML } from '../shared/icons/resolve.js';
+import { sanitizeUserText } from '../shared/i18n.js';
 // Fixed research-agent-v2 6f53951dc4fe13293dab06bc362a692050f548e8.
-// Narrow import: source markup/styles/mascot retained; routing and fixture guards added.
+// Track 5 UF/IC convergence: geometric Mimi emblem + 4-layer keyed sidebar, zero dango assets.
 export function mountPrototype(ctx){
-const MIMI_BODY='/web/assets/mimi/body.png';
-const MIMI_FACE=`<g class="m-hop"><g class="m-squish"><use href="#mimi-body" width="640" height="485"/><ellipse cx="116" cy="303" rx="56" ry="40" fill="url(#mimi-blush)"/><ellipse cx="525" cy="303" rx="56" ry="40" fill="url(#mimi-blush)"/><g class="m-look"><g class="m-open"><ellipse class="m-eye" cx="193" cy="245" rx="27" ry="45" fill="url(#mimi-eye)"/><ellipse class="m-eye" cx="447" cy="245" rx="27" ry="45" fill="url(#mimi-eye)"/></g><g class="m-glad"><path class="m-line" stroke-width="15" d="M168 216l54 29-54 29"/><path class="m-line" stroke-width="15" d="M472 216l-54 29 54 29"/></g><g class="m-rest"><path class="m-line" stroke-width="13" d="M164 246q29 26 58 0"/><path class="m-line" stroke-width="13" d="M418 246q29 26 58 0"/></g><path class="m-line m-w" stroke-width="13" d="M285 277c3 25 24 26 37 7 13 19 34 18 37-7"/><g class="m-o"><ellipse cx="322" cy="294" rx="16" ry="21" fill="#2A2322"/><ellipse cx="322" cy="305" rx="9" ry="8" fill="#F08A9B"/></g><ellipse class="m-dot" cx="322" cy="288" rx="9" ry="8" fill="#2A2322"/></g><text class="m-q" x="540" y="62" font-size="96" font-weight="600" fill="#2A2322">?</text><g class="m-z" fill="#2A2322" font-weight="600"><text x="508" y="70" font-size="52">z</text><text x="552" y="40" font-size="72">z</text></g><path class="m-spark" fill="#F5C542" d="M96 30c6 34 14 42 48 48-34 6-42 14-48 48-6-34-14-42-48-48 34-6 42-14 48-48z"/></g></g>`;
-let mimiSeq=0;
-const ORG_COSTUME={a1:'search',a2:'lit',a3:'fix',fin:'finance',research:'report',build:'workshop',law:'law',sec:'sec'};
-const orgCostume=(id,w,h)=>`<img class="role" style="width:${w}px;height:${h}px" src="/web/assets/mimi/${ORG_COSTUME[id]}.png" alt="">`;
+const ROLE_ICONS={a1:'i-nav-find',a2:'i-nav-lib',a3:'i-nav-maint',fin:'i-dept-fin',research:'i-dept-research',build:'i-nav-tasks',law:'i-dept-law',sec:'i-dept-sec'};
 const squircle=(x,y,w,h,r)=>{ const a=Math.min(r*1.5,w/2,h/2), c=a*.36, X=x+w, Y=y+h, n=v=>+v.toFixed(1); return `M${n(x+a)} ${n(y)}H${n(X-a)}C${n(X-c)} ${n(y)} ${n(X)} ${n(y+c)} ${n(X)} ${n(y+a)}V${n(Y-a)}C${n(X)} ${n(Y-c)} ${n(X-c)} ${n(Y)} ${n(X-a)} ${n(Y)}H${n(x+a)}C${n(x+c)} ${n(Y)} ${n(x)} ${n(Y-c)} ${n(x)} ${n(Y-a)}V${n(y+a)}C${n(x)} ${n(y+c)} ${n(x+c)} ${n(y)} ${n(x+a)} ${n(y)}Z` };
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-document.body.insertAdjacentHTML('afterbegin',`<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-sidebar-right" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="4.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M14 5v14" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol><symbol id="i-nav-today" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.6" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M18 6l-1.4 1.4M7.4 16.6L6 18"/></symbol><symbol id="i-nav-tasks" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M8.6 12.2l2.3 2.3 4.5-4.7"/></symbol><symbol id="i-nav-find" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" d="M15.1 8.9l-1.8 4.4-4.4 1.8 1.8-4.4z"/></symbol><symbol id="i-nav-lib" viewBox="0 0 24 24"><rect x="5" y="4.5" width="14" height="15" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M9.2 4.5v15M12.2 9.2h3.6M12.2 12.6h2.8"/></symbol><symbol id="i-nav-chat" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M7.6 17.8L4.5 19.2l1.1-3.1A7.6 7.6 0 1112 19.5a7.7 7.7 0 01-4.4-1.7z"/></symbol><symbol id="i-nav-group" viewBox="0 0 24 24"><circle cx="9.2" cy="8.6" r="2.5" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M4.5 18c0-2.4 2.1-4 4.7-4s4.7 1.6 4.7 4"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M15 6.8a2.2 2.2 0 010 4.2M16.1 14.2c1.9.4 3.4 1.7 3.4 3.8"/></symbol><symbol id="i-nav-maint" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M4.5 7.5h15M4.5 12h15M4.5 16.5h15"/><circle cx="9" cy="7.5" r="1.9" fill="var(--page)" stroke="currentColor" stroke-width="1.65"/><circle cx="15.2" cy="12" r="1.9" fill="var(--page)" stroke="currentColor" stroke-width="1.65"/><circle cx="10.4" cy="16.5" r="1.9" fill="var(--page)" stroke="currentColor" stroke-width="1.65"/></symbol><symbol id="i-dept-fin" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M4 9.8h16M7.6 14.3h4.4M14.8 14.3h1.6"/></symbol><symbol id="i-dept-law" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v14.8M8.5 19.3h7M5.5 7.8h13M7.5 7.8L5 13.2a2.6 2.6 0 005 0L7.5 7.8zM16.5 7.8L14 13.2a2.6 2.6 0 005 0L16.5 7.8z"/></symbol><symbol id="i-dept-sec" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 3.8l6.5 2.5v5.1c0 4.3-2.8 7.5-6.5 8.9-3.7-1.4-6.5-4.6-6.5-8.9V6.3zM9.4 12l1.9 1.9 3.7-3.8"/></symbol><symbol id="i-dept-research" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M15.2 15.2l4.2 4.2"/></symbol><symbol id="mimi-body" viewBox="0 0 640 485"><image href="${MIMI_BODY}" width="640" height="485" preserveAspectRatio="none"/></symbol><radialGradient id="pl-halo" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="currentColor" stop-opacity=".22"/><stop offset=".65" stop-color="currentColor" stop-opacity=".06"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient><radialGradient id="pl-shade" cx="32%" cy="28%" r="72%"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".46"/><stop offset=".45" stop-color="#FFFFFF" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity=".36"/></radialGradient><radialGradient id="mimi-eye" cx="42%" cy="30%" r="80%"><stop offset="0" stop-color="#4A4240"/><stop offset=".55" stop-color="#2A2322"/><stop offset="1" stop-color="#1C1716"/></radialGradient><radialGradient id="mimi-blush"><stop offset="0" stop-color="#FFB7C4"/><stop offset=".78" stop-color="#FFB7C4" stop-opacity=".95"/><stop offset="1" stop-color="#FFB7C4" stop-opacity="0"/></radialGradient></defs></svg>`);
+document.body.insertAdjacentHTML('afterbegin',`<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-sidebar-right" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="4.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M14 5v14" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol><symbol id="i-nav-today" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.6" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M18 6l-1.4 1.4M7.4 16.6L6 18"/></symbol><symbol id="i-nav-tasks" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M8.6 12.2l2.3 2.3 4.5-4.7"/></symbol><symbol id="i-nav-find" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" d="M15.1 8.9l-1.8 4.4-4.4 1.8 1.8-4.4z"/></symbol><symbol id="i-nav-lib" viewBox="0 0 24 24"><rect x="5" y="4.5" width="14" height="15" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M9.2 4.5v15M12.2 9.2h3.6M12.2 12.6h2.8"/></symbol><symbol id="i-nav-chat" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M7.6 17.8L4.5 19.2l1.1-3.1A7.6 7.6 0 1112 19.5a7.7 7.7 0 01-4.4-1.7z"/></symbol><symbol id="i-nav-group" viewBox="0 0 24 24"><circle cx="9.2" cy="8.6" r="2.5" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M4.5 18c0-2.4 2.1-4 4.7-4s4.7 1.6 4.7 4"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M15 6.8a2.2 2.2 0 010 4.2M16.1 14.2c1.9.4 3.4 1.7 3.4 3.8"/></symbol><symbol id="i-nav-maint" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M4.5 7.5h15M4.5 12h15M4.5 16.5h15"/><circle cx="9" cy="7.5" r="1.9" fill="var(--page)" stroke="currentColor" stroke-width="1.65"/><circle cx="15.2" cy="12" r="1.9" fill="var(--page)" stroke="currentColor" stroke-width="1.65"/><circle cx="10.4" cy="16.5" r="1.9" fill="var(--page)" stroke="currentColor" stroke-width="1.65"/></symbol><symbol id="i-dept-fin" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M4 9.8h16M7.6 14.3h4.4M14.8 14.3h1.6"/></symbol><symbol id="i-dept-law" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v14.8M8.5 19.3h7M5.5 7.8h13M7.5 7.8L5 13.2a2.6 2.6 0 005 0L7.5 7.8zM16.5 7.8L14 13.2a2.6 2.6 0 005 0L16.5 7.8z"/></symbol><symbol id="i-dept-sec" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 3.8l6.5 2.5v5.1c0 4.3-2.8 7.5-6.5 8.9-3.7-1.4-6.5-4.6-6.5-8.9V6.3zM9.4 12l1.9 1.9 3.7-3.8"/></symbol><symbol id="i-dept-research" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6" fill="none" stroke="currentColor" stroke-width="1.65"/><path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" d="M15.2 15.2l4.2 4.2"/></symbol><radialGradient id="pl-halo" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="currentColor" stop-opacity=".22"/><stop offset=".65" stop-color="currentColor" stop-opacity=".06"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient><radialGradient id="pl-shade" cx="32%" cy="28%" r="72%"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".46"/><stop offset=".45" stop-color="#FFFFFF" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity=".36"/></radialGradient></defs></svg>`);
 document.querySelectorAll('#pbtn svg use, .solo.r svg use').forEach(u=>u.setAttribute('href','#i-sidebar-right'));
 const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Explicit copy bindings separate fixed phrasing from names and registry content.
 const L=(zh,en)=>`<span data-shell-copy data-zh="${esc(zh)}" data-en="${esc(en)}">${esc(document.documentElement.lang.startsWith('en')?en:zh)}</span>`;
 const A=(zh,en)=>`data-shell-aria-zh="${esc(zh)}" data-shell-aria-en="${esc(en)}" aria-label="${esc(document.documentElement.lang.startsWith('en')?en:zh)}"`;
 const ic=(id,c='ico')=>`<svg class="${c}"><use href="#i-${id}"/></svg>`;
-const dango=(f,w=48,h=44)=>`<svg class="av mimi" data-mood="${f}" style="width:${w}px;height:${h}px;--beat:-${((mimiSeq++)*1.37%5.4).toFixed(2)}s" viewBox="-20 -60 680 560" aria-hidden="true">${MIMI_FACE}</svg>`;
-const mimiMark=(f,w=48,h=44)=>`<svg class="av mark" data-mood="${f}" style="width:${w}px;height:${h}px" viewBox="110 180 770 680" aria-hidden="true"><path fill="currentColor" d="M212 330C220 328 226 328 234 330C242 332 250 334 257 339C264 344 271 351 276 357C281 363 283 370 285 375C287 380 288 381 288 388C288 395 290 398 288 419C286 440 276 486 274 516C272 546 272 576 273 599C274 622 278 639 281 651C284 663 287 667 290 672C293 677 296 680 300 682C304 684 311 686 317 686C323 686 324 688 336 679C348 670 374 645 387 634C400 623 404 621 413 615C422 609 432 604 441 600C450 596 459 592 470 591C481 590 498 590 508 591C518 592 523 595 529 597C535 599 538 601 545 605C552 609 558 613 568 622C578 631 596 652 606 660C616 668 622 669 629 671C636 673 640 673 647 671C654 669 660 668 671 661C682 654 698 640 710 632C722 624 736 616 746 611C756 606 764 604 772 603C780 602 789 602 796 602C803 602 807 603 814 606C821 609 830 614 836 620C842 626 847 635 850 642C853 649 854 656 853 664C852 672 850 681 846 688C842 695 838 700 832 705C826 710 821 713 813 718C805 723 798 724 782 734C766 744 735 768 719 778C703 788 695 790 684 794C673 798 666 800 655 801C644 802 632 804 619 802C606 800 590 796 578 792C566 788 563 786 550 777C537 768 512 744 502 737C492 730 494 733 489 732C484 731 480 730 474 732C468 734 462 734 451 743C440 752 422 772 409 783C396 794 386 804 375 811C364 818 353 824 345 828C337 832 335 832 328 834C321 836 313 838 304 838C295 838 284 838 274 836C264 834 253 830 245 826C237 822 231 818 225 814C219 810 216 808 210 802C204 796 194 786 188 778C182 770 176 762 172 754C168 746 166 744 161 732C156 720 148 700 144 679C140 658 135 636 134 606C133 576 133 532 136 497C139 462 147 419 151 399C155 379 155 384 158 377C161 370 165 362 170 356C175 350 180 344 187 340C194 336 204 332 212 330Z"/><path class="mark-dot" fill="#3858FF" d="M778 203C786 203 802 202 812 205C822 208 833 214 840 219C847 224 851 229 856 234C861 239 864 241 868 250C872 259 880 273 883 286C886 299 886 316 885 327C884 338 882 343 880 349C878 355 876 358 874 363C872 368 869 372 865 377C861 382 856 387 851 391C846 395 839 399 834 401C829 403 826 404 820 405C814 406 802 407 796 407C790 407 787 406 782 404C777 402 769 399 764 396C759 393 758 394 753 388C748 382 740 376 734 363C728 350 721 321 718 309C715 297 716 300 715 293C714 286 714 275 715 267C716 259 719 251 722 245C725 239 728 235 731 231C734 227 738 223 743 219C748 215 758 210 764 207C770 204 770 203 778 203Z"/></svg>`;
+const mimiEmblem=(w=28,h=28)=>`<svg class="av mimi-emblem" style="width:${w}px;height:${h}px" viewBox="0 0 32 32" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M6.5 20.5V12.5a3.5 3.5 0 016.2-2.2l1.8 2.4a2 2 0 003 0l1.8-2.4a3.5 3.5 0 016.2 2.2v8"/><circle cx="24.5" cy="7.5" r="2.5" fill="var(--accent, #5C7CF6)"/></svg>`;
+const dango=(_f,w=28,h=28)=>mimiEmblem(w,h);
+const mimiMark=(_f,w=28,h=28)=>mimiEmblem(w,h);
 let cid=0;
 function planetSys(size,busy,label,cls,nodes){
  const n1=nodes[0]||`<circle class="p-planet" r="3.4"/><circle class="p-pshade" r="3.4" fill="url(#pl-shade)"/>`;
@@ -119,7 +118,7 @@ const TRACK=[{id:'t1',title:'导师会议',sub:'下周三 10:00',done:false},{id
 const GOALS=[
  {id:'gl1',title:'Doxa closure 研究',sub:'本周补两篇田野文献',steps:[['确定研究问题',1],['文献综述框架',1],['补两篇田野文献',0],['访谈提纲初稿',0]]},
  {id:'gl2',title:'读博',sub:'周一交作业',steps:[['选课确认',1],['作业初稿',1],['补齐参考文献',0],['周一提交',0]]},
- {id:'gl3',title:'丸子面板',sub:'可交互原型',steps:[['定视觉方向',1],['可交互原型',1],['接真实数据',0],['手机推送实测',0]]}];
+ {id:'gl3',title:'秘秘工作区',sub:'可交互原型',steps:[['定视觉方向',1],['可交互原型',1],['接真实数据',0],['手机推送实测',0]]}];
 const CONNECT=[{id:'c1',name:'企业微信',desc:'秘秘的入口之一',on:true},{id:'c2',name:'Zotero',desc:'文献库，只读',on:true},{id:'c3',name:'B 站小号',desc:'刷站、收藏、关注',on:true},{id:'c4',name:'Gmail',desc:'学校邮件',on:false},{id:'c5',name:'日历',desc:'截止日和会议',on:false}];
 const PREFS=[{id:'p1',name:'谷时自动刷站',desc:'12–14 点、18–9 点',on:true},{id:'p2',name:'收藏关注自动允许',desc:'评分过线时',on:true},{id:'p3',name:'主动提议',desc:'一天最多两条',on:false}];
 const MEMORY=[{id:'m1',text:'润在读博，真实研究项目只有 Doxa closure',when:'09-14'},{id:'m2',text:'早报 8 点发，周末不发',when:'09-30'},{id:'m3',text:'飞书已冻结，走企业微信',when:'10-23'}];
@@ -194,7 +193,7 @@ const PROPOSALS=[
  {id:'p3',seat:'law',kind:'不用动',text:'法务 30 天没被叫过。它是按需调用的部门，低频正常，不建议撤。',st:null,info:true}];
 let orgMode='formal', orgSel=null;
 const seat=id=>SEATS.find(x=>x.id===id);
-function seatMark(x,px=26){ if(x.id==='run') return youSvg(px+8); if(x.id==='c0') return conductor(px+14,false); if(x.id==='mimi') return dango('idle',px+30,px+26); if(ORG_COSTUME[x.id]) return orgCostume(x.id,px+28,px+24); const b=bot(x.id); if(b&&b.kind==='mimi') return dango(b.face,px+28,px+24); const ico={w2:'check',w3:'moon',zhuanxie:'file'}[x.id]||(b&&b.ico)||'file'; return `<svg class="ico dico" style="width:${px+6}px;height:${px+6}px"><use href="#d-${ico}"/></svg>` }
+function seatMark(x,px=26){ if(x.id==='run') return youSvg(px+8); if(x.id==='c0') return conductor(px+14,false); if(x.id==='mimi') return mimiEmblem(px+10,px+10); if(ROLE_ICONS[x.id]) return `<svg class="ico dico" style="width:${px+4}px;height:${px+4}px"><use href="#${ROLE_ICONS[x.id]}"/></svg>`; const b=bot(x.id); if(b&&b.kind==='mimi') return mimiEmblem(px+8,px+8); const ico={w2:'check',w3:'moon',zhuanxie:'file'}[x.id]||(b&&b.ico)||'file'; return `<svg class="ico dico" style="width:${px+6}px;height:${px+6}px"><use href="#d-${ico}"/></svg>` }
 function youSvg(px){ return `<svg viewBox="0 0 36 36" style="width:${px}px;height:${px}px"><circle cx="18" cy="18" r="18" fill="var(--mist-2)"/><circle cx="18" cy="14.6" r="6.2" fill="var(--ink-3)" opacity=".7"/><path d="M5.5 37c0-7.6 5.6-12.6 12.5-12.6S30.5 29.4 30.5 37z" fill="var(--ink-3)" opacity=".7"/></svg>` }
 function tempsOf(id){ if(id==='build') return WORKERS.filter(w=>w.st==='run').length; if(id==='mimi') return 2; if(id==='research') return 1; return 0 }
 function orgPos(){ const P={run:[340,290]}; const put=(id,ang,r)=>{ const a=ang*Math.PI/180; P[id]=[340+r*Math.cos(a),290+r*Math.sin(a)] };
@@ -389,9 +388,9 @@ function seatDetail(x,inChat){ const by=CALLS.filter(c=>c[1]===x.id), to=CALLS.f
 
 /* ================= 名单 ================= */
 const seatIco=(b,px=22)=>`<svg class="ico dico" style="width:${px}px;height:${px}px"><use href="#d-${b.ico}"/></svg>`;
-const markOf=(b,size=48)=>b.kind==='seat'?`<span class="wmark seat"><span class="sp">${seatIco(b)}</span></span>`:b.kind==='cond'?`<span class="wmark">${conductor(size-4,b.st==='busy')}</span>`:b.kind==='mimi'?`<span class="halo">${mimiMark(b.face)}</span>`:`<span class="wmark"><i class="pip" style="background:${ST[b.st]}"></i></span>`;
-function faceOf(id,px){ const b=bot(id); return b.kind==='cond'?conductor(px,false):mimiMark(b.face,px,Math.round(px*.92)) }
-function stackOf(g,sm){ const hasW=g.members.some(m=>bot(m).kind==='w'); const px=sm?40:46; const m=g.members.map(bot).find(b=>b.kind==='mimi'); if(hasW||!m) return crew(g,px); return mimiMark(m?m.face:'idle',sm?44:40,sm?40:37) }
+const markOf=(b,size=48)=>b.kind==='seat'?`<span class="wmark seat"><span class="sp">${seatIco(b)}</span></span>`:b.kind==='cond'?`<span class="wmark">${conductor(size-4,b.st==='busy')}</span>`:b.kind==='mimi'?`<span class="halo">${mimiEmblem(Math.max(22,size-18),Math.max(22,size-18))}</span>`:`<span class="wmark"><i class="pip" style="background:${ST[b.st]}"></i></span>`;
+function faceOf(id,px){ const b=bot(id); return b.kind==='cond'?conductor(px,false):mimiEmblem(px,px) }
+function stackOf(g,sm){ const hasW=g.members.some(m=>bot(m).kind==='w'); const px=sm?40:46; const m=g.members.map(bot).find(b=>b.kind==='mimi'); if(hasW||!m) return crew(g,px); return mimiEmblem(sm?28:26,sm?28:26) }
 const match=s=>!q||s.toLowerCase().includes(q.toLowerCase());
 function needYou(){ return FLAGS.filter(f=>!f.st).length }
 function decisions(){
@@ -415,34 +414,199 @@ function dockOverviewEntry(){
   if(entry.parentElement!==left) left.append(entry);
  }
 }
+function syncGlobalControls(){
+ const foot=document.querySelector('.roster-foot'); if(!foot) return;
+ let cap=foot.querySelector('.rs-controls-capsule');
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ const labels={newChat:en?'New':'新建',search:en?'Search':'搜索',settings:en?'Settings':'设置'};
+ if(!cap){
+  cap=document.createElement('div');
+  cap.className='rs-controls-capsule';
+  cap.setAttribute('role','group');
+  cap.innerHTML=`<button type="button" class="rs-ctrl-primary" data-act="new-group">${ic('plus','ico s')}<span>${esc(labels.newChat)}</span></button><span class="rs-ctrl-glass"><button type="button" class="rs-ctrl-btn" data-act="find" aria-label="${esc(labels.search)}">${ic('search','ico s')}<span>${esc(labels.search)}</span></button><button type="button" class="rs-ctrl-btn" data-act="settings" aria-label="${esc(labels.settings)}">${ic('gear','ico s')}<span>${esc(labels.settings)}</span></button></span>`;
+  foot.prepend(cap);
+ }else{
+  const p=cap.querySelector('.rs-ctrl-primary span'); if(p&&p.textContent!==labels.newChat) p.textContent=labels.newChat;
+  const fBtn=cap.querySelector('[data-act="find"]');
+  if(fBtn){ fBtn.setAttribute('aria-label',labels.search); const fs=fBtn.querySelector('span'); if(fs&&fs.textContent!==labels.search) fs.textContent=labels.search; }
+  const sBtn=cap.querySelector('[data-act="settings"]');
+  if(sBtn){ sBtn.setAttribute('aria-label',labels.settings); const ss=sBtn.querySelector('span'); if(ss&&ss.textContent!==labels.settings) ss.textContent=labels.settings; }
+ }
+ cap.setAttribute('aria-label',en?'Workspace controls':'全局控制');
+}
 function renderBrand(todo){
  const brand=$('.brand'); if(!brand) return;
  let me=brand.querySelector('.me-brand');
- if(!me){ const old=brand.querySelector(':scope > b'); me=document.createElement('button'); me.className='me-brand'; me.dataset.act='view'; me.dataset.id='mimi'; me.setAttribute('aria-label','和秘秘聊'); me.innerHTML='<b>Mimi</b>'; old.replaceWith(me) }
+ if(!me){ const old=brand.querySelector(':scope > b'); me=document.createElement('button'); me.className='me-brand'; me.dataset.act='view'; me.dataset.id='mimi'; me.setAttribute('aria-label','和秘秘聊'); me.innerHTML=`${mimiEmblem(18,18)}<b>Mimi</b>`; old.replaceWith(me) }
+ else if(!me.querySelector('.mimi-emblem')){ me.innerHTML=`${mimiEmblem(18,18)}<b>Mimi</b>`; }
  dockOverviewEntry();
- const mk=me.querySelector('.mark'); if(mk) mk.dataset.mood=mood;
+ syncGlobalControls();
  const titleEl=me.querySelector('b');
  if(titleEl) titleEl.textContent='Mimi';
+}
+const sidebarPinKey=()=>`ui26.sidebar.pinned.v1:${JSON.stringify([ctx.auth?.principal||null,ctx.auth?.profile||null])}`;
+let pinnedMem=null;
+function loadPinnedIds(){
+ if(Array.isArray(pinnedMem)) return [...pinnedMem];
+ try{
+  const storage=document.defaultView?.localStorage||globalThis.localStorage;
+  if(storage){
+   const raw=storage.getItem(sidebarPinKey());
+   if(raw){
+    const arr=JSON.parse(raw);
+    if(Array.isArray(arr)){ pinnedMem=arr.filter(x=>typeof x==='string'&&x); return [...pinnedMem]; }
+   }
+  }
+ }catch{}
+ pinnedMem=[];
+ return [];
+}
+function savePinnedIds(ids){
+ const deduped=[];
+ for(const id of ids) if(typeof id==='string'&&id&&!deduped.includes(id)) deduped.push(id);
+ pinnedMem=deduped;
+ try{
+  const storage=document.defaultView?.localStorage||globalThis.localStorage;
+  if(storage) storage.setItem(sidebarPinKey(),JSON.stringify(deduped));
+ }catch{}
+ return [...deduped];
+}
+function togglePinItem(id){
+ if(!id) return;
+ const list=loadPinnedIds();
+ const idx=list.indexOf(id);
+ if(idx>=0) list.splice(idx,1); else list.unshift(id);
+ savePinnedIds(list);
+}
+function movePinnedItem(id,delta){
+ if(!id||!delta) return;
+ const list=loadPinnedIds();
+ const idx=list.indexOf(id);
+ if(idx<0) return;
+ const nextIdx=Math.max(0,Math.min(list.length-1,idx+delta));
+ if(nextIdx===idx) return;
+ const [item]=list.splice(idx,1);
+ list.splice(nextIdx,0,item);
+ savePinnedIds(list);
+}
+function syncAttributesInPlace(existing,nextChild){
+ if(!existing||!nextChild) return;
+ if(typeof existing.getAttributeNames==='function'&&typeof nextChild.getAttributeNames==='function'){
+  for(const name of existing.getAttributeNames()) if(!nextChild.hasAttribute(name)) existing.removeAttribute(name);
+  for(const name of nextChild.getAttributeNames()){
+   const val=nextChild.getAttribute(name);
+   if(existing.getAttribute(name)!==val) existing.setAttribute(name,val);
+  }
+  return;
+ }
+ for(const attr of ['aria-label','aria-current','open']){
+  if(nextChild.hasAttribute?.(attr)) existing.setAttribute?.(attr,nextChild.getAttribute(attr));
+  else existing.removeAttribute?.(attr);
+ }
+}
+function patchKeyedChildren(parent,incomingParent){
+ if(!parent||!incomingParent||typeof parent.insertBefore!=='function') return false;
+ const oldMap=new Map();
+ for(const el of [...(parent.children||[])]){
+  const k=el.dataset?.listKey;
+  if(k) oldMap.set(k,el); else el.remove?.();
+ }
+ let cursor=parent.firstElementChild||null;
+ for(const nextChild of [...(incomingParent.children||[])]){
+  const key=nextChild.dataset?.listKey;
+  if(!key||typeof nextChild.cloneNode!=='function') return false;
+  const existing=oldMap.get(key);
+  if(existing){
+   oldMap.delete(key);
+   if(existing.tagName!==nextChild.tagName||existing.className!==nextChild.className){
+    const cloned=nextChild.cloneNode(true);
+    parent.insertBefore(cloned,cursor);
+    existing.remove?.();
+    cursor=cloned.nextElementSibling||null;
+    continue;
+   }
+   if(existing.tagName==='DETAILS'&&existing.open!==nextChild.open&&nextChild.hasAttribute?.('open')) existing.open=true;
+   if(existing.querySelector?.('.rs-pin-list')&&nextChild.querySelector?.('.rs-pin-list')){
+    if(!patchKeyedChildren(existing.querySelector('.rs-pin-list'),nextChild.querySelector('.rs-pin-list'))) return false;
+   }else if(existing.querySelector?.('.rs-recent-list')&&nextChild.querySelector?.('.rs-recent-list')){
+    if(!patchKeyedChildren(existing.querySelector('.rs-recent-list'),nextChild.querySelector('.rs-recent-list'))) return false;
+   }else{
+    if(existing.innerHTML!==nextChild.innerHTML) existing.innerHTML=nextChild.innerHTML;
+    syncAttributesInPlace(existing,nextChild);
+   }
+   if(existing!==cursor) parent.insertBefore(existing,cursor);
+   else cursor=existing.nextElementSibling||null;
+  }else{
+   const clone=nextChild.cloneNode(true);
+   parent.insertBefore(clone,cursor);
+  }
+ }
+ for(const leftover of oldMap.values()) leftover.remove?.();
+ return true;
+}
+function patchSidebarList(listEl,html){
+ if(!listEl||listEl.dataset?.keyed!=='1'||typeof listEl.insertBefore!=='function') return false;
+ const activeEl=document.activeElement&&listEl.contains?.(document.activeElement)?document.activeElement:null;
+ const focusKey=activeEl?.closest?.('[data-list-key]')?.dataset?.listKey||null;
+ const focusAct=activeEl?.dataset?.act||null;
+ const focusId=activeEl?.dataset?.id||null;
+ const prevScroll=listEl.scrollTop||0;
+ const tpl=document.createElement('div');
+ tpl.innerHTML=html;
+ const kids=[...(tpl.children||[])];
+ if(!kids.length||!kids.some(ch=>ch.dataset?.listKey)||typeof kids[0]?.cloneNode!=='function') return false;
+ if(!patchKeyedChildren(listEl,tpl)) return false;
+ listEl.scrollTop=prevScroll;
+ if(focusAct&&focusId){
+  const target=[...(listEl.querySelectorAll?.(`[data-act="${focusAct}"]`)||[])].find(n=>n.dataset?.id===focusId);
+  target?.focus?.({preventScroll:true});
+ }else if(focusKey){
+  const node=[...(listEl.querySelectorAll?.('[data-list-key]')||[])].find(n=>n.dataset?.listKey===focusKey);
+  node?.querySelector?.('button,summary')?.focus?.({preventScroll:true});
+ }
+ return true;
 }
 function renderList(){
  const todo=decisions();
  renderBrand(todo);
  const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ const listEl=$('#list');
  const deptSym=id=>({fin:'i-dept-fin',law:'i-dept-law',sec:'i-dept-sec',research:'i-dept-research'}[id]);
  const botSym=b=>deptSym(b.id)||(b.kind==='seat'?'d-'+(b.ico||'file'):b.id==='a3'?'i-nav-maint':b.id==='a2'?'i-nav-lib':b.id==='a1'?'i-nav-find':'i-nav-chat');
- const chat=(id,name,t,act='',sym='')=>`<button class="rs-chat" data-act="view" data-id="${id}" aria-current="${view===id}"><span class="rs-ic"><svg class="ico"><use href="#${sym||(id.startsWith('g')?'i-nav-group':'i-nav-chat')}"/></svg></span><span class="rs-meta"><b>${esc(name)}</b>${act?`<small>${esc(act)}</small>`:''}</span><time>${esc(t||'')}</time></button>`;
+ const chat=(id,name,t,act='',sym='',opts={})=>{
+  const pinned=!!opts.pinned;
+  const attention=!!(opts.unread||opts.attention);
+  const idx=Number.isFinite(opts.pinIdx)?opts.pinIdx:-1;
+  const count=Number.isFinite(opts.pinCount)?opts.pinCount:0;
+  const pinLabel=pinned?(en?'Unpin':'取消置顶'):(en?'Pin':'置顶');
+  const pinIcon=pinned?'×':'↑';
+  const rowCls=pinned?'rs-chat rs-chat--pinned':'rs-chat rs-chat--title';
+  const rowKey=(pinned?'pin:':'recent:')+id;
+  const orderCtrls=pinned?`<span class="rs-pin-actions">${idx>0?`<button type="button" class="rs-pin-act" data-act="pin-up" data-id="${esc(id)}" aria-label="${esc(en?'Move pinned item up':'上移置顶')}">↑</button>`:''}${idx>=0&&idx<count-1?`<button type="button" class="rs-pin-act" data-act="pin-down" data-id="${esc(id)}" aria-label="${esc(en?'Move pinned item down':'下移置顶')}">↓</button>`:''}<button type="button" class="rs-pin-act rs-pin-btn" data-act="pin-toggle" data-id="${esc(id)}" aria-pressed="true" title="${esc(pinLabel)}" aria-label="${esc(pinLabel)}">${pinIcon}</button></span>`:`<button type="button" class="rs-pin-act rs-pin-btn" data-act="pin-toggle" data-id="${esc(id)}" aria-pressed="false" title="${esc(pinLabel)}" aria-label="${esc(pinLabel)}">${pinIcon}</button>`;
+  return `<div class="rs-row" data-list-key="${esc(rowKey)}"><button class="${rowCls}" data-act="view" data-id="${esc(id)}" aria-current="${view===id}"><span class="rs-ic">${attention?'<i class="rs-attn" aria-hidden="true"></i>':''}<svg class="ico"><use href="#${sym||(id.startsWith('g')?'i-nav-group':'i-nav-chat')}"/></svg></span><span class="rs-meta"><b>${esc(name)}</b>${(pinned||attention)&&act?`<small>${esc(act)}</small>`:''}</span>${t?`<time>${esc(t)}</time>`:''}</button>${orderCtrls}</div>`;
+ };
  if(q){
-  const hit=[...SIDES.filter(x=>match(x.name+x.act)).map(x=>chat(x.id,x.name,x.t,x.act)),...GROUPS.filter(g=>match(g.name+g.act)).map(g=>chat(g.id,g.name,g.t,g.act,'i-nav-group')),
+  const hit=[...SIDES.filter(x=>match(x.name+x.act)).map(x=>chat(x.id,x.name,x.t,x.act,'i-nav-chat',{unread:false})),...GROUPS.filter(g=>match(g.name+g.act)).map(g=>chat(g.id,g.name,g.t,g.act,'i-nav-group')),
    ...(ctx.fixture?BOTS:[]).filter(b=>b.kind!=='w'&&b.id!=='mimi'&&match(b.name+b.act+(b.model||''))).map(b=>chat(b.id,b.name,b.t,b.act,botSym(b)))];
-  $('#list').innerHTML=hit.length?hit.join(''):`<div class="rs-none">${L(`没找到“${q}”`,`No results for “${q}”`)}</div>`;
+  const sh=`<div data-list-key="search">${hit.length?hit.join(''):`<div class="rs-none">${L(`没找到“${q}”`,`No results for “${q}”`)}</div>`}</div>`;
+  if(!patchSidebarList(listEl,sh)){ if(listEl) listEl.dataset.keyed='1'; listEl.innerHTML=sh; }
   return;
  }
  const tile=(act,id,ico,tone,name,n,hot,current)=>`<button class="rs-tile" data-act="${act}"${id?` data-id="${id}"`:''} data-tone="${tone}" aria-current="${current}" aria-label="${name}${n?'，'+n:''}"><span class="rs-tile-ic">${ic(ico,'ico')}</span><span class="l">${name}</span><span class="n${hot?' hot':''}">${n||''}</span></button>`;
  const running=TASKS.filter(t=>t.at<5).length, unread=FEED.filter(f=>f.unread).length;
  const inTasks=view==='g1'||view==='c0'||panelSub==='workers';
- const talks=[...SIDES.map(x=>chat(x.id,x.name,x.t,x.act)),...GROUPS.filter(g=>g.id!=='g1').map(g=>chat(g.id,g.name,g.t,g.act,'i-nav-group'))];
+ const allTalkItems=[
+  ...SIDES.map(x=>({id:x.id,name:x.name,t:x.t,act:x.act,sym:'i-nav-chat',unread:!!x.unread,attention:!!x.attention})),
+  ...GROUPS.filter(g=>g.id!=='g1').map(g=>({id:g.id,name:g.name,t:g.t,act:g.act,sym:'i-nav-group',unread:!!g.unread,attention:!!g.attention}))
+ ];
+ const talkMap=new Map(allTalkItems.map(item=>[item.id,item]));
+ const pinnedIds=loadPinnedIds().filter(id=>talkMap.has(id));
+ const pinnedSet=new Set(pinnedIds);
+ const pinnedTalks=pinnedIds.map((id,idx)=>{ const x=talkMap.get(id); return chat(x.id,x.name,x.t,x.act,x.sym,{pinned:true,pinIdx:idx,pinCount:pinnedIds.length,unread:x.unread,attention:x.attention}); });
+ const recentTalks=allTalkItems.filter(x=>!pinnedSet.has(x.id)).map(x=>chat(x.id,x.name,x.t,x.act,x.sym,{pinned:false,unread:x.unread,attention:x.attention}));
  if(!ctx.fixture){
-  let h=`<div class="rs-tiles slim-tiles">${tile('nav-today','','nav-today','blue',shellText('today'),todo.length,true,view==='mimi'&&mimiOpen)}${tile('view',grp('g1')?'g1':'c0','nav-tasks','indigo',shellText('tasks'),running,false,inTasks)}</div>`;
+  const secondaryOpen=['a1','a2','org'].includes(view);
+  let h=`<div class="rs-layer-primary" data-list-key="primary"><div class="rs-tiles slim-tiles">${tile('nav-today','','nav-today','blue',shellText('today'),todo.length,true,view==='mimi'&&mimiOpen)}${tile('view',grp('g1')?'g1':'c0','nav-tasks','indigo',shellText('tasks'),running,false,inTasks)}</div>`;
   if(inTasks){
    h+=`<div class="rs-subs">${grp('g1')?`<button class="rs-sub" data-act="view" data-id="c0" aria-current="${view==='c0'&&panelSub!=='workers'}"><b>${esc(bot("c0").name)}</b></button>`:''}<button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${L('Worker 尚未连接','Workers not connected')}</b><span class="s">${L('状态不可用','Status unavailable')}</span></span></button></div>`;
   }
@@ -450,13 +614,19 @@ function renderList(){
   if(!isMigrationHintDismissed()){
    h+=`<div class="rs-onboard-hint" data-onboarding-migration><button type="button" class="rs-onboard-link" data-open-capabilities data-cap-section="migration">${L('导入已有 AI 环境','Import existing AI setup')}</button><button type="button" class="rs-onboard-dismiss" data-dismiss-migration-hint ${A('隐藏导入提示','Hide import hint')} title="${en?'Hide':'隐藏'}">${ic('close','ico s')}</button></div>`;
   }
-  if(talks.length) h+=`<div class="rs-when">${en?'Recent conversations':'最近对话'}</div>`+talks.join('');
-  const secondaryOpen=['a1','a2','org'].includes(view);
-  h+=`<details class="rs-more" data-slim-more${secondaryOpen?' open':''}><summary>${en?'More workspaces':'更多入口'}</summary><div class="rs-more-body"><div class="rs-tiles">${tile('view','a1','nav-find','amber',shellText('discover'),unread,false,view==='a1')}${tile('view','a2','nav-lib','teal',shellText('library'),0,false,view==='a2')}</div><button class="rs-nav" data-act="view" data-id="org" aria-current="${view==='org'}"><svg class="ico"><use href="#i-org"/></svg>${shellText('organization')}</button><button class="rs-nav" data-act="attachment-link"><svg class="ico"><use href="#i-file"/></svg>${en?'Collect link':'收取链接'}</button></div></details>`;
+  h+=`<details class="rs-more" data-slim-more${secondaryOpen?' open':''}><summary>${en?'More workspaces':'更多入口'}</summary><div class="rs-more-body"><div class="rs-tiles">${tile('view','a1','nav-find','amber',shellText('discover'),unread,false,view==='a1')}${tile('view','a2','nav-lib','teal',shellText('library'),0,false,view==='a2')}</div><button class="rs-nav" data-act="view" data-id="org" aria-current="${view==='org'}"><svg class="ico"><use href="#i-org"/></svg>${shellText('organization')}</button><button class="rs-nav" data-act="attachment-link"><svg class="ico"><use href="#i-file"/></svg>${en?'Collect link':'收取链接'}</button></div></details></div>`;
+  if(pinnedTalks.length){
+   h+=`<section class="rs-layer-pinned" data-list-key="pinned" aria-label="${esc(en?'Pinned':'置顶')}"><div class="rs-when rs-pin-head">${en?'Pinned':'置顶'}</div><div class="rs-pin-list">${pinnedTalks.join('')}</div></section>`;
+  }
+  if(recentTalks.length){
+   h+=`<section class="rs-layer-recent" data-list-key="recent" aria-label="${esc(en?'Recent conversations':'最近对话')}"><div class="rs-when">${en?'Recent conversations':'最近对话'}</div><div class="rs-recent-list">${recentTalks.join('')}</div></section>`;
+  }
+  if(patchSidebarList(listEl,h)) return;
+  if(listEl) listEl.dataset.keyed='1';
   $('#list').innerHTML=h;
   return;
  }
- let h=`<div class="rs-tiles">${tile('nav-today','','nav-today','blue',shellText('today'),todo.length,true,view==='mimi'&&mimiOpen)}${tile('view',grp('g1')?'g1':'c0','nav-tasks','indigo',shellText('tasks'),running,false,inTasks)}${tile('view','a1','nav-find','amber',shellText('discover'),unread,false,view==='a1')}${tile('view','a2','nav-lib','teal',shellText('library'),0,false,view==='a2')}</div>`;
+ let h=`<div class="rs-layer-primary" data-list-key="primary"><div class="rs-tiles">${tile('nav-today','','nav-today','blue',shellText('today'),todo.length,true,view==='mimi'&&mimiOpen)}${tile('view',grp('g1')?'g1':'c0','nav-tasks','indigo',shellText('tasks'),running,false,inTasks)}${tile('view','a1','nav-find','amber',shellText('discover'),unread,false,view==='a1')}${tile('view','a2','nav-lib','teal',shellText('library'),0,false,view==='a2')}</div>`;
  if(inTasks){
   const run=WORKERS.filter(w=>w.st==='run').length;
   h+=`<div class="rs-subs">${grp('g1')?`<button class="rs-sub" data-act="view" data-id="c0" aria-current="${view==='c0'&&panelSub!=='workers'}"><b>${esc(bot("c0").name)}</b></button>`:''}<button class="wsum rs-sub" data-act="workers" aria-current="${panelSub==='workers'}"><span class="t"><b>${L(`${WORKERS.length} 个 worker`,`${WORKERS.length} workers`)}</b><span class="s">${L(`${run} 在跑`,`${run} running`)}</span></span></button></div>`;
@@ -465,17 +635,24 @@ function renderList(){
  if(!isMigrationHintDismissed()){
   h+=`<div class="rs-onboard-hint" data-onboarding-migration><button type="button" class="rs-onboard-link" data-open-capabilities data-cap-section="migration">${L('导入已有 AI 环境','Import existing AI setup')}</button><button type="button" class="rs-onboard-dismiss" data-dismiss-migration-hint ${A('隐藏导入提示','Hide import hint')} title="${en?'Hide':'隐藏'}">${ic('close','ico s')}</button></div>`;
  }
- if(talks.length) h+=`<div class="rs-when">${en?'Recent conversations':'最近对话'}</div>`+talks.join('');
+ h+=`<button class="rs-nav" data-act="attachment-link"><svg class="ico"><use href="#i-file"/></svg>${en?'Collect link':'收取链接'}</button></div>`;
+ if(pinnedTalks.length){
+  h+=`<section class="rs-layer-pinned" data-list-key="pinned" aria-label="${esc(en?'Pinned':'置顶')}"><div class="rs-when rs-pin-head">${en?'Pinned':'置顶'}</div><div class="rs-pin-list">${pinnedTalks.join('')}</div></section>`;
+ }
+ if(recentTalks.length){
+  h+=`<section class="rs-layer-recent" data-list-key="recent" aria-label="${esc(en?'Recent conversations':'最近对话')}"><div class="rs-when">${en?'Recent conversations':'最近对话'}</div><div class="rs-recent-list">${recentTalks.join('')}</div></section>`;
+ }
  const fixBot=bot('a3');
  if(fixBot&&fixBot.id){
-  h+=`<div class="rs-sec-head"><span>${L('做事','Work')}</span></div>`+`<button class="rs-dept" data-act="view" data-id="a3" aria-current="${view==='a3'}"><span class="rs-ic"><svg class="ico"><use href="#i-nav-maint"/></svg></span><span class="rs-meta"><b>${esc(fixBot.name)}<i class="rs-dot" style="background:${ST[fixBot.st]||'var(--rest)'}"></i></b>${fixBot.act?`<small>${esc(fixBot.act)}</small>`:''}</span><time>${esc(fixBot.t||'')}</time></button>`;
+  h+=`<div data-list-key="work"><div class="rs-sec-head"><span>${L('做事','Work')}</span></div>`+`<button class="rs-dept" data-act="view" data-id="a3" aria-current="${view==='a3'}"><span class="rs-ic"><svg class="ico"><use href="#i-nav-maint"/></svg></span><span class="rs-meta"><b>${esc(fixBot.name)}<i class="rs-dot" style="background:${ST[fixBot.st]||'var(--rest)'}"></i></b>${fixBot.act?`<small>${esc(fixBot.act)}</small>`:''}</span><time>${esc(fixBot.t||'')}</time></button></div>`;
  }
  const depts=['fin','law','sec','research'].map(bot).filter(Boolean);
  if(depts.length){
-  h+=`<div class="rs-sec-head"><span>${L('部门','Departments')}</span><button class="rs-sec-link" data-act="view" data-id="org" aria-current="${view==='org'}">${L('组织图','Org map')}</button></div>`;
-  h+=depts.map(d=>`<button class="rs-dept" data-act="view" data-id="${d.id}" aria-current="${view===d.id}"><span class="rs-ic"><svg class="ico"><use href="#${botSym(d)}"/></svg></span><span class="rs-meta"><b>${esc(d.name)}<i class="rs-dot" style="background:${ST[d.st]||'var(--rest)'}"></i></b>${d.act?`<small>${esc(d.act)}</small>`:''}</span><time>${esc(d.t||'')}</time></button>`).join('');
+  h+=`<div data-list-key="depts"><div class="rs-sec-head"><span>${L('部门','Departments')}</span><button class="rs-sec-link" data-act="view" data-id="org" aria-current="${view==='org'}">${L('组织图','Org map')}</button></div>`;
+  h+=depts.map(d=>`<button class="rs-dept" data-act="view" data-id="${d.id}" aria-current="${view===d.id}"><span class="rs-ic"><svg class="ico"><use href="#${botSym(d)}"/></svg></span><span class="rs-meta"><b>${esc(d.name)}<i class="rs-dot" style="background:${ST[d.st]||'var(--rest)'}"></i></b>${d.act?`<small>${esc(d.act)}</small>`:''}</span><time>${esc(d.t||'')}</time></button>`).join('')+`</div>`;
  }
- h+=`<button class="rs-nav" data-act="attachment-link"><svg class="ico"><use href="#i-file"/></svg>${en?'Collect link':'收取链接'}</button>`;
+ if(patchSidebarList(listEl,h)) return;
+ if(listEl) listEl.dataset.keyed='1';
  $('#list').innerHTML=h;
 }
 function renderHead(){
@@ -1088,7 +1265,7 @@ $('#composer').addEventListener('submit',e=>{ e.preventDefault(); if(ctx.routeSy
 $('#file-in').addEventListener('change',e=>{ if(ctx.routeSync('attachments:file',{files:[...e.target.files],element:e.target,event:e,dataset:{}})) return; const f=e.target.files[0]; if(f){ attached.push({name:f.name,size:f.size>1048576?(f.size/1048576).toFixed(1)+' MB':Math.max(1,Math.round(f.size/1024))+' KB'}); renderAttach() } e.target.value='' });
 $('#img-in').addEventListener('change',e=>{ if(ctx.routeSync('attachments:image',{files:[...e.target.files],element:e.target,event:e,dataset:{}})) return; const f=e.target.files[0]; if(f){ attached.push({name:f.name,img:URL.createObjectURL(f)}); renderAttach() } e.target.value='' });
 $('#wave').innerHTML=Array.from({length:30},(_,i)=>`<i style="animation-delay:${(i*37%11)/10}s"></i>`).join('');
-function toast(t){ let el=$('#toast'); if(!el){ el=document.createElement('div'); el.id='toast'; el.className='toast'; el.setAttribute('role','status'); document.body.appendChild(el) } el.textContent=t; el.classList.add('on'); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('on'),1600) }
+function toast(t){ let el=$('#toast'); if(!el){ el=document.createElement('div'); el.id='toast'; el.className='toast'; el.setAttribute('role','status'); document.body.appendChild(el) } const clean=sanitizeUserText(t,''); el.textContent=clean||((globalThis.document?.documentElement?.lang||'').startsWith('en')?'Service temporarily unavailable':'服务暂未连接，请稍后重试'); el.classList.add('on'); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('on'),1600) }
 /* 手机手势：左边缘右滑开名单，左滑关；详情浮层右滑返回或关闭 */
 let sx0=null, sy0=0, sFrom='';
 addEventListener('touchstart',e=>{ if(!isSmall()) return; const t=e.touches[0]; sx0=t.clientX; sy0=t.clientY; const A=$('#app').classList; sFrom=A.contains('drawer')?'drawer':A.contains('today-open')?'panel':(sx0<24?'edge':'') },{passive:true});
@@ -1122,6 +1299,9 @@ async function handleAction(e){
  const a=b.dataset.act, id=b.dataset.id; if(!['mention-menu','new-group','quote'].includes(a)&&!menu.contains(b)) closeMenu();
  if(await ctx.route(a,{id,value:b.dataset.v,element:b,event:e,dataset:{...b.dataset}})) return;
  switch(a){
+  case 'pin-toggle': togglePinItem(id); renderList(); break;
+  case 'pin-up': movePinnedItem(id,-1); renderList(); break;
+  case 'pin-down': movePinnedItem(id,1); renderList(); break;
   case 'view': go(id); break;
   case 'orgmode': orgMode=id; renderThread(); break;
   case 'orgview': orgView=id; renderThread(); break;
@@ -1212,7 +1392,7 @@ async function handleAction(e){
   case 'undo': { const m=THREADS[view].find(x=>x.id===id); if(m.ask.state==='yes'&&m.task&&m.prevAt!=null){ const t=TASKS.find(x=>x.id===m.task); if(t){ t.at=m.prevAt; if(m.wasStuck) t.stuck=true } } m.ask.state=null; renderThread(); renderPanel(); renderList(); break }
   case 'guard': { const m=THREADS[view].find(x=>x.id===id); const r=ROUTINES.find(x=>x.id==='r1'); m.state={pause:'已暂停「谷时刷 B 站」',snooze:'30 天内不再问',keep:'继续跑，下次 20 次后再问'}[b.dataset.v]; if(b.dataset.v==='pause') r.on=false; renderThread(); renderPanel(); break }
   case 'guard-undo': { const m=THREADS[view].find(x=>x.id===id); m.state=null; ROUTINES.find(x=>x.id==='r1').on=true; renderThread(); renderPanel(); break }
-  case 'mention-menu': { if(owner===b){ closeMenu(); break } if(isMimiView()){ openMenu(b,`<button role="menuitem" data-act="mic">${ic('mic')}语音输入</button><button role="menuitem" data-act="pick-img">${ic('image')}发图片</button><button role="menuitem" data-act="pick-file">${ic('file')}上传文件</button><button role="menuitem" data-act="quote">${ic('quote')}引用昨夜刷到的</button><div class="menu-sep"></div>${helperModeMenuHTML({heading:true})}`); break } const g=grp(view); const ids=g?g.members:[view]; openMenu(b,'<h6>@ 谁</h6>'+ids.map(m=>{const x=bot(m); const mk=x.kind==='seat'?seatIco(x,18):x.kind==='cond'?conductor(22,false):x.kind==='mimi'?mimiMark(x.face,24,22):`<i class="pip" style="background:${ST[x.st]}"></i>`; return `<button role="menuitem" data-act="mention" data-id="${m}"><span class="mk">${mk}</span>${esc(x.name)}${x.model?`<small>${esc(x.model)}</small>`:''}</button>`}).join('')+`<div class="menu-sep"></div>${helperModeMenuHTML({heading:true})}`); break }
+  case 'mention-menu': { if(owner===b){ closeMenu(); break } if(isMimiView()){ openMenu(b,`<button role="menuitem" data-act="mic">${ic('mic')}语音输入</button><button role="menuitem" data-act="pick-img">${ic('image')}发图片</button><button role="menuitem" data-act="pick-file">${ic('file')}上传文件</button><button role="menuitem" data-act="quote">${ic('quote')}引用昨夜刷到的</button><div class="menu-sep"></div>${helperModeMenuHTML({heading:true})}`); break } const g=grp(view); const ids=g?g.members:[view]; openMenu(b,'<h6>@ 谁</h6>'+ids.map(m=>{const x=bot(m); const mk=x.kind==='seat'?seatIco(x,18):x.kind==='cond'?conductor(22,false):x.kind==='mimi'?mimiEmblem(20,20):`<i class="pip" style="background:${ST[x.st]}"></i>`; return `<button role="menuitem" data-act="mention" data-id="${m}"><span class="mk">${mk}</span>${esc(x.name)}${x.model?`<small>${esc(x.model)}</small>`:''}</button>`}).join('')+`<div class="menu-sep"></div>${helperModeMenuHTML({heading:true})}`); break }
   case 'mention': { closeMenu(); const n=bot(id).name; input.value='@'+n+' '+input.value; grow(); input.focus(); break }
  }
 }
@@ -1380,7 +1560,9 @@ const languageChanged=()=>{
  const link=$('#list [data-act="attachment-link"]');if(link){const node=[...link.childNodes].find(n=>n.nodeType===3);if(node)node.data=en?'Collect link':'收取链接';}
  const capNav=$('#list [data-open-capabilities]');if(capNav){const node=[...capNav.childNodes].find(n=>n.nodeType===3);if(node)node.data=en?'Capabilities':'能力中心';}
  const moreSum=$('#list .rs-more > summary');if(moreSum)moreSum.textContent=en?'More workspaces':'更多入口';
- const recent=$('#list .rs-when');if(recent)recent.textContent=en?'Recent conversations':'最近对话';
+ const pinHead=$('#list [data-list-key="pinned"] .rs-pin-head');if(pinHead)pinHead.textContent=en?'Pinned':'置顶';
+ const recent=$('#list [data-list-key="recent"] .rs-when, #list .rs-when');if(recent&&!recent.classList.contains('rs-pin-head'))recent.textContent=en?'Recent conversations':'最近对话';
+ syncGlobalControls();
  const hsub=thread.querySelector('.hero > span:last-child');if(hsub&&!hsub.hasAttribute('data-shell-copy'))hsub.textContent=new Date().toLocaleDateString(en?'en-US':'zh-CN',{month:'long',day:'numeric',weekday:'short'});
 };
 queueMicrotask(()=>{ updateShellChrome(); dockOverviewEntry(); });
