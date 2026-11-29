@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hashlib
 import json
 import os
@@ -28,6 +29,7 @@ import shlex
 import subprocess
 import threading
 from typing import Any, Callable, Mapping, Sequence
+from urllib.parse import parse_qsl, urlsplit
 
 from adapters.plugin_gateway.security.device_attestation import DeviceAttestationRegistry
 from .mac_confidential import (
@@ -315,6 +317,425 @@ def build_monthly_cloud_recommendation(
     }
 
 
+# --- BZ05 / BZ06: Tencent Cloud CPS Referral Validation, WAIT_REFERRAL & Confirmed Receipts ---
+
+TENCENT_CPS_HOSTS: dict[str, str] = {
+    "cn": "cloud.tencent.com",
+    "intl": "intl.cloud.tencent.com",
+}
+
+TENCENT_CN_REGIONS: frozenset[str] = frozenset(
+    {
+        "ap-beijing",
+        "ap-shanghai",
+        "ap-guangzhou",
+        "ap-chengdu",
+        "ap-chongqing",
+        "ap-nanjing",
+        "ap-tianjin",
+        "ap-shenzhen-fsi",
+        "ap-shanghai-fsi",
+        "ap-beijing-fsi",
+    }
+)
+
+TENCENT_INTL_REGIONS: frozenset[str] = frozenset(
+    {
+        "ap-hongkong",
+        "ap-singapore",
+        "ap-tokyo",
+        "ap-seoul",
+        "ap-bangkok",
+        "ap-mumbai",
+        "ap-jakarta",
+        "na-siliconvalley",
+        "na-ashburn",
+        "na-toronto",
+        "eu-frankfurt",
+        "sa-saopaulo",
+    }
+)
+
+TENCENT_PRODUCTS: frozenset[str] = frozenset({"cvm", "lighthouse"})
+
+TENCENT_NON_COMMISSION_OFFICIAL_URLS: dict[tuple[str, str], str] = {
+    ("cn", "cvm"): "https://cloud.tencent.com/product/cvm",
+    ("cn", "lighthouse"): "https://cloud.tencent.com/product/lighthouse",
+    ("intl", "cvm"): "https://intl.cloud.tencent.com/product/cvm",
+    ("intl", "lighthouse"): "https://intl.cloud.tencent.com/product/lighthouse",
+}
+
+TENCENT_REFERRAL_DISCLOSURE = "腾讯云推广链接，可能获得佣金"
+CPS_STATUS_WAIT_REFERRAL = "WAIT_REFERRAL"
+CPS_STATUS_VERIFIED = "VERIFIED_REFERRAL"
+CPS_STATUS_DISABLED = "DISABLED_BY_USER_OR_PURE"
+
+_REDIRECT_PARAM_KEYS: frozenset[str] = frozenset(
+    {
+        "redirect",
+        "redirect_uri",
+        "redirect_url",
+        "url",
+        "target",
+        "next",
+        "jump",
+        "callback",
+        "return_url",
+        "goto",
+    }
+)
+
+NEUTRAL_CLOUD_BUYING_ALTERNATIVES: tuple[dict[str, Any], ...] = (
+    {
+        "id": "tencent_cloud_non_referral_cn",
+        "label": "腾讯云官方无返佣直连入口（中国站）",
+        "provider": "tencent_cloud",
+        "channel": "cn",
+        "is_referral": False,
+        "urls": {
+            "cvm": TENCENT_NON_COMMISSION_OFFICIAL_URLS[("cn", "cvm")],
+            "lighthouse": TENCENT_NON_COMMISSION_OFFICIAL_URLS[("cn", "lighthouse")],
+        },
+    },
+    {
+        "id": "tencent_cloud_non_referral_intl",
+        "label": "腾讯云国际站官方无返佣直连入口",
+        "provider": "tencent_cloud",
+        "channel": "intl",
+        "is_referral": False,
+        "urls": {
+            "cvm": TENCENT_NON_COMMISSION_OFFICIAL_URLS[("intl", "cvm")],
+            "lighthouse": TENCENT_NON_COMMISSION_OFFICIAL_URLS[("intl", "lighthouse")],
+        },
+    },
+    {
+        "id": "byo_mac",
+        "label": "使用自己的 Mac (BYO Mac)",
+        "provider": "byo_mac",
+        "is_referral": False,
+    },
+    {
+        "id": "byo_server",
+        "label": "使用自己的服务器 (BYO Server)",
+        "provider": "byo_server",
+        "is_referral": False,
+    },
+    {
+        "id": "other_clouds",
+        "label": "其他云厂商（用户自主直接购买）",
+        "provider": "other_clouds",
+        "is_referral": False,
+    },
+)
+
+
+def classify_tencent_region_channel(region: str) -> str:
+    """Classify a Tencent Cloud region into `cn` or `intl` (fail closed on unknown region)."""
+    if not isinstance(region, str) or not region.strip():
+        raise CloudOnboardingError("E_CPS_UNSUPPORTED_REGION", f"Invalid region: {region!r}")
+    reg = region.strip().lower()
+    if reg in TENCENT_CN_REGIONS:
+        return "cn"
+    if reg in TENCENT_INTL_REGIONS:
+        return "intl"
+    raise CloudOnboardingError("E_CPS_UNSUPPORTED_REGION", f"Unsupported or unknown Tencent Cloud region: {region!r}")
+
+
+def _validate_single_tencent_https_url(raw_url: str, *, expected_host: str | None = None) -> tuple[str, str, str, list[tuple[str, str]]]:
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        raise CloudOnboardingError("E_CPS_INVALID_URL", "Referral URL must be a non-empty string")
+    if any(c in raw_url for c in (" ", "\t", "\r", "\n", "\x00")):
+        raise CloudOnboardingError("E_CPS_INVALID_URL", "Referral URL contains invalid whitespace or control characters")
+    parsed = urlsplit(raw_url)
+    if parsed.scheme.lower() != "https":
+        raise CloudOnboardingError(
+            "E_CPS_NON_HTTPS",
+            f"Tencent Cloud CPS referral URL must use HTTPS, got {parsed.scheme!r}",
+        )
+    if parsed.username is not None or parsed.password is not None:
+        raise CloudOnboardingError("E_CPS_URL_USERINFO_FORBIDDEN", "Credentials/userinfo are forbidden in referral URL")
+    host = (parsed.hostname or "").lower()
+    if host not in ("cloud.tencent.com", "intl.cloud.tencent.com"):
+        raise CloudOnboardingError(
+            "E_CPS_UNTRUSTED_HOST",
+            f"Untrusted referral host {host!r}; only cloud.tencent.com or intl.cloud.tencent.com allowed",
+        )
+    if expected_host is not None and host != expected_host:
+        raise CloudOnboardingError(
+            "E_CPS_REGION_MISMATCH",
+            f"Referral host {host!r} does not match expected channel host {expected_host!r}",
+        )
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise CloudOnboardingError("E_CPS_INVALID_URL", f"Invalid URL port: {exc}") from exc
+    if port not in (None, 443):
+        raise CloudOnboardingError("E_CPS_UNEXPECTED_PORT", f"Unexpected port {port!r} in referral URL")
+    path = parsed.path or "/"
+    if "/../" in f"/{path}/" or path.endswith("/..") or "\\" in path:
+        raise CloudOnboardingError("E_CPS_UNSAFE_PATH", f"Unsafe path in referral URL: {path!r}")
+    query_pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    return host, path, parsed.query, query_pairs
+
+
+def validate_tencent_cps_url(
+    url: str,
+    *,
+    product: str,
+    region: str,
+    authorized_by_user: bool = True,
+    resolved_redirect_url: str | None = None,
+) -> dict[str, Any]:
+    """Validate a user-supplied/authorized Tencent Cloud CPS referral HTTPS URL.
+
+    Enforces:
+    - Explicit user/operator authorization (`authorized_by_user=True`).
+    - Strict HTTPS + trusted Tencent Cloud host (`cloud.tencent.com` or `intl.cloud.tencent.com`).
+    - Region-to-channel host matching and optional query `region=` matching.
+    - Product matching (`cvm` vs `lighthouse`) across path/query hints.
+    - Rejection of hijacked / off-domain redirects in query parameters or `resolved_redirect_url`.
+    """
+    if not authorized_by_user:
+        raise CloudOnboardingError("E_CPS_UNAUTHORIZED_LINK", "CPS referral link must be explicitly user-authorized")
+    if not isinstance(product, str) or product.strip().lower() not in TENCENT_PRODUCTS:
+        raise CloudOnboardingError("E_CPS_UNSUPPORTED_PRODUCT", f"Unsupported product {product!r}")
+    prod = product.strip().lower()
+    channel = classify_tencent_region_channel(region)
+    expected_host = TENCENT_CPS_HOSTS[channel]
+    reg = region.strip().lower()
+
+    host, path, _query, query_pairs = _validate_single_tencent_https_url(url, expected_host=expected_host)
+    path_lower = path.lower()
+
+    # Check product match against path & query hints
+    other_products = TENCENT_PRODUCTS - {prod}
+    for other in other_products:
+        if re.search(rf"(?<![a-z0-9]){re.escape(other)}(?![a-z0-9])", path_lower):
+            raise CloudOnboardingError(
+                "E_CPS_PRODUCT_MISMATCH",
+                f"Referral URL path {path!r} targets {other!r}, expected {prod!r}",
+            )
+    for qk, qv in query_pairs:
+        qk_l = qk.strip().lower()
+        qv_l = qv.strip().lower()
+        if qk_l in ("product", "prod", "product_type") and qv_l and qv_l != prod:
+            raise CloudOnboardingError(
+                "E_CPS_PRODUCT_MISMATCH",
+                f"Referral URL query {qk}={qv!r} does not match expected product {prod!r}",
+            )
+        if qk_l in ("region", "zone") and qv_l:
+            if qk_l == "region" and qv_l != reg:
+                raise CloudOnboardingError(
+                    "E_CPS_REGION_MISMATCH",
+                    f"Referral URL region {qv_l!r} does not match expected region {reg!r}",
+                )
+        # Reject hijacked / open redirect query params
+        if qk_l in _REDIRECT_PARAM_KEYS or qv_l.startswith(("http://", "https://", "//")):
+            if qv_l.startswith("//"):
+                raise CloudOnboardingError("E_CPS_HIJACKED_REDIRECT", f"Protocol-relative redirect forbidden: {qv!r}")
+            try:
+                _validate_single_tencent_https_url(qv, expected_host=None)
+            except CloudOnboardingError as exc:
+                raise CloudOnboardingError(
+                    "E_CPS_HIJACKED_REDIRECT",
+                    f"Hijacked or off-domain redirect parameter {qk}={qv!r}: {exc}",
+                ) from exc
+
+    if resolved_redirect_url is not None:
+        try:
+            _validate_single_tencent_https_url(resolved_redirect_url, expected_host=expected_host)
+        except CloudOnboardingError as exc:
+            raise CloudOnboardingError(
+                "E_CPS_HIJACKED_REDIRECT",
+                f"Resolved redirect target failed verification ({resolved_redirect_url!r}): {exc}",
+            ) from exc
+
+    return {
+        "valid": True,
+        "url": url,
+        "host": host,
+        "channel": channel,
+        "product": prod,
+        "region": reg,
+    }
+
+
+@dataclass(frozen=True)
+class TencentCPSReferral:
+    """Validated Tencent Cloud CPS referral configuration (BZ05/BZ06).
+
+    Never fabricates referral codes or fixed commission guarantees.
+    Enforces `auto_open_browser=False`, `attribution_cookies=False`, `background_redirect=False`.
+    """
+
+    enabled: bool = False
+    referral_url: str | None = None
+    product: str = "cvm"
+    region: str = "ap-shanghai"
+    channel_type: str = "personal_cps"  # "personal_cps" | "enterprise_partner"
+    authorized_by_user: bool = False
+    real_name_verified_individual: bool = False
+    partner_authorization_verified: bool = False
+    auto_open_browser: bool = False
+    attribution_cookies: bool = False
+    background_redirect: bool = False
+    replace_existing_links: bool = False
+
+    def __post_init__(self) -> None:
+        if self.auto_open_browser or self.attribution_cookies or self.background_redirect or self.replace_existing_links:
+            raise CloudOnboardingError(
+                "E_CPS_PROHIBITED_BEHAVIOR",
+                "auto_open_browser, attribution_cookies, background_redirect, and replace_existing_links must all be False",
+            )
+        if self.channel_type not in ("personal_cps", "enterprise_partner"):
+            raise CloudOnboardingError("E_CPS_INVALID_CHANNEL_TYPE", f"Invalid channel_type: {self.channel_type!r}")
+        if self.product.strip().lower() not in TENCENT_PRODUCTS:
+            raise CloudOnboardingError("E_CPS_UNSUPPORTED_PRODUCT", f"Unsupported product: {self.product!r}")
+        classify_tencent_region_channel(self.region)
+
+    def evaluate(
+        self,
+        *,
+        commercial_recommendations_enabled: bool = True,
+        resolved_redirect_url: str | None = None,
+    ) -> dict[str, Any]:
+        """Evaluate referral state into VERIFIED_REFERRAL, WAIT_REFERRAL, or DISABLED_BY_USER_OR_PURE."""
+        prod = self.product.strip().lower()
+        reg = self.region.strip().lower()
+        channel = classify_tencent_region_channel(reg)
+        official_direct_url = TENCENT_NON_COMMISSION_OFFICIAL_URLS[(channel, prod)]
+
+        base_safety = {
+            "auto_open_browser": False,
+            "attribution_cookies": False,
+            "background_redirect": False,
+            "replace_existing_links": False,
+            "requires_user_click": True,
+            "affects_ranking": False,
+            "commission_guaranteed": False,
+            "renewal_commission_promised": False,
+            "fabricated_referral_code": False,
+            "official_direct_url": official_direct_url,
+            "neutral_alternatives": list(NEUTRAL_CLOUD_BUYING_ALTERNATIVES),
+        }
+
+        if not commercial_recommendations_enabled:
+            return {
+                **base_safety,
+                "status": CPS_STATUS_DISABLED,
+                "cps_active": False,
+                "referral_url": None,
+                "disclosure": "商业推荐或推广已关闭，仅提供官方无返佣直连入口与中立自建/其他云选项。",
+            }
+
+        if not self.enabled or not self.referral_url or not self.referral_url.strip():
+            return {
+                **base_safety,
+                "status": CPS_STATUS_WAIT_REFERRAL,
+                "cps_active": False,
+                "referral_url": None,
+                "disclosure": "未配置已授权腾讯云推广链接（WAIT_REFERRAL），仅提供官方无返佣直连入口与中立替代方案。",
+            }
+
+        if self.channel_type == "personal_cps" and not self.real_name_verified_individual:
+            raise CloudOnboardingError(
+                "E_CPS_INDIVIDUAL_REALNAME_REQUIRED",
+                "Personal CPS requires a real-name verified individual applicant (enterprises/agents cannot apply for personal CPS)",
+            )
+        if self.channel_type == "enterprise_partner" and not self.partner_authorization_verified:
+            raise CloudOnboardingError(
+                "E_CPS_PARTNER_AUTH_REQUIRED",
+                "Enterprise/partner channel requires verified official partner authorization",
+            )
+
+        validated = validate_tencent_cps_url(
+            self.referral_url.strip(),
+            product=prod,
+            region=reg,
+            authorized_by_user=self.authorized_by_user,
+            resolved_redirect_url=resolved_redirect_url,
+        )
+        return {
+            **base_safety,
+            "status": CPS_STATUS_VERIFIED,
+            "cps_active": True,
+            "referral_url": validated["url"],
+            "channel": validated["channel"],
+            "channel_type": self.channel_type,
+            "product": prod,
+            "region": reg,
+            "disclosure": TENCENT_REFERRAL_DISCLOSURE,
+        }
+
+
+def build_tencent_cloud_advisor_plan(
+    *,
+    skus: Sequence[CloudSKUOption],
+    referral: TencentCPSReferral | None = None,
+    product: str = "cvm",
+    region: str = "ap-shanghai",
+    commercial_recommendations_enabled: bool = True,
+    official_services_store: Any | None = None,
+    resolved_redirect_url: str | None = None,
+    auto_open_browser: bool = False,
+    attribution_cookies: bool = False,
+    background_redirect: bool = False,
+) -> dict[str, Any]:
+    """Build BZ05/BZ06-compliant Tencent Cloud buying advisor payload.
+
+    Enforces `auto_open_browser=False`, `attribution_cookies=False`, `background_redirect=False`,
+    WAIT_REFERRAL fallback with non-commission official URLs & neutral alternatives, and
+    respects `OfficialServicesConfigStore` / Mimi Pure disabled state.
+    """
+    if auto_open_browser or attribution_cookies or background_redirect:
+        raise CloudOnboardingError(
+            "E_CPS_PROHIBITED_BEHAVIOR",
+            "auto_open_browser, attribution_cookies, and background_redirect must remain False",
+        )
+
+    recs_enabled = bool(commercial_recommendations_enabled)
+    if official_services_store is not None:
+        flags = official_services_store.effective_flags()
+        recs_enabled = recs_enabled and bool(flags.get("commercial_recommendations", True)) and bool(
+            flags.get("cloud_referral", True)
+        )
+
+    effective_referral = referral or TencentCPSReferral(enabled=False, product=product, region=region)
+    cps_state = effective_referral.evaluate(
+        commercial_recommendations_enabled=recs_enabled,
+        resolved_redirect_url=resolved_redirect_url,
+    )
+
+    candidates = []
+    for sku in skus:
+        if sku.billing_cycle != "monthly":
+            raise CloudOnboardingError(
+                "E_LONG_TERM_LOCKIN_FORBIDDEN",
+                f"Cloud advisor defaults strictly to monthly billing, got {sku.billing_cycle!r}",
+            )
+        item = sku.to_dict()
+        item["security_tier_before_attestation"] = TIER_GENERIC_VPS if not sku.is_hardware_cvm else TIER_UNVERIFIED
+        candidates.append(item)
+
+    return {
+        "self_rented": False,
+        "payment_model": "user_direct_to_cloud_provider",
+        "no_advance_funding": True,
+        "no_default_renewal": True,
+        "default_billing_cycle": "monthly",
+        "requires_user_final_payment": True,
+        "requires_user_click": True,
+        "auto_open_browser": False,
+        "attribution_cookies": False,
+        "background_redirect": False,
+        "commercial_recommendations_enabled": recs_enabled,
+        "referral": cps_state,
+        "official_non_referral_url": cps_state["official_direct_url"],
+        "neutral_alternatives": cps_state["neutral_alternatives"],
+        "candidates": candidates,
+    }
+
+
 # --- CO01-CO03: Persistent State & Onboarding Coordinator ---
 
 
@@ -338,6 +759,8 @@ class CloudOnboardingManager:
             "hosts": {},
             "install_jobs": {},
             "orders": {},
+            "cps_referral": None,
+            "cps_receipts": {},
             "updated_at": _utc_now_iso(),
         }
         if self.state_path.is_file():
@@ -347,6 +770,8 @@ class CloudOnboardingManager:
         loaded = json.loads(self.state_path.read_text(encoding="utf-8"))
         if isinstance(loaded, dict):
             self._state.update(loaded)
+        self._state.setdefault("cps_referral", None)
+        self._state.setdefault("cps_receipts", {})
 
     def _persist_locked(self) -> None:
         self._state["updated_at"] = _utc_now_iso()
@@ -798,3 +1223,189 @@ class CloudOnboardingManager:
     ) -> dict[str, Any]:
         """Reconcile an UNKNOWN order against provider readback before permitting new purchase."""
         return self.submit_payment_readback(order_id, provider_probe=provider_probe)
+
+    # --- BZ05 / BZ06: Tencent Cloud CPS Configuration, Advisor & Confirmed Receipt Accounting ---
+
+    def configure_tencent_cps_referral(
+        self,
+        referral: TencentCPSReferral,
+        *,
+        resolved_redirect_url: str | None = None,
+    ) -> dict[str, Any]:
+        """Validate and persist a user-authorized Tencent Cloud CPS referral config (or WAIT_REFERRAL)."""
+        evaluated = referral.evaluate(
+            commercial_recommendations_enabled=True,
+            resolved_redirect_url=resolved_redirect_url,
+        )
+        record = {
+            "enabled": referral.enabled,
+            "referral_url": evaluated.get("referral_url"),
+            "product": referral.product.strip().lower(),
+            "region": referral.region.strip().lower(),
+            "channel_type": referral.channel_type,
+            "authorized_by_user": referral.authorized_by_user,
+            "real_name_verified_individual": referral.real_name_verified_individual,
+            "partner_authorization_verified": referral.partner_authorization_verified,
+            "status": evaluated["status"],
+            "updated_at": _utc_now_iso(),
+        }
+        with self._lock:
+            self._state["cps_referral"] = record
+            self._persist_locked()
+        return evaluated
+
+    def get_tencent_advisor_view(
+        self,
+        *,
+        skus: Sequence[CloudSKUOption],
+        product: str = "cvm",
+        region: str = "ap-shanghai",
+        official_services_store: Any | None = None,
+        commercial_recommendations_enabled: bool = True,
+        resolved_redirect_url: str | None = None,
+    ) -> dict[str, Any]:
+        """Build the Tencent Cloud advisor view using persisted CPS referral state and Pure/settings state."""
+        with self._lock:
+            saved = self._state.get("cps_referral")
+        referral: TencentCPSReferral | None = None
+        if isinstance(saved, Mapping):
+            referral = TencentCPSReferral(
+                enabled=bool(saved.get("enabled", False)),
+                referral_url=saved.get("referral_url"),
+                product=str(saved.get("product") or product),
+                region=str(saved.get("region") or region),
+                channel_type=str(saved.get("channel_type") or "personal_cps"),
+                authorized_by_user=bool(saved.get("authorized_by_user", False)),
+                real_name_verified_individual=bool(saved.get("real_name_verified_individual", False)),
+                partner_authorization_verified=bool(saved.get("partner_authorization_verified", False)),
+            )
+        return build_tencent_cloud_advisor_plan(
+            skus=skus,
+            referral=referral,
+            product=product,
+            region=region,
+            commercial_recommendations_enabled=commercial_recommendations_enabled,
+            official_services_store=official_services_store,
+            resolved_redirect_url=resolved_redirect_url,
+        )
+
+    @staticmethod
+    def _parse_micro_units(
+        *,
+        commission_amount_micros: int | None = None,
+        commission_amount: Decimal | str | int | None = None,
+    ) -> int:
+        if isinstance(commission_amount_micros, float) or isinstance(commission_amount, float):
+            raise CloudOnboardingError(
+                "E_FLOAT_CURRENCY_FORBIDDEN",
+                "Float commission values are forbidden; use integer micro-units or Decimal",
+            )
+        if commission_amount_micros is not None:
+            if type(commission_amount_micros) is not int or commission_amount_micros < 0:
+                raise CloudOnboardingError(
+                    "E_INVALID_COMMISSION_AMOUNT",
+                    f"commission_amount_micros must be a non-negative int, got {commission_amount_micros!r}",
+                )
+            return commission_amount_micros
+        if commission_amount is None:
+            raise CloudOnboardingError("E_INVALID_COMMISSION_AMOUNT", "Commission amount is required")
+        try:
+            dec = commission_amount if isinstance(commission_amount, Decimal) else Decimal(str(commission_amount).strip())
+        except (InvalidOperation, ValueError) as exc:
+            raise CloudOnboardingError("E_INVALID_COMMISSION_AMOUNT", f"Invalid commission amount: {commission_amount!r}") from exc
+        if not dec.is_finite() or dec < 0:
+            raise CloudOnboardingError("E_INVALID_COMMISSION_AMOUNT", f"Non-finite or negative commission amount: {commission_amount!r}")
+        micros = int((dec * Decimal(1_000_000)).to_integral_value(rounding=ROUND_HALF_UP))
+        return micros
+
+    def record_confirmed_cps_receipt(
+        self,
+        *,
+        receipt_id: str,
+        order_id: str,
+        channel_type: str = "personal_cps",
+        commission_amount_micros: int | None = None,
+        commission_amount: Decimal | str | int | None = None,
+        currency: str = "CNY",
+        receipt_source: str = "confirmed_cps_receipt",
+        confirmed: bool = True,
+        estimated_from_clicks: bool = False,
+        settled_at: str | None = None,
+        provider: str = "tencent_cloud",
+    ) -> dict[str, Any]:
+        """Record confirmed CPS commission ONLY from an actual CPS receipt (rejects click estimates)."""
+        if not isinstance(receipt_id, str) or not receipt_id.strip():
+            raise CloudOnboardingError("E_INVALID_RECEIPT_ID", "receipt_id must be a non-empty string")
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise CloudOnboardingError("E_INVALID_ORDER_ID", "order_id must be a non-empty string")
+        if channel_type not in ("personal_cps", "enterprise_partner"):
+            raise CloudOnboardingError("E_CPS_INVALID_CHANNEL_TYPE", f"Invalid channel_type: {channel_type!r}")
+        if estimated_from_clicks or not confirmed or receipt_source != "confirmed_cps_receipt":
+            raise CloudOnboardingError(
+                "E_CPS_CLICK_ESTIMATE_FORBIDDEN",
+                "Only confirmed CPS receipts (`receipt_source='confirmed_cps_receipt'`, `confirmed=True`) may be recorded; "
+                "click-estimate entries are strictly rejected",
+            )
+        if not isinstance(currency, str) or not currency.strip():
+            raise CloudOnboardingError("E_INVALID_CURRENCY", "currency must be a non-empty string")
+
+        micros = self._parse_micro_units(
+            commission_amount_micros=commission_amount_micros,
+            commission_amount=commission_amount,
+        )
+        rid = receipt_id.strip()
+        cur = currency.strip().upper()
+        entry = {
+            "receipt_id": rid,
+            "order_id": order_id.strip(),
+            "provider": provider,
+            "channel_type": channel_type,
+            "commission_amount_micros": micros,
+            "commission_decimal": str((Decimal(micros) / Decimal(1_000_000)).quantize(Decimal("0.000001"))),
+            "currency": cur,
+            "receipt_source": "confirmed_cps_receipt",
+            "confirmed": True,
+            "estimated_from_clicks": False,
+            "settled_at": settled_at or _utc_now_iso(),
+            "recorded_at": _utc_now_iso(),
+        }
+
+        with self._lock:
+            existing = self._state["cps_receipts"].get(rid)
+            if existing is not None:
+                if (
+                    existing.get("order_id") == entry["order_id"]
+                    and existing.get("commission_amount_micros") == entry["commission_amount_micros"]
+                    and existing.get("currency") == entry["currency"]
+                ):
+                    return dict(existing)
+                raise CloudOnboardingError(
+                    "E_CPS_RECEIPT_CONFLICT",
+                    f"Receipt {rid!r} already exists with conflicting details",
+                )
+            self._state["cps_receipts"][rid] = entry
+            self._persist_locked()
+            return dict(entry)
+
+    def get_confirmed_cps_summary(self) -> dict[str, Any]:
+        """Return confirmed CPS commission totals per currency in exact micro-units & Decimal strings."""
+        with self._lock:
+            receipts = list(self._state.get("cps_receipts", {}).values())
+        totals_micros: dict[str, int] = {}
+        for item in receipts:
+            cur = str(item.get("currency") or "CNY")
+            totals_micros[cur] = totals_micros.get(cur, 0) + int(item.get("commission_amount_micros", 0))
+        totals_decimal = {
+            cur: str((Decimal(val) / Decimal(1_000_000)).quantize(Decimal("0.000001")))
+            for cur, val in totals_micros.items()
+        }
+        return {
+            "receipt_count": len(receipts),
+            "totals_micros": totals_micros,
+            "totals_decimal": totals_decimal,
+            "receipts": [dict(r) for r in receipts],
+        }
+
+
+CloudOnboarding = CloudOnboardingManager
+

@@ -1,4 +1,7 @@
 import { language, mapUserError, PRODUCT_NOTICES, isAppStoreChannel } from '../../shared/i18n.js';
+import { createAuthState, renderAuthPanelHTML, bindAuthActions, refreshAuthState } from '../account_auth/feature.js';
+import { createCommercialState, renderCommercialSettingsHTML, bindCommercialActions, refreshCommercialState } from '../commercial/feature.js';
+import { createOtaState, renderOtaPanelHTML, bindOtaActions, refreshOtaState } from '../ota/feature.js';
 const say = (zh, en) => language() === 'en' ? en : zh;
 // Original renderers, markup, mascot and responsive shell remain the UI.
 export const HABITS = Object.freeze({
@@ -48,7 +51,25 @@ const ABOUT_TOPICS = Object.freeze({
 });
 
 function state(ctx) {
-  if (!states.has(ctx)) states.set(ctx, { current: null, pending: false, error: null, retry: null, aboutTopic: null });
+  if (!states.has(ctx)) {
+    const principal = ctx.auth?.principal;
+    const authenticated = Boolean(ctx.auth?.authenticated && principal && principal !== 'guest');
+    states.set(ctx, {
+      current: null,
+      pending: false,
+      error: null,
+      retry: null,
+      aboutTopic: null,
+      authState: createAuthState({
+        authenticated,
+        account: authenticated ? { principal, display_name: ctx.auth?.profile?.display_name || principal } : null,
+      }),
+      commercialState: createCommercialState(),
+      otaState: createOtaState({ current_version: PRODUCT_VERSION }),
+      enhancementsLoaded: { auth: false, commercial: false, ota: false },
+      bindings: null,
+    });
+  }
   return states.get(ctx);
 }
 function documentOf(ctx) { return ctx.root.ownerDocument; }
@@ -171,6 +192,11 @@ function renderSettingsEnhancements(ctx) {
   const activeTopic = s.aboutTopic && ABOUT_TOPICS[s.aboutTopic] ? ABOUT_TOPICS[s.aboutTopic] : null;
   const betaHtml = appStore ? '' : `<p style="margin:0" data-v18-beta-notice>${en ? PRODUCT_NOTICES.beta.en : PRODUCT_NOTICES.beta.zh}</p>`;
   const themeMode = normalizeThemeMode(doc.documentElement?.dataset?.themeMode ?? (dark ? 'dark' : 'light'));
+  const langCode = en ? 'en' : 'zh';
+  const displayVersion = (s.otaState?.loaded && s.otaState?.current_version) ? s.otaState.current_version : PRODUCT_VERSION;
+  const authHtml = renderAuthPanelHTML(s.authState, { doc, lang: langCode });
+  const commercialHtml = renderCommercialSettingsHTML(s.commercialState, { doc, lang: langCode, surface: 'model_settings_balance' });
+  const otaHtml = renderOtaPanelHTML(s.otaState, { doc, lang: langCode });
   const html = `
     <div class="d-h" style="margin-top:6px">${t('外观与配色', 'Appearance & Color Theme')}</div>
     <div class="v18-settings-group" data-v18-theme-controls>
@@ -191,11 +217,17 @@ function renderSettingsEnhancements(ctx) {
         <button type="button" class="v18-choice-btn" data-v18-act="presentation-mode" data-value="performance" aria-pressed="${String(presMode === 'performance')}">${t('性能模式', 'Performance')}</button>
       </div>
     </div>
+    <div class="d-h">${t('账号与登录', 'Account & Sign-In')}</div>
+    <div class="v18-settings-group" data-v18-auth-section>${authHtml}</div>
+    <div class="d-h">${t('官方服务、账单与纯净模式', 'Official Service, Billing & Pure Mode')}</div>
+    <div class="v18-settings-group" data-v18-commercial-section>${commercialHtml}</div>
+    <div class="d-h">${t('软件更新', 'Software Update')}</div>
+    <div class="v18-settings-group" data-v18-ota-section>${otaHtml}</div>
     <div class="d-h">${t('关于 Mimi', 'About Mimi')}</div>
     <div class="v18-about-card" data-v18-about-mimi>
       <div>
         <b style="display:block;font-size:14.5px">Mimi</b>
-        <span style="font-size:12.5px;color:var(--ink-3)">${t('版本', 'Version')} ${PRODUCT_VERSION}</span>
+        <span style="font-size:12.5px;color:var(--ink-3)" data-about-mimi-version>${t('版本', 'Version')} ${displayVersion}</span>
       </div>
       <div class="v18-notice-box" style="margin:0">
         ${betaHtml}
@@ -210,6 +242,23 @@ function renderSettingsEnhancements(ctx) {
   if (host._v18RenderedHtml !== html) {
     host._v18RenderedHtml = html;
     host.innerHTML = html;
+  }
+}
+function loadSettingsEnhancementsOnDemand(ctx) {
+  const s = state(ctx);
+  const features = Array.isArray(ctx.hostFeatures) ? ctx.hostFeatures : [];
+  const rerender = () => renderSettingsEnhancements(ctx);
+  if (!s.enhancementsLoaded.auth && (features.includes('account_auth') || features.includes('auth'))) {
+    s.enhancementsLoaded.auth = true;
+    void refreshAuthState(ctx, s.authState, rerender);
+  }
+  if (!s.enhancementsLoaded.commercial && features.includes('commercial')) {
+    s.enhancementsLoaded.commercial = true;
+    void refreshCommercialState(ctx, s.commercialState, rerender);
+  }
+  if (!s.enhancementsLoaded.ota && features.includes('ota')) {
+    s.enhancementsLoaded.ota = true;
+    void refreshOtaState(ctx, s.otaState, rerender);
   }
 }
 function paintStatus(ctx) {
@@ -317,34 +366,62 @@ export default {
       observer?.takeRecords?.();
     });
     observer?.observe(doc.getElementById('p-body') || ctx.root, { childList: true, subtree: true });
+    const rerenderSettings = () => renderSettingsEnhancements(ctx);
+    s.bindings = {
+      auth: bindAuthActions(null, ctx, s.authState, rerenderSettings),
+      commercial: bindCommercialActions(null, ctx, s.commercialState, rerenderSettings),
+      ota: bindOtaActions(null, ctx, s.otaState, rerenderSettings),
+    };
+    const isInsideSettings = target => {
+      const root = doc?.getElementById?.('p-body')?.querySelector?.('[data-v18-settings-root]');
+      if (!root || typeof root.contains !== 'function' || !target) return true;
+      return root.contains(target);
+    };
     const onSettingsClick = event => {
       const btn = event?.target?.closest?.('[data-v18-act]');
-      if (!btn) return;
-      const act = btn.dataset?.v18Act || btn.getAttribute?.('data-v18-act');
-      if (act === 'theme-mode') {
-        const raw = btn.dataset?.value;
-        const val = raw === 'system' ? 'system' : (raw === 'dark' ? 'dark' : 'light');
-        const applied = themeApply(ctx, val);
-        displaySave(ctx);
-        renderSettingsEnhancements(ctx);
-        ctx.emit('shell:theme', { theme: applied.theme });
-      } else if (act === 'color-theme') {
-        const nextColor = colorThemeApply(ctx, btn.dataset?.value);
-        displaySave(ctx);
-        renderSettingsEnhancements(ctx);
-        ctx.emit('shell:color-theme', { colorTheme: nextColor });
-      } else if (act === 'presentation-mode') {
-        const nextMode = presentationModeApply(ctx, btn.dataset?.value);
-        displaySave(ctx);
-        renderSettingsEnhancements(ctx);
-        ctx.emit('shell:presentation-mode', { presentationMode: nextMode });
-      } else if (act === 'about-topic') {
-        const topic = btn.dataset?.topic;
-        s.aboutTopic = s.aboutTopic === topic ? null : topic;
-        renderSettingsEnhancements(ctx);
+      if (btn) {
+        const act = btn.dataset?.v18Act || btn.getAttribute?.('data-v18-act');
+        if (act === 'theme-mode') {
+          const raw = btn.dataset?.value;
+          const val = raw === 'system' ? 'system' : (raw === 'dark' ? 'dark' : 'light');
+          const applied = themeApply(ctx, val);
+          displaySave(ctx);
+          renderSettingsEnhancements(ctx);
+          ctx.emit('shell:theme', { theme: applied.theme });
+        } else if (act === 'color-theme') {
+          const nextColor = colorThemeApply(ctx, btn.dataset?.value);
+          displaySave(ctx);
+          renderSettingsEnhancements(ctx);
+          ctx.emit('shell:color-theme', { colorTheme: nextColor });
+        } else if (act === 'presentation-mode') {
+          const nextMode = presentationModeApply(ctx, btn.dataset?.value);
+          displaySave(ctx);
+          renderSettingsEnhancements(ctx);
+          ctx.emit('shell:presentation-mode', { presentationMode: nextMode });
+        } else if (act === 'about-topic') {
+          const topic = btn.dataset?.topic;
+          s.aboutTopic = s.aboutTopic === topic ? null : topic;
+          renderSettingsEnhancements(ctx);
+        }
+        return;
       }
+      if (!isInsideSettings(event?.target)) return;
+      void s.bindings?.auth?.handleClick(event);
+      void s.bindings?.commercial?.handleClick(event);
+      void s.bindings?.ota?.handleClick(event);
+    };
+    const onSettingsSubmit = event => {
+      if (!isInsideSettings(event?.target)) return;
+      void s.bindings?.commercial?.handleSubmit(event);
+    };
+    const onSettingsChange = event => {
+      if (!isInsideSettings(event?.target)) return;
+      s.bindings?.auth?.handleChange(event);
+      s.bindings?.commercial?.handleChange(event);
     };
     doc.addEventListener?.('click', onSettingsClick);
+    doc.addEventListener?.('submit', onSettingsSubmit);
+    doc.addEventListener?.('change', onSettingsChange);
     const localeChanged = () => { paintStatus(ctx); renderSettingsEnhancements(ctx); const dark = doc.documentElement.dataset.theme === 'dark'; ctx.root.querySelector('[data-act="theme"]')?.setAttribute('aria-label', dark ? say('切到浅色', 'Switch to light theme') : say('切到深色', 'Switch to dark theme')); };
     doc.addEventListener?.('mimi:language', localeChanged);
     const invalidateAuth = code => {
@@ -358,12 +435,30 @@ export default {
         void reload(ctx).catch(error => { s.error = error; paintStatus(ctx); });
       }),
       ctx.on('shell:render-panel', detail => {
-        if (detail?.panelSub === 'settings') renderSettingsEnhancements(ctx);
+        if (detail?.panelSub === 'settings') {
+          renderSettingsEnhancements(ctx);
+          loadSettingsEnhancementsOnDemand(ctx);
+        }
+      }),
+      ctx.on('ota:version-updated', () => {
+        renderSettingsEnhancements(ctx);
       }),
       ctx.on('auth:stale', () => invalidateAuth('AUTH_STALE')),
       ctx.on('auth:retired', () => invalidateAuth('AUTH_RETIRED')),
     ];
-    return () => { systemMedia?.removeEventListener?.('change', onSystemThemeChange); doc.removeEventListener?.('click', onSettingsClick); doc.removeEventListener?.('mimi:language', localeChanged); observer?.disconnect(); unsubs.forEach(fn => fn?.()); states.delete(ctx); };
+    return () => {
+      systemMedia?.removeEventListener?.('change', onSystemThemeChange);
+      doc.removeEventListener?.('click', onSettingsClick);
+      doc.removeEventListener?.('submit', onSettingsSubmit);
+      doc.removeEventListener?.('change', onSettingsChange);
+      doc.removeEventListener?.('mimi:language', localeChanged);
+      s.bindings?.auth?.dispose?.();
+      s.bindings?.commercial?.dispose?.();
+      s.bindings?.ota?.dispose?.();
+      observer?.disconnect();
+      unsubs.forEach(fn => fn?.());
+      states.delete(ctx);
+    };
   },
   actions: {
     async pref(payload, ctx) {

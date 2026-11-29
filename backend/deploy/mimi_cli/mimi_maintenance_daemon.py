@@ -19,6 +19,11 @@ import sqlite3
 import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+try:
+    from assisthub_core.clock import BusinessClock, coerce_business_clock
+except ModuleNotFoundError:  # pragma: no cover - fallback when repo root only is on sys.path
+    from core.assisthub_core.clock import BusinessClock, coerce_business_clock
+
 
 TRIGGER_KINDS = frozenset(('health_probe', 'upstream_delta', 'regression_check'))
 DEFAULT_CADENCE_SECONDS: dict[str, int] = {
@@ -922,9 +927,11 @@ class MaintenanceDaemon:
         llm_triage_fn: Callable[[MaintenanceSignal, dict[str, Any]], dict[str, Any]] | None = None,
         on_block_fn: Callable[[DefectRecord], None] | None = None,
         existing_task_fingerprints: Mapping[str, str] | None = None,
+        clock: BusinessClock | None = None,
     ) -> None:
         if max_same_cause_rounds < 2:
             raise ValueError('max_same_cause_rounds_must_be_at_least_2')
+        self.clock: BusinessClock = coerce_business_clock(clock)
         self.kb_path = Path(kb_path).resolve() if kb_path is not None else None
         self.allowed_scope = allowed_scope
         self.max_same_cause_rounds = int(max_same_cause_rounds)
@@ -979,7 +986,7 @@ class MaintenanceDaemon:
 
     def due_triggers(self, *, now: float | None = None) -> list[str]:
         """Return deterministic trigger kinds due at `now` according to configured cadence."""
-        ts = time.time() if now is None else float(now)
+        ts = self.clock.timestamp() if now is None else float(now)
         due: list[str] = []
         for kind in ('health_probe', 'upstream_delta', 'regression_check'):
             last = self._last_trigger_run.get(kind)
@@ -990,7 +997,16 @@ class MaintenanceDaemon:
     def record_trigger_run(self, trigger_kind: str, *, now: float | None = None) -> None:
         if trigger_kind not in TRIGGER_KINDS:
             raise ValueError(f'unsupported trigger_kind: {trigger_kind!r}')
-        self._last_trigger_run[trigger_kind] = time.time() if now is None else float(now)
+        self._last_trigger_run[trigger_kind] = self.clock.timestamp() if now is None else float(now)
+
+    def next_due_timestamp(self, trigger_kind: str) -> float:
+        """Return the next UTC timestamp when `trigger_kind` is scheduled to run."""
+        if trigger_kind not in TRIGGER_KINDS:
+            raise ValueError(f'unsupported trigger_kind: {trigger_kind!r}')
+        last = self._last_trigger_run.get(trigger_kind)
+        if last is None:
+            return self.clock.timestamp()
+        return last + self.cadence_seconds[trigger_kind]
 
     def get_defect(self, fingerprint: str) -> DefectRecord | None:
         return self._defects.get(fingerprint)
@@ -1248,6 +1264,7 @@ class MaintenanceDaemon:
             defect_code=str(parsed.get('defect_code') or ('' if ok else 'ROUTINE_DEFECT')),
             summary=str(parsed.get('summary') or text[:240]),
             evidence_hash=str(parsed.get('evidence_hash') or verified.get('sha256') or ''),
+            observed_at=self.clock.timestamp(),
             metadata={'job_id': verified.get('job_id'), 'run_id': verified.get('run_id')},
         )
         return self.run_cycle([signal], cycle_id=cycle_id)
@@ -1444,6 +1461,7 @@ def run_mgrs_runtime_health_probe(
     expected_principal: str | None = None,
     expected_scope: Mapping[str, Any] | None = None,
     observed_at: float | None = None,
+    clock: BusinessClock | None = None,
 ) -> list[MaintenanceSignal]:
     """Deterministic AC07 (T2C-inspired) MGRS runtime conformance probe.
 
@@ -1453,7 +1471,8 @@ def run_mgrs_runtime_health_probe(
     checked axioms (G03, G05, G06, G07, G09, G10, G13) pass, or specific failing
     signals for every detected violation.
     """
-    ts = time.time() if observed_at is None else float(observed_at)
+    eff_clock = coerce_business_clock(clock) if clock is not None else None
+    ts = (eff_clock.timestamp() if eff_clock is not None else time.time()) if observed_at is None else float(observed_at)
     defects: list[MaintenanceSignal] = []
 
     def _emit_defect(component: str, defect_code: str, summary: str, detail: Mapping[str, Any]) -> None:

@@ -509,6 +509,296 @@
       "evidence": "真实检索/模型最终请求/归档访问与权限反例",
       "initial_status": "NOT_RUN",
       "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "L01",
+      "title": "统一业务虚拟时钟接缝",
+      "owners": "W03/W04",
+      "independent_verifier": "T01/T04",
+      "assertion": "在scheduler/maintenance daemon/Task/Waiting/持久化与授权时钟接缝注入可控业务时钟；生产默认真实时钟，耗时与资源采样保留单调时钟；真实producer→consumer→SQLite→独立读回",
+      "evidence": "虚拟起止/wall time/seed/步长/事件计数/候选SHA及测试命令",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "L02",
+      "title": "24h至365d虚拟周期耐久",
+      "owners": "W03/W04",
+      "independent_verifier": "T01/T04",
+      "assertion": "24h/72h/7d/30d/365d虚拟周期覆盖跨日/月/年/DST/时区变更/回拨前跳/休眠重启/到期续期撤销/漏调度补偿；逐事件触发不跳终点；冷恢复独立对账与多租户隔离",
+      "evidence": "各周期持久冷恢复对账回执、多用户/设备/工作区隔离测试与日志",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "L03",
+      "title": "1/4/8/16并发与复合故障压力",
+      "owners": "W03/W04",
+      "independent_verifier": "T01/T04",
+      "assertion": "1/4/8/16 Task Spaces并发及断网/限流/配额耗尽/OAuth失效/崩溃/重启/锁争用/乱序/第二故障注入；静默丢失/重复外部效果/跨身份泄漏/未授权效果为0；UNKNOWN先对账",
+      "evidence": "固定seed故障矩阵、clean control、独立读回及永久回归",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "L04",
+      "title": "不加速真实耐久压力观察",
+      "owners": "W03/W04",
+      "independent_verifier": "T01/T02",
+      "assertion": "不加速真实高负载/空闲/切换运行，记录RSS/CPU/FD/磁盘/队列/恢复延迟与实际时长；R18-02(24h)与B18-09(72h)未跑足按PARTIAL_OBSERVED/NOT_RUN诚实报告，虚拟天数不冒充PASS",
+      "evidence": "真实soak遥测采样、趋势与wall duration回执（v18_l04_real_soak.json）",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "U01",
+      "title": "TUF签名发布端与密钥隔离",
+      "owners": "W24",
+      "independent_verifier": "T02/T04",
+      "assertion": "固定配对候选构建制品并生成root/targets/snapshot/timestamp签名元数据，绑定版本/平台/hash/最低兼容/DB迁移；根与发行密钥与运行服务隔离且不入Git/日志/模型/客户端包",
+      "evidence": "TUF仓库元数据、Ed25519签名/密钥轮换/完整包校验测试与审计",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "U02",
+      "title": "分渠道OTA推送与授权灰度",
+      "owners": "W24/W20",
+      "independent_verifier": "T02/T04",
+      "assertion": "Internal/Alpha/Stable分渠道（首发开放Alpha），管理员鉴权/审计/幂等/并发防护支持签名发布/晋级/灰度/暂停撤销；用户自主启停/离线/代理自部署，无授权实例不推送",
+      "evidence": "服务端渠道发布/晋级/暂停/越权拒绝测试与审计日志",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "U03",
+      "title": "客户端验签切换与事务回滚",
+      "owners": "W24/W21",
+      "independent_verifier": "T02/T03",
+      "assertion": "检查→临时区下载→验签/大小/兼容/空间→任务checkpoint/drain→原子切换→健康检查与任务恢复；断电/损坏/过期/冻结/回放/迁移中断拒绝或安全回滚；iOS走TestFlight不自建热更",
+      "evidence": "客户端TUF防回滚/防冻结/中断恢复/回滚及iOS 2.5.2守卫测试",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "U04",
+      "title": "N到N+1真实OTA端到端与篡改拒绝",
+      "owners": "W24/T04",
+      "independent_verifier": "T02/T04",
+      "assertion": "隔离签名发布端实际发布N→N+1，干净实例发现/校验/升级/恢复任务并独立读回；注入失败健康检查回滚至可用实例且任务不丢不重做；拒绝篡改/冻结/混搭/回放并验证再次升级",
+      "evidence": "真实N→N+1升级、故障回滚、攻击拒绝与二次更新端到端回执",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "U05",
+      "title": "OTA设置UI与Reduce Motion真实状态",
+      "owners": "W17/W21/W23",
+      "independent_verifier": "T04",
+      "assertion": "原双主题/组件接入版本、更新可用、下载进度、待安装、重启/失败/回滚/取消/离线及iOS托管提示与Reduce Motion；后台状态真实不演示假进度",
+      "evidence": "UI交互测试、截图/录屏、状态读回与feature_acceptance_matrix F15",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "A01",
+      "title": "统一身份生命周期与防劫持绑定",
+      "owners": "W14/W15/W16",
+      "independent_verifier": "T03/T04",
+      "assertion": "注册/登录/切换provider/注销/刷新撤销/设备配对解绑/显式跨provider绑定解绑/恢复删除；唯一身份基于可信issuer+稳定subject，不凭邮箱/昵称自动合并；并发首次登录幂等",
+      "evidence": "身份生命周期、跨provider防劫持与重放回调拒绝测试",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "A02",
+      "title": "标准OIDC/PKCE安全与最小Scope隔离",
+      "owners": "W14/W15/W16",
+      "independent_verifier": "T03",
+      "assertion": "强制state/nonce/PKCE/精确redirect URI/issuer/aud/exp/验签/会话轮换撤销与CSRF/开放重定向拒绝；仅最小身份scope，不等于工具授权；secret留服务端不入Git/日志/UI",
+      "evidence": "OIDC安全回调、签名校验、CSRF/开放重定向负例与密钥脱敏测试",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "A03",
+      "title": "QQ/微信/Google官方端能力与真实凭据",
+      "owners": "W14/W15/W16",
+      "independent_verifier": "T03/T04",
+      "assertion": "分别核对QQ Connect/微信开放平台(桌面扫码/微信内/移动SDK)/Google OAuth项目、审核与真实回调；缺生产凭据或审核诚实标WAIT_PROVIDER，不以沙箱冒充第三方生产登录PASS",
+      "evidence": "各端能力矩阵、沙箱OIDC集成回执与生产凭据/审核就绪探针",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "A04",
+      "title": "iOS Apple 4.8/5.1.1与真机TestFlight",
+      "owners": "W21/W22/W24",
+      "independent_verifier": "T04",
+      "assertion": "iOS遵循Apple 4.8等价隐私登录(Sign in with Apple)与5.1.1账户删除；缺Xcode.app/TestFlight签名/真机回调诚实标WAIT_HOST，不用网页登录冒充原生真机验收",
+      "evidence": "Apple 4.8配置/账户删除测试与主机Xcode/iOS SDK真实探针",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "A05",
+      "title": "双主题登录设置UI与真实状态读回",
+      "owners": "W17/W21/W23",
+      "independent_verifier": "T04",
+      "assertion": "国内(默认QQ/微信)/国际(默认Google)及切换/Apple/Passkey界面使用原双主题与组件，覆盖品牌图标/loading/扫码/成功/拒绝/取消/离线/失效/解绑/删除/无障碍与真实状态读回",
+      "evidence": "UI交互测试、截图/录屏与feature_acceptance_matrix F11",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ01",
+      "title": "免费开源BYOK与自部署无邀请码准入",
+      "owners": "W20/W14",
+      "independent_verifier": "T01/T04",
+      "assertion": "BYOK与自部署无需永恩账号/邀请码/购买官方服务即可正常使用；官方T0需账户与真实余额/兑换额度；费用归属分离无强制套餐；旧邀请码合法余额安全迁移不丢不虚构",
+      "evidence": "BYOK零邀请码准入、官方T0与BYOK混合路由及旧余额迁移测试",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ02",
+      "title": "首次使用服务选择与离线边界",
+      "owners": "W17/W21/W20",
+      "independent_verifier": "T04",
+      "assertion": "首次使用呈现官方服务/自有模型/自部署秘秘及本机远程选择，支持跳过可选导入且无需工程路径；官方登录失败不影响本地BYOK；无中心网仍用本地路径且切换不丢任务，不自动切付费",
+      "evidence": "FirstRunFlow后端测试、首次使用UI测试与feature_acceptance_matrix F01",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ03",
+      "title": "官方商业薄模块与非侵入展示面",
+      "owners": "W18/W19/W20",
+      "independent_verifier": "T03/T04",
+      "assertion": "mimi-official-services薄模块复用现有插件与配置owner；仅首次选择/模型余额设置/云购买出现入口，对话/研究/日常GenUI零推广；明示付费与佣金且同屏中性替代；服务端配置不覆盖用户关闭",
+      "evidence": "官方服务展示面隔离、显式披露与服务端配置边界测试",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ04",
+      "title": "开源Mimi Pure插件与零追踪开关",
+      "owners": "W18/W19/W17",
+      "independent_verifier": "T03/T04",
+      "assertion": "独立MIT开源Mimi Pure最小权限manifest经正式extension API关闭推广与推荐，不用DOM注入/改源码；保留既有余额订单且不静默换模型；跨重启/OTA保持；零网络调用与零私有密钥",
+      "evidence": "Mimi Pure安装/禁用/OTA保持/卸载测试及feature_acceptance_matrix F14",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ05",
+      "title": "腾讯云个人CPS真实授权链接校验",
+      "owners": "W09/W13/W20",
+      "independent_verifier": "T03/T04",
+      "assertion": "用户自主购买拥有实例；仅使用经实名授权与严格HTTPS/地区/产品校验的专属CPS链接；缺链接或资格诚实标WAIT_REFERRAL并使用无返佣官方入口，不编造链接/佣金/合作关系",
+      "evidence": "CPS URL校验/劫持拒绝测试、真实配置探针与feature_acceptance_matrix F13",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ06",
+      "title": "腾讯云购买导入与CPS回执对账",
+      "owners": "W09/W13/W20",
+      "independent_verifier": "T02/T04",
+      "assertion": "明示推广属性与真实价格规格、不自动开浏览器/预埋cookie/替换链接；返回后CO导入实例核验SSH host key与配对，订单未知先对账；运营仅按确认CPS回执记账不按点击估算",
+      "evidence": "云顾问UI/无自动跳转/SSH pinned导入及CPS回执对账测试",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ07",
+      "title": "官方T0人民币版本化费率与损耗守卫",
+      "owners": "W20",
+      "independent_verifier": "T01/T03",
+      "assertion": "服务端版本化tariff(DeepSeek-V4.1-Flash-1017 0.05/2.50/10元/M、首充10元)锁定请求价格不追溯；按真实usage去重(含缓存/reasoning)不把缺失当零；即时对话不延迟；上游涨价告警停损",
+      "evidence": "CNY版本化费率、整数微单位/Decimal计费、缺失usage拒绝与涨价熔断测试",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ08",
+      "title": "上游商业条款合规与密钥服务端隔离",
+      "owners": "W16/W20",
+      "independent_verifier": "T03",
+      "assertion": "Mimi T0作为独立编排授权执行治理服务而非纯API换壳转售；上游密钥仅存授权服务端且不暴露给客户端/模型/日志；缺上游商业授权或商户资格诚实标WAIT_COMMERCIAL",
+      "evidence": "合规条款/服务端路由隔离/上游密钥不泄漏与商业可用性守卫测试",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ09",
+      "title": "账户余额事务账本与兑换码防刷",
+      "owners": "W20/W14",
+      "independent_verifier": "T01/T03",
+      "assertion": "兑换码散列存储绑定稳定account ID并幂等防刷；充值余额与赠送额度分桶持久化；仅用整数微单位或Decimal禁止float；并发CAS/事务防双扣负余额与跨账户，拒绝NaN/Infinity/客户端指定余额",
+      "evidence": "SQLite事务账本、并发防双扣、float/NaN拒绝与兑换码防刷测试",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ10",
+      "title": "预留结算释放与并发流式对账",
+      "owners": "W20/W04",
+      "independent_verifier": "T01/T03",
+      "assertion": "请求前按账户路由与锁定版本原子reserve并限额；余额不足安全等待；流式/多worker按真实provider usage结算并释放未用预留；异常/取消/流断/崩溃逐笔对账不双扣不虚构未知费用；BYOK不扣官方余额",
+      "evidence": "reserve/settle/release、取消/流断/并发对账及BYOK零扣费测试",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ11",
+      "title": "商业支付沙箱全链与生产商户授权门禁",
+      "owners": "W20/W16",
+      "independent_verifier": "T03/T04",
+      "assertion": "完成沙箱订单→checkout→HMAC验签回调→主动对账→事务入账→发票→退款闭环，拒绝伪造/重复/金额不符/前端成功页/PAN-CVV；缺真实商户授权与条款诚实标WAIT_COMMERCIAL并关闭真实收款",
+      "evidence": "沙箱支付/HMAC验签/退款测试与LiveMerchantConfig真实门禁探针",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ12",
+      "title": "Level0商业鉴权路由取消与持久SSE",
+      "owners": "W20/W02",
+      "independent_verifier": "T01/T03",
+      "assertion": "Level0公开入口仅从可信token导出principal及server-authoritative路由与计费，拒绝客户端自报字段；真实cancel传播至任务/执行器且终态不覆盖错误；持久SSE支持Last-Event-ID续传与跨身份拒绝",
+      "evidence": "Level0商业鉴权/取消传播/持久SSE续传测试及feature_acceptance_matrix F16",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ13",
+      "title": "账户用量账单UI与注销清理边界",
+      "owners": "W17/W21/W23",
+      "independent_verifier": "T04",
+      "assertion": "设置/账户真实展示用量/价格/分桶余额/待结算/账单/充值退款或WAIT_COMMERCIAL，区分官方T0与BYOK费用；登出/注销处理在途任务与导出；双主题组件覆盖加载/失败/离线/不足/恢复截图录屏",
+      "evidence": "商业设置与账单UI测试、截图/录屏及feature_acceptance_matrix F12",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ14",
+      "title": "最小角色分离运营CLI与隐私隔离",
+      "owners": "W20/W24",
+      "independent_verifier": "T03/T04",
+      "assertion": "角色分离运营入口支持兑换码、订单/退款、费率、T0容量、腾讯云链接与确认CPS回执、OTA渠道灰度暂停；环境隔离、操作审计、禁止越权改余额或读取用户对话/私人文件/自部署环境",
+      "evidence": "CommercialOpsController/CLI测试与feature_acceptance_matrix F17",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "BZ15",
+      "title": "四条商业与开源纵向链端到端闭环",
+      "owners": "T0/W20/W24",
+      "independent_verifier": "T01–T04",
+      "assertion": "干净安装验证①免费BYOK+自部署②官方T0兑换/沙箱→请求→结算→重启读回③腾讯云选购/导入④Mimi Pure抑制推荐→OTA保持；沙箱与免费链通过时，缺真实支付/商业授权/CPS仍诚实标WAIT_COMMERCIAL",
+      "evidence": "四条纵向链集成测试、feature_acceptance_matrix与外部商业凭据探针",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
     }
   ]
 }

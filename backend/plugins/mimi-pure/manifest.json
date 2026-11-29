@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "mimi-pure",
+  "name": "Mimi Pure",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Standalone open-source plugin to disable commercial recommendations, Tencent Cloud referral placements, and purchase prompts via formal settings API.",
+  "permissions": [
+    "settings:commercial_recommendations:write"
+  ],
+  "network_access": false,
+  "telemetry": false,
+  "content_access": false,
+  "secret_access": false,
+  "entrypoints": {
+    "python": "mimi_pure.py",
+    "esm": "index.mjs"
+  },
+  "standalone_package": true
+}

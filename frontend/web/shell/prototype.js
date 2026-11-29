@@ -1325,7 +1325,7 @@ function go(id){
   renderAttach();
   if(!input)return;
   const savedDraft=draftsByView.get(id);
-  if(ctx.fixture||input.value===prevInputValue){
+  if(ctx.fixture||(prevView!==id&&input.value===prevInputValue)){
    input.value=savedDraft??'';
   }else if(!input.value&&savedDraft){
    input.value=savedDraft;

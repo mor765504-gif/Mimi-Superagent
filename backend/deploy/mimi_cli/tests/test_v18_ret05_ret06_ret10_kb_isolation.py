@@ -212,7 +212,7 @@ def test_unauthorized_historical_scope_denied(tmp_path: Path):
     assert cross_tenant['query_status'] == 'ERROR_SCOPE_DENIED'
 
 
-def test_requirement_regression_map_covers_all_40_gates_and_preserves_denominators():
+def test_requirement_regression_map_covers_all_69_gates_and_preserves_denominators():
     gates_path = ROOT / 'docs' / 'plans' / '2026-11-28-v18-ios-testflight-motion' / 'FULL_CLOSURE_GATES.json'
     map_path = ROOT / 'docs' / 'history' / 'retirement-20261129' / 'REQUIREMENT_REGRESSION_MAP.json'
 
@@ -220,12 +220,12 @@ def test_requirement_regression_map_covers_all_40_gates_and_preserves_denominato
     reg_map = json.loads(map_path.read_text(encoding='utf-8'))
 
     expected_gate_ids = [g['id'] for g in gates_doc['gates']]
-    assert len(expected_gate_ids) == 40
+    assert len(expected_gate_ids) == 69
     mapped_gate_ids = [g['id'] for g in reg_map['gates']]
     assert mapped_gate_ids == expected_gate_ids
 
     denoms = reg_map['denominators_preserved']
-    assert denoms['closure_gates_total'] == 40
+    assert denoms['closure_gates_total'] == 69
     assert denoms['archive_records_total'] == 771
     assert denoms['archive_source_urls'] == 1106
     assert denoms['archive_record_source_links'] == 1402

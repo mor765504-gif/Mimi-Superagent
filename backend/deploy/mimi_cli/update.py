@@ -550,3 +550,34 @@ def rollback_cua_driver(root, *, target_version=None, allow_unsigned_test=False)
             target_version=target_version,
             allow_unsigned_test=allow_unsigned_test,
         )
+
+
+def ota_apply_update(install_root, *, repo_urls, channel='alpha', platform=None,
+                     arch=None, instance_id=None, proxy_url=None, manual=False,
+                     now=None):
+    """Thin TUF-verified OTA update hook delegating to :mod:`deploy.mimi_cli.ota_client`."""
+    from .ota_client import OtaClient
+    client = OtaClient(
+        install_root=install_root,
+        repo_urls=repo_urls,
+        channel=channel,
+        platform=platform,
+        arch=arch,
+        instance_id=instance_id,
+        proxy_url=proxy_url,
+    )
+    return client.apply_update(manual=manual, now=now)
+
+
+def ota_recover_interrupted(install_root, *, repo_urls, channel='alpha',
+                          platform=None, arch=None):
+    """Thin crash-recovery hook delegating to :mod:`deploy.mimi_cli.ota_client`."""
+    from .ota_client import OtaClient
+    client = OtaClient(
+        install_root=install_root,
+        repo_urls=repo_urls,
+        channel=channel,
+        platform=platform,
+        arch=arch,
+    )
+    return client.recover_interrupted_update()

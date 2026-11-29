@@ -257,6 +257,25 @@ class App:
             register_personal_migration(self)
             self.features.append('personal_migration')
 
+        _commercial_keys = (
+            'v18_state_root', 'official_services', 'billing_ledger',
+            'commercial_payments', 'cloud_onboarding', 'first_run_flow', 'mimi_pure',
+        )
+        if any(key in self.services for key in _commercial_keys):
+            from server.features.commercial.feature import register as register_commercial
+            register_commercial(self)
+            self.features.append('commercial')
+
+        if 'account_auth' in self.services or 'v18_state_root' in self.services:
+            from server.features.account_auth.feature import register as register_account_auth
+            register_account_auth(self)
+            self.features.append('account_auth')
+
+        if 'ota_client' in self.services or 'v18_state_root' in self.services:
+            from server.features.ota.feature import register as register_ota
+            register_ota(self)
+            self.features.append('ota')
+
     @staticmethod
     def _extract_remote_token(headers):
         auth_header = headers.get('Authorization') or headers.get('authorization') or ''
@@ -379,7 +398,12 @@ class App:
         if matching:
             if request.method not in [m for m, _, _ in matching]:
                 raise ApiError(405, 'METHOD_NOT_ALLOWED', 'Method is not registered')
-            if not self.fixture and not request.auth['authenticated']:
+            _public_auth_routes = (
+                '/api/features/auth/providers',
+                '/api/features/auth/start',
+                '/api/features/auth/callback',
+            )
+            if not self.fixture and not request.auth['authenticated'] and request.path not in _public_auth_routes:
                 if remote_err == 'REVOKED':
                     raise ApiError(401, 'AUTH_RETIRED', 'Remote device session has been revoked')
                 raise ApiError(401, 'AUTH_REQUIRED', 'Trusted host identity is not connected')

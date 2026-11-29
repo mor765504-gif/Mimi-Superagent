@@ -158,6 +158,7 @@ BACKEND_MAPPED_PREFIXES: tuple[str, ...] = (
     "deploy/",
     "attendance/",
     "engineering/",
+    "plugins/",
     "runtime/",
     "sre/",
     "vps/",

@@ -242,9 +242,21 @@ print(json.dumps(origins, sort_keys=True))
         self.assertIn('engineering/parallel_control/repair_bench.py', PATHS)
         self.assertIn('engineering/parallel_control/closure_gates.py', PATHS)
         self.assertIn('deploy/mimi_cli/kb_disposition.py', PATHS)
-        self.assertEqual(len(PATHS), 764)
+        for v18_mod in (
+            'core/assisthub_core/clock.py',
+            'deploy/mimi_cli/account_auth.py',
+            'deploy/mimi_cli/commercial_payments.py',
+            'deploy/mimi_cli/commercial_ops.py',
+            'deploy/mimi_cli/official_services.py',
+            'deploy/mimi_cli/ota_tuf.py',
+            'deploy/mimi_cli/ota_publisher.py',
+            'deploy/mimi_cli/ota_client.py',
+            'engineering/parallel_control/endurance_harness.py',
+        ):
+            self.assertIn(v18_mod, PATHS)
+        self.assertEqual(len(PATHS), 773)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 771)
+        self.assertEqual(len(compiled), 780)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],

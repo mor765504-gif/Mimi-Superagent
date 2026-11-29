@@ -292,3 +292,11 @@ The following upstream DSH components, subsystems, and non-permissive or proprie
 | Typert RPC server & protocol (`packages/typert/*`, `@deepseek-ai/dsh-typert-protocol`) | MIT / RPC subsystem | Replaced by Mimi's frozen `v17p-ipc/1` UDS/NDJSON protocol and `UnifiedPluginGateway`. |
 | DSH Agent Loop, LLM Router, Session/Storage Stores (`packages/core/agent-loop`, `packages/core/agent`, `packages/core/session`, `ctx.agent`, `ctx.llm`, `ctx.sessions`, `ctx.storage`) | MIT / Second agent runtime | Mimi Hermes + MGRS + Core remain sole orchestration & state authority; no second agent loop or shadow DB. |
 | DSH HMR & Config Editor (`vendor/hmr`, `packages/boot/hmr`, `packages/boot/config-editor`, `chokidar`, `execa`, `node-addon-require-builtin`) | MIT / Unbounded host watchers | Incompatible with Mimi's explicit generation-fenced lifecycle and fail-closed OS isolation boundary. |
+
+---
+
+## 6. Lancer Light-UI Visual Mechanics Reference (MIT)
+
+- **Lancer v1.0.1 (`raylee-ai/lancer`, commit `78307bfdaf80d776ebf17d32509fd63c18c730ba`, MIT License)**:
+  - Referenced strictly for engineering mechanics in `frontend/web/shared/workshop/beam.js` (stable `event_id` / `dedupeKey` deduplication, cubic Bézier endpoint dynamic tracking across scroll/resize, single active `requestAnimationFrame` loop with batched DOM read/compute/write and idle stop, and `prefers-reduced-motion` cleanup).
+  - Visual geometry remains Mimi's original arc-following tapered luminous beam with white hot inner core and local bloom; Lancer's runtime/Harness is never imported or redistributed.

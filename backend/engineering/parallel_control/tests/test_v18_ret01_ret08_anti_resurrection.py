@@ -258,14 +258,14 @@ class RetirementGuardRet01Ret08Tests(unittest.TestCase):
             self.assertIn('docs/history/guidance-20261111/', verdict['bounded_exceptions'])
 
 
-class FortyGateDiskReceiptsTests(unittest.TestCase):
-    def test_closure_gates_scans_all_40_gates_and_never_inflates_wait_or_missing_archive(self):
+class SixtyNineGateDiskReceiptsTests(unittest.TestCase):
+    def test_closure_gates_scans_all_69_gates_and_never_inflates_wait_or_missing_archive(self):
         inventory = cg.load_gate_inventory()
         gate_ids = [g['id'] for g in inventory['gates']]
-        self.assertEqual(len(gate_ids), 40)
+        self.assertEqual(len(gate_ids), 69)
 
         sha = 'a' * 40
-        with tempfile.TemporaryDirectory(prefix='cg-40gates-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='cg-69gates-') as tmp:
             rdir = Path(tmp) / 'receipts'
             gdir = rdir / 'gates'
             gdir.mkdir(parents=True, exist_ok=True)
@@ -277,13 +277,28 @@ class FortyGateDiskReceiptsTests(unittest.TestCase):
             }), encoding='utf-8')
             (rdir / 'v18_next_stage_cdp_ui.json').write_text(json.dumps({'status': 'PASS', 'repo_head': sha}), encoding='utf-8')
 
-            wait_gates = {'RC03', 'RC06', 'RC08', 'UX08', 'RET02'}
+            wait_host_gates = {'RC08', 'UX08', 'A04'}
+            unverified_gates = {'RC06'}
+            wait_provider_gates = {'A03'}
+            wait_commercial_gates = {'BZ11', 'BZ15'}
+            wait_referral_gates = {'BZ05'}
+            partial_gates = {'L04'}
             missing_gates = {'REL03'}
             fail_gates = {'REL02'}
 
             for gid in gate_ids:
-                if gid in wait_gates:
+                if gid in wait_host_gates:
                     rec = _make_18_field_receipt(gid, candidate_sha=sha, status='WAIT_HOST', evidence_level='HOST_PROBE')
+                elif gid in unverified_gates:
+                    rec = _make_18_field_receipt(gid, candidate_sha=sha, status='UNVERIFIED', evidence_level='HOST_PROBE')
+                elif gid in wait_provider_gates:
+                    rec = _make_18_field_receipt(gid, candidate_sha=sha, status='WAIT_PROVIDER', evidence_level='PROVIDER_PROBE')
+                elif gid in wait_commercial_gates:
+                    rec = _make_18_field_receipt(gid, candidate_sha=sha, status='WAIT_COMMERCIAL', evidence_level='COMMERCIAL_PROBE')
+                elif gid in wait_referral_gates:
+                    rec = _make_18_field_receipt(gid, candidate_sha=sha, status='WAIT_REFERRAL', evidence_level='REFERRAL_PROBE')
+                elif gid in partial_gates:
+                    rec = _make_18_field_receipt(gid, candidate_sha=sha, status='PARTIAL_OBSERVED', evidence_level='PARTIAL_SOAK_PROBE')
                 elif gid in missing_gates:
                     rec = _make_18_field_receipt(gid, candidate_sha=sha, status='MISSING_ARCHIVE', evidence_level='ARCHIVE_AUDIT')
                 elif gid in fail_gates:
@@ -293,10 +308,16 @@ class FortyGateDiskReceiptsTests(unittest.TestCase):
                 (gdir / f'{gid}.json').write_text(json.dumps(rec), encoding='utf-8')
 
             report = cg._evaluate_legacy_disk_receipts(receipt_dir=rdir, candidate_sha=sha, inventory=inventory)
-            self.assertEqual(report['total_gates'], 40)
+            self.assertEqual(report['total_gates'], 69)
             self.assertFalse(report['promotion_ok'])
-            for gid in wait_gates:
+            for gid in wait_host_gates:
                 self.assertEqual(report['per_gate'][gid]['status'], 'WAIT_HOST')
+            self.assertEqual(report['per_gate']['RC06']['status'], 'UNVERIFIED')
+            self.assertEqual(report['per_gate']['A03']['status'], 'WAIT_PROVIDER')
+            self.assertEqual(report['per_gate']['BZ11']['status'], 'WAIT_COMMERCIAL')
+            self.assertEqual(report['per_gate']['BZ15']['status'], 'WAIT_COMMERCIAL')
+            self.assertEqual(report['per_gate']['BZ05']['status'], 'WAIT_REFERRAL')
+            self.assertEqual(report['per_gate']['L04']['status'], 'PARTIAL_OBSERVED')
             self.assertEqual(report['per_gate']['REL03']['status'], 'MISSING_ARCHIVE')
             self.assertEqual(report['per_gate']['REL02']['status'], 'FAIL')
             # UX06 18-field receipt in gates/UX06.json must be preferred over legacy summary
@@ -311,7 +332,7 @@ class FortyGateDiskReceiptsTests(unittest.TestCase):
             self.assertEqual(report2['per_gate']['AC01']['status'], 'FAIL')
             self.assertNotEqual(report2['per_gate']['AC01']['status'], 'PASS')
 
-            # When all 40 gates have valid 18-field PASS receipts, promotion_ok becomes True
+            # When all 69 gates have valid 18-field PASS receipts, promotion_ok becomes True
             for gid in gate_ids:
                 (gdir / f'{gid}.json').write_text(
                     json.dumps(_make_18_field_receipt(gid, candidate_sha=sha, status='PASS')),
@@ -319,7 +340,10 @@ class FortyGateDiskReceiptsTests(unittest.TestCase):
                 )
             report_all_pass = cg._evaluate_legacy_disk_receipts(receipt_dir=rdir, candidate_sha=sha, inventory=inventory)
             self.assertTrue(report_all_pass['promotion_ok'])
-            self.assertEqual(report_all_pass['status_counts'], {'PASS': 40})
+            self.assertEqual(report_all_pass['status_counts'], {'PASS': 69})
+
+
+FortyGateDiskReceiptsTests = SixtyNineGateDiskReceiptsTests
 
 
 if __name__ == '__main__':

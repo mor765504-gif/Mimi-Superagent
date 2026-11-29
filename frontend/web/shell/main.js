@@ -5,6 +5,7 @@ import { createRuntime } from './runtime.js';
 import { mountPrototype } from './prototype.js';
 import { createEnterpriseSurface } from './enterprise-surface.js';
 import { mountCapabilityCenter } from './capability-center.js';
+import { mountFirstRunOnboarding } from '../features/commercial/feature.js';
 import { mountMotionSystem } from '../shared/ui/motion.js';
 import { mapUserError, sanitizeUserText, language, PRODUCT_NOTICES, isAppStoreChannel } from '../shared/i18n.js';
 import pluginAppsFeature from '../features/plugin_apps/index.js';
@@ -73,7 +74,7 @@ try {
   const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true, entries:featureEntries, hostFeatures:context.features || [], genuiFlags:context.genui_flags,
     onAuthRetired(){document.querySelector('#menu')?.replaceChildren();showRecovery('auth');},
     ui: { toast, activityRenderer: { renderActivityGroup, resolveIcon }, genuiLeaves, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
-  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, offFollowup = () => {}, stopPluginApps = null, capabilityCenter = null, browserHandoff = null;
+  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, offFollowup = () => {}, offOnboarding = () => {}, onServicePickerClick = () => {}, stopPluginApps = null, capabilityCenter = null, servicePicker = null, browserHandoff = null;
   offFollowup = runtime.ctx.on('mimi:evidence-followup', detail => {
     if (stopped || !detail) return;
     const hint = typeof detail.prompt_hint === 'string' && detail.prompt_hint.trim()
@@ -86,8 +87,8 @@ try {
       inputEl.focus?.();
     }
   });
-  addEventListener('pagehide', () => { stopped = true; offScope(); offHandoffDemand(); offFollowup(); stopPluginApps?.(); capabilityCenter?.dispose?.(); browserHandoff?.dispose?.(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
-  runtime.ctx.on('auth:retired',()=>{stopped=true;offScope();offHandoffDemand();offFollowup();stopPluginApps?.();capabilityCenter?.dispose?.();browserHandoff?.dispose?.();stopEnterprise();stopSurface();});
+  addEventListener('pagehide', () => { stopped = true; offScope(); offHandoffDemand(); offFollowup(); offOnboarding(); document.removeEventListener('click', onServicePickerClick); stopPluginApps?.(); capabilityCenter?.dispose?.(); servicePicker?.dispose?.(); browserHandoff?.dispose?.(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
+  runtime.ctx.on('auth:retired',()=>{stopped=true;offScope();offHandoffDemand();offFollowup();offOnboarding();document.removeEventListener('click', onServicePickerClick);stopPluginApps?.();capabilityCenter?.dispose?.();servicePicker?.dispose?.();browserHandoff?.dispose?.();stopEnterprise();stopSurface();});
   runtime.ctx.on('auth:stale',()=>{
     let bar=document.querySelector('#authority-stale');if(bar)return;
     bar=document.createElement('div');bar.id='authority-stale';bar.className='authority-stale';bar.setAttribute('role','alert');
@@ -114,6 +115,24 @@ try {
   };
   stopSurface = createEnterpriseSurface(runtime.ctx,{open,close(){retire();demand=null;}});
   capabilityCenter = mountCapabilityCenter(runtime.ctx);
+  servicePicker = mountFirstRunOnboarding(runtime.ctx, { root });
+  const headTools = root.querySelector('.head .tools');
+  let servicePickerBtn = null;
+  if (headTools && !headTools.querySelector('[data-open-service-picker]')) {
+    servicePickerBtn = document.createElement('button');
+    servicePickerBtn.type = 'button';
+    servicePickerBtn.className = 'cap-trigger';
+    servicePickerBtn.dataset.openServicePicker = '';
+    headTools.prepend(servicePickerBtn);
+  }
+  onServicePickerClick = event => {
+    if (stopped) return;
+    if (event?.target?.closest?.('[data-open-service-picker]')) servicePicker?.open?.();
+  };
+  document.addEventListener('click', onServicePickerClick);
+  offOnboarding = runtime.ctx.on('onboarding:open', () => {
+    if (!stopped) servicePicker?.open?.();
+  });
   stopPluginApps = pluginAppsFeature.mount({
     root,
     doc: document,
@@ -157,6 +176,10 @@ try {
   const updateBanner = () => {
     const en = language(document) === 'en';
     banner.textContent = shellText(context.fixture ? 'fixture' : 'candidate');
+    if (servicePickerBtn) {
+      servicePickerBtn.textContent = en ? 'Service' : '服务';
+      servicePickerBtn.setAttribute('aria-label', en ? 'Choose Mimi service mode' : '选择秘秘服务模式');
+    }
     if (noticeBar) {
       const appStore = isAppStoreChannel(document);
       const parts = [];

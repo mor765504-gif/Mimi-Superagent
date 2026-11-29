@@ -10,7 +10,7 @@
     "not_run_or_unknown_is_not_pass": true
   },
   "denominators_preserved": {
-    "closure_gates_total": 40,
+    "closure_gates_total": 69,
     "archive_records_total": 771,
     "archive_rounds": {
       "A": 300,
@@ -808,10 +808,10 @@
       "independent_verifier": "T01–T04",
       "assertion": "新旧有效需求、原测试/负例/分母逐项双向映射，未完成不消失；不降标准",
       "test_paths": [
-        "deploy/mimi_cli/tests/test_v18_ret05_ret06_ret10_kb_isolation.py::test_requirement_regression_map_covers_all_40_gates_and_preserves_denominators"
+        "deploy/mimi_cli/tests/test_v18_ret05_ret06_ret10_kb_isolation.py::test_requirement_regression_map_covers_all_69_gates_and_preserves_denominators"
       ],
       "denominator": {
-        "expected": 40,
+        "expected": 69,
         "prior_seeds": 24,
         "prior_risks": 22,
         "repair_seeds": 120,
@@ -908,6 +908,634 @@
       ],
       "current_status": "NOT_RUN",
       "blocker": "Implementation and local pytest verified; independent T01/T04 18-field closure receipt pending."
+    },
+    {
+      "id": "L01",
+      "title": "统一业务虚拟时钟接缝",
+      "owners": "W03/W04",
+      "independent_verifier": "T01/T04",
+      "assertion": "在scheduler/maintenance daemon/Task/Waiting/持久化与授权时钟接缝注入可控业务时钟；生产默认真实时钟，耗时与资源采样保留单调时钟；真实producer→consumer→SQLite→独立读回",
+      "test_paths": [
+        "engineering/parallel_control/tests/test_v18_endurance_l01_l04.py::test_l01_system_and_virtual_clock_contracts_and_dst",
+        "engineering/parallel_control/tests/test_v18_endurance_l01_l04.py::test_l01_maintenance_daemon_clock_injection",
+        "deploy/mimi_cli/tests/test_v18_w03_maintenance.py::V18W03MaintenanceDaemonTests::test_idle_zero_token_guard_and_trigger_cadences"
+      ],
+      "denominator": {
+        "expected": 15,
+        "unit": "virtual_clock_and_endurance_assertions"
+      },
+      "negative_counterexamples": [
+        "virtual clock mutated in production default mode",
+        "monotonic elapsed timer replaced by wall clock jump"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "L02",
+      "title": "24h至365d虚拟周期耐久",
+      "owners": "W03/W04",
+      "independent_verifier": "T01/T04",
+      "assertion": "24h/72h/7d/30d/365d虚拟周期覆盖跨日/月/年/DST/时区变更/回拨前跳/休眠重启/到期续期撤销/漏调度补偿；逐事件触发不跳终点；冷恢复独立对账与多租户隔离",
+      "test_paths": [
+        "engineering/parallel_control/tests/test_v18_endurance_l01_l04.py::test_l02_virtual_endurance_horizons",
+        "engineering/parallel_control/tests/test_v18_endurance_l01_l04.py::test_l02_virtual_endurance_365d_dst_and_year_rollover",
+        "engineering/parallel_control/tests/test_v18_endurance_l01_l04.py::test_l02_focused_dst_spring_forward_and_fall_back_windows"
+      ],
+      "denominator": {
+        "expected": 5,
+        "unit": "virtual_endurance_horizons_24h_to_365d"
+      },
+      "negative_counterexamples": [
+        "endpoint jump skips intermediate scheduled events",
+        "DST or year rollover drops or duplicates lease/cron firing",
+        "cold recovery reconciliation leaks cross-tenant state"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "L03",
+      "title": "1/4/8/16并发与复合故障压力",
+      "owners": "W03/W04",
+      "independent_verifier": "T01/T04",
+      "assertion": "1/4/8/16 Task Spaces并发及断网/限流/配额耗尽/OAuth失效/崩溃/重启/锁争用/乱序/第二故障注入；静默丢失/重复外部效果/跨身份泄漏/未授权效果为0；UNKNOWN先对账",
+      "test_paths": [
+        "engineering/parallel_control/tests/test_v18_endurance_l01_l04.py::test_l03_stress_and_fault_matrix_with_deterministic_seed",
+        "deploy/mimi_cli/tests/test_v18_w03_maintenance.py::V18W03MaintenanceDaemonTests::test_fingerprint_dedup_and_two_round_same_cause_circuit_breaker_on_single_store"
+      ],
+      "denominator": {
+        "expected": 4,
+        "unit": "concurrency_tiers_1_4_8_16_with_fault_matrix"
+      },
+      "negative_counterexamples": [
+        "silent task loss or duplicate external effect under crash/restart",
+        "UNKNOWN external effect finalized without reconciliation",
+        "cross-identity state leak under 16x concurrency"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "L04",
+      "title": "不加速真实耐久压力观察",
+      "owners": "W03/W04",
+      "independent_verifier": "T01/T02",
+      "assertion": "不加速真实高负载/空闲/切换运行，记录RSS/CPU/FD/磁盘/队列/恢复延迟与实际时长；R18-02(24h)与B18-09(72h)未跑足按PARTIAL_OBSERVED/NOT_RUN诚实报告，虚拟天数不冒充PASS",
+      "test_paths": [
+        "engineering/parallel_control/tests/test_v18_endurance_l01_l04.py::test_l04_real_unaccelerated_soak_and_honest_partial_gates"
+      ],
+      "denominator": {
+        "expected": 86400,
+        "b18_09_expected_seconds": 259200,
+        "unit": "unaccelerated_real_soak_seconds"
+      },
+      "negative_counterexamples": [
+        "virtual clock days substituted for real unaccelerated R18-02(24h)/B18-09(72h) PASS"
+      ],
+      "current_status": "PARTIAL_OBSERVED",
+      "blocker": "Real unaccelerated soak probe observed 900.01s (15736 ops) in v18_l04_real_soak.json; R18-02(24h) and B18-09(72h) remain PARTIAL_OBSERVED until full wall-clock duration completes."
+    },
+    {
+      "id": "U01",
+      "title": "TUF签名发布端与密钥隔离",
+      "owners": "W24",
+      "independent_verifier": "T02/T04",
+      "assertion": "固定配对候选构建制品并生成root/targets/snapshot/timestamp签名元数据，绑定版本/平台/hash/最低兼容/DB迁移；根与发行密钥与运行服务隔离且不入Git/日志/模型/客户端包",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_ota_tuf_u01_u04.py::test_root_rotation_threshold_and_negative_rotation",
+        "deploy/mimi_cli/tests/test_v18_ota_tuf_u01_u04.py::test_publisher_key_isolation_auth_idempotency_rollout_pause",
+        "frontend/tests/test_v18_commercial_auth_ota_server.py::V18ServerIntegrationTests::test_end_to_end_auth_commercial_pure_tencent_ota_and_isolation"
+      ],
+      "denominator": {
+        "expected": 4,
+        "unit": "tuf_signed_metadata_roles_root_targets_snapshot_timestamp"
+      },
+      "negative_counterexamples": [
+        "root or targets signing key leaked into git, logs, or client bundle",
+        "unsigned or threshold-violating root rotation accepted"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "U02",
+      "title": "分渠道OTA推送与授权灰度",
+      "owners": "W24/W20",
+      "independent_verifier": "T02/T04",
+      "assertion": "Internal/Alpha/Stable分渠道（首发开放Alpha），管理员鉴权/审计/幂等/并发防护支持签名发布/晋级/灰度/暂停撤销；用户自主启停/离线/代理自部署，无授权实例不推送",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_ota_tuf_u01_u04.py::test_publisher_key_isolation_auth_idempotency_rollout_pause",
+        "deploy/mimi_cli/tests/test_v18_ota_tuf_u01_u04.py::test_mirror_fallback_stable_promotion_min_compat_and_endless_data",
+        "frontend/tests/test_v18_commercial_auth_ota_server.py::V18ServerIntegrationTests::test_ios_ota_platform_guard_and_cli_ops_ota_subcommands"
+      ],
+      "denominator": {
+        "expected": 3,
+        "unit": "ota_release_channels_internal_alpha_stable"
+      },
+      "negative_counterexamples": [
+        "unauthorized admin publishes or promotes channel",
+        "paused rollout or self-hosted opt-out instance still receives push"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "U03",
+      "title": "客户端验签切换与事务回滚",
+      "owners": "W24/W21",
+      "independent_verifier": "T02/T03",
+      "assertion": "检查→临时区下载→验签/大小/兼容/空间→任务checkpoint/drain→原子切换→健康检查与任务恢复；断电/损坏/过期/冻结/回放/迁移中断拒绝或安全回滚；iOS走TestFlight不自建热更",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_ota_tuf_u01_u04.py::test_ios_platform_compliance_guard_refuses_ota",
+        "deploy/mimi_cli/tests/test_v18_ota_tuf_u01_u04.py::test_negative_security_attacks_tuf_and_client",
+        "deploy/mimi_cli/tests/test_v18_ota_tuf_u01_u04.py::test_client_concurrency_disk_space_crash_recovery_auto_toggle_and_update_hook"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "atomic_ota_client_verify_switch_rollback_pipeline"
+      },
+      "negative_counterexamples": [
+        "rollback, freeze, or endless-data attack accepted by client",
+        "iOS self-updates outside TestFlight violating Apple 2.5.2",
+        "failed switch leaves broken active slot without rollback"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "U04",
+      "title": "N到N+1真实OTA端到端与篡改拒绝",
+      "owners": "W24/T04",
+      "independent_verifier": "T02/T04",
+      "assertion": "隔离签名发布端实际发布N→N+1，干净实例发现/校验/升级/恢复任务并独立读回；注入失败健康检查回滚至可用实例且任务不丢不重做；拒绝篡改/冻结/混搭/回放并验证再次升级",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_ota_tuf_u01_u04.py::test_full_u04_http_drill_n_to_n1_bad_n2_rollback_to_n1_then_good_n2",
+        "deploy/mimi_cli/tests/test_v18_ota_tuf_u01_u04.py::test_negative_security_attacks_tuf_and_client"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "end_to_end_n_to_n1_rollback_and_tamper_rejection_drill"
+      },
+      "negative_counterexamples": [
+        "failed N+1 healthcheck fails to roll back to healthy instance",
+        "tampered, replayed, or mixed metadata accepted",
+        "active task lost or duplicated across upgrade"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "U05",
+      "title": "OTA设置UI与Reduce Motion真实状态",
+      "owners": "W17/W21/W23",
+      "independent_verifier": "T04",
+      "assertion": "原双主题/组件接入版本、更新可用、下载进度、待安装、重启/失败/回滚/取消/离线及iOS托管提示与Reduce Motion；后台状态真实不演示假进度",
+      "test_paths": [
+        "frontend/tests/v18_commercial_auth_ota_ui.test.mjs"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "ota_settings_ui_and_reduce_motion_feature_F15"
+      },
+      "negative_counterexamples": [
+        "fake animated progress bar when backend download/verify is idle",
+        "iOS OTA view hides TestFlight-managed notice or triggers native self-update"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "A01",
+      "title": "统一身份生命周期与防劫持绑定",
+      "owners": "W14/W15/W16",
+      "independent_verifier": "T03/T04",
+      "assertion": "注册/登录/切换provider/注销/刷新撤销/设备配对解绑/显式跨provider绑定解绑/恢复删除；唯一身份基于可信issuer+稳定subject，不凭邮箱/昵称自动合并；并发首次登录幂等",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_cross_user_isolation_no_email_auto_merge_and_explicit_linking",
+        "deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_concurrent_first_time_signup_idempotent",
+        "deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_device_pairing_unbinding_and_cold_restart_persistence",
+        "deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_account_deletion_blocking_disclosure_and_billing_audit_retention"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "canonical_identity_lifecycle_and_anti_hijack_suite"
+      },
+      "negative_counterexamples": [
+        "cross-provider account auto-merged by unverified email or nickname",
+        "replayed OAuth callback hijacks existing account",
+        "concurrent first-time login creates duplicate canonical accounts"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "A02",
+      "title": "标准OIDC/PKCE安全与最小Scope隔离",
+      "owners": "W14/W15/W16",
+      "independent_verifier": "T03",
+      "assertion": "强制state/nonce/PKCE/精确redirect URI/issuer/aud/exp/验签/会话轮换撤销与CSRF/开放重定向拒绝；仅最小身份scope，不等于工具授权；secret留服务端不入Git/日志/UI",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_security_csrf_open_redirect_expired_replay_alg_none_nonce_and_scopes",
+        "deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_full_oidc_and_oauth2_flows_google_apple_qq_wechat_variants",
+        "frontend/tests/test_v18_commercial_auth_ota_server.py::V18ServerIntegrationTests::test_unauthenticated_fail_closed_and_public_provider_readiness"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "oidc_pkce_security_and_minimal_scope_suite"
+      },
+      "negative_counterexamples": [
+        "alg=none or tampered ID token signature accepted",
+        "CSRF state mismatch or open redirect accepted",
+        "identity login grants tool execution scope or leaks client secret"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "A03",
+      "title": "QQ/微信/Google官方端能力与真实凭据",
+      "owners": "W14/W15/W16",
+      "independent_verifier": "T03/T04",
+      "assertion": "分别核对QQ Connect/微信开放平台(桌面扫码/微信内/移动SDK)/Google OAuth项目、审核与真实回调；缺生产凭据或审核诚实标WAIT_PROVIDER，不以沙箱冒充第三方生产登录PASS",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_full_oidc_and_oauth2_flows_google_apple_qq_wechat_variants",
+        "deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_wechat_surface_separation_region_switcher_and_apple_4_8",
+        "deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_honest_provider_readiness_wait_auth_wait_provider"
+      ],
+      "denominator": {
+        "expected": 3,
+        "unit": "oauth_providers_qq_wechat_google_production_readiness"
+      },
+      "negative_counterexamples": [
+        "sandbox OIDC test pass reported as production QQ/WeChat/Google login PASS"
+      ],
+      "current_status": "WAIT_PROVIDER",
+      "blocker": "Sandbox OIDC/OAuth2 tests pass, but production QQ Connect, WeChat Open Platform, and Google OAuth credentials and provider review remain absent (WAIT_PROVIDER)."
+    },
+    {
+      "id": "A04",
+      "title": "iOS Apple 4.8/5.1.1与真机TestFlight",
+      "owners": "W21/W22/W24",
+      "independent_verifier": "T04",
+      "assertion": "iOS遵循Apple 4.8等价隐私登录(Sign in with Apple)与5.1.1账户删除；缺Xcode.app/TestFlight签名/真机回调诚实标WAIT_HOST，不用网页登录冒充原生真机验收",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_wechat_surface_separation_region_switcher_and_apple_4_8",
+        "deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_account_deletion_blocking_disclosure_and_billing_audit_retention",
+        "deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_honest_provider_readiness_wait_auth_wait_provider"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "ios_apple_4_8_5_1_1_and_testflight_device_gate"
+      },
+      "negative_counterexamples": [
+        "web OAuth pass impersonates native iOS Sign in with Apple / TestFlight verification"
+      ],
+      "current_status": "WAIT_HOST",
+      "blocker": "Apple 4.8/5.1.1 config tests pass, but Xcode.app, iphoneos SDK, TestFlight signing, and physical iOS device callback remain absent on host (WAIT_HOST)."
+    },
+    {
+      "id": "A05",
+      "title": "双主题登录设置UI与真实状态读回",
+      "owners": "W17/W21/W23",
+      "independent_verifier": "T04",
+      "assertion": "国内(默认QQ/微信)/国际(默认Google)及切换/Apple/Passkey界面使用原双主题与组件，覆盖品牌图标/loading/扫码/成功/拒绝/取消/离线/失效/解绑/删除/无障碍与真实状态读回",
+      "test_paths": [
+        "frontend/tests/v18_commercial_auth_ota_ui.test.mjs",
+        "deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py::AccountAuthA01ToA04Tests::test_wechat_surface_separation_region_switcher_and_apple_4_8"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "dual_theme_auth_settings_ui_feature_F11"
+      },
+      "negative_counterexamples": [
+        "login UI fabricates authenticated state without backend session readback",
+        "region switcher drops QQ/WeChat/Google/Apple provider surface rules"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "BZ01",
+      "title": "免费开源BYOK与自部署无邀请码准入",
+      "owners": "W20/W14",
+      "independent_verifier": "T01/T04",
+      "assertion": "BYOK与自部署无需永恩账号/邀请码/购买官方服务即可正常使用；官方T0需账户与真实余额/兑换额度；费用归属分离无强制套餐；旧邀请码合法余额安全迁移不丢不虚构",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_commercial_billing.py::CommercialBillingTests::test_byok_and_self_hosted_require_zero_account_invite_or_network",
+        "deploy/mimi_cli/tests/test_v18_commercial_billing.py::CommercialBillingTests::test_redemption_codes_salted_hash_rate_limit_and_legacy_migration",
+        "deploy/mimi_cli/tests/test_v18_official_services_and_pure.py::BZ03OfficialServicesTests::test_atomic_0600_persistence_and_server_never_overwrites_user_disable"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "zero_invite_byok_self_hosted_and_legacy_balance_migration"
+      },
+      "negative_counterexamples": [
+        "BYOK or self-hosted path blocked without official account or invite code",
+        "legacy invite balance lost or fabricated during migration"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "BZ02",
+      "title": "首次使用服务选择与离线边界",
+      "owners": "W17/W21/W20",
+      "independent_verifier": "T04",
+      "assertion": "首次使用呈现官方服务/自有模型/自部署秘秘及本机远程选择，支持跳过可选导入且无需工程路径；官方登录失败不影响本地BYOK；无中心网仍用本地路径且切换不丢任务，不自动切付费",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_tencent_referral_and_onboarding.py::BZ02FirstRunFlowTests::test_first_run_byok_self_hosted_offline_and_lossless_switching",
+        "frontend/tests/v18_commercial_auth_ota_ui.test.mjs"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "first_run_service_selection_and_offline_boundary_F01"
+      },
+      "negative_counterexamples": [
+        "official login outage blocks local BYOK execution",
+        "switching service path drops in-flight tasks or silently auto-switches to paid T0"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "BZ03",
+      "title": "官方商业薄模块与非侵入展示面",
+      "owners": "W18/W19/W20",
+      "independent_verifier": "T03/T04",
+      "assertion": "mimi-official-services薄模块复用现有插件与配置owner；仅首次选择/模型余额设置/云购买出现入口，对话/研究/日常GenUI零推广；明示付费与佣金且同屏中性替代；服务端配置不覆盖用户关闭",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_official_services_and_pure.py::BZ03OfficialServicesTests::test_atomic_0600_persistence_and_server_never_overwrites_user_disable",
+        "deploy/mimi_cli/tests/test_v18_official_services_and_pure.py::BZ03OfficialServicesTests::test_strict_surface_allowlist_and_disclosures_with_neutral_alternatives",
+        "deploy/mimi_cli/tests/test_v18_official_services_and_pure.py::BZ03OfficialServicesTests::test_zero_secrets_or_user_profile_leaks_allowed"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "official_services_thin_module_surface_allowlist"
+      },
+      "negative_counterexamples": [
+        "commercial promo injected into chat/research/daily GenUI surface",
+        "server config re-enables user-disabled official promotions"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "BZ04",
+      "title": "开源Mimi Pure插件与零追踪开关",
+      "owners": "W18/W19/W17",
+      "independent_verifier": "T03/T04",
+      "assertion": "独立MIT开源Mimi Pure最小权限manifest经正式extension API关闭推广与推荐，不用DOM注入/改源码；保留既有余额订单且不静默换模型；跨重启/OTA保持；零网络调用与零私有密钥",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_official_services_and_pure.py::BZ04MimiPurePluginTests::test_pure_package_mit_license_minimal_manifest_and_static_audit",
+        "deploy/mimi_cli/tests/test_v18_official_services_and_pure.py::BZ04MimiPurePluginTests::test_pure_lifecycle_preserves_paid_data_and_persists_across_restart_migration_ota",
+        "deploy/mimi_cli/tests/test_v18_official_services_and_pure.py::BZ04MimiPurePluginTests::test_esm_index_mjs_runs_via_formal_extension_api_without_network_or_dom"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "mimi_pure_mit_extension_zero_tracking_gate_F14"
+      },
+      "negative_counterexamples": [
+        "Mimi Pure uses DOM injection, source patching, or outbound network calls",
+        "installing Mimi Pure deletes paid balances/orders or silently switches user model"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "BZ05",
+      "title": "腾讯云个人CPS真实授权链接校验",
+      "owners": "W09/W13/W20",
+      "independent_verifier": "T03/T04",
+      "assertion": "用户自主购买拥有实例；仅使用经实名授权与严格HTTPS/地区/产品校验的专属CPS链接；缺链接或资格诚实标WAIT_REFERRAL并使用无返佣官方入口，不编造链接/佣金/合作关系",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_tencent_referral_and_onboarding.py::BZ05BZ06TencentCPSAndReceiptsTests::test_validate_tencent_cps_url_region_product_and_hijack_checks",
+        "deploy/mimi_cli/tests/test_v18_tencent_referral_and_onboarding.py::BZ05BZ06TencentCPSAndReceiptsTests::test_wait_referral_neutral_alternatives_and_pure_suppression"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "verified_personal_tencent_cps_referral_config_F13"
+      },
+      "negative_counterexamples": [
+        "fabricated or HTTP/hijacked CPS referral URL accepted",
+        "missing referral URL hides neutral non-commission official entry"
+      ],
+      "current_status": "WAIT_REFERRAL",
+      "blocker": "CPS URL validation and hijack-rejection tests pass, but a real verified personal Tencent Cloud CPS referral URL is not configured (WAIT_REFERRAL)."
+    },
+    {
+      "id": "BZ06",
+      "title": "腾讯云购买导入与CPS回执对账",
+      "owners": "W09/W13/W20",
+      "independent_verifier": "T02/T04",
+      "assertion": "明示推广属性与真实价格规格、不自动开浏览器/预埋cookie/替换链接；返回后CO导入实例核验SSH host key与配对，订单未知先对账；运营仅按确认CPS回执记账不按点击估算",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_tencent_referral_and_onboarding.py::BZ05BZ06TencentCPSAndReceiptsTests::test_confirmed_cps_receipt_only_rejects_click_estimates_and_floats",
+        "deploy/mimi_cli/tests/test_v18_commercial_ops.py::CommercialOpsTests::test_tencent_referral_cps_receipt_tariff_health_and_cli"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "tencent_cloud_onboarding_and_cps_receipt_reconciliation"
+      },
+      "negative_counterexamples": [
+        "click estimate or float amount recorded as confirmed CPS commission",
+        "cloud advisor auto-opens browser or skips SSH host key verification"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "BZ07",
+      "title": "官方T0人民币版本化费率与损耗守卫",
+      "owners": "W20",
+      "independent_verifier": "T01/T03",
+      "assertion": "服务端版本化tariff(DeepSeek-V4.1-Flash-1017 0.05/2.50/10元/M、首充10元)锁定请求价格不追溯；按真实usage去重(含缓存/reasoning)不把缺失当零；即时对话不延迟；上游涨价告警停损",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_commercial_billing.py::CommercialBillingTests::test_seeded_tariff_pricing_reasoning_dedup_and_loss_guard",
+        "deploy/mimi_cli/tests/test_v18_commercial_billing.py::CommercialBillingTests::test_rejects_float_nan_inf_negatives_wrong_currency_and_client_metrics"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "versioned_cny_tariff_and_upstream_loss_guard"
+      },
+      "negative_counterexamples": [
+        "retroactive tariff change alters prior request settlement",
+        "missing usage billed as zero instead of pending settlement",
+        "upstream price spike bypasses loss-guard circuit breaker"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "BZ08",
+      "title": "上游商业条款合规与密钥服务端隔离",
+      "owners": "W16/W20",
+      "independent_verifier": "T03",
+      "assertion": "Mimi T0作为独立编排授权执行治理服务而非纯API换壳转售；上游密钥仅存授权服务端且不暴露给客户端/模型/日志；缺上游商业授权或商户资格诚实标WAIT_COMMERCIAL",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_level0_commercial_auth.py::Level0CommercialAuthTests::test_account_token_verification_and_client_assertion_rejection",
+        "deploy/mimi_cli/tests/test_v18_official_services_and_pure.py::BZ03OfficialServicesTests::test_zero_secrets_or_user_profile_leaks_allowed"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "upstream_compliance_and_server_key_isolation"
+      },
+      "negative_counterexamples": [
+        "upstream API key exposed to client, model prompt, or logs",
+        "client-supplied routing or commercial assertion bypasses server boundary"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "BZ09",
+      "title": "账户余额事务账本与兑换码防刷",
+      "owners": "W20/W14",
+      "independent_verifier": "T01/T03",
+      "assertion": "兑换码散列存储绑定稳定account ID并幂等防刷；充值余额与赠送额度分桶持久化；仅用整数微单位或Decimal禁止float；并发CAS/事务防双扣负余额与跨账户，拒绝NaN/Infinity/客户端指定余额",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_commercial_billing.py::CommercialBillingTests::test_bucket_spend_order_expiry_and_paid_only_refunds",
+        "deploy/mimi_cli/tests/test_v18_commercial_billing.py::CommercialBillingTests::test_redemption_codes_salted_hash_rate_limit_and_legacy_migration",
+        "deploy/mimi_cli/tests/test_v18_commercial_billing.py::CommercialBillingTests::test_rejects_float_nan_inf_negatives_wrong_currency_and_client_metrics"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "sqlite_transactional_microunit_ledger_and_redemption"
+      },
+      "negative_counterexamples": [
+        "float/NaN/Infinity balance or client-supplied balance accepted",
+        "concurrent redemption or spend causes double-deduction or negative balance"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "BZ10",
+      "title": "预留结算释放与并发流式对账",
+      "owners": "W20/W04",
+      "independent_verifier": "T01/T03",
+      "assertion": "请求前按账户路由与锁定版本原子reserve并限额；余额不足安全等待；流式/多worker按真实provider usage结算并释放未用预留；异常/取消/流断/崩溃逐笔对账不双扣不虚构未知费用；BYOK不扣官方余额",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_commercial_billing.py::CommercialBillingTests::test_missing_usage_pending_settlement_blocks_spend_and_wal_cold_restart",
+        "deploy/mimi_cli/tests/test_v18_level0_commercial_auth.py::Level0CommercialAuthTests::test_preflight_reserve_settle_release_and_pending_settlement",
+        "deploy/mimi_cli/tests/test_v18_level0_commercial_auth.py::Level0CommercialAuthTests::test_executor_cancel_propagation_partial_effects_and_late_receipt_protection"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "reserve_settle_release_and_streaming_reconciliation"
+      },
+      "negative_counterexamples": [
+        "BYOK request deducts official CNY balance",
+        "stream disconnect or cancel double-charges or invents unknown usage"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "BZ11",
+      "title": "商业支付沙箱全链与生产商户授权门禁",
+      "owners": "W20/W16",
+      "independent_verifier": "T03/T04",
+      "assertion": "完成沙箱订单→checkout→HMAC验签回调→主动对账→事务入账→发票→退款闭环，拒绝伪造/重复/金额不符/前端成功页/PAN-CVV；缺真实商户授权与条款诚实标WAIT_COMMERCIAL并关闭真实收款",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_commercial_billing.py::CommercialBillingTests::test_commercial_payments_sandbox_lifecycle_security_and_concurrency"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "commercial_payment_sandbox_and_live_merchant_gate"
+      },
+      "negative_counterexamples": [
+        "forged/duplicate HMAC webhook or frontend success page credits balance",
+        "PAN/CVV stored or live payment enabled without LiveMerchantConfig authorization"
+      ],
+      "current_status": "WAIT_COMMERCIAL",
+      "blocker": "Sandbox payment/HMAC/reconciliation/refund lifecycle tests pass, but live payment merchant credentials and upstream commercial resale authorization remain absent (WAIT_COMMERCIAL)."
+    },
+    {
+      "id": "BZ12",
+      "title": "Level0商业鉴权路由取消与持久SSE",
+      "owners": "W20/W02",
+      "independent_verifier": "T01/T03",
+      "assertion": "Level0公开入口仅从可信token导出principal及server-authoritative路由与计费，拒绝客户端自报字段；真实cancel传播至任务/执行器且终态不覆盖错误；持久SSE支持Last-Event-ID续传与跨身份拒绝",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_level0_commercial_auth.py::Level0CommercialAuthTests::test_account_token_verification_and_client_assertion_rejection",
+        "deploy/mimi_cli/tests/test_v18_level0_commercial_auth.py::Level0CommercialAuthTests::test_executor_cancel_propagation_partial_effects_and_late_receipt_protection",
+        "deploy/mimi_cli/tests/test_v18_level0_commercial_auth.py::Level0CommercialAuthTests::test_sse_last_event_id_resume_backpressure_and_disconnect_recovery"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "level0_commercial_auth_cancel_and_durable_sse_F16"
+      },
+      "negative_counterexamples": [
+        "client-asserted principal or tariff trusted on Level0 API",
+        "cross-identity SSE Last-Event-ID replay leaks events",
+        "terminal success overwrites cancelled/error state"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "BZ13",
+      "title": "账户用量账单UI与注销清理边界",
+      "owners": "W17/W21/W23",
+      "independent_verifier": "T04",
+      "assertion": "设置/账户真实展示用量/价格/分桶余额/待结算/账单/充值退款或WAIT_COMMERCIAL，区分官方T0与BYOK费用；登出/注销处理在途任务与导出；双主题组件覆盖加载/失败/离线/不足/恢复截图录屏",
+      "test_paths": [
+        "frontend/tests/v18_commercial_auth_ota_ui.test.mjs"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "account_usage_billing_ui_and_deletion_F12"
+      },
+      "negative_counterexamples": [
+        "UI conflates official T0 spend with BYOK cost",
+        "account deletion proceeds silently while unsettled reservations or paid audit obligations exist"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "BZ14",
+      "title": "最小角色分离运营CLI与隐私隔离",
+      "owners": "W20/W24",
+      "independent_verifier": "T03/T04",
+      "assertion": "角色分离运营入口支持兑换码、订单/退款、费率、T0容量、腾讯云链接与确认CPS回执、OTA渠道灰度暂停；环境隔离、操作审计、禁止越权改余额或读取用户对话/私人文件/自部署环境",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_commercial_ops.py::CommercialOpsTests::test_role_separation_and_least_privilege",
+        "deploy/mimi_cli/tests/test_v18_commercial_ops.py::CommercialOpsTests::test_privacy_boundary_and_environment_isolation",
+        "deploy/mimi_cli/tests/test_v18_commercial_ops.py::CommercialOpsTests::test_tencent_referral_cps_receipt_tariff_health_and_cli"
+      ],
+      "denominator": {
+        "expected": 1,
+        "unit": "role_separated_commercial_ops_cli_F17"
+      },
+      "negative_counterexamples": [
+        "operator role arbitrarily mutates user balance or reads user chats/private files",
+        "prod ops command mutates sandbox or self-hosted environment"
+      ],
+      "current_status": "PASS",
+      "blocker": ""
+    },
+    {
+      "id": "BZ15",
+      "title": "四条商业与开源纵向链端到端闭环",
+      "owners": "T0/W20/W24",
+      "independent_verifier": "T01–T04",
+      "assertion": "干净安装验证①免费BYOK+自部署②官方T0兑换/沙箱→请求→结算→重启读回③腾讯云选购/导入④Mimi Pure抑制推荐→OTA保持；沙箱与免费链通过时，缺真实支付/商业授权/CPS仍诚实标WAIT_COMMERCIAL",
+      "test_paths": [
+        "deploy/mimi_cli/tests/test_v18_commercial_billing.py::CommercialBillingTests::test_byok_and_self_hosted_require_zero_account_invite_or_network",
+        "deploy/mimi_cli/tests/test_v18_official_services_and_pure.py::BZ04MimiPurePluginTests::test_pure_lifecycle_preserves_paid_data_and_persists_across_restart_migration_ota",
+        "frontend/tests/v18_commercial_auth_ota_ui.test.mjs"
+      ],
+      "denominator": {
+        "expected": 4,
+        "unit": "end_to_end_commercial_and_oss_vertical_chains"
+      },
+      "negative_counterexamples": [
+        "sandbox/free chain PASS reported as full live commercial readiness while live merchant and CPS referral remain absent"
+      ],
+      "current_status": "WAIT_COMMERCIAL",
+      "blocker": "All 4 sandbox/free/BYOK/Mimi-Pure/OTA vertical chains pass (F01/F14/F15/F16/F17), but live commercial merchant authorization and verified Tencent CPS referral remain absent (WAIT_COMMERCIAL, WAIT_REFERRAL)."
     }
   ],
   "prior_contracts": {

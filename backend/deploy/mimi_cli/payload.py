@@ -825,6 +825,16 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'engineering/parallel_control/mgrs_coverage_matrix.py',
     'engineering/parallel_control/closure_gates.py',
     'deploy/mimi_cli/kb_disposition.py',
+    # VNext18 commercial open-source closure, durability clock, signed TUF OTA & unified account auth.
+    'core/assisthub_core/clock.py',
+    'deploy/mimi_cli/account_auth.py',
+    'deploy/mimi_cli/commercial_ops.py',
+    'deploy/mimi_cli/commercial_payments.py',
+    'deploy/mimi_cli/official_services.py',
+    'deploy/mimi_cli/ota_client.py',
+    'deploy/mimi_cli/ota_publisher.py',
+    'deploy/mimi_cli/ota_tuf.py',
+    'engineering/parallel_control/endurance_harness.py',
 ))
 
 

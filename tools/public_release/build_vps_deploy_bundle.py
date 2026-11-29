@@ -107,6 +107,7 @@ EXCLUDED_PREFIXES: tuple[str, ...] = (
     "finance/",
     "infra/",
     "ios/",
+    "plugins/",
     "runtime/",
     "spec_examples/",
     "tests/",

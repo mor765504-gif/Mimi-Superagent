@@ -1,5 +1,9 @@
 # MOTION_REFERENCE · 原派工细线与流光复原
 
+> **2026-11-30 用户最新决定（视觉方向确认，数值待实测）：** Lancer 仅参考分工可视化与可许可的实现机制，不恢复或复制其流光。Mimi 自制先导片与用户认可的放大光束结构为视觉依据：前后收尖、中央略丰而明亮、彩色光体包短纯白芯、轻局部光晕，完整光束贴合弧线移动；不追求过分纤细，不丢失中心亮峰。采用SVG/CSS/Canvas等代码渲染，禁生图。原72×5px/900ms等是旧源码测量参考，非本次新冻结值；精确形状/颜色/曲率/时长须实态对照，不擅自改变原任务状态或开屏。共享 [用户组件合同](../../../design-system/components/USER_CONFIRMED_20261130.json) 与 [最终施工](FINAL_RELEASE_CLOSURE.md)。Lancer参考：[light-layer.ts v1.0.1](https://github.com/raylee-ai/lancer/blob/v1.0.1/packages/light-ui/src/light-layer.ts) 的端点/生命周期、[GitTree projection](https://github.com/raylee-ai/lancer/blob/78307bfdaf80d776ebf17d32509fd63c18c730ba/apps/web/src/components/lancer-gittree/projection.ts) 的事件身份；不得导入第二Harness或动画权威，复用代码保留MIT声明。精确端点缺失时不猜、不补播，不因动画推进任务事实。原完整素材未取得前不宣称逐帧吻合。NOT_RUN。
+
+> **2026-11-30 用户纠正（优先）：** [FINAL_RELEASE_FIDELITY §3](FINAL_RELEASE_FIDELITY.md) 明确 Lancer 仅参考分工可视化/工程实现；秘秘原创流光为视觉基准。弧形双尖、中部较宽明亮、局部白芯，保留结构图观感而不做过度纤细。旧数值为校准参照，精确新值未冻结；以代码实测和原片对照，不用生图，不改业务状态。
+
 > **Apple 26/27 长期设计合同：** [design-system](../../../design-system/README.md) 是本轮材质、几何、动态状态、组件映射、原生/Web适配与量化测量的详细依据；先读官方Markdown/27 Kit/官方Skills索引，实际获取/导出按许可和宿主能力执行。新增 [UF-G](../../../design-system/acceptance/UF-G.md)，仍保留UF-A–F及原门禁，沿原型和当前唯一renderer实现，NOT_RUN。
 
 > **最新布局决定：** [DESIGN_REFERENCE §1.1–1.3](DESIGN_REFERENCE.md) 明确桌面沿用上一条28秒原比例，iPad/iPhone Duo 内屏参考本次B站先导片适配比例，窄屏/外屏单栏。采用同组件/renderer和实际窗口空间、原生size class/安全区/折叠保留区适配，不全端强制统一比例；保留原玻璃、四主题、去丸子和派工逻辑。新增 UF-F 独立跨端验收，触控精确参考画面尚缺原视频/23张图片，不伪造测量。

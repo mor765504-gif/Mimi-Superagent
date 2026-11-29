@@ -47,14 +47,49 @@
 @keyframes ldraw{from{stroke-dashoffset:32}to{stroke-dashoffset:0}}
 @keyframes lgrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @keyframes lpop{0%{transform:scale(.3)}60%{transform:scale(1.4)}100%{transform:scale(1)}}
-/* 消息发出后飞向右栏的光：一段带尾巴的亮线，沿 offset-path 走一条弧 */
-.beam{position:fixed;left:0;top:0;z-index:30;width:72px;height:5px;border-radius:3px;pointer-events:none;background:linear-gradient(90deg,transparent,var(--lane-run, #5C7CF6) 75%,#fff);box-shadow:0 0 16px 3px color-mix(in srgb,var(--lane-run, #5C7CF6) 45%,transparent);offset-rotate:auto;offset-anchor:right center;animation:beam .9s cubic-bezier(.45,.05,.4,1) var(--bdelay,0s) both}
+/* 消息发出后飞向右栏的光：原创 Mimi 弧形双尖流光（SVG 曲线渐尖光体 + 短纯白热核 + 局部柔和光晕） */
+:root {
+  --beam-color: var(--lane-run, #5C7CF6);
+  --beam-glow: color-mix(in srgb, var(--beam-color) 52%, transparent);
+}
+:root[data-color-theme="quiet-violet"] {
+  --beam-color: #72246C;
+  --beam-glow: rgba(114, 36, 108, 0.48);
+}
+:root[data-theme="dark"][data-color-theme="quiet-violet"] {
+  --beam-color: #72246C;
+  --beam-glow: rgba(186, 94, 178, 0.65);
+}
+.beam-svg {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 30;
+  pointer-events: none;
+  overflow: visible;
+}
+.beam-svg .beam-bloom {
+  fill: var(--beam-glow);
+  opacity: 0.72;
+}
+.beam-svg .beam-body {
+  fill: var(--beam-color);
+}
+.beam-svg .beam-core {
+  fill: #FFFFFF;
+  opacity: 0.96;
+}
+.beam:not(svg){position:fixed;left:0;top:0;z-index:30;width:72px;height:5px;border-radius:3px;pointer-events:none;background:linear-gradient(90deg,transparent,var(--beam-color, var(--lane-run, #5C7CF6)) 75%,#fff);box-shadow:0 0 16px 3px color-mix(in srgb,var(--beam-color, var(--lane-run, #5C7CF6)) 45%,transparent);offset-rotate:auto;offset-anchor:right center;animation:beam .9s cubic-bezier(.45,.05,.4,1) var(--bdelay,0s) both}
 @keyframes beam{0%{offset-distance:0%;opacity:0}12%{opacity:1}85%{opacity:1}100%{offset-distance:100%;opacity:0}}
-@media (prefers-reduced-motion:reduce){.lanes,.lanes *,.lanes::before,.lanes::after,.lanes *::before,.lanes *::after,.lane,.beam{animation:none!important;transition:none!important}.beam{display:none}}
+@media (prefers-reduced-motion:reduce){.lanes,.lanes *,.lanes::before,.lanes::after,.lanes *::before,.lanes *::after,.lane,.beam,.beam-svg{animation:none!important;transition:none!important}.beam,.beam-svg{display:none}}
 :root[data-presentation-mode="performance"] .lanes,
 :root[data-presentation-mode="performance"] .lanes *,
 :root[data-presentation-mode="performance"] .lane,
-:root[data-presentation-mode="performance"] .beam{animation:none!important;transition:none!important}
+:root[data-presentation-mode="performance"] .beam,
+:root[data-presentation-mode="performance"] .beam-svg{animation:none!important;transition:none!important}
+:root[data-presentation-mode="performance"] .beam,
+:root[data-presentation-mode="performance"] .beam-svg{display:none}
 /* Collapsible Runtime Console (VNext17 W11 / Seam-5) */
 .rt-console{margin:12px 0 4px;border:1px solid var(--line);border-radius:14px;background:var(--mist);overflow:hidden}
 .rt-console-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;cursor:pointer;list-style:none;font-size:13px;color:var(--ink)}

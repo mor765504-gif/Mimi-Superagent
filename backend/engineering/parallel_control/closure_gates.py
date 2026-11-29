@@ -61,6 +61,10 @@ NON_PROMOTABLE_STATUSES: frozenset[str] = frozenset({
     'WAIT_AUTH',
     'WAIT_QUOTA',
     'WAIT_CAPABILITY',
+    'WAIT_PROVIDER',
+    'WAIT_COMMERCIAL',
+    'WAIT_REFERRAL',
+    'PARTIAL_OBSERVED',
 })
 
 HIGH_EVIDENCE_TIERS: frozenset[str] = frozenset({

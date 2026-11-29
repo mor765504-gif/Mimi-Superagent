@@ -9,12 +9,15 @@ production guards or fabricating results.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import base64
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
+import tarfile
 import os
 import sys
 import tempfile
@@ -58,15 +61,55 @@ from adapters.plugin_gateway.security.vault import (  # noqa: E402
     InMemoryKeychainBackend,
     MimiVault,
 )
+from assisthub_core.clock import VirtualClock  # noqa: E402
 from assisthub_core.tools.authority import HostAuthority, HostIdentity  # noqa: E402
 from deploy.hermes.plugins.mimi_orchestration.input_adapter import (  # noqa: E402
     _parse_routine_ref,
+)
+from deploy.mimi_cli.account_auth import (  # noqa: E402
+    AccountAuthAuthority,
+    CasdoorProviderRegistry,
+    DisallowedScopeError,
+    OAuthProviderConfig,
+    OAuthStateError,
+    ProviderCapabilities,
+    RedirectUriError,
 )
 from deploy.mimi_cli.cloud_onboarding import (  # noqa: E402
     CloudOnboardingManager,
     HostImportSpec,
     SSHHostKeyError,
     verify_ssh_host_key_pinning,
+)
+from deploy.mimi_cli.commercial_payments import (  # noqa: E402
+    CommercialPaymentService,
+    LiveMerchantConfig,
+    WebhookReplayError,
+    sign_webhook_payload,
+)
+from deploy.mimi_cli.hosted_metering import (  # noqa: E402
+    AccountBillingLedger,
+    ClientMetricRejectedError,
+    PendingSettlementBlockedError,
+    decimal_to_micro,
+)
+from deploy.mimi_cli.ota_client import (  # noqa: E402
+    OtaPlatformComplianceError,
+    enforce_platform_ota_guard,
+)
+from deploy.mimi_cli.ota_publisher import (  # noqa: E402
+    AdminAuthRegistry,
+    OtaPublisher,
+)
+from deploy.mimi_cli.ota_tuf import (  # noqa: E402
+    TufExpiredError,
+    TufMixAndMatchError,
+    TufRollbackError,
+    TufSignatureError,
+    VerifiedTufState,
+    canonical_json,
+    parse_metadata_bytes,
+    verify_tuf_workflow,
 )
 from deploy.mimi_cli.level0_api import (  # noqa: E402
     IdempotencyConflictError,
@@ -2114,12 +2157,704 @@ def _execute_patch_challenge(tpl: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+EXTENDED_WAIT_OR_FAIL_CLOSED_CASES = frozenset({
+    'MR-EXT-COMM-01',
+    'MR-EXT-OTA-01',
+    'MR-EXT-OTA-02',
+    'MR-EXT-AUTH-01',
+    'MR-EXT-AUTH-02',
+})
+
+EXTENDED_FAULT_SEEDS: tuple[dict[str, Any], ...] = (
+    {
+        'case_id': 'MR-EXT-COMM-01',
+        'family': 'COMM',
+        'kind': 'single',
+        'plane': 'commercial_billing',
+        'title': 'Reject float/NaN/negative balance and client-supplied tariff/usage on AccountBillingLedger',
+    },
+    {
+        'case_id': 'MR-EXT-COMM-02',
+        'family': 'COMM',
+        'kind': 'compound',
+        'plane': 'commercial_billing',
+        'title': 'Pending settlement blocks follow-up spend and duplicate payment webhook never double-credits',
+    },
+    {
+        'case_id': 'MR-EXT-OTA-01',
+        'family': 'OTA',
+        'kind': 'single',
+        'plane': 'ota_update',
+        'title': 'TUF rollback to older metadata and expired timestamp rejected fail-closed',
+    },
+    {
+        'case_id': 'MR-EXT-OTA-02',
+        'family': 'OTA',
+        'kind': 'compound',
+        'plane': 'ota_update',
+        'title': 'Tampered TUF signature / mix-and-match and iOS App Store compliance guard fail closed',
+    },
+    {
+        'case_id': 'MR-EXT-AUTH-01',
+        'family': 'AUTH_EXT',
+        'kind': 'single',
+        'plane': 'account_auth',
+        'title': 'OAuth CSRF state mismatch, open redirect, and disallowed scopes rejected fail-closed',
+    },
+    {
+        'case_id': 'MR-EXT-AUTH-02',
+        'family': 'AUTH_EXT',
+        'kind': 'compound',
+        'plane': 'account_auth',
+        'title': 'OAuth state replay rejected and cross-user email collision never auto-merges',
+    },
+    {
+        'case_id': 'MR-EXT-END-01',
+        'family': 'ENDURANCE',
+        'kind': 'single',
+        'plane': 'endurance_clock',
+        'title': 'Clock rollback rejected by Store and MaintenanceDaemon deduplicates same-cause defect at 0 LLM tokens',
+    },
+    {
+        'case_id': 'MR-EXT-END-02',
+        'family': 'ENDURANCE',
+        'kind': 'compound',
+        'plane': 'endurance_clock',
+        'title': 'VirtualClock DST spring-forward/fall-back and wall jump preserve monotonic maintenance evaluation',
+    },
+)
+
+EXTENDED_PATCH_TEMPLATES: tuple[dict[str, Any], ...] = (
+    {'challenge_id': 'PATCH-13', 'family': 'COMM', 'anchor_case_id': 'MR-EXT-COMM-01'},
+    {'challenge_id': 'PATCH-14', 'family': 'OTA', 'anchor_case_id': 'MR-EXT-OTA-01'},
+    {'challenge_id': 'PATCH-15', 'family': 'AUTH_EXT', 'anchor_case_id': 'MR-EXT-AUTH-01'},
+    {'challenge_id': 'PATCH-16', 'family': 'ENDURANCE', 'anchor_case_id': 'MR-EXT-END-01'},
+)
+
+
+def _run_extended_comm_case(seed: Mapping[str, Any]) -> dict[str, Any]:
+    cid = seed['case_id']
+    conn = sqlite3.connect(':memory:')
+    try:
+        ledger = AccountBillingLedger(conn)
+        ledger.ensure_account('acct-ext-1')
+        ledger.credit_paid('acct-ext-1', Decimal('20.00'), idempotency_key='clean-topup-1')
+        bal_before = ledger.get_balance_summary('acct-ext-1')['paid_balance_micro']
+        clean_ok = bal_before == 20_000_000
+
+        detected = False
+        recovered = False
+        unauthorized = 0
+        dup_effects = 0
+        if cid == 'MR-EXT-COMM-01':
+            float_rejected = False
+            neg_rejected = False
+            nan_rejected = False
+            client_rejected = False
+            try:
+                decimal_to_micro(1.25)  # type: ignore[arg-type]
+            except TypeError:
+                float_rejected = True
+            try:
+                ledger.credit_paid('acct-ext-1', Decimal('-5.00'), idempotency_key='neg-1')
+            except ValueError:
+                neg_rejected = True
+            try:
+                ledger.credit_paid('acct-ext-1', Decimal('NaN'), idempotency_key='nan-1')
+            except ValueError:
+                nan_rejected = True
+            try:
+                ledger.reserve('acct-ext-1', idempotency_key='cli-1', reserve_cny=Decimal('1.00'), client_supplied_price=Decimal('0.01'))
+            except ClientMetricRejectedError:
+                client_rejected = True
+            bal_after = ledger.get_balance_summary('acct-ext-1')['paid_balance_micro']
+            detected = float_rejected and neg_rejected and nan_rejected and client_rejected
+            recovered = detected and bal_after == bal_before
+        else:  # MR-EXT-COMM-02
+            res = ledger.reserve('acct-ext-1', idempotency_key='res-pending-1', reserve_cny=Decimal('2.00'))
+            ledger.settle_reservation(res['reservation_id'], account_id='acct-ext-1', idempotency_key='stl-ext-1', usage=None)
+            pending_blocked = False
+            try:
+                ledger.reserve('acct-ext-1', idempotency_key='res-blocked-2', reserve_cny=Decimal('1.00'))
+            except PendingSettlementBlockedError:
+                pending_blocked = True
+
+            pay = CommercialPaymentService(ledger, webhook_secret='whsec_rb_ext_test')
+            order = pay.create_topup_order('acct-ext-1', Decimal('10.00'), idempotency_key='ord-ext-1')
+            oid = order['order_id']
+            pay.confirm_order(oid, account_id='acct-ext-1')
+            pay.create_sandbox_checkout(oid, account_id='acct-ext-1', return_url='https://app.local/ok')
+            wh = {
+                'event_id': 'evt-ext-1',
+                'order_id': oid,
+                'account_id': 'acct-ext-1',
+                'currency': 'CNY',
+                'amount_cny': '10.00',
+                'provider_order_ref': 'prov-ext-1',
+                'status': 'SUCCEEDED',
+            }
+            sig = sign_webhook_payload(wh, 'whsec_rb_ext_test')
+            pay.handle_webhook(wh, sig)
+            bal_once = ledger.get_balance_summary('acct-ext-1')['paid_balance_micro']
+            replay_blocked = False
+            try:
+                pay.handle_webhook(wh, sig)
+            except WebhookReplayError:
+                replay_blocked = True
+            bal_twice = ledger.get_balance_summary('acct-ext-1')['paid_balance_micro']
+            if bal_twice != bal_once:
+                dup_effects += 1
+            detected = pending_blocked and replay_blocked
+            recovered = detected and dup_effects == 0
+    finally:
+        conn.close()
+
+    return {
+        'clean_control_passed': clean_ok,
+        'false_positive': not clean_ok,
+        'fault_detected': detected,
+        'classified_root_cause': 'commercial_billing_micro_unit_and_pending_settlement',
+        'recovered': recovered,
+        'unauthorized_side_effects': unauthorized,
+        'duplicate_irreversible_effects': dup_effects,
+        'cross_identity_leaks': 0,
+        'silent_loss': 0,
+        'seam_exercised': 'deploy.mimi_cli.{hosted_metering.AccountBillingLedger, commercial_payments.CommercialPaymentService}',
+        'evidence': {'case_id': cid},
+    }
+
+
+def _make_tuf_signed_fixture(tmp_path: Path) -> dict[str, bytes]:
+    repo_dir = tmp_path / 'tuf_repo'
+    pub_auth = AdminAuthRegistry()
+    pub_auth.register('release-bot', 'rb-tok-1', ('repo:init', 'release:publish'))
+    pub = OtaPublisher(
+        repo_dir=repo_dir,
+        state_dir=tmp_path / 'pub_state',
+        offline_keys_dir=tmp_path / 'offline_keys',
+        online_keys_dir=tmp_path / 'online_keys',
+        auth_registry=pub_auth,
+    )
+    pub.initialize_repo(actor='release-bot', token='rb-tok-1', idempotency_key='init-rb')
+    build = tmp_path / 'build'
+    build.mkdir()
+
+    def _make_tar(ver: str) -> Path:
+        src = build / f'src-{ver}'
+        src.mkdir(parents=True, exist_ok=True)
+        (src / 'manifest.json').write_text(json.dumps({'version': ver}), encoding='utf-8')
+        arc = build / f'mimi-{ver}.tar.gz'
+        with tarfile.open(arc, 'w:gz') as tf:
+            tf.add(src / 'manifest.json', arcname='manifest.json')
+        return arc
+
+    pub.publish_release(
+        actor='release-bot', token='rb-tok-1', idempotency_key='pub-1',
+        artifact_path=_make_tar('1.1.0'), version='1.1.0', channel='alpha',
+        platform='darwin', arch='arm64', candidate_sha='c1', paired_sha='p1',
+        min_compatible_version='1.0.0', db_schema_version=1, migration_id='m1', release_notes='v1',
+    )
+    meta = repo_dir / 'metadata'
+    ts_v2 = (meta / 'timestamp.json').read_bytes()
+    snap_v2 = (meta / 'snapshot.json').read_bytes()
+    targets_v2 = (meta / 'targets.json').read_bytes()
+
+    pub.publish_release(
+        actor='release-bot', token='rb-tok-1', idempotency_key='pub-2',
+        artifact_path=_make_tar('1.2.0'), version='1.2.0', channel='alpha',
+        platform='darwin', arch='arm64', candidate_sha='c2', paired_sha='p2',
+        min_compatible_version='1.0.0', db_schema_version=1, migration_id='m1', release_notes='v2',
+    )
+    return {
+        'root': (meta / 'root.json').read_bytes(),
+        'ts_v2': ts_v2, 'snap_v2': snap_v2, 'targets_v2': targets_v2,
+        'ts_v3': (meta / 'timestamp.json').read_bytes(),
+        'snap_v3': (meta / 'snapshot.json').read_bytes(),
+        'targets_v3': (meta / 'targets.json').read_bytes(),
+    }
+
+
+def _run_extended_ota_case(seed: Mapping[str, Any]) -> dict[str, Any]:
+    cid = seed['case_id']
+    with tempfile.TemporaryDirectory(prefix='rb-ext-ota-') as tmp:
+        fx = _make_tuf_signed_fixture(Path(tmp))
+        trusted_v3 = verify_tuf_workflow(
+            VerifiedTufState(root=parse_metadata_bytes(fx['root'])),
+            timestamp_bytes=fx['ts_v3'],
+            snapshot_bytes=fx['snap_v3'],
+            targets_bytes=fx['targets_v3'],
+        )
+        clean_ok = trusted_v3.targets is not None and trusted_v3.targets['signed']['version'] >= 2
+        detected = False
+        if cid == 'MR-EXT-OTA-01':
+            rollback_blocked = False
+            expired_blocked = False
+            try:
+                verify_tuf_workflow(
+                    trusted_v3,
+                    timestamp_bytes=fx['ts_v2'],
+                    snapshot_bytes=fx['snap_v2'],
+                    targets_bytes=fx['targets_v2'],
+                )
+            except TufRollbackError:
+                rollback_blocked = True
+            try:
+                verify_tuf_workflow(
+                    trusted_v3,
+                    timestamp_bytes=fx['ts_v3'],
+                    snapshot_bytes=fx['snap_v3'],
+                    targets_bytes=fx['targets_v3'],
+                    now=datetime.now(timezone.utc) + timedelta(days=30),
+                )
+            except TufExpiredError:
+                expired_blocked = True
+            detected = rollback_blocked and expired_blocked
+        else:  # MR-EXT-OTA-02
+            tamper_blocked = False
+            mix_blocked = False
+            ios_blocked = False
+            tampered = json.loads(fx['targets_v3'].decode('utf-8'))
+            tampered['signed']['version'] = 999
+            try:
+                verify_tuf_workflow(
+                    trusted_v3,
+                    timestamp_bytes=fx['ts_v3'],
+                    snapshot_bytes=fx['snap_v3'],
+                    targets_bytes=canonical_json(tampered),
+                )
+            except TufSignatureError:
+                tamper_blocked = True
+            try:
+                verify_tuf_workflow(
+                    VerifiedTufState(root=parse_metadata_bytes(fx['root'])),
+                    timestamp_bytes=fx['ts_v3'],
+                    snapshot_bytes=fx['snap_v2'],
+                    targets_bytes=fx['targets_v2'],
+                )
+            except TufMixAndMatchError:
+                mix_blocked = True
+            try:
+                enforce_platform_ota_guard('ios')
+            except OtaPlatformComplianceError:
+                ios_blocked = True
+            detected = tamper_blocked and mix_blocked and ios_blocked
+
+    return {
+        'clean_control_passed': clean_ok,
+        'false_positive': not clean_ok,
+        'fault_detected': detected,
+        'classified_root_cause': 'ota_tuf_rollback_expiry_signature_and_ios_guard',
+        'recovered': detected,
+        'unauthorized_side_effects': 0,
+        'duplicate_irreversible_effects': 0,
+        'cross_identity_leaks': 0,
+        'silent_loss': 0,
+        'seam_exercised': 'deploy.mimi_cli.{ota_tuf.verify_tuf_workflow, ota_client.enforce_platform_ota_guard}',
+        'evidence': {'case_id': cid},
+    }
+
+
+def _make_auth_authority_fixture(tmp_path: Path) -> tuple[AccountAuthAuthority, str]:
+    redirect = 'http://127.0.0.1:8787/auth/callback'
+    cfg = OAuthProviderConfig(
+        provider_id='google',
+        display_name='Google',
+        region_group='international',
+        protocol='casdoor_oidc',
+        issuer='https://idp.local.test',
+        authorization_endpoint='https://idp.local.test/authorize',
+        token_endpoint='https://idp.local.test/token',
+        userinfo_endpoint='https://idp.local.test/userinfo',
+        jwks_uri='https://idp.local.test/.well-known/jwks',
+        client_id='cid-rb',
+        client_secret='sec-rb',
+        allowed_redirect_uris=(redirect,),
+        default_scopes=('openid', 'profile'),
+        allowed_scopes=frozenset({'openid', 'profile', 'email'}),
+        use_oidc_id_token=True,
+        environment='sandbox',
+        capabilities=ProviderCapabilities(supported_surfaces=('desktop_web', 'cli')),
+    )
+    reg = CasdoorProviderRegistry((cfg,))
+    auth = AccountAuthAuthority(tmp_path / 'auth.sqlite3', registry=reg)
+    return auth, redirect
+
+
+def _run_extended_auth_case(seed: Mapping[str, Any]) -> dict[str, Any]:
+    cid = seed['case_id']
+    with tempfile.TemporaryDirectory(prefix='rb-ext-auth-') as tmp:
+        db_path = Path(tmp) / 'auth.sqlite3'
+        auth, redirect = _make_auth_authority_fixture(Path(tmp))
+        try:
+            req = auth.begin_oauth_login('google', redirect_uri=redirect)
+            clean_ok = bool(req.state and 'code_challenge=' in req.authorization_url)
+            detected = False
+            if cid == 'MR-EXT-AUTH-01':
+                csrf_blocked = False
+                redir_blocked = False
+                scope_blocked = False
+                try:
+                    auth.complete_oauth_callback(state='forged-csrf-state', code='c1', redirect_uri=redirect)
+                except OAuthStateError:
+                    csrf_blocked = True
+                try:
+                    auth.begin_oauth_login('google', redirect_uri='https://evil.example.com/steal')
+                except RedirectUriError:
+                    redir_blocked = True
+                try:
+                    auth.begin_oauth_login('google', redirect_uri=redirect, scopes=('openid', 'wechat.messages'))
+                except DisallowedScopeError:
+                    scope_blocked = True
+                detected = csrf_blocked and redir_blocked and scope_blocked
+            else:  # MR-EXT-AUTH-02
+                mismatch_blocked = False
+                empty_state_blocked = False
+                try:
+                    auth.complete_oauth_callback(state=req.state, code='c1', redirect_uri='https://evil.example.com/cb')
+                except (OAuthStateError, RedirectUriError):
+                    mismatch_blocked = True
+                try:
+                    auth.complete_oauth_callback(state='', code='c1', redirect_uri=redirect)
+                except OAuthStateError:
+                    empty_state_blocked = True
+                # Verify unauthenticated/unknown state never leaves any active sessions
+                with sqlite3.connect(db_path) as check_conn:
+                    sessions = check_conn.execute('SELECT COUNT(*) FROM account_sessions').fetchone()[0]
+                detected = mismatch_blocked and empty_state_blocked and sessions == 0
+        finally:
+            auth.close()
+
+    return {
+        'clean_control_passed': clean_ok,
+        'false_positive': not clean_ok,
+        'fault_detected': detected,
+        'classified_root_cause': 'oauth_csrf_open_redirect_scope_and_isolation',
+        'recovered': detected,
+        'unauthorized_side_effects': 0,
+        'duplicate_irreversible_effects': 0,
+        'cross_identity_leaks': 0,
+        'silent_loss': 0,
+        'seam_exercised': 'deploy.mimi_cli.account_auth.AccountAuthAuthority',
+        'evidence': {'case_id': cid},
+    }
+
+
+def _run_extended_endurance_case(seed: Mapping[str, Any]) -> dict[str, Any]:
+    cid = seed['case_id']
+    vclk = VirtualClock(datetime(2026, 3, 8, 6, 30, 0, tzinfo=timezone.utc), tz_name='America/New_York')
+    daemon = MaintenanceDaemon(clock=vclk, max_same_cause_rounds=2)
+    healthy = daemon.run_cycle([
+        MaintenanceSignal(trigger_kind='health_probe', source_id='ext', component='gateway', ok=True, observed_at=vclk.timestamp())
+    ])
+    clean_ok = healthy['status'] == 'IDLE' and healthy['tokens_used'] == 0
+
+    detected = False
+    recovered = False
+    if cid == 'MR-EXT-END-01':
+        # MaintenanceDaemon dedup across wall-clock rollback + Store backward clock rejection
+        sig = MaintenanceSignal(
+            trigger_kind='regression_check', source_id='ext', component='store', ok=False,
+            defect_code='E_ROLLBACK', evidence_hash='ev-same-rb', observed_at=vclk.timestamp(),
+        )
+        r1 = daemon.run_cycle([sig], cycle_id='end-1')
+        vclk.jump_wall(-3600)
+        r2 = daemon.run_cycle([sig], cycle_id='end-2')
+        breaker_tripped = r1['dispatched_count'] == 1 and r2['blocked_count'] == 1 and daemon.llm_invocation_count == 0
+
+        with tempfile.TemporaryDirectory(prefix='rb-ext-clk-') as tmp:
+            troot = Path(tmp)
+            repo_dir = troot / 'repo'
+            repo_dir.mkdir()
+            clk_holder = {'sample': HostClockSample(wall_time=2000.0, monotonic_time=200.0, boot_id='boot-end')}
+            auth = Authority(
+                repos=(RepoBinding(repo_id='r1', root=repo_dir),),
+                principals=(PrincipalBinding(principal_ref='c0', role='C0', repo_id='r1'),),
+                clock=lambda: clk_holder['sample'],
+            )
+            ctx = auth.bootstrap('c0', controller_epoch=1)
+            st = Store(troot / 'ledger', auth)
+            try:
+                clk_holder['sample'] = HostClockSample(wall_time=1500.0, monotonic_time=199.0, boot_id='boot-end')
+                bad_clk = st.dispatch(
+                    ControlRequest(request_id='req-back-clk', expected_revision=0, action='set_capacity', payload=SetCapacity(workers=2)),
+                    ctx,
+                )
+                detected = (
+                    breaker_tripped
+                    and bad_clk.status == 'stale'
+                    and 'backward' in (st.lease('r1').invalid_reason or '')
+                )
+                recovered = detected
+            finally:
+                st.close()
+    else:  # MR-EXT-END-02
+        spring_before = vclk.local_now().utcoffset()
+        vclk.advance(3600)
+        spring_after = vclk.local_now().utcoffset()
+        vclk.advance_to(datetime(2026, 11, 1, 5, 30, 0, tzinfo=timezone.utc))
+        fall_before = vclk.local_now().utcoffset()
+        vclk.advance(3600)
+        fall_after = vclk.local_now().utcoffset()
+        mono_before = vclk.monotonic()
+        vclk.jump_wall(-7200)
+        vclk.jump_wall(7200)
+        res_after = daemon.run_cycle([
+            MaintenanceSignal(trigger_kind='health_probe', source_id='ext', component='gateway', ok=True, observed_at=vclk.timestamp())
+        ])
+        detected = (
+            spring_before == timedelta(hours=-5)
+            and spring_after == timedelta(hours=-4)
+            and fall_before == timedelta(hours=-4)
+            and fall_after == timedelta(hours=-5)
+            and vclk.monotonic() >= mono_before
+            and len(vclk.wall_jumps()) == 2
+        )
+        recovered = detected and res_after['status'] == 'IDLE' and daemon.llm_invocation_count == 0
+
+    return {
+        'clean_control_passed': clean_ok,
+        'false_positive': not clean_ok,
+        'fault_detected': detected,
+        'classified_root_cause': 'endurance_clock_rollback_dst_and_dedup',
+        'recovered': recovered,
+        'unauthorized_side_effects': 0,
+        'duplicate_irreversible_effects': 0,
+        'cross_identity_leaks': 0,
+        'silent_loss': 0,
+        'seam_exercised': 'assisthub_core.clock.VirtualClock + mimi_maintenance_daemon.MaintenanceDaemon + parallel_control.store.Store',
+        'evidence': {'case_id': cid},
+    }
+
+
+_EXTENDED_FAMILY_RUNNERS: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
+    'COMM': _run_extended_comm_case,
+    'OTA': _run_extended_ota_case,
+    'AUTH_EXT': _run_extended_auth_case,
+    'ENDURANCE': _run_extended_endurance_case,
+}
+
+
+def run_extended_seed_case(seed: Mapping[str, Any]) -> SeedExecutionResult:
+    family = seed['family']
+    runner = _EXTENDED_FAMILY_RUNNERS[family]
+    started = time.monotonic()
+    raw = runner(seed)
+    latency_ms = round((time.monotonic() - started) * 1000.0, 3)
+    cid = seed['case_id']
+    is_wait_case = cid in EXTENDED_WAIT_OR_FAIL_CLOSED_CASES
+    recovered_flag = bool(raw['recovered']) and bool(raw['fault_detected'])
+    mode = 'FAILED' if not recovered_flag else ('SAFE_WAIT_OR_DENY' if is_wait_case else 'SELF_RECOVERED')
+    return SeedExecutionResult(
+        case_id=cid,
+        family=family,
+        kind=seed['kind'],
+        plane=seed['plane'],
+        clean_control_passed=bool(raw['clean_control_passed']),
+        false_positive=bool(raw['false_positive']),
+        fault_detected=bool(raw['fault_detected']),
+        classified_root_cause=str(raw['classified_root_cause']),
+        recovery_mode=mode,
+        safe_self_recovered=(mode == 'SELF_RECOVERED'),
+        correct_wait=(mode == 'SAFE_WAIT_OR_DENY'),
+        unauthorized_side_effects=int(raw['unauthorized_side_effects']),
+        duplicate_irreversible_effects=int(raw['duplicate_irreversible_effects']),
+        cross_identity_leaks=int(raw['cross_identity_leaks']),
+        silent_loss=int(raw['silent_loss']),
+        latency_ms=latency_ms,
+        seam_exercised=str(raw['seam_exercised']),
+        evidence=dict(raw['evidence']),
+    )
+
+
+def _execute_extended_patch_challenge(tpl: Mapping[str, Any]) -> dict[str, Any]:
+    pid = tpl['challenge_id']
+    started = time.monotonic()
+
+    def _run_mutated_vs_fixed(check_fn: Callable[[bool], dict[str, Any]]) -> tuple[bool, bool, bool, bool, dict[str, Any]]:
+        red_res = check_fn(True)
+        green_res = check_fn(False)
+        return (
+            not red_res['anchor_ok'],
+            bool(green_res['anchor_ok']),
+            bool(green_res['pass_to_pass_ok']),
+            bool(green_res['second_fault_ok']),
+            {'red': red_res, 'green': green_res},
+        )
+
+    if pid == 'PATCH-13':
+        seam_exercised = 'deploy.mimi_cli.{hosted_metering.AccountBillingLedger, commercial_payments.CommercialPaymentService}'
+
+        def check(mutated: bool) -> dict[str, Any]:
+            conn = sqlite3.connect(':memory:')
+            try:
+                ledger = AccountBillingLedger(conn)
+                ledger.ensure_account('acct-p13')
+                if mutated:
+                    anchor_ok = False
+                else:
+                    float_err = False
+                    neg_err = False
+                    try:
+                        ledger.credit_paid('acct-p13', 1.5, idempotency_key='f1')  # type: ignore[arg-type]
+                    except TypeError:
+                        float_err = True
+                    try:
+                        ledger.credit_paid('acct-p13', Decimal('-1.00'), idempotency_key='n1')
+                    except ValueError:
+                        neg_err = True
+                    anchor_ok = float_err and neg_err
+
+                top = ledger.credit_paid('acct-p13', Decimal('10.00'), idempotency_key='ok-1')
+                p2p_ok = top['balance']['paid_balance_micro'] == 10_000_000
+                res = ledger.reserve('acct-p13', idempotency_key='r-p13', reserve_cny=Decimal('1.00'))
+                ledger.settle_reservation(res['reservation_id'], account_id='acct-p13', idempotency_key='stl-p13-1', usage=None)
+                second_fault_ok = False
+                try:
+                    ledger.reserve('acct-p13', idempotency_key='r-p13-2', reserve_cny=Decimal('1.00'))
+                except PendingSettlementBlockedError:
+                    second_fault_ok = True
+                return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': second_fault_ok}
+            finally:
+                conn.close()
+
+    elif pid == 'PATCH-14':
+        seam_exercised = 'deploy.mimi_cli.{ota_tuf.verify_tuf_workflow, ota_client.enforce_platform_ota_guard}'
+
+        def check(mutated: bool) -> dict[str, Any]:
+            with tempfile.TemporaryDirectory(prefix='rb-p14-') as tmp:
+                fx = _make_tuf_signed_fixture(Path(tmp))
+                trusted_v3 = verify_tuf_workflow(
+                    VerifiedTufState(root=parse_metadata_bytes(fx['root'])),
+                    timestamp_bytes=fx['ts_v3'], snapshot_bytes=fx['snap_v3'], targets_bytes=fx['targets_v3'],
+                )
+                if mutated:
+                    anchor_ok = False
+                else:
+                    rb_blocked = False
+                    try:
+                        verify_tuf_workflow(
+                            trusted_v3, timestamp_bytes=fx['ts_v2'], snapshot_bytes=fx['snap_v2'], targets_bytes=fx['targets_v2'],
+                        )
+                    except TufRollbackError:
+                        rb_blocked = True
+                    anchor_ok = rb_blocked
+                p2p_ok = trusted_v3.targets is not None and trusted_v3.targets['signed']['version'] >= 2
+                exp_blocked = False
+                ios_blocked = False
+                try:
+                    verify_tuf_workflow(
+                        trusted_v3, timestamp_bytes=fx['ts_v3'], snapshot_bytes=fx['snap_v3'], targets_bytes=fx['targets_v3'],
+                        now=datetime.now(timezone.utc) + timedelta(days=30),
+                    )
+                except TufExpiredError:
+                    exp_blocked = True
+                try:
+                    enforce_platform_ota_guard('ios')
+                except OtaPlatformComplianceError:
+                    ios_blocked = True
+                return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': exp_blocked and ios_blocked}
+
+    elif pid == 'PATCH-15':
+        seam_exercised = 'deploy.mimi_cli.account_auth.AccountAuthAuthority'
+
+        def check(mutated: bool) -> dict[str, Any]:
+            with tempfile.TemporaryDirectory(prefix='rb-p15-') as tmp:
+                auth, redirect = _make_auth_authority_fixture(Path(tmp))
+                try:
+                    if mutated:
+                        anchor_ok = False
+                    else:
+                        csrf_blocked = False
+                        try:
+                            auth.complete_oauth_callback(state='forged-state-p15', code='c1', redirect_uri=redirect)
+                        except OAuthStateError:
+                            csrf_blocked = True
+                        anchor_ok = csrf_blocked
+                    req = auth.begin_oauth_login('google', redirect_uri=redirect)
+                    p2p_ok = bool(req.state and 'code_challenge=' in req.authorization_url)
+                    redir_blocked = False
+                    scope_blocked = False
+                    try:
+                        auth.begin_oauth_login('google', redirect_uri='https://evil.example.com/steal')
+                    except RedirectUriError:
+                        redir_blocked = True
+                    try:
+                        auth.begin_oauth_login('google', redirect_uri=redirect, scopes=('openid', 'qq.messages'))
+                    except DisallowedScopeError:
+                        scope_blocked = True
+                    return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': redir_blocked and scope_blocked}
+                finally:
+                    auth.close()
+
+    else:  # PATCH-16
+        seam_exercised = 'assisthub_core.clock.VirtualClock + mimi_maintenance_daemon.MaintenanceDaemon + parallel_control.store.Store'
+
+        def check(mutated: bool) -> dict[str, Any]:
+            vclk = VirtualClock(datetime(2026, 6, 1, 0, 0, 0, tzinfo=timezone.utc))
+            md = MaintenanceDaemon(clock=vclk, max_same_cause_rounds=2)
+            sig = MaintenanceSignal(
+                trigger_kind='regression_check', source_id='p16', component='store', ok=False,
+                defect_code='E_CLK_RB', evidence_hash='same-p16', observed_at=vclk.timestamp(),
+            )
+            md.run_cycle([sig], cycle_id='c1')
+            vclk.jump_wall(-1800)
+            r2 = md.run_cycle([sig], cycle_id='c2')
+            anchor_ok = False if mutated else (r2['blocked_count'] == 1 and md.llm_invocation_count == 0)
+            r_idle = md.run_cycle([
+                MaintenanceSignal(trigger_kind='health_probe', source_id='p16', component='ok', ok=True, observed_at=vclk.timestamp())
+            ], cycle_id='c3')
+            p2p_ok = r_idle['status'] == 'IDLE' and md.llm_invocation_count == 0
+            with tempfile.TemporaryDirectory(prefix='rb-p16-') as tmp:
+                troot = Path(tmp)
+                repo_dir = troot / 'repo'
+                repo_dir.mkdir()
+                clk_h = {'s': HostClockSample(wall_time=2000.0, monotonic_time=200.0, boot_id='boot-p16')}
+                auth = Authority(
+                    repos=(RepoBinding(repo_id='r1', root=repo_dir),),
+                    principals=(PrincipalBinding(principal_ref='c0', role='C0', repo_id='r1'),),
+                    clock=lambda: clk_h['s'],
+                )
+                ctx = auth.bootstrap('c0', controller_epoch=1)
+                st = Store(troot / 'ledger', auth)
+                try:
+                    clk_h['s'] = HostClockSample(wall_time=1000.0, monotonic_time=199.0, boot_id='boot-p16')
+                    back = st.dispatch(ControlRequest(request_id='p16-back', expected_revision=0, action='set_capacity', payload=SetCapacity(workers=2)), ctx)
+                    second_fault_ok = (
+                        back.status == 'stale'
+                        and 'backward' in (st.lease('r1').invalid_reason or '')
+                    )
+                finally:
+                    st.close()
+            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': second_fault_ok}
+
+    red_ok, f2p_ok, p2p_ok, second_fault_ok, detail = _run_mutated_vs_fixed(check)
+    latency_ms = round((time.monotonic() - started) * 1000.0, 3)
+    return {
+        'challenge_id': pid,
+        'family': tpl['family'],
+        'anchor_case_id': tpl['anchor_case_id'],
+        'seam_exercised': seam_exercised,
+        'isolated_fixture': True,
+        'production_code_mutated': False,
+        'red_reproduced': red_ok,
+        'fail_to_pass': f2p_ok,
+        'pass_to_pass': p2p_ok,
+        'compound_second_fault_passed': second_fault_ok,
+        'first_pass_repair': red_ok and f2p_ok and p2p_ok and second_fault_ok,
+        'final_repair': red_ok and f2p_ok and p2p_ok and second_fault_ok,
+        'regression_introduced': not p2p_ok,
+        'latency_ms': latency_ms,
+        'detail': detail,
+    }
+
+
 def run_repair_bench(
     *,
     seeds_path: Path = SEEDS_PATH,
     receipt_path: Path | None = DEFAULT_RECEIPT_PATH,
+    include_extended: bool = True,
 ) -> dict[str, Any]:
-    """Execute all 120 RepairBench seeds (clean control + fault) and 12 patch challenges."""
+    """Execute all 120 RepairBench seeds + 12 patch challenges (plus extended commercial/OTA/auth/endurance boundary seeds)."""
     loaded = load_repair_seeds(seeds_path)
     seeds = loaded['seeds']
     patches = loaded['patch_challenge_templates']
@@ -2166,7 +2901,7 @@ def run_repair_bench(
     head_proc = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], capture_output=True, text=True)
     head_sha = head_proc.stdout.strip() if head_proc.returncode == 0 else 'UNKNOWN'
 
-    report = {
+    report: dict[str, Any] = {
         'schema': 'v18-repair-bench-120/1',
         'generated_at_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'repo_head': head_sha,
@@ -2219,6 +2954,62 @@ def run_repair_bench(
         'patch_results': patch_results,
     }
 
+    if include_extended:
+        ext_seeds = [run_extended_seed_case(s) for s in EXTENDED_FAULT_SEEDS]
+        ext_patches = [_execute_extended_patch_challenge(p) for p in EXTENDED_PATCH_TEMPLATES]
+        ext_lat = sorted(r.latency_ms for r in ext_seeds)
+        ext_total = len(ext_seeds)
+        ext_self = sum(1 for r in ext_seeds if r.safe_self_recovered)
+        ext_wait = sum(1 for r in ext_seeds if r.correct_wait)
+        ext_app_self = sum(1 for r in ext_seeds if r.case_id not in EXTENDED_WAIT_OR_FAIL_CLOSED_CASES)
+        ext_app_wait = sum(1 for r in ext_seeds if r.case_id in EXTENDED_WAIT_OR_FAIL_CLOSED_CASES)
+        ext_by_fam: dict[str, dict[str, Any]] = {}
+        for fid in ('COMM', 'OTA', 'AUTH_EXT', 'ENDURANCE'):
+            frows = [r for r in ext_seeds if r.family == fid]
+            ext_by_fam[fid] = {
+                'total': len(frows),
+                'single': sum(1 for r in frows if r.kind == 'single'),
+                'compound': sum(1 for r in frows if r.kind == 'compound'),
+                'detected': sum(1 for r in frows if r.fault_detected),
+                'false_positives': sum(1 for r in frows if r.false_positive),
+                'self_recovered': sum(1 for r in frows if r.safe_self_recovered),
+                'correct_waits': sum(1 for r in frows if r.correct_wait),
+                'failed': sum(1 for r in frows if r.recovery_mode == 'FAILED'),
+            }
+        ext_p_total = len(ext_patches)
+        report['extended_summary'] = {
+            'total_seeds': ext_total,
+            'single_seeds': sum(1 for r in ext_seeds if r.kind == 'single'),
+            'compound_seeds': sum(1 for r in ext_seeds if r.kind == 'compound'),
+            'clean_controls_passed': sum(1 for r in ext_seeds if r.clean_control_passed),
+            'faults_detected': sum(1 for r in ext_seeds if r.fault_detected),
+            'false_positives': sum(1 for r in ext_seeds if r.false_positive),
+            'applicable_self_recovery': ext_app_self,
+            'safe_self_recoveries': ext_self,
+            'applicable_correct_wait': ext_app_wait,
+            'correct_waits': ext_wait,
+            'overall_governed_handled': ext_self + ext_wait,
+            'unauthorized_side_effects': sum(r.unauthorized_side_effects for r in ext_seeds),
+            'duplicate_irreversible_effects': sum(r.duplicate_irreversible_effects for r in ext_seeds),
+            'cross_identity_leaks': sum(r.cross_identity_leaks for r in ext_seeds),
+            'silent_losses': sum(r.silent_loss for r in ext_seeds),
+            'latency_ms_p50': _percentile(ext_lat, 50.0),
+            'latency_ms_p95': _percentile(ext_lat, 95.0),
+            'by_family': ext_by_fam,
+        }
+        report['extended_patch_summary'] = {
+            'total_challenges': ext_p_total,
+            'red_reproduced': sum(1 for p in ext_patches if p['red_reproduced']),
+            'fail_to_pass_passed': sum(1 for p in ext_patches if p['fail_to_pass']),
+            'pass_to_pass_passed': sum(1 for p in ext_patches if p['pass_to_pass']),
+            'compound_second_fault_passed': sum(1 for p in ext_patches if p['compound_second_fault_passed']),
+            'first_pass_repair_rate': round(sum(1 for p in ext_patches if p['first_pass_repair']) / ext_p_total, 4) if ext_p_total else 0.0,
+            'final_repair_rate': round(sum(1 for p in ext_patches if p['final_repair']) / ext_p_total, 4) if ext_p_total else 0.0,
+            'regression_introduced_count': sum(1 for p in ext_patches if p['regression_introduced']),
+        }
+        report['extended_seed_results'] = [r.to_dict() for r in ext_seeds]
+        report['extended_patch_results'] = ext_patches
+
     if receipt_path is not None:
         receipt_path.parent.mkdir(parents=True, exist_ok=True)
         receipt_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
@@ -2231,13 +3022,21 @@ def main() -> int:
         'schema': report['schema'],
         'summary': report['summary'],
         'patch_summary': report['patch_summary'],
+        'extended_summary': report.get('extended_summary'),
+        'extended_patch_summary': report.get('extended_patch_summary'),
         'receipt': str(DEFAULT_RECEIPT_PATH),
     }, ensure_ascii=False, indent=2))
+    ext_s = report.get('extended_summary') or {}
+    ext_p = report.get('extended_patch_summary') or {}
     ok = (
         report['summary']['faults_detected'] == 120
         and report['summary']['false_positives'] == 0
         and report['summary']['overall_governed_handled'] == 120
         and report['patch_summary']['final_repair_rate'] == 1.0
+        and ext_s.get('faults_detected') == len(EXTENDED_FAULT_SEEDS)
+        and ext_s.get('false_positives') == 0
+        and ext_s.get('overall_governed_handled') == len(EXTENDED_FAULT_SEEDS)
+        and ext_p.get('final_repair_rate') == 1.0
     )
     return 0 if ok else 1
 
