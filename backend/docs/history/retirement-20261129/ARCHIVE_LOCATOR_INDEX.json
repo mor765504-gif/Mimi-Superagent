@@ -1,0 +1,260 @@
+{
+  "schema": "v18-ret04-archive-locator-index/1",
+  "retired_from_commit": "d13d88e56b547c2aacce15fe5e674dbcb17cf427",
+  "relocated_active_eval": {
+    "from": "research/jeon/eval",
+    "to": "evals/jeon_eval",
+    "consumer": "engineering/parallel_control/mgrs_coverage_matrix.py"
+  },
+  "summary": {
+    "total_paths": 9043,
+    "total_bytes": 542756657,
+    "unique_git_blobs": 6530,
+    "active_consumer_count_total": 0,
+    "categories": {
+      "DUPLICATE_OF_CANONICAL": {
+        "paths": 6794,
+        "bytes": 216721560
+      },
+      "HISTORICAL_EVIDENCE_ARCHIVED": {
+        "paths": 767,
+        "bytes": 39317398
+      },
+      "INDEPENDENT_PRIVATE_PROJECT_ARCHIVED": {
+        "paths": 774,
+        "bytes": 249278763
+      },
+      "RELOCATED_ACTIVE_EVAL": {
+        "paths": 7,
+        "bytes": 653713
+      },
+      "SUPERSEDED_DIFF": {
+        "paths": 701,
+        "bytes": 36785223
+      }
+    },
+    "by_prefix": {
+      "incoming/mimi-product": {
+        "path_count": 5486,
+        "total_bytes": 158299996,
+        "origin_repository": "mor765504-gif/Mimi-Superagent",
+        "origin_commit": "dcda9e111727855f9c5eefec82c3089a03d8217c",
+        "origin_tree": "b1ac3d615f1d3fe6d7bb2cb226b484ba5ca37f6c",
+        "categories": {
+          "DUPLICATE_OF_CANONICAL": {
+            "paths": 4959,
+            "bytes": 123499334
+          },
+          "SUPERSEDED_DIFF": {
+            "paths": 527,
+            "bytes": 34800662
+          }
+        }
+      },
+      "incoming/mimi-ui-original": {
+        "path_count": 2009,
+        "total_bytes": 95206787,
+        "origin_repository": "mor765504-gif/mimi-ui-integration-lab",
+        "origin_commit": "bb351475eec57a0c4b0c72c74ff41acf2cf87722",
+        "origin_tree": "b7f7c80aeb2a34ba05b326610fa49882b07a4e81",
+        "categories": {
+          "DUPLICATE_OF_CANONICAL": {
+            "paths": 1835,
+            "bytes": 93222226
+          },
+          "SUPERSEDED_DIFF": {
+            "paths": 174,
+            "bytes": 1984561
+          }
+        }
+      },
+      "materials/mimi-reports": {
+        "path_count": 9,
+        "total_bytes": 11151294,
+        "origin_repository": "mor765504-gif/mimi-reports",
+        "origin_commit": "540dbd9f77d833f6020c19814a18cbfe94851927",
+        "origin_tree": "4a971c6771b232db1fd6c6f936300bb0df046b84",
+        "categories": {
+          "HISTORICAL_EVIDENCE_ARCHIVED": {
+            "paths": 9,
+            "bytes": 11151294
+          }
+        }
+      },
+      "materials/school-research": {
+        "path_count": 3,
+        "total_bytes": 1074623,
+        "origin_repository": "mor765504-gif/school-research-materials",
+        "origin_commit": "584ec4b0c58711783a5c34abd691becfca2af35c",
+        "origin_tree": "0ba347bf0b6c556a05a7a740f1804e6b4de15e28",
+        "categories": {
+          "HISTORICAL_EVIDENCE_ARCHIVED": {
+            "paths": 3,
+            "bytes": 1074623
+          }
+        }
+      },
+      "projects/asli-video-pipeline": {
+        "path_count": 760,
+        "total_bytes": 247134858,
+        "origin_repository": "mor765504-gif/asli-video-pipeline-workspace",
+        "origin_commit": "31b8a967b2352ba9f95a68cb336c5d0e461bcdbf",
+        "origin_tree": "5a5374d658a31507dfa38db0eab5995ae5927036",
+        "categories": {
+          "INDEPENDENT_PRIVATE_PROJECT_ARCHIVED": {
+            "paths": 760,
+            "bytes": 247134858
+          }
+        }
+      },
+      "projects/freecast-ios": {
+        "path_count": 13,
+        "total_bytes": 2134695,
+        "origin_repository": "mor765504-gif/freecast-ios",
+        "origin_commit": "cc606045cae9fa9c59799cfb08faacf2b083e9e0",
+        "origin_tree": "6d7fd5409317ecbd795dc1b5e38d7dca3b48ee08",
+        "categories": {
+          "INDEPENDENT_PRIVATE_PROJECT_ARCHIVED": {
+            "paths": 13,
+            "bytes": 2134695
+          }
+        }
+      },
+      "projects/publishing-helper": {
+        "path_count": 1,
+        "total_bytes": 9210,
+        "origin_repository": "mor765504-gif/2026-11-07-06-24-49",
+        "origin_commit": "79d52f41078da55935374e62fd7d72184f52a3af",
+        "origin_tree": "12c011a26fb162395583890f065ac393106c0a99",
+        "categories": {
+          "INDEPENDENT_PRIVATE_PROJECT_ARCHIVED": {
+            "paths": 1,
+            "bytes": 9210
+          }
+        }
+      },
+      "research/jeon": {
+        "path_count": 293,
+        "total_bytes": 3247748,
+        "origin_repository": "mor765504-gif/Jeon-version1",
+        "origin_commit": "05ca78d36c4f193284b736713744133722c69941",
+        "origin_tree": "d680ed457cea0c420f0616ea3dfe721458a5fd0e",
+        "categories": {
+          "HISTORICAL_EVIDENCE_ARCHIVED": {
+            "paths": 286,
+            "bytes": 2594035
+          },
+          "RELOCATED_ACTIVE_EVAL": {
+            "paths": 7,
+            "bytes": 653713
+          }
+        }
+      },
+      "research/research-os": {
+        "path_count": 469,
+        "total_bytes": 24497446,
+        "origin_repository": "mor765504-gif/research-agent-v2",
+        "origin_commit": "93b4fa5ee168c342bde8c5b45b9d667dc74c3a95",
+        "origin_tree": "4b6aefd5bd07c6cc2b6b5c7cc6dc9cce7fc23bfc",
+        "categories": {
+          "HISTORICAL_EVIDENCE_ARCHIVED": {
+            "paths": 469,
+            "bytes": 24497446
+          }
+        }
+      }
+    }
+  },
+  "origin_locators": [
+    {
+      "retired_prefix": "projects/asli-video-pipeline",
+      "origin_repository": "mor765504-gif/asli-video-pipeline-workspace",
+      "origin_commit": "31b8a967b2352ba9f95a68cb336c5d0e461bcdbf",
+      "origin_tree": "5a5374d658a31507dfa38db0eab5995ae5927036",
+      "preserved_refs": 108,
+      "pre_retirement_assisthub_commit": "d13d88e56b547c2aacce15fe5e674dbcb17cf427",
+      "restore_command": "git archive --format=tar d13d88e56b547c2aacce15fe5e674dbcb17cf427 projects/asli-video-pipeline | tar -x",
+      "gh_api_verified": true
+    },
+    {
+      "retired_prefix": "research/jeon",
+      "origin_repository": "mor765504-gif/Jeon-version1",
+      "origin_commit": "05ca78d36c4f193284b736713744133722c69941",
+      "origin_tree": "d680ed457cea0c420f0616ea3dfe721458a5fd0e",
+      "preserved_refs": 82,
+      "pre_retirement_assisthub_commit": "d13d88e56b547c2aacce15fe5e674dbcb17cf427",
+      "restore_command": "git archive --format=tar d13d88e56b547c2aacce15fe5e674dbcb17cf427 research/jeon | tar -x",
+      "gh_api_verified": true
+    },
+    {
+      "retired_prefix": "incoming/mimi-product",
+      "origin_repository": "mor765504-gif/Mimi-Superagent",
+      "origin_commit": "dcda9e111727855f9c5eefec82c3089a03d8217c",
+      "origin_tree": "b1ac3d615f1d3fe6d7bb2cb226b484ba5ca37f6c",
+      "preserved_refs": 41,
+      "pre_retirement_assisthub_commit": "d13d88e56b547c2aacce15fe5e674dbcb17cf427",
+      "restore_command": "git archive --format=tar d13d88e56b547c2aacce15fe5e674dbcb17cf427 incoming/mimi-product | tar -x",
+      "gh_api_verified": true
+    },
+    {
+      "retired_prefix": "incoming/mimi-ui-original",
+      "origin_repository": "mor765504-gif/mimi-ui-integration-lab",
+      "origin_commit": "bb351475eec57a0c4b0c72c74ff41acf2cf87722",
+      "origin_tree": "b7f7c80aeb2a34ba05b326610fa49882b07a4e81",
+      "preserved_refs": 72,
+      "pre_retirement_assisthub_commit": "d13d88e56b547c2aacce15fe5e674dbcb17cf427",
+      "restore_command": "git archive --format=tar d13d88e56b547c2aacce15fe5e674dbcb17cf427 incoming/mimi-ui-original | tar -x",
+      "gh_api_verified": true
+    },
+    {
+      "retired_prefix": "research/research-os",
+      "origin_repository": "mor765504-gif/research-agent-v2",
+      "origin_commit": "93b4fa5ee168c342bde8c5b45b9d667dc74c3a95",
+      "origin_tree": "4b6aefd5bd07c6cc2b6b5c7cc6dc9cce7fc23bfc",
+      "preserved_refs": 98,
+      "pre_retirement_assisthub_commit": "d13d88e56b547c2aacce15fe5e674dbcb17cf427",
+      "restore_command": "git archive --format=tar d13d88e56b547c2aacce15fe5e674dbcb17cf427 research/research-os | tar -x",
+      "gh_api_verified": true
+    },
+    {
+      "retired_prefix": "projects/freecast-ios",
+      "origin_repository": "mor765504-gif/freecast-ios",
+      "origin_commit": "cc606045cae9fa9c59799cfb08faacf2b083e9e0",
+      "origin_tree": "6d7fd5409317ecbd795dc1b5e38d7dca3b48ee08",
+      "preserved_refs": 30,
+      "pre_retirement_assisthub_commit": "d13d88e56b547c2aacce15fe5e674dbcb17cf427",
+      "restore_command": "git archive --format=tar d13d88e56b547c2aacce15fe5e674dbcb17cf427 projects/freecast-ios | tar -x",
+      "gh_api_verified": true
+    },
+    {
+      "retired_prefix": "materials/mimi-reports",
+      "origin_repository": "mor765504-gif/mimi-reports",
+      "origin_commit": "540dbd9f77d833f6020c19814a18cbfe94851927",
+      "origin_tree": "4a971c6771b232db1fd6c6f936300bb0df046b84",
+      "preserved_refs": 1,
+      "pre_retirement_assisthub_commit": "d13d88e56b547c2aacce15fe5e674dbcb17cf427",
+      "restore_command": "git archive --format=tar d13d88e56b547c2aacce15fe5e674dbcb17cf427 materials/mimi-reports | tar -x",
+      "gh_api_verified": true
+    },
+    {
+      "retired_prefix": "materials/school-research",
+      "origin_repository": "mor765504-gif/school-research-materials",
+      "origin_commit": "584ec4b0c58711783a5c34abd691becfca2af35c",
+      "origin_tree": "0ba347bf0b6c556a05a7a740f1804e6b4de15e28",
+      "preserved_refs": 1,
+      "pre_retirement_assisthub_commit": "d13d88e56b547c2aacce15fe5e674dbcb17cf427",
+      "restore_command": "git archive --format=tar d13d88e56b547c2aacce15fe5e674dbcb17cf427 materials/school-research | tar -x",
+      "gh_api_verified": true
+    },
+    {
+      "retired_prefix": "projects/publishing-helper",
+      "origin_repository": "mor765504-gif/2026-11-07-06-24-49",
+      "origin_commit": "79d52f41078da55935374e62fd7d72184f52a3af",
+      "origin_tree": "12c011a26fb162395583890f065ac393106c0a99",
+      "preserved_refs": 1,
+      "pre_retirement_assisthub_commit": "d13d88e56b547c2aacce15fe5e674dbcb17cf427",
+      "restore_command": "git archive --format=tar d13d88e56b547c2aacce15fe5e674dbcb17cf427 projects/publishing-helper | tar -x",
+      "gh_api_verified": true
+    }
+  ]
+}

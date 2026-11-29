@@ -900,6 +900,28 @@ def _evaluate_legacy_disk_receipts(
     """Inspect real on-disk receipts without inflating legacy summaries or gaps."""
     loaded_files: dict[str, dict[str, Any]] = {}
     closure_receipts: list[dict[str, Any]] = []
+    gate_dir_by_gate: dict[str, tuple[str, dict[str, Any]]] = {}
+    gate_dir_errors: dict[str, tuple[str, str]] = {}
+
+    gates_dir = receipt_dir / 'gates'
+    if gates_dir.is_dir():
+        for p in sorted(gates_dir.glob('*.json')):
+            rel_name = f'gates/{p.name}'
+            try:
+                data = json.loads(p.read_text(encoding='utf-8'))
+            except Exception as exc:
+                loaded_files[rel_name] = {'_parse_error': str(exc)}
+                gate_dir_errors[p.stem] = (rel_name, str(exc))
+                continue
+            if isinstance(data, dict):
+                loaded_files[rel_name] = data
+                gid = str(data.get('gate_id') or p.stem).strip()
+                if gid:
+                    gate_dir_by_gate[gid] = (rel_name, data)
+            else:
+                loaded_files[rel_name] = {'_parse_error': 'gate_receipt_must_be_json_object'}
+                gate_dir_errors[p.stem] = (rel_name, 'gate_receipt_must_be_json_object')
+
     if receipt_dir.is_dir():
         for p in sorted(receipt_dir.glob('*.json')):
             if p.name == 'v18_full_closure_gates_report.json':
@@ -921,6 +943,7 @@ def _evaluate_legacy_disk_receipts(
     closure_by_gate: dict[str, dict[str, Any]] = {
         str(r['gate_id']): r for r in closure_receipts if r.get('gate_id')
     }
+    required_fields = tuple(inventory.get('required_receipt_fields') or REQUIRED_RECEIPT_FIELDS)
 
     def _sha_matches(doc: Mapping[str, Any]) -> tuple[bool, str | None]:
         doc_sha = str(doc.get('repo_head') or doc.get('worktree_head') or doc.get('candidate_sha') or '').strip()
@@ -945,8 +968,31 @@ def _evaluate_legacy_disk_receipts(
 
     for gate in inventory.get('gates', []):
         gid = str(gate['id'])
-        if gid in closure_by_gate:
-            v = validate_receipt(closure_by_gate[gid], candidate_sha=candidate_sha)
+        if gid in gate_dir_errors:
+            rel_name, err_msg = gate_dir_errors[gid]
+            entry = {
+                'status': 'FAIL',
+                'source_receipt': rel_name,
+                'violations': ['GATE_RECEIPT_PARSE_ERROR'],
+                'reason': err_msg,
+            }
+        elif gid in gate_dir_by_gate:
+            rel_name, rec = gate_dir_by_gate[gid]
+            v = validate_receipt(rec, candidate_sha=candidate_sha, required_fields=required_fields)
+            if v['ok']:
+                st = 'PASS'
+            elif v['status'] in NON_PROMOTABLE_STATUSES:
+                st = v['status']
+            else:
+                st = 'FAIL'
+            entry = {
+                'status': st,
+                'source_receipt': rel_name,
+                'evidence_level': rec.get('evidence_level'),
+                'violations': v['violations'],
+            }
+        elif gid in closure_by_gate:
+            v = validate_receipt(closure_by_gate[gid], candidate_sha=candidate_sha, required_fields=required_fields)
             st = 'PASS' if v['ok'] else (v['status'] if v['status'] in NON_PROMOTABLE_STATUSES else 'FAIL')
             entry = {
                 'status': st,
@@ -977,8 +1023,13 @@ def _evaluate_legacy_disk_receipts(
                         entry = {'status': 'UNVERIFIED', 'source_receipt': fname, 'doc_sha': doc_sha, 'sha_matches_head': sha_ok}
                 elif gid == 'REL02':
                     arms = doc.get('mimi_native_harness_arms') or []
+                    arm_items = (
+                        [{'arm_id': k, **v} if isinstance(v, Mapping) else {'arm_id': k, 'status': str(v)} for k, v in arms.items()]
+                        if isinstance(arms, Mapping)
+                        else list(arms)
+                    )
                     wait_arms = [
-                        a.get('arm_id') for a in arms
+                        a.get('arm_id') for a in arm_items
                         if isinstance(a, Mapping) and str(a.get('status') or '').startswith('WAIT_')
                     ]
                     entry = {

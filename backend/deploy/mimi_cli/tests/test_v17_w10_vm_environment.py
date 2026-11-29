@@ -96,8 +96,10 @@ class _SimulatedGuestVMDriver(VMProviderDriver):
         def fake_exec(cmd: str) -> CommandResult:
             if "mimi-shell-ok" in cmd:
                 return CommandResult(0, "mimi-shell-ok\n")
-            if "command -v ego-browser" in cmd:
-                return CommandResult(0, "/usr/bin/chromium\n") if self.has_browser else CommandResult(1, "")
+            if "command -v cog" in cmd or "wpewebkit-webdriver" in cmd or "WPE_OK:" in cmd:
+                if self.has_browser:
+                    return CommandResult(0, "WPE_OK:/var/lib/mimi-wpe-rootfs/usr/bin/cog|0.18.5 (WPE WebKit 2.54.3)\n")
+                return CommandResult(0, "")
             if "DISPLAY_READY" in cmd:
                 return CommandResult(0, "DISPLAY_READY\n" if self.has_gui else "NO_DISPLAY\n")
             if "DARWIN_GUI_READY" in cmd:

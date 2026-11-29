@@ -365,11 +365,20 @@ class RC03FailClosedBackendGuardsTests(unittest.TestCase):
             finally:
                 rt.close()
 
-            # Non-production fixture remains backward-compatible
-            dev_t = LinuxWaylandAtspiTransport(env, env.session_id, production=False)
+            # Non-production fixture remains backward-compatible with explicit fixture exec_fn,
+            # while absent Lima guest without exec_fn fails cleanly with VM_GUI_UNAVAILABLE.
+            dev_t = LinuxWaylandAtspiTransport(
+                env,
+                env.session_id,
+                production=False,
+                exec_fn=lambda req: {'ok': True} if req == 'wayland-atspi-ready' else {'ok': True, 'data': {'windows': []}, 'structuredContent': {'windows': []}},
+            )
             dev_out = dev_t.call_tool('list_windows', {})
             self.assertFalse(dev_out['isError'])
             self.assertIn('windows', dev_out['data'])
+            dev_absent = LinuxWaylandAtspiTransport(env, env.session_id, production=False, limactl_bin='__nonexistent_limactl__')
+            with self.assertRaisesRegex(FileNotFoundError, '__nonexistent_limactl__'):
+                dev_absent.start()
 
     def test_wpe_transport_driver_and_lima_backend_fail_closed_in_production(self) -> None:
         with tempfile.TemporaryDirectory(prefix='rc03-wpe-') as tmp:

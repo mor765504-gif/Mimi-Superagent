@@ -27,6 +27,75 @@ DEFAULT_CADENCE_SECONDS: dict[str, int] = {
     'regression_check': 86400, # 24 hours (nightly)
 }
 
+DEFAULT_EXCLUDED_CONTEXT_PREFIXES: tuple[str, ...] = (
+    'incoming/',
+    'projects/',
+    'research/',
+    'materials/',
+    'docs/history/',
+)
+DEFAULT_EXCLUDED_PATH_PARTS: tuple[str, ...] = ('evidence',)
+HISTORICAL_RESEARCH_AUTHORIZED_SCOPE = 'historical_research_authorized'
+_UNAUTHORIZED_SCOPE_TOKENS = frozenset((
+    'unauthorized',
+    'denied',
+    'none',
+    'unprivileged',
+    'default_workspace',
+    'default_agent',
+    'readonly_workspace',
+    'untrusted',
+    'historical_research_unauthorized',
+))
+
+
+def _normalize_rel_path(rel_path: str) -> str:
+    clean = str(rel_path or '').strip().replace('\\', '/')
+    while clean.startswith('./'):
+        clean = clean[2:]
+    return clean.lstrip('/')
+
+
+def is_path_excluded_from_default_context(rel_path: str) -> bool:
+    """Return True if `rel_path` belongs to retired/archived/independent-project or evidence trees (RET10)."""
+    norm = _normalize_rel_path(rel_path)
+    if not norm:
+        return False
+    for prefix in DEFAULT_EXCLUDED_CONTEXT_PREFIXES:
+        bare = prefix.rstrip('/')
+        if norm == bare or norm.startswith(prefix):
+            return True
+    parts = [part for part in norm.split('/') if part]
+    return any(part in DEFAULT_EXCLUDED_PATH_PARTS for part in parts)
+
+
+def filter_default_workspace_paths(paths: Sequence[str]) -> list[str]:
+    """Exclude retired, archived, independent-project, and evidence paths from default workspace context (RET10)."""
+    return [str(p) for p in paths if not is_path_excluded_from_default_context(str(p))]
+
+
+def build_default_workspace_context(
+    paths: Sequence[str],
+    *,
+    active_rule_paths: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Build a default workspace and active-rule path view excluding retired/archived trees (RET10)."""
+    all_paths = [str(p) for p in paths]
+    all_rules = [str(p) for p in active_rule_paths]
+    included_paths = filter_default_workspace_paths(all_paths)
+    excluded_paths = [p for p in all_paths if is_path_excluded_from_default_context(p)]
+    included_rules = filter_default_workspace_paths(all_rules)
+    excluded_rules = [p for p in all_rules if is_path_excluded_from_default_context(p)]
+    return {
+        'isolation_enforced': True,
+        'excluded_prefixes': DEFAULT_EXCLUDED_CONTEXT_PREFIXES,
+        'excluded_path_parts': DEFAULT_EXCLUDED_PATH_PARTS,
+        'included_paths': included_paths,
+        'excluded_paths': excluded_paths,
+        'included_rule_paths': included_rules,
+        'excluded_rule_paths': excluded_rules,
+    }
+
 
 def _canonical_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
@@ -171,10 +240,12 @@ def _extract_search_tokens(
 def _parse_scope_policy(allowed_scope: Mapping[str, Any] | Sequence[str] | str | None) -> dict[str, Any]:
     """Normalize caller scope constraints for read-only KB queries."""
     if allowed_scope is None:
-        return {'constrained': False}
+        return {'constrained': False, 'historical_research_authorized': False}
     if isinstance(allowed_scope, Mapping):
         if allowed_scope.get('kb_access') is False or allowed_scope.get('allow_kb') is False:
-            return {'constrained': True, 'deny_all': True, 'reason': 'kb_access_denied'}
+            return {'constrained': True, 'deny_all': True, 'reason': 'kb_access_denied', 'historical_research_authorized': False}
+        if allowed_scope.get('historical_research') is False or allowed_scope.get('allow_historical_research') is False:
+            return {'constrained': True, 'deny_all': True, 'reason': 'historical_research_denied', 'historical_research_authorized': False}
         allowed_projects_raw = allowed_scope.get('allowed_projects')
         if allowed_projects_raw is None and 'projects' in allowed_scope:
             allowed_projects_raw = allowed_scope.get('projects')
@@ -185,7 +256,7 @@ def _parse_scope_policy(allowed_scope: Mapping[str, Any] | Sequence[str] | str |
             else:
                 allowed_projects = {str(p).strip().lower() for p in allowed_projects_raw if str(p).strip()}
             if len(allowed_projects) == 0:
-                return {'constrained': True, 'deny_all': True, 'reason': 'empty_allowed_projects'}
+                return {'constrained': True, 'deny_all': True, 'reason': 'empty_allowed_projects', 'historical_research_authorized': False}
 
         allowed_rounds_raw = allowed_scope.get('allowed_rounds')
         if allowed_rounds_raw is None and 'rounds' in allowed_scope:
@@ -194,7 +265,7 @@ def _parse_scope_policy(allowed_scope: Mapping[str, Any] | Sequence[str] | str |
         if allowed_rounds_raw is not None:
             allowed_rounds = {str(r).strip().upper() for r in allowed_rounds_raw if str(r).strip()}
             if len(allowed_rounds) == 0:
-                return {'constrained': True, 'deny_all': True, 'reason': 'empty_allowed_rounds'}
+                return {'constrained': True, 'deny_all': True, 'reason': 'empty_allowed_rounds', 'historical_research_authorized': False}
 
         caller_scopes: set[str] = set()
         for key in ('scope', 'tenant', 'principal'):
@@ -205,6 +276,19 @@ def _parse_scope_policy(allowed_scope: Mapping[str, Any] | Sequence[str] | str |
             vals = allowed_scope.get(key)
             if isinstance(vals, Iterable) and not isinstance(vals, (str, bytes)):
                 caller_scopes.update(str(v).strip().lower() for v in vals if str(v).strip())
+
+        if caller_scopes & _UNAUTHORIZED_SCOPE_TOKENS:
+            return {
+                'constrained': True,
+                'deny_all': True,
+                'reason': f'unauthorized_scope:{sorted(caller_scopes & _UNAUTHORIZED_SCOPE_TOKENS)[0]}',
+                'historical_research_authorized': False,
+            }
+
+        historical_authorized = bool(
+            allowed_scope.get('historical_research_authorized') is True
+            or HISTORICAL_RESEARCH_AUTHORIZED_SCOPE in caller_scopes
+        )
 
         requested_projects: set[str] = set()
         for key in ('requested_project', 'project'):
@@ -218,6 +302,7 @@ def _parse_scope_policy(allowed_scope: Mapping[str, Any] | Sequence[str] | str |
         return {
             'constrained': True,
             'deny_all': False,
+            'historical_research_authorized': historical_authorized,
             'allowed_projects': allowed_projects,
             'allowed_rounds': allowed_rounds,
             'caller_scopes': caller_scopes,
@@ -227,12 +312,25 @@ def _parse_scope_policy(allowed_scope: Mapping[str, Any] | Sequence[str] | str |
     if isinstance(allowed_scope, str):
         tok = allowed_scope.strip().lower()
         if not tok:
-            return {'constrained': True, 'deny_all': True, 'reason': 'empty_scope'}
+            return {'constrained': True, 'deny_all': True, 'reason': 'empty_scope', 'historical_research_authorized': False}
         if tok == '*':
-            return {'constrained': False}
+            return {'constrained': False, 'historical_research_authorized': False}
+        if tok == HISTORICAL_RESEARCH_AUTHORIZED_SCOPE:
+            return {
+                'constrained': True,
+                'deny_all': False,
+                'historical_research_authorized': True,
+                'allowed_projects': None,
+                'allowed_rounds': None,
+                'caller_scopes': {tok},
+                'requested_projects': set(),
+            }
+        if tok in _UNAUTHORIZED_SCOPE_TOKENS:
+            return {'constrained': True, 'deny_all': True, 'reason': f'unauthorized_scope:{tok}', 'historical_research_authorized': False}
         return {
             'constrained': True,
             'deny_all': False,
+            'historical_research_authorized': False,
             'allowed_projects': {tok},
             'allowed_rounds': None,
             'caller_scopes': {tok},
@@ -242,19 +340,37 @@ def _parse_scope_policy(allowed_scope: Mapping[str, Any] | Sequence[str] | str |
     if isinstance(allowed_scope, Iterable):
         items = {str(x).strip().lower() for x in allowed_scope if str(x).strip()}
         if not items:
-            return {'constrained': True, 'deny_all': True, 'reason': 'empty_allowed_scope'}
+            return {'constrained': True, 'deny_all': True, 'reason': 'empty_allowed_scope', 'historical_research_authorized': False}
         if '*' in items:
-            return {'constrained': False}
+            return {'constrained': False, 'historical_research_authorized': HISTORICAL_RESEARCH_AUTHORIZED_SCOPE in items}
+        if items & _UNAUTHORIZED_SCOPE_TOKENS:
+            return {
+                'constrained': True,
+                'deny_all': True,
+                'reason': f'unauthorized_scope:{sorted(items & _UNAUTHORIZED_SCOPE_TOKENS)[0]}',
+                'historical_research_authorized': False,
+            }
+        if items == {HISTORICAL_RESEARCH_AUTHORIZED_SCOPE}:
+            return {
+                'constrained': True,
+                'deny_all': False,
+                'historical_research_authorized': True,
+                'allowed_projects': None,
+                'allowed_rounds': None,
+                'caller_scopes': items,
+                'requested_projects': set(),
+            }
         return {
             'constrained': True,
             'deny_all': False,
-            'allowed_projects': items,
+            'historical_research_authorized': HISTORICAL_RESEARCH_AUTHORIZED_SCOPE in items,
+            'allowed_projects': items - {HISTORICAL_RESEARCH_AUTHORIZED_SCOPE},
             'allowed_rounds': None,
             'caller_scopes': items,
             'requested_projects': set(),
         }
 
-    return {'constrained': True, 'deny_all': True, 'reason': 'invalid_scope_type'}
+    return {'constrained': True, 'deny_all': True, 'reason': 'invalid_scope_type', 'historical_research_authorized': False}
 
 
 def _project_allowed(project: str | None, allowed_projects: set[str] | None) -> bool:
@@ -321,12 +437,16 @@ def _empty_kb_response(
     query_status: str,
     metadata: dict[str, str] | None = None,
     error: str | None = None,
+    historical_research_authorized: bool = False,
 ) -> dict[str, Any]:
     meta = dict(metadata or {})
     out: dict[str, Any] = {
         'query_status': query_status,
         'import_mode': meta.get('import_mode', 'UNKNOWN'),
         'metadata': meta,
+        'archive_rounds': {},
+        'inventory_counts': {},
+        'historical_research_authorized': historical_research_authorized,
         'matching_evidence': [],
         'matching_seeds': [],
         'matching_risks': [],
@@ -380,12 +500,14 @@ def query_kb_readonly(
                 error=f'{type(exc).__name__}:{exc}',
             )
 
+        historical_authorized = bool(scope_policy.get('historical_research_authorized'))
         if scope_policy.get('constrained'):
             if scope_policy.get('deny_all'):
                 return _empty_kb_response(
                     query_status='ERROR_SCOPE_DENIED',
                     metadata=meta,
                     error=str(scope_policy.get('reason') or 'scope_denied'),
+                    historical_research_authorized=historical_authorized,
                 )
             kb_scope = (meta.get('scope') or meta.get('allowed_scope') or meta.get('tenant') or '').strip().lower()
             kb_visibility = (meta.get('visibility') or '').strip().lower()
@@ -395,12 +517,14 @@ def query_kb_readonly(
                     query_status='ERROR_SCOPE_DENIED',
                     metadata=meta,
                     error=f'scope_mismatch:kb={kb_scope}',
+                    historical_research_authorized=historical_authorized,
                 )
             if kb_visibility == 'private' and ('public' in caller_scopes and 'private' not in caller_scopes and not (kb_scope and kb_scope in caller_scopes)):
                 return _empty_kb_response(
                     query_status='ERROR_SCOPE_DENIED',
                     metadata=meta,
                     error='private_kb_scope_denied',
+                    historical_research_authorized=historical_authorized,
                 )
             allowed_projects = scope_policy.get('allowed_projects')
             requested_projects = scope_policy.get('requested_projects') or set()
@@ -411,6 +535,7 @@ def query_kb_readonly(
                             query_status='ERROR_SCOPE_DENIED',
                             metadata=meta,
                             error=f'requested_project_denied:{req_p}',
+                            historical_research_authorized=historical_authorized,
                         )
                 if component and component.strip():
                     comp_low = component.strip().lower()
@@ -423,11 +548,44 @@ def query_kb_readonly(
                             query_status='ERROR_SCOPE_DENIED',
                             metadata=meta,
                             error=f'project_outside_allowed_scope:{matched_proj["project"]}',
+                            historical_research_authorized=historical_authorized,
                         )
+
+        rounds_by_id: dict[str, dict[str, Any]] = {}
+        try:
+            for r in conn.execute('SELECT round_id, filename, sha256, expected_count FROM archive_round').fetchall():
+                rounds_by_id[str(r['round_id'])] = {
+                    'round_id': str(r['round_id']),
+                    'filename': str(r['filename']),
+                    'sha256': str(r['sha256']),
+                    'expected_count': int(r['expected_count']),
+                }
+        except sqlite3.Error:
+            rounds_by_id = {}
+
+        inventory_counts: dict[str, int] = {}
+        try:
+            inventory_counts = {
+                'evidence_records': int(conn.execute('SELECT COUNT(*) FROM evidence_record').fetchone()[0]),
+                'raw_verified_records': int(
+                    conn.execute("SELECT COUNT(*) FROM evidence_record WHERE availability = 'RAW_VERIFIED' AND raw_json IS NOT NULL").fetchone()[0]
+                ),
+                'source_urls': int(conn.execute('SELECT COUNT(*) FROM source_url').fetchone()[0]),
+                'record_source_links': int(conn.execute('SELECT COUNT(*) FROM record_source').fetchone()[0]),
+            }
+        except sqlite3.Error:
+            inventory_counts = {}
 
         tokens = _extract_search_tokens(component, query_text, defect_code)
         if not tokens:
-            return _empty_kb_response(query_status='OK_EMPTY', metadata=meta)
+            out_empty = _empty_kb_response(
+                query_status='OK_EMPTY',
+                metadata=meta,
+                historical_research_authorized=historical_authorized,
+            )
+            out_empty['archive_rounds'] = rounds_by_id
+            out_empty['inventory_counts'] = inventory_counts
+            return out_empty
 
         candidate_scores: dict[str, int] = {}
         fts_hits: set[str] = set()
@@ -566,21 +724,45 @@ def query_kb_readonly(
                         disposition = None
 
                 rec_urls = urls_by_key.get(rk, [])
+                round_id_str = str(row['round_id'] or '')
+                round_info = rounds_by_id.get(round_id_str, {'round_id': round_id_str, 'filename': '', 'sha256': '', 'expected_count': 0})
+                is_raw_verified = bool(row['availability'] == 'RAW_VERIFIED' and extracted['raw_verified'])
+                raw_body = row['raw_json'] if is_raw_verified else None
+                record_sha256 = _sha256_text(raw_body) if raw_body else None
+                archive_round_sha = round_info.get('sha256') or meta.get('expected_archive_sha256') or ''
+                rec_source_urls = [u for u, _ in rec_urls]
                 evidence_candidates.append({
                     'record_key': rk,
+                    'record_id': rk,
                     'round_id': row['round_id'],
+                    'archive_round': dict(round_info),
                     'project': row['project'],
                     'category': row['category'],
                     'title': row['title'],
                     'availability': row['availability'],
-                    'raw_verified': bool(row['availability'] == 'RAW_VERIFIED' and extracted['raw_verified']),
+                    'raw_verified': is_raw_verified,
+                    'sha256': archive_round_sha or record_sha256,
+                    'archive_sha256': archive_round_sha,
+                    'record_sha256': record_sha256,
+                    'expected_archive_sha256': meta.get('expected_archive_sha256'),
                     'symptom': extracted['symptom'],
                     'mechanism': extracted['mechanism'],
                     'fix': extracted['fix'],
                     'proposed_regression': extracted['proposed_regression'],
                     'raw_excerpt': extracted['raw_excerpt'],
-                    'source_urls': [u for u, _ in rec_urls],
+                    'full_text': raw_body,
+                    'source_urls': rec_source_urls,
                     'source_url_kinds': {u: k for u, k in rec_urls},
+                    'locator': {
+                        'kb_table': 'evidence_record',
+                        'record_id': rk,
+                        'record_key': rk,
+                        'round_id': round_id_str,
+                        'archive_filename': round_info.get('filename', ''),
+                        'archive_round_sha256': round_info.get('sha256', ''),
+                        'expected_archive_sha256': meta.get('expected_archive_sha256', ''),
+                        'source_urls': rec_source_urls,
+                    },
                     'applicability_decision': app_row['decision'] if app_row else 'UNREVIEWED',
                     'applicability_reason': app_reason,
                     'disposition': disposition,
@@ -594,6 +776,7 @@ def query_kb_readonly(
                 query_status='ERROR_SCOPE_DENIED',
                 metadata=meta,
                 error='all_matching_records_outside_allowed_scope',
+                historical_research_authorized=historical_authorized,
             )
 
         evidence_candidates.sort(key=lambda item: (-item['score'], item['record_key']))
@@ -657,6 +840,9 @@ def query_kb_readonly(
             'query_status': 'OK_MATCHED' if has_match else 'OK_EMPTY',
             'import_mode': meta.get('import_mode', 'UNKNOWN'),
             'metadata': meta,
+            'archive_rounds': rounds_by_id,
+            'inventory_counts': inventory_counts,
+            'historical_research_authorized': historical_authorized,
             'matching_evidence': matching_evidence,
             'matching_seeds': matching_seeds,
             'matching_risks': matching_risks,
@@ -670,6 +856,53 @@ def query_kb_readonly(
         )
     finally:
         conn.close()
+
+
+def query_authorized_historical_evidence(
+    kb_path: Path,
+    *,
+    query_text: str | None = None,
+    component: str | None = None,
+    defect_code: str | None = None,
+    record_id: str | None = None,
+    allowed_scope: Mapping[str, Any] | Sequence[str] | str | None = None,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """Explicit authorized historical research lookup against FULL_ARCHIVE maintenance.sqlite3 (RET05/RET10).
+
+    Requires explicit `historical_research_authorized` scope; unauthorized or cross-scope callers
+    fail closed with `ERROR_SCOPE_DENIED`.
+    """
+    scope_policy = _parse_scope_policy(allowed_scope)
+    if scope_policy.get('deny_all') or not scope_policy.get('historical_research_authorized'):
+        return _empty_kb_response(
+            query_status='ERROR_SCOPE_DENIED',
+            error=str(scope_policy.get('reason') or 'historical_research_scope_required'),
+            historical_research_authorized=False,
+        )
+
+    eff_query = query_text
+    if record_id and record_id.strip():
+        eff_query = f'{record_id.strip()} {query_text}'.strip() if query_text else record_id.strip()
+
+    fetch_limit = max(int(limit), 25) if (record_id and record_id.strip()) else max(1, int(limit))
+    res = query_kb_readonly(
+        kb_path,
+        component=component,
+        query_text=eff_query,
+        defect_code=defect_code,
+        allowed_scope=allowed_scope,
+        limit=fetch_limit,
+    )
+    if record_id and record_id.strip() and res.get('matching_evidence'):
+        target_id = record_id.strip()
+        exact = [ev for ev in res['matching_evidence'] if ev.get('record_key') == target_id]
+        rest = [ev for ev in res['matching_evidence'] if ev.get('record_key') != target_id]
+        res['matching_evidence'] = (exact + rest)[:max(1, int(limit))]
+    elif res.get('matching_evidence'):
+        res['matching_evidence'] = res['matching_evidence'][:max(1, int(limit))]
+    res['full_archive_verified'] = bool(res.get('import_mode') == 'FULL_ARCHIVE')
+    return res
 
 
 class MaintenanceDaemon:
@@ -1047,11 +1280,16 @@ def build_worker_kb_prompt_context(
     triage: Mapping[str, Any],
     *,
     max_chars: int = 2400,
+    workspace_paths: Sequence[str] | None = None,
+    active_rule_paths: Sequence[str] | None = None,
 ) -> str:
     """Build deterministic, grounded full-text KB evidence citations for worker requests.
 
     Fails closed (`KBContextError`) on unreadable/scope-denied KB, non-FULL_ARCHIVE
     (`LOCATOR_INDEX` / `UNKNOWN`), missing RAW_VERIFIED content, or cross-scope mismatch.
+    Enforces RET10 default context isolation so retired/archived trees (`incoming/`,
+    `projects/`, `research/`, `materials/`, `docs/history/`, `**/evidence/`) are never
+    injected into default workspace context or active rule prompts.
     Designed to pass cleanly as managed input through `InputAdapter.prepare_request` -> `final_request`.
     """
     if int(max_chars) < 120:
@@ -1104,6 +1342,21 @@ def build_worker_kb_prompt_context(
                     f"KB_CROSS_SCOPE_MISMATCH: record {ev.get('record_key')!r} project={ev.get('project')!r} outside allowed_projects"
                 )
 
+    raw_ws_paths = workspace_paths
+    if raw_ws_paths is None and isinstance(triage, Mapping):
+        raw_ws_paths = triage.get('workspace_paths')
+    if raw_ws_paths is None and isinstance(signal.metadata, Mapping):
+        raw_ws_paths = signal.metadata.get('workspace_paths')
+
+    raw_rule_paths = active_rule_paths
+    if raw_rule_paths is None and isinstance(triage, Mapping):
+        raw_rule_paths = triage.get('active_rule_paths') or triage.get('rule_paths')
+    if raw_rule_paths is None and isinstance(signal.metadata, Mapping):
+        raw_rule_paths = signal.metadata.get('active_rule_paths') or signal.metadata.get('rule_paths')
+
+    filtered_ws_paths = filter_default_workspace_paths(raw_ws_paths) if raw_ws_paths else []
+    filtered_rule_paths = filter_default_workspace_paths(raw_rule_paths) if raw_rule_paths else []
+
     fp = compute_defect_fingerprint(signal)
     header_lines: list[str] = [
         f'[KB Evidence Context fp={fp[:12]} import_mode={import_mode} query_status={query_status}]',
@@ -1111,17 +1364,24 @@ def build_worker_kb_prompt_context(
     ]
     if kb_scope:
         header_lines.append(f'scope: {kb_scope}')
+    if filtered_ws_paths:
+        header_lines.append(f"workspace_paths: {', '.join(filtered_ws_paths[:8])}")
+    if filtered_rule_paths:
+        header_lines.append(f"active_rule_paths: {', '.join(filtered_rule_paths[:8])}")
 
     seed_lines: list[str] = [
         f"[seed:{seed.get('seed_id', '')}] title={seed.get('title', '')} owner={seed.get('owner', '')} "
         f"assertion={seed.get('assertion', '')}"
         for seed in (kb_ctx.get('matching_seeds') or ())[:4]
     ]
-    risk_lines: list[str] = [
-        f"[risk:{risk.get('risk_id', '')}] priority={risk.get('priority', '')} mechanism={risk.get('mechanism', '')} "
-        f"title={risk.get('title', '')} source_ref={risk.get('source_ref', '')} repro={risk.get('repro', '')}"
-        for risk in (kb_ctx.get('matching_risks') or ())[:4]
-    ]
+    risk_lines: list[str] = []
+    for risk in (kb_ctx.get('matching_risks') or ())[:4]:
+        raw_ref = str(risk.get('source_ref') or '')
+        safe_ref = '[excluded_retired_path]' if is_path_excluded_from_default_context(raw_ref) else raw_ref
+        risk_lines.append(
+            f"[risk:{risk.get('risk_id', '')}] priority={risk.get('priority', '')} mechanism={risk.get('mechanism', '')} "
+            f"title={risk.get('title', '')} source_ref={safe_ref} repro={risk.get('repro', '')}"
+        )
 
     ev_blocks: list[str] = []
     for ev in matching_evidence[:3]:

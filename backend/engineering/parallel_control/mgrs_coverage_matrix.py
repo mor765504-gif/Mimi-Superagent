@@ -90,8 +90,11 @@ def audit_historical_archives(
     db_path: Path = MAINTENANCE_DB_PATH,
 ) -> dict[str, Any]:
     """Audit present historical eval archives/DBs vs genuinely missing external bundles."""
+    jeon_eval_dir = repo_root / 'evals' / 'jeon_eval'
+    if not jeon_eval_dir.exists():
+        jeon_eval_dir = repo_root / 'research' / 'jeon' / 'eval'
     present_dirs = {
-        'research_jeon_eval': _hash_directory(repo_root / 'research' / 'jeon' / 'eval'),
+        'research_jeon_eval': _hash_directory(jeon_eval_dir),
         'evals': _hash_directory(repo_root / 'evals'),
         'vps_intelligence_eval': _hash_directory(repo_root / 'vps' / 'opt-assisthub' / 'intelligence-eval'),
         'private_import_20261108': _hash_directory(repo_root / 'docs' / 'history' / 'private-import-20261108'),

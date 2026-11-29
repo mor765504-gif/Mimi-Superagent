@@ -20,7 +20,8 @@
       "../../../design-system/README.md",
       "../../../design-system/acceptance/cases.json",
       "../2026-11-27-harness-reliability-closure/ACCEPTANCE.md",
-      "../../program/NEXT.md"
+      "../../program/NEXT.md",
+      "RETIREMENT.md"
     ]
   },
   "expected_inventory": {
@@ -406,6 +407,106 @@
       "independent_verifier": "T04",
       "assertion": "实际交互证明适时介入、可纠错/退出、自然恢复、触达及信息相关性，非仅引用论文",
       "evidence": "真实任务、交互与原研究/平台依据映射",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RET01",
+      "title": "唯一权威实现",
+      "owners": "T0/W02/各领域W",
+      "independent_verifier": "T01/T04",
+      "assertion": "每项能力和共享模块有唯一实际运行权威、生产者消费者及入口；兼容adapter及隔离对照不形成第二活跃实现",
+      "evidence": "实际导入/加载路径、真实产品调用、canonical映射",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RET02",
+      "title": "废弃运行路径退役",
+      "owners": "W05–W13/W18",
+      "independent_verifier": "T02/T03",
+      "assertion": "唯一正式Agent Browser为真实WPE；移除旧runtime/fallback；Chrome/Firefox/EgoLite/空后端不得报告WPE ready",
+      "evidence": "真实宿主/guest/输入效果、旧引擎与假后端反例",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RET03",
+      "title": "生产依赖与配置收敛",
+      "owners": "W05–W13/W24",
+      "independent_verifier": "T02/T04",
+      "assertion": "旧运行依赖、配置、构建及安装项真实退出生产，dev/test隔离；保留合法产品壳",
+      "evidence": "洁净安装环境、实际包及锁文件、运行链",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RET04",
+      "title": "逐路径归档及恢复",
+      "owners": "W24/各领域W/E01–03",
+      "independent_verifier": "T01/T04",
+      "assertion": "blob差异、独有资产、全部实际消费者、许可/权限/LFS经核验；恢复成功才退路径",
+      "evidence": "逐路径处置清单、固定源/目的及hash、读回/restore回执",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RET05",
+      "title": "历史证据可检索消费",
+      "owners": "W03/W04/E01–03",
+      "independent_verifier": "T01",
+      "assertion": "原771及全部历史/未修证据的ID、正文、原hash、source/receipt引用保持真实可恢复；KB真实查询并进入实际任务",
+      "evidence": "实际KB读取、模型请求、回归映射、归档恢复",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RET06",
+      "title": "原要求及回归断言保全",
+      "owners": "W02/W04/各领域W",
+      "independent_verifier": "T01–T04",
+      "assertion": "新旧有效需求、原测试/负例/分母逐项双向映射，未完成不消失；不降标准",
+      "evidence": "原合同、case/receipt、故障反证、独立复核",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RET07",
+      "title": "退役后真实可运行",
+      "owners": "W24/各领域W",
+      "independent_verifier": "T02/T04",
+      "assertion": "洁净环境依赖安装、真实宿主/guest/用户工作流、数据恢复及受影响回归；旧树不再需要",
+      "evidence": "实际安装、产品入口、目标效果、独立回执",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RET08",
+      "title": "永久防复活与重复权威",
+      "owners": "W02/W04/W24",
+      "independent_verifier": "T01/T04",
+      "assertion": "CI增量拒绝旧runtime/入口/依赖、意外重复活跃权威及全仓包；有界合法例外，故意重新引入应FAIL",
+      "evidence": "实际CI断言、非等价变异、正常对照",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RET09",
+      "title": "最小发行及部署清单",
+      "owners": "W24/W09/W13/W22",
+      "independent_verifier": "T02/T04",
+      "assertion": "发布与部署只允许明确固定清单；缺必需项/额外项/错版本或隐私泄漏均拒绝",
+      "evidence": "实际tar/制品枚举、内容hash、来源映射、配对本地CI",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RET10",
+      "title": "默认上下文隔离及按需取证",
+      "owners": "W02/W03/W17/W18",
+      "independent_verifier": "T01/T04",
+      "assertion": "默认工作区/Agent检索/构建不载入归档旧实现和独立项目；授权历史研究能按需取回原件",
+      "evidence": "真实检索/模型最终请求/归档访问与权限反例",
       "initial_status": "NOT_RUN",
       "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
     }

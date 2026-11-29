@@ -2,6 +2,8 @@
 
 > **2026-11-29 全量收敛增量合同（NOT_RUN）：** 下一轮启动必须同时完整读取 [FULL_CLOSURE.md](FULL_CLOSURE.md) 与 [FULL_CLOSURE_GATES.json](FULL_CLOSURE_GATES.json)，将前轮三份771记录及完整研究、假阳性防护、原适用功能真实接线、独立验收、四层信息架构、无感交互与人体工学纳入同一执行 DAG。新增门禁不能替换任何原有效合同。原32逻辑席位、唯一T0、原账本、授权和预算不变；已授权独立叶子立即滚动施工，不等待全部研究/凭证/设备齐备，不擅降验收。以本地CI为优先，真实远端required checks未满足则保留真实阻塞。本文原0级指令仍有效，但下一轮同时适用这一增量合同；不得只跑少数smoke或只提交新计划。
 
+> **2026-11-29 架构退役增量（NOT_RUN）：** 同时读取 [RETIREMENT.md](RETIREMENT.md) 和已扩展为40项的 [FULL_CLOSURE_GATES.json](FULL_CLOSURE_GATES.json)。用户提供的全树审计进入同一VNext18施工：WPE唯一正式Agent Browser、旧运行依赖及假ready退役、incoming重复/独有项处置、独立项目与证据私有归档、KB正文检索与原验收映射、VPS/发行最小清单、RET01–10永久CI反证。已核实独立批次直接实施，不因局部外部阻塞或等待全仓分析停掉原#483其他工作。迁移先确认实际消费者及恢复，随后退旧路径；不删独有证据、不降原标准、不把体积或静态清单当验收。仍由唯一T0、原账本和32席合流，实际本地CI、固定候选及配对发行；未经授权不触发生产部署。
+
 2026-11-28。STATIC_GUIDANCE / NOT_RUN。本文是 [START](START.md) 的增量实际派工索引，不是第二总控/第二状态账本，不另开 VNext19。现有 [MASTER_CONTROL](MASTER_CONTROL.md)、[WORK_PACKAGES](WORK_PACKAGES.md)、[INTEGRATION](INTEGRATION.md)、[V18_ACCEPTANCE](V18_ACCEPTANCE.md)、根 [AGENTS](../../../AGENTS.md) 和唯一动态 [NEXT](../../program/NEXT.md) 继续有效。用户发出本节0级启动指令后实际施工，不另写长篇规划代替实施。
 
 ## 0. 0级启动指令

@@ -56,8 +56,8 @@ class _SimulatedWpeLimaDriver(VMProviderDriver):
         def exec_fn(cmd: str) -> CommandResult:
             if 'mimi-shell-ok' in cmd:
                 return CommandResult(0, 'mimi-shell-ok\n')
-            if 'command -v ego-browser' in cmd:
-                return CommandResult(0, '/var/lib/mimi-wpe-rootfs/usr/bin/cog\n')
+            if 'WPE_OK:' in cmd or 'command -v cog' in cmd:
+                return CommandResult(0, 'WPE_OK:/var/lib/mimi-wpe-rootfs/usr/bin/cog|0.18.5 (WPE WebKit 2.54.3)\n')
             if 'DISPLAY_READY' in cmd:
                 return CommandResult(0, 'DISPLAY_READY\n')
             return CommandResult(0, '')
@@ -144,6 +144,7 @@ class TrackBEnvironmentAndLimaTests(unittest.TestCase):
             env = rt.create_environment(kind='vm', provider='lima', session_id='sess-cold')
             ready = rt.ready_environment(env.environment_id)
             self.assertEqual(ready.capability_details['browser']['engine_family'], 'wpe-webkit')
+            self.assertTrue(ready.capability_details['browser']['wpe_ready'])
             self.assertIn('gui', ready.capabilities)
 
             journal = rt.persist_lease_journal()

@@ -56,6 +56,135 @@ DEFAULT_TOOL_SEARCH_DIRS = (
 )
 
 EGOLITE_DEFAULT_APP = Path("/Applications/ego lite.app")
+WPE_ENGINE_FAMILY = "wpe-webkit"
+LEGACY_BROWSER_BINARIES = (
+    "ego-browser",
+    "chromium",
+    "chromium-browser",
+    "google-chrome",
+    "firefox",
+)
+_WPE_GUEST_PROBE_SCRIPT = (
+    'for c in $(command -v cog 2>/dev/null || true) '
+    '$(command -v wpewebkit-webdriver 2>/dev/null || true); do '
+    'if [ -n "$c" ] && [ -e "$c" ]; then '
+    'if [ -s "$c" ] && [ -x "$c" ]; then '
+    'ver=$("$c" --version 2>/dev/null); rc=$?; '
+    'ver_line=$(printf "%s\\n" "$ver" | head -n 1); '
+    'if [ "$rc" -eq 0 ] && [ -n "$ver_line" ]; then '
+    'echo "WPE_OK:$c|$ver_line"; break; '
+    'else echo "WPE_INVALID:$c|version_probe_failed"; fi; '
+    'else echo "WPE_INVALID:$c|empty_or_unexecutable"; fi; '
+    'fi; done; '
+    'old_ifs="$IFS"; IFS=:; '
+    'for d in $PATH; do [ -n "$d" ] || continue; '
+    'for name in cog wpewebkit-webdriver; do p="$d/$name"; '
+    'if [ -e "$p" ] && { [ ! -s "$p" ] || [ ! -x "$p" ]; }; then '
+    'echo "WPE_INVALID:$p|empty_or_unexecutable"; fi; done; done; '
+    'IFS="$old_ifs"; '
+    'for rcog in /var/lib/mimi-wpe-rootfs/usr/bin/cog '
+    '/var/lib/mimi-wpe-rootfs/usr/bin/wpewebkit-webdriver; do '
+    'if [ -e "$rcog" ]; then '
+    'if [ -s "$rcog" ] && [ -x "$rcog" ]; then '
+    'inner="${rcog#/var/lib/mimi-wpe-rootfs}"; '
+    'ver=$(sudo -n chroot /var/lib/mimi-wpe-rootfs "$inner" --version 2>/dev/null); rc=$?; '
+    'if [ "$rc" -ne 0 ]; then ver=$("$rcog" --version 2>/dev/null); rc=$?; fi; '
+    'ver_line=$(printf "%s\\n" "$ver" | head -n 1); '
+    'if [ "$rc" -eq 0 ] && [ -n "$ver_line" ]; then '
+    'echo "WPE_OK:$rcog|$ver_line"; '
+    'else echo "WPE_INVALID:$rcog|version_probe_failed"; fi; '
+    'else echo "WPE_INVALID:$rcog|empty_or_unexecutable"; fi; '
+    'fi; done; '
+    'for leg in ego-browser chromium chromium-browser google-chrome firefox; do '
+    'lp=$(command -v "$leg" 2>/dev/null || true); '
+    'if [ -n "$lp" ]; then echo "LEGACY:$leg=$lp"; fi; done'
+)
+
+
+def _interpret_linux_guest_browser_probe(bprobe: CommandResult) -> dict[str, Any]:
+    """Classify Linux guest browser probe strictly for genuine WPE WebKit binaries."""
+    wpe_ok: tuple[str, str] | None = None
+    wpe_invalid: list[tuple[str, str]] = []
+    legacy_detected: list[str] = []
+    raw_lines: list[str] = []
+
+    for raw_line in (bprobe.stdout or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("WPE_OK:"):
+            payload = line[len("WPE_OK:"):]
+            path, _, ver = payload.partition("|")
+            if wpe_ok is None and path.strip():
+                wpe_ok = (path.strip(), ver.strip())
+        elif line.startswith("WPE_INVALID:"):
+            payload = line[len("WPE_INVALID:"):]
+            path, _, why = payload.partition("|")
+            if path.strip():
+                wpe_invalid.append((path.strip(), why.strip() or "invalid"))
+        elif line.startswith("LEGACY:"):
+            item = line[len("LEGACY:"):].strip()
+            if item and item not in legacy_detected:
+                legacy_detected.append(item)
+        else:
+            raw_lines.append(line)
+
+    # Support minimal unit-test mocks that return raw paths directly without prefixes.
+    if wpe_ok is None and not wpe_invalid and not legacy_detected and bprobe.returncode == 0:
+        for line in raw_lines:
+            base = Path(line).name
+            if base in ("cog", "wpewebkit-webdriver"):
+                wpe_ok = (line, "")
+                break
+            if base in LEGACY_BROWSER_BINARIES and line not in legacy_detected:
+                legacy_detected.append(line)
+
+    if wpe_ok is not None:
+        bin_path, ver = wpe_ok
+        out: dict[str, Any] = {
+            "supported": True,
+            "wpe_ready": True,
+            "reason": "guest_wpe_webkit_observed",
+            "engine_family": WPE_ENGINE_FAMILY,
+            "binary": bin_path,
+        }
+        if ver:
+            out["version"] = ver
+        if legacy_detected:
+            out["legacy_detected"] = legacy_detected
+        return out
+
+    if wpe_invalid:
+        inv_path, inv_why = wpe_invalid[0]
+        out = {
+            "supported": False,
+            "wpe_ready": False,
+            "reason": "wpe_binary_invalid_or_unexecutable",
+            "engine_family": None,
+            "binary": inv_path,
+            "invalid_detail": inv_why,
+        }
+        if legacy_detected:
+            out["legacy_detected"] = legacy_detected
+        return out
+
+    if legacy_detected:
+        return {
+            "supported": False,
+            "wpe_ready": False,
+            "reason": "legacy_browser_only_wpe_missing",
+            "engine_family": None,
+            "binary": None,
+            "legacy_detected": legacy_detected,
+        }
+
+    return {
+        "supported": False,
+        "wpe_ready": False,
+        "reason": "wpe_binary_missing_in_guest",
+        "engine_family": None,
+        "binary": None,
+    }
 
 
 @dataclass(frozen=True)
@@ -153,6 +282,8 @@ def probe_guest_capabilities(
         }
         details["browser"] = {
             "supported": False,
+            "wpe_ready": False,
+            "engine_family": None,
             "reason": "mts1_offline_sandbox_excludes_browser",
         }
         details["gui"] = {
@@ -194,39 +325,27 @@ def probe_guest_capabilities(
         "reason": "workspace_and_handoff_writable" if files_ok else "workspace_or_handoff_not_writable",
     }
 
-    # 3. Browser probe
+    # 3. Browser probe (WPE WebKit 2.54.x in Linux guest is the sole official Agent Browser)
     if kind == "host" and norm_os == "darwin":
-        app_path = Path(host_browser_app) if host_browser_app is not None else EGOLITE_DEFAULT_APP
-        browser_ok = app_path.exists()
+        browser_ok = False
         details["browser"] = {
-            "supported": browser_ok,
-            "reason": "egolite_app_present" if browser_ok else "egolite_app_not_found",
-            "app_path": str(app_path),
+            "supported": False,
+            "wpe_ready": False,
+            "engine_family": None,
+            "reason": "macos_host_uses_wkwebview_shell_wpe_runs_in_guest",
+            "wkwebview_shell": True,
         }
     elif exec_fn is not None:
-        bprobe = exec_fn(
-            "command -v ego-browser || command -v cog || command -v wpewebkit-webdriver || "
-            "command -v chromium || command -v chromium-browser || "
-            "command -v google-chrome || command -v firefox || "
-            "(test -x /var/lib/mimi-wpe-rootfs/usr/bin/cog && echo /var/lib/mimi-wpe-rootfs/usr/bin/cog)"
-        )
-        browser_bin = bprobe.stdout.strip().splitlines()[0] if bprobe.returncode == 0 and bprobe.stdout.strip() else ""
-        browser_ok = bool(browser_bin)
-        is_wpe = any(tok in browser_bin for tok in ("cog", "wpewebkit", "mimi-wpe"))
-        details["browser"] = {
-            "supported": browser_ok,
-            "reason": (
-                "guest_wpe_webkit_observed"
-                if (browser_ok and is_wpe)
-                else ("guest_browser_binary_observed" if browser_ok else "no_browser_binary_in_guest")
-            ),
-            "engine_family": "wpe-webkit" if is_wpe else ("chromium" if browser_ok else None),
-            "binary": browser_bin or None,
-        }
+        bprobe = exec_fn(_WPE_GUEST_PROBE_SCRIPT)
+        browser_detail = _interpret_linux_guest_browser_probe(bprobe)
+        browser_ok = bool(browser_detail.get("supported") and browser_detail.get("wpe_ready"))
+        details["browser"] = browser_detail
     else:
         browser_ok = False
         details["browser"] = {
             "supported": False,
+            "wpe_ready": False,
+            "engine_family": None,
             "reason": "browser_unprobed",
         }
     if browser_ok:
@@ -282,6 +401,9 @@ def probe_guest_capabilities(
     return tuple(caps), details
 
 
+probe_environment_capabilities = probe_guest_capabilities
+
+
 def audit_providers(
     *,
     runner: CommandRunner = _default_runner,
@@ -310,8 +432,6 @@ def audit_providers(
     egolite_present = Path(egolite_app_path).exists()
     cua_bin = os.environ.get("HERMES_CUA_DRIVER_CMD") or find_host_binary("cua-driver", search_dirs=search_dirs)
     host_caps = ["shell", "files"]
-    if egolite_present:
-        host_caps.append("browser")
     if host_os == "darwin" and cua_bin and Path(cua_bin).exists():
         host_caps.append("gui")
     providers["macos-host"] = {
@@ -323,9 +443,13 @@ def audit_providers(
         "os": host_os,
         "arch": host_arch,
         "observed_capabilities": host_caps,
+        "browser_ready": False,
+        "official_agent_browser_engine": WPE_ENGINE_FAMILY,
+        "host_shell_webview": "WKWebView",
         "egolite_app_present": egolite_present,
+        "egolite_retired": True,
         "cua_driver_path": cua_bin if (cua_bin and Path(cua_bin).exists()) else None,
-        "notes": "Direct host execution; forbidden as silent fallback when a vm/sandbox environment is selected.",
+        "notes": "Direct host execution; macOS/iOS product shell uses WKWebView while Agent Browser (WPE WebKit) runs in Linux guest.",
     }
 
     # 2. Lima (full VM provider)

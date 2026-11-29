@@ -32,7 +32,31 @@ DEFAULT_EGOLITE_APP_PATH = Path('/Applications/ego lite.app')
 EGOLITE_EXECUTABLE_NAME = 'ego lite'
 EGOLITE_CLI_NAME = 'ego-browser'
 ENGINE_FAMILY_WPE = 'wpe-webkit'
+OFFICIAL_BROWSER_ENGINE_FAMILY = ENGINE_FAMILY_WPE
 ENGINE_FAMILY_EGOLITE = 'ego-lite'
+RETIRED_ENGINE_FAMILIES = frozenset({
+    'ego-lite',
+    'chromium',
+    'firefox',
+    'chrome',
+    'playwright',
+})
+WPE_EXECUTABLE_CANDIDATES = ('cog', 'wpewebkit-webdriver')
+WPE_ROOTFS_COG_PATH = Path('/var/lib/mimi-wpe-rootfs/usr/bin/cog')
+
+
+def _is_production_runtime() -> bool:
+    return os.environ.get('MIMI_PRODUCTION', '').strip().lower() in {'1', 'true', 'yes', 'on'}
+
+
+def _is_nonempty_executable(path: str | Path | None) -> bool:
+    if not path:
+        return False
+    try:
+        candidate = Path(path)
+        return candidate.is_file() and candidate.stat().st_size > 0 and os.access(candidate, os.X_OK)
+    except OSError:
+        return False
 
 VALID_ENV_KINDS = frozenset({'host', 'vm', 'sandbox'})
 VALID_ENV_LIFECYCLE = frozenset({
@@ -509,16 +533,39 @@ def discover_egolite_app(app_path: str | Path | None = None) -> dict[str, Any]:
     base['available'] = True
     base['ready'] = True
     base['executable'] = str(exe_path)
+    base['official_agent_browser'] = False
+    base['retired_as_agent_browser'] = True
+    base['official_engine_family'] = ENGINE_FAMILY_WPE
     return base
 
 
-def discover_executable(app_path: str | Path | None = None):
-    """Honor explicit override, otherwise discover EgoLite app bundle if available."""
-    override = os.environ.get('FRUGAL_BROWSER_EXECUTABLE')
-    if override:
-        return override
-    egolite = discover_egolite_app(app_path)
-    return egolite['executable'] if egolite['available'] else None
+def discover_executable(
+    app_path: str | Path | None = None,
+    *,
+    allow_isolated_test_compat: bool = False,
+):
+    """Discover the official WPE WebKit runtime executable.
+
+    Never falls back to legacy EgoLite, Chrome, Chromium, or Playwright in
+    normal/production operation. Legacy bundle lookup requires explicit
+    ``allow_isolated_test_compat=True`` outside production mode.
+    """
+    wpe_override = os.environ.get('MIMI_WPE_EXECUTABLE')
+    if wpe_override and _is_nonempty_executable(wpe_override):
+        return wpe_override
+    for name in WPE_EXECUTABLE_CANDIDATES:
+        found = shutil.which(name)
+        if found and _is_nonempty_executable(found):
+            return found
+    if _is_nonempty_executable(WPE_ROOTFS_COG_PATH):
+        return str(WPE_ROOTFS_COG_PATH)
+    if allow_isolated_test_compat and not _is_production_runtime():
+        override = os.environ.get('FRUGAL_BROWSER_EXECUTABLE')
+        if override:
+            return override
+        egolite = discover_egolite_app(app_path)
+        return egolite['executable'] if egolite['available'] else None
+    return None
 
 
 def activate_egolite_window(app_path: str | Path | None = None) -> dict[str, Any]:
@@ -634,19 +681,37 @@ class BrowserEngine:
         engine_family: str | None = None,
         wpe_platform: str = 'wayland',
         wpe_backend: Any = None,
+        allow_isolated_test_compat: bool = False,
     ):
-        """Launch Mimi Browser (WPE WebKit 2.54.x native) or legacy EgoLite.
+        """Launch Mimi Browser (WPE WebKit 2.54.x native), failing closed on retired engines.
 
-        Never silently falls back to the local host when a VM environment is selected.
+        ``ENGINE_FAMILY_WPE`` (``'wpe-webkit'``) is the sole official Agent Browser
+        runtime. Passing ``cdp_url``, legacy ``engine_family`` (``'ego-lite'``,
+        ``'chromium'``, ``'firefox'``), or omitting WPE in normal/production calls
+        raises ``EnvironmentTransportError(410, 'LEGACY_BROWSER_ENGINE_RETIRED', ...)``.
         """
         from .wpe_driver import WPEBrowserTransport, WPENativeDriver
 
-        if engine_family == ENGINE_FAMILY_WPE or isinstance(transport, WPEBrowserTransport):
+        normalized_family = (
+            engine_family.strip().lower()
+            if isinstance(engine_family, str) and engine_family.strip()
+            else engine_family
+        )
+
+        if normalized_family == ENGINE_FAMILY_WPE or (
+            normalized_family is None and isinstance(transport, WPEBrowserTransport)
+        ):
             if cdp_url:
                 raise EnvironmentTransportError(
                     400,
                     'CDP_SHIM_FORBIDDEN',
                     'WPE WebKit native launch forbids Chromium/CDP proxy shims',
+                )
+            if transport is not None and not isinstance(transport, WPEBrowserTransport):
+                raise EnvironmentTransportError(
+                    410,
+                    'LEGACY_BROWSER_ENGINE_RETIRED',
+                    f'Legacy browser transport {type(transport).__name__} is retired; only WPEBrowserTransport is supported',
                 )
             wpe_driver = WPENativeDriver(
                 environment=environment,
@@ -660,6 +725,18 @@ class BrowserEngine:
             )
             await wpe_driver.start(headless=headless)
             return wpe_driver
+
+        if (
+            not allow_isolated_test_compat
+            or environment is not None
+            or _is_production_runtime()
+        ):
+            requested = normalized_family or ('cdp' if cdp_url else 'unspecified')
+            raise EnvironmentTransportError(
+                410,
+                'LEGACY_BROWSER_ENGINE_RETIRED',
+                f'Legacy browser engine ({requested}) is retired; only {ENGINE_FAMILY_WPE!r} is supported',
+            )
 
         env_binding: BrowserEnvironmentBinding | None = None
         if environment is not None:
@@ -742,7 +819,7 @@ class BrowserEngine:
                     executable=None,
                 )
 
-            executable = executable or discover_executable()
+            executable = executable or discover_executable(allow_isolated_test_compat=True)
             launch_kwargs: dict[str, Any] = {
                 'headless': headless,
                 'chromium_sandbox': True,
@@ -825,6 +902,7 @@ class BrowserEngine:
         session_id: str | None = None,
         downloads_path: str | Path | None = None,
         viewport: dict[str, int] | None = None,
+        allow_isolated_test_compat: bool = False,
     ):
         if not _valid_text(cdp_url, max_len=1024):
             raise ValueError('invalid cdp_url')
@@ -835,6 +913,7 @@ class BrowserEngine:
             session_id=session_id,
             downloads_path=downloads_path,
             viewport=viewport,
+            allow_isolated_test_compat=allow_isolated_test_compat,
         )
 
     @classmethod
