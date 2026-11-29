@@ -42,7 +42,17 @@ class V18MgrsInvariantsTests(unittest.TestCase):
         self.assertTrue(audit['present_archives']['evals']['present'])
         self.assertTrue(audit['present_archives']['vps_intelligence_eval']['present'])
         bundle_ids = {b['bundle_id']: b['status'] for b in audit['external_bundles']}
-        self.assertEqual(bundle_ids['V17R-evidence-handoff-20261127.zip'], 'MISSING_ARCHIVE')
+        db_audit = audit.get('maintenance_db') or {}
+        expected_v17r = (
+            'FULL_ARCHIVE_RECOVERED'
+            if (
+                bool(db_audit.get('present'))
+                and str((db_audit.get('metadata') or {}).get('import_mode') or '').upper() == 'FULL_ARCHIVE'
+                and int((db_audit.get('counts') or {}).get('evidence_record') or 0) == 771
+            )
+            else 'MISSING_ARCHIVE'
+        )
+        self.assertEqual(bundle_ids['V17R-evidence-handoff-20261127.zip'], expected_v17r)
         self.assertEqual(bundle_ids['historical_1600_non_blind'], 'MISSING_ARCHIVE')
         self.assertEqual(bundle_ids['historical_400_blind_and_27_fail_5_unverified'], 'MISSING_ARCHIVE')
         self.assertEqual(bundle_ids['historical_500_mcp_layer_a'], 'MISSING_ARCHIVE')

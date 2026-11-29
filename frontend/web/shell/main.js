@@ -21,11 +21,23 @@ const openingSplash = mountOpeningSplash({ doc: document });
 const overview = mountOverview(root);
 const stopMotionSystem = mountMotionSystem(root);
 addEventListener('pagehide', () => { openingSplash?.dispose?.(); stopMotionSystem?.(); overview.dispose(); }, {once:true});
+const TOAST_COOLDOWN_MS = 2500;
 function toast(text) {
   let el = document.querySelector('#shell-status');
-  if (!el) { el = document.createElement('div'); el.id = 'shell-status'; el.className = 'toast'; el.setAttribute('role', 'status'); document.body.append(el); }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'shell-status';
+    el.className = 'toast';
+    document.body.append(el);
+  }
+  el.setAttribute('role', 'status');
+  el.setAttribute('aria-live', 'polite');
   const clean = sanitizeUserText(text, '');
-  el.textContent = clean || mapUserError(text, { lang: language(document), fallbackZh: '当前功能暂未连接或尚未就绪，请稍后再试。', fallbackEn: 'This feature is not connected or ready yet. Please try again later.' });
+  const msg = clean || mapUserError(text, { lang: language(document), fallbackZh: '当前功能暂未连接或尚未就绪，请稍后再试。', fallbackEn: 'This feature is not connected or ready yet. Please try again later.' });
+  const now = Date.now();
+  if (el._lastToast && el._lastToast.msg === msg && (now - el._lastToast.at) < TOAST_COOLDOWN_MS) return;
+  el._lastToast = { msg, at: now };
+  el.textContent = msg;
   el.classList.add('on'); clearTimeout(el._timer);
   el._timer = setTimeout(() => el.classList.remove('on'), 4500);
 }

@@ -23,6 +23,7 @@ try {
   const res=validateCommercePaymentBlock(req.commerce_block||req.block||{}, {
    secretKey:req.secret_key||req.secretKey,
    hostOrders:req.host_orders||req.hostOrders,
+   allowStaticSchemaOnly: Boolean(req.allow_static_schema_only ?? req.allowStaticSchemaOnly),
   });
   console.log(JSON.stringify({
    valid:res.valid,

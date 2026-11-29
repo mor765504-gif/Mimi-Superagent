@@ -3757,3 +3757,153 @@ body {
   border-style: dashed;
   border-color: var(--bad-border);
 }
+
+/* ==========================================================================
+   9. VNext18 UX04: Ergonomics, Touch Hit-Targets, Focus Rings & Dynamic Type
+   ========================================================================== */
+.roster-foot,
+.rs-controls-capsule,
+.rs-ctrl-glass {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.rs-controls-capsule {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 1024px) {
+  .ic,
+  .bar button,
+  .send,
+  .comp .add,
+  .comp .round,
+  .comp .round.send,
+  .comp .round.recb,
+  .comp .round.stop-gen,
+  .rs-ctrl-primary,
+  .rs-ctrl-glass button,
+  .rs-ctrl-btn,
+  .head .solo.l,
+  .head .tools .pbtn,
+  .head .cap-trigger,
+  .brand .ghost,
+  .brand .overview-entry,
+  .roster-foot button.iconbtn,
+  .bub.mb .macts button,
+  .helper-mode-btn,
+  .v18-choice-btn,
+  .v18-about-link,
+  .decide button,
+  .three button,
+  .gu-btn,
+  .mini,
+  .t-head button,
+  .t-foot button,
+  .mimi-overview button:not(.lk),
+  .cap-center button,
+  .today button:not(.lk):not(.item):not(.step):not(.trow):not(.wrow),
+  .workspace-recovery button,
+  .authority-stale button {
+    min-width: 44px;
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+
+  .rs-ctrl-primary {
+    height: auto;
+    padding: 6px 12px;
+  }
+
+  .rs-ctrl-glass button,
+  .rs-ctrl-btn {
+    height: auto;
+    padding: 6px 8px;
+  }
+
+  .head .solo.l,
+  .head .tools .pbtn {
+    width: auto;
+    min-width: 44px;
+    height: auto;
+    min-height: 44px;
+    padding: 6px 10px;
+  }
+
+  .head .cap-trigger {
+    height: auto;
+    min-height: 44px;
+    padding: 6px 12px;
+  }
+
+  .brand .ghost,
+  .brand .overview-entry {
+    width: auto;
+    min-width: 44px;
+    height: auto;
+    min-height: 44px;
+  }
+
+  .composer {
+    padding-bottom: max(10px, calc(10px + env(safe-area-inset-bottom, 0px)));
+  }
+}
+
+@media (min-width: 1025px) {
+  .ic,
+  .bar button,
+  .iconbtn,
+  .ghost,
+  .brand .ghost,
+  .brand .overview-entry,
+  .rs-pin-act,
+  .rs-ctrl-btn,
+  .rs-ctrl-glass button,
+  .rs-onboard-dismiss,
+  .bub.mb .macts button,
+  .comp .add,
+  .comp .round,
+  .head .tools .pbtn,
+  .attach .chip button {
+    min-width: 28px;
+    min-height: 28px;
+  }
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible,
+.ic:focus-visible,
+.bar button:focus-visible,
+.send:focus-visible,
+.rs-ctrl-primary:focus-visible,
+.rs-ctrl-glass button:focus-visible,
+.gu :is(button, input, textarea, select):focus-visible,
+.gu-tabs button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.rs-tile,
+.rs-nav,
+.rs-ctrl-primary,
+.decide button,
+.three button,
+.gu-btn,
+.t-foot button,
+.v18-choice-btn,
+.v18-about-link,
+.helper-mode-btn,
+.cap-presets button,
+.cap-section-tab,
+.mimi-overview button,
+.welcome-actions button {
+  height: auto;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}

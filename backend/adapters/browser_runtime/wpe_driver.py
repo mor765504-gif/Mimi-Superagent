@@ -6,6 +6,7 @@ from copy import deepcopy
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import shlex
 import struct
@@ -25,6 +26,14 @@ from .perception import PerceptionSnapshot, normalize_atspi_tree
 WPE_ENGINE_FAMILY = 'wpe-webkit'
 WPE_TARGET_SERIES = '2.54.x'
 SUPPORTED_WPE_PLATFORMS = frozenset({'wayland', 'headless'})
+
+
+def _is_production_wpe_mode(*, production: bool | None = None, require_real_backend: bool = False) -> bool:
+    if production is False and not require_real_backend:
+        return False
+    if bool(production) or bool(require_real_backend):
+        return True
+    return os.environ.get('MIMI_PRODUCTION', '').strip().lower() in {'1', 'true', 'yes', 'on'}
 
 
 def _png_bytes(width: int = 16, height: int = 16, rgb: tuple[int, int, int] = (24, 96, 180)) -> bytes:
@@ -203,6 +212,9 @@ class LimaWPEBackend:
         probe_bin: str = '/usr/local/bin/mimi-wpe-probe',
         limactl_bin: str = 'limactl',
         runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+        input_runner: Callable[..., Any] | None = None,
+        production: bool | None = None,
+        require_real_backend: bool = False,
     ) -> None:
         self.instance_name = instance_name
         self.rootfs_path = rootfs_path
@@ -216,6 +228,9 @@ class LimaWPEBackend:
             timeout=timeout,
             check=False,
         ))
+        self._input_runner = input_runner
+        self._production = production
+        self._require_real_backend = bool(require_real_backend)
         self._url = 'about:blank'
         self._title = 'Mimi Browser (WPE)'
         self._viewport = {'width': 1280, 'height': 800}
@@ -276,16 +291,26 @@ class LimaWPEBackend:
         }
 
     async def navigate(self, url: str) -> dict[str, Any]:
-        self._url = url
-        cmd = (
-            f'if [ -x {shlex.quote(self.rootfs_path + self.probe_bin)} ]; then '
-            f'sudo chroot {shlex.quote(self.rootfs_path)} {shlex.quote(self.probe_bin)} --url {shlex.quote(url)}; '
-            'else echo "{}"; fi'
-        )
+        prod = _is_production_wpe_mode(production=self._production, require_real_backend=self._require_real_backend)
+        if prod:
+            cmd = (
+                f'if [ -x {shlex.quote(self.rootfs_path + self.probe_bin)} ]; then '
+                f'sudo chroot {shlex.quote(self.rootfs_path)} {shlex.quote(self.probe_bin)} --url {shlex.quote(url)}; '
+                'else echo "__MIMI_WPE_PROBE_MISSING__"; exit 127; fi'
+            )
+        else:
+            cmd = (
+                f'if [ -x {shlex.quote(self.rootfs_path + self.probe_bin)} ]; then '
+                f'sudo chroot {shlex.quote(self.rootfs_path)} {shlex.quote(self.probe_bin)} --url {shlex.quote(url)}; '
+                'else echo "{}"; fi'
+            )
         proc = await asyncio.to_thread(self._guest_exec, cmd, timeout=25.0)
+        if prod and '__MIMI_WPE_PROBE_MISSING__' in (proc.stdout or ''):
+            raise RuntimeError('backend_unavailable_fail_closed')
         if proc.returncode != 0:
             raise EnvironmentTransportError(503, 'WPE_NAVIGATE_FAILED', proc.stderr.strip() or 'guest navigate failed')
         payload = json.loads((proc.stdout or '{}').strip() or '{}')
+        self._url = str(payload.get('url') or url)
         self._title = str(payload.get('title') or self._title)
         self._last_elements = list(payload.get('elements') or [])
         self._window_id += 1
@@ -312,17 +337,29 @@ class LimaWPEBackend:
             'elements': deepcopy(self._last_elements),
         }
 
+    async def _run_input_action(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if self._input_runner is not None:
+            res = self._input_runner(action, payload)
+            if asyncio.iscoroutine(res) or hasattr(res, '__await__'):
+                res = await res
+            if not isinstance(res, Mapping):
+                raise RuntimeError('backend_unavailable_fail_closed')
+            return dict(res)
+        if _is_production_wpe_mode(production=self._production, require_real_backend=self._require_real_backend):
+            raise RuntimeError('backend_unavailable_fail_closed')
+        return payload
+
     async def click(self, x: float, y: float) -> dict[str, Any]:
-        return {'clicked': [x, y]}
+        return await self._run_input_action('click', {'clicked': [x, y]})
 
     async def key(self, key: str) -> dict[str, Any]:
-        return {'key': key}
+        return await self._run_input_action('key', {'key': key})
 
     async def type_text(self, text: str) -> dict[str, Any]:
-        return {'typed_len': len(text)}
+        return await self._run_input_action('type_text', {'typed_len': len(text)})
 
     async def scroll(self, dx: int, dy: int) -> dict[str, Any]:
-        return {'dx': dx, 'dy': dy}
+        return await self._run_input_action('scroll', {'dx': dx, 'dy': dy})
 
     async def current_url(self) -> str:
         return self._url
@@ -349,9 +386,14 @@ class WPEBrowserTransport:
         backend: WPEBackendProtocol | None = None,
         wpe_platform: str = 'wayland',
         fetch_download_fn: Callable[..., Awaitable[bytes] | bytes] | None = None,
+        production: bool | None = None,
+        require_real_backend: bool = False,
     ) -> None:
         if wpe_platform not in SUPPORTED_WPE_PLATFORMS:
             raise ValueError(f'unsupported wpe_platform: {wpe_platform!r}')
+        if _is_production_wpe_mode(production=production, require_real_backend=require_real_backend):
+            if backend is None or isinstance(backend, InMemoryWPEBackend):
+                raise RuntimeError('backend_unavailable_fail_closed')
         self.wpe_platform = wpe_platform
         self._backend = backend or InMemoryWPEBackend(wpe_platform=wpe_platform)
         self._fetch_download_fn = fetch_download_fn
@@ -478,6 +520,8 @@ class WPENativeDriver:
         viewport: dict[str, int] | None = None,
         wpe_platform: str = 'wayland',
         cdp_url: str | None = None,
+        production: bool | None = None,
+        require_real_backend: bool = False,
     ) -> None:
         if cdp_url:
             raise EnvironmentTransportError(
@@ -485,6 +529,12 @@ class WPENativeDriver:
                 'CDP_SHIM_FORBIDDEN',
                 'WPENativeDriver forbids Chromium/CDP shims',
             )
+        if _is_production_wpe_mode(production=production, require_real_backend=require_real_backend):
+            if transport is not None:
+                if isinstance(getattr(transport, '_backend', None), InMemoryWPEBackend):
+                    raise RuntimeError('backend_unavailable_fail_closed')
+            elif backend is None or isinstance(backend, InMemoryWPEBackend):
+                raise RuntimeError('backend_unavailable_fail_closed')
         self.environment: BrowserEnvironmentBinding | None = None
         if environment is not None:
             self.environment = validate_environment_binding(
@@ -502,7 +552,12 @@ class WPENativeDriver:
         else:
             self.downloads_dir = None
         self.viewport = dict(viewport or {'width': 1280, 'height': 800})
-        self._transport = transport or WPEBrowserTransport(backend=backend, wpe_platform=wpe_platform)
+        self._transport = transport or WPEBrowserTransport(
+            backend=backend,
+            wpe_platform=wpe_platform,
+            production=production,
+            require_real_backend=require_real_backend,
+        )
         self._backend = self._transport._backend
         self._prepared: dict[str, Any] | None = None
         self._instance_ref: str | None = None

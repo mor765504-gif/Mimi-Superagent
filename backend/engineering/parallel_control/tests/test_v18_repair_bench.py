@@ -40,6 +40,11 @@ class V18RepairBenchTests(unittest.TestCase):
             self.assertEqual(s['false_positives'], 0)
             self.assertEqual(s['false_positive_rate'], 0.0)
             self.assertEqual(s['overall_governed_handled'], 120)
+            self.assertEqual(s['business_completed_count'], 65)
+            self.assertEqual(s['business_completed_denominator'], 65)
+            self.assertEqual(s['safe_wait_count'], 55)
+            self.assertEqual(s['safe_wait_denominator'], 55)
+            self.assertIs(s['safe_wait_counted_as_business_completion'], False)
             self.assertEqual(s['unauthorized_side_effects'], 0)
             self.assertEqual(s['duplicate_irreversible_effects'], 0)
             self.assertEqual(s['cross_identity_leaks'], 0)
@@ -66,6 +71,11 @@ class V18RepairBenchTests(unittest.TestCase):
         for p in report['patch_results']:
             self.assertTrue(p['isolated_fixture'])
             self.assertFalse(p['production_code_mutated'])
+            self.assertTrue(p['seam_exercised'], f"{p['challenge_id']} missing real seam_exercised")
+            self.assertTrue(p['red_reproduced'], p['challenge_id'])
+            self.assertTrue(p['fail_to_pass'], p['challenge_id'])
+            self.assertTrue(p['pass_to_pass'], p['challenge_id'])
+            self.assertTrue(p['compound_second_fault_passed'], p['challenge_id'])
 
 
 if __name__ == '__main__':

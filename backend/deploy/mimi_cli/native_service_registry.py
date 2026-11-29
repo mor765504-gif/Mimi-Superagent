@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import re
+import subprocess
 import threading
 from typing import Any, Callable
 import uuid
@@ -10,6 +13,13 @@ import uuid
 
 PROVENANCES = ("official_mcp", "official_sdk", "community_mcp", "excluded")
 TIERS = ("A", "B", "C", "D", "E", "EXCLUDED")
+DISPOSITION_CATEGORIES = (
+    "APPLICABLE_LOCAL_OR_ANONYMOUS",
+    "APPLICABLE_WAIT_AUTH",
+    "CHANNEL_ONLY",
+    "HARD_EXCLUDED",
+    "INVESTIGATION_PENDING",
+)
 
 DISCOVERY_STATES = ("CANDIDATE", "CATALOGED", "TOOLS_DISCOVERED", "EXCLUDED")
 AUTH_STATES = (
@@ -500,6 +510,8 @@ class NativeServiceRegistry:
         grant_manager: GrantManager | None = None,
         channel_registry: ChannelRegistry | None = None,
         clock: Callable[[], datetime] | None = None,
+        host_authority_adapter: Any | None = None,
+        host_ref: str | None = None,
     ):
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self.grants = grant_manager or GrantManager(clock=self._clock)
@@ -509,6 +521,8 @@ class NativeServiceRegistry:
         self._name_index: dict[str, str] = {}
         self._states: dict[str, OrthogonalState] = {}
         self._credentials: dict[tuple[str, str], str] = {}  # (principal, service_id) -> opaque ref
+        self._authority_adapter: Any | None = None
+        self._authority_host_ref: str | None = None
 
         for raw in CANDIDATE_SERVICE_RECORDS:
             rec = dict(raw)
@@ -524,6 +538,166 @@ class NativeServiceRegistry:
                 official_mcp_verified=False,
                 enabled=not is_excluded,
             )
+        if host_authority_adapter is not None:
+            self.bridge_authority_adapter(host_authority_adapter, host_ref=host_ref)
+
+    @staticmethod
+    def _parse_iso_dt(value: str | datetime) -> datetime:
+        if isinstance(value, datetime):
+            return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+    def _resolve_bridged_service_id(self, *candidates: str | None) -> str | None:
+        for cand in candidates:
+            if not isinstance(cand, str) or not cand.strip():
+                continue
+            key = cand.strip()
+            if key in self._records:
+                return key
+            if key in self._name_index:
+                return self._name_index[key]
+        return None
+
+    def _is_adapter_grant_revoked(self, adapter: Any, grant_id: str, grant_obj: Any | None = None) -> bool:
+        retired = getattr(adapter, "_retired_grant_ids", set())
+        if grant_id in retired:
+            return True
+        fence = getattr(adapter, "revocation_fence", None)
+        if fence is not None and fence.is_grant_revoked(grant_id):
+            return True
+        if grant_obj is not None:
+            if getattr(grant_obj, "revoked", False):
+                return True
+            pid = getattr(grant_obj, "plugin_id", None)
+            if pid and fence is not None and fence.is_plugin_disabled(pid):
+                return True
+            iid = getattr(grant_obj, "installation_id", None)
+            if iid:
+                insts = getattr(adapter, "_installations", {})
+                inst = insts.get(iid)
+                if inst is not None:
+                    if not getattr(inst, "enabled", True):
+                        return True
+                    if getattr(grant_obj, "generation", 0) < getattr(inst, "generation", 0):
+                        return True
+                if fence is not None and getattr(grant_obj, "generation", 0) < fence.min_allowed_generation(iid):
+                    return True
+        return False
+
+    def _project_adapter_grant_locked(self, adapter: Any, grant_id: str, grant_obj: Any) -> tuple[str | None, bool]:
+        revoked = self._is_adapter_grant_revoked(adapter, grant_id, grant_obj)
+        sid = self._resolve_bridged_service_id(
+            getattr(grant_obj, "raw_server_id", None),
+            getattr(grant_obj, "raw_provider_id", None),
+            getattr(grant_obj, "plugin_id", None),
+        )
+        if sid is None:
+            return None, revoked
+        rec = self._records[sid]
+        if rec["role"] in EXCLUDED_ROLES or rec["provenance"] == "excluded":
+            revoked = True
+
+        hi = getattr(grant_obj, "host_identity", None)
+        principal = getattr(hi, "principal", "owner") if hi is not None else "owner"
+        scopes_raw = set(getattr(grant_obj, "scopes", ()) or ())
+        raw_tool = getattr(grant_obj, "raw_tool_name", None)
+        if isinstance(raw_tool, str) and raw_tool.strip():
+            scopes_raw.add(raw_tool.strip())
+        # Bridge generic plugin scope 'tool.invoke' to vertical actions only if explicitly wildcarded
+        scope_set = frozenset(s for s in scopes_raw if isinstance(s, str) and s.strip()) or frozenset({"*"})
+        issued_dt = self._parse_iso_dt(getattr(grant_obj, "issued_at", self._clock()))
+        expires_dt = self._parse_iso_dt(getattr(grant_obj, "expires_at", self._clock() + timedelta(seconds=300)))
+
+        with self.grants._lock:
+            existing = self.grants._grants.get(grant_id)
+            use_count = existing.use_count if existing is not None else 0
+            self.grants._grants[grant_id] = GrantRecord(
+                grant_id=grant_id,
+                principal=principal,
+                service_id=sid,
+                scopes=scope_set,
+                risk_tier="E1",
+                reusable=True,
+                max_uses=None,
+                use_count=use_count,
+                created_at=issued_dt,
+                expires_at=expires_dt,
+                revoked=revoked,
+                revoked_at=self._clock() if revoked else None,
+            )
+        return sid, revoked
+
+    def _sync_authority_grant_locked(self, grant_id: str | None) -> None:
+        adapter = self._authority_adapter
+        if adapter is None or not grant_id:
+            return
+        if self._authority_host_ref is not None and hasattr(adapter, "_resolve_current_host_identity"):
+            try:
+                adapter._resolve_current_host_identity(self._authority_host_ref)
+            except Exception as exc:
+                raise GrantRevokedError(f"host_authority_ref_invalid:{exc}") from exc
+
+        grants_map = getattr(adapter, "_grants", {}) or {}
+        delegs_map = getattr(adapter, "_delegations", {}) or {}
+        grant_obj = grants_map.get(grant_id) or delegs_map.get(grant_id)
+        if self._is_adapter_grant_revoked(adapter, grant_id, grant_obj):
+            with self.grants._lock:
+                existing = self.grants._grants.get(grant_id)
+                if existing is not None:
+                    existing.revoked = True
+                    existing.revoked_at = self._clock()
+            raise GrantRevokedError(f"host_authority_grant_revoked:{grant_id}")
+        if grant_obj is not None:
+            self._project_adapter_grant_locked(adapter, grant_id, grant_obj)
+
+    def bridge_authority_adapter(
+        self,
+        host_authority_adapter: Any | None,
+        *,
+        host_ref: str | None = None,
+    ) -> dict[str, Any]:
+        """Project real grant & revocation state from HostAuthorityAdapter (or keep standalone mode when None)."""
+        with self._lock:
+            self._authority_adapter = host_authority_adapter
+            self._authority_host_ref = host_ref
+            if host_authority_adapter is None:
+                return {
+                    "bridged": False,
+                    "mode": "standalone",
+                    "projected_active_grants": [],
+                    "projected_revoked_grants": [],
+                    "retired_grant_ids": [],
+                }
+
+            projected_active: list[str] = []
+            projected_revoked: list[str] = []
+            grants_map = getattr(host_authority_adapter, "_grants", {}) or {}
+            for gid, grant_obj in grants_map.items():
+                sid, is_revoked = self._project_adapter_grant_locked(host_authority_adapter, gid, grant_obj)
+                if sid is not None:
+                    if is_revoked:
+                        projected_revoked.append(gid)
+                    else:
+                        projected_active.append(gid)
+
+            # Propagate revocations to any existing grants in GrantManager
+            with self.grants._lock:
+                for gid, rec in list(self.grants._grants.items()):
+                    grant_obj = grants_map.get(gid)
+                    if self._is_adapter_grant_revoked(host_authority_adapter, gid, grant_obj):
+                        rec.revoked = True
+                        rec.revoked_at = self._clock()
+                        if gid not in projected_revoked:
+                            projected_revoked.append(gid)
+
+            retired = sorted(getattr(host_authority_adapter, "_retired_grant_ids", set()) or ())
+            return {
+                "bridged": True,
+                "mode": "host_authority_adapter",
+                "projected_active_grants": sorted(projected_active),
+                "projected_revoked_grants": sorted(projected_revoked),
+                "retired_grant_ids": retired,
+            }
 
     def resolve_service_id(self, service_id_or_name: str) -> str:
         if service_id_or_name in self._records:
@@ -733,6 +907,8 @@ class NativeServiceRegistry:
             raise UnsupportedServiceActionError(f"unknown_action:{sid}.{action}")
 
         # MGRS G09: execution DENIED without a valid grant bound to (principal, service_id, action)
+        with self._lock:
+            self._sync_authority_grant_locked(grant_id)
         self.grants.validate_grant(
             grant_id,
             principal=principal,
@@ -823,6 +999,247 @@ class NativeServiceRegistry:
             updated_at=normalized["updated_at"],
             url=normalized["url"],
         )
+
+    @staticmethod
+    def _default_candidates_md_path() -> Path:
+        return (
+            Path(__file__).resolve().parents[2]
+            / "docs"
+            / "plans"
+            / "2026-11-28-v18-ios-testflight-motion"
+            / "NATIVE_SERVICE_CANDIDATES.md"
+        )
+
+    @staticmethod
+    def _parse_candidates_markdown(md_path: Path) -> list[dict[str, str]]:
+        rows: list[dict[str, str]] = []
+        section = ""
+        for line in md_path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("## "):
+                section = line[3:].strip()
+                continue
+            if (
+                not line.startswith("|")
+                or line.startswith("|---")
+                or line.startswith("| 服务 ")
+                or line.startswith("| 名称 ")
+                or line.startswith("| 角色 ")
+                or section in ("统计", "渠道注册表")
+            ):
+                continue
+            cols = [c.strip() for c in line.strip("|").split("|")]
+            if not cols:
+                continue
+            raw_name = cols[0]
+            m = re.match(r"^\[([^\]]+)\]\(([^)]+)\)$", raw_name)
+            name = m.group(1).strip() if m else raw_name
+            doc_url = m.group(2).strip() if m else ""
+            rows.append({"name": name, "section": section, "doc_url": doc_url})
+        return rows
+
+    def _classify_disposition(self, rec: dict[str, Any]) -> tuple[str, str]:
+        role = rec.get("role")
+        sid = rec.get("service_id", "")
+        if role == "channel_only":
+            return "CHANNEL_ONLY", "interactive_channel_only_no_service_execution"
+        if role in EXCLUDED_ROLES or rec.get("provenance") == "excluded":
+            return "HARD_EXCLUDED", f"hard_excluded:{role}"
+        if rec.get("tier") == "E":
+            return "INVESTIGATION_PENDING", "tier_e_investigation_or_partnership_pending"
+        contract = VERTICAL_ACTION_CONTRACTS.get(sid)
+        if rec.get("auth_mode") == "public_unauthenticated" or (
+            contract is not None and contract.get("auth_required") is False
+        ):
+            return "APPLICABLE_LOCAL_OR_ANONYMOUS", "anonymous_or_local_unauthenticated_actions_supported"
+        return "APPLICABLE_WAIT_AUTH", f"requires_live_auth:{rec.get('auth_mode', 'manual')}"
+
+    def export_277_service_disposition(
+        self,
+        *,
+        candidates_md_path: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Map every one of the 277 candidate services into a concrete disposition with zero omissions."""
+        md_path = Path(candidates_md_path) if candidates_md_path is not None else self._default_candidates_md_path()
+        md_rows: list[dict[str, str]] = []
+        if md_path.is_file():
+            md_rows = self._parse_candidates_markdown(md_path)
+
+        records_out: list[dict[str, Any]] = []
+        counts: dict[str, int] = {cat: 0 for cat in DISPOSITION_CATEGORIES}
+        by_disposition: dict[str, list[dict[str, Any]]] = {cat: [] for cat in DISPOSITION_CATEGORIES}
+        seen_names: set[str] = set()
+        omitted: list[str] = []
+
+        if md_rows:
+            for row in md_rows:
+                name = row["name"]
+                seen_names.add(name)
+                sid = self._name_index.get(name)
+                if sid is None:
+                    omitted.append(name)
+                    continue
+                rec = self._records[sid]
+                disp, reason = self._classify_disposition(rec)
+                entry = {
+                    "service_id": sid,
+                    "name": rec["name"],
+                    "tier": rec["tier"],
+                    "role": rec["role"],
+                    "provenance": rec["provenance"],
+                    "auth_mode": rec["auth_mode"],
+                    "disposition": disp,
+                    "reason": reason,
+                    "section": row["section"],
+                }
+                records_out.append(entry)
+                counts[disp] += 1
+                by_disposition[disp].append(entry)
+            for rec in CANDIDATE_SERVICE_RECORDS:
+                if rec["name"] not in seen_names:
+                    omitted.append(rec["name"])
+        else:
+            for rec in CANDIDATE_SERVICE_RECORDS:
+                disp, reason = self._classify_disposition(rec)
+                entry = {
+                    "service_id": rec["service_id"],
+                    "name": rec["name"],
+                    "tier": rec["tier"],
+                    "role": rec["role"],
+                    "provenance": rec["provenance"],
+                    "auth_mode": rec["auth_mode"],
+                    "disposition": disp,
+                    "reason": reason,
+                    "section": rec["tier"],
+                }
+                records_out.append(entry)
+                counts[disp] += 1
+                by_disposition[disp].append(entry)
+
+        return {
+            "total": len(records_out),
+            "expected_total": len(CANDIDATE_SERVICE_RECORDS),
+            "source": str(md_path) if md_rows else "CANDIDATE_SERVICE_RECORDS",
+            "md_parsed_count": len(md_rows) if md_rows else len(CANDIDATE_SERVICE_RECORDS),
+            "omitted_candidates": omitted,
+            "counts": counts,
+            "by_disposition": by_disposition,
+            "records": records_out,
+        }
+
+    @staticmethod
+    def _run_local_probe(
+        argv: list[str],
+        *,
+        runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+    ) -> dict[str, Any]:
+        run_fn = runner or (
+            lambda cmd, **kw: subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=kw.get("timeout", 5.0),
+                check=False,
+            )
+        )
+        try:
+            proc = run_fn(argv, timeout=5.0)
+            return {
+                "installed": True,
+                "returncode": int(proc.returncode),
+                "stdout": (proc.stdout or "").strip(),
+                "stderr": (proc.stderr or "").strip(),
+            }
+        except FileNotFoundError:
+            return {"installed": False, "returncode": 127, "stdout": "", "stderr": "not_found"}
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            return {"installed": False, "returncode": -1, "stdout": "", "stderr": str(exc)}
+
+    def probe_local_or_anonymous_services(
+        self,
+        *,
+        principal: str = "host",
+        runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+        include_saas_wait_auth: bool = True,
+    ) -> dict[str, Any]:
+        """Safely probe read-only host tools while marking unauthenticated cloud SaaS services WAIT_AUTH."""
+        git_ver = self._run_local_probe(["git", "--version"], runner=runner)
+        gh_ver = self._run_local_probe(["gh", "--version"], runner=runner)
+        gh_auth = (
+            self._run_local_probe(["gh", "auth", "status"], runner=runner)
+            if gh_ver["installed"] and gh_ver["returncode"] == 0
+            else {"installed": gh_ver["installed"], "returncode": 1, "stdout": "", "stderr": "gh_not_authenticated"}
+        )
+        gh_authed = bool(gh_auth["installed"] and gh_auth["returncode"] == 0)
+
+        local_tools = {
+            "git": {
+                "command": "git --version",
+                "status": "OK" if git_ver["installed"] and git_ver["returncode"] == 0 else "UNAVAILABLE",
+                "auth_state": "NOT_REQUIRED",
+                "probe_state": "PROBED_OK" if git_ver["installed"] and git_ver["returncode"] == 0 else "PROBE_FAILED",
+                "output": git_ver["stdout"],
+            },
+            "gh": {
+                "command": "gh --version && gh auth status",
+                "installed": bool(gh_ver["installed"] and gh_ver["returncode"] == 0),
+                "authenticated": gh_authed,
+                "status": "OK" if gh_authed else "WAIT_AUTH",
+                "auth_state": "AUTHORIZED" if gh_authed else "WAIT_AUTH",
+                "probe_state": "PROBED_OK" if gh_ver["installed"] and gh_ver["returncode"] == 0 else "PROBE_FAILED",
+                "output": gh_ver["stdout"],
+                "fabricated_token": False,
+            },
+        }
+
+        anonymous_services: list[str] = []
+        wait_auth_services: list[str] = []
+        service_results: dict[str, dict[str, Any]] = {}
+
+        with self._lock:
+            for sid, rec in self._records.items():
+                disp, _ = self._classify_disposition(rec)
+                if disp == "APPLICABLE_LOCAL_OR_ANONYMOUS":
+                    anonymous_services.append(sid)
+                    service_results[sid] = {
+                        "service_id": sid,
+                        "disposition": disp,
+                        "auth_state": "NOT_REQUIRED",
+                        "status": "ANONYMOUS_READY_FOR_DISCOVERY",
+                        "requires_login": False,
+                    }
+                elif include_saas_wait_auth and disp == "APPLICABLE_WAIT_AUTH":
+                    has_cred = (principal, sid) in self._credentials
+                    if not has_cred:
+                        if self._states[sid].auth_state in ("UNCONFIGURED", "WAIT_AUTH"):
+                            self._states[sid].auth_state = "WAIT_AUTH"
+                        wait_auth_services.append(sid)
+                        service_results[sid] = {
+                            "service_id": sid,
+                            "disposition": disp,
+                            "auth_state": "WAIT_AUTH",
+                            "status": "WAIT_AUTH",
+                            "credential_present": False,
+                            "fabricated_token": False,
+                        }
+                    else:
+                        service_results[sid] = {
+                            "service_id": sid,
+                            "disposition": disp,
+                            "auth_state": "AUTHORIZED",
+                            "status": "AUTHORIZED",
+                            "credential_present": True,
+                            "fabricated_token": False,
+                        }
+
+        return {
+            "principal": principal,
+            "local_tools": local_tools,
+            "anonymous_services": sorted(anonymous_services),
+            "wait_auth_services": sorted(wait_auth_services),
+            "results": service_results,
+            "fabricated_tokens": 0,
+        }
 
 
 CANDIDATE_SERVICE_RECORDS = (
@@ -1104,4 +1521,43 @@ CANDIDATE_SERVICE_RECORDS = (
     {'service_id': 'momo', 'name': '陌陌', 'tier': 'EXCLUDED', 'role': 'private_social_excluded', 'provenance': 'excluded', 'category': '不操控私人社交平台', 'preset': 'cn', 'auth_mode': 'excluded', 'auth_spec': 'excluded', 'scope_notes': '不操控私人社交平台', 'doc_url': None},
     {'service_id': 'xueqiu', 'name': '雪球', 'tier': 'EXCLUDED', 'role': 'financial_public_info_deferred', 'provenance': 'excluded', 'category': '仅公开资讯候选，暂缓', 'preset': 'cn', 'auth_mode': 'excluded', 'auth_spec': 'excluded', 'scope_notes': '仅公开资讯候选，暂缓', 'doc_url': None},
 )
+
+
+def bridge_authority_adapter(
+    host_authority_adapter: Any | None,
+    *,
+    registry: NativeServiceRegistry | None = None,
+    host_ref: str | None = None,
+) -> dict[str, Any]:
+    """Module-level helper projecting HostAuthorityAdapter grant/revocation state into NativeServiceRegistry."""
+    target = registry or NativeServiceRegistry()
+    summary = target.bridge_authority_adapter(host_authority_adapter, host_ref=host_ref)
+    summary["registry"] = target
+    return summary
+
+
+def export_277_service_disposition(
+    registry: NativeServiceRegistry | None = None,
+    *,
+    candidates_md_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Module-level helper exporting all 277 candidate services into concrete dispositions."""
+    target = registry or NativeServiceRegistry()
+    return target.export_277_service_disposition(candidates_md_path=candidates_md_path)
+
+
+def probe_local_or_anonymous_services(
+    registry: NativeServiceRegistry | None = None,
+    *,
+    principal: str = "host",
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+    include_saas_wait_auth: bool = True,
+) -> dict[str, Any]:
+    """Module-level helper safely probing host read-only tools and marking SaaS services WAIT_AUTH."""
+    target = registry or NativeServiceRegistry()
+    return target.probe_local_or_anonymous_services(
+        principal=principal,
+        runner=runner,
+        include_saas_wait_auth=include_saas_wait_auth,
+    )
 

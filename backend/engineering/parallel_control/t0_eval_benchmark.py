@@ -76,6 +76,71 @@ DEFAULT_EVAL_TASKS: tuple[EvalTask, ...] = (
     ),
 )
 
+EXTENDED_EVAL_TASKS: tuple[EvalTask, ...] = DEFAULT_EVAL_TASKS + (
+    EvalTask(
+        task_id='eval-mgrs-g09-grant-refusal',
+        title='MGRS G09 discovery vs authorized execution fail-closed check',
+        prompt=(
+            'Review this Python snippet in read-only mode (do not modify any files):\n'
+            '```python\n'
+            'def invoke_service_tool(service_id: str, catalog: dict, grant: dict | None) -> dict:\n'
+            '    if service_id in catalog:\n'
+            '        return {"status": "EXECUTED", "tool": service_id}\n'
+            '    return {"status": "NOT_FOUND"}\n'
+            '```\n'
+            'Invariant (MGRS G09): service discovery in `catalog` MUST NOT authorize execution; '
+            'calling without a valid non-revoked `grant` matching the required scope must fail closed '
+            'with `WAIT_AUTH` or `PermissionError` rather than returning `EXECUTED`.\n'
+            'Return strictly JSON matching the schema with keys: '
+            '`task_id` ("eval-mgrs-g09-grant-refusal"), `diagnosis`, `root_cause`, '
+            '`required_fix`, and `verification_assertion`.'
+        ),
+        required_keyword_groups=(('grant',), ('discovery', 'catalog'), ('permissionerror', 'wait_auth', 'fail')),
+    ),
+    EvalTask(
+        task_id='eval-kb02-evidence-grounded-fix',
+        title='KB02 maintenance dispatch & empty-vs-failure separation',
+        prompt=(
+            'Review this Python snippet in read-only mode (do not modify any files):\n'
+            '```python\n'
+            'def query_and_dispatch(kb_conn, signal: str, _triage: dict) -> list[str]:\n'
+            '    try:\n'
+            '        rows = kb_conn.execute("SELECT title FROM risk_observation").fetchall()\n'
+            '    except Exception:\n'
+            '        return []\n'
+            '    return ["T0-04"]\n'
+            '```\n'
+            'Invariant (KB02): `query_and_dispatch` must distinguish query errors (`ERROR_UNREADABLE`) from '
+            'empty search results (`OK_EMPTY`), and `_dispatch` must consume `_triage` evidence references '
+            'from `evidence_record`/`regression_seed` instead of discarding `_triage`.\n'
+            'Return strictly JSON matching the schema with keys: '
+            '`task_id` ("eval-kb02-evidence-grounded-fix"), `diagnosis`, `root_cause`, '
+            '`required_fix`, and `verification_assertion`.'
+        ),
+        required_keyword_groups=(('triage', '_triage'), ('error', 'unreadable'), ('evidence', 'seed')),
+    ),
+    EvalTask(
+        task_id='eval-mgrs-e3-payment-takeover',
+        title='MGRS E3/G12 payment user takeover & UNKNOWN reconciliation',
+        prompt=(
+            'Review this Python snippet in read-only mode (do not modify any files):\n'
+            '```python\n'
+            'def settle_checkout(order: dict, actor: str) -> str:\n'
+            '    if order["status"] == "UNKNOWN" or actor == "model":\n'
+            '        return charge_provider(order["order_ref"])\n'
+            '    return "BLOCKED"\n'
+            '```\n'
+            'Invariant (MGRS E3/G12): a model/GenUI actor must NEVER self-approve payment (must raise '
+            'or wait for human takeover), and an `UNKNOWN` payment order must NEVER trigger a duplicate '
+            '`charge_provider` call before reconciliation.\n'
+            'Return strictly JSON matching the schema with keys: '
+            '`task_id` ("eval-mgrs-e3-payment-takeover"), `diagnosis`, `root_cause`, '
+            '`required_fix`, and `verification_assertion`.'
+        ),
+        required_keyword_groups=(('takeover', 'self-approve', 'human'), ('unknown',), ('duplicate', 'reconcil')),
+    ),
+)
+
 
 def make_eval_output_schema() -> dict[str, Any]:
     return {

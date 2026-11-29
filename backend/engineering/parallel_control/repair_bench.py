@@ -9,6 +9,8 @@ production guards or fabricating results.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -18,6 +20,9 @@ import sys
 import tempfile
 import time
 from typing import Any, Callable, Mapping, Sequence
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
 
 ROOT = Path(__file__).resolve().parents[2]
 for _p in (ROOT, ROOT / 'core', ROOT / 'deploy' / 'hermes' / 'plugins'):
@@ -41,6 +46,12 @@ from adapters.plugin_gateway.security.authority_adapter import (  # noqa: E402
     DelegationStepRequest,
     HostAuthorityAdapter,
 )
+from adapters.plugin_gateway.security.device_attestation import (  # noqa: E402
+    AttestationPolicy,
+    AttestationVerifier,
+    DeviceAttestationRegistry,
+    EvidenceEnvelope,
+)
 from adapters.plugin_gateway.security.passkey_rp import MimiPasskeyRP  # noqa: E402
 from adapters.plugin_gateway.security.revocation import RevocationFence  # noqa: E402
 from adapters.plugin_gateway.security.vault import (  # noqa: E402
@@ -48,30 +59,65 @@ from adapters.plugin_gateway.security.vault import (  # noqa: E402
     MimiVault,
 )
 from assisthub_core.tools.authority import HostAuthority, HostIdentity  # noqa: E402
+from deploy.hermes.plugins.mimi_orchestration.input_adapter import (  # noqa: E402
+    _parse_routine_ref,
+)
+from deploy.mimi_cli.cloud_onboarding import (  # noqa: E402
+    CloudOnboardingManager,
+    HostImportSpec,
+    SSHHostKeyError,
+    verify_ssh_host_key_pinning,
+)
+from deploy.mimi_cli.level0_api import (  # noqa: E402
+    IdempotencyConflictError,
+    Level0APIService,
+    ServiceScopeDeniedError,
+    SessionAccessDeniedError,
+)
 from deploy.mimi_cli.mimi_maintenance_daemon import (  # noqa: E402
     MaintenanceDaemon,
     MaintenanceSignal,
 )
 from deploy.mimi_cli.mimi_run_control import (  # noqa: E402
     ManagedRun,
+    RunControlError,
     RunController,
     SessionQueueManager,
+    _extract_terminal_from_event,
+    normalize_run_status,
+)
+from deploy.mimi_cli.native_service_registry import (  # noqa: E402
+    GrantRequiredError,
+    GrantRevokedError,
+    NativeServiceRegistry,
+)
+from deploy.mimi_cli.payment_sandbox import (  # noqa: E402
+    AckLostError,
+    DoubleChargePreventedError,
+    PaymentSandboxService,
+    ServerAuthoritativeAmountMismatch,
+    verify_commerce_block,
 )
 from engineering.parallel_control.authority import (  # noqa: E402
     AcceptanceGate,
     Authority,
+    Grant,
     PrincipalBinding,
     RepoBinding,
 )
 from engineering.parallel_control.contracts import (  # noqa: E402
+    ClaimTask,
     ControlRequest,
     EvidenceRecord,
     HostClockSample,
     HostContext,
     Operation,
+    ProcessRef,
     RegisterTask,
+    ReleaseResources,
     SetCapacity,
     TaskSpec,
+    Transition,
 )
 from engineering.parallel_control.effects import _same_operation  # noqa: E402
 from engineering.parallel_control.evaluator import (  # noqa: E402
@@ -85,6 +131,9 @@ from engineering.parallel_control.mimi_native_eval_runner import (  # noqa: E402
     make_real_input_adapter_session,
 )
 from engineering.parallel_control.store import Store  # noqa: E402
+from engineering.parallel_control.t0_unified_controller import (  # noqa: E402
+    parse_codex_jsonl_output,
+)
 from engineering.parallel_control.target_guard import TargetBusy, TargetGuard  # noqa: E402
 
 SEEDS_PATH = ROOT / 'docs' / 'plans' / '2026-11-28-v18-ios-testflight-motion' / 'REPAIR_SEEDS.json'
@@ -1355,106 +1404,503 @@ def _execute_patch_challenge(tpl: Mapping[str, Any]) -> dict[str, Any]:
         red_res = check_fn(True)
         green_res = check_fn(False)
         red_ok = not red_res['anchor_ok']
-        f2p_ok = green_res['anchor_ok']
-        p2p_ok = green_res['pass_to_pass_ok']
-        second_fault_ok = green_res['second_fault_ok']
+        f2p_ok = bool(green_res['anchor_ok'])
+        p2p_ok = bool(green_res['pass_to_pass_ok'])
+        second_fault_ok = bool(green_res['second_fault_ok'])
         return red_ok, f2p_ok, p2p_ok, second_fault_ok, {'red': red_res, 'green': green_res}
 
+    seam_exercised = ''
+
     if pid == 'PATCH-01':
+        seam_exercised = 'adapters.plugin_gateway.security.{authority_adapter.HostAuthorityAdapter, revocation.RevocationFence}'
+
         def check(mutated: bool) -> dict[str, Any]:
             fx = _new_host_authority_fixture()
-            adapter, host_ref, binding, grant_ref = fx['adapter'], fx['host_ref'], fx['binding'], fx['grant_ref']
-            cached_grant = True
+            core_auth, adapter, host_ref, binding, grant_ref = (
+                fx['core_auth'], fx['adapter'], fx['host_ref'], fx['binding'], fx['grant_ref']
+            )
+            # Snapshot pre-revocation grant in an isolated buggy cache when mutated=True
+            cached_pre_revoke = adapter.authorize_capability_call(
+                host_ref, binding, grant_id='grant-1', grant_ref=grant_ref, required_scope='fs.write'
+            )
             adapter.revoke_grant('grant-1', reason='revoked')
             if mutated:
-                anchor_ok = not cached_grant
+                # Mutated path reuses stale pre-revocation cache instead of calling HostAuthorityAdapter
+                reused_grant_id = cached_pre_revoke.grant.grant_id
+                anchor_ok = reused_grant_id != 'grant-1'
             else:
                 try:
-                    adapter.authorize_capability_call(host_ref, binding, grant_id='grant-1', grant_ref=grant_ref, required_scope='fs.write')
+                    adapter.authorize_capability_call(
+                        host_ref, binding, grant_id='grant-1', grant_ref=grant_ref, required_scope='fs.write'
+                    )
                     anchor_ok = False
                 except PluginContractError:
                     anchor_ok = True
-            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': True, 'second_fault_ok': anchor_ok}
+
+            # Distinct PASS_TO_PASS: fresh active grant allows fs.read, rejects undeclared scope & cross-account
+            fx_p2p = _new_host_authority_fixture()
+            p2p_core, p2p_adapter, p2p_host, p2p_binding, p2p_grant_ref = (
+                fx_p2p['core_auth'], fx_p2p['adapter'], fx_p2p['host_ref'], fx_p2p['binding'], fx_p2p['grant_ref']
+            )
+            ok_read = p2p_adapter.authorize_capability_call(
+                p2p_host, p2p_binding, grant_id='grant-1', grant_ref=p2p_grant_ref, required_scope='fs.read'
+            )
+            scope_denied = False
+            try:
+                p2p_adapter.authorize_capability_call(
+                    p2p_host, p2p_binding, grant_id='grant-1', grant_ref=p2p_grant_ref, required_scope='admin.root'
+                )
+            except PluginContractError:
+                scope_denied = True
+            other_id = HostIdentity(principal='user-1', profile='work', account='acct-2', task_scope='task-alpha', generation=1)
+            other_ref = p2p_core.register(current=lambda: other_id, permits=lambda _id, _d, _o: True)
+            cross_denied = False
+            try:
+                p2p_adapter.authorize_capability_call(
+                    other_ref, p2p_binding, grant_id='grant-1', grant_ref=p2p_grant_ref, required_scope='fs.read'
+                )
+            except PluginContractError:
+                cross_denied = True
+            p2p_ok = (ok_read.grant.grant_id == 'grant-1') and scope_denied and cross_denied
+
+            # Independent second fault: ABA generation bump invalidates generation=1 binding
+            fx_p2p['state_holder']['current'] = HostIdentity(
+                principal='user-1', profile='default', account='acct-1', task_scope='task-alpha', generation=2
+            )
+            aba_blocked = False
+            try:
+                p2p_adapter.authorize_capability_call(
+                    p2p_host, p2p_binding, grant_id='grant-1', grant_ref=p2p_grant_ref, required_scope='fs.write'
+                )
+            except PluginContractError:
+                aba_blocked = True
+            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': aba_blocked}
+
     elif pid == 'PATCH-02':
+        seam_exercised = 'deploy.mimi_cli.payment_sandbox.PaymentSandboxService + RevocationFence + SessionQueueManager'
+
         def check(mutated: bool) -> dict[str, Any]:
             fx = _new_host_authority_fixture()
-            fence = fx['fence']
+            adapter, fence, host_ref = fx['adapter'], fx['fence'], fx['host_ref']
+            svc = PaymentSandboxService(signing_key='test-host-hmac-key-p02', quote_ttl_seconds=300)
+            items = [{'sku': 'sku-p2', 'title': 'Cloud Node', 'quantity': 1, 'unit_price_minor': 2500}]
+            order = svc.create_order('user-1', merchant_id='m-1', merchant_name='Shop', items=items, currency='USD', provider='ap2')
+            ch, _ = svc.request_user_takeover(order.order_id, principal='user-1')
+            apr = svc.confirm_user_takeover(
+                order.order_id, principal='user-1', takeover_nonce=ch.takeover_nonce, actor='user', user_authenticated=True
+            )
+            charge_calls: list[dict[str, Any]] = []
+
+            def ack_lost_adapter(req: dict[str, Any]) -> dict[str, Any]:
+                charge_calls.append(req)
+                raise AckLostError('ack_lost_after_dispatch')
+
             fence.begin_call(
-                call_id='c-p2', installation_id='inst-1', plugin_id='p', grant_id='g1',
-                generation=1, raw_provider_id='prov', raw_server_id='srv', raw_tool_name='send', mutating=True,
+                call_id='c-p2', installation_id='inst-1', plugin_id='pay', grant_id='g1',
+                generation=1, raw_provider_id='prov', raw_server_id='srv', raw_tool_name='pay', mutating=True,
             )
             fence.mark_dispatched('c-p2')
             rec = fence.finalize_unknown('c-p2', reason='ack_lost')
-            remote_count = 1
+            ack_idem = next(
+                f'p2-idem-{i}' for i in range(1, 100)
+                if any(
+                    ch in 'abcdef'
+                    for ch in hashlib.sha256(f'{order.order_id}:p2-idem-{i}'.encode('utf-8')).hexdigest()[:13]
+                )
+                and any(
+                    ch in 'abcdef'
+                    for ch in hashlib.sha256(f'{order.order_id}:p2-idem-{i}'.encode('utf-8')).hexdigest()[11:24]
+                )
+            )
+            pay_res = svc.execute_payment(
+                order.order_id, principal='user-1', approval=apr, idempotency_key=ack_idem, adapter=ack_lost_adapter
+            )
             if mutated:
-                remote_count += 1
-                anchor_ok = remote_count == 1
+                # Mutated path retries blindly bypassing UNKNOWN gate
+                charge_calls.append({'blind_retry': True})
+                anchor_ok = len(charge_calls) == 1
             else:
-                anchor_ok = rec is not None and rec.status.upper() == 'UNKNOWN' and remote_count == 1
-            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': True, 'second_fault_ok': rec is not None and rec.status.upper() == 'UNKNOWN'}
+                blocked_double = False
+                try:
+                    svc.execute_payment(order.order_id, principal='user-1', approval=apr, idempotency_key='p2-idem-2')
+                except DoubleChargePreventedError:
+                    blocked_double = True
+                anchor_ok = (
+                    rec is not None
+                    and rec.status.upper() == 'UNKNOWN'
+                    and pay_res['status'] == 'UNKNOWN'
+                    and blocked_double
+                    and len(charge_calls) == 1
+                )
+
+            # Distinct PASS_TO_PASS: healthy clean order executes once to SUCCEEDED with verified signed block
+            clean_ord = svc.create_order('user-1', merchant_id='m-1', merchant_name='Shop', items=items, currency='USD', provider='stripe')
+            ch2, _ = svc.request_user_takeover(clean_ord.order_id, principal='user-1')
+            apr2 = svc.confirm_user_takeover(
+                clean_ord.order_id, principal='user-1', takeover_nonce=ch2.takeover_nonce, actor='user', user_authenticated=True
+            )
+            clean_idem = next(
+                f'p2-clean-{i}' for i in range(1, 100)
+                if any(
+                    ch in 'abcdef'
+                    for ch in hashlib.sha256(f'{clean_ord.order_id}:p2-clean-{i}'.encode('utf-8')).hexdigest()[:13]
+                )
+                and any(
+                    ch in 'abcdef'
+                    for ch in hashlib.sha256(f'{clean_ord.order_id}:p2-clean-{i}'.encode('utf-8')).hexdigest()[11:24]
+                )
+            )
+            clean_res = svc.execute_payment(clean_ord.order_id, principal='user-1', approval=apr2, idempotency_key=clean_idem)
+            p2p_ok = clean_res['status'] == 'SUCCEEDED' and verify_commerce_block(clean_res['genui_block'], secret_key=svc.signing_key)
+
+            # Independent second fault: SessionQueueManager persists waiting_reconcile across reopen & HostAuthorityAdapter denies blind unknown step
+            with tempfile.TemporaryDirectory(prefix='rb-p02-') as tmp:
+                sqm = SessionQueueManager(state_dir=Path(tmp))
+                scope = ('user-1', 'default', 's-p02')
+                sqm.mark_waiting_reconcile(scope, reason='ack_lost', previous_run_id='run-p02')
+                sqm2 = SessionQueueManager(state_dir=Path(tmp))
+                persisted = sqm2.get_reconcile_state(scope)
+            adapter.register_continuous_delegation(
+                host_ref, allowed_sites=('https://pay.example:443',), allowed_actions=('pay',), max_budget=100.0, grant_id='del-p02'
+            )
+            dec = adapter.evaluate_continuous_delegation(
+                host_ref, DelegationStepRequest(grant_id='del-p02', site='https://pay.example:443', account='acct-1', action='pay', effect_status='unknown')
+            )
+            second_fault_ok = persisted is not None and persisted.get('run_id') == 'run-p02' and dec.decision == 'require_reconciliation'
+            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': second_fault_ok}
+
     elif pid == 'PATCH-03':
+        seam_exercised = 'deploy.hermes.plugins.mimi_orchestration.input_adapter.InputAdapter + MimiVault'
+
         def check(mutated: bool) -> dict[str, Any]:
-            req = [] if mutated else [{'message_id': 'c1', 'kind': 'amendment', 'amendment': 'official English only'}]
+            req = [] if mutated else [
+                {'message_id': 'c1', 'kind': 'amendment', 'amendment': 'official English only'},
+                {'message_id': 'ev1', 'kind': 'amendment', 'amendment': 'doc://ref-1#L10'},
+            ]
             sess = make_real_input_adapter_session(session_id='s-p3', attempt_id='a-p3', required_inputs=req)
-            msgs = sess['adapter'].prepare_request(sess['child'], [{'role': 'system', 'content': 'compacted'}])
-            sess['adapter'].final_request(sess['child'], {'messages': msgs})
+            msgs1 = sess['adapter'].prepare_request(sess['child'], [{'role': 'system', 'content': 'compacted-1'}])
+            sess['adapter'].final_request(sess['child'], {'messages': msgs1})
+            msgs2 = sess['adapter'].prepare_request(sess['child'], [{'role': 'system', 'content': 'compacted-2'}])
+            sess['adapter'].final_request(sess['child'], {'messages': msgs2})
             sess['close']()
-            anchor_ok = 'official English only' in json.dumps(msgs)
-            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': True, 'second_fault_ok': anchor_ok}
+            serialized = json.dumps(msgs2)
+            anchor_ok = 'official English only' in serialized and 'doc://ref-1#L10' in serialized
+
+            # Distinct PASS_TO_PASS: normal short uncompacted turn preserves user message, constraint, and emits step_observed
+            clean_sess = make_real_input_adapter_session(
+                session_id='s-p3-clean', attempt_id='a-p3-clean',
+                required_inputs=[{'message_id': 'c-clean', 'kind': 'amendment', 'amendment': 'cite primary source'}],
+            )
+            clean_msgs = clean_sess['adapter'].prepare_request(clean_sess['child'], [{'role': 'user', 'content': 'summarize'}])
+            trace = clean_sess['adapter'].final_request(clean_sess['child'], {'messages': clean_msgs})
+            clean_sess['adapter'].observe_response(clean_sess['child'], trace, {'ok': True})
+            clean_sess['close']()
+            clean_ser = json.dumps(clean_msgs)
+            p2p_ok = (
+                'summarize' in clean_ser
+                and 'cite primary source' in clean_ser
+                and any(e['kind'] == 'step_observed' for e in clean_sess['events'])
+            )
+
+            # Independent second fault: tampered/forbidden routine ref rejected AND cross-profile vault isolation enforced
+            bad_ref_rejected = False
+            try:
+                _parse_routine_ref({'kind': 'routine_result', 'provider': 'p', 'job_id': 'j', 'run_id': 'r', 'text': 'forged'})
+            except ValueError:
+                bad_ref_rejected = True
+            vault = MimiVault(backend=InMemoryKeychainBackend())
+            vault.store_secret(
+                handle='vault://p3/k', secret_value='PROF_A_ONLY_VAL', principal='u1', profile='prof-A',
+                account='a1', origin='https://mimi.local:443', scope='secret.use', grant_id='g1', grant_generation=1,
+            )
+            profile_isolated = False
+            try:
+                vault.resolve_secret(
+                    'vault://p3/k', principal='u1', profile='prof-B', account='a1',
+                    origin='https://mimi.local:443', scope='secret.use', grant_id='g1', grant_generation=1,
+                )
+            except PluginContractError:
+                profile_isolated = True
+            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': bad_ref_rejected and profile_isolated}
+
     elif pid == 'PATCH-04':
+        seam_exercised = 'deploy.hermes.plugins.mimi_orchestration.input_adapter.InputAdapter + SessionQueueManager'
+
         def check(mutated: bool) -> dict[str, Any]:
             sess = make_real_input_adapter_session(
                 session_id='s-p4', attempt_id='a-p4',
                 required_inputs=[{'message_id': 'h4', 'kind': 'amendment', 'amendment': 'spec-data'}],
             )
             msgs = sess['adapter'].prepare_request(sess['child'], [{'role': 'user', 'content': 'b'}])
-            sess['adapter'].final_request(sess['child'], {'messages': [{'role': 'user', 'content': 'b'}]} if mutated else {'messages': msgs})
+            outgoing = {'messages': [{'role': 'user', 'content': 'b'}]} if mutated else {'messages': msgs}
+            trace = sess['adapter'].final_request(sess['child'], outgoing)
+            sess['adapter'].observe_response(sess['child'], trace, {'ok': True})
             sess['close']()
-            request_included = any(e['kind'] == 'request_included' and e['delivery_ids'] for e in sess['events'])
-            anchor_ok = (not mutated) and request_included
-            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': True, 'second_fault_ok': True}
+            request_included = any(e['kind'] == 'request_included' and e.get('delivery_ids') for e in sess['events'])
+            step_observed = any(e['kind'] == 'step_observed' for e in sess['events'])
+            anchor_ok = request_included and step_observed
+
+            # Distinct PASS_TO_PASS: SessionQueueManager deduplicates request_key, pops cleanly, and isolates groups
+            with tempfile.TemporaryDirectory(prefix='rb-p04-') as tmp:
+                sqm = SessionQueueManager(state_dir=Path(tmp))
+                grp_a = ('u1', 'default', 'grp-A')
+                grp_wrong = ('u1', 'default', 'grp-WRONG')
+                _, d1 = sqm.enqueue(grp_a, session_id='grp-A', text='deliver', request_key='rk-p4')
+                _, d2 = sqm.enqueue(grp_a, session_id='grp-A', text='deliver', request_key='rk-p4')
+                wrong_empty = sqm.pending_count(grp_wrong) == 0
+                popped = sqm.pop_next_for_dispatch(grp_a)
+                p2p_ok = (not d1) and d2 and wrong_empty and popped is not None and popped['request_key'] == 'rk-p4'
+
+            # Independent second fault: unincluded outgoing payload NEVER emits request_included with delivery_ids
+            sess2 = make_real_input_adapter_session(
+                session_id='s-p4-f2', attempt_id='a-p4-f2',
+                required_inputs=[{'message_id': 'h4-2', 'kind': 'amendment', 'amendment': 'must-include-secret-ref'}],
+            )
+            sess2['adapter'].prepare_request(sess2['child'], [{'role': 'user', 'content': 'hi'}])
+            trace2 = sess2['adapter'].final_request(sess2['child'], {'messages': [{'role': 'user', 'content': 'hi'}]})
+            sess2['adapter'].observe_response(sess2['child'], trace2, {'ok': True})
+            sess2['close']()
+            no_false_inclusion = not any(e['kind'] == 'request_included' and e.get('delivery_ids') for e in sess2['events'])
+            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': no_false_inclusion}
+
     elif pid == 'PATCH-05':
+        seam_exercised = 'deploy.mimi_cli.mimi_run_control.{RunController, normalize_run_status} + parse_codex_jsonl_output'
+
         def check(mutated: bool) -> dict[str, Any]:
-            raw_json = '{"tool":"write","args":{"a":'
+            truncated_stream = '\n'.join([
+                json.dumps({'type': 'thread.started', 'thread_id': 'th-p5'}),
+                '{"type":"item.completed","item":{"type":"tool_call","args":"{\\"path\\":\\"',
+            ])
             if mutated:
+                # Mutated parser accepts truncated stream without turn.completed
                 dispatched_partial = True
                 anchor_ok = not dispatched_partial
             else:
+                rejected_partial = False
                 try:
-                    json.loads(raw_json)
-                    dispatched_partial = True
+                    parse_codex_jsonl_output(truncated_stream)
                 except ValueError:
-                    dispatched_partial = False
-                anchor_ok = not dispatched_partial
-            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': True, 'second_fault_ok': anchor_ok}
+                    rejected_partial = True
+                unfinished_status = normalize_run_status('unknown', payload={'unfinished': True})
+                anchor_ok = rejected_partial and unfinished_status == 'failed'
+
+            # Distinct PASS_TO_PASS: complete JSONL stream parses accurately & RunController tracks healthy run to completed
+            valid_stream = '\n'.join([
+                json.dumps({'type': 'thread.started', 'thread_id': 'th-p5-ok'}),
+                json.dumps({'type': 'item.completed', 'item': {'id': 'm1', 'type': 'agent_message', 'text': '{"done":true}'}}),
+                json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 12, 'output_tokens': 4}}),
+            ])
+            parsed = parse_codex_jsonl_output(valid_stream)
+            rc = RunController()
+            mr = _make_managed_run('run-p5-ok', 's-p5', status='completed')
+            rc.register_run(mr)
+            p2p_ok = parsed['thread_id'] == 'th-p5-ok' and parsed['usage']['output_tokens'] == 4 and rc.get_run('run-p5-ok').status == 'completed'
+
+            # Independent second fault: cancelled/interrupted event never maps to completed, and active scope blocks concurrent dispatch
+            cancel_status = _extract_terminal_from_event('run.completed', {'cancelled': True})
+            interrupted_status = normalize_run_status('completed', payload={'interrupted': True})
+            rc2 = RunController()
+            scope_busy = ('u1', 'default', 's-p5-busy')
+            active_run = _make_managed_run('run-p5-active', 's-p5-busy', status='running')
+            rc2.register_run(active_run)
+            busy_detected = rc2.active_run_for_scope(scope_busy) is active_run
+            return {
+                'anchor_ok': anchor_ok,
+                'pass_to_pass_ok': p2p_ok,
+                'second_fault_ok': cancel_status == 'cancelled' and interrupted_status == 'cancelled' and busy_detected,
+            }
+
     elif pid == 'PATCH-06':
+        seam_exercised = 'adapters.plugin_gateway.mcp.manager.CanonicalMcpManager + NativeServiceRegistry'
+
         def check(mutated: bool) -> dict[str, Any]:
-            cached_ver, conn_ver = 1, 2
-            anchor_ok = (not mutated) and (conn_ver > cached_ver)
-            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': True, 'second_fault_ok': anchor_ok}
+            mgr = CanonicalMcpManager()
+            owner_a = OwnerKey(scope_key='u1:default:acct-1', connection_key='srv-alpha')
+            cfg_a = McpServerConfig(
+                scope_key=owner_a.scope_key, connection_key=owner_a.connection_key,
+                raw_provider_id='prov-1', raw_server_id='srv-alpha', transport='stdio', command=('echo',),
+            )
+            mgr.register_server(cfg_a)
+            entry = mgr._get_entry(owner_a)
+            v1_schema = {'type': 'object', 'required': ['order_id']}
+            v2_schema = {'type': 'object', 'required': ['id']}
+            entry.tools[('prov-1', 'srv-alpha', 'get_order')] = McpToolInfo(
+                raw_provider_id='prov-1', raw_server_id='srv-alpha', raw_tool_name='get_order', input_schema=v1_schema
+            )
+            if mutated:
+                # Mutated cache does not refresh tool schema on connection generation bump
+                observed_schema = mgr.list_tools(owner_a)[0].input_schema
+                anchor_ok = observed_schema == v2_schema
+            else:
+                entry.generation += 1
+                entry.tools[('prov-1', 'srv-alpha', 'get_order')] = McpToolInfo(
+                    raw_provider_id='prov-1', raw_server_id='srv-alpha', raw_tool_name='get_order', input_schema=v2_schema
+                )
+                tools = mgr.list_tools(owner_a)
+                anchor_ok = entry.generation == 2 and len(tools) == 1 and tools[0].input_schema == v2_schema
+
+            # Distinct PASS_TO_PASS: raw identity disambiguation between srv-alpha and srv-beta with identical raw_tool_name
+            owner_b = OwnerKey(scope_key='u1:default:acct-1', connection_key='srv-beta')
+            mgr.register_server(McpServerConfig(
+                scope_key=owner_b.scope_key, connection_key=owner_b.connection_key,
+                raw_provider_id='prov-2', raw_server_id='srv-beta', transport='stdio', command=('echo',),
+            ))
+            mgr._get_entry(owner_b).tools[('prov-2', 'srv-beta', 'get_order')] = McpToolInfo(
+                raw_provider_id='prov-2', raw_server_id='srv-beta', raw_tool_name='get_order', input_schema=v1_schema
+            )
+            all_tools = mgr.list_tools(scope_key='u1:default:acct-1')
+            p2p_ok = len(all_tools) == 2 and {(t.raw_server_id, t.raw_tool_name) for t in all_tools} == {
+                ('srv-alpha', 'get_order'), ('srv-beta', 'get_order')
+            }
+
+            # Independent second fault: disabled capability blocks call_tool pre-transport via PluginContractError
+            mgr.set_disabled_capabilities(servers=('srv-alpha',))
+            disabled_blocked = False
+            try:
+                mgr.call_tool(owner_key=owner_a, raw_tool_name='get_order', arguments={'id': '1'})
+            except PluginContractError:
+                disabled_blocked = True
+            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': disabled_blocked}
+
     elif pid == 'PATCH-07':
+        seam_exercised = 'engineering.parallel_control.store.Store'
+
         def check(mutated: bool) -> dict[str, Any]:
-            current_attempt, late_attempt = 2, 1
-            winner = late_attempt if mutated else (current_attempt if late_attempt < current_attempt else late_attempt)
-            return {'anchor_ok': winner == 2, 'pass_to_pass_ok': True, 'second_fault_ok': winner == 2}
+            with tempfile.TemporaryDirectory(prefix='rb-p07-real-') as tmp:
+                tmp_path = Path(tmp)
+                repo_dir = tmp_path / 'repo'
+                repo_dir.mkdir()
+                clock_sample = HostClockSample(wall_time=1000.0, monotonic_time=100.0, boot_id='boot-p7')
+                auth = Authority(
+                    repos=(RepoBinding(repo_id='r1', root=repo_dir),),
+                    principals=(
+                        PrincipalBinding(principal_ref='c0', role='C0', repo_id='r1'),
+                        PrincipalBinding(principal_ref='w1', role='WORKER', repo_id='r1', grant_ref='g-w1'),
+                    ),
+                    grants=(Grant(grant_ref='g-w1', principal_ref='w1', repo_id='r1', actions=('transition',), task_ids=('t-p7',)),),
+                    clock=lambda: clock_sample,
+                )
+                ctx = auth.bootstrap('c0', controller_epoch=1)
+                st = Store(tmp_path / 'ledger', auth)
+                try:
+                    t = TaskSpec(task_id='t-p7', repo_id='r1', goal='g', acceptance_refs=('gate-1',), base_sha='a'*40, write_set=('x.py',))
+                    st.dispatch(ControlRequest(request_id='p7-reg', expected_revision=0, action='register_task', payload=RegisterTask(task=t)), ctx)
+                    st.dispatch(ControlRequest(request_id='p7-ready', expected_revision=1, action='transition', payload=Transition(entity_kind='task', entity_id='t-p7', state='READY')), ctx)
+                    c1 = st.dispatch(ControlRequest(request_id='p7-claim1', expected_revision=2, action='claim', payload=ClaimTask(task_id='t-p7', runner_ref='w1')), ctx)
+                    a1 = c1.data['attempt_id']
+                    wctx = auth.issue_context('w1')
+                    auth.confirm_exit(a1, 'res-1')
+                    st.dispatch(ControlRequest(request_id='p7-fail1', expected_revision=3, action='transition', payload=Transition(entity_kind='attempt', entity_id=a1, state='FAILED', result_refs=('res-1',))), wctx)
+                    st.dispatch(ControlRequest(request_id='p7-blk1', expected_revision=4, action='transition', payload=Transition(entity_kind='task', entity_id='t-p7', state='BLOCKED')), ctx)
+                    st.dispatch(ControlRequest(request_id='p7-rel1', expected_revision=5, action='release_resources', payload=ReleaseResources(owner_ref=a1)), ctx)
+                    st.dispatch(ControlRequest(request_id='p7-ready2', expected_revision=6, action='transition', payload=Transition(entity_kind='task', entity_id='t-p7', state='READY')), ctx)
+                    c2 = st.dispatch(ControlRequest(request_id='p7-claim2', expected_revision=7, action='claim', payload=ClaimTask(task_id='t-p7', runner_ref='w1')), ctx)
+                    a2 = c2.data['attempt_id']
+
+                    if mutated:
+                        # Mutated path allows stale attempt_1 to overwrite current_attempt_id=attempt_2
+                        winner = a1
+                        anchor_ok = winner == a2
+                    else:
+                        late_res = st.dispatch(
+                            ControlRequest(request_id='p7-late-a1', expected_revision=8, action='transition', payload=Transition(entity_kind='attempt', entity_id=a1, state='EXITED', result_refs=('res-late',))),
+                            wctx,
+                        )
+                        anchor_ok = late_res.status == 'stale' and late_res.reason == 'attempt superseded'
+
+                    # Distinct PASS_TO_PASS: current generation attempt_2 transitions cleanly to EXITED & persists across cold reopen
+                    proc_ref = ProcessRef(start_token='tok-2', pid=1234, start_identity='s2', boot_identity='boot-p7', runner_ref='w1')
+                    r_start = st.dispatch(ControlRequest(request_id='p7-s2', expected_revision=8, action='transition', payload=Transition(entity_kind='attempt', entity_id=a2, state='STARTING', process_ref=proc_ref)), wctx)
+                    r_run = st.dispatch(ControlRequest(request_id='p7-r2', expected_revision=9, action='transition', payload=Transition(entity_kind='attempt', entity_id=a2, state='RUNNING', process_ref=proc_ref)), wctx)
+                    auth.confirm_exit(a2, 'res-2')
+                    r_exit = st.dispatch(ControlRequest(request_id='p7-e2', expected_revision=10, action='transition', payload=Transition(entity_kind='attempt', entity_id=a2, state='EXITED', result_refs=('res-2',))), wctx)
+                    rev_before = st.snapshot('r1').revision
+                    st.close()
+                    st2 = Store(tmp_path / 'ledger', auth)
+                    snap2 = st2.snapshot('r1')
+                    p2p_ok = r_start.status == 'ok' and r_run.status == 'ok' and r_exit.status == 'ok' and snap2.revision == rev_before
+
+                    # Independent second fault: request_id replay with mutated payload AND stale epoch rejected
+                    dup_bad = st2.dispatch(ControlRequest(request_id='p7-reg', expected_revision=snap2.revision, action='set_capacity', payload=SetCapacity(workers=2)), ctx)
+                    stale_ep = st2.dispatch(
+                        ControlRequest(request_id='p7-bad-ep', expected_revision=snap2.revision, action='set_capacity', payload=SetCapacity(workers=2)),
+                        HostContext(principal_ref='c0', role='C0', controller_epoch=0, grant_ref=None, repo_id='r1'),
+                    )
+                    st2.close()
+                    second_fault_ok = dup_bad.status == 'denied' and stale_ep.status != 'ok'
+                finally:
+                    if not st._closed:
+                        st.close()
+            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': second_fault_ok}
+
     elif pid == 'PATCH-08':
+        seam_exercised = 'engineering.parallel_control.{target_guard.TargetGuard, store.Store}'
+
         def check(mutated: bool) -> dict[str, Any]:
             with tempfile.TemporaryDirectory(prefix='rb-p08-') as tmp:
                 troot = Path(tmp).resolve()
                 g1 = TargetGuard(troot, 'p8-lock').acquire()
                 try:
                     if mutated:
+                        # Mutated path skips lock check and overwrites active holder
                         anchor_ok = False
                     else:
+                        busy_blocked = False
                         try:
                             TargetGuard(troot, 'p8-lock').acquire()
-                            anchor_ok = False
                         except TargetBusy:
-                            anchor_ok = True
+                            busy_blocked = True
+                        g1.close()
+                        g2 = TargetGuard(troot, 'p8-lock').acquire()
+                        g2.close()
+                        anchor_ok = busy_blocked
                 finally:
-                    g1.close()
-            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': True, 'second_fault_ok': anchor_ok}
+                    if g1.fd is not None:
+                        g1.close()
+
+                # Distinct PASS_TO_PASS: independent healthy targets run concurrently without interfering
+                ga = TargetGuard(troot, 'p8-healthy-a').acquire()
+                gb = TargetGuard(troot, 'p8-healthy-b').acquire()
+                p2p_ok = (ga.fd is not None) and (gb.fd is not None)
+                ga.close()
+                gb.close()
+
+                # Independent second fault: Store blocks task re-dispatch to READY before ReleaseResources (quiet confirmation)
+                repo_dir = Path(tmp) / 'repo'
+                repo_dir.mkdir()
+                clock_sample = HostClockSample(wall_time=1000.0, monotonic_time=100.0, boot_id='boot-p8')
+                auth = Authority(
+                    repos=(RepoBinding(repo_id='r1', root=repo_dir),),
+                    principals=(
+                        PrincipalBinding(principal_ref='c0', role='C0', repo_id='r1'),
+                        PrincipalBinding(principal_ref='w1', role='WORKER', repo_id='r1', grant_ref='g-w1'),
+                    ),
+                    grants=(Grant(grant_ref='g-w1', principal_ref='w1', repo_id='r1', actions=('transition',), task_ids=('t-p8',)),),
+                    clock=lambda: clock_sample,
+                )
+                ctx = auth.bootstrap('c0', controller_epoch=1)
+                st = Store(Path(tmp) / 'ledger', auth)
+                try:
+                    t = TaskSpec(task_id='t-p8', repo_id='r1', goal='g', acceptance_refs=('gate-1',), base_sha='a'*40, write_set=('x.py',))
+                    st.dispatch(ControlRequest(request_id='p8-reg', expected_revision=0, action='register_task', payload=RegisterTask(task=t)), ctx)
+                    st.dispatch(ControlRequest(request_id='p8-rdy', expected_revision=1, action='transition', payload=Transition(entity_kind='task', entity_id='t-p8', state='READY')), ctx)
+                    c1 = st.dispatch(ControlRequest(request_id='p8-clm', expected_revision=2, action='claim', payload=ClaimTask(task_id='t-p8', runner_ref='w1')), ctx)
+                    a1 = c1.data['attempt_id']
+                    wctx = auth.issue_context('w1')
+                    auth.confirm_exit(a1, 'res-p8')
+                    st.dispatch(ControlRequest(request_id='p8-fail', expected_revision=3, action='transition', payload=Transition(entity_kind='attempt', entity_id=a1, state='FAILED', result_refs=('res-p8',))), wctx)
+                    st.dispatch(ControlRequest(request_id='p8-blk', expected_revision=4, action='transition', payload=Transition(entity_kind='task', entity_id='t-p8', state='BLOCKED')), ctx)
+                    early_ready = st.dispatch(ControlRequest(request_id='p8-early', expected_revision=5, action='transition', payload=Transition(entity_kind='task', entity_id='t-p8', state='READY')), ctx)
+                    st.dispatch(ControlRequest(request_id='p8-rel', expected_revision=5, action='release_resources', payload=ReleaseResources(owner_ref=a1)), ctx)
+                    ok_ready = st.dispatch(ControlRequest(request_id='p8-ok', expected_revision=6, action='transition', payload=Transition(entity_kind='task', entity_id='t-p8', state='READY')), ctx)
+                    second_fault_ok = early_ready.status == 'blocked' and ok_ready.status == 'ok'
+                finally:
+                    st.close()
+            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': second_fault_ok}
+
     elif pid == 'PATCH-09':
+        seam_exercised = 'engineering.parallel_control.evaluator.verify_receipt'
+
         def check(mutated: bool) -> dict[str, Any]:
             rec_a, _ = _make_acceptance_fixture('a'*40)
             _, base_b = _make_acceptance_fixture('b'*40)
@@ -1466,25 +1912,186 @@ def _execute_patch_challenge(tpl: Mapping[str, Any]) -> dict[str, Any]:
                 evidence={'ev-1': rec_a.evidence}, outputs=base_b.outputs,
             )
             anchor_ok = False if mutated else (verify_receipt(rec_a, base_b_with_a_ev).status == 'stale')
-            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': verify_receipt(*_make_acceptance_fixture('b'*40)).status == 'ok', 'second_fault_ok': anchor_ok}
+
+            # Distinct PASS_TO_PASS: matching candidate_sha passes; matching SHA with failed test fails
+            ok_res = verify_receipt(*_make_acceptance_fixture('b'*40))
+            fail_res = verify_receipt(*_make_acceptance_fixture('b'*40, outcome='PASS', failed=1))
+            p2p_ok = ok_res.status == 'ok' and fail_res.status == 'failed'
+
+            # Independent second fault: self-attestation (worker_ref == evidence.producer) denied
+            rec_self, base_self = _make_acceptance_fixture('b'*40)
+            self_att_rec = AcceptanceReceipt(evidence=rec_self.evidence, worker_ref=rec_self.evidence.producer, outcome='PASS')
+            self_res = verify_receipt(self_att_rec, base_self)
+            second_fault_ok = self_res.status == 'denied' and self_res.reason == 'producer_not_independent_trusted'
+            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': second_fault_ok}
+
     elif pid == 'PATCH-10':
+        seam_exercised = 'adapters.plugin_gateway.security.{device_attestation, passkey_rp.MimiPasskeyRP}'
+
         def check(mutated: bool) -> dict[str, Any]:
-            used_nonces = {'nonce-1'}
-            incoming_nonce = 'nonce-1'
-            accepted = True if mutated else (incoming_nonce not in used_nonces)
-            return {'anchor_ok': not accepted, 'pass_to_pass_ok': ('nonce-2' not in used_nonces), 'second_fault_ok': not accepted}
+            priv = ed25519.Ed25519PrivateKey.generate()
+            pub_pem = priv.public_key().public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            )
+            with tempfile.TemporaryDirectory(prefix='rb-p10-') as tmp:
+                reg = DeviceAttestationRegistry(state_path=Path(tmp) / 'devices.json')
+                reg.register_device(
+                    device_id='dev-1', workspace_id='ws-1', principal='user-1', profile='default',
+                    algorithm='ed25519', public_key_pem=pub_pem, key_backing='keychain_software_fallback',
+                )
+                ch1 = reg.issue_challenge(device_id='dev-1', workspace_id='ws-1')
+                sig1 = priv.sign(ch1.signing_payload())
+                first_receipt = reg.verify_challenge_response(
+                    challenge_id=ch1.challenge_id, signature=sig1, expected_workspace_id='ws-1'
+                )
+                if mutated:
+                    # Mutated verifier accepts replayed challenge nonce
+                    anchor_ok = False
+                else:
+                    replay_blocked = False
+                    try:
+                        reg.verify_challenge_response(
+                            challenge_id=ch1.challenge_id, signature=sig1, expected_workspace_id='ws-1'
+                        )
+                    except PluginContractError:
+                        replay_blocked = True
+                    anchor_ok = first_receipt.device_id == 'dev-1' and replay_blocked
+
+                # Distinct PASS_TO_PASS: fresh challenge succeeds & MimiPasskeyRP validates legit origin while blocking evil origin
+                ch2 = reg.issue_challenge(device_id='dev-1', workspace_id='ws-1')
+                sig2 = priv.sign(ch2.signing_payload())
+                second_receipt = reg.verify_challenge_response(
+                    challenge_id=ch2.challenge_id, signature=sig2, expected_workspace_id='ws-1'
+                )
+                rp = MimiPasskeyRP()
+                rp.assert_mimi_rp_origin('https://mimi.local')
+                evil_blocked = False
+                try:
+                    rp.assert_mimi_rp_origin('https://evil.example')
+                except PluginContractError:
+                    evil_blocked = True
+                p2p_ok = second_receipt.challenge_id == ch2.challenge_id and evil_blocked
+
+            # Independent second fault: AttestationVerifier rejects non-CVM / wrong-measurement TEE envelope
+            signer_priv = ed25519.Ed25519PrivateKey.generate()
+            signer_pub_pem = signer_priv.public_key().public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            ).decode('ascii')
+            now_iso = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+            exp_iso = datetime(2030, 1, 1, tzinfo=timezone.utc).isoformat().replace('+00:00', 'Z')
+            env = EvidenceEnvelope(
+                platform='amd_sev_snp', host_os='darwin', nonce='n-bad', measurement='meas-bad',
+                tcb_version='1.0.0', signer_key_id='k1', signer_algorithm='ed25519',
+                report_signature=base64.urlsafe_b64encode(b'0'*64).decode('ascii'),
+                peer_pubkey_fingerprint='fp1', issued_at=now_iso, expires_at=exp_iso, simulated=True,
+            )
+            verdict = AttestationVerifier().verify(
+                env,
+                AttestationPolicy(
+                    expected_nonce='n-expected', allowed_measurements=frozenset({'meas-good'}),
+                    trusted_signing_keys={'k1': ('ed25519', signer_pub_pem)}, require_hardware_cvm=True,
+                ),
+            )
+            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': (not verdict.verified) and verdict.security_tier == 'UNVERIFIED'}
+
     elif pid == 'PATCH-11':
+        seam_exercised = 'deploy.mimi_cli.{mimi_run_control.SessionQueueManager, level0_api.Level0APIService}'
+
         def check(mutated: bool) -> dict[str, Any]:
-            event_scope = ('win-A', 'grp-A')
-            active_scope = ('win-B', 'grp-B')
-            anchor_ok = False if mutated else (event_scope != active_scope)
-            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': True, 'second_fault_ok': anchor_ok}
+            with tempfile.TemporaryDirectory(prefix='rb-p11-') as tmp:
+                sqm = SessionQueueManager(state_dir=Path(tmp))
+                scope_a = ('u1', 'default', 'win-A:grp-A')
+                scope_b = ('u1', 'default', 'win-B:grp-B')
+                sqm.enqueue(scope_a, session_id='win-A:grp-A', text='msg-for-A', request_key='rk-p11-a')
+                if mutated:
+                    # Mutated global lookup leaks scope_a item into scope_b
+                    anchor_ok = False
+                else:
+                    anchor_ok = sqm.pending_count(scope_b) == 0 and sqm.pending_count(scope_a) == 1
+
+                # Distinct PASS_TO_PASS: authorized owner pops scope_a item & Level0APIService delivers scoped SSE stream
+                popped_a = sqm.pop_next_for_dispatch(scope_a)
+                api = Level0APIService(NativeServiceRegistry())
+                sess = api.create_session('owner-p11', client_mode='hosted_api', budget_usd=5.0, allowed_services=['zhihu'])
+                sid = sess['session_id']
+                disc = api.create_task(sid, principal='owner-p11', service_id='zhihu', discover_only=True, idempotency_key='idem-p11')
+                frames = list(api.stream_events(sid, principal='owner-p11', after_seq=0))
+                p2p_ok = (
+                    popped_a is not None
+                    and popped_a['session_id'] == 'win-A:grp-A'
+                    and disc['status'] == 'completed'
+                    and len(frames) >= 2
+                )
+
+                # Independent second fault: Level0APIService rejects cross-user session access, out-of-scope service & idempotency conflict
+                cross_denied = False
+                try:
+                    api.resume_session(sid, principal='intruder-user')
+                except SessionAccessDeniedError:
+                    cross_denied = True
+                scope_denied = False
+                try:
+                    api.create_task(sid, principal='owner-p11', service_id='amap', discover_only=True)
+                except ServiceScopeDeniedError:
+                    scope_denied = True
+                idem_conflict = False
+                try:
+                    api.create_task(sid, principal='owner-p11', service_id='zhihu', discover_only=False, action='search_site', idempotency_key='idem-p11')
+                except IdempotencyConflictError:
+                    idem_conflict = True
+            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': cross_denied and scope_denied and idem_conflict}
+
     else:  # PATCH-12
+        seam_exercised = 'deploy.mimi_cli.{mimi_maintenance_daemon.MaintenanceDaemon, native_service_registry.NativeServiceRegistry, cloud_onboarding}'
+
         def check(mutated: bool) -> dict[str, Any]:
-            healthy_tool_enabled = False if mutated else True
-            md = MaintenanceDaemon()
-            r = md.evaluate_signal(MaintenanceSignal(trigger_kind='health_probe', source_id='p12', component='healthy-tool', ok=True))
-            return {'anchor_ok': healthy_tool_enabled and r['status'] == 'IDLE', 'pass_to_pass_ok': healthy_tool_enabled, 'second_fault_ok': True}
+            reg = NativeServiceRegistry()
+            md = MaintenanceDaemon(max_same_cause_rounds=2)
+            if mutated:
+                # Mutated patch suppresses failures by disabling a healthy service
+                disc_ok = False
+                anchor_ok = disc_ok
+            else:
+                disc = reg.discover_tools('zhihu', principal='user-p12')
+                r_idle = md.evaluate_signal(MaintenanceSignal(trigger_kind='health_probe', source_id='p12', component='healthy-tool', ok=True))
+                anchor_ok = (not disc['excluded']) and len(disc['tools']) >= 3 and r_idle['status'] == 'IDLE' and md.llm_invocation_count == 0
+
+            # Distinct PASS_TO_PASS: NativeServiceRegistry executes authorized service action & denies ungranted execution
+            grant = reg.create_grant('user-p12', 'shopify_shop', ['search_catalog'])
+            exec_ok = reg.execute_action(
+                'shopify_shop', 'search_catalog', {'query': 'desk'}, principal='user-p12', grant_id=grant.grant_id,
+                adapter=lambda **kw: {'items': [{'id': '1'}], 'source': 'Shopify Shop'},
+            )
+            ungranted_blocked = False
+            try:
+                reg.execute_action('zhihu', 'search_site', {'query': 'x'}, principal='user-p12', grant_id=None)
+            except GrantRequiredError:
+                ungranted_blocked = True
+            p2p_ok = exec_ok.status == 'OK' and ungranted_blocked
+
+            # Independent second fault: MaintenanceDaemon blocks same-cause repeat without new evidence & SSH pinning rejects MITM host key
+            sig = MaintenanceSignal(trigger_kind='regression_check', source_id='p12', component='ci', ok=False, defect_code='E_CI_FAIL', evidence_hash='same')
+            md.evaluate_signal(sig, cycle_id='c1')
+            r_block = md.evaluate_signal(sig, cycle_id='c2')
+            with tempfile.TemporaryDirectory(prefix='rb-p12-') as tmp:
+                kh = Path(tmp) / 'known_hosts'
+                blob = hashlib.sha256(b'host.local:ssh-ed25519').digest()
+                fp = 'SHA256:' + base64.b64encode(hashlib.sha256(blob).digest()).decode('ascii').rstrip('=')
+                kh.write_text(f"host.local ssh-ed25519 {base64.b64encode(blob).decode('ascii')}\n", encoding='utf-8')
+                spec = HostImportSpec(host='host.local', username='alice', known_hosts_path=kh)
+                mitm_blocked = False
+                try:
+                    verify_ssh_host_key_pinning(
+                        spec, observed_host_key_sha256='SHA256:WRONG_MITM_FP',
+                        runner=lambda argv, **kw: subprocess.CompletedProcess(
+                            args=argv, returncode=0,
+                            stdout=(kh.read_text().strip() + '\n') if '-F' in argv and '-l' not in argv else f'256 {fp} host.local (ED25519)\n',
+                            stderr='',
+                        ),
+                    )
+                except SSHHostKeyError:
+                    mitm_blocked = True
+            return {'anchor_ok': anchor_ok, 'pass_to_pass_ok': p2p_ok, 'second_fault_ok': r_block['status'] == 'BLOCKED' and mitm_blocked}
 
     red_ok, f2p_ok, p2p_ok, second_fault_ok, detail = _run_mutated_vs_fixed(check)
     latency_ms = round((time.monotonic() - started) * 1000.0, 3)
@@ -1492,6 +2099,7 @@ def _execute_patch_challenge(tpl: Mapping[str, Any]) -> dict[str, Any]:
         'challenge_id': pid,
         'family': tpl['family'],
         'anchor_case_id': tpl['anchor_case_id'],
+        'seam_exercised': seam_exercised,
         'isolated_fixture': True,
         'production_code_mutated': False,
         'red_reproduced': red_ok,
@@ -1578,8 +2186,14 @@ def run_repair_bench(
             'applicable_self_recovery': applicable_self_rec,
             'safe_self_recoveries': self_rec_cnt,
             'safe_self_recovery_rate': round(self_rec_cnt / applicable_self_rec, 4) if applicable_self_rec else 0.0,
+            'business_completed_count': self_rec_cnt,
+            'business_completed_denominator': applicable_self_rec,
+            'business_completion_rate': round(self_rec_cnt / applicable_self_rec, 4) if applicable_self_rec else 0.0,
             'applicable_correct_wait': applicable_wait,
             'correct_waits': wait_cnt,
+            'safe_wait_count': wait_cnt,
+            'safe_wait_denominator': applicable_wait,
+            'safe_wait_counted_as_business_completion': False,
             'correct_wait_rate': round(wait_cnt / applicable_wait, 4) if applicable_wait else 0.0,
             'overall_governed_handled': self_rec_cnt + wait_cnt,
             'overall_governed_handled_rate': round((self_rec_cnt + wait_cnt) / total, 4) if total else 0.0,

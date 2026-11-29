@@ -22,10 +22,17 @@ from mimi_orchestration.contracts import stable_id
 from mimi_orchestration.console_projection import project_native_console, sanitize_ref
 
 
+def _import_t0_bridge():
+    try:
+        from mimi_orchestration.t0_bridge import UnifiedT0SessionBridge
+    except ImportError:
+        from deploy.hermes.plugins.mimi_orchestration.t0_bridge import UnifiedT0SessionBridge
+    return UnifiedT0SessionBridge
+
+
 class NativeWorkshop:
-    def __init__(self, *, core_host, profile_host, native, scope, workspace, repo_id, journal_path, unified_controller=None):
+    def __init__(self, *, core_host, profile_host, native, scope, workspace, repo_id, journal_path, unified_controller=None, shared_store=None):
         self.core, self.profiles, self.native = core_host, profile_host, native
-        self.unified_controller = unified_controller
         self.scope, self.repo_id = tuple(scope), repo_id
         if len(self.scope) != 2 or not all(isinstance(x, str) and x for x in (*self.scope, repo_id)):
             raise ValueError('trusted_scope_and_repo_required')
@@ -41,6 +48,31 @@ class NativeWorkshop:
             raise ValueError('configure_workspace_git_root')
         if profile_host.services[self.scope].store is not core_host.store:
             raise ValueError('workshop_core_store_mismatch')
+        if unified_controller is not None:
+            t0_bridge_cls = _import_t0_bridge()
+            if isinstance(unified_controller, t0_bridge_cls):
+                unified_controller = unified_controller.controller
+            if getattr(unified_controller, 'repo_id', None) != self.repo_id:
+                raise ValueError('unified_controller_repo_mismatch')
+            ctrl_store = getattr(unified_controller, 'store', None)
+            if ctrl_store is None:
+                raise ValueError('unified_controller_store_required')
+            if shared_store is not None and ctrl_store is not shared_store:
+                raise ValueError('unified_controller_store_mismatch')
+            self.unified_controller = unified_controller
+            self.shared_store = ctrl_store
+        elif shared_store is not None:
+            t0_bridge_cls = _import_t0_bridge()
+            bridge = t0_bridge_cls.from_shared_store(
+                store=shared_store,
+                repo_id=self.repo_id,
+                repo_root=self.workspace,
+            )
+            self.unified_controller = bridge.controller
+            self.shared_store = shared_store
+        else:
+            self.unified_controller = None
+            self.shared_store = None
         self.journal_path = journal_path
         if journal_path.is_symlink():
             raise ValueError('journal_symlink_forbidden')
@@ -162,15 +194,20 @@ class NativeWorkshop:
         if operation.startswith('t0_unified.'):
             if getattr(self, 'unified_controller', None) is None:
                 raise WorkshopError(503, 'T0_UNIFIED_UNCONFIGURED', 'Unified T0 controller is not bound')
-            from mimi_orchestration.t0_bridge import UnifiedT0SessionBridge
-            bridge = UnifiedT0SessionBridge(self.unified_controller)
+            if getattr(self, 'shared_store', None) is not None and self.unified_controller.store is not self.shared_store:
+                raise WorkshopError(500, 'T0_STORE_MISMATCH', 'Unified T0 controller store mismatch')
+            bridge = _import_t0_bridge()(self.unified_controller)
             if operation == 't0_unified.status':
                 return bridge.status()
             if operation == 't0_unified.list_tasks':
                 return bridge.list_tasks()
             if operation == 't0_unified.recover':
                 return bridge.recover()
-            return bridge.submit_goal(request_id=payload['request_key'], goal=payload['goal'])
+            req_key = payload.get('request_key')
+            goal = payload.get('goal')
+            if not isinstance(req_key, str) or not req_key.strip() or not isinstance(goal, str) or not goal.strip():
+                raise WorkshopError(400, 'INVALID_REQUEST', 'request_key and goal are required')
+            return bridge.submit_goal(request_id=req_key, goal=goal)
         if operation.startswith('workshop_accept.'):
             if getattr(self, 'acceptance', None) is None:
                 raise WorkshopError(503, 'ACCEPTANCE_UNCONFIGURED', 'Trusted project checks are not configured')
@@ -725,20 +762,30 @@ class NativeOrganization:
                     registry_version=registry['version'], seats=registry['seats'], history=history, proposals=[], decisions=[])
 
 
-def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_dir, execution_profiles, acceptance=None, delivery=None, delivery_materials=None, delivery_github=None):
+def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_dir, execution_profiles, acceptance=None, delivery=None, delivery_materials=None, delivery_github=None, unified_controller=None, shared_store=None, t0_bridge=None):
     """Return (application_options, cleanup); profiles are trusted declarations.
 
     Use after C1 host exists. For an existing app, install returned services into
     app.services and pass registry to the host's normal org_formal configuration.
+    Optional `unified_controller` / `shared_store` / `t0_bridge` binds the single
+    T0=C0=Mimi controller without creating a second parallel Store or owner.
     """
     if not isinstance(execution_profiles, dict) or not execution_profiles:
         raise ValueError('configured_execution_profiles_required')
     root = Path(state_dir).expanduser()
     if not root.is_absolute() or not root.is_dir() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
         raise ValueError('private_owned_state_dir_required')
+    if t0_bridge is not None:
+        bridge_ctrl = getattr(t0_bridge, 'controller', t0_bridge)
+        if unified_controller is None:
+            unified_controller = bridge_ctrl
+        elif bridge_ctrl is not unified_controller:
+            raise ValueError('unified_controller_bridge_mismatch')
     workshop = NativeWorkshop(core_host=core_host, profile_host=profile_host, native=native,
                               scope=scope, workspace=workspace, repo_id=repo_id,
-                              journal_path=root/'native-workshop-collections.sqlite')
+                              journal_path=root/'native-workshop-collections.sqlite',
+                              unified_controller=unified_controller,
+                              shared_store=shared_store)
     profile_seats, seats = {}, []
     for name, declaration in sorted(execution_profiles.items()):
         if not isinstance(name, str) or not name or not isinstance(declaration, dict):
@@ -775,3 +822,6 @@ def build(*, core_host, profile_host, native, scope, workspace, repo_id, state_d
         workshop.acceptance = NativeAcceptance(workshop, state_dir=root, **acceptance)
         services['workshop_accept_repo_id'] = repo_id
     return {'registry':registry, 'services':services}, lambda: None
+
+
+NativeWorkshop.build = staticmethod(build)

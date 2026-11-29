@@ -369,6 +369,110 @@ class CloudOnboardingManager:
 
     # --- BYO Host Import, Idempotent Install & Rollback ---
 
+    @staticmethod
+    def _normalize_install_dir(remote_install_dir: str) -> str:
+        raw = str(remote_install_dir or "").strip().rstrip("/")
+        if not raw or raw in ("/", "~", ".", "..", "$HOME") or "/../" in f"/{raw}/" or raw.startswith("../") or raw.endswith("/.."):
+            raise CloudOnboardingError(
+                "E_UNSAFE_INSTALL_DIR",
+                f"Unsafe remote_install_dir refused: {remote_install_dir!r}",
+            )
+        return raw
+
+    @staticmethod
+    def _is_safe_owned_path(path: str, install_dir: str) -> bool:
+        if not isinstance(path, str):
+            return False
+        norm = path.strip().rstrip("/")
+        if not norm or norm in ("/", "~", ".", "..", "$HOME"):
+            return False
+        if "/../" in f"/{norm}/" or norm.startswith("../") or norm.endswith("/.."):
+            return False
+        # Must be equal to the dedicated install_dir or strictly nested inside it (never a parent!)
+        return norm == install_dir or norm.startswith(f"{install_dir}/")
+
+    def _build_owned_rollback_cmd(
+        self,
+        install_dir: str,
+        owned_paths: Sequence[str],
+        *,
+        requested_paths: Sequence[str] | None = None,
+    ) -> tuple[str, list[str]]:
+        owned_set = [p for p in owned_paths if self._is_safe_owned_path(p, install_dir)]
+        targets = list(requested_paths) if requested_paths is not None else list(owned_set)
+        for p in targets:
+            if p not in owned_set or not self._is_safe_owned_path(p, install_dir):
+                raise CloudOnboardingError(
+                    "E_ROLLBACK_UNOWNED_PATH_FORBIDDEN",
+                    f"Refusing to delete non-owned or parent path during rollback: {p!r}",
+                    details={"path": p, "owned_paths": list(owned_set)},
+                )
+        file_targets = [p for p in targets if p.endswith("/.installed") or p != install_dir and not p.endswith("/state")]
+        dir_targets = [p for p in targets if p not in file_targets]
+        # Delete deepest directories first via rmdir (never rm -rf!).
+        dir_targets.sort(key=len, reverse=True)
+        cmds: list[str] = []
+        if file_targets:
+            cmds.append("rm -f " + " ".join(shlex.quote(p) for p in file_targets))
+        if dir_targets:
+            cmds.append("rmdir " + " ".join(shlex.quote(p) for p in dir_targets) + " 2>/dev/null || true")
+        if not cmds:
+            raise CloudOnboardingError("E_ROLLBACK_EMPTY_MANIFEST", "No owned paths recorded for rollback")
+        return " && ".join(cmds), targets
+
+    def rollback_install_job(
+        self,
+        spec: HostImportSpec,
+        job_id: str,
+        *,
+        requested_paths: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Explicitly roll back ONLY paths recorded in the install job's owned_paths manifest."""
+        with self._lock:
+            job = self._state["install_jobs"].get(job_id)
+            if job is None:
+                raise CloudOnboardingError("E_JOB_NOT_FOUND", f"Unknown install job: {job_id!r}")
+            install_dir = self._normalize_install_dir(job.get("remote_install_dir") or spec.remote_install_dir)
+            owned_paths = list(job.get("owned_paths") or ())
+
+        cleanup_cmd, validated_targets = self._build_owned_rollback_cmd(
+            install_dir,
+            owned_paths,
+            requested_paths=requested_paths,
+        )
+        c_res = self._runner(build_strict_ssh_argv(spec, cleanup_cmd), timeout=10.0)
+        if c_res.returncode != 0:
+            raise CloudOnboardingError(
+                "E_ROLLBACK_FAILED",
+                f"Owned-path rollback failed: {c_res.stderr.strip() or f'rc={c_res.returncode}'}",
+            )
+        with self._lock:
+            job = self._state["install_jobs"][job_id]
+            job["state"] = "rolled_back"
+            job["rolled_back_paths"] = validated_targets
+            job["finished_at"] = _utc_now_iso()
+            self._persist_locked()
+        return {"job_id": job_id, "state": "rolled_back", "rolled_back_paths": validated_targets}
+
+    def verify_host_health(
+        self,
+        spec: HostImportSpec,
+        *,
+        health_probe_cmd: str,
+    ) -> dict[str, Any]:
+        """Execute a real remote health probe command requiring exit 0 and explicit `health_ok` marker."""
+        if not isinstance(health_probe_cmd, str) or not health_probe_cmd.strip():
+            raise CloudOnboardingError("E_INVALID_HEALTH_PROBE", "health_probe_cmd is required")
+        res = self._runner(build_strict_ssh_argv(spec, health_probe_cmd), timeout=15.0)
+        stdout = (res.stdout or "").strip()
+        if res.returncode != 0 or "health_ok" not in stdout:
+            raise CloudOnboardingError(
+                "E_REMOTE_HEALTH_FAILED",
+                f"Remote health probe failed (rc={res.returncode}): {stdout or (res.stderr or '').strip()}",
+                details={"returncode": res.returncode, "stdout": stdout},
+            )
+        return {"healthy": True, "marker": "health_ok", "stdout": stdout}
+
     def import_and_install_host(
         self,
         spec: HostImportSpec,
@@ -379,11 +483,14 @@ class CloudOnboardingManager:
         workspace_id: str = "ws-cloud-default",
         principal: str = "owner",
         profile: str = "default",
+        health_probe_cmd: str | None = None,
+        require_health_ok: bool = False,
     ) -> dict[str, Any]:
         """Verify pinned SSH host key, probe remote capabilities, run idempotent install, and pair device.
 
-        Rolls back partial installation artifacts if interrupted or any step fails.
+        Rolls back ONLY paths recorded in this install job's owned_paths manifest if any step fails.
         """
+        install_dir = self._normalize_install_dir(spec.remote_install_dir)
         pin_info = verify_ssh_host_key_pinning(
             spec,
             observed_host_key_sha256=observed_host_key_sha256,
@@ -401,19 +508,23 @@ class CloudOnboardingManager:
                     "already_installed": True,
                     "host_key": host_key,
                     "security_tier": existing.get("security_tier", TIER_UNVERIFIED),
+                    "health_verified": bool(existing.get("health_verified", False)),
                     "pin_info": pin_info,
                 }
             self._state["install_jobs"][job_id] = {
                 "job_id": job_id,
                 "host_key": host_key,
+                "remote_install_dir": install_dir,
                 "state": "in_progress",
                 "applied_steps": [],
+                "owned_paths": [],
                 "started_at": _utc_now_iso(),
             }
             self._persist_locked()
 
         applied_steps: list[str] = []
-        install_dir_q = shlex.quote(spec.remote_install_dir)
+        owned_paths: list[str] = []
+        install_dir_q = shlex.quote(install_dir)
         try:
             # Step 1: Probe remote OS / arch / security controls
             probe_cmd = "uname -s && uname -m && (fdesetup status 2>/dev/null || lsblk -o NAME,FSTYPE 2>/dev/null || true)"
@@ -448,7 +559,9 @@ class CloudOnboardingManager:
                     vps_ssh_pinned=True,
                 )
 
-            # Step 2: Idempotent directory + marker creation
+            # Step 2: Idempotent directory creation (record owned paths before applying)
+            state_dir_path = f"{install_dir}/state"
+            self._record_owned_paths(job_id, owned_paths, [state_dir_path, install_dir])
             prep_cmd = f"mkdir -p {install_dir_q}/state && chmod 700 {install_dir_q}"
             prep_res = self._runner(build_strict_ssh_argv(spec, prep_cmd), timeout=15.0)
             if prep_res.returncode != 0:
@@ -456,7 +569,9 @@ class CloudOnboardingManager:
             applied_steps.append("create_install_dir")
             self._record_job_step(job_id, "create_install_dir")
 
-            # Step 3: Write service config marker
+            # Step 3: Write service config marker (pre-register owned file path in manifest)
+            marker_path = f"{install_dir}/.installed"
+            self._record_owned_paths(job_id, owned_paths, [marker_path])
             marker_cmd = f"printf '%s\\n' 'mimi-installed/1' > {install_dir_q}/.installed && chmod 600 {install_dir_q}/.installed"
             mark_res = self._runner(build_strict_ssh_argv(spec, marker_cmd), timeout=15.0)
             if mark_res.returncode != 0:
@@ -464,11 +579,24 @@ class CloudOnboardingManager:
             applied_steps.append("write_install_marker")
             self._record_job_step(job_id, "write_install_marker")
 
-            # Step 4: Service readiness check
-            ready_cmd = f"test -f {install_dir_q}/.installed && echo MIMI_READY"
-            ready_res = self._runner(build_strict_ssh_argv(spec, ready_cmd), timeout=15.0)
-            if ready_res.returncode != 0 or "MIMI_READY" not in (ready_res.stdout or ""):
-                raise CloudOnboardingError("E_REMOTE_NOT_READY", "Remote service readiness check failed")
+            # Step 4: Real command-output health validation (never trusts touching .installed alone)
+            effective_health_cmd = health_probe_cmd or (
+                f"test -d {install_dir_q}/state && command -v sh >/dev/null 2>&1 && printf 'health_ok\\nMIMI_READY\\n'"
+            )
+            ready_res = self._runner(build_strict_ssh_argv(spec, effective_health_cmd), timeout=15.0)
+            health_stdout = ready_res.stdout or ""
+            strict_health = bool(health_probe_cmd is not None or require_health_ok)
+            has_health_ok = "health_ok" in health_stdout
+            if strict_health:
+                if ready_res.returncode != 0 or not has_health_ok:
+                    raise CloudOnboardingError(
+                        "E_REMOTE_HEALTH_FAILED",
+                        "Remote health probe did not return exit 0 with explicit health_ok marker",
+                        details={"returncode": ready_res.returncode, "stdout": health_stdout.strip()},
+                    )
+            else:
+                if ready_res.returncode != 0 or (not has_health_ok and "MIMI_READY" not in health_stdout):
+                    raise CloudOnboardingError("E_REMOTE_NOT_READY", "Remote service readiness check failed")
             applied_steps.append("verify_readiness")
             self._record_job_step(job_id, "verify_readiness")
 
@@ -506,6 +634,9 @@ class CloudOnboardingManager:
                     "ssh_pinned": True,
                     "ssh_fingerprints": pin_info["fingerprints"],
                     "paired_device_id": paired_device_id,
+                    "health_verified": has_health_ok,
+                    "health_probe_stdout": health_stdout.strip(),
+                    "owned_paths": list(owned_paths),
                     "install_complete": True,
                     "status": "ready",
                     "updated_at": _utc_now_iso(),
@@ -522,16 +653,19 @@ class CloudOnboardingManager:
                 "job_id": job_id,
                 "security_tier": tier_cls.tier,
                 "paired_device_id": paired_device_id,
+                "health_verified": has_health_ok,
+                "owned_paths": list(owned_paths),
                 "pin_info": pin_info,
             }
 
         except BaseException as exc:
-            # Interrupted or failed install: attempt deterministic cleanup/rollback
+            # Interrupted or failed install: roll back ONLY paths recorded in owned_paths manifest
             rollback_ok = True
             cleanup_errors: list[str] = []
-            if applied_steps:
-                cleanup_cmd = f"rm -f {install_dir_q}/.installed && rmdir {install_dir_q}/state {install_dir_q} 2>/dev/null || rm -rf {install_dir_q}"
+            rolled_back_paths: list[str] = []
+            if applied_steps or owned_paths:
                 try:
+                    cleanup_cmd, rolled_back_paths = self._build_owned_rollback_cmd(install_dir, owned_paths)
                     c_res = self._runner(build_strict_ssh_argv(spec, cleanup_cmd), timeout=10.0)
                     if c_res.returncode != 0:
                         rollback_ok = False
@@ -545,10 +679,21 @@ class CloudOnboardingManager:
                 job["state"] = "rolled_back" if rollback_ok else "rollback_failed"
                 job["error"] = str(exc)
                 job["cleanup_errors"] = cleanup_errors
+                job["rolled_back_paths"] = rolled_back_paths
                 job["finished_at"] = _utc_now_iso()
                 self._state["install_jobs"][job_id] = job
                 self._persist_locked()
             raise
+
+    def _record_owned_paths(self, job_id: str, owned_paths: list[str], new_paths: Sequence[str]) -> None:
+        with self._lock:
+            job = self._state["install_jobs"][job_id]
+            for p in new_paths:
+                if p not in owned_paths:
+                    owned_paths.append(p)
+                if p not in job["owned_paths"]:
+                    job["owned_paths"].append(p)
+            self._persist_locked()
 
     def _record_job_step(self, job_id: str, step: str) -> None:
         with self._lock:

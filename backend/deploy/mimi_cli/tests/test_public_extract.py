@@ -240,9 +240,11 @@ print(json.dumps(origins, sort_keys=True))
         self.assertIn('deploy/mimi_cli/native_service_registry.py', PATHS)
         self.assertIn('deploy/mimi_cli/payment_sandbox.py', PATHS)
         self.assertIn('engineering/parallel_control/repair_bench.py', PATHS)
-        self.assertEqual(len(PATHS), 762)
+        self.assertIn('engineering/parallel_control/closure_gates.py', PATHS)
+        self.assertIn('deploy/mimi_cli/kb_disposition.py', PATHS)
+        self.assertEqual(len(PATHS), 764)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 769)
+        self.assertEqual(len(compiled), 771)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],

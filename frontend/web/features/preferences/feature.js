@@ -293,7 +293,7 @@ export default {
       if (normalizeThemeMode(doc.documentElement?.dataset?.themeMode) !== 'system') return;
       const applied = themeApply(ctx, 'system');
       renderSettingsEnhancements(ctx);
-      ctx.emit('shell:theme', { theme: applied.theme, themeMode: 'system' });
+      ctx.emit('shell:theme', { theme: applied.theme });
     };
     systemMedia?.addEventListener?.('change', onSystemThemeChange);
     // Preserve the prototype's native layout keys, including changes made by
@@ -327,7 +327,7 @@ export default {
         const applied = themeApply(ctx, val);
         displaySave(ctx);
         renderSettingsEnhancements(ctx);
-        ctx.emit('shell:theme', { theme: applied.theme, themeMode: applied.mode });
+        ctx.emit('shell:theme', { theme: applied.theme });
       } else if (act === 'color-theme') {
         const nextColor = colorThemeApply(ctx, btn.dataset?.value);
         displaySave(ctx);
@@ -417,7 +417,7 @@ export default {
       if (!ctx.genuiFlags?.incremental_rendering && !isRunActive(ctx) && doc.querySelector('.gu-app')) {
         ctx.prototype.call('renderThread');
       }
-      ctx.emit('shell:theme', { theme: applied.theme, themeMode: applied.mode });
+      ctx.emit('shell:theme', { theme: applied.theme });
     },
     'color-theme'(payload, ctx) {
       const nextColor = colorThemeApply(ctx, payload?.id ?? payload?.value ?? payload?.args?.[0]);

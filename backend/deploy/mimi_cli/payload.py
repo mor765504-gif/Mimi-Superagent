@@ -823,6 +823,8 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'engineering/parallel_control/repair_bench.py',
     'engineering/parallel_control/mimi_native_eval_runner.py',
     'engineering/parallel_control/mgrs_coverage_matrix.py',
+    'engineering/parallel_control/closure_gates.py',
+    'deploy/mimi_cli/kb_disposition.py',
 ))
 
 

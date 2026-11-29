@@ -60,14 +60,26 @@ export function* compileBlockWork(block, parsed, options = {}) {
   if (block && (block.kind === 'commerce_payment' || block.commerce_block || block.type && ['ProductCard','CheckoutSummary','UserTakeoverGate','PaymentReceipt','PriceChangeAlert','PaymentUnknownReconcile'].includes(block.type) || Array.isArray(block.blocks) || hasCommercePaymentTags(block.raw_markup))) {
     const state = structuredClone(block.state || { __cl: {} });
     state.__cl ||= {};
-    const { leaves: _l, resolveRef: _r, catalog: _c, emit: _e, verifySignature: _vs, ...cleanBlock } = block;
+    const {
+      leaves: _l, resolveRef: _r, catalog: _c, emit: _e,
+      verifySignature: _vs, secretKey: _sk, secret_key: _sk2,
+      hostOrders: _ho, host_orders: _ho2, ...cleanBlock
+    } = block;
     const isStructured = Boolean(block.commerce_block || block.type || Array.isArray(block.blocks)) && typeof block.raw_markup !== 'string';
-    const target = block.commerce_block || cleanBlock;
-    const rendered = renderCommercePaymentBlock(target, {
-      secretKey: options?.secretKey ?? block.secretKey ?? block.secret_key,
-      verifySignature: options?.verifySignature ?? block.verifySignature,
-      resolveRef: options?.resolveRef ?? block.resolveRef,
-      hostOrders: options?.hostOrders ?? block.hostOrders ?? block.host_orders,
+    const rawTarget = block.commerce_block && typeof block.commerce_block === 'object'
+      ? (() => {
+          const {
+            secretKey: _ts, secret_key: _ts2, verifySignature: _tv,
+            resolveRef: _tr, hostOrders: _th, host_orders: _th2, ...rest
+          } = block.commerce_block;
+          return rest;
+        })()
+      : cleanBlock;
+    const rendered = renderCommercePaymentBlock(rawTarget, {
+      secretKey: options?.secretKey,
+      verifySignature: options?.verifySignature,
+      resolveRef: options?.resolveRef,
+      hostOrders: options?.hostOrders,
     });
     const diagnostics = [...(rendered.diagnostics || [])];
     if (!isStructured) {

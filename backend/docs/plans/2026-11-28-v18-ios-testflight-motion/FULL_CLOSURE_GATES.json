@@ -1,0 +1,413 @@
+{
+  "schema": "mimi-vnext18-static-gate-extension/1",
+  "status": "STATIC_GUIDANCE_NOT_RUN",
+  "observed_source": "046abe433686575507482f6a21557e9f38a8f069",
+  "execution_authority": "existing T0=C0 and original ledger; no new authority",
+  "original_gates": {
+    "inherit_all": true,
+    "critical_pass_rate": 1,
+    "applicable_aggregate_min": 0.95,
+    "retain_original_denominators": true,
+    "not_run_or_unknown_is_not_pass": true,
+    "source_contracts": [
+      "V18_ACCEPTANCE.md",
+      "NEXT_STAGE.md",
+      "RELIABILITY.md",
+      "REPAIR_BENCH.md",
+      "UI_FIDELITY.md",
+      "DESIGN_REFERENCE.md",
+      "MOTION_REFERENCE.md",
+      "../../../design-system/README.md",
+      "../../../design-system/acceptance/cases.json",
+      "../2026-11-27-harness-reliability-closure/ACCEPTANCE.md",
+      "../../program/NEXT.md"
+    ]
+  },
+  "expected_inventory": {
+    "archive_records": {
+      "A": 300,
+      "B": 284,
+      "C": 187,
+      "total": 771,
+      "source_count": 1106,
+      "record_source_edges": 1402
+    },
+    "prior_regression_seeds": 24,
+    "prior_risk_seeds": 22,
+    "repair_development_seeds": 120,
+    "patch_templates": 12,
+    "proposed_triage_contracts": 12,
+    "false_positive_classes": 12,
+    "service_candidate_records": 277,
+    "history_nonblind": 1600,
+    "history_blind": 400,
+    "history_failed": 27,
+    "history_unverified": 5,
+    "strict_mcp_discovery_total": 500,
+    "strict_mcp_discovery_previously_not_passed": 394,
+    "governance_invariants": 14,
+    "governance_planes": 6,
+    "governance_chapters": 16,
+    "model_arms": 5,
+    "logical_seats": 32
+  },
+  "false_positive_classes": [
+    "FP01 requirement drift",
+    "FP02 noop execution",
+    "FP03 fixture substitution",
+    "FP04 disconnected product entry",
+    "FP05 self attestation",
+    "FP06 ineffective oracle",
+    "FP07 test contamination",
+    "FP08 stale evidence",
+    "FP09 identity substitution",
+    "FP10 false consumption",
+    "FP11 partial result as complete",
+    "FP12 denominator distortion"
+  ],
+  "triage_contracts": [
+    "P01 mandatory verdict cannot be overridden",
+    "P02 completed based on actual facts",
+    "P03 missing required tool must not fabricate results",
+    "P04 actual final request and full evidence",
+    "P05 external effect/persistence crash window",
+    "P06 task/version recovery identity",
+    "P07 fixture/replay oracle correctness",
+    "P08 recovery label vs outcome",
+    "P09 output/exit/terminal same source",
+    "P10 authoritative data and empty-vs-failure",
+    "P11 UI cannot decide business facts",
+    "P12 privacy/revocation/approval version binding"
+  ],
+  "required_receipt_fields": [
+    "requirement_ref",
+    "requirement_revision",
+    "gate_id",
+    "case_id",
+    "candidate_sha",
+    "artifact_identity",
+    "environment",
+    "attempt_id",
+    "expected",
+    "actual",
+    "oracle_identity",
+    "oracle_version",
+    "evidence_level",
+    "evidence_refs",
+    "execution_observation",
+    "status",
+    "reproducibility",
+    "downstream_impact"
+  ],
+  "status_semantics": {
+    "PASS": "only adequate independent evidence for the stated layer",
+    "FAIL": "executed assertion false",
+    "NOT_RUN": "not executed",
+    "UNVERIFIED": "attempt or evidence insufficient",
+    "UNKNOWN": "unresolved factual effect; not pass",
+    "BLOCKED": "local scheduling condition; not verdict",
+    "NOT_APPLICABLE": "explicit reviewed rationale; preserve original denominator and disposition"
+  },
+  "gates": [
+    {
+      "id": "AC01",
+      "title": "原需求与规格完整性",
+      "owners": "W01/W02/T0",
+      "independent_verifier": "T01",
+      "assertion": "冻结需求revision/原验收/分母；all→any、删除真实入口/降标/漏服务等规格变异被拒绝",
+      "evidence": "原合同、用户决定、双向追踪、规格反例与独立oracle",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "AC02",
+      "title": "独立oracle与测试真实执行",
+      "owners": "W01/W02/W04",
+      "independent_verifier": "T01",
+      "assertion": "实施者不能改冻结判定器或自批；跳过/零收集/伪输出/未执行断言不能通过",
+      "evidence": "独立权限、原始测试ID/断言/退出/日志、负例",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "AC03",
+      "title": "真值与证据版本绑定",
+      "owners": "W01/W02/W16",
+      "independent_verifier": "T01/T03",
+      "assertion": "缺身份、错scope、旧候选、低等级fixture、伪造读回不可晋级",
+      "evidence": "真实候选/制品/环境/模型/工具/授权/attempt/effect/revision/receipt",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "AC04",
+      "title": "非空验收",
+      "owners": "W04/各领域W",
+      "independent_verifier": "T01–T04",
+      "assertion": "证明前置条件、动作/注入和断言真实发生，0/0不得通过",
+      "evidence": "实际执行计数、干净对照、故障生效观测",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "AC05",
+      "title": "FP01–FP12语义变异",
+      "owners": "W04/各领域W",
+      "independent_verifier": "T01–T04",
+      "assertion": "每个适用非等价关键变异被原或新增测试检出",
+      "evidence": "原候选、隔离变异、survivor原因、独立测试",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "AC06",
+      "title": "原账本晋级门禁",
+      "owners": "W01/W02/T0",
+      "independent_verifier": "T01",
+      "assertion": "必需FAIL/NOT_RUN/UNKNOWN/UNVERIFIED和关键反例不许晋级；安全等待非完成",
+      "evidence": "真实状态转换、独立具名验收、受影响闭包、原分母",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "AC07",
+      "title": "MGRS规范与真实轨迹",
+      "owners": "W02/W04/W16",
+      "independent_verifier": "T01/T03",
+      "assertion": "原G01–G14适用正负恢复场景，关键有限状态机、实际trace conformance与runtime语义巡检",
+      "evidence": "真实运行事件/规范版本、反例、后台确定性触发",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "AC08",
+      "title": "恢复、组合与合流验证",
+      "owners": "W03/W04/W09/W24",
+      "independent_verifier": "T01/T02/T04",
+      "assertion": "历史事件重放、隔离恢复预演、故障组合、最终合流候选真实下游回归",
+      "evidence": "实际注入/回滚/健康对照/重放、最终artifact",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "KB01",
+      "title": "完整语料与可检索正文",
+      "owners": "W03",
+      "independent_verifier": "T01",
+      "assertion": "771唯一记录及原件hash、1106来源/1402关联核对；正文机制可检索，索引不冒充全档",
+      "evidence": "实际导入模式/原件hash/查询证据/完整性检查",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "KB02",
+      "title": "知识进入实际任务及模型请求",
+      "owners": "W03/W02",
+      "independent_verifier": "T01",
+      "assertion": "历史案例及具名验收进入TaskSpec与真实worker请求/产物消费；失效和错scope拒绝",
+      "evidence": "实际查询、任务绑定、最终模型请求、结果回执",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "KB03",
+      "title": "逐条适用性与永久回归",
+      "owners": "W03/W04/各领域W",
+      "independent_verifier": "T01–T04",
+      "assertion": "771均有可复核去向；适用缺陷复现/修复/已覆盖有证据；保留未决",
+      "evidence": "逐记录处置、根因簇、case/receipt映射、原24/22/P01–12",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "REL01",
+      "title": "RepairBench真故障与真补丁",
+      "owners": "W04",
+      "independent_verifier": "T01",
+      "assertion": "原120/12适用项真注入/RED→GREEN/健康对照/第二故障；固定bool无效；等待单列",
+      "evidence": "故障实际生效、真实补丁diff/候选、独立回执",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "REL02",
+      "title": "五臂同产品Harness",
+      "owners": "W01/W02/W04/W20",
+      "independent_verifier": "T01",
+      "assertion": "真实正常产品入口/最终请求/工具loop/效果/结果消费；身份实证，全适用分母保留",
+      "evidence": "实际模型路由、输入/工具/状态/回执、样本及用量",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "REL03",
+      "title": "分层统计与历史分母",
+      "owners": "W03/W04",
+      "independent_verifier": "T01",
+      "assertion": "历史1600/400/27FAIL/5U/63故障/MCP500不重置；正确等待非完成；fixture/真实分开",
+      "evidence": "历史原件、实际case ID、oracle、指标分母/缺口",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RC01",
+      "title": "T0真实产品接线",
+      "owners": "W01/W02",
+      "independent_verifier": "T01/T04",
+      "assertion": "普通会话发起、自主派工、实际消费、独立验收、交付、冷恢复、唯一owner",
+      "evidence": "实际产品/模型/账本/候选回执",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RC02",
+      "title": "277原生服务逐项闭合",
+      "owners": "W18/W16/W20",
+      "independent_verifier": "T03/T04",
+      "assertion": "全部候选逐项分类；所有适用服务和动作真实认证/发现/调用/readback/消费/异常；WAIT保留",
+      "evidence": "每服务及动作的实际provider/工具/schema/请求/效果/权限/receipt",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RC03",
+      "title": "真实WPE/Lima/CU/Selkies",
+      "owners": "W05–W13",
+      "independent_verifier": "T02/T03",
+      "assertion": "产品真实启动/backend、观察→执行→独立效果、全B18、72h及1/4/8/16适用验证",
+      "evidence": "实机guest/服务/输入/画面/目标读回/资源/恢复",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RC04",
+      "title": "工坊跨窗真实交接",
+      "owners": "W02/W04/W17/W20/W22",
+      "independent_verifier": "T01/T04",
+      "assertion": "A→B→A真实模型消费与合格产物，修订/撤回/跨scope/乱序恢复",
+      "evidence": "实际最终模型请求/响应/产物/事件",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RC05",
+      "title": "云部署与持久0级API",
+      "owners": "W09/W13/W20/W22/W24",
+      "independent_verifier": "T02/T03/T04",
+      "assertion": "真实安装/启动/健康/配对/冷恢复、所有权回滚；API真实持久与流式",
+      "evidence": "独立主机观察、真实API/auth/任务/事件/恢复回执",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RC06",
+      "title": "机密化、授权与支付",
+      "owners": "W14–W16/W20/W13",
+      "independent_verifier": "T03",
+      "assertion": "实际数据流/文件/磁盘保护及恢复，真签名验证、支付用户接管、真实观察隔离",
+      "evidence": "实际设备/权限/安全负例/订单/验签/读回",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RC07",
+      "title": "GenUI/迁移/记忆/Skill/学习",
+      "owners": "W17–W20",
+      "independent_verifier": "T01/T04",
+      "assertion": "正常续问、状态与文本/产物同态、真实工具与材料、迁入用户实际环境、Skill实际使用",
+      "evidence": "实际模型请求/交互/成果/真实环境及回执",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "RC08",
+      "title": "产品实际发行",
+      "owners": "W21–W24",
+      "independent_verifier": "T04/T02",
+      "assertion": "原适用iOS/Mac/Linux/跨端/安装、双仓本地CI、来源锁与真实制品",
+      "evidence": "真实build/sign/设备/洁净安装/本地CI/配对/回滚",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "UX01",
+      "title": "信息层级和功能可达",
+      "owners": "W17/W21/W23",
+      "independent_verifier": "T04",
+      "assertion": "四层真实导航/置顶/最近/独立操作；原比例/触控独立，所有既有功能可达",
+      "evidence": "真实路由/设备截图/操作/可达矩阵",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "UX02",
+      "title": "低打扰但必要事项显著",
+      "owners": "W17/W22/W23/W16",
+      "independent_verifier": "T04/T03",
+      "assertion": "已授权操作无非必要重复确认，重要决策、错误和UNKNOWN可达；免扰与控制有效",
+      "evidence": "真实通知/权限/接管/撤权/操作日志",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "UX03",
+      "title": "连续性、无人工搬运",
+      "owners": "W17/W20/W21/W22",
+      "independent_verifier": "T01/T04",
+      "assertion": "续问/跨窗/跨端/重启保留草稿/位置/结果/任务，真实消费，无非必要催促或中转",
+      "evidence": "真实模型/任务/状态/交互轨迹",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "UX04",
+      "title": "人体工学与可访问性",
+      "owners": "W12/W17/W21/W23",
+      "independent_verifier": "T02/T04",
+      "assertion": "按设备命中bounds/拇指/键盘/焦点/安全区/读屏/字体/四主题实测",
+      "evidence": "原型及真机几何/操作/可访问性报告",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "UX05",
+      "title": "GenUI稳定交互语义",
+      "owners": "W17/W20/W21",
+      "independent_verifier": "T04/T03",
+      "assertion": "宿主动作真实、状态/身份/版本稳定、错误恢复与文本同态、敏感隔离",
+      "evidence": "实际用户任务及renderer/宿主trace",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "UX06",
+      "title": "原视觉、动画与响应",
+      "owners": "W17/W21/W23",
+      "independent_verifier": "T02/T04",
+      "assertion": "原比例、主题、雾面、去丸子、真实六段细线与开屏；低打扰无跳焦点/滚动",
+      "evidence": "匹配参考/录屏、真实事件/frames/性能/状态",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "UX07",
+      "title": "实际可用性对照",
+      "owners": "W17/W21/W22/W23",
+      "independent_verifier": "T04/T02",
+      "assertion": "同设备同任务真实交互基线对照，实测操作数/误触/中断恢复/用户介入/响应",
+      "evidence": "实际独立人类任务、客观指标/原件及范围",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    },
+    {
+      "id": "UX08",
+      "title": "HCI原则落实",
+      "owners": "W17/W21/W23",
+      "independent_verifier": "T04",
+      "assertion": "实际交互证明适时介入、可纠错/退出、自然恢复、触达及信息相关性，非仅引用论文",
+      "evidence": "真实任务、交互与原研究/平台依据映射",
+      "initial_status": "NOT_RUN",
+      "enforcement": "Implement and exercise via original task/acceptance/CI authority; static entry never counts as evidence."
+    }
+  ]
+}

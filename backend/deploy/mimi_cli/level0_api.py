@@ -5,6 +5,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
+from pathlib import Path
+import sqlite3
 import threading
 from typing import Any, Callable, Iterator
 import uuid
@@ -63,6 +66,13 @@ _SENSITIVE_KEY_TOKENS = (
     "secret", "token", "password", "passwd", "api_key", "apikey",
     "credential", "authorization", "cookie", "private_key", "pan", "cvv", "pin",
 )
+_SAFE_COUNT_KEYS = frozenset({
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "cached_tokens",
+    "reasoning_tokens",
+})
 
 
 def _redact_payload(value: Any, *, depth: int = 0) -> Any:
@@ -83,6 +93,8 @@ def _redact_payload(value: Any, *, depth: int = 0) -> Any:
             if (
                 not low.endswith("_ref")
                 and not low.endswith("_ref_id")
+                and low not in _SAFE_COUNT_KEYS
+                and not (low.endswith("_tokens") and isinstance(v, (int, float)) and not isinstance(v, bool))
                 and any(tok in low for tok in _SENSITIVE_KEY_TOKENS)
             ):
                 out[key_str] = "[REDACTED]"
@@ -139,7 +151,7 @@ class Level0Task:
     grant_id: str | None
     idempotency_key: str | None
     request_hash: str
-    status: str  # 'created' | 'completed' | 'wait_auth' | 'failed' | 'cancelled'
+    status: str  # 'created' | 'completed' | 'wait_auth' | 'unverified' | 'unknown' | 'failed' | 'cancelled'
     result: dict[str, Any] | None = None
     receipt: dict[str, Any] | None = None
     error: str | None = None
@@ -160,6 +172,7 @@ class Level0APIService:
         grant_manager: GrantManager | None = None,
         metering_service: Any | None = None,
         clock: Callable[[], datetime] | None = None,
+        state_db_path: str | Path | None = None,
     ):
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self.grant_manager = grant_manager or (registry.grants if registry is not None else GrantManager(clock=self._clock))
@@ -171,6 +184,237 @@ class Level0APIService:
         self._idempotency: dict[tuple[str, str, str], str] = {}  # (principal, session_id, idem_key) -> task_id
         self._usage_by_task: dict[str, dict[str, Any]] = {}
         self._usage_by_idem: dict[str, dict[str, Any]] = {}
+        self.state_db_path: Path | None = None
+        self._db: sqlite3.Connection | None = None
+        if state_db_path is not None:
+            self._init_db(state_db_path)
+
+    def _init_db(self, state_db_path: str | Path) -> None:
+        path = Path(state_db_path).expanduser()
+        if path.is_symlink():
+            raise Level0APIError("state_db_symlink_forbidden", code="UNSAFE_STATE_DB")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(
+            str(path),
+            os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
+        try:
+            st = os.fstat(fd)
+            if st.st_uid != os.getuid():
+                raise Level0APIError("state_db_owner_mismatch", code="UNSAFE_STATE_DB")
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
+        self.state_db_path = path
+        self._db = sqlite3.connect(str(path), check_same_thread=False, timeout=10.0)
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA synchronous=NORMAL")
+        with self._db:
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS l0_sessions ("
+                "session_id TEXT PRIMARY KEY, principal TEXT NOT NULL, profile TEXT NOT NULL, "
+                "client_mode TEXT NOT NULL, budget_usd REAL, spent_usd REAL NOT NULL, "
+                "allowed_services_json TEXT, metadata_json TEXT NOT NULL, "
+                "created_at TEXT NOT NULL, status TEXT NOT NULL, next_seq INTEGER NOT NULL)"
+            )
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS l0_tasks ("
+                "task_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, principal TEXT NOT NULL, "
+                "service_id TEXT NOT NULL, action TEXT NOT NULL, discover_only INTEGER NOT NULL, "
+                "grant_id TEXT, idempotency_key TEXT, request_hash TEXT NOT NULL, status TEXT NOT NULL, "
+                "result_json TEXT, receipt_json TEXT, error TEXT, "
+                "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+            )
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS l0_idempotency ("
+                "principal TEXT NOT NULL, session_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, "
+                "task_id TEXT NOT NULL, PRIMARY KEY (principal, session_id, idempotency_key))"
+            )
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS l0_events ("
+                "session_id TEXT NOT NULL, seq INTEGER NOT NULL, event_id TEXT UNIQUE NOT NULL, "
+                "event_type TEXT NOT NULL, timestamp TEXT NOT NULL, payload_json TEXT NOT NULL, "
+                "PRIMARY KEY (session_id, seq))"
+            )
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS l0_usage ("
+                "dedup_key TEXT PRIMARY KEY, task_id TEXT NOT NULL, session_id TEXT NOT NULL, "
+                "principal TEXT NOT NULL, record_json TEXT NOT NULL)"
+            )
+        self._load_state_locked()
+
+    def _load_state_locked(self) -> None:
+        if self._db is None:
+            return
+        for row in self._db.execute(
+            "SELECT session_id, principal, profile, client_mode, budget_usd, spent_usd, "
+            "allowed_services_json, metadata_json, created_at, status, next_seq FROM l0_sessions"
+        ).fetchall():
+            allowed = frozenset(json.loads(row[6])) if row[6] is not None else None
+            sess = Level0Session(
+                session_id=row[0],
+                principal=row[1],
+                profile=row[2],
+                client_mode=row[3],
+                budget_usd=row[4],
+                spent_usd=float(row[5]),
+                allowed_services=allowed,
+                metadata=json.loads(row[7]),
+                created_at=row[8],
+                status=row[9],
+                next_seq=int(row[10]),
+                events=[],
+            )
+            self._sessions[sess.session_id] = sess
+
+        for row in self._db.execute(
+            "SELECT session_id, seq, event_id, event_type, timestamp, payload_json "
+            "FROM l0_events ORDER BY session_id ASC, seq ASC"
+        ).fetchall():
+            sess = self._sessions.get(row[0])
+            if sess is not None:
+                sess.events.append({
+                    "seq": int(row[1]),
+                    "event_id": row[2],
+                    "event_type": row[3],
+                    "session_id": row[0],
+                    "timestamp": row[4],
+                    "payload": json.loads(row[5]),
+                })
+
+        for row in self._db.execute(
+            "SELECT task_id, session_id, principal, service_id, action, discover_only, grant_id, "
+            "idempotency_key, request_hash, status, result_json, receipt_json, error, "
+            "created_at, updated_at FROM l0_tasks"
+        ).fetchall():
+            task = Level0Task(
+                task_id=row[0],
+                session_id=row[1],
+                principal=row[2],
+                service_id=row[3],
+                action=row[4],
+                discover_only=bool(row[5]),
+                grant_id=row[6],
+                idempotency_key=row[7],
+                request_hash=row[8],
+                status=row[9],
+                result=json.loads(row[10]) if row[10] is not None else None,
+                receipt=json.loads(row[11]) if row[11] is not None else None,
+                error=row[12],
+                created_at=row[13],
+                updated_at=row[14],
+            )
+            self._tasks[task.task_id] = task
+
+        for principal, sid, idem_key, tid in self._db.execute(
+            "SELECT principal, session_id, idempotency_key, task_id FROM l0_idempotency"
+        ).fetchall():
+            self._idempotency[(principal, sid, idem_key)] = tid
+
+        for dedup_key, task_id, _sid, _principal, rec_json in self._db.execute(
+            "SELECT dedup_key, task_id, session_id, principal, record_json FROM l0_usage"
+        ).fetchall():
+            rec = json.loads(rec_json)
+            self._usage_by_task[task_id] = rec
+            self._usage_by_idem[dedup_key] = rec
+
+    def _persist_session_locked(self, session: Level0Session) -> None:
+        if self._db is None:
+            return
+        allowed_json = json.dumps(sorted(session.allowed_services)) if session.allowed_services is not None else None
+        self._db.execute(
+            "INSERT INTO l0_sessions VALUES (?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(session_id) DO UPDATE SET "
+            "budget_usd=excluded.budget_usd, spent_usd=excluded.spent_usd, "
+            "status=excluded.status, next_seq=excluded.next_seq, metadata_json=excluded.metadata_json",
+            (
+                session.session_id,
+                session.principal,
+                session.profile,
+                session.client_mode,
+                session.budget_usd,
+                float(session.spent_usd),
+                allowed_json,
+                json.dumps(session.metadata, sort_keys=True, ensure_ascii=False),
+                session.created_at,
+                session.status,
+                int(session.next_seq),
+            ),
+        )
+
+    def _persist_task_locked(self, task: Level0Task) -> None:
+        if self._db is None:
+            return
+        safe_result = _redact_payload(task.result) if task.result is not None else None
+        safe_receipt = _redact_payload(task.receipt) if task.receipt is not None else None
+        self._db.execute(
+            "INSERT INTO l0_tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(task_id) DO UPDATE SET "
+            "status=excluded.status, result_json=excluded.result_json, "
+            "receipt_json=excluded.receipt_json, error=excluded.error, updated_at=excluded.updated_at",
+            (
+                task.task_id,
+                task.session_id,
+                task.principal,
+                task.service_id,
+                task.action,
+                1 if task.discover_only else 0,
+                task.grant_id,
+                task.idempotency_key,
+                task.request_hash,
+                task.status,
+                json.dumps(safe_result, sort_keys=True, ensure_ascii=False) if safe_result is not None else None,
+                json.dumps(safe_receipt, sort_keys=True, ensure_ascii=False) if safe_receipt is not None else None,
+                task.error,
+                task.created_at,
+                task.updated_at,
+            ),
+        )
+        if task.idempotency_key is not None:
+            self._db.execute(
+                "INSERT OR IGNORE INTO l0_idempotency VALUES (?,?,?,?)",
+                (task.principal, task.session_id, task.idempotency_key, task.task_id),
+            )
+
+    def _persist_event_locked(self, event: dict[str, Any]) -> None:
+        if self._db is None:
+            return
+        self._db.execute(
+            "INSERT OR IGNORE INTO l0_events VALUES (?,?,?,?,?,?)",
+            (
+                event["session_id"],
+                int(event["seq"]),
+                event["event_id"],
+                event["event_type"],
+                event["timestamp"],
+                json.dumps(_redact_payload(event["payload"]), sort_keys=True, ensure_ascii=False),
+            ),
+        )
+
+    def _persist_usage_locked(self, dedup_key: str, record: dict[str, Any]) -> None:
+        if self._db is None:
+            return
+        self._db.execute(
+            "INSERT OR IGNORE INTO l0_usage VALUES (?,?,?,?,?)",
+            (
+                dedup_key,
+                record["task_id"],
+                record["session_id"],
+                record["principal"],
+                json.dumps(_redact_payload(record), sort_keys=True, ensure_ascii=False),
+            ),
+        )
+
+    def _commit_locked(self) -> None:
+        if self._db is not None:
+            self._db.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            if self._db is not None:
+                self._db.close()
+                self._db = None
 
     def _now_iso(self) -> str:
         return self._clock().isoformat()
@@ -186,6 +430,8 @@ class Level0APIService:
             "payload": _redact_payload(data),
         }
         session.events.append(event)
+        self._persist_event_locked(event)
+        self._persist_session_locked(session)
         return event
 
     def _require_session(self, session_id: str, *, principal: str) -> Level0Session:
@@ -228,6 +474,7 @@ class Level0APIService:
                 created_at=now,
             )
             self._sessions[sid] = session
+            self._persist_session_locked(session)
             self._emit(session, "session.created", {
                 "principal": session.principal,
                 "profile": session.profile,
@@ -235,6 +482,7 @@ class Level0APIService:
                 "budget_usd": session.budget_usd,
                 "self_hosted_purchase_required": False,
             })
+            self._commit_locked()
             return self._session_view(session)
 
     def _session_view(self, session: Level0Session) -> dict[str, Any]:
@@ -330,6 +578,7 @@ class Level0APIService:
             self._tasks[tid] = task
             if idem_key is not None:
                 self._idempotency[(principal, session_id, idem_key)] = tid
+            self._persist_task_locked(task)
 
             self._emit(session, "task.created", {
                 "task_id": tid,
@@ -373,6 +622,8 @@ class Level0APIService:
                         "error": str(exc),
                         "error_type": type(exc).__name__,
                     })
+                    self._persist_task_locked(task)
+                    self._commit_locked()
                     raise
 
                 self._emit(session, "task.routed", {
@@ -382,7 +633,8 @@ class Level0APIService:
                     "provenance": exec_res.provenance,
                     "is_official": exec_res.is_official,
                 })
-                if exec_res.status == "WAIT_AUTH":
+                exec_status = str(exec_res.status or "").upper()
+                if exec_status == "WAIT_AUTH" or (exec_status != "OK" and exec_res.auth_state == "WAIT_AUTH"):
                     task.status = "wait_auth"
                     task.result = exec_res.to_dict()
                     task.receipt = {
@@ -397,7 +649,7 @@ class Level0APIService:
                         "auth_state": exec_res.auth_state,
                         "manual_fallback_url": exec_res.manual_fallback_url,
                     })
-                elif exec_res.status == "OK":
+                elif exec_status == "OK":
                     task.status = "completed"
                     task.result = exec_res.to_dict()
                     task.receipt = {
@@ -413,19 +665,45 @@ class Level0APIService:
                     self._emit(session, "task.delta", {"task_id": tid, "data": exec_res.data})
                     self._emit(session, "task.receipt", {"task_id": tid, "receipt": task.receipt})
                     self._emit(session, "task.completed", {"task_id": tid, "status": "completed"})
-                else:
-                    task.status = "wait_auth" if exec_res.auth_state == "WAIT_AUTH" else "completed"
+                elif exec_status in ("UNVERIFIED", "UNKNOWN"):
+                    task.status = exec_status.lower()
                     task.result = exec_res.to_dict()
                     task.receipt = {
                         "receipt_id": f"rcpt-{uuid.uuid4().hex[:10]}",
-                        "effect_status": exec_res.status,
+                        "effect_status": exec_status,
+                        "service_id": service_id,
+                        "action": action,
+                        "reason": exec_res.reason,
+                    }
+                    task.updated_at = self._now_iso()
+                    self._emit(session, "task.receipt", {"task_id": tid, "receipt": task.receipt})
+                    self._emit(session, f"task.{task.status}", {
+                        "task_id": tid,
+                        "status": task.status,
+                        "effect_status": exec_status,
+                        "reason": exec_res.reason,
+                    })
+                else:
+                    task.status = "failed"
+                    task.error = exec_res.reason or f"execution_status:{exec_status}"
+                    task.result = exec_res.to_dict()
+                    task.receipt = {
+                        "receipt_id": f"rcpt-{uuid.uuid4().hex[:10]}",
+                        "effect_status": exec_status,
                         "service_id": service_id,
                         "action": action,
                     }
                     task.updated_at = self._now_iso()
                     self._emit(session, "task.receipt", {"task_id": tid, "receipt": task.receipt})
-                    self._emit(session, "task.completed", {"task_id": tid, "status": exec_res.status})
+                    self._emit(session, "task.failed", {
+                        "task_id": tid,
+                        "service_id": service_id,
+                        "action": action,
+                        "status": exec_status,
+                        "error": task.error,
+                    })
 
+            self._persist_task_locked(task)
             if usage is not None:
                 self.record_usage(
                     session_id,
@@ -438,6 +716,8 @@ class Level0APIService:
                     billing_mode=usage.get("billing_mode", session.client_mode),
                     idempotency_key=idem_key or tid,
                 )
+            else:
+                self._commit_locked()
 
             return self._task_view(task, idempotent_replay=False)
 
@@ -462,7 +742,9 @@ class Level0APIService:
                 return self._task_view(task)
             task.status = "cancelled"
             task.updated_at = self._now_iso()
+            self._persist_task_locked(task)
             self._emit(session, "task.cancelled", {"task_id": task.task_id, "service_id": task.service_id})
+            self._commit_locked()
             return self._task_view(task)
 
     def resume_session(self, session_id: str, *, principal: str, after_seq: int = 0) -> dict[str, Any]:
@@ -533,7 +815,9 @@ class Level0APIService:
             }
             self._usage_by_task[task_id] = record
             self._usage_by_idem[dedup_key] = record
+            self._persist_usage_locked(dedup_key, record)
             self._emit(session, "metering.recorded", record)
+            self._commit_locked()
             return dict(record)
 
     def get_metering_summary(self, session_id: str, *, principal: str) -> dict[str, Any]:

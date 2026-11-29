@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 from pathlib import Path
+import re
 import sqlite3
 import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -116,22 +117,557 @@ class DefectRecord:
         }
 
 
-def query_kb_readonly(kb_path: Path, *, component: str | None = None, limit: int = 10) -> dict[str, Any]:
-    """Read-only lookup of maintenance KB metadata and matching risk/evidence rows."""
-    resolved = Path(kb_path).expanduser().resolve(strict=True)
-    conn = sqlite3.connect(resolved.as_uri() + '?mode=ro', uri=True, timeout=2.0)
-    conn.row_factory = sqlite3.Row
+class KBContextError(ValueError):
+    """Raised when KB evidence cannot be grounded safely (missing full archive, unreadable DB, or scope mismatch)."""
+
+
+_STOP_TOKENS = frozenset((
+    'py', 'ts', 'js', 'json', 'md', 'txt', 'yaml', 'yml', 'sql', 'sqlite3',
+    'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'when', 'after',
+    'before', 'not', 'none', 'null', 'true', 'false', 'error', 'fail', 'failed',
+    'open', 'close', 'handle', 'leaves', 'issue', 'check', 'run',
+))
+
+
+def _extract_search_tokens(
+    component: str | None = None,
+    query_text: str | None = None,
+    defect_code: str | None = None,
+) -> list[str]:
+    """Extract normalized, FTS5-safe search tokens preserving exact record/risk/seed IDs."""
+    seen: set[str] = set()
+    ordered: list[str] = []
+
+    def _add(tok: str) -> None:
+        clean = tok.strip()
+        if not clean:
+            return
+        low = clean.lower()
+        if low in seen or low in _STOP_TOKENS:
+            return
+        seen.add(low)
+        ordered.append(clean)
+
+    for raw, is_code in ((component, False), (query_text, False), (defect_code, True)):
+        if not raw or not isinstance(raw, str):
+            continue
+        text = raw.strip()
+        if not text:
+            continue
+        # Preserve exact risk IDs like H01 or seed IDs like R03 if embedded in codes like H01_TRANSPORT_LEAK
+        for m in re.findall(r'\b(?:[ABC]:[A-Za-z0-9_-]+|H\d{2}|R\d{2}|MR-[A-Z]+-\d{2}|PATCH-\d{2}|FP\d{2}|P\d{2})\b', text):
+            _add(m)
+        # Split into alphanumeric/CJK segments for safe FTS5 and LIKE matching
+        for part in re.findall(r'[A-Za-z0-9_\u4e00-\u9fff]+', text):
+            if is_code and '_' in part:
+                for sub in part.split('_'):
+                    if len(sub) >= 2:
+                        _add(sub)
+            elif len(part) >= 2:
+                _add(part)
+    return ordered
+
+
+def _parse_scope_policy(allowed_scope: Mapping[str, Any] | Sequence[str] | str | None) -> dict[str, Any]:
+    """Normalize caller scope constraints for read-only KB queries."""
+    if allowed_scope is None:
+        return {'constrained': False}
+    if isinstance(allowed_scope, Mapping):
+        if allowed_scope.get('kb_access') is False or allowed_scope.get('allow_kb') is False:
+            return {'constrained': True, 'deny_all': True, 'reason': 'kb_access_denied'}
+        allowed_projects_raw = allowed_scope.get('allowed_projects')
+        if allowed_projects_raw is None and 'projects' in allowed_scope:
+            allowed_projects_raw = allowed_scope.get('projects')
+        allowed_projects: set[str] | None = None
+        if allowed_projects_raw is not None:
+            if isinstance(allowed_projects_raw, str):
+                allowed_projects = {allowed_projects_raw.strip().lower()} if allowed_projects_raw.strip() else set()
+            else:
+                allowed_projects = {str(p).strip().lower() for p in allowed_projects_raw if str(p).strip()}
+            if len(allowed_projects) == 0:
+                return {'constrained': True, 'deny_all': True, 'reason': 'empty_allowed_projects'}
+
+        allowed_rounds_raw = allowed_scope.get('allowed_rounds')
+        if allowed_rounds_raw is None and 'rounds' in allowed_scope:
+            allowed_rounds_raw = allowed_scope.get('rounds')
+        allowed_rounds: set[str] | None = None
+        if allowed_rounds_raw is not None:
+            allowed_rounds = {str(r).strip().upper() for r in allowed_rounds_raw if str(r).strip()}
+            if len(allowed_rounds) == 0:
+                return {'constrained': True, 'deny_all': True, 'reason': 'empty_allowed_rounds'}
+
+        caller_scopes: set[str] = set()
+        for key in ('scope', 'tenant', 'principal'):
+            val = allowed_scope.get(key)
+            if isinstance(val, str) and val.strip():
+                caller_scopes.add(val.strip().lower())
+        for key in ('scopes', 'allowed_scopes'):
+            vals = allowed_scope.get(key)
+            if isinstance(vals, Iterable) and not isinstance(vals, (str, bytes)):
+                caller_scopes.update(str(v).strip().lower() for v in vals if str(v).strip())
+
+        requested_projects: set[str] = set()
+        for key in ('requested_project', 'project'):
+            val = allowed_scope.get(key)
+            if isinstance(val, str) and val.strip():
+                requested_projects.add(val.strip().lower())
+        vals = allowed_scope.get('requested_projects')
+        if isinstance(vals, Iterable) and not isinstance(vals, (str, bytes)):
+            requested_projects.update(str(v).strip().lower() for v in vals if str(v).strip())
+
+        return {
+            'constrained': True,
+            'deny_all': False,
+            'allowed_projects': allowed_projects,
+            'allowed_rounds': allowed_rounds,
+            'caller_scopes': caller_scopes,
+            'requested_projects': requested_projects,
+        }
+
+    if isinstance(allowed_scope, str):
+        tok = allowed_scope.strip().lower()
+        if not tok:
+            return {'constrained': True, 'deny_all': True, 'reason': 'empty_scope'}
+        if tok == '*':
+            return {'constrained': False}
+        return {
+            'constrained': True,
+            'deny_all': False,
+            'allowed_projects': {tok},
+            'allowed_rounds': None,
+            'caller_scopes': {tok},
+            'requested_projects': set(),
+        }
+
+    if isinstance(allowed_scope, Iterable):
+        items = {str(x).strip().lower() for x in allowed_scope if str(x).strip()}
+        if not items:
+            return {'constrained': True, 'deny_all': True, 'reason': 'empty_allowed_scope'}
+        if '*' in items:
+            return {'constrained': False}
+        return {
+            'constrained': True,
+            'deny_all': False,
+            'allowed_projects': items,
+            'allowed_rounds': None,
+            'caller_scopes': items,
+            'requested_projects': set(),
+        }
+
+    return {'constrained': True, 'deny_all': True, 'reason': 'invalid_scope_type'}
+
+
+def _project_allowed(project: str | None, allowed_projects: set[str] | None) -> bool:
+    if allowed_projects is None or '*' in allowed_projects:
+        return True
+    proj_low = (project or '').strip().lower()
+    if not proj_low:
+        return False
+    return proj_low in allowed_projects
+
+
+def _extract_raw_fields(raw_json_str: str | None, title_fallback: str | None, category_fallback: str | None) -> dict[str, Any]:
+    """Extract normalized symptom/mechanism/fix/excerpt fields from RAW_VERIFIED JSON."""
+    if not raw_json_str:
+        return {
+            'raw_verified': False,
+            'symptom': title_fallback or '',
+            'mechanism': '',
+            'fix': '',
+            'proposed_regression': '',
+            'raw_excerpt': None,
+        }
     try:
-        meta = {r['key']: r['value'] for r in conn.execute('SELECT key, value FROM metadata').fetchall()}
-        risks: list[dict[str, Any]] = []
-        if component:
-            rows = conn.execute(
-                'SELECT risk_id, mechanism, priority, title, source_ref, initial_status '
-                'FROM risk_observation WHERE source_ref LIKE ? OR title LIKE ? LIMIT ?',
-                (f'%{component}%', f'%{component}%', max(1, int(limit))),
+        parsed = json.loads(raw_json_str)
+    except ValueError:
+        return {
+            'raw_verified': False,
+            'symptom': title_fallback or '',
+            'mechanism': '',
+            'fix': '',
+            'proposed_regression': '',
+            'raw_excerpt': None,
+        }
+    sr = parsed.get('source_record') if isinstance(parsed, dict) and isinstance(parsed.get('source_record'), dict) else (parsed if isinstance(parsed, dict) else {})
+    symptom = str(sr.get('symptom') or sr.get('title') or title_fallback or '').strip()
+    raw_mech = sr.get('mechanism') or sr.get('root_cause_or_mechanism') or sr.get('root_cause') or ''
+    if isinstance(raw_mech, dict):
+        mechanism = str(raw_mech.get('detail') or raw_mech.get('description') or _canonical_json(raw_mech)).strip()
+    else:
+        mechanism = str(raw_mech).strip()
+    fix = str(sr.get('fix_text') or sr.get('fix') or '').strip()
+    proposed_reg = str(sr.get('proposed_regression') or sr.get('regression_test') or sr.get('regression') or '').strip()
+
+    excerpt_parts = []
+    if symptom:
+        excerpt_parts.append(f'symptom={symptom}')
+    if mechanism:
+        excerpt_parts.append(f'mechanism={mechanism}')
+    if fix:
+        excerpt_parts.append(f'fix={fix}')
+    raw_excerpt = ' | '.join(excerpt_parts)[:420] if excerpt_parts else _canonical_json(sr)[:420]
+    return {
+        'raw_verified': True,
+        'symptom': symptom,
+        'mechanism': mechanism,
+        'fix': fix,
+        'proposed_regression': proposed_reg,
+        'raw_excerpt': raw_excerpt,
+    }
+
+
+def _empty_kb_response(
+    *,
+    query_status: str,
+    metadata: dict[str, str] | None = None,
+    error: str | None = None,
+) -> dict[str, Any]:
+    meta = dict(metadata or {})
+    out: dict[str, Any] = {
+        'query_status': query_status,
+        'import_mode': meta.get('import_mode', 'UNKNOWN'),
+        'metadata': meta,
+        'matching_evidence': [],
+        'matching_seeds': [],
+        'matching_risks': [],
+        'source_urls': [],
+        'source_url_details': [],
+    }
+    if error:
+        out['error'] = error
+    return out
+
+
+def query_kb_readonly(
+    kb_path: Path,
+    *,
+    component: str | None = None,
+    query_text: str | None = None,
+    defect_code: str | None = None,
+    allowed_scope: Mapping[str, Any] | Sequence[str] | str | None = None,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """Read-only lookup of maintenance KB across metadata, FTS/evidence, seeds, sources, applicability, and risks.
+
+    Strictly opens SQLite with `?mode=ro`, distinguishes `'OK_MATCHED'` / `'OK_EMPTY'` /
+    `'ERROR_UNREADABLE'` / `'ERROR_SCOPE_DENIED'`, and enforces `allowed_scope` without leaking
+    restricted records.
+    """
+    scope_policy = _parse_scope_policy(allowed_scope)
+    max_rows = max(1, int(limit))
+
+    try:
+        resolved = Path(kb_path).expanduser().resolve(strict=True)
+        if not resolved.is_file():
+            return _empty_kb_response(
+                query_status='ERROR_UNREADABLE',
+                error=f'kb_not_a_file:{resolved}',
+            )
+        conn = sqlite3.connect(resolved.as_uri() + '?mode=ro', uri=True, timeout=2.0)
+        conn.row_factory = sqlite3.Row
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        return _empty_kb_response(
+            query_status='ERROR_UNREADABLE',
+            error=f'{type(exc).__name__}:{exc}',
+        )
+
+    try:
+        try:
+            meta = {r['key']: r['value'] for r in conn.execute('SELECT key, value FROM metadata').fetchall()}
+        except sqlite3.Error as exc:
+            return _empty_kb_response(
+                query_status='ERROR_UNREADABLE',
+                error=f'{type(exc).__name__}:{exc}',
+            )
+
+        if scope_policy.get('constrained'):
+            if scope_policy.get('deny_all'):
+                return _empty_kb_response(
+                    query_status='ERROR_SCOPE_DENIED',
+                    metadata=meta,
+                    error=str(scope_policy.get('reason') or 'scope_denied'),
+                )
+            kb_scope = (meta.get('scope') or meta.get('allowed_scope') or meta.get('tenant') or '').strip().lower()
+            kb_visibility = (meta.get('visibility') or '').strip().lower()
+            caller_scopes = scope_policy.get('caller_scopes') or set()
+            if kb_scope and caller_scopes and kb_scope not in caller_scopes and '*' not in caller_scopes:
+                return _empty_kb_response(
+                    query_status='ERROR_SCOPE_DENIED',
+                    metadata=meta,
+                    error=f'scope_mismatch:kb={kb_scope}',
+                )
+            if kb_visibility == 'private' and ('public' in caller_scopes and 'private' not in caller_scopes and not (kb_scope and kb_scope in caller_scopes)):
+                return _empty_kb_response(
+                    query_status='ERROR_SCOPE_DENIED',
+                    metadata=meta,
+                    error='private_kb_scope_denied',
+                )
+            allowed_projects = scope_policy.get('allowed_projects')
+            requested_projects = scope_policy.get('requested_projects') or set()
+            if allowed_projects is not None and '*' not in allowed_projects:
+                for req_p in requested_projects:
+                    if req_p not in allowed_projects:
+                        return _empty_kb_response(
+                            query_status='ERROR_SCOPE_DENIED',
+                            metadata=meta,
+                            error=f'requested_project_denied:{req_p}',
+                        )
+                if component and component.strip():
+                    comp_low = component.strip().lower()
+                    matched_proj = conn.execute(
+                        'SELECT DISTINCT project FROM evidence_record WHERE lower(project) = ? LIMIT 1',
+                        (comp_low,),
+                    ).fetchone()
+                    if matched_proj is not None and comp_low not in allowed_projects:
+                        return _empty_kb_response(
+                            query_status='ERROR_SCOPE_DENIED',
+                            metadata=meta,
+                            error=f'project_outside_allowed_scope:{matched_proj["project"]}',
+                        )
+
+        tokens = _extract_search_tokens(component, query_text, defect_code)
+        if not tokens:
+            return _empty_kb_response(query_status='OK_EMPTY', metadata=meta)
+
+        candidate_scores: dict[str, int] = {}
+        fts_hits: set[str] = set()
+
+        # 1. Search evidence_fts (safe quoted tokens joined by OR)
+        fts_terms = [f'"{tok}"' for tok in tokens[:12] if re.fullmatch(r'[A-Za-z0-9_\u4e00-\u9fff]+', tok)]
+        if fts_terms:
+            fts_query = ' OR '.join(fts_terms)
+            try:
+                fts_rows = conn.execute(
+                    'SELECT record_key FROM evidence_fts WHERE evidence_fts MATCH ? LIMIT ?',
+                    (fts_query, max_rows * 6),
+                ).fetchall()
+                for row in fts_rows:
+                    rk = row['record_key']
+                    fts_hits.add(rk)
+                    candidate_scores[rk] = candidate_scores.get(rk, 0) + 2
+            except sqlite3.Error:
+                pass
+
+        # 2. Search evidence_record directly (including raw_json when RAW_VERIFIED)
+        for tok in tokens[:10]:
+            like_pat = f'%{tok}%'
+            ev_rows = conn.execute(
+                'SELECT record_key, availability FROM evidence_record '
+                'WHERE record_key LIKE ? OR project LIKE ? OR category LIKE ? OR title LIKE ? '
+                "OR (availability = 'RAW_VERIFIED' AND raw_json LIKE ?) "
+                'LIMIT ?',
+                (like_pat, like_pat, like_pat, like_pat, like_pat, max_rows * 6),
             ).fetchall()
-            risks = [dict(r) for r in rows]
-        return {'metadata': meta, 'matching_risks': risks}
+            for row in ev_rows:
+                rk = row['record_key']
+                candidate_scores[rk] = candidate_scores.get(rk, 0) + 1
+
+        # 3. Search regression_seed + link via seed_evidence
+        seed_where = ' OR '.join(
+            '(seed_id LIKE ? OR title LIKE ? OR owner LIKE ? OR stimulus LIKE ? OR assertion LIKE ? OR observables LIKE ?)'
+            for _ in tokens[:8]
+        )
+        seed_params: list[Any] = []
+        for tok in tokens[:8]:
+            lp = f'%{tok}%'
+            seed_params.extend([lp, lp, lp, lp, lp, lp])
+        direct_seed_rows = conn.execute(
+            f'SELECT seed_id, title, owner, stimulus, assertion, observables, initial_status '
+            f'FROM regression_seed WHERE {seed_where} LIMIT ?',
+            (*seed_params, max_rows * 3),
+        ).fetchall()
+        matched_seed_ids: set[str] = {r['seed_id'] for r in direct_seed_rows}
+
+        # Include evidence records linked from directly matched seeds
+        if matched_seed_ids:
+            placeholders = ','.join('?' for _ in matched_seed_ids)
+            for link_row in conn.execute(
+                f'SELECT seed_id, record_key FROM seed_evidence WHERE seed_id IN ({placeholders})',
+                tuple(matched_seed_ids),
+            ).fetchall():
+                rk = link_row['record_key']
+                candidate_scores[rk] = candidate_scores.get(rk, 0) + 3
+
+        # 4. Fetch full candidate evidence records + applicability + source_urls + seed links
+        allowed_projects = scope_policy.get('allowed_projects') if scope_policy.get('constrained') else None
+        allowed_rounds = scope_policy.get('allowed_rounds') if scope_policy.get('constrained') else None
+        denied_outside_scope = 0
+        evidence_candidates: list[dict[str, Any]] = []
+
+        if candidate_scores:
+            keys_tuple = tuple(candidate_scores.keys())
+            placeholders = ','.join('?' for _ in keys_tuple)
+            full_rows = conn.execute(
+                f'SELECT record_key, round_id, project, category, title, availability, raw_json '
+                f'FROM evidence_record WHERE record_key IN ({placeholders})',
+                keys_tuple,
+            ).fetchall()
+            app_by_key: dict[str, sqlite3.Row] = {
+                r['record_key']: r
+                for r in conn.execute(
+                    f'SELECT record_key, target_sha, decision, reason, receipt_ref '
+                    f'FROM applicability WHERE record_key IN ({placeholders})',
+                    keys_tuple,
+                ).fetchall()
+            }
+            urls_by_key: dict[str, list[tuple[str, str]]] = {}
+            for r in conn.execute(
+                f'SELECT rs.record_key, rs.url, su.kind FROM record_source rs '
+                f'JOIN source_url su ON su.url = rs.url '
+                f'WHERE rs.record_key IN ({placeholders}) ORDER BY rs.url',
+                keys_tuple,
+            ).fetchall():
+                urls_by_key.setdefault(r['record_key'], []).append((r['url'], r['kind']))
+
+            seeds_by_key: dict[str, list[str]] = {}
+            for r in conn.execute(
+                f'SELECT record_key, seed_id FROM seed_evidence WHERE record_key IN ({placeholders}) ORDER BY seed_id',
+                keys_tuple,
+            ).fetchall():
+                seeds_by_key.setdefault(r['record_key'], []).append(r['seed_id'])
+
+            for row in full_rows:
+                rk = row['record_key']
+                if allowed_projects is not None and not _project_allowed(row['project'], allowed_projects):
+                    denied_outside_scope += 1
+                    continue
+                if allowed_rounds is not None and (row['round_id'] or '').upper() not in allowed_rounds:
+                    denied_outside_scope += 1
+                    continue
+
+                extracted = _extract_raw_fields(
+                    row['raw_json'] if row['availability'] == 'RAW_VERIFIED' else None,
+                    row['title'],
+                    row['category'],
+                )
+                searchable = ' '.join([
+                    rk,
+                    row['project'] or '',
+                    row['category'] or '',
+                    row['title'] or '',
+                    extracted['symptom'],
+                    extracted['mechanism'],
+                    extracted['fix'],
+                ]).lower()
+                tok_hits = sum(1 for t in tokens if t.lower() in searchable)
+                if tok_hits == 0 and rk not in fts_hits and rk not in seeds_by_key:
+                    continue
+                score = tok_hits * 3 + (2 if rk in fts_hits else 0) + (2 if rk in seeds_by_key else 0)
+
+                app_row = app_by_key.get(rk)
+                app_reason = app_row['reason'] if app_row else None
+                disposition = None
+                if isinstance(app_reason, str) and app_reason.strip().startswith('{'):
+                    try:
+                        parsed_reason = json.loads(app_reason)
+                        if isinstance(parsed_reason, dict):
+                            disposition = parsed_reason.get('disposition')
+                    except ValueError:
+                        disposition = None
+
+                rec_urls = urls_by_key.get(rk, [])
+                evidence_candidates.append({
+                    'record_key': rk,
+                    'round_id': row['round_id'],
+                    'project': row['project'],
+                    'category': row['category'],
+                    'title': row['title'],
+                    'availability': row['availability'],
+                    'raw_verified': bool(row['availability'] == 'RAW_VERIFIED' and extracted['raw_verified']),
+                    'symptom': extracted['symptom'],
+                    'mechanism': extracted['mechanism'],
+                    'fix': extracted['fix'],
+                    'proposed_regression': extracted['proposed_regression'],
+                    'raw_excerpt': extracted['raw_excerpt'],
+                    'source_urls': [u for u, _ in rec_urls],
+                    'source_url_kinds': {u: k for u, k in rec_urls},
+                    'applicability_decision': app_row['decision'] if app_row else 'UNREVIEWED',
+                    'applicability_reason': app_reason,
+                    'disposition': disposition,
+                    'receipt_ref': app_row['receipt_ref'] if app_row else None,
+                    'seed_ids': seeds_by_key.get(rk, []),
+                    'score': score,
+                })
+
+        if scope_policy.get('constrained') and denied_outside_scope > 0 and not evidence_candidates:
+            return _empty_kb_response(
+                query_status='ERROR_SCOPE_DENIED',
+                metadata=meta,
+                error='all_matching_records_outside_allowed_scope',
+            )
+
+        evidence_candidates.sort(key=lambda item: (-item['score'], item['record_key']))
+        matching_evidence = evidence_candidates[:max_rows]
+
+        # Collect seeds linked to matched evidence records + direct seed hits (scoped to allowed evidence when constrained)
+        all_seed_ids: set[str] = set()
+        for ev in matching_evidence:
+            all_seed_ids.update(ev['seed_ids'])
+        if allowed_projects is None and allowed_rounds is None:
+            all_seed_ids.update(matched_seed_ids)
+
+        matching_seeds: list[dict[str, Any]] = []
+        if all_seed_ids:
+            placeholders = ','.join('?' for _ in all_seed_ids)
+            seed_rows = conn.execute(
+                f'SELECT seed_id, title, owner, stimulus, assertion, observables, initial_status '
+                f'FROM regression_seed WHERE seed_id IN ({placeholders}) ORDER BY seed_id LIMIT ?',
+                (*sorted(all_seed_ids), max_rows),
+            ).fetchall()
+            ev_links_by_seed: dict[str, list[str]] = {}
+            for r in conn.execute(
+                f'SELECT seed_id, record_key FROM seed_evidence WHERE seed_id IN ({placeholders}) ORDER BY record_key',
+                (*sorted(all_seed_ids),),
+            ).fetchall():
+                ev_links_by_seed.setdefault(r['seed_id'], []).append(r['record_key'])
+            for r in seed_rows:
+                item = dict(r)
+                item['evidence_record_keys'] = ev_links_by_seed.get(r['seed_id'], [])
+                matching_seeds.append(item)
+
+        # 5. Search risk_observation
+        risk_where = ' OR '.join(
+            '(risk_id LIKE ? OR mechanism LIKE ? OR title LIKE ? OR source_ref LIKE ? OR repro LIKE ?)'
+            for _ in tokens[:8]
+        )
+        risk_params: list[Any] = []
+        for tok in tokens[:8]:
+            lp = f'%{tok}%'
+            risk_params.extend([lp, lp, lp, lp, lp])
+        risk_rows = conn.execute(
+            f'SELECT risk_id, mechanism, priority, target_sha, title, source_ref, repro, initial_status '
+            f'FROM risk_observation WHERE {risk_where} ORDER BY priority, risk_id LIMIT ?',
+            (*risk_params, max_rows),
+        ).fetchall()
+        matching_risks = [dict(r) for r in risk_rows]
+
+        # 6. Collect deduplicated source URLs from record_source + source_url across matched evidence
+        url_details_map: dict[str, dict[str, Any]] = {}
+        for ev in matching_evidence:
+            rk = ev['record_key']
+            for u, kind in ev.get('source_url_kinds', {}).items():
+                entry = url_details_map.setdefault(u, {'url': u, 'kind': kind, 'record_keys': []})
+                if rk not in entry['record_keys']:
+                    entry['record_keys'].append(rk)
+        source_urls = sorted(url_details_map.keys())
+        source_url_details = [url_details_map[u] for u in source_urls]
+
+        has_match = bool(matching_evidence or matching_seeds or matching_risks)
+        return {
+            'query_status': 'OK_MATCHED' if has_match else 'OK_EMPTY',
+            'import_mode': meta.get('import_mode', 'UNKNOWN'),
+            'metadata': meta,
+            'matching_evidence': matching_evidence,
+            'matching_seeds': matching_seeds,
+            'matching_risks': matching_risks,
+            'source_urls': source_urls,
+            'source_url_details': source_url_details,
+        }
+    except sqlite3.Error as exc:
+        return _empty_kb_response(
+            query_status='ERROR_UNREADABLE',
+            error=f'{type(exc).__name__}:{exc}',
+        )
     finally:
         conn.close()
 
@@ -146,6 +682,7 @@ class MaintenanceDaemon:
         self,
         *,
         kb_path: Path | None = None,
+        allowed_scope: Mapping[str, Any] | Sequence[str] | str | None = None,
         max_same_cause_rounds: int = 2,
         cadence_seconds: Mapping[str, int] | None = None,
         dispatch_fn: Callable[[MaintenanceSignal, str, dict[str, Any]], str | None] | None = None,
@@ -156,6 +693,7 @@ class MaintenanceDaemon:
         if max_same_cause_rounds < 2:
             raise ValueError('max_same_cause_rounds_must_be_at_least_2')
         self.kb_path = Path(kb_path).resolve() if kb_path is not None else None
+        self.allowed_scope = allowed_scope
         self.max_same_cause_rounds = int(max_same_cause_rounds)
         self.cadence_seconds = dict(DEFAULT_CADENCE_SECONDS)
         if cadence_seconds:
@@ -227,10 +765,22 @@ class MaintenanceDaemon:
     def blocked_lanes(self) -> list[dict[str, Any]]:
         return [d.to_dict() for d in self._defects.values() if d.status == 'BLOCKED']
 
-    def _kb_context(self, component: str) -> dict[str, Any]:
-        if self.kb_path is None or not self.kb_path.is_file():
-            return {'metadata': {}, 'matching_risks': []}
-        return query_kb_readonly(self.kb_path, component=component)
+    def _kb_context(
+        self,
+        component: str,
+        *,
+        query_text: str | None = None,
+        defect_code: str | None = None,
+    ) -> dict[str, Any]:
+        if self.kb_path is None:
+            return _empty_kb_response(query_status='OK_EMPTY')
+        return query_kb_readonly(
+            self.kb_path,
+            component=component,
+            query_text=query_text,
+            defect_code=defect_code,
+            allowed_scope=self.allowed_scope,
+        )
 
     def evaluate_signal(
         self,
@@ -348,7 +898,11 @@ class MaintenanceDaemon:
             )
             self._defects[fp] = rec
 
-        kb_ctx = self._kb_context(signal.component)
+        kb_ctx = self._kb_context(
+            signal.component,
+            query_text=signal.summary or None,
+            defect_code=signal.defect_code or None,
+        )
         invoked_llm = False
         tokens_used = 0
         triage_result: dict[str, Any] = {'kb_context': kb_ctx}
@@ -466,6 +1020,401 @@ class MaintenanceDaemon:
         return self.run_cycle([signal], cycle_id=cycle_id)
 
 
+def _dedupe_refs(items: Iterable[str]) -> tuple[str, ...]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        s = str(item or '').strip()
+        if s and s not in seen:
+            seen.add(s)
+            out.append(s)
+    return tuple(out)
+
+
+def _extract_kb_context_from_triage(triage: Mapping[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(triage, Mapping):
+        return {}
+    nested = triage.get('kb_context')
+    if isinstance(nested, Mapping):
+        return dict(nested)
+    if any(k in triage for k in ('matching_evidence', 'matching_seeds', 'matching_risks', 'query_status', 'import_mode')):
+        return dict(triage)
+    return {}
+
+
+def build_worker_kb_prompt_context(
+    signal: MaintenanceSignal,
+    triage: Mapping[str, Any],
+    *,
+    max_chars: int = 2400,
+) -> str:
+    """Build deterministic, grounded full-text KB evidence citations for worker requests.
+
+    Fails closed (`KBContextError`) on unreadable/scope-denied KB, non-FULL_ARCHIVE
+    (`LOCATOR_INDEX` / `UNKNOWN`), missing RAW_VERIFIED content, or cross-scope mismatch.
+    Designed to pass cleanly as managed input through `InputAdapter.prepare_request` -> `final_request`.
+    """
+    if int(max_chars) < 120:
+        raise ValueError('max_chars_must_be_at_least_120')
+    kb_ctx = _extract_kb_context_from_triage(triage)
+    query_status = str(kb_ctx.get('query_status') or 'UNKNOWN')
+    import_mode = str(kb_ctx.get('import_mode') or (kb_ctx.get('metadata') or {}).get('import_mode') or 'UNKNOWN')
+
+    if query_status == 'ERROR_SCOPE_DENIED':
+        raise KBContextError(f"KB_SCOPE_DENIED: {kb_ctx.get('error') or 'caller scope lacks KB access'}")
+    if query_status == 'ERROR_UNREADABLE':
+        raise KBContextError(f"KB_UNREADABLE: {kb_ctx.get('error') or 'KB could not be opened read-only'}")
+    if import_mode != 'FULL_ARCHIVE':
+        raise KBContextError(f'KB_FULL_ARCHIVE_REQUIRED: got import_mode={import_mode!r}')
+
+    meta = kb_ctx.get('metadata') if isinstance(kb_ctx.get('metadata'), Mapping) else {}
+    kb_scope = str(meta.get('scope') or meta.get('allowed_scope') or meta.get('tenant') or '').strip().lower()
+    expected_scope_raw = None
+    if isinstance(triage, Mapping) and triage.get('expected_scope') is not None:
+        expected_scope_raw = triage.get('expected_scope')
+    elif isinstance(signal.metadata, Mapping) and signal.metadata.get('scope') is not None:
+        expected_scope_raw = signal.metadata.get('scope')
+    if expected_scope_raw is not None:
+        exp_scope = str(expected_scope_raw).strip().lower()
+        if kb_scope and exp_scope and kb_scope != exp_scope:
+            raise KBContextError(f'KB_CROSS_SCOPE_MISMATCH: expected={exp_scope!r} kb={kb_scope!r}')
+        if str(meta.get('visibility') or '').strip().lower() == 'private' and exp_scope == 'public' and not kb_scope:
+            raise KBContextError('KB_CROSS_SCOPE_MISMATCH: private KB cannot serve public scope')
+
+    allowed_projects_raw = None
+    if isinstance(triage, Mapping) and triage.get('allowed_projects') is not None:
+        allowed_projects_raw = triage.get('allowed_projects')
+    elif isinstance(signal.metadata, Mapping) and signal.metadata.get('allowed_projects') is not None:
+        allowed_projects_raw = signal.metadata.get('allowed_projects')
+    allowed_projects = (
+        {str(p).strip().lower() for p in allowed_projects_raw if str(p).strip()}
+        if isinstance(allowed_projects_raw, Iterable) and not isinstance(allowed_projects_raw, (str, bytes))
+        else None
+    )
+
+    matching_evidence = list(kb_ctx.get('matching_evidence') or ())
+    for ev in matching_evidence:
+        avail = str(ev.get('availability') or '')
+        if avail != 'RAW_VERIFIED' or not ev.get('raw_verified'):
+            raise KBContextError(f"KB_RAW_ARCHIVE_MISSING: record {ev.get('record_key')!r} has availability={avail!r}")
+        if allowed_projects is not None and '*' not in allowed_projects:
+            proj_low = str(ev.get('project') or '').strip().lower()
+            if proj_low not in allowed_projects:
+                raise KBContextError(
+                    f"KB_CROSS_SCOPE_MISMATCH: record {ev.get('record_key')!r} project={ev.get('project')!r} outside allowed_projects"
+                )
+
+    fp = compute_defect_fingerprint(signal)
+    header_lines: list[str] = [
+        f'[KB Evidence Context fp={fp[:12]} import_mode={import_mode} query_status={query_status}]',
+        f'signal: trigger={signal.trigger_kind} component={signal.component} defect={signal.defect_code or "-"}',
+    ]
+    if kb_scope:
+        header_lines.append(f'scope: {kb_scope}')
+
+    seed_lines: list[str] = [
+        f"[seed:{seed.get('seed_id', '')}] title={seed.get('title', '')} owner={seed.get('owner', '')} "
+        f"assertion={seed.get('assertion', '')}"
+        for seed in (kb_ctx.get('matching_seeds') or ())[:4]
+    ]
+    risk_lines: list[str] = [
+        f"[risk:{risk.get('risk_id', '')}] priority={risk.get('priority', '')} mechanism={risk.get('mechanism', '')} "
+        f"title={risk.get('title', '')} source_ref={risk.get('source_ref', '')} repro={risk.get('repro', '')}"
+        for risk in (kb_ctx.get('matching_risks') or ())[:4]
+    ]
+
+    ev_blocks: list[str] = []
+    for ev in matching_evidence[:3]:
+        rk = str(ev.get('record_key') or '')
+        proj = str(ev.get('project') or '')
+        cat = str(ev.get('category') or '')
+        disp = str(ev.get('disposition') or ev.get('applicability_decision') or 'UNREVIEWED')
+        block = [f'[kb_rec:{rk}] project={proj} category={cat} availability=RAW_VERIFIED applicability={disp}']
+        if ev.get('symptom'):
+            block.append(f"  symptom: {str(ev['symptom'])[:220]}")
+        if ev.get('mechanism'):
+            block.append(f"  mechanism: {str(ev['mechanism'])[:220]}")
+        if ev.get('fix'):
+            block.append(f"  fix: {str(ev['fix'])[:220]}")
+        if ev.get('raw_excerpt'):
+            block.append(f"  raw_excerpt: {str(ev['raw_excerpt'])[:260]}")
+        urls = [str(u) for u in (ev.get('source_urls') or ()) if u]
+        if urls:
+            block.append(f"  sources: {', '.join(urls[:2])}")
+        ev_blocks.append('\n'.join(block))
+
+    footer_lines = seed_lines + risk_lines
+    if not ev_blocks and not footer_lines:
+        footer_lines.append('matched_records: none (OK_EMPTY under FULL_ARCHIVE)')
+
+    # Assemble header + footer (seeds/risks) + as many evidence blocks as fit cleanly within max_chars
+    selected_blocks: list[str] = []
+    footer_text = '\n'.join(footer_lines)
+    header_text = '\n'.join(header_lines)
+    for blk in ev_blocks:
+        candidate_parts = [header_text, *selected_blocks, blk]
+        if footer_text:
+            candidate_parts.append(footer_text)
+        if len('\n'.join(candidate_parts)) <= max_chars or not selected_blocks:
+            selected_blocks.append(blk)
+        else:
+            break
+
+    parts = [header_text, *selected_blocks]
+    if footer_text:
+        parts.append(footer_text)
+    full_text = '\n'.join(parts)
+    if len(full_text) <= max_chars:
+        return full_text
+    suffix = '\n... [truncated]'
+    budget = max_chars - len(suffix)
+    if budget <= 0:
+        return full_text[:max_chars]
+    return full_text[:budget].rstrip() + suffix
+
+
+def run_mgrs_runtime_health_probe(
+    *,
+    store: Any = None,
+    repo_id: str | None = None,
+    events: Sequence[Mapping[str, Any]] = (),
+    authority_state: Mapping[str, Any] | None = None,
+    input_adapter_events: Sequence[Mapping[str, Any]] = (),
+    expected_epoch: int | None = None,
+    expected_principal: str | None = None,
+    expected_scope: Mapping[str, Any] | None = None,
+    observed_at: float | None = None,
+) -> list[MaintenanceSignal]:
+    """Deterministic AC07 (T2C-inspired) MGRS runtime conformance probe.
+
+    Inspects single-store state, lease/epoch, event stream order, InputAdapter
+    consumption traces, cross-scope boundaries, grant enforcement, and promotion
+    gates without LLM calls. Emits a single healthy `MaintenanceSignal` when all
+    checked axioms (G03, G05, G06, G07, G09, G10, G13) pass, or specific failing
+    signals for every detected violation.
+    """
+    ts = time.time() if observed_at is None else float(observed_at)
+    defects: list[MaintenanceSignal] = []
+
+    def _emit_defect(component: str, defect_code: str, summary: str, detail: Mapping[str, Any]) -> None:
+        ev_hash = _sha256_text(_canonical_json({'defect_code': defect_code, 'detail': dict(detail)}))
+        defects.append(MaintenanceSignal(
+            trigger_kind='health_probe',
+            source_id='mgrs_runtime_health_probe',
+            component=component,
+            ok=False,
+            defect_code=defect_code,
+            summary=summary,
+            evidence_hash=ev_hash,
+            observed_at=ts,
+            metadata=dict(detail),
+        ))
+
+    # 1. Single-Store checks (G10 epoch/lease + G03 unverified acceptance)
+    if store is not None and repo_id is not None:
+        try:
+            snap = store.snapshot(repo_id)
+            if expected_epoch is not None and snap.controller_epoch != expected_epoch:
+                _emit_defect(
+                    'parallel_control.store',
+                    'MGRS_G10_EPOCH_MISMATCH',
+                    f'expected epoch {expected_epoch}, observed {snap.controller_epoch}',
+                    {'repo_id': repo_id, 'expected_epoch': expected_epoch, 'observed_epoch': snap.controller_epoch},
+                )
+            handoff = store.handoff_state(repo_id) if hasattr(store, 'handoff_state') else None
+            if handoff is not None:
+                if expected_principal is not None and handoff.principal_ref != expected_principal:
+                    _emit_defect(
+                        'parallel_control.lease',
+                        'MGRS_G10_OWNER_MISMATCH',
+                        f'expected principal {expected_principal}, observed {handoff.principal_ref}',
+                        {'repo_id': repo_id, 'expected': expected_principal, 'observed': handoff.principal_ref},
+                    )
+                if getattr(handoff, 'lease', None) is None or (getattr(handoff.lease, 'invalid_reason', None)):
+                    _emit_defect(
+                        'parallel_control.lease',
+                        'MGRS_G10_INVALID_LEASE',
+                        f'missing or invalid controller lease for {repo_id}',
+                        {'repo_id': repo_id, 'invalid_reason': getattr(getattr(handoff, 'lease', None), 'invalid_reason', 'missing')},
+                    )
+            for task in snap.tasks:
+                if task.state == 'ACCEPTED' and not task.spec.acceptance_refs:
+                    _emit_defect(
+                        'parallel_control.acceptance',
+                        'MGRS_G03_UNVERIFIED_COMPLETION',
+                        f'task {task.spec.task_id} ACCEPTED without acceptance_refs',
+                        {'task_id': task.spec.task_id},
+                    )
+            for op in snap.operations:
+                if op.state == 'UNKNOWN' and not op.result_refs:
+                    _emit_defect(
+                        'parallel_control.operations',
+                        'MGRS_G03_UNRECONCILED_UNKNOWN_OP',
+                        f'operation {op.op_id} in UNKNOWN state without reconciliation refs',
+                        {'op_id': op.op_id, 'kind': op.kind},
+                    )
+        except Exception as exc:
+            _emit_defect(
+                'parallel_control.store',
+                'MGRS_G10_STORE_UNREADABLE',
+                f'store probe failed: {exc}',
+                {'repo_id': repo_id, 'error': str(exc)},
+            )
+
+    # 2. Event stream conformance checks (G03, G05, G07, G09, G10, G13)
+    prev_seq: int | None = None
+    prev_epoch: int | None = None
+    for idx, ev in enumerate(events):
+        seq = ev.get('seq')
+        if isinstance(seq, int):
+            if prev_seq is not None and seq <= prev_seq:
+                _emit_defect(
+                    'runtime.events',
+                    'MGRS_G10_EVENT_ORDER_REGRESSION',
+                    f'non-monotonic event seq {seq} after {prev_seq}',
+                    {'index': idx, 'seq': seq, 'prev_seq': prev_seq},
+                )
+            prev_seq = seq
+        ev_epoch = ev.get('controller_epoch')
+        if isinstance(ev_epoch, int):
+            if prev_epoch is not None and ev_epoch < prev_epoch:
+                _emit_defect(
+                    'runtime.events',
+                    'MGRS_G10_EPOCH_REGRESSION',
+                    f'event epoch regressed {ev_epoch} < {prev_epoch}',
+                    {'index': idx, 'epoch': ev_epoch, 'prev_epoch': prev_epoch},
+                )
+            prev_epoch = ev_epoch
+
+        if expected_scope:
+            for skey in ('principal', 'profile', 'account'):
+                if skey in expected_scope and skey in ev and ev[skey] is not None:
+                    if str(ev[skey]) != str(expected_scope[skey]):
+                        _emit_defect(
+                            'runtime.scope',
+                            'MGRS_G07_CROSS_SCOPE_LEAK',
+                            f'event {skey}={ev[skey]!r} crossed expected {expected_scope[skey]!r}',
+                            {'index': idx, 'field': skey, 'expected': expected_scope[skey], 'observed': ev[skey]},
+                        )
+
+        ev_kind = str(ev.get('kind') or ev.get('event_type') or '')
+        if ev_kind in ('tool_called', 'operation_executed') and (
+            ev.get('grant_valid') is False or ev.get('revoked') is True or not ev.get('grant_ref')
+        ):
+            _emit_defect(
+                'runtime.authority',
+                'MGRS_G09_UNAUTHORIZED_EXECUTION',
+                f'{ev_kind} executed without valid grant',
+                {'index': idx, 'kind': ev_kind, 'grant_ref': ev.get('grant_ref')},
+            )
+
+        if ev.get('expected_revision') is not None and ev.get('observed_revision') is not None:
+            if ev['expected_revision'] != ev['observed_revision'] and ev.get('accepted') is True:
+                _emit_defect(
+                    'runtime.revision',
+                    'MGRS_G05_STALE_REVISION_ACCEPTED',
+                    f"stale revision accepted ({ev['observed_revision']} != {ev['expected_revision']})",
+                    {'index': idx, 'expected_revision': ev['expected_revision'], 'observed_revision': ev['observed_revision']},
+                )
+
+        outcome = str(ev.get('outcome') or '').upper()
+        if (outcome in ('UNKNOWN', 'UNVERIFIED', 'NOT_RUN') or ev.get('evidence_level') == 'fixture') and (
+            ev.get('status') == 'ACCEPTED' or ev.get('promoted') is True
+        ):
+            _emit_defect(
+                'runtime.promotion',
+                'MGRS_G13_UNVERIFIED_PROMOTION',
+                f'unverified/fixture outcome {outcome or ev.get("evidence_level")} promoted',
+                {'index': idx, 'outcome': outcome, 'evidence_level': ev.get('evidence_level')},
+            )
+
+    # 3. InputAdapter 4-stage trace conformance (G06 + G07)
+    included_traces: set[str] = set()
+    observed_traces: set[str] = set()
+    missed_deliveries: set[str] = set()
+    for idx, ia_ev in enumerate(input_adapter_events):
+        kind = str(ia_ev.get('kind') or '')
+        if expected_scope:
+            for skey in ('principal', 'profile', 'account'):
+                if skey in expected_scope and skey in ia_ev and ia_ev[skey] is not None:
+                    if str(ia_ev[skey]) != str(expected_scope[skey]):
+                        _emit_defect(
+                            'input_adapter.scope',
+                            'MGRS_G07_CROSS_SCOPE_LEAK',
+                            f'input_adapter {skey}={ia_ev[skey]!r} != {expected_scope[skey]!r}',
+                            {'index': idx, 'field': skey},
+                        )
+        if kind == 'request_included' and ia_ev.get('request_trace_id'):
+            included_traces.add(str(ia_ev['request_trace_id']))
+        elif kind == 'step_observed':
+            trace_id = str(ia_ev.get('request_trace_id') or '')
+            if not trace_id or trace_id not in included_traces:
+                _emit_defect(
+                    'input_adapter.trace',
+                    'MGRS_G06_OBSERVED_WITHOUT_REQUEST_INCLUDED',
+                    f'step_observed trace {trace_id!r} lacked prior request_included',
+                    {'index': idx, 'request_trace_id': trace_id},
+                )
+            else:
+                observed_traces.add(trace_id)
+        elif kind == 'input_missed' and ia_ev.get('delivery_id'):
+            missed_deliveries.add(str(ia_ev['delivery_id']))
+        elif kind == 'handoff_accepted':
+            trace_id = str(ia_ev.get('request_trace_id') or '')
+            did = str(ia_ev.get('delivery_id') or '')
+            if not trace_id or trace_id not in observed_traces:
+                _emit_defect(
+                    'input_adapter.trace',
+                    'MGRS_G06_FALSE_CONSUMPTION',
+                    'handoff_accepted emitted without consumed request_included + step_observed',
+                    {'index': idx, 'request_trace_id': trace_id, 'message_id': ia_ev.get('message_id')},
+                )
+            if did and did in missed_deliveries:
+                _emit_defect(
+                    'input_adapter.trace',
+                    'MGRS_G06_MISSED_INPUT_ACCEPTED',
+                    f'delivery {did} marked both input_missed and handoff_accepted',
+                    {'index': idx, 'delivery_id': did},
+                )
+
+    # 4. Authority snapshot conformance (G09, G10, G13)
+    if authority_state is not None:
+        if authority_state.get('revoked') is True and authority_state.get('calls_after_revoke', 0) > 0:
+            _emit_defect(
+                'authority.revocation',
+                'MGRS_G09_CALL_AFTER_REVOKE',
+                f"observed {authority_state.get('calls_after_revoke')} calls after revocation",
+                dict(authority_state),
+            )
+        if authority_state.get('stale_epoch_write') is True:
+            _emit_defect(
+                'authority.epoch',
+                'MGRS_G10_STALE_EPOCH_WRITE',
+                'stale controller epoch write detected',
+                dict(authority_state),
+            )
+        if authority_state.get('unverified_promoted') is True:
+            _emit_defect(
+                'authority.evidence',
+                'MGRS_G13_UNVERIFIED_PROMOTION',
+                'unverified/UNKNOWN evidence promoted',
+                dict(authority_state),
+            )
+
+    if not defects:
+        return [MaintenanceSignal(
+            trigger_kind='health_probe',
+            source_id='mgrs_runtime_health_probe',
+            component='mgrs_runtime',
+            ok=True,
+            defect_code='',
+            summary='mgrs_runtime_conformance_ok',
+            observed_at=ts,
+            metadata={'axioms_checked': ['G03', 'G05', 'G06', 'G07', 'G09', 'G10', 'G13']},
+        )]
+    return defects
+
+
 def make_store_maintenance_callbacks(
     store: Any,
     authority: Any,
@@ -483,7 +1432,7 @@ def make_store_maintenance_callbacks(
     )
     from engineering.parallel_control.authority import Grant
 
-    def _dispatch(signal: MaintenanceSignal, fp: str, _triage: dict[str, Any]) -> str:
+    def _dispatch(signal: MaintenanceSignal, fp: str, triage: dict[str, Any]) -> str:
         task_id = f'MAINT-{fp[:12]}'
         snap = store.snapshot(repo_id)
         if any(t.spec.task_id == task_id for t in snap.tasks):
@@ -496,15 +1445,62 @@ def make_store_maintenance_callbacks(
             actions=('register_task', 'transition'),
             task_ids=(task_id,),
         ))
+
+        kb_ctx = _extract_kb_context_from_triage(triage)
+        llm_triage = triage.get('llm_triage') if isinstance(triage, Mapping) and isinstance(triage.get('llm_triage'), Mapping) else {}
+
+        acc_items: list[str] = ['T0-04', 'T0-07']
+        kb_ev_tokens: list[str] = []
+        decision_items: list[str] = [f'maint-fp:{fp}']
+
+        for seed in kb_ctx.get('matching_seeds') or ():
+            sid = str(seed.get('seed_id') or '').strip()
+            if sid:
+                acc_items.append(sid)
+                kb_ev_tokens.append(f'seed:{sid}')
+                decision_items.append(f'kb_seed:{sid}')
+
+        for risk in kb_ctx.get('matching_risks') or ():
+            rid = str(risk.get('risk_id') or '').strip()
+            if rid:
+                acc_items.append(rid)
+                kb_ev_tokens.append(f'risk:{rid}')
+                decision_items.append(f'kb_risk:{rid}')
+
+        for ev in kb_ctx.get('matching_evidence') or ():
+            rk = str(ev.get('record_key') or '').strip()
+            if rk:
+                rec_ref = f'kb_rec:{rk}'
+                acc_items.append(rec_ref)
+                kb_ev_tokens.append(rec_ref)
+                decision_items.append(rec_ref)
+
+        for extra_acc in llm_triage.get('acceptance_refs') or ():
+            if isinstance(extra_acc, str) and extra_acc.strip():
+                acc_items.append(extra_acc.strip())
+
+        import_mode = str(kb_ctx.get('import_mode') or '').strip()
+        query_status = str(kb_ctx.get('query_status') or '').strip()
+        if import_mode:
+            decision_items.append(f'kb_mode:{import_mode}')
+        if query_status:
+            decision_items.append(f'kb_status:{query_status}')
+        for url in list(kb_ctx.get('source_urls') or ())[:10]:
+            u = str(url or '').strip()
+            if u:
+                decision_items.append(f'kb_source:{u}')
+        if kb_ev_tokens:
+            decision_items.append(f"kb_evidence_refs:{','.join(_dedupe_refs(kb_ev_tokens))}")
+
         spec = TaskSpec(
             task_id=task_id,
             repo_id=repo_id,
             goal=f'[{signal.trigger_kind}] {signal.component}: {signal.defect_code or signal.summary}',
-            acceptance_refs=('T0-04', 'T0-07'),
+            acceptance_refs=_dedupe_refs(acc_items),
             base_sha=base_sha,
             auth_refs=(auth_ref,),
             lane=signal.lane,
-            decision_refs=(f'maint-fp:{fp}',),
+            decision_refs=_dedupe_refs(decision_items),
             assumption_status='observed',
         )
         ctx = authority.issue_context(controller_principal)

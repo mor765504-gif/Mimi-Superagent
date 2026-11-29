@@ -1,5 +1,7 @@
 # EXECUTION_HANDOFF · VNext18 下一阶段实际施工交接
 
+> **2026-11-29 全量收敛增量合同（NOT_RUN）：** 下一轮启动必须同时完整读取 [FULL_CLOSURE.md](FULL_CLOSURE.md) 与 [FULL_CLOSURE_GATES.json](FULL_CLOSURE_GATES.json)，将前轮三份771记录及完整研究、假阳性防护、原适用功能真实接线、独立验收、四层信息架构、无感交互与人体工学纳入同一执行 DAG。新增门禁不能替换任何原有效合同。原32逻辑席位、唯一T0、原账本、授权和预算不变；已授权独立叶子立即滚动施工，不等待全部研究/凭证/设备齐备，不擅降验收。以本地CI为优先，真实远端required checks未满足则保留真实阻塞。本文原0级指令仍有效，但下一轮同时适用这一增量合同；不得只跑少数smoke或只提交新计划。
+
 2026-11-28。STATIC_GUIDANCE / NOT_RUN。本文是 [START](START.md) 的增量实际派工索引，不是第二总控/第二状态账本，不另开 VNext19。现有 [MASTER_CONTROL](MASTER_CONTROL.md)、[WORK_PACKAGES](WORK_PACKAGES.md)、[INTEGRATION](INTEGRATION.md)、[V18_ACCEPTANCE](V18_ACCEPTANCE.md)、根 [AGENTS](../../../AGENTS.md) 和唯一动态 [NEXT](../../program/NEXT.md) 继续有效。用户发出本节0级启动指令后实际施工，不另写长篇规划代替实施。
 
 ## 0. 0级启动指令

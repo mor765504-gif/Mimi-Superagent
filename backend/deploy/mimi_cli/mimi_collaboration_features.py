@@ -511,6 +511,7 @@ def _parse_mentions(text, explicit_mentions=()):
 
 
 import hashlib as _hashlib
+import hmac as _hmac
 import json as _json
 import os as _os
 import re as _re
@@ -1476,6 +1477,7 @@ class WorkshopCollaborationHub:
                     'status': delivery_state,
                     'source_session_id': source_session_id,
                     'target_session_id': target_session_id,
+                    'payload_sha256': env['envelope_sha256'],
                 },
                 'source_jump': source_jump,
                 'created_at': self._now(),
@@ -1559,10 +1561,23 @@ class WorkshopCollaborationHub:
             return {'status': 'UNKNOWN', 'delivery_id': delivery_id, 'idempotency_key': idempotency_key}
         return self._with_db(query)
 
-    def mark_consumed(self, identity, delivery_id, *, request_trace_id, request_included=True, step_observed=True, proof=None):
+    def mark_consumed(
+        self,
+        identity,
+        delivery_id,
+        *,
+        request_trace_id,
+        request_included=True,
+        step_observed=True,
+        proof=None,
+        require_proof=False,
+    ):
         from mimi_orchestration.contracts import ContractError, verify_handoff_grant
 
         principal, profile = self._check_scope(identity)
+        if not isinstance(request_trace_id, str) or not request_trace_id.strip():
+            raise WorkshopCollaborationError(400, 'INVALID_CONSUMPTION_PROOF', 'Valid request_trace_id is required')
+
         def apply(db):
             row = db.execute('SELECT data FROM collab_handoffs WHERE delivery_id=?', (delivery_id,)).fetchone()
             if not row:
@@ -1571,6 +1586,7 @@ class WorkshopCollaborationHub:
             if rec.get('invalidated'):
                 raise WorkshopCollaborationError(409, rec.get('invalidated_reason') or 'HANDOFF_INVALIDATED', 'Handoff was invalidated')
             env = rec['envelope']
+            expected_sha256 = env['envelope_sha256']
             gid = env['grant_ref'].get('grant_id') if isinstance(env['grant_ref'], dict) else env['grant_ref']
             grow = db.execute('SELECT data FROM collab_grants WHERE grant_id=?', (gid,)).fetchone()
             grant = _json.loads(grow[0]) if grow else None
@@ -1580,6 +1596,32 @@ class WorkshopCollaborationHub:
                 verify_handoff_grant(env, grant, target_profile=profile, current_revision=cur_rev)
             except ContractError as exc:
                 raise WorkshopCollaborationError(409 if str(exc) == 'STALE_REVISION' else 403, str(exc), str(exc)) from exc
+
+            if proof is None:
+                if require_proof:
+                    raise WorkshopCollaborationError(409, 'CONSUMPTION_PROOF_REQUIRED', 'Delivery receipt proof with payload_sha256 is required')
+            else:
+                if not isinstance(proof, dict):
+                    raise WorkshopCollaborationError(400, 'INVALID_CONSUMPTION_PROOF', 'Delivery receipt proof must be a dict')
+                if 'delivery_id' in proof and proof['delivery_id'] != delivery_id:
+                    raise WorkshopCollaborationError(409, 'INVALID_CONSUMPTION_PROOF', 'Proof delivery_id mismatch')
+                if 'request_trace_id' in proof and proof['request_trace_id'] != request_trace_id:
+                    raise WorkshopCollaborationError(409, 'INVALID_CONSUMPTION_PROOF', 'Proof request_trace_id mismatch')
+                if 'revision' in proof and proof['revision'] != env['revision']:
+                    raise WorkshopCollaborationError(409, 'STALE_REVISION', 'Proof revision mismatch')
+                if 'request_included' in proof and proof['request_included'] is not True:
+                    raise WorkshopCollaborationError(409, 'INVALID_CONSUMPTION_PROOF', 'Proof request_included must be True')
+                if step_observed and 'step_observed' in proof and proof['step_observed'] is not True:
+                    raise WorkshopCollaborationError(409, 'INVALID_CONSUMPTION_PROOF', 'Proof step_observed must be True')
+                if require_proof and (proof.get('request_included') is not True or (step_observed and proof.get('step_observed') is not True)):
+                    raise WorkshopCollaborationError(409, 'INVALID_CONSUMPTION_PROOF', 'Proof must confirm request_included and step_observed')
+                proof_sha = proof.get('payload_sha256')
+                if not isinstance(proof_sha, str) or not proof_sha or not _hmac.compare_digest(proof_sha, expected_sha256):
+                    raise WorkshopCollaborationError(409, 'INVALID_CONSUMPTION_PROOF', 'Proof payload_sha256 missing or mismatched')
+
+            if step_observed and not (request_included or (rec.get('request_included') and rec.get('request_trace_id') == request_trace_id)):
+                raise WorkshopCollaborationError(409, 'INVALID_CONSUMPTION_PROOF', 'Cannot mark step_observed without request_included')
+
             if request_included:
                 rec['request_included'] = True
                 rec['request_trace_id'] = request_trace_id
@@ -1589,10 +1631,12 @@ class WorkshopCollaborationHub:
                 if rec['stage'] in ('Durable', 'Routed'):
                     rec['stage'] = 'Consumed'
             rec['consumption_proof'] = {
-                'request_trace_id': request_trace_id,
-                'request_included': rec['request_included'],
-                'step_observed': rec['step_observed'],
                 **(proof if isinstance(proof, dict) else {}),
+                'delivery_id': delivery_id,
+                'request_trace_id': request_trace_id,
+                'request_included': bool(rec['request_included']),
+                'step_observed': bool(rec['step_observed']),
+                'payload_sha256': expected_sha256,
             }
             rec['updated_at'] = self._now()
             ev = self._emit_event(
@@ -1612,6 +1656,7 @@ class WorkshopCollaborationHub:
                     'stage': rec['stage'],
                     'request_included': rec['request_included'],
                     'step_observed': rec['step_observed'],
+                    'payload_sha256': expected_sha256,
                 },
             )
             rec['seq'] = ev['seq']
@@ -1632,15 +1677,44 @@ class WorkshopCollaborationHub:
             if not (rec.get('consumed') and rec.get('request_included') and rec.get('step_observed')):
                 raise WorkshopCollaborationError(409, 'HANDOFF_NOT_CONSUMED', 'Cannot accept handoff before real request consumption')
             env = rec['envelope']
+            expected_sha256 = env['envelope_sha256']
+            c_proof = rec.get('consumption_proof')
+            if (
+                not isinstance(c_proof, dict)
+                or c_proof.get('request_included') is not True
+                or c_proof.get('step_observed') is not True
+                or not isinstance(c_proof.get('payload_sha256'), str)
+                or not _hmac.compare_digest(c_proof['payload_sha256'], expected_sha256)
+            ):
+                raise WorkshopCollaborationError(409, 'INVALID_CONSUMPTION_PROOF', 'Valid consumption_proof with payload_sha256 match is required before acceptance')
+            if acceptance_proof is not None:
+                if not isinstance(acceptance_proof, dict):
+                    raise WorkshopCollaborationError(400, 'INVALID_ACCEPTANCE_PROOF', 'acceptance_proof must be a dict')
+                if 'request_included' in acceptance_proof and acceptance_proof['request_included'] is not True:
+                    raise WorkshopCollaborationError(409, 'INVALID_ACCEPTANCE_PROOF', 'acceptance_proof request_included must be True')
+                if 'step_observed' in acceptance_proof and acceptance_proof['step_observed'] is not True:
+                    raise WorkshopCollaborationError(409, 'INVALID_ACCEPTANCE_PROOF', 'acceptance_proof step_observed must be True')
+                if 'revision' in acceptance_proof and acceptance_proof['revision'] != env['revision']:
+                    raise WorkshopCollaborationError(409, 'STALE_REVISION', 'acceptance_proof revision mismatch')
+                acc_sha = acceptance_proof.get('payload_sha256')
+                if acc_sha is not None and (not isinstance(acc_sha, str) or not _hmac.compare_digest(acc_sha, expected_sha256)):
+                    raise WorkshopCollaborationError(409, 'INVALID_ACCEPTANCE_PROOF', 'acceptance_proof payload_sha256 mismatch')
+
             rec['accepted'] = True
             rec['stage'] = 'Accepted'
             rec['acceptance_proof'] = {
+                **(acceptance_proof if isinstance(acceptance_proof, dict) else {}),
                 'result_ref': result_ref,
                 'request_trace_id': rec.get('request_trace_id'),
                 'revision': env['revision'],
-                **(acceptance_proof if isinstance(acceptance_proof, dict) else {}),
+                'payload_sha256': expected_sha256,
             }
-            rec['delivery_receipt'] = {**rec['delivery_receipt'], 'status': 'ACCEPTED', 'result_ref': result_ref}
+            rec['delivery_receipt'] = {
+                **rec['delivery_receipt'],
+                'status': 'ACCEPTED',
+                'result_ref': result_ref,
+                'payload_sha256': expected_sha256,
+            }
             rec['updated_at'] = self._now()
             ev = self._emit_event(
                 db,

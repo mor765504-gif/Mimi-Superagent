@@ -1617,6 +1617,14 @@ class CuaDriverStdioTransport:
 
 # ── Linux Wayland + AT-SPI2 GUI Adapter (VNext18 Track B) ───────────────────
 
+def _is_production_gui_mode(*, production: bool | None = None, require_real_backend: bool = False) -> bool:
+    if production is False and not require_real_backend:
+        return False
+    if bool(production) or bool(require_real_backend):
+        return True
+    return os.environ.get("MIMI_PRODUCTION", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 class LinuxWaylandAtspiTransport:
     """Linux Wayland + AT-SPI2 GUI adapter matching Cua Driver observe/act contract.
 
@@ -1636,6 +1644,8 @@ class LinuxWaylandAtspiTransport:
         wayland_display: str = "wayland-0",
         exec_fn: Callable[[str], Mapping[str, Any]] | None = None,
         limactl_bin: str = "limactl",
+        production: bool | None = None,
+        require_real_backend: bool = False,
     ) -> None:
         if environment.os != "linux":
             raise ValueError(f"LinuxWaylandAtspiTransport requires os='linux', got {environment.os!r}")
@@ -1645,6 +1655,8 @@ class LinuxWaylandAtspiTransport:
         self.wayland_display = wayland_display
         self._exec_fn = exec_fn
         self._limactl_bin = limactl_bin
+        self._production = production
+        self._require_real_backend = bool(require_real_backend)
         self._active_pid: int | None = None
         self._active_window_id: int | None = None
         self._last_app: str = ""
@@ -1701,6 +1713,12 @@ class LinuxWaylandAtspiTransport:
     def supports_capability(self, capability: str, tool: str | None = None) -> bool:
         return capability in {"accessibility.element_tokens", "input.scroll.coordinates"}
 
+    def _require_real_backend_enabled(self) -> bool:
+        return _is_production_gui_mode(
+            production=self._production,
+            require_real_backend=self._require_real_backend,
+        )
+
     def start(self) -> None:
         if self._exec_fn is not None:
             probe = self._exec_fn("wayland-atspi-ready")
@@ -1708,6 +1726,8 @@ class LinuxWaylandAtspiTransport:
                 raise RuntimeError(f"VM_GUI_UNAVAILABLE:{probe.get('error', 'guest probe failed')}")
             self._started = True
             return
+        if self._require_real_backend_enabled():
+            raise RuntimeError("backend_unavailable_fail_closed")
         proc = subprocess.run(
             [self._limactl_bin, "shell", self.instance_name, "--", "bash", "-lc", "which weston labwc at-spi-bus-launcher 2>/dev/null | head -n 1"],
             stdin=subprocess.DEVNULL,
@@ -1780,7 +1800,9 @@ class LinuxWaylandAtspiTransport:
                 "structuredContent": sc,
                 "isError": False,
             }
-        # Real guest probe fallback via limactl shell (read-only AT-SPI / window inspection)
+        if self._require_real_backend_enabled():
+            raise RuntimeError("backend_unavailable_fail_closed")
+        # Non-production unit-test fixture fallback when exec_fn is omitted.
         if name == "list_windows":
             return {
                 "data": {"windows": [{"app_name": "mimi-browser-wpe", "pid": 1001, "window_id": 101, "title": "Mimi Browser (WPE)", "z_index": 1}]},
@@ -1848,6 +1870,8 @@ class NativeGuiRuntime:
         transport_factory: Callable[[EnvironmentIdentity, str], Any] | None = None,
         environment_transports: Mapping[str, Callable[[EnvironmentIdentity, str], Any]] | None = None,
         clock: Callable[[], float] = time.time,
+        production: bool | None = None,
+        require_real_backend: bool = False,
     ) -> None:
         if foreground_policy not in {"explicit_observable", "takeover_required", "deny"}:
             raise ValueError(f"unsupported_foreground_policy:{foreground_policy}")
@@ -1862,6 +1886,8 @@ class NativeGuiRuntime:
         self._transport_factory = transport_factory
         self._env_transports: dict[str, Callable[[EnvironmentIdentity, str], Any]] = dict(environment_transports or {})
         self._clock = clock
+        self._production = production
+        self._require_real_backend = bool(require_real_backend)
 
         self._lock = threading.RLock()
         self.locks = DesktopConflictLockManager(clock=clock)
@@ -2032,7 +2058,12 @@ class NativeGuiRuntime:
             env.driver_cmd == "wayland-atspi"
             or (env.driver_socket or "").startswith(("lima://", "wayland://"))
         ):
-            transport = LinuxWaylandAtspiTransport(env, session_id)
+            transport = LinuxWaylandAtspiTransport(
+                env,
+                session_id,
+                production=self._production,
+                require_real_backend=self._require_real_backend,
+            )
             transport.start()
             return transport
         if env.kind != "host" and env.os == "linux":

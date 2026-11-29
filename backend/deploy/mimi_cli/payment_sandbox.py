@@ -54,8 +54,15 @@ _SAFE_REF_KEYS = frozenset({
 })
 
 _PAN_SEQ_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
-_CVV_KV_RE = re.compile(r"(?i)\b(cvv2?|cvc|pin|pan|card_number|pay_password)\s*[:=]\s*['\"]?([A-Za-z0-9*-]{3,24})['\"]?")
-_SECRET_TOKEN_RE = re.compile(r"\b(?:sk_(?:live|test)_[A-Za-z0-9]{12,}|whsec_[A-Za-z0-9]{12,}|Bearer\s+[A-Za-z0-9._~+/-]{12,}=*)\b")
+_CVV_KV_RE = re.compile(
+    r"(?i)\b(cvv2?|cvc|pin|card_pin|atm_pin|security_code|pan|card_number|cc_number|"
+    r"pay_password|payment_password|api_key|apikey|client_secret|signing_key|private_key|"
+    r"access_token|refresh_token|password|passwd|secret)\s*[:=]\s*['\"]?([A-Za-z0-9_*-]{3,64})['\"]?"
+)
+_SECRET_TOKEN_RE = re.compile(
+    r"\b(?:sk_(?:live|test)_[A-Za-z0-9]{12,}|whsec_[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|"
+    r"Bearer\s+[A-Za-z0-9._~+/-]{12,}=*)\b"
+)
 
 
 class PaymentSandboxError(RuntimeError):
@@ -191,7 +198,7 @@ def canonical_payload_json(payload: dict[str, Any]) -> str:
 def sign_commerce_block(payload: dict[str, Any], *, secret_key: str) -> dict[str, Any]:
     if not secret_key:
         raise ValueError("signing_key_required")
-    if contains_sensitive_payment_fields(payload):
+    if contains_sensitive_payment_fields(_strip_verified_hex_metadata(payload)):
         raise SensitiveDataLeakageError("cannot_sign_block_containing_sensitive_payment_fields")
     canonical = canonical_payload_json(payload)
     sig = hmac.new(secret_key.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -202,16 +209,188 @@ def sign_commerce_block(payload: dict[str, Any], *, secret_key: str) -> dict[str
     }
 
 
-def verify_commerce_block(payload: dict[str, Any], *, secret_key: str) -> bool:
-    if not isinstance(payload, dict) or not secret_key:
+def _strip_verified_hex_metadata(payload: dict[str, Any]) -> dict[str, Any]:
+    """Exclude fixed-format hex digests/HMAC tags from PAN regex false-positives while rejecting arbitrary strings."""
+    cleaned: dict[str, Any] = {}
+    for k, v in payload.items():
+        if k == "signature_alg" and v == "hmac-sha256":
+            continue
+        if k == "host_signature" and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v):
+            continue
+        if k == "takeover_nonce" and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{16,64}", v):
+            continue
+        if k == "effect_id" and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{12,64}", v):
+            continue
+        if k == "provider_tx_id" and isinstance(v, str) and re.fullmatch(r"(?:ap2|sbx_[a-z_]+)_[0-9a-f]{12,32}", v):
+            continue
+        cleaned[k] = v
+    return cleaned
+
+
+def verify_commerce_block_signature(
+    payload: dict[str, Any],
+    *,
+    secret_key: str | None = None,
+    verifier: Callable[[dict[str, Any]], bool] | None = None,
+    require_verifier: bool = True,
+) -> bool:
+    """Verify commerce block HMAC signature; fails closed when verifier/secret_key is absent."""
+    if not isinstance(payload, dict):
         return False
     sig = payload.get("host_signature")
     alg = payload.get("signature_alg")
-    if not isinstance(sig, str) or alg != "hmac-sha256":
+    if not isinstance(sig, str) or not re.fullmatch(r"[0-9a-f]{64}", sig) or alg != "hmac-sha256":
         return False
-    canonical = canonical_payload_json(payload)
-    expected = hmac.new(secret_key.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(sig, expected)
+    if contains_sensitive_payment_fields(_strip_verified_hex_metadata(payload)):
+        return False
+
+    if verifier is not None:
+        if not callable(verifier):
+            return False
+        return verifier(payload) is True
+
+    if isinstance(secret_key, str) and secret_key.strip():
+        canonical = canonical_payload_json(payload)
+        expected = hmac.new(secret_key.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(sig, expected)
+
+    # Never treat hex signature format alone as verified, whether require_verifier is True or False.
+    if require_verifier:
+        return False
+    return False
+
+
+def verify_commerce_block(payload: dict[str, Any], *, secret_key: str) -> bool:
+    return verify_commerce_block_signature(payload, secret_key=secret_key, require_verifier=True)
+
+
+def _sanitize_sse_string(chunk: str) -> str:
+    if "data:" in chunk:
+        out_lines: list[str] = []
+        for line in chunk.splitlines(keepends=True):
+            if line.lstrip().startswith("data:"):
+                prefix, rest = line.split("data:", 1)
+                ending = "\n" if rest.endswith("\n") else ""
+                body = rest.rstrip("\r\n").strip()
+                if body.startswith("{") or body.startswith("["):
+                    try:
+                        parsed = json.loads(body)
+                        clean_obj = redact_sensitive_payment_data(parsed)
+                        out_lines.append(f"{prefix}data: {json.dumps(clean_obj, ensure_ascii=False, separators=(',', ':'))}{ending}")
+                        continue
+                    except Exception:
+                        pass
+                out_lines.append(f"{prefix}data: {redact_sensitive_text(rest.rstrip(chr(10) + chr(13)))}{ending}")
+            else:
+                out_lines.append(redact_sensitive_text(line))
+        return "".join(out_lines)
+    return redact_sensitive_text(chunk)
+
+
+def _redact_split_string_chunks(chunks: list[str]) -> list[str]:
+    """Redact PANs/secrets that may have been split across adjacent stream string chunks."""
+    if len(chunks) <= 1:
+        return chunks
+    joined = "".join(chunks)
+    if redact_sensitive_text(joined) == joined:
+        return chunks
+
+    spans: list[tuple[int, int, str]] = []
+    for m in _PAN_SEQ_RE.finditer(joined):
+        digits = re.sub(r"[ -]", "", m.group(0))
+        if len(digits) >= 13 and (_luhn_ok(digits) or len(digits) >= 15):
+            spans.append((m.start(), m.end(), "[REDACTED_PAN]"))
+    for m in _CVV_KV_RE.finditer(joined):
+        spans.append((m.start(), m.end(), f"{m.group(1)}=[REDACTED]"))
+    for m in _SECRET_TOKEN_RE.finditer(joined):
+        spans.append((m.start(), m.end(), "[REDACTED_SECRET]"))
+    if not spans:
+        return chunks
+
+    # Compute chunk offsets and replace any overlapping sensitive span across boundaries.
+    offsets: list[tuple[int, int]] = []
+    pos = 0
+    for c in chunks:
+        offsets.append((pos, pos + len(c)))
+        pos += len(c)
+
+    out = list(chunks)
+    for s_start, s_end, replacement in sorted(spans, reverse=True):
+        first_hit = True
+        for idx, (c_start, c_end) in enumerate(offsets):
+            ov_start = max(s_start, c_start)
+            ov_end = min(s_end, c_end)
+            if ov_start < ov_end:
+                local_start = ov_start - c_start
+                local_end = ov_end - c_start
+                rep = replacement if first_hit else ""
+                first_hit = False
+                out[idx] = out[idx][:local_start] + rep + out[idx][local_end:]
+    return out
+
+
+def _contains_unredacted_sensitive_fields(value: Any, *, depth: int = 0) -> bool:
+    if depth > 8 or value is None:
+        return False
+    if isinstance(value, str):
+        return redact_sensitive_text(value) != value
+    if isinstance(value, list):
+        return any(_contains_unredacted_sensitive_fields(v, depth=depth + 1) for v in value)
+    if isinstance(value, dict):
+        for k, v in value.items():
+            key_low = str(k).strip().lower()
+            is_sensitive_key = (
+                key_low not in _SAFE_REF_KEYS
+                and not key_low.endswith("_ref")
+                and (
+                    key_low in SENSITIVE_PAYMENT_KEYS
+                    or any(tok in key_low for tok in ("card_number", "cvv", "cvc", "card_pin", "pay_password", "private_key", "client_secret", "signing_key"))
+                )
+            )
+            if is_sensitive_key and v != "[REDACTED]":
+                return True
+            if _contains_unredacted_sensitive_fields(v, depth=depth + 1):
+                return True
+    return False
+
+
+def sanitize_payment_history_and_stream(
+    stream_chunks: Any = (),
+    history_entries: Any = (),
+    *,
+    model_inputs: Any = None,
+) -> dict[str, Any]:
+    """Strip PAN, CVV, PIN, and secrets across SSE/stream chunks, conversation history, and model projections."""
+    raw_stream = list(stream_chunks or ())
+    raw_history = list(history_entries or ())
+
+    sanitized_stream: list[Any] = []
+    for chunk in raw_stream:
+        if isinstance(chunk, str):
+            sanitized_stream.append(_sanitize_sse_string(chunk))
+        else:
+            sanitized_stream.append(redact_sensitive_payment_data(chunk))
+
+    if sanitized_stream and all(isinstance(c, str) for c in sanitized_stream):
+        sanitized_stream = _redact_split_string_chunks(sanitized_stream)
+
+    sanitized_history = [redact_sensitive_payment_data(entry) for entry in raw_history]
+    projected_inputs = (
+        redact_sensitive_payment_data(model_inputs)
+        if model_inputs is not None
+        else redact_sensitive_payment_data(sanitized_history)
+    )
+
+    return {
+        "stream_chunks": sanitized_stream,
+        "history_entries": sanitized_history,
+        "model_inputs": projected_inputs,
+        "contains_sensitive_remaining": (
+            _contains_unredacted_sensitive_fields(sanitized_stream)
+            or _contains_unredacted_sensitive_fields(sanitized_history)
+            or _contains_unredacted_sensitive_fields(projected_inputs)
+        ),
+    }
 
 
 @dataclass
@@ -475,13 +654,13 @@ class PaymentSandboxService:
     ) -> tuple[TakeoverChallenge, dict[str, Any]]:
         with self._lock:
             order = self._require_order(order_id, principal=principal)
+            if order.status == "UNKNOWN":
+                raise DoubleChargePreventedError("order_in_unknown_state_reconcile_first")
             now = self._clock()
             if intent != "refund" and now >= order.quote_expires_at:
                 order.status = "EXPIRED"
                 order.updated_at = now.isoformat()
                 raise QuoteExpiredError(f"quote_expired:{order.order_id}")
-            if order.status == "UNKNOWN":
-                raise DoubleChargePreventedError("order_in_unknown_state_reconcile_first")
             if intent == "refund" and order.status != "SUCCEEDED":
                 raise PaymentSandboxError(f"cannot_refund_order_in_state:{order.status}", code="INVALID_REFUND_STATE")
 
@@ -543,6 +722,20 @@ class PaymentSandboxService:
         """Strip any sensitive payment input before passing context to model/GenUI history."""
         return redact_sensitive_payment_data(payload)
 
+    def sanitize_payment_history_and_stream(
+        self,
+        stream_chunks: Any = (),
+        history_entries: Any = (),
+        *,
+        model_inputs: Any = None,
+    ) -> dict[str, Any]:
+        """Strip PAN/CVV/PIN/secrets across SSE/stream chunks, conversation history, and model projections."""
+        return sanitize_payment_history_and_stream(
+            stream_chunks,
+            history_entries,
+            model_inputs=model_inputs,
+        )
+
     def confirm_user_takeover(
         self,
         order_id: str,
@@ -560,6 +753,8 @@ class PaymentSandboxService:
 
         with self._lock:
             order = self._require_order(order_id, principal=principal)
+            if order.status == "UNKNOWN":
+                raise DoubleChargePreventedError("order_in_unknown_state_reconcile_first")
             now = self._clock()
             if order.status != "SUCCEEDED" and now >= order.quote_expires_at:
                 order.status = "EXPIRED"
@@ -799,12 +994,15 @@ class PaymentSandboxService:
             if provider_status in ("FAILED", "NOT_FOUND"):
                 order.status = "FAILED"
                 order.updated_at = self._clock().isoformat()
-                return {
+                res = {
                     "status": "FAILED",
                     "order_ref": order.order_id,
                     "effect_id": order.effect_id,
                     "reconcile_required": False,
                 }
+                if order.idempotency_key:
+                    self._by_idempotency[(order.order_id, order.idempotency_key)] = res
+                return res
             return self._mark_unknown(
                 order,
                 effect_id=order.effect_id,

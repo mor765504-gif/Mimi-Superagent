@@ -23,11 +23,17 @@ import tempfile
 import threading
 import time
 import uuid
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from .authority import AcceptanceGate, Authority, Grant, PrincipalBinding, RepoBinding
+from .closure_gates import (
+    ClosureGateError,
+    MGRSFSMConformanceChecker,
+    validate_promotion_gate,
+)
 from .contracts import (
     AcceptOperation,
+    AppendObservation,
     ClaimTask,
     ControlRequest,
     EvidenceRecord,
@@ -806,6 +812,55 @@ class T0UnifiedController:
                 'thread_id': out.get('thread_id'),
             }
 
+    def _enforce_closure_gates_on_ledger(
+        self,
+        *,
+        request_id: str,
+        task_id: str,
+        candidate_sha: str,
+        closure_receipts: Sequence[Mapping[str, Any]] | None,
+        required_gate_ids: Sequence[str] | None,
+        fsm_traces: Mapping[str, Sequence[Mapping[str, Any]]] | None,
+        attempt_id: str | None = None,
+    ) -> dict[str, Any]:
+        verdict = validate_promotion_gate(
+            closure_receipts or (),
+            candidate_sha=candidate_sha,
+            required_gate_ids=required_gate_ids,
+        )
+        if fsm_traces is not None:
+            fsm_res = MGRSFSMConformanceChecker().check_all(fsm_traces)
+            verdict['fsm_conformance'] = fsm_res
+            if not fsm_res['ok']:
+                verdict['ok'] = False
+                for aid in fsm_res['failed_axioms']:
+                    if aid not in verdict['blocked_gates']:
+                        verdict['blocked_gates'].append(aid)
+                    v_list = fsm_res['per_axiom'][aid].get('violations') or []
+                    verdict['reasons'].append(f'{aid}: {"; ".join(v_list)}')
+        if not verdict['ok']:
+            blocked_tag = ','.join(verdict['blocked_gates'])[:160] or 'none'
+            self._commit_request(
+                f'{request_id}:closure_reject:{task_id}',
+                'append_observation',
+                AppendObservation(
+                    event_type='closure_gate_rejected',
+                    task_id=task_id,
+                    attempt_id=attempt_id,
+                    payload_ref=f'gate:{blocked_tag}',
+                ),
+            )
+            snap = self.store.snapshot(self.repo_id)
+            task = next((t for t in snap.tasks if t.spec.task_id == task_id), None)
+            if task is not None and task.state != 'BLOCKED':
+                self._commit_request(
+                    f'{request_id}:closure_block:{task_id}',
+                    'transition',
+                    Transition(entity_kind='task', entity_id=task_id, state='BLOCKED'),
+                )
+            raise ClosureGateError(verdict)
+        return verdict
+
     def consume_and_verify(
         self,
         *,
@@ -816,6 +871,10 @@ class T0UnifiedController:
         verifier_workspace: Path,
         verification_cmd: list[str],
         acceptance_ref: str = 'T0-05',
+        enforce_closure_gates: bool = False,
+        closure_receipts: Sequence[Mapping[str, Any]] | None = None,
+        required_gate_ids: Sequence[str] | None = None,
+        fsm_traces: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     ) -> dict[str, Any]:
         """Consume worker ResultCapsule, run independent read-only verifier, and record EvidenceRecord."""
         with self._lock:
@@ -897,6 +956,17 @@ class T0UnifiedController:
                 RecordEvidence(evidence=rec),
                 ctx=rctx,
             )
+            closure_verdict: dict[str, Any] | None = None
+            if outcome == 'PASS' and enforce_closure_gates:
+                closure_verdict = self._enforce_closure_gates_on_ledger(
+                    request_id=request_id,
+                    task_id=task_id,
+                    candidate_sha=cand_sha,
+                    closure_receipts=closure_receipts,
+                    required_gate_ids=required_gate_ids,
+                    fsm_traces=fsm_traces,
+                    attempt_id=attempt_id,
+                )
             if outcome == 'PASS':
                 self._evidence_by_task[task_id] = evidence_id
             target_state = 'INTEGRATION_READY' if outcome == 'PASS' else 'READY'
@@ -905,7 +975,7 @@ class T0UnifiedController:
                 'transition',
                 Transition(entity_kind='task', entity_id=task_id, state=target_state, evidence_refs=(evidence_id,)),
             )
-            return {
+            out_dict: dict[str, Any] = {
                 'status': target_state,
                 'outcome': outcome,
                 'evidence_id': evidence_id,
@@ -915,6 +985,9 @@ class T0UnifiedController:
                 'stdout_tail': proc.stdout[-400:],
                 'stderr_tail': proc.stderr[-400:],
             }
+            if closure_verdict is not None:
+                out_dict['closure_gate'] = closure_verdict
+            return out_dict
 
     def deliver_candidate(
         self,
@@ -923,6 +996,11 @@ class T0UnifiedController:
         task_id: str,
         candidate_repo: Path,
         commit_message: str,
+        enforce_closure_gates: bool = False,
+        closure_receipts: Sequence[Mapping[str, Any]] | None = None,
+        required_gate_ids: Sequence[str] | None = None,
+        fsm_traces: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+        candidate_sha: str | None = None,
     ) -> dict[str, Any]:
         """Commit verified INTEGRATION_READY work on a candidate branch and settle Operation in Store."""
         with self._lock:
@@ -932,6 +1010,21 @@ class T0UnifiedController:
             if task is None or task.state != 'INTEGRATION_READY':
                 raise ValueError(f'task_not_integration_ready:{task_id}')
             cand_repo = candidate_repo.resolve()
+            closure_verdict: dict[str, Any] | None = None
+            if enforce_closure_gates:
+                head_sha = candidate_sha or subprocess.run(
+                    ['git', '-C', str(cand_repo), 'rev-parse', 'HEAD'],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+                closure_verdict = self._enforce_closure_gates_on_ledger(
+                    request_id=request_id,
+                    task_id=task_id,
+                    candidate_sha=head_sha,
+                    closure_receipts=closure_receipts,
+                    required_gate_ids=required_gate_ids,
+                    fsm_traces=fsm_traces,
+                    attempt_id=task.current_attempt_id,
+                )
             subprocess.run(['git', '-C', str(cand_repo), 'add', '-A'], check=True, capture_output=True)
             status = subprocess.run(['git', '-C', str(cand_repo), 'status', '--porcelain'], check=True, capture_output=True, text=True)
             if status.stdout.strip():
@@ -993,13 +1086,16 @@ class T0UnifiedController:
                 'transition',
                 Transition(entity_kind='task', entity_id=task_id, state='ACCEPTED', evidence_refs=ev_refs),
             )
-            return {
+            out_dict: dict[str, Any] = {
                 'status': 'ACCEPTED',
                 'task_id': task_id,
                 'op_id': op_id,
                 'branch': branch,
                 'commit_sha': sha,
             }
+            if closure_verdict is not None:
+                out_dict['closure_gate'] = closure_verdict
+            return out_dict
 
     def list_tasks(self) -> list[dict[str, Any]]:
         snap = self.store.snapshot(self.repo_id)

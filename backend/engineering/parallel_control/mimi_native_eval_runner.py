@@ -52,6 +52,7 @@ from deploy.mimi_cli import native_mcp_authority as native_mcp  # noqa: E402
 from deploy.mimi_cli.native_turn_entry import AuthenticatedSources, NormalTurns  # noqa: E402
 from engineering.parallel_control.t0_eval_benchmark import (  # noqa: E402
     DEFAULT_EVAL_TASKS,
+    EXTENDED_EVAL_TASKS,
     EvalTask,
     _resolve_codex_binary,
     _scrubbed_codex_env,
@@ -1133,10 +1134,18 @@ def run_five_model_harness_eval(
     return report
 
 
-def main() -> int:
-    report = run_five_model_harness_eval()
+def main(argv: Sequence[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description='Mimi Native 5-Model Controlled Evaluation Runner')
+    parser.add_argument('--suite', choices=('default', 'extended'), default='extended')
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    selected_tasks = EXTENDED_EVAL_TASKS if args.suite == 'extended' else DEFAULT_EVAL_TASKS
+    report = run_five_model_harness_eval(tasks=selected_tasks)
     compact = {
         'schema': report['schema'],
+        'suite': args.suite,
+        'task_count': len(selected_tasks),
         'codex_models_cache_neon_present': report['host_auth_inventory']['codex_models_cache'].get('neon_present'),
         'mimi_native_summary': {
             k: {

@@ -466,6 +466,12 @@ export function validateCommercePaymentBlock(block, deps = {}) {
   if (SIGNED_PAYMENT_TAGS.has(tag)) {
     const sig = block.host_signature;
     const alg = block.signature_alg;
+    const hasVerifier =
+      typeof deps.verifySignature === 'function' ||
+      (typeof deps.secretKey === 'string' && deps.secretKey.length > 0);
+    if (!hasVerifier && deps.allowStaticSchemaOnly !== true) {
+      diagnostics.push('payment_signature_verifier_missing_fail_closed');
+    }
     if (typeof sig !== 'string' || !sig.trim() || (alg && alg !== 'hmac-sha256')) {
       diagnostics.push('payment_block_unsigned_or_forged');
     } else if (typeof deps.verifySignature === 'function') {
@@ -477,8 +483,10 @@ export function validateCommercePaymentBlock(block, deps = {}) {
       if (!constantTimeHexEqual(sig, expected)) {
         diagnostics.push('payment_block_signature_invalid');
       }
-    } else if (!/^[0-9a-f]{64}$/i.test(sig)) {
-      diagnostics.push('payment_block_signature_invalid');
+    } else if (deps.allowStaticSchemaOnly === true) {
+      if (!/^[0-9a-f]{64}$/i.test(sig)) {
+        diagnostics.push('payment_block_signature_invalid');
+      }
     }
 
     // Check server-authoritative order amount/currency readback when hostOrders/resolveRef is supplied
@@ -582,7 +590,8 @@ function projectCommercePlainText(blocks) {
 }
 
 export function renderCommercePaymentBlock(block, deps = {}) {
-  const validation = validateCommercePaymentBlock(block, deps);
+  const safeDeps = deps && typeof deps === 'object' ? { ...deps, allowStaticSchemaOnly: false } : { allowStaticSchemaOnly: false };
+  const validation = validateCommercePaymentBlock(block, safeDeps);
   if (!validation.valid) {
     const diagText = validation.diagnostics.join('；');
     return {

@@ -161,7 +161,7 @@ function settingsPanel(B){
 /* 宽屏：秘秘默认不开右栏，只留对话 */
 function applyCalm(){ const A=$('#app').classList; A.toggle('calm',isWide()&&isMimiView()&&!mimiOpen); A.toggle('slim-home',!ctx.fixture&&isMimiView()); syncPanelBtn() }
 function showPanelWide(){ if(!isWide()) { openPanel(); return } if(isMimiView()) mimiOpen=true; else setLayout('no-panel',false); applyCalm() }
-function renderAttach(){ $('#attach').innerHTML=attached.map((a,i)=>`<span class="chip">${a.quote?ic('quote','ico s'):''}${esc(a.name)}<button type="button" data-act="unattach" data-i="${i}" aria-label="移除 ${esc(a.name)}">${ic('close','ico s')}</button></span>`).join(''); $('#comp').classList.toggle('has-text',!!input.value.trim()||attached.length>0) }
+function renderAttach(){ const el=$('#attach'); if(el) el.innerHTML=attached.map((a,i)=>`<span class="chip">${a.quote?ic('quote','ico s'):''}${esc(a.name)}<button type="button" data-act="unattach" data-i="${i}" aria-label="移除 ${esc(a.name)}">${ic('close','ico s')}</button></span>`).join(''); $('#comp')?.classList?.toggle('has-text',!!input?.value?.trim()||attached.length>0) }
 let recT=0, recS=0;
 function startRec(){ $('#comp').classList.add('recording'); setMood('listening'); recS=0; $('#rec-time').textContent='0:00'; recT=setInterval(()=>{ recS++; $('#rec-time').textContent='0:'+String(recS).padStart(2,'0'); if(recS>=30) stopRec() },1000) }
 function stopRec(){ clearInterval(recT); $('#comp').classList.remove('recording'); setMood('idle'); input.value='帮我看看今天有什么'; grow(); $('#comp').classList.add('has-text'); input.focus() }
@@ -912,7 +912,8 @@ const GU_HINT=`<Actions><Button turn="排一下这周读文献">排文献计划<
 /* ================= 对话 ================= */
 const thread=$('#thread'), scroller=$('#scroll');
 const threadScroll=createThreadScroll(scroller,thread,{enabled:()=>!ctx.fixture&&ctx.genuiFlags?.incremental_rendering&&view!=='org'});
-const bottom=()=>requestAnimationFrame(()=>{ if(view!=='org') scroller.scrollTop=scroller.scrollHeight });
+let restoringViewScroll=false;
+const bottom=()=>{ if(restoringViewScroll)return; requestAnimationFrame(()=>{ if(view!=='org'&&!restoringViewScroll) scroller.scrollTop=scroller.scrollHeight }) };
 const nowT=()=>{const d=new Date();return d.getHours()+':'+String(d.getMinutes()).padStart(2,'0')};
 let mid=0;
 function push(tid,m){ m.id='m'+(++mid); m.t=m.t||nowT(); (THREADS[tid]=THREADS[tid]||[]).push(m); if(tid===view) renderThread(); return m }
@@ -1255,17 +1256,19 @@ const offHelperSession=ctx.on?.('chat:session',p=>{
 const offHelperProjection=ctx.on?.('chat:projection',()=>syncHelperModeBarVisibility());
 
 /* ================= 输入 ================= */
+const draftsByView=new Map(), attachmentsByView=new Map(), scrollByView=new Map();
+const TOAST_COOLDOWN_MS=1600;
 const input=$('#input');
 function grow(){ input.style.height='auto'; input.style.height=Math.min(input.scrollHeight,160)+'px' }
-input.addEventListener('input',()=>{ grow(); $('#comp').classList.toggle('has-text',!!input.value.trim()) });
+input.addEventListener('input',()=>{ draftsByView.set(view,input.value); grow(); $('#comp').classList.toggle('has-text',!!input.value.trim()) });
 input.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){ e.preventDefault(); $('#composer').requestSubmit() }});
-$('#composer').addEventListener('submit',e=>{ e.preventDefault(); if(ctx.routeSync('chat:send',{value:input.value,view,attachments:[...attached],element:e.target,event:e,dataset:{}})) return; const v=input.value; input.value=''; grow(); $('#comp').classList.remove('has-text');
+$('#composer').addEventListener('submit',e=>{ e.preventDefault(); draftsByView.set(view,''); attachmentsByView.set(view,[]); if(ctx.routeSync('chat:send',{value:input.value,view,attachments:[...attached],element:e.target,event:e,dataset:{}})) return; const v=input.value; input.value=''; grow(); $('#comp').classList.remove('has-text');
  if(isMimiView()&&attached.length){ const q=attached.find(a=>a.quote), files=attached.filter(a=>!a.quote); attached=[]; renderAttach(); files.forEach(a=>push(view,a.img?{me:1,img:a.img,name:a.name,text:''}:{me:1,text:'文件：'+a.name+' · '+a.size})); if(v.trim()||q){ send(v.trim()||'看看这条',q&&q.quote) } else { busy||reply('__file') } return }
  send(v) });
 $('#file-in').addEventListener('change',e=>{ if(ctx.routeSync('attachments:file',{files:[...e.target.files],element:e.target,event:e,dataset:{}})) return; const f=e.target.files[0]; if(f){ attached.push({name:f.name,size:f.size>1048576?(f.size/1048576).toFixed(1)+' MB':Math.max(1,Math.round(f.size/1024))+' KB'}); renderAttach() } e.target.value='' });
 $('#img-in').addEventListener('change',e=>{ if(ctx.routeSync('attachments:image',{files:[...e.target.files],element:e.target,event:e,dataset:{}})) return; const f=e.target.files[0]; if(f){ attached.push({name:f.name,img:URL.createObjectURL(f)}); renderAttach() } e.target.value='' });
 $('#wave').innerHTML=Array.from({length:30},(_,i)=>`<i style="animation-delay:${(i*37%11)/10}s"></i>`).join('');
-function toast(t){ let el=$('#toast'); if(!el){ el=document.createElement('div'); el.id='toast'; el.className='toast'; el.setAttribute('role','status'); document.body.appendChild(el) } const clean=sanitizeUserText(t,''); el.textContent=clean||((globalThis.document?.documentElement?.lang||'').startsWith('en')?'Service temporarily unavailable':'服务暂未连接，请稍后重试'); el.classList.add('on'); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('on'),1600) }
+function toast(t){ let el=$('#toast'); if(!el){ el=document.createElement('div'); el.id='toast'; el.className='toast'; document.body.appendChild(el) } el.setAttribute('role','status'); el.setAttribute('aria-live','polite'); const clean=sanitizeUserText(t,''); const msg=clean||((globalThis.document?.documentElement?.lang||'').startsWith('en')?'Service temporarily unavailable':'服务暂未连接，请稍后重试'); const now=Date.now(); if(el.classList.contains('on')&&el._lastToast&&el._lastToast.msg===msg&&(now-el._lastToast.at)<TOAST_COOLDOWN_MS) return; el._lastToast={msg,at:now}; el.textContent=msg; el.classList.add('on'); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('on'),TOAST_COOLDOWN_MS) }
 /* 手机手势：左边缘右滑开名单，左滑关；详情浮层右滑返回或关闭 */
 let sx0=null, sy0=0, sFrom='';
 addEventListener('touchstart',e=>{ if(!isSmall()) return; const t=e.touches[0]; sx0=t.clientX; sy0=t.clientY; const A=$('#app').classList; sFrom=A.contains('drawer')?'drawer':A.contains('today-open')?'panel':(sx0<24?'edge':'') },{passive:true});
@@ -1287,8 +1290,65 @@ function openMenu(a,html){ menu.innerHTML=html; localizeShellCopy(); menu.classL
 function closeMenu(){ menu.classList.remove('open'); owner=null }
 
 /* ================= 所有按钮 ================= */
-function go(id){ if(!ctx.fixture){ view=id; panelSub=null; if(!isMimiView()) mimiOpen=false; applyCalm(); renderList(); renderHead(); renderThread(); renderPanel(); $('#app').classList.remove('drawer'); ctx.emit('shell:view',{id}); return }  view=id; panelSub=null; if(!(id==='mimi'||isSide(id))) mimiOpen=false; applyCalm(); if(isSide(id)&&!THREADS[id]){ push(id,{stamp:'侧聊 · '+side(id).name}); push(id,{who:'mimi',text:side(id).id==='s1'?'上次说到问卷信度，Cronbach α 和 ω 两种算法我都查好了，要看对比吗？':'好，「'+side(id).name+'」单独在这儿聊。'}) } if(id==='org'){ orgSel=null; renderList(); renderHead(); renderThread(); renderPanel(); const sc=thread.closest('.scroll')||thread; sc.scrollTop=0; $('#app').classList.remove('drawer'); return } renderList(); renderHead(); renderThread(); renderPanel(); $('#app').classList.remove('drawer'); if(!THREADS[id]&&id==='c0'){ push(id,{stamp:'今天'}); const run=WORKERS.filter(w=>w.st==='run').length, wait=WORKERS.filter(w=>w.st==='wait').length, st=TASKS.find(t=>t.stuck); push(id,{who:'c0',text:`现在 ${TASKS.length} 包在推进，${run} 个 worker 在跑，${wait} 个写完了我在收。${needYou()?`督工提了 ${needYou()} 条疑点，在工程组里等你看。`:''}${st?`\n${st.name} 卡住了：同一失败两轮没有新证据，我已经停了重试。`:''}`}); if(st) push(id,{who:'c0',text:'要我换个思路重派它吗？会带上 Luna 的证据。',ask:{no:'先放着',yes:'重派',doneYes:'已重派，从「运行中」重新开始',doneNo:'先放着，不再自动重试'},redo:st.id}) }
- if(!THREADS[id]){ push(id,{stamp:'今天'}); const b=bot(id); push(id,{who:b?id:'c0',text:b?(b.kind==='w'?'在。要派什么活？我只在自己的分支上写，不碰 main。':seat(id)?.purpose?`在。我管${seat(id).purpose.replace(/，.*$/,'')}，要我做什么？`:'在。要我做什么？'):id==='g2'?'今晚 12:00 谷时继续刷 B 站：刷站粗筛，挑中的交文献对一遍 Zotero，维修盯着代理和额度。':'群建好了，@ 谁就派给谁。'}); if(id==='g2'){ push(id,{who:'a1',text:'昨夜扫了 50 条，细看 3 条，已经放进早报。'}) } } }
+function go(id){
+ const prevView=view;
+ const prevInputValue=input?input.value:'';
+ const scrollHost=scroller||thread?.closest?.('.scroll')||thread;
+ if(prevView&&prevView!==id){
+  draftsByView.set(prevView,prevInputValue);
+  attachmentsByView.set(prevView,[...attached]);
+  if(scrollHost) scrollByView.set(prevView,scrollHost.scrollTop||0);
+ }
+ const hasSavedScroll=scrollByView.has(id);
+ const restoreScroll=()=>{
+  if(!scrollHost)return;
+  if(hasSavedScroll) scrollHost.scrollTop=scrollByView.get(id);
+  else if(id==='org') scrollHost.scrollTop=0;
+ };
+ const restoreDraft=()=>{
+  attached=[...(attachmentsByView.get(id)||[])];
+  renderAttach();
+  if(!input)return;
+  const savedDraft=draftsByView.get(id);
+  if(ctx.fixture||input.value===prevInputValue){
+   input.value=savedDraft??'';
+  }else if(!input.value&&savedDraft){
+   input.value=savedDraft;
+  }
+  grow();
+  $('#comp')?.classList?.toggle('has-text',!!input.value.trim()||attached.length>0);
+ };
+ if(!ctx.fixture){
+  view=id; panelSub=null; if(!isMimiView()) mimiOpen=false; applyCalm();
+  renderList(); renderHead();
+  restoringViewScroll=hasSavedScroll;
+  try{ renderThread(); }finally{ restoringViewScroll=false; }
+  renderPanel(); $('#app').classList.remove('drawer');
+  ctx.emit('shell:view',{id});
+  restoreDraft();
+  restoreScroll();
+  return;
+ }
+ view=id; panelSub=null; if(!(id==='mimi'||isSide(id))) mimiOpen=false; applyCalm();
+ if(isSide(id)&&!THREADS[id]){ push(id,{stamp:'侧聊 · '+side(id).name}); push(id,{who:'mimi',text:side(id).id==='s1'?'上次说到问卷信度，Cronbach α 和 ω 两种算法我都查好了，要看对比吗？':'好，「'+side(id).name+'」单独在这儿聊。'}) }
+ if(id==='org'){
+  orgSel=null; renderList(); renderHead();
+  restoringViewScroll=hasSavedScroll;
+  try{ renderThread(); }finally{ restoringViewScroll=false; }
+  renderPanel();
+  restoreDraft();
+  restoreScroll();
+  $('#app').classList.remove('drawer'); return;
+ }
+ renderList(); renderHead();
+ restoringViewScroll=hasSavedScroll;
+ try{ renderThread(); }finally{ restoringViewScroll=false; }
+ renderPanel(); $('#app').classList.remove('drawer');
+ if(!THREADS[id]&&id==='c0'){ push(id,{stamp:'今天'}); const run=WORKERS.filter(w=>w.st==='run').length, wait=WORKERS.filter(w=>w.st==='wait').length, st=TASKS.find(t=>t.stuck); push(id,{who:'c0',text:`现在 ${TASKS.length} 包在推进，${run} 个 worker 在跑，${wait} 个写完了我在收。${needYou()?`督工提了 ${needYou()} 条疑点，在工程组里等你看。`:''}${st?`\n${st.name} 卡住了：同一失败两轮没有新证据，我已经停了重试。`:''}`}); if(st) push(id,{who:'c0',text:'要我换个思路重派它吗？会带上 Luna 的证据。',ask:{no:'先放着',yes:'重派',doneYes:'已重派，从「运行中」重新开始',doneNo:'先放着，不再自动重试'},redo:st.id}) }
+ if(!THREADS[id]){ push(id,{stamp:'今天'}); const b=bot(id); push(id,{who:b?id:'c0',text:b?(b.kind==='w'?'在。要派什么活？我只在自己的分支上写，不碰 main。':seat(id)?.purpose?`在。我管${seat(id).purpose.replace(/，.*$/,'')}，要我做什么？`:'在。要我做什么？'):id==='g2'?'今晚 12:00 谷时继续刷 B 站：刷站粗筛，挑中的交文献对一遍 Zotero，维修盯着代理和额度。':'群建好了，@ 谁就派给谁。'}); if(id==='g2'){ push(id,{who:'a1',text:'昨夜扫了 50 条，细看 3 条，已经放进早报。'}) } }
+ restoreDraft();
+ restoreScroll();
+}
 async function handleAction(e){
  if(e.target.closest('#overview-entry, #mimi-overview') || e.composedPath?.().some(node=>node?.id==='mimi-overview')) return;
  const dismissMig=e.target.closest?.('[data-dismiss-migration-hint]');

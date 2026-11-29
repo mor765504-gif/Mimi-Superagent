@@ -122,12 +122,21 @@ def audit_historical_archives(
         proc = subprocess.run(['git', '-C', str(repo_root), 'cat-file', '-t', sha], capture_output=True, text=True)
         git_commits[label] = {'sha': sha, 'present_in_git': proc.returncode == 0}
 
+    db_full_archive = (
+        bool(db_audit.get('present'))
+        and str((db_audit.get('metadata') or {}).get('import_mode') or '').upper() == 'FULL_ARCHIVE'
+        and int((db_audit.get('counts') or {}).get('evidence_record') or 0) == 771
+    )
     missing_external_bundles = [
         {
             'bundle_id': 'V17R-evidence-handoff-20261127.zip',
             'expected_sha256': '7bae43b58f89fa2ba8ed991b5aebe2bbb4d30ddd7b8ad18d1d419e12f7eb8902',
-            'status': 'MISSING_ARCHIVE',
-            'reason': 'Offline handoff zip absent from host; maintenance.sqlite3 operates in LOCATOR_INDEX mode.',
+            'status': 'FULL_ARCHIVE_RECOVERED' if db_full_archive else 'MISSING_ARCHIVE',
+            'reason': (
+                'Exact handoff zip verified and imported into maintenance.sqlite3 (771 RAW_VERIFIED records).'
+                if db_full_archive
+                else 'Offline handoff zip absent from host; maintenance.sqlite3 operates in LOCATOR_INDEX mode.'
+            ),
         },
         {
             'bundle_id': 'historical_1600_non_blind',
@@ -681,7 +690,11 @@ def generate_next_stage_reliability_receipt(
             'live_mimi_native_pass': live_native_pass,
             'live_codex_harness_pass': live_codex_pass,
             'wait_auth': wait_auth_items,
-            'missing_archive': [b['bundle_id'] for b in mgrs_report['historical_recovery_audit']['external_bundles']],
+            'missing_archive': [
+                b['bundle_id']
+                for b in mgrs_report['historical_recovery_audit']['external_bundles']
+                if b.get('status') == 'MISSING_ARCHIVE'
+            ],
         },
         'historical_recovery_audit': mgrs_report['historical_recovery_audit'],
         'mgrs_coverage': {
@@ -741,7 +754,11 @@ def main() -> int:
     print(json.dumps({
         'schema': out['schema'],
         'mgrs_summary': out['mgrs_coverage']['summary'],
-        'missing_external_bundles': [b['bundle_id'] for b in out['historical_recovery_audit']['external_bundles']],
+        'missing_external_bundles': [
+            b['bundle_id']
+            for b in out['historical_recovery_audit']['external_bundles']
+            if b.get('status') == 'MISSING_ARCHIVE'
+        ],
         'receipt': str(DEFAULT_NEXT_STAGE_RECEIPT),
     }, ensure_ascii=False, indent=2))
     s = out['mgrs_coverage']['summary']
