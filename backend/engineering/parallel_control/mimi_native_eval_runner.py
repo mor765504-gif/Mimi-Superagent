@@ -634,7 +634,7 @@ def _codex_cli_transport(
     final_request: Mapping[str, Any],
     cwd: Path,
     codex_runner_fn: Callable[[list[str], Path, dict[str, str]], tuple[int, str, str]] | None = None,
-    timeout: float = 120.0,
+    timeout: float = 240.0,
 ) -> dict[str, Any]:
     """Run MimiNativeTurnPipeline-assembled messages via authenticated Codex CLI (`~/.codex/auth.json`)."""
     with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False, encoding='utf-8') as tf:
@@ -693,7 +693,7 @@ def _agy_cli_transport(
     task: EvalTask,
     final_request: Mapping[str, Any],
     agy_runner_fn: Callable[[list[str]], tuple[int, str, str]] | None = None,
-    timeout: float = 120.0,
+    timeout: float = 240.0,
 ) -> dict[str, Any]:
     """Run MimiNativeTurnPipeline-assembled messages via authenticated AGY CLI quota."""
     prompt = _serialize_native_messages_prompt(final_request, task)
