@@ -27,7 +27,7 @@
 .lane .nd.ok svg{width:8px;height:8px}
 .lane .sg{position:relative;flex:1;height:1.5px;margin:0 3px;background:var(--mist-2);overflow:hidden;border-radius:1px}
 .lane .sg.done{background:var(--ink-3);opacity:.7}
-.lane .sg.flow{background:rgba(92,124,246,.22)}
+.lane .sg.flow{background:color-mix(in srgb,var(--lane-run, #5C7CF6) 22%,transparent)}
 .lane .sg.flow::after{content:"";position:absolute;top:0;bottom:0;left:0;width:45%;background:linear-gradient(90deg,transparent,var(--lane-run, #5C7CF6) 70%,transparent);animation:lflow 1.7s cubic-bezier(.45,.05,.55,.95) infinite}
 .lane .sg.gap{background:repeating-linear-gradient(90deg,var(--lane-wait, #E08A1E) 0 4px,transparent 4px 7px)}
 .lane .sg.bad{background:repeating-linear-gradient(90deg,var(--lane-bad, var(--bad, #D7384E)) 0 4px,transparent 4px 7px);opacity:.7}
@@ -48,7 +48,7 @@
 @keyframes lgrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @keyframes lpop{0%{transform:scale(.3)}60%{transform:scale(1.4)}100%{transform:scale(1)}}
 /* 消息发出后飞向右栏的光：一段带尾巴的亮线，沿 offset-path 走一条弧 */
-.beam{position:fixed;left:0;top:0;z-index:30;width:72px;height:5px;border-radius:3px;pointer-events:none;background:linear-gradient(90deg,rgba(92,124,246,0),var(--lane-run, #5C7CF6) 75%,#fff);box-shadow:0 0 16px 3px rgba(92,124,246,.45);offset-rotate:auto;offset-anchor:right center;animation:beam .9s cubic-bezier(.45,.05,.4,1) var(--bdelay,0s) both}
+.beam{position:fixed;left:0;top:0;z-index:30;width:72px;height:5px;border-radius:3px;pointer-events:none;background:linear-gradient(90deg,transparent,var(--lane-run, #5C7CF6) 75%,#fff);box-shadow:0 0 16px 3px color-mix(in srgb,var(--lane-run, #5C7CF6) 45%,transparent);offset-rotate:auto;offset-anchor:right center;animation:beam .9s cubic-bezier(.45,.05,.4,1) var(--bdelay,0s) both}
 @keyframes beam{0%{offset-distance:0%;opacity:0}12%{opacity:1}85%{opacity:1}100%{offset-distance:100%;opacity:0}}
 @media (prefers-reduced-motion:reduce){.lanes,.lanes *,.lanes::before,.lanes::after,.lanes *::before,.lanes *::after,.lane,.beam{animation:none!important;transition:none!important}.beam{display:none}}
 :root[data-presentation-mode="performance"] .lanes,

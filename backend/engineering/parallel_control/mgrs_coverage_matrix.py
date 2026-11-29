@@ -652,14 +652,35 @@ def generate_next_stage_reliability_receipt(
     head_proc = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], capture_output=True, text=True)
     head_sha = head_proc.stdout.strip() if head_proc.returncode == 0 else 'UNKNOWN'
 
+    native_arms = (five_model_report or {}).get('mimi_native_harness_arms') or {}
+    codex_arms = (five_model_report or {}).get('codex_harness_reference_arms') or {}
+    live_native_pass = [
+        f"{k}({v.get('expected_model_id')})"
+        for k, v in native_arms.items()
+        if v.get('status') == 'PASS'
+    ]
+    live_codex_pass = [
+        v.get('model') or k
+        for k, v in codex_arms.items()
+        if v.get('status') == 'PASS'
+    ]
+    wait_auth_items = [
+        f"mimi_native:{k}" for k, v in native_arms.items() if v.get('status') == 'WAIT_AUTH'
+    ] + [
+        f"codex_ref:{k}" for k, v in codex_arms.items() if v.get('status') == 'WAIT_AUTH'
+    ]
+    if not five_model_report:
+        wait_auth_items = ['mimi_native_live_provider_arms']
+
     payload: dict[str, Any] = {
         'schema': 'v18-next-stage-reliability-bench/1',
         'generated_at_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'repo_head': head_sha,
         'evidence_boundaries': {
             'controlled_fixture_pass': ['RepairBench-120', 'Patch-01..12', 'MGRS-G01..G14', 'E0-E3'],
-            'live_codex_harness_pass': ['gpt-6-astra', 'gpt-6-sol'] if five_model_report else [],
-            'wait_auth': ['deepseek_flash', 'gpt_neon', 'gemini_flash', 'mimi_native_live_provider_arms'],
+            'live_mimi_native_pass': live_native_pass,
+            'live_codex_harness_pass': live_codex_pass,
+            'wait_auth': wait_auth_items,
             'missing_archive': [b['bundle_id'] for b in mgrs_report['historical_recovery_audit']['external_bundles']],
         },
         'historical_recovery_audit': mgrs_report['historical_recovery_audit'],

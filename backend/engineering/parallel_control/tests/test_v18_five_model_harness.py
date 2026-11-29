@@ -124,6 +124,148 @@ class V18FiveModelHarnessTests(unittest.TestCase):
             self.assertTrue(rec['request_included'])
             self.assertEqual(len(rec['receipt_sha256']), 64)
 
+    def test_local_mimi_rc_deepseek_key_file_discovery_and_permission_enforcement(self):
+        with tempfile.TemporaryDirectory(prefix='test-5m-ds-') as tmp:
+            root = Path(tmp)
+            key_file = root / 'provider-key'
+            key_file.write_text('sk-local-test-only\n', encoding='utf-8')
+            key_file.chmod(0o600)
+            cfg = root / 'config.json'
+            cfg.write_text(json.dumps({
+                'version': 1,
+                'provider': 'deepseek',
+                'model': 'deepseek-flash',
+                'provider_key_file': str(key_file),
+            }), encoding='utf-8')
+            cfg.chmod(0o600)
+
+            cred = runner.resolve_local_deepseek_credential(env={}, mimi_config_path=cfg, allow_local_files=True)
+            self.assertTrue(cred['present'])
+            self.assertEqual(cred['auth_source'], 'mimi_rc_provider_key_file')
+            self.assertEqual(cred['model_id'], 'deepseek-flash')
+
+            # Reject insecure 0o644 key file.
+            key_file.chmod(0o644)
+            bad = runner.resolve_local_deepseek_credential(env={}, mimi_config_path=cfg, allow_local_files=True)
+            self.assertFalse(bad['present'])
+            self.assertEqual(bad['reason'], 'PRIVATE_PROVIDER_KEY_FILE_REQUIRED')
+
+            # Never leak local host files when allow_local_files=False.
+            key_file.chmod(0o600)
+            blocked = runner.resolve_local_deepseek_credential(env={}, mimi_config_path=cfg, allow_local_files=False)
+            self.assertFalse(blocked['present'])
+
+    def test_local_discovery_executes_codex_and_agy_transports_through_mimi_native_pipeline(self):
+        with tempfile.TemporaryDirectory(prefix='test-5m-local-') as tmp:
+            root = Path(tmp)
+            fake_codex = root / 'codex'
+            fake_codex.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+            fake_codex.chmod(0o755)
+            fake_agy = root / 'agy'
+            fake_agy.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+            fake_agy.chmod(0o755)
+
+            cache = root / 'models_cache.json'
+            cache.write_text(json.dumps({
+                'models': [{'slug': 'gpt-6-astra'}, {'slug': 'gpt-6-sol'}]
+            }), encoding='utf-8')
+            agy_info = {
+                'cli_present': True,
+                'cli_path': str(fake_agy),
+                'slugs': ['gemini-4-hydrogen-medium', 'gemini-4-neon-medium', 'claude-opus-5-5-medium'],
+                'hydrogen_slug': 'gemini-4-hydrogen-medium',
+                'neon_slug': 'gemini-4-neon-medium',
+                'opus_slug': 'claude-opus-5-5-medium',
+            }
+
+            def _make_json_reply(prompt_text):
+                tid = 'eval-t012-backoff' if 'compute_backoff' in prompt_text else 'eval-t012-circuit-breaker'
+                return json.dumps({
+                    'task_id': tid,
+                    'diagnosis': 'negative -1 and 0 valueerror blocked 2 prev_hash',
+                    'root_cause': 'negative -1 and 0 valueerror blocked 2 prev_hash',
+                    'required_fix': 'negative -1 and 0 valueerror blocked 2 prev_hash',
+                    'verification_assertion': 'negative -1 and 0 valueerror blocked 2 prev_hash',
+                })
+
+            def fake_codex_runner(argv, cwd, env):
+                tid = 'eval-t012-backoff' if 'compute_backoff' in argv[-1] else 'eval-t012-circuit-breaker'
+                return 0, '\n'.join([
+                    json.dumps({'type': 'thread.started', 'thread_id': f'th-{tid}'}),
+                    json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': _make_json_reply(argv[-1])}}),
+                    json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 40, 'output_tokens': 20}}),
+                ]), ''
+
+            def fake_agy_runner(argv):
+                prompt_arg = next(a for a in argv if a.startswith('-p='))
+                return 0, '```json\n' + _make_json_reply(prompt_arg) + '\n```', ''
+
+            cfg = root / 'missing-config.json'
+            # Test GPT Astra, GPT Sol (Codex OAuth), Gemini Flash & GPT Neon (AGY quota) via discover_local_auth=True
+            for arm_id, exp_model, exp_kind in (
+                ('gpt_astra', 'gpt-6-astra', 'codex_cli_oauth_session'),
+                ('gpt_sol', 'gpt-6-sol', 'codex_cli_oauth_session'),
+                ('gpt_neon', 'gemini-4-neon-medium', 'agy_cli_quota'),
+                ('gemini_flash', 'gemini-4-hydrogen-medium', 'agy_cli_quota'),
+            ):
+                spec = next(a for a in runner.FIVE_MODEL_ARMS if a.arm_id == arm_id)
+                res = runner.run_mimi_native_arm(
+                    spec,
+                    env={},
+                    discover_local_auth=True,
+                    models_cache=runner.inspect_codex_models_cache(cache),
+                    mimi_config_path=cfg,
+                    codex_cli_path=fake_codex,
+                    codex_runner_fn=fake_codex_runner,
+                    agy_cli_path=fake_agy,
+                    agy_runner_fn=fake_agy_runner,
+                    agy_models_info=agy_info,
+                )
+                self.assertEqual(res['status'], 'PASS', arm_id)
+                self.assertEqual(res['expected_model_id'], exp_model)
+                self.assertEqual(res['transport_kind'], exp_kind)
+                if arm_id == 'gpt_neon':
+                    self.assertEqual(res['actual_provider'], 'google_agy')
+                    self.assertIn('gemini-4-neon-medium', res['provider_mapping_note'])
+
+            # Full report keeps codex_harness_reference_arms['gpt_neon'] WAIT_AUTH while executing 4 non-deepseek local arms
+            report = runner.run_five_model_harness_eval(
+                cwd=root,
+                env={},
+                discover_local_auth=True,
+                models_cache_path=cache,
+                mimi_config_path=cfg,
+                codex_cli_path=fake_codex,
+                codex_runner_fn=fake_codex_runner,
+                agy_cli_path=fake_agy,
+                agy_runner_fn=fake_agy_runner,
+                agy_models_info=agy_info,
+                receipt_path=root / 'r.json',
+            )
+            self.assertEqual(report['codex_harness_reference_arms']['gpt_neon']['status'], 'WAIT_AUTH')
+            self.assertEqual(report['mimi_native_harness_arms']['deepseek_flash']['status'], 'WAIT_AUTH')
+            self.assertEqual(report['mimi_native_harness_arms']['gemini_flash']['status'], 'PASS')
+            self.assertEqual(report['mimi_native_harness_arms']['gpt_neon']['status'], 'PASS')
+
+    def test_explicit_empty_env_never_leaks_local_host_auth(self):
+        with tempfile.TemporaryDirectory(prefix='test-5m-isolated-') as tmp:
+            root = Path(tmp)
+            key_file = root / 'provider-key'
+            key_file.write_text('sk-should-not-leak\n', encoding='utf-8')
+            key_file.chmod(0o600)
+            cfg = root / 'config.json'
+            cfg.write_text(json.dumps({
+                'version': 1, 'provider': 'deepseek', 'model': 'deepseek-flash', 'provider_key_file': str(key_file),
+            }), encoding='utf-8')
+            cfg.chmod(0o600)
+            res = runner.run_mimi_native_arm(
+                runner.FIVE_MODEL_ARMS[0],
+                env={},
+                mimi_config_path=cfg,
+            )
+            self.assertEqual(res['status'], 'WAIT_AUTH')
+            self.assertEqual(res['reason'] if 'reason' in res else res['results'][0]['reason'], 'DEEPSEEK_API_KEY_NOT_SET')
+
 
 if __name__ == '__main__':
     unittest.main()

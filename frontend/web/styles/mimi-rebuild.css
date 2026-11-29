@@ -1047,7 +1047,7 @@ body {
   height: 32px;
   padding: 0 11px;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--accent-strong);
   color: var(--on-accent);
   font-size: 12.5px;
   font-weight: 500;
@@ -3137,6 +3137,7 @@ body {
   --accent-hi: #72246C;
   --accent-strong: #5E1C59;
   --accent-ink: #72246C;
+  --lane-run: var(--accent-hi);
   --accent-soft: rgba(114, 36, 108, 0.10);
   --accent-soft-2: rgba(114, 36, 108, 0.17);
   --accent-border: rgba(114, 36, 108, 0.30);
@@ -3166,10 +3167,11 @@ body {
   --steel: #C88AC4;
   --gold-ink: #E8C2E6;
   --focus-ring: #DDA7DA;
-  --accent: #72246C;
+  --accent: var(--accent-hi);
   --accent-hi: #C88AC4;
   --accent-strong: #DDA7DA;
   --accent-ink: #E8C2E6;
+  --lane-run: var(--accent-hi);
   --accent-soft: rgba(200, 138, 196, 0.16);
   --accent-soft-2: rgba(200, 138, 196, 0.24);
   --accent-border: rgba(200, 138, 196, 0.38);
@@ -3703,4 +3705,55 @@ body {
   font-size: 13px;
   line-height: 1.55;
   color: var(--ink-2);
+}
+
+/* Commerce & Payment Takeover GenUI cards (matte thread content, zero bubble blur) */
+.gu-commerce-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  background: var(--mist);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-1);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gu-commerce-card header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.gu-commerce-card header span,
+.gu-checkout-total {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.gu-takeover-gate {
+  border: 1.5px solid var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-1);
+}
+
+.gu-takeover-gate .gu-btn.primary {
+  min-height: 44px;
+  background: var(--accent-strong);
+  color: var(--on-accent);
+}
+
+.gu-price-change-alert {
+  border-color: var(--lane-wait);
+  background: var(--lane-wait-soft);
+}
+
+.gu-payment-unknown {
+  border-style: dashed;
+  border-color: var(--bad-border);
 }

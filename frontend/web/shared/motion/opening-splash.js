@@ -603,11 +603,13 @@ export function mountOpeningSplash({ doc = globalThis.document, force = false } 
   } else {
     renderFrame(T.end + 1);
   }
+  const watchdog = win?.setTimeout?.(() => finishAndTeardown(), 6000) || 0;
 
   function dispose() {
     if (disposed) return;
     disposed = true;
     stopRaf();
+    if (watchdog) win.clearTimeout?.(watchdog);
     if (leaveTimer) win.clearTimeout?.(leaveTimer);
     leaveTimer = 0;
     mqMotion?.removeEventListener?.('change', onPrefChange);

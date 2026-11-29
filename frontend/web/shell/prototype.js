@@ -1326,7 +1326,7 @@ async function handleAction(e){
   case 'menu-cancel': closeMenu(); break;
   case 'create-group': { const chosenMode=helperMode; const nm=($('#mf-name')?.value||'').trim(); closeMenu(); const g={id:'g'+Date.now(),name:nm||'新群聊 '+(GROUPS.length+1),members:['c0'],act:'刚建好',t:nowT(),mine:true}; GROUPS.push(g); manageMembers=true; go(g.id); setHelperMode(chosenMode,{dispatch:true}); if(!isSmall()) openPanel(); break }
   case 'drop-group': { const i=GROUPS.findIndex(x=>x.id===id); if(i>=0) GROUPS.splice(i,1); delete THREADS[id]; manageMembers=false; go('c0'); break }
-  case 'theme': { const d=document.documentElement.dataset.theme==='dark'; document.documentElement.dataset.theme=d?'':'dark'; $('#theme-ico').setAttribute('href',d?'#i-moon':'#i-sun'); if(!ctx.genuiFlags?.incremental_rendering&&thread.querySelector('.gu-app')) renderThread();ctx.emit('shell:theme',{theme:document.documentElement.dataset.theme}); b.setAttribute('aria-label',d?'切到深色':'切到浅色'); break }
+  case 'theme': { const d=document.documentElement.dataset.theme==='dark'; document.documentElement.dataset.theme=d?'':'dark'; document.documentElement.dataset.themeMode=d?'light':'dark'; $('#theme-ico').setAttribute('href',d?'#i-moon':'#i-sun'); if(!ctx.genuiFlags?.incremental_rendering&&thread.querySelector('.gu-app')) renderThread();ctx.emit('shell:theme',{theme:document.documentElement.dataset.theme}); b.setAttribute('aria-label',d?'切到深色':'切到浅色'); break }
   case 'drawer': $('#app').classList.add('drawer'); break;
   case 'scrim': $('#app').classList.remove('drawer'); closePanel(); break;
   case 'roster-toggle': setLayout('no-roster',!$('#app').classList.contains('no-roster')); break;

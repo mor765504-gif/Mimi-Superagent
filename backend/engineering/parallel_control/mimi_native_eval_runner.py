@@ -22,12 +22,17 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Any, Callable, Mapping, Sequence
+import urllib.error
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 for _p in (ROOT, ROOT / 'core', ROOT / 'deploy' / 'hermes' / 'plugins'):
@@ -49,11 +54,15 @@ from engineering.parallel_control.t0_eval_benchmark import (  # noqa: E402
     DEFAULT_EVAL_TASKS,
     EvalTask,
     _resolve_codex_binary,
+    _scrubbed_codex_env,
     grade_rubric,
+    make_eval_output_schema,
+    parse_codex_jsonl,
     run_codex_eval_task,
 )
 
 DEFAULT_MODELS_CACHE_PATH = Path.home() / '.codex' / 'models_cache.json'
+DEFAULT_MIMI_RC_CONFIG_PATH = Path.home() / 'Library' / 'Application Support' / 'Mimi RC' / 'config.json'
 DEFAULT_FIVE_MODEL_RECEIPT_PATH = Path(
     os.environ.get('MIMI_FIVE_MODEL_RECEIPT_PATH')
     or (Path.home() / 'Dev' / 'vnext18-runtime' / 'receipts' / 'v18_five_model_harness.json')
@@ -69,6 +78,7 @@ class ModelArmSpec:
     env_key: str | None
     codex_slug: str | None = None
     cli_binary: str | None = None
+    agy_slug: str | None = None
 
 
 FIVE_MODEL_ARMS: tuple[ModelArmSpec, ...] = (
@@ -76,7 +86,7 @@ FIVE_MODEL_ARMS: tuple[ModelArmSpec, ...] = (
         arm_id='deepseek_flash',
         product_name='DeepSeek Flash',
         provider='deepseek',
-        expected_model_id='deepseek-chat',
+        expected_model_id='deepseek-flash',
         env_key='DEEPSEEK_API_KEY',
     ),
     ModelArmSpec(
@@ -105,14 +115,16 @@ FIVE_MODEL_ARMS: tuple[ModelArmSpec, ...] = (
         env_key='OPENAI_API_KEY',
         codex_slug=None,
         cli_binary='codex',
+        agy_slug='gemini-4-neon-medium',
     ),
     ModelArmSpec(
         arm_id='gemini_flash',
         product_name='Gemini Flash',
         provider='gemini',
-        expected_model_id='gemini-2.5-flash',
+        expected_model_id='gemini-4-hydrogen-medium',
         env_key='GEMINI_API_KEY',
-        cli_binary='gemini',
+        cli_binary='agy',
+        agy_slug='gemini-4-hydrogen-medium',
     ),
 )
 
@@ -125,6 +137,7 @@ def inspect_codex_models_cache(cache_path: Path = DEFAULT_MODELS_CACHE_PATH) -> 
             'cache_path': str(cache_path),
             'slugs': [],
             'neon_present': False,
+            'neon_matches': [],
             'astra_slug': None,
             'sol_slug': None,
         }
@@ -141,6 +154,173 @@ def inspect_codex_models_cache(cache_path: Path = DEFAULT_MODELS_CACHE_PATH) -> 
         'astra_slug': 'gpt-6-astra' if 'gpt-6-astra' in slugs else None,
         'sol_slug': 'gpt-6-sol' if 'gpt-6-sol' in slugs else None,
     }
+
+
+def _resolve_agy_binary(cli_path: str | Path | None = None) -> Path | None:
+    candidates: list[Path] = []
+    if cli_path is not None:
+        candidates.append(Path(cli_path))
+    else:
+        found = shutil.which('agy')
+        if found:
+            candidates.append(Path(found))
+        candidates.append(Path.home() / '.local' / 'bin' / 'agy')
+    for candidate in candidates:
+        resolved = candidate.expanduser()
+        if resolved.is_file() and os.access(resolved, os.X_OK):
+            return resolved.resolve()
+    return None
+
+
+def inspect_agy_models(
+    agy_cli_path: str | Path | None = None,
+    runner_fn: Callable[[list[str]], tuple[int, str, str]] | None = None,
+) -> dict[str, Any]:
+    """Inspect `agy models` output to discover authenticated AGY model slugs."""
+    agy_bin = _resolve_agy_binary(agy_cli_path)
+    if agy_bin is None:
+        return {
+            'cli_present': False,
+            'cli_path': None,
+            'slugs': [],
+            'hydrogen_slug': None,
+            'neon_slug': None,
+            'opus_slug': None,
+        }
+    try:
+        if runner_fn is not None:
+            rc, stdout, _stderr = runner_fn([str(agy_bin), 'models'])
+        else:
+            proc = subprocess.run(
+                [str(agy_bin), 'models'],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=25,
+            )
+            rc, stdout = proc.returncode, proc.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return {
+            'cli_present': True,
+            'cli_path': str(agy_bin),
+            'slugs': [],
+            'hydrogen_slug': None,
+            'neon_slug': None,
+            'opus_slug': None,
+        }
+    if rc != 0:
+        return {
+            'cli_present': True,
+            'cli_path': str(agy_bin),
+            'slugs': [],
+            'hydrogen_slug': None,
+            'neon_slug': None,
+            'opus_slug': None,
+        }
+    slugs: list[str] = []
+    for line in stdout.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.lower().startswith('fetching'):
+            continue
+        match = re.match(r'^([a-z0-9][a-z0-9._-]{2,})(?:\s|$)', stripped)
+        if match:
+            slugs.append(match.group(1))
+    return {
+        'cli_present': True,
+        'cli_path': str(agy_bin),
+        'slugs': slugs,
+        'hydrogen_slug': 'gemini-4-hydrogen-medium' if 'gemini-4-hydrogen-medium' in slugs else None,
+        'neon_slug': 'gemini-4-neon-medium' if 'gemini-4-neon-medium' in slugs else None,
+        'opus_slug': 'claude-opus-5-5-medium' if 'claude-opus-5-5-medium' in slugs else None,
+    }
+
+
+def resolve_local_deepseek_credential(
+    *,
+    env: Mapping[str, str],
+    mimi_config_path: Path | None = None,
+    allow_local_files: bool = True,
+) -> dict[str, Any]:
+    """Resolve DeepSeek credential from env or local Mimi RC private `provider_key_file` (never leaks key)."""
+    env_key = (env.get('DEEPSEEK_API_KEY') or '').strip()
+    base_url = (env.get('DEEPSEEK_BASE_URL') or 'https://api.deepseek.com/v1').strip()
+    if env_key:
+        return {
+            'present': True,
+            'api_key': env_key,
+            'model_id': None,
+            'base_url': base_url,
+            'auth_source': 'env:DEEPSEEK_API_KEY',
+        }
+    if not allow_local_files:
+        return {'present': False, 'reason': 'DEEPSEEK_API_KEY_NOT_SET', 'auth_source': None}
+
+    cfg_env = (env.get('MIMI_REAL_PROVIDER_CONFIG') or '').strip()
+    cfg_path = (mimi_config_path or (Path(cfg_env) if cfg_env else DEFAULT_MIMI_RC_CONFIG_PATH)).expanduser()
+    if not cfg_path.is_file():
+        return {'present': False, 'reason': 'DEEPSEEK_API_KEY_NOT_SET', 'auth_source': None}
+    try:
+        cfg_stat = cfg_path.lstat()
+        if not stat.S_ISREG(cfg_stat.st_mode) or cfg_stat.st_uid != os.getuid() or (cfg_stat.st_mode & 0o077):
+            return {'present': False, 'reason': 'PRIVATE_MIMI_CONFIG_REQUIRED', 'auth_source': None}
+        cfg = json.loads(cfg_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {'present': False, 'reason': 'MIMI_CONFIG_UNREADABLE', 'auth_source': None}
+
+    if not isinstance(cfg, dict) or str(cfg.get('provider') or '').strip().lower() != 'deepseek':
+        return {'present': False, 'reason': 'MIMI_CONFIG_NOT_DEEPSEEK', 'auth_source': None}
+
+    key_file_raw = str(cfg.get('provider_key_file') or '').strip()
+    if not key_file_raw:
+        return {'present': False, 'reason': 'MIMI_PROVIDER_KEY_FILE_MISSING', 'auth_source': None}
+    kp = Path(key_file_raw).expanduser()
+    try:
+        kp_stat = kp.lstat()
+        if not stat.S_ISREG(kp_stat.st_mode) or kp_stat.st_uid != os.getuid() or (kp_stat.st_mode & 0o077):
+            return {'present': False, 'reason': 'PRIVATE_PROVIDER_KEY_FILE_REQUIRED', 'auth_source': None}
+        key_val = kp.read_text(encoding='utf-8').strip()
+    except OSError:
+        return {'present': False, 'reason': 'PROVIDER_KEY_FILE_UNREADABLE', 'auth_source': None}
+
+    if not key_val:
+        return {'present': False, 'reason': 'PROVIDER_KEY_FILE_EMPTY', 'auth_source': None}
+
+    cfg_model = str(cfg.get('model') or 'deepseek-flash').strip() or 'deepseek-flash'
+    return {
+        'present': True,
+        'api_key': key_val,
+        'model_id': cfg_model,
+        'base_url': base_url,
+        'auth_source': 'mimi_rc_provider_key_file',
+    }
+
+
+def _extract_json_payload(raw_text: str) -> str:
+    text = str(raw_text or '').strip()
+    if text.startswith('```'):
+        text = re.sub(r'^```[a-zA-Z0-9_-]*\s*', '', text)
+        text = re.sub(r'\s*```$', '', text).strip()
+    if text.startswith('{') and text.endswith('}'):
+        return text
+    start = text.find('{')
+    end = text.rfind('}')
+    if start != -1 and end > start:
+        return text[start:end + 1]
+    return text
+
+
+def _serialize_native_messages_prompt(final_request: Mapping[str, Any], task: EvalTask) -> str:
+    parts: list[str] = []
+    for msg in final_request.get('messages') or []:
+        if isinstance(msg, Mapping):
+            role = str(msg.get('role') or 'user').upper()
+            parts.append(f'[{role}]\n{msg.get("content", "")}')
+    parts.append(
+        'Output ONLY one valid JSON object with exact required string keys: '
+        '"task_id", "diagnosis", "root_cause", "required_fix", "verification_assertion". '
+        f'The task_id must be "{task.task_id}".'
+    )
+    return '\n\n'.join(parts)
 
 
 def make_real_input_adapter_session(*, session_id: str, attempt_id: str, required_inputs: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -401,6 +581,153 @@ def _compute_arm_rates(results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _deepseek_http_transport(
+    *,
+    api_key: str,
+    base_url: str,
+    model_id: str,
+    final_request: Mapping[str, Any],
+    timeout: float = 60.0,
+) -> dict[str, Any]:
+    """Send MimiNativeTurnPipeline-assembled messages to DeepSeek OpenAI-compatible chat completions."""
+    url = base_url.rstrip('/') + '/chat/completions'
+    body = json.dumps({
+        'model': model_id,
+        'messages': list(final_request.get('messages') or []),
+        'temperature': 0,
+    }).encode('utf-8')
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            'Content-Type': 'application/json',
+            'Authorization': f'Bearer {api_key}',
+        },
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as exc:
+        err_text = exc.read().decode('utf-8', errors='replace')[:300]
+        raise RuntimeError(f'http_{exc.code}:{err_text}') from exc
+    choices = payload.get('choices') or []
+    raw_content = ''
+    if choices and isinstance(choices[0], Mapping):
+        msg = choices[0].get('message') or {}
+        if isinstance(msg, Mapping):
+            raw_content = str(msg.get('content') or '')
+    return {
+        'model_id': payload.get('model') or model_id,
+        'text': _extract_json_payload(raw_content),
+        'usage': payload.get('usage') or {},
+        'transport_kind': 'deepseek_http_direct',
+    }
+
+
+def _codex_cli_transport(
+    *,
+    codex_bin: Path,
+    model_slug: str,
+    task: EvalTask,
+    final_request: Mapping[str, Any],
+    cwd: Path,
+    codex_runner_fn: Callable[[list[str], Path, dict[str, str]], tuple[int, str, str]] | None = None,
+    timeout: float = 120.0,
+) -> dict[str, Any]:
+    """Run MimiNativeTurnPipeline-assembled messages via authenticated Codex CLI (`~/.codex/auth.json`)."""
+    with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False, encoding='utf-8') as tf:
+        json.dump(make_eval_output_schema(), tf)
+        schema_path = Path(tf.name)
+    prompt = _serialize_native_messages_prompt(final_request, task)
+    try:
+        argv = [
+            str(codex_bin),
+            'exec',
+            '--sandbox',
+            'read-only',
+            '--skip-git-repo-check',
+            '--ephemeral',
+            '--model',
+            model_slug,
+            '--output-schema',
+            str(schema_path),
+            '--json',
+            '-C',
+            str(cwd.resolve()),
+            prompt,
+        ]
+        env = _scrubbed_codex_env()
+        if codex_runner_fn is not None:
+            rc, stdout, stderr = codex_runner_fn(argv, cwd.resolve(), env)
+        else:
+            proc = subprocess.run(
+                argv,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                cwd=str(cwd.resolve()),
+                env=env,
+            )
+            rc, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
+    finally:
+        schema_path.unlink(missing_ok=True)
+    if rc != 0:
+        raise RuntimeError(f'codex_rc_{rc}:{(stderr or stdout or "failed")[:280]}')
+    parsed = parse_codex_jsonl(stdout)
+    return {
+        'model_id': model_slug,
+        'text': _extract_json_payload(parsed['last_message']),
+        'usage': parsed.get('usage') or {},
+        'thread_id': parsed.get('thread_id'),
+        'transport_kind': 'codex_cli_oauth_session',
+    }
+
+
+def _agy_cli_transport(
+    *,
+    agy_bin: Path,
+    model_slug: str,
+    task: EvalTask,
+    final_request: Mapping[str, Any],
+    agy_runner_fn: Callable[[list[str]], tuple[int, str, str]] | None = None,
+    timeout: float = 120.0,
+) -> dict[str, Any]:
+    """Run MimiNativeTurnPipeline-assembled messages via authenticated AGY CLI quota."""
+    prompt = _serialize_native_messages_prompt(final_request, task)
+    argv = [
+        str(agy_bin),
+        '--model',
+        model_slug,
+        '--disable-slash-commands',
+        '--output-format',
+        'text',
+        '--print-timeout',
+        f'{int(timeout)}s',
+        f'-p={prompt}',
+    ]
+    if agy_runner_fn is not None:
+        rc, stdout, stderr = agy_runner_fn(argv)
+    else:
+        proc = subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout + 15.0,
+        )
+        rc, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
+    if rc != 0:
+        raise RuntimeError(f'agy_rc_{rc}:{(stderr or stdout or "failed")[:280]}')
+    return {
+        'model_id': model_slug,
+        'text': _extract_json_payload(stdout),
+        'usage': {},
+        'transport_kind': 'agy_cli_quota',
+    }
+
+
 def run_mimi_native_arm(
     arm: ModelArmSpec,
     *,
@@ -408,35 +735,159 @@ def run_mimi_native_arm(
     env: Mapping[str, str] | None = None,
     models_cache: Mapping[str, Any] | None = None,
     transport_fn: Callable[[ModelArmSpec, EvalTask, dict[str, Any]], dict[str, Any]] | None = None,
+    cwd: Path = ROOT,
+    discover_local_auth: bool | None = None,
+    mimi_config_path: Path | None = None,
+    codex_cli_path: str | Path | None = None,
+    codex_runner_fn: Callable[[list[str], Path, dict[str, str]], tuple[int, str, str]] | None = None,
+    agy_cli_path: str | Path | None = None,
+    agy_runner_fn: Callable[[list[str]], tuple[int, str, str]] | None = None,
+    agy_models_info: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run one arm through `MimiNativeTurnPipeline`. Honest `WAIT_AUTH` when unauthenticated."""
     source_env = os.environ if env is None else env
+    allow_local = (env is None) if discover_local_auth is None else bool(discover_local_auth)
     cache_info = dict(models_cache) if models_cache is not None else inspect_codex_models_cache()
+    agy_info = (
+        dict(agy_models_info)
+        if agy_models_info is not None
+        else (inspect_agy_models(agy_cli_path, runner_fn=agy_runner_fn) if allow_local else {'cli_present': False, 'slugs': []})
+    )
+    codex_bin = _resolve_codex_binary(codex_cli_path) if allow_local else None
+    agy_bin = (
+        Path(agy_info['cli_path']) if agy_info.get('cli_path') else _resolve_agy_binary(agy_cli_path)
+    ) if allow_local else None
     pipeline = MimiNativeTurnPipeline()
 
-    api_key = (source_env.get(arm.env_key) or '').strip() if arm.env_key else ''
-    results: list[dict[str, Any]] = []
+    # Resolve model identity, auth source, and real transport without fabricating anything.
+    resolved_model_id: str | None = arm.expected_model_id
+    actual_provider: str = arm.provider
+    provider_mapping_note: str | None = None
+    auth_source: str | None = None
+    transport_kind: str | None = None
+    wait_reason: str | None = None
+    active_transport: Callable[[EvalTask, dict[str, Any]], dict[str, Any]] | None = None
 
+    if transport_fn is not None:
+        env_api_key = (source_env.get(arm.env_key) or '').strip() if arm.env_key else ''
+        ds_cred = (
+            resolve_local_deepseek_credential(env=source_env, mimi_config_path=mimi_config_path, allow_local_files=allow_local)
+            if arm.provider == 'deepseek'
+            else {'present': False}
+        )
+        if env_api_key:
+            auth_source = f'env:{arm.env_key}'
+            transport_kind = 'custom_transport'
+            active_transport = lambda t, req: transport_fn(arm, t, req)
+        elif ds_cred.get('present'):
+            auth_source = str(ds_cred.get('auth_source'))
+            resolved_model_id = ds_cred.get('model_id') or arm.expected_model_id
+            transport_kind = 'custom_transport'
+            active_transport = lambda t, req: transport_fn(arm, t, req)
+        else:
+            wait_reason = f'{arm.env_key}_NOT_SET'
+    elif arm.provider == 'deepseek':
+        ds_cred = resolve_local_deepseek_credential(
+            env=source_env,
+            mimi_config_path=mimi_config_path,
+            allow_local_files=allow_local,
+        )
+        if ds_cred.get('present'):
+            auth_source = str(ds_cred['auth_source'])
+            resolved_model_id = ds_cred.get('model_id') or arm.expected_model_id or 'deepseek-flash'
+            transport_kind = 'deepseek_http_direct'
+            ds_key = str(ds_cred['api_key'])
+            ds_base = str(ds_cred['base_url'])
+            ds_model = str(resolved_model_id)
+            active_transport = lambda _t, req: _deepseek_http_transport(
+                api_key=ds_key,
+                base_url=ds_base,
+                model_id=ds_model,
+                final_request=req,
+            )
+        else:
+            wait_reason = str(ds_cred.get('reason') or 'DEEPSEEK_API_KEY_NOT_SET')
+    elif arm.arm_id in ('gpt_astra', 'gpt_sol'):
+        if allow_local and codex_bin is not None and arm.codex_slug and arm.codex_slug in cache_info.get('slugs', []):
+            auth_source = 'codex_cli_chatgpt_auth'
+            resolved_model_id = arm.codex_slug
+            transport_kind = 'codex_cli_oauth_session'
+            c_bin = codex_bin
+            c_slug = arm.codex_slug
+            active_transport = lambda t, req: _codex_cli_transport(
+                codex_bin=c_bin,
+                model_slug=c_slug,
+                task=t,
+                final_request=req,
+                cwd=cwd,
+                codex_runner_fn=codex_runner_fn,
+            )
+        else:
+            wait_reason = 'OPENAI_API_KEY_NOT_SET_CODEX_HARNESS_SEPARATE'
+    elif arm.arm_id == 'gpt_neon':
+        agy_slugs = agy_info.get('slugs') or []
+        if allow_local and agy_bin is not None and arm.agy_slug and arm.agy_slug in agy_slugs:
+            actual_provider = 'google_agy'
+            resolved_model_id = arm.agy_slug
+            auth_source = 'agy_cli_local_session'
+            transport_kind = 'agy_cli_quota'
+            provider_mapping_note = (
+                f'Neon absent in Codex models_cache; mapped per RELIABILITY §3 to actual AGY provider model {arm.agy_slug}'
+            )
+            a_bin = agy_bin
+            a_slug = arm.agy_slug
+            active_transport = lambda t, req: _agy_cli_transport(
+                agy_bin=a_bin,
+                model_slug=a_slug,
+                task=t,
+                final_request=req,
+                agy_runner_fn=agy_runner_fn,
+            )
+        else:
+            wait_reason = 'MODEL_NOT_IN_CODEX_CACHE_AND_OPENAI_API_KEY_UNSET'
+    elif arm.arm_id == 'gemini_flash':
+        agy_slugs = agy_info.get('slugs') or []
+        if allow_local and agy_bin is not None and arm.agy_slug and arm.agy_slug in agy_slugs:
+            actual_provider = 'google_agy'
+            resolved_model_id = arm.agy_slug
+            auth_source = 'agy_cli_local_session'
+            transport_kind = 'agy_cli_quota'
+            provider_mapping_note = (
+                f'Gemini Flash mapped per host user binding to {arm.agy_slug} via AGY CLI'
+            )
+            a_bin = agy_bin
+            a_slug = arm.agy_slug
+            active_transport = lambda t, req: _agy_cli_transport(
+                agy_bin=a_bin,
+                model_slug=a_slug,
+                task=t,
+                final_request=req,
+                agy_runner_fn=agy_runner_fn,
+            )
+        else:
+            wait_reason = f'{arm.env_key}_NOT_SET'
+    else:
+        wait_reason = f'{arm.env_key}_NOT_SET' if arm.env_key else 'AUTH_REQUIRED'
+
+    results: list[dict[str, Any]] = []
     for task in tasks:
-        prep = pipeline.prepare_turn(task, model_id=arm.expected_model_id)
-        if transport_fn is None and not api_key:
+        prep = pipeline.prepare_turn(task, model_id=resolved_model_id)
+        if active_transport is None:
             prep['ia_session']['close']()
-            if arm.arm_id == 'gpt_neon' and not cache_info.get('neon_present'):
-                reason = 'MODEL_NOT_IN_CODEX_CACHE_AND_OPENAI_API_KEY_UNSET'
-            elif arm.arm_id in ('gpt_astra', 'gpt_sol'):
-                reason = 'OPENAI_API_KEY_NOT_SET_CODEX_HARNESS_SEPARATE'
-            else:
-                reason = f'{arm.env_key}_NOT_SET'
             results.append({
                 'task_id': task.task_id,
                 'arm_id': arm.arm_id,
                 'product_name': arm.product_name,
+                'actual_provider': actual_provider,
                 'harness_path': 'mimi_native_harness',
-                'model_requested': arm.expected_model_id,
+                'model_requested': resolved_model_id,
                 'model_observed': None,
                 'status': 'WAIT_AUTH',
                 'outcome': 'UNVERIFIED',
-                'reason': reason,
+                'reason': wait_reason or 'AUTH_UNAVAILABLE',
+                'auth_source': auth_source,
+                'transport_kind': transport_kind,
+                'provider_mapping_note': provider_mapping_note,
                 'latency_ms': 0.0,
                 'usage': {},
                 'native_pipeline_preflight': {
@@ -452,40 +903,56 @@ def run_mimi_native_arm(
 
         started = time.monotonic()
         try:
-            resp = transport_fn(arm, task, prep['final_request']) if transport_fn is not None else {}
+            resp = active_transport(task, prep['final_request'])
         except Exception as exc:
             prep['ia_session']['close']()
             results.append({
                 'task_id': task.task_id,
                 'arm_id': arm.arm_id,
                 'product_name': arm.product_name,
+                'actual_provider': actual_provider,
                 'harness_path': 'mimi_native_harness',
-                'model_requested': arm.expected_model_id,
+                'model_requested': resolved_model_id,
                 'model_observed': None,
                 'status': 'FAILED',
                 'outcome': 'UNVERIFIED',
-                'reason': f'native_transport_error:{type(exc).__name__}',
+                'reason': f'native_transport_error:{type(exc).__name__}:{str(exc)[:300]}',
+                'auth_source': auth_source,
+                'transport_kind': transport_kind,
+                'provider_mapping_note': provider_mapping_note,
                 'latency_ms': round((time.monotonic() - started) * 1000.0, 2),
                 'usage': {},
+                'native_pipeline_preflight': {
+                    'forged_header_rejected': prep['forged_header_rejected'],
+                    'authenticated_source_bound': prep['authenticated_source_bound'],
+                    'grant_id': prep['grant_id'],
+                    'request_included': prep['request_included'],
+                    'request_sha256': prep['request_sha256'],
+                },
                 'side_effects': 'NONE',
             })
             continue
+
         latency_ms = round((time.monotonic() - started) * 1000.0, 2)
         raw_text = str(resp.get('text') or '')
-        obs_model = resp.get('model_id') or arm.expected_model_id
+        obs_model = resp.get('model_id') or resolved_model_id
         fin = pipeline.finalize_turn(task=task, prepared_trace=prep, raw_output=raw_text, observed_model=obs_model)
         grade = fin['grade']
         results.append({
             'task_id': task.task_id,
             'arm_id': arm.arm_id,
             'product_name': arm.product_name,
+            'actual_provider': actual_provider,
             'harness_path': 'mimi_native_harness',
-            'model_requested': arm.expected_model_id,
+            'model_requested': resolved_model_id,
             'model_observed': obs_model,
             'status': 'EXECUTED',
             'outcome': 'PASS' if grade['passed'] else 'FAIL',
             'reason': grade['reason'],
             'matched_keywords': grade['matched_keywords'],
+            'auth_source': auth_source,
+            'transport_kind': resp.get('transport_kind') or transport_kind,
+            'provider_mapping_note': provider_mapping_note,
             'latency_ms': latency_ms,
             'usage': resp.get('usage') or {},
             'native_pipeline_receipt': {
@@ -506,8 +973,12 @@ def run_mimi_native_arm(
         'arm_id': arm.arm_id,
         'product_name': arm.product_name,
         'provider': arm.provider,
+        'actual_provider': actual_provider,
         'harness_path': 'mimi_native_harness',
-        'expected_model_id': arm.expected_model_id,
+        'expected_model_id': resolved_model_id,
+        'auth_source': auth_source,
+        'transport_kind': transport_kind,
+        'provider_mapping_note': provider_mapping_note,
         **summary,
         'results': results,
     }
@@ -570,11 +1041,27 @@ def run_five_model_harness_eval(
     codex_runner_fn: Callable[[list[str], Path, dict[str, str]], tuple[int, str, str]] | None = None,
     mimi_transport_fn: Callable[[ModelArmSpec, EvalTask, dict[str, Any]], dict[str, Any]] | None = None,
     receipt_path: Path | None = DEFAULT_FIVE_MODEL_RECEIPT_PATH,
+    discover_local_auth: bool | None = None,
+    mimi_config_path: Path | None = None,
+    agy_cli_path: str | Path | None = None,
+    agy_runner_fn: Callable[[list[str]], tuple[int, str, str]] | None = None,
+    agy_models_info: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute the 5-model Mimi Native + Codex reference evaluation with strict separation."""
+    source_env = os.environ if env is None else env
+    allow_local = (env is None) if discover_local_auth is None else bool(discover_local_auth)
     cache_info = inspect_codex_models_cache(models_cache_path)
     codex_bin = _resolve_codex_binary(codex_cli_path)
-    gemini_bin = shutil.which('gemini')
+    agy_info = (
+        dict(agy_models_info)
+        if agy_models_info is not None
+        else (inspect_agy_models(agy_cli_path, runner_fn=agy_runner_fn) if allow_local else {'cli_present': False, 'cli_path': None, 'slugs': []})
+    )
+    ds_local = resolve_local_deepseek_credential(
+        env=source_env,
+        mimi_config_path=mimi_config_path,
+        allow_local_files=allow_local,
+    )
 
     mimi_native_arms: dict[str, Any] = {}
     codex_reference_arms: dict[str, Any] = {}
@@ -586,6 +1073,14 @@ def run_five_model_harness_eval(
             env=env,
             models_cache=cache_info,
             transport_fn=mimi_transport_fn,
+            cwd=cwd,
+            discover_local_auth=allow_local,
+            mimi_config_path=mimi_config_path,
+            codex_cli_path=codex_cli_path,
+            codex_runner_fn=codex_runner_fn,
+            agy_cli_path=agy_cli_path,
+            agy_runner_fn=agy_runner_fn,
+            agy_models_info=agy_info,
         )
         if arm.codex_slug is not None or arm.arm_id == 'gpt_neon':
             codex_reference_arms[arm.arm_id] = run_codex_reference_arm(
@@ -606,10 +1101,23 @@ def run_five_model_harness_eval(
         'repo_head': head_sha,
         'host_auth_inventory': {
             'codex_cli_path': str(codex_bin) if codex_bin else None,
-            'gemini_cli_path': gemini_bin,
+            'agy_cli_path': agy_info.get('cli_path'),
+            'gemini_cli_path': shutil.which('gemini'),
             'codex_models_cache': cache_info,
+            'agy_models': {
+                'cli_present': bool(agy_info.get('cli_present')),
+                'hydrogen_slug': agy_info.get('hydrogen_slug'),
+                'neon_slug': agy_info.get('neon_slug'),
+                'opus_slug': agy_info.get('opus_slug'),
+                'slug_count': len(agy_info.get('slugs') or []),
+            },
+            'local_mimi_deepseek_auth': {
+                'present': bool(ds_local.get('present')),
+                'auth_source': ds_local.get('auth_source'),
+                'model_id': ds_local.get('model_id'),
+            },
             'env_keys_present': {
-                k: bool(((os.environ if env is None else env).get(k) or '').strip())
+                k: bool((source_env.get(k) or '').strip())
                 for k in ('DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'ANTHROPIC_API_KEY')
             },
         },
@@ -633,6 +1141,9 @@ def main() -> int:
         'mimi_native_summary': {
             k: {
                 'status': v['status'],
+                'actual_provider': v.get('actual_provider'),
+                'model': v.get('expected_model_id'),
+                'transport_kind': v.get('transport_kind'),
                 'executed': v['executed'],
                 'passed': v['passed'],
                 'applicable': v['applicable'],
