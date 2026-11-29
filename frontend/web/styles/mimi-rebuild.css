@@ -575,12 +575,12 @@ body {
 
 /* 3. Left Sidebar: Brand Header + Docked Hairline Info Trigger, Frameless Smart Nav & Channels */
 .roster {
-  padding: 10px 12px 0 16px;
+  padding: 10px 10px 0 14px;
 }
 
 .brand {
-  gap: 4px;
-  padding: 4px 2px 10px 4px;
+  gap: 2px;
+  padding: 4px 2px 10px 2px;
 }
 
 .brand-left {
@@ -592,29 +592,48 @@ body {
 }
 
 .me-brand {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
-  height: 36px;
-  padding: 0 6px;
-  border-radius: 12px;
-  gap: 6px;
+  height: 34px;
+  padding: 0 5px;
+  border-radius: 10px;
+  gap: 0;
+  transition: background 150ms, color 150ms, transform 140ms;
+}
+
+.me-brand:hover b {
+  color: var(--accent-ink);
+}
+
+.me-brand:active {
+  transform: translateY(-1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .me-brand {
+    transition: background 150ms, color 150ms;
+  }
+  .me-brand:active {
+    transform: none;
+  }
 }
 
 .me-brand b {
-  font-size: 18px;
-  font-weight: 500;
-  letter-spacing: -0.015em;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   line-height: 1.2;
   color: var(--ink);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  transition: color 150ms;
 }
 
 .brand > span {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
+  flex-shrink: 0;
 }
 
 /* Higher specificity beats base.css .brand>span>[data-id="org"] without !important */
@@ -623,8 +642,8 @@ body {
 }
 
 .brand .ghost {
-  width: 34px;
-  height: 34px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   color: var(--ink-2);
   opacity: 1;
@@ -1278,8 +1297,8 @@ body {
 
 .brand .overview-entry {
   position: static;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border-radius: 50%;
   display: inline-flex;

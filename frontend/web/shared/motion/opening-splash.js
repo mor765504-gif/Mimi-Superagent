@@ -333,18 +333,17 @@ const SPLASH_CSS = `
   align-items: center;
   gap: min(2.8vw, 1.5vh);
   margin-bottom: 4vh;
-  padding: 24px 32px;
-  border-radius: 28px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
-.mimi-splash--frosted .mimi-splash-stage {
-  background: rgba(255, 255, 255, 0.66);
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
-}
+.mimi-splash--frosted .mimi-splash-stage,
 .mimi-splash[data-splash-theme="dark"].mimi-splash--frosted .mimi-splash-stage {
-  background: rgba(23, 26, 33, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 .mimi-splash svg { display: block; width: 100%; height: auto; overflow: visible; shape-rendering: geometricPrecision; }
 .mimi-splash-mark { width: min(16vw, 8.9vh, 112px); min-width: 64px; }

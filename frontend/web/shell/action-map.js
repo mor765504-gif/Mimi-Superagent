@@ -1,6 +1,7 @@
 // I0-owned original action routing and task aliases.
 export const actionMap = {
   "view": "I0",
+  "brand-top": "I0",
   "nav-today": "I0",
   "orgmode": "I0",
   "orgview": "I0",

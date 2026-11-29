@@ -436,9 +436,24 @@ function syncGlobalControls(){
 }
 function renderBrand(todo){
  const brand=$('.brand'); if(!brand) return;
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ const label=en?'Mimi · Back to top':'Mimi · 回到顶部';
+ const tip=en?'Back to top':'回到顶部';
  let me=brand.querySelector('.me-brand');
- if(!me){ const old=brand.querySelector(':scope > b'); me=document.createElement('button'); me.className='me-brand'; me.dataset.act='view'; me.dataset.id='mimi'; me.setAttribute('aria-label','和秘秘聊'); me.innerHTML=`${mimiEmblem(18,18)}<b>Mimi</b>`; old.replaceWith(me) }
- else if(!me.querySelector('.mimi-emblem')){ me.innerHTML=`${mimiEmblem(18,18)}<b>Mimi</b>`; }
+ if(!me){
+  const old=brand.querySelector(':scope > b');
+  me=document.createElement('button');
+  me.type='button';
+  me.className='me-brand';
+  me.innerHTML='<b>Mimi</b>';
+  old.replaceWith(me);
+ }else if(me.querySelector('.mimi-emblem')||!me.querySelector('b')){
+  me.innerHTML='<b>Mimi</b>';
+ }
+ me.dataset.act='brand-top';
+ delete me.dataset.id;
+ me.setAttribute('aria-label',label);
+ me.title=tip;
  dockOverviewEntry();
  syncGlobalControls();
  const titleEl=me.querySelector('b');
@@ -1349,6 +1364,26 @@ function go(id){
  restoreDraft();
  restoreScroll();
 }
+function scrollViewToTop(){
+ const reduced=Boolean(document.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+ const behavior=reduced?'auto':'smooth';
+ const targets=[scroller||thread?.closest?.('.scroll'),$('#list'),$('#p-body')];
+ let scrolled=false;
+ for(const host of targets){
+  if(!host) continue;
+  if((host.scrollTop||0)>2){
+   scrolled=true;
+   if(typeof host.scrollTo==='function'){
+    try{ host.scrollTo({top:0,behavior}); }catch{ host.scrollTop=0; }
+   }else{
+    host.scrollTop=0;
+   }
+   host.dispatchEvent?.(new Event('scroll',{bubbles:true}));
+  }
+ }
+ scrollByView.set(view,0);
+ return scrolled;
+}
 async function handleAction(e){
  if(e.target.closest('#overview-entry, #mimi-overview') || e.composedPath?.().some(node=>node?.id==='mimi-overview')) return;
  const dismissMig=e.target.closest?.('[data-dismiss-migration-hint]');
@@ -1359,6 +1394,12 @@ async function handleAction(e){
  const a=b.dataset.act, id=b.dataset.id; if(!['mention-menu','new-group','quote'].includes(a)&&!menu.contains(b)) closeMenu();
  if(await ctx.route(a,{id,value:b.dataset.v,element:b,event:e,dataset:{...b.dataset}})) return;
  switch(a){
+  case 'brand-top': {
+   const didScroll=scrollViewToTop();
+   $('#app')?.classList?.remove('drawer');
+   if(!didScroll&&view!=='mimi'){ scrollByView.set('mimi',0); go('mimi'); scrollViewToTop(); }
+   break;
+  }
   case 'pin-toggle': togglePinItem(id); renderList(); break;
   case 'pin-up': movePinnedItem(id,-1); renderList(); break;
   case 'pin-down': movePinnedItem(id,1); renderList(); break;
@@ -1478,7 +1519,8 @@ const shellChrome = [
  ['label[for="input"]','text','发消息','Message'], ['.send','aria-label','发送','Send'],
  ['.recb','aria-label','停止录音','Stop recording'], ['#panel','aria-label','运行面板','Activity panel'],
  ['#sub-back','aria-label','返回','Back'], ['[data-act="panel-close"]','aria-label','关闭','Close'],
- ['.me-brand','aria-label','和秘秘聊','Chat with Mimi']
+ ['.me-brand','aria-label','Mimi · 回到顶部','Mimi · Back to top'],
+ ['.me-brand','title','回到顶部','Back to top']
 ];
 // Only fixed chrome selectors are translated; registry names, messages and
 // model-provided descriptions are deliberately never walked as copy.

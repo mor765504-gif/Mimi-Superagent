@@ -509,6 +509,19 @@ test('3. 4-Layer Sidebar Hierarchy & Keyed Incremental renderList (NAVIGATION.md
     const pinnedOrder = [...listEl.querySelectorAll('.rs-pin-list > [data-list-key]')].map((el) => el.dataset.listKey);
     assert.deepEqual(pinnedOrder, ['pin:s1', 'pin:s3']);
 
+    // Brand unified as "Mimi" with click-to-scroll-top interaction (brand-top)
+    const brandBtn = env.document.querySelector('.brand .me-brand');
+    assert.ok(brandBtn, 'Brand button rendered');
+    assert.equal(brandBtn.querySelector('b')?.textContent?.trim(), 'Mimi', 'Sidebar top-left unified as Mimi');
+    assert.equal(brandBtn.querySelector('.mimi-emblem'), null, 'Top-left brand omits miniature duplicate emblem');
+    assert.equal(brandBtn.dataset.act, 'brand-top', 'Brand click triggers brand-top scroll-to-top');
+    const scrollEl = env.document.getElementById('scroll');
+    scrollEl.scrollTop = 420;
+    listEl.scrollTop = 180;
+    await api.action('brand-top', {});
+    assert.equal(scrollEl.scrollTop, 0, 'brand-top scrolls #scroll cleanly to top');
+    assert.equal(listEl.scrollTop, 0, 'brand-top scrolls #list cleanly to top');
+
     // Check exported dango returns neutral geometric emblem without dango face
     const emblemSvg = api.call('dango', 'idle', 48, 44);
     assert.ok(emblemSvg.includes('mimi-emblem') && !emblemSvg.includes('m-hop') && !emblemSvg.includes('data-mood'));
@@ -636,6 +649,7 @@ test('5. Original MO05 Splash Physics, Reduced-Motion Frosted Loader, Performanc
   assert.equal(MimiMotion.T.end, 2.0);
   assert.ok(splashSrc.includes('#3757FF') && splashSrc.includes('#4A68FF'), 'Exact light/dark dot colors preserved');
   assert.ok(refMotion.includes('6500') && refLight.includes('M222 402 C212 470'));
+  assert.ok(!/\.mimi-splash--frosted\s+\.mimi-splash-stage\s*\{[^}]*box-shadow:\s*0\s+12px/i.test(splashSrc), 'Frosted splash stage is frameless (no bordered/shadowed inner card box)');
   const splashCode = splashSrc.replace(/\/\/.*$/gm, '');
   assert.equal(/[?&](t|slow|bench)=/.test(splashCode), false, 'No test-harness query params in production splash');
   assert.ok(mainSrc.includes('mountOpeningSplash'), 'main.js mounts opening splash');
