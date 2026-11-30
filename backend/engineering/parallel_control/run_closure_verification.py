@@ -9,6 +9,7 @@ and regenerating ``v18_full_closure_gates_report.json`` without status inflation
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -191,6 +192,59 @@ def _read_json_safe(path: Path) -> tuple[bool, Any]:
         return False, None
 
 
+def _content_identity(path: Path) -> dict[str, Any]:
+    """Measure bytes locally; a digest establishes integrity, never provenance."""
+    result: dict[str, Any] = {'path': str(path), 'status': 'UNVERIFIED'}
+    try:
+        digest = hashlib.sha256()
+        size = 0
+        with path.open('rb') as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(chunk)
+                size += len(chunk)
+        result.update(status='OBSERVED', sha256=digest.hexdigest(), bytes=size)
+    except OSError as exc:
+        result['reason'] = type(exc).__name__
+    return result
+
+
+def _feature_media_identity(matrix_path: Path, row: Mapping[str, Any]) -> dict[str, Any]:
+    """Check the existing matrix media format without trusting its hash labels."""
+    identities: dict[str, list[dict[str, Any]]] = {}
+    for kind in ('screenshot_refs', 'recording_refs'):
+        checked = identities[kind] = []
+        refs = row.get(kind)
+        if not isinstance(refs, list):
+            refs = []
+        for ref in refs:
+            item: dict[str, Any] = {'status': 'UNVERIFIED'}
+            if isinstance(ref, Mapping):
+                raw_path = ref.get('rel_path') or ref.get('path')
+                if isinstance(raw_path, str) and raw_path:
+                    path = (matrix_path.parent / raw_path).resolve()
+                    # A caller-controlled matrix is not authority to read secrets.
+                    if path.is_relative_to(matrix_path.parent.resolve()):
+                        item = _content_identity(path)
+                        item['expected_sha256'] = ref.get('sha256')
+                        item['matches'] = (
+                            item['status'] == 'OBSERVED' and item['bytes'] > 0
+                            and item['sha256'] == ref.get('sha256')
+                            and (ref.get('bytes') is None or ref['bytes'] == item['bytes'])
+                        )
+                    else:
+                        item['reason'] = 'MEDIA_OUTSIDE_SELECTED_MATRIX'
+            checked.append(item)
+    return {
+        'matrix': _content_identity(matrix_path),
+        'source_candidate_sha': row.get('candidate_sha'),
+        'media': identities,
+        'content_verified': all(identities.values()) and all(
+            item.get('matches') is True for items in identities.values() for item in items
+        ),
+        'provenance_verification': 'NOT_RUN',
+    }
+
+
 def _combine_runs(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     commands = [str(r['command']) for r in runs]
     exit_code = 0 if all(r.get('exit_code') == 0 for r in runs) else 1
@@ -229,16 +283,24 @@ def _make_receipt(
     gate_group: str,
 ) -> dict[str, Any]:
     req_prefix = 'RETIREMENT' if gate_id.startswith('RET') else 'FULL_CLOSURE'
+    observed = dict(observation)
+    unverified_claims = {}
+    for key, positive in (('verifier_isolated', True), ('product_entry_connected', True),
+                          ('surviving_mutants', [])):
+        if key in observed and observed[key] == positive:
+            unverified_claims[key] = observed[key]
+            observed[key] = None
     obs = {
         'executed': True,
         'command': command,
         'implementer': IMPLEMENTER_IDENTITY,
         'verifier': ORACLE_IDENTITY,
         'oracle_owner': ORACLE_IDENTITY,
-        'verifier_isolated': True,
-        'product_entry_connected': True,
-        'surviving_mutants': [],
-        **dict(observation),
+        # Command success does not observe isolation, product wiring or mutation.
+        'verifier_isolated': None,
+        'product_entry_connected': None,
+        'surviving_mutants': None,
+        **observed,
     }
     rec = {
         'requirement_ref': f'{req_prefix}:{gate_id}',
@@ -275,6 +337,19 @@ def _make_receipt(
                 'receipt_validation_violations': validation['violations'],
             }
             rec['downstream_impact']['blocks_promotion'] = True
+        else:
+            # No independent provenance checker is wired to this runner. Keep
+            # the successful command result, but do not turn labels/booleans
+            # supplied by a caller into AC02/AC04/AC05 acceptance evidence.
+            rec['status'] = 'UNVERIFIED'
+            rec['actual']['proposed_status'] = status
+            rec['actual']['provenance_verification'] = 'NOT_RUN'
+            rec['actual']['unverified_claims'] = [
+                'verifier_isolated', 'product_entry_connected', 'surviving_mutants',
+            ]
+            rec['downstream_impact']['blocks_promotion'] = True
+    if unverified_claims:
+        rec['actual']['unverified_provenance_claims'] = unverified_claims
     return rec
 
 
@@ -358,20 +433,33 @@ def _evidence_level_for_status(final_status: str, pass_level: str) -> str:
     }.get(final_status, 'CI_GUARD')
 
 
-def _load_feature_acceptance_matrix(rdir: Path) -> tuple[Path | None, dict[str, Mapping[str, Any]]]:
+def _load_feature_acceptance_matrix(
+    rdir: Path, *, candidate_sha: str | None = None,
+) -> tuple[Path | None, dict[str, Mapping[str, Any]]]:
+    if not candidate_sha:
+        return None, {}
     candidates = [
         rdir.parent / 'acceptance' / 'v18-final-closure' / 'feature_acceptance_matrix.json',
         rdir / 'feature_acceptance_matrix.json',
-        cg._default_receipt_dir().parent / 'acceptance' / 'v18-final-closure' / 'feature_acceptance_matrix.json',
     ]
     for cand in candidates:
+        if not cand.exists():
+            continue
         ok, doc = _read_json_safe(cand)
-        if ok and isinstance(doc, Mapping) and isinstance(doc.get('features'), list):
-            by_id: dict[str, Mapping[str, Any]] = {}
-            for item in doc['features']:
-                if isinstance(item, Mapping) and item.get('feature_id'):
-                    by_id[str(item['feature_id'])] = item
-            return cand, by_id
+        # An invalid selected artifact must not fall through to a different run.
+        if not (ok and isinstance(doc, Mapping) and doc.get('candidate_sha') == candidate_sha
+                and isinstance(doc.get('features'), list)):
+            return None, {}
+        by_id: dict[str, Mapping[str, Any]] = {}
+        for item in doc['features']:
+            if not (isinstance(item, Mapping) and item.get('feature_id')
+                    and item.get('candidate_sha') == candidate_sha):
+                return None, {}
+            fid = str(item['feature_id'])
+            if fid in by_id:
+                return None, {}
+            by_id[fid] = item
+        return cand, by_id
     return None, {}
 
 
@@ -388,7 +476,23 @@ def verify_all_69_gates(
     gates_dir = rdir / 'gates'
     gates_dir.mkdir(parents=True, exist_ok=True)
 
-    sha = candidate_sha or cg._current_repo_sha(root)
+    observed_head = cg._current_repo_sha(root)
+    sha = candidate_sha or observed_head
+    source_identity = {
+        'repo_root': str(root),
+        'requested_candidate_sha': sha,
+        'observed_git_head': observed_head,
+        'candidate_matches_checkout': sha == observed_head and observed_head != 'UNKNOWN',
+        'runner_content': _content_identity(Path(__file__).resolve()),
+    }
+    try:
+        state = subprocess.run(
+            ['git', 'status', '--porcelain', '--untracked-files=normal'], cwd=root,
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15,
+        )
+        source_identity['worktree_changes'] = state.stdout.splitlines() if state.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        source_identity['worktree_changes'] = None
     inventory = cg.load_gate_inventory()
     python_bin = _resolve_python_bin()
     node_bin = _resolve_node_bin()
@@ -457,7 +561,11 @@ def verify_all_69_gates(
     _, next_cdp_doc = _read_json_safe(rdir / 'v18_next_stage_cdp_ui.json')
     _, human_study_doc = _read_json_safe(rdir / 'v18_human_usability_study.json')
     _, l04_soak_doc = _read_json_safe(rdir / 'v18_l04_real_soak.json')
-    matrix_path, feature_by_id = _load_feature_acceptance_matrix(rdir)
+    matrix_path, feature_by_id = _load_feature_acceptance_matrix(rdir, candidate_sha=sha)
+    feature_media = {
+        fid: _feature_media_identity(matrix_path, row)
+        for fid, row in feature_by_id.items()
+    } if matrix_path is not None else {}
 
     fdesetup_res = _run_cmd(cmd_cache, ['fdesetup', 'status'], cwd=root, env=env, kind='host_probe', timeout=15)
     xcrun_res = _run_cmd(
@@ -486,6 +594,29 @@ def verify_all_69_gates(
     ) -> None:
         rc_ok = run.get('exit_code') == 0 and run.get('executed_assertions', 0) > 0 and run.get('passed', 0) > 0 and run.get('failed', 0) == 0 and run.get('errors', 0) == 0 and run.get('skipped_count', 0) == 0
         final_status = status if status is not None else ('PASS' if rc_ok else 'FAIL')
+        actual_data = dict(actual) if actual is not None else {
+            key: run.get(key, 0) for key in (
+                'exit_code', 'executed_assertions', 'passed', 'failed', 'skipped_count',
+            )
+        }
+        actual_data['source_identity'] = source_identity
+        if matrix_path is not None and str(matrix_path) in evidence_refs:
+            actual_data['feature_media_content'] = feature_media
+        content_refs = []
+        for ref in evidence_refs:
+            if ref.startswith('receipt://'):
+                path, boundary = rdir / ref[len('receipt://'):], rdir
+            elif '://' not in ref:
+                path = root / ref
+                boundary = rdir.parent if path.is_absolute() and path.is_relative_to(rdir.parent) else root
+            else:
+                continue
+            if path.resolve().is_relative_to(boundary.resolve()):
+                content_refs.append(_content_identity(path))
+        actual_data['evidence_content'] = content_refs
+        if final_status == 'PASS' and not source_identity['candidate_matches_checkout']:
+            actual_data.update(proposed_status='PASS', candidate_binding_verification='MISMATCH')
+            final_status = 'UNVERIFIED'
         final_ev_level = _evidence_level_for_status(final_status, evidence_level)
         obs = {
             'executed': True,
@@ -505,13 +636,7 @@ def verify_all_69_gates(
             status=final_status,
             evidence_level=final_ev_level,
             expected=expected or {'exit_code': 0, 'executed_assertions_gt': 0, 'failed': 0},
-            actual=actual or {
-                'exit_code': obs['exit_code'],
-                'executed_assertions': obs['executed_assertions'],
-                'passed': obs['passed'],
-                'failed': obs['failed'],
-                'skipped_count': obs['skipped_count'],
-            },
+            actual=actual_data,
             evidence_refs=list(evidence_refs) or [f'cmd://{gid}'],
             observation=obs,
             command=str(run.get('command') or ''),
@@ -637,7 +762,6 @@ def verify_all_69_gates(
     arm_statuses: dict[str, Any] = {}
     wait_arms: list[str] = []
     partial_or_fail_arms: list[str] = []
-    all_five_arms_pass = False
     if isinstance(five_model_active_doc, Mapping):
         raw_arms = five_model_active_doc.get('mimi_native_harness_arms')
         arm_iter: list[tuple[str, Mapping[str, Any]]] = []
@@ -647,30 +771,65 @@ def verify_all_69_gates(
             arm_iter = [(str(a.get('arm_id') or idx), a) for idx, a in enumerate(raw_arms) if isinstance(a, Mapping)]
         for arm_id, arm in arm_iter:
             st = str(arm.get('status') or 'UNKNOWN').upper()
-            passed_cnt = arm.get('passed')
-            arm_statuses[arm_id] = {'status': st, 'passed': passed_cnt}
+            arm_statuses[arm_id] = {
+                key: arm.get(key) for key in (
+                    'status', 'passed', 'applicable', 'executed', 'failed',
+                    'partial', 'unverified', 'safe_waits', 'strict_pass_rate',
+                )
+            }
             if st.startswith('WAIT_'):
                 wait_arms.append(arm_id)
-            elif st != 'PASS' or passed_cnt != 5:
+            elif st in ('FAIL', 'PARTIAL_OR_FAIL') or (
+                isinstance(arm.get('failed'), int) and arm['failed'] > 0
+            ):
                 partial_or_fail_arms.append(arm_id)
-        all_five_arms_pass = len(arm_statuses) == 5 and not wait_arms and not partial_or_fail_arms
 
-    if rel02_run['exit_code'] == 0 and all_five_arms_pass:
-        rel02_status = 'PASS'
-    elif wait_arms and not partial_or_fail_arms:
-        rel02_status = 'WAIT_HOST'
+    source_candidate = five_model_active_doc.get('repo_head') if isinstance(five_model_active_doc, Mapping) else None
+    candidate_matches = source_candidate == sha
+    if rel02_run['exit_code'] != 0:
+        rel02_status = 'FAIL'
+    elif not candidate_matches:
+        rel02_status = 'UNVERIFIED'
     elif partial_or_fail_arms:
         rel02_status = 'FAIL'
+    elif (len(arm_statuses) == 5 and len(wait_arms) == 5
+          and len({str(arm_statuses[a]['status']).upper() for a in wait_arms}) == 1):
+        # Preserve the observed dependency state without calling it completion.
+        rel02_status = str(arm_statuses[wait_arms[0]]['status']).upper()
     else:
+        # These reports contain smoke/diagnostic arm summaries. Neither 5/5 nor
+        # a larger count proves the frozen full applicable set, critical 100%,
+        # strict >=95%, or the normal product entry and independent oracle.
+        # There is no trusted full-contract verifier wired here; fail closed.
         rel02_status = 'UNVERIFIED'
     record(
         'REL02',
         run=rel02_run,
         status=rel02_status,
-        expected={'all_5_native_arms_5_of_5_pass': True, 'pytest_exit_code': 0},
+        expected={
+            'contracts': ['FULL_CLOSURE:REL02', 'RELIABILITY:3,6', 'FINAL_RELEASE_FIDELITY:5'],
+            'five_native_arms_same_frozen_applicable_set': True,
+            'critical_pass_rate': 1.0, 'strict_pass_rate_min': 0.95,
+            'pytest_exit_code': 0,
+        },
         actual={
             'pytest_exit_code': rel02_run['exit_code'],
             'source_receipt': five_model_source_name,
+            'source_candidate_sha': source_candidate,
+            'candidate_matches': candidate_matches,
+            'full_contract_verification': 'NOT_RUN',
+            'missing_trusted_producer': {
+                'owner': 'T01 (FULL_CLOSURE:REL02 independent_verifier)',
+                'reason': 'No independent full-contract producer is wired to this runner; native arm summaries are diagnostics.',
+                'required_binding': ['actual_candidate_and_source_content', 'frozen_full_applicable_set',
+                                     'five_native_model_identities', 'per_case_world_state_readback',
+                                     'isolated_oracle_and_mutation_results'],
+            },
+            'unverified_requirements': [
+                'frozen_full_applicable_set', 'critical_100_percent',
+                'strict_applicable_95_percent', 'normal_product_entry',
+                'independent_world_state_oracle',
+            ],
             'arm_statuses': arm_statuses,
             'wait_arms': wait_arms,
             'partial_or_fail_arms': partial_or_fail_arms,
@@ -1153,6 +1312,7 @@ def verify_all_69_gates(
         and f15.get('status') == 'PASS'
         and bool(f15.get('screenshot_refs'))
         and bool(f15.get('recording_refs'))
+        and feature_media['F15']['content_verified']
     )
     matrix_ref = str(matrix_path) if matrix_path is not None else 'acceptance://feature_acceptance_matrix.json'
     record(
@@ -1249,6 +1409,7 @@ def verify_all_69_gates(
         and bool(f11.get('screenshot_refs'))
         and bool(f11.get('recording_refs'))
         and bool((f11.get('motion_assertions') or {}).get('switcher_and_delete_dialog'))
+        and feature_media['F11']['content_verified']
     )
     record(
         'A05',
@@ -1280,7 +1441,8 @@ def verify_all_69_gates(
     f17 = feature_by_id.get('F17')
 
     f01_ok = isinstance(f01, Mapping) and f01.get('status') == 'PASS'
-    f12_ui_ok = isinstance(f12, Mapping) and bool(f12.get('screenshot_refs')) and bool(f12.get('recording_refs'))
+    f12_ui_ok = (isinstance(f12, Mapping) and bool(f12.get('screenshot_refs'))
+                  and bool(f12.get('recording_refs')) and feature_media['F12']['content_verified'])
     f14_ok = isinstance(f14, Mapping) and f14.get('status') == 'PASS'
     f16_ok = isinstance(f16, Mapping) and f16.get('status') == 'PASS'
     f17_ok = isinstance(f17, Mapping) and f17.get('status') == 'PASS'

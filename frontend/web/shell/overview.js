@@ -1,5 +1,5 @@
 import { PRODUCT_NOTICES, isAppStoreChannel } from '../shared/i18n.js';
-import { markFirstLaunchIntro } from '../shared/ui/motion.js';
+import { markFirstLaunchIntro, mountMotionSystem } from '../shared/ui/motion.js';
 import { renderIconHTML } from '../shared/icons/resolve.js';
 // Display preferences never change authority, sessions or chat drafts.
 const read=k=>{try{return localStorage.getItem(k)}catch{return null}};
@@ -21,10 +21,13 @@ const groups=[
 export function mountOverview(root){
  const entry=document.createElement('button');entry.type='button';entry.id='overview-entry';entry.className='overview-entry';
  const dialog=document.createElement('dialog');dialog.id='mimi-overview';dialog.className='mimi-overview';dialog.setAttribute('aria-labelledby','overview-title');document.body.append(entry,dialog);
- let connection='pending',previousFocus;
- function close(){save('mimi.overview.dismissed','1');if(dialog.open)dialog.close();root.inert=false;(previousFocus?.isConnected&&previousFocus!==document.body?previousFocus:entry).focus?.();}
+ let connection='pending',previousFocus,stopMotion;
+ function stopOverviewMotion(){stopMotion?.();stopMotion=null;}
+ function startOverviewMotion(){stopOverviewMotion();if(dialog.open)stopMotion=mountMotionSystem(dialog);}
+ function close(){save('mimi.overview.dismissed','1');stopOverviewMotion();if(dialog.open)dialog.close();root.inert=false;(previousFocus?.isConnected&&previousFocus!==document.body?previousFocus:entry).focus?.();}
  function openMigration(){
   save('mimi.overview.dismissed','1');
+  stopOverviewMotion();
   if(dialog.open)dialog.close();
   root.inert=false;
   const center=document.defaultView?.ui26CapabilityCenter || globalThis.ui26CapabilityCenter;
@@ -32,11 +35,11 @@ export function mountOverview(root){
   if(typeof CustomEvent==='function'){document.dispatchEvent(new CustomEvent('mimi:open-capabilities',{detail:{section:'migration'}}));}
   else {const ev=new Event('mimi:open-capabilities');ev.detail={section:'migration'};document.dispatchEvent(ev);}
  }
- function open(){if(dialog.open)return;previousFocus=document.activeElement;root.inert=true;dialog.showModal();}
- function render(){const t=copy[lang],n=lang==='en'?1:0;const techOpen=Boolean(dialog.querySelector('details')?.open);const appStore=isAppStoreChannel(document);document.documentElement.lang=n?'en':'zh-CN';entry.textContent=t.overview;
+ function open(){if(dialog.open)return;previousFocus=document.activeElement;root.inert=true;dialog.showModal();startOverviewMotion();}
+ function render(){stopOverviewMotion();const t=copy[lang],n=lang==='en'?1:0;const techOpen=Boolean(dialog.querySelector('details')?.open);const appStore=isAppStoreChannel(document);document.documentElement.lang=n?'en':'zh-CN';entry.textContent=t.overview;
  const betaLine=appStore?'':`<p style="margin:0" data-overview-beta>${n?PRODUCT_NOTICES.beta.en:PRODUCT_NOTICES.beta.zh}</p>`;
  dialog.innerHTML=`<header><b>MIMI · ${t.overview}</b><div><button type="button" class="ghost" id="overview-language" aria-label="${n?'切换为中文':'Switch to English'}">${n?'中文':'English'}</button><button type="button" class="ghost" id="overview-close">${t.close}</button></div></header><div class="overview-content"><section class="overview-hero"><div><h1 id="overview-title">${t.title}</h1><p>${t.lead}</p><div class="overview-actions"><button type="button" class="primary" id="overview-enter">${t.enter} →</button><button type="button" class="ghost overview-migrate" id="overview-migrate" data-open-migration>${t.migrate}</button></div><p class="overview-migrate-note">${t.migrateLead}</p></div>${MIMI_EMBLEM_SVG}</section><p class="ro">${t.scope}</p><p class="overview-connection" role="status">${t[connection]}</p><div class="overview-groups">${groups.map(g=>`<article data-motion-reveal><span class="overview-group-icon" aria-hidden="true">${renderIconHTML({id:g[1],category:g[1],name:g[2][n]},{size:28})}</span><h2>${g[2][n]}</h2><p>${g[3][n]}</p><small>${g[4][n]}</small></article>`).join('')}</div><h2>${t.how}</h2><ol class="overview-flow">${(n?['Describe the goal and attach material.','Connect the tools and accounts you choose.','Review steps and approve important actions.','Inspect sources, artifacts, and final results.']:['提出目标，带上相关资料。','按需连接你的账号与常用工具。','执行过程中清晰查看进展，关键操作先经你确认。','直接核对来源、生成产物与最终结果。']).map(s=>`<li>${s}</li>`).join('')}</ol><section class="overview-notices" aria-label="${n?'Product notices':'使用说明'}">${betaLine}<p style="margin:0">${t.privacy}</p><p style="margin:0" data-overview-ai-disclaimer>${n?PRODUCT_NOTICES.aiDisclaimer.en:PRODUCT_NOTICES.aiDisclaimer.zh}</p></section><details${techOpen?' open':''}><summary>${t.detailsTitle}</summary><p>${t.detailsBody}</p><p>${t.privacy}</p></details></div>`;
- dialog.querySelector('#overview-close').onclick=close;dialog.querySelector('#overview-enter').onclick=close;const migBtn=dialog.querySelector('#overview-migrate');if(migBtn)migBtn.onclick=openMigration;dialog.querySelector('#overview-language').onclick=()=>{lang=n?'zh':'en';save('mimi.language',lang);render();document.dispatchEvent(new Event('mimi:language'));dialog.querySelector('#overview-language').focus?.();};}
- entry.onclick=open;dialog.addEventListener('cancel',e=>{e.preventDefault();close();});render();markFirstLaunchIntro(dialog.querySelector?.('.overview-hero'),document);if(read('mimi.overview.dismissed')!=='1')open();
- return {status(value){connection=value;const statusEl=dialog.querySelector('.overview-connection');if(statusEl){statusEl.textContent=copy[lang][connection]??String(value);return;}const focused=dialog.querySelector(':focus')?.id;render();if(focused)dialog.querySelector('#'+focused)?.focus?.();},openMigration,dispose(){if(dialog.open)dialog.close();root.inert=false;dialog.remove();entry.remove();}};
+ dialog.querySelector('#overview-close').onclick=close;dialog.querySelector('#overview-enter').onclick=close;const migBtn=dialog.querySelector('#overview-migrate');if(migBtn)migBtn.onclick=openMigration;dialog.querySelector('#overview-language').onclick=()=>{lang=n?'zh':'en';save('mimi.language',lang);render();document.dispatchEvent(new Event('mimi:language'));dialog.querySelector('#overview-language').focus?.();};startOverviewMotion();}
+ entry.onclick=open;dialog.addEventListener('close',()=>{if(!dialog.open){stopOverviewMotion();root.inert=false;}});dialog.addEventListener('cancel',e=>{e.preventDefault();close();});render();markFirstLaunchIntro(dialog.querySelector?.('.overview-hero'),document);if(read('mimi.overview.dismissed')!=='1')open();
+ return {status(value){connection=value;const statusEl=dialog.querySelector('.overview-connection');if(statusEl){statusEl.textContent=copy[lang][connection]??String(value);return;}const focused=dialog.querySelector(':focus')?.id;render();if(focused)dialog.querySelector('#'+focused)?.focus?.();},openMigration,dispose(){stopOverviewMotion();if(dialog.open)dialog.close();root.inert=false;dialog.remove();entry.remove();}};
 }

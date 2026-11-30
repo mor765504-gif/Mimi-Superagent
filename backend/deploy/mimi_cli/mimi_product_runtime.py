@@ -236,7 +236,7 @@ class ProductRuntime:
                 else: managed_mm = False
             if getattr(self.core, 'schedule_worker', None) is None and getattr(self.core, '_host_sock_server', None) is not None:
                 from adapters.notify.ui26_notifications import NotificationService, NotificationSources, ReservedOutbox, TrustedChannels
-                from adapters.ui26_connections import ScopedFeed
+                from .ui26_host import ScopedFeed
                 from deploy.mimi_cli.ui26_connections import compose as _compose_conns
                 _sched_identity = lambda selector: {'authenticated': True, 'principal': 'owner', 'profile': 'default'} if selector == 'live-owner' else None
                 _sched_conns = _compose_conns(self.core.store, sources={}, grants={})

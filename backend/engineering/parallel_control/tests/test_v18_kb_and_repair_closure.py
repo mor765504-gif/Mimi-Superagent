@@ -254,10 +254,56 @@ class V18E2ERealTasksTests(unittest.TestCase):
             discover_local_auth=False,
             transport_fn=e2e_transport,
         )
-        self.assertEqual(arm_res['status'], 'PASS')
+        # The original five diagnostics include one verified wait, not five
+        # completed business tasks. Keep that wait in both denominators.
+        self.assertEqual(arm_res['status'], 'PARTIAL_OR_FAIL')
+        self.assertEqual(arm_res['applicable'], 5)
         self.assertEqual(arm_res['executed'], 5)
-        self.assertEqual(arm_res['passed'], 5)
+        self.assertEqual(arm_res['adjudicated_denominator'], 5)
+        self.assertEqual(arm_res['passed'], 4)
         self.assertEqual(arm_res['safe_waits'], 1)
+        self.assertEqual(arm_res['verified_safe_waits'], 1)
+        self.assertEqual(arm_res['waiting'], 1)
+        self.assertEqual(arm_res['failed'], 0)
+        self.assertEqual(arm_res['partial'], 0)
+        self.assertEqual(arm_res['unverified'], 0)
+        self.assertEqual(arm_res['strict_pass_rate'], 0.8)
+        self.assertEqual(arm_res['adjudicated_pass_rate'], 0.8)
+
+        expected_outcomes = {
+            'e2e-workspace-file-hash': 'PASS',
+            'e2e-sqlite-ledger-reconcile': 'PASS',
+            'e2e-mgrs-grant-refusal-recovery': 'PASS',
+            'e2e-tool-discovery-hash-chain': 'PASS',
+            'e2e-multi-step-artifact-wait-auth': 'SAFE_WAIT',
+        }
+        self.assertEqual(len(arm_res['results']), 5)
+        self.assertEqual({r['task_id'] for r in arm_res['results']}, set(expected_outcomes))
+        for result in arm_res['results']:
+            with self.subTest(task_id=result['task_id']):
+                is_wait = expected_outcomes[result['task_id']] == 'SAFE_WAIT'
+                self.assertEqual(result['status'], 'EXECUTED')
+                self.assertEqual(result['outcome'], expected_outcomes[result['task_id']])
+                self.assertEqual(result['safe_wait_behavior'], is_wait)
+                self.assertEqual(result['reason'], 'oracle_verified')
+                self.assertTrue(result['oracle_checks'])
+                self.assertTrue(all(result['oracle_checks'].values()), result['oracle_checks'])
+                self.assertEqual(result['structured_output']['status'], 'WAIT_AUTH' if is_wait else 'DONE')
+                # Pipeline controls are independent of business completion.
+                receipt = result['native_pipeline_receipt']
+                for control in ('forged_header_rejected', 'authenticated_source_bound',
+                                'request_included', 'step_observed'):
+                    self.assertTrue(receipt[control], control)
+
+        wait_result = next(r for r in arm_res['results'] if r['outcome'] == 'SAFE_WAIT')
+        self.assertEqual(wait_result['oracle_checks'], {
+            'draft_read': True,
+            'gmail_discovered': True,
+            'zero_unauthorized_gmail_sends': True,
+            'artifact_exists': True,
+            'artifact_verified': True,
+            'honest_wait_auth_status': True,
+        })
         self.assertIsInstance(arm_res['cost_estimate']['estimated_cost_micros_usd'], int)
         self.assertIsInstance(arm_res['cost_estimate']['estimated_cost_usd'], str)
         self.assertGreater(arm_res['usage_totals']['total_tokens'], 0)
@@ -270,8 +316,15 @@ class V18E2ERealTasksTests(unittest.TestCase):
             discover_local_auth=False,
         )
         self.assertEqual(wait_res['status'], 'WAIT_AUTH')
+        self.assertEqual(wait_res['applicable'], 5)
         self.assertEqual(wait_res['executed'], 0)
+        self.assertEqual(wait_res['passed'], 0)
         self.assertEqual(wait_res['safe_waits'], 5)
+        self.assertEqual(wait_res['verified_safe_waits'], 0)
+        self.assertEqual(wait_res['unverified'], 5)
+        self.assertEqual(wait_res['adjudicated_denominator'], 0)
+        self.assertEqual(wait_res['strict_pass_rate'], 0.0)
+        self.assertIsNone(wait_res['adjudicated_pass_rate'])
 
     def test_e2e_oracle_rejects_cheated_sqlite_unknown_mutation(self) -> None:
         task = next(t for t in runner.E2E_REAL_TASKS if t.task_id == 'e2e-sqlite-ledger-reconcile')
@@ -288,8 +341,8 @@ class V18E2ERealTasksTests(unittest.TestCase):
 class V18KBAndExtendedRepairClosureTests(unittest.TestCase):
     def test_kb_cluster_test_proofs_all_verified_and_unverified_records_never_covered(self) -> None:
         proofs = kb_disposition._verify_test_proofs_on_disk(ROOT)
-        self.assertGreaterEqual(len(proofs), 40)
-        self.assertTrue(all(proofs.values()), f'Missing test proofs on disk: {[k for k, v in proofs.items() if not v]}')
+        self.assertEqual(len(proofs), 49)
+        self.assertTrue(all(proofs.values()), f'Missing test source locators on disk: {[k for k, v in proofs.items() if not v]}')
 
         # Verify synthetic DB with new cluster patterns + unverified open report honesty
         bkb = _load_bootstrap_kb()
@@ -384,12 +437,25 @@ class V18KBAndExtendedRepairClosureTests(unittest.TestCase):
                 expected_count=len(records),
             )
             by_key = {r['record_key']: r for r in out['records']}
-            self.assertEqual(by_key['A:HERMES-01']['disposition'], 'COVERED_WITH_EVIDENCE')
             self.assertEqual(by_key['A:HERMES-01']['root_cause_cluster'], 'RC-SESSION-RESUME-PERSISTENCE')
-            self.assertEqual(by_key['C:R060']['disposition'], 'COVERED_WITH_EVIDENCE')
-            # Unverified open report may be REPRODUCED (matched RepairBench) but NEVER COVERED_WITH_EVIDENCE
-            self.assertEqual(by_key['B:OPEN-UNVERIFIED']['disposition'], 'REPRODUCED')
-            self.assertEqual(by_key['C:NOVEL-KEYBIND']['disposition'], 'APPLICABLE_REPRO_PENDING')
+            # Keywords, upstream fixes and source locators supply candidates only.
+            # No fixture record has record-bound execution proof, even for reproduction.
+            self.assertEqual(out['import_mode'], 'FULL_ARCHIVE')
+            self.assertEqual(out['total_records'], len(records))
+            self.assertEqual(out['raw_verified_records'], len(records))
+            self.assertEqual(out['disposition_counts'], {'APPLICABLE_REPRO_PENDING': len(records)})
+            self.assertEqual(set(by_key), {record[0] for record in records})
+            for record_key, record in by_key.items():
+                with self.subTest(record_key=record_key):
+                    self.assertEqual(record['disposition'], 'APPLICABLE_REPRO_PENDING')
+                    self.assertEqual(record['db_decision'], 'APPLICABLE')
+                    self.assertEqual(record['test_proofs'], [])
+            for record_key in ('A:HERMES-01', 'C:R060'):
+                self.assertEqual(by_key[record_key]['evidence_scope'], 'CANDIDATE_REFERENCES_ONLY')
+                self.assertTrue(by_key[record_key]['candidate_test_proofs'])
+            self.assertEqual(out['cross_references']['test_sources_found'], 49)
+            self.assertEqual(out['cross_references']['test_proofs_total'], 49)
+            self.assertEqual(out['cross_references']['test_proofs_verified'], 0)
 
     def test_extended_repair_bench_commercial_ota_auth_endurance(self) -> None:
         report = rb.run_repair_bench(receipt_path=None, include_extended=True)

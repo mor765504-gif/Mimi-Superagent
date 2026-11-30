@@ -202,7 +202,14 @@ class InMemoryWPEBackend:
 
 
 class LimaWPEBackend:
-    """Real Lima guest WPE WebKit 2.54.x + Wayland + AT-SPI2 backend over `limactl shell`."""
+    """Lima guest WPE backend over `limactl shell`.
+
+    Stock Cog/WPEWebDriver installation alone does not provide this backend's
+    probe or input runner. The caller must provision the probe and bind a runner
+    to its authorized browser session; this class does not discover or attach to
+    arbitrary WebDriver sessions. A runner must acknowledge the requested action
+    only after confirming it, or raise when its outcome is unknown.
+    """
 
     def __init__(
         self,
@@ -260,7 +267,7 @@ class LimaWPEBackend:
         self._wpe_platform = wpe_platform
         cmd = (
             f'sudo chroot {shlex.quote(self.rootfs_path)} dpkg-query -W '
-            '-f="${Package}=${Version}\\n" libwpewebkit-2.0-1 weston at-spi2-core 2>/dev/null || true'
+            "-f='${Package}=${Version}\\n' libwpewebkit-2.0-1 weston at-spi2-core 2>/dev/null || true"
         )
         proc = await asyncio.to_thread(self._guest_exec, cmd, timeout=15.0)
         if proc.returncode != 0:
@@ -338,16 +345,31 @@ class LimaWPEBackend:
         }
 
     async def _run_input_action(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
+        acknowledgement_fields = {
+            'click': ('clicked',), 'key': ('key',),
+            'type_text': ('typed_len',), 'scroll': ('dx', 'dy'),
+        }
+        if action not in acknowledgement_fields:
+            raise RuntimeError('backend_unavailable_fail_closed')
+        expected = {field: deepcopy(payload[field]) for field in acknowledgement_fields[action]}
         if self._input_runner is not None:
-            res = self._input_runner(action, payload)
+            res = self._input_runner(action, deepcopy(payload))
             if asyncio.iscoroutine(res) or hasattr(res, '__await__'):
                 res = await res
             if not isinstance(res, Mapping):
                 raise RuntimeError('backend_unavailable_fail_closed')
-            return dict(res)
+            if res.get('ok', True) is not True or res.get('status', 'CONFIRMED') != 'CONFIRMED' or res.get('error'):
+                raise RuntimeError('wpe_input_unconfirmed')
+            if any(field not in res or type(res[field]) is not type(value) or res[field] != value
+                   for field, value in expected.items()):
+                raise RuntimeError('wpe_input_unconfirmed')
+            result = dict(res)
+            if action == 'type_text':
+                result.pop('text', None)
+            return result
         if _is_production_wpe_mode(production=self._production, require_real_backend=self._require_real_backend):
             raise RuntimeError('backend_unavailable_fail_closed')
-        return payload
+        return expected
 
     async def click(self, x: float, y: float) -> dict[str, Any]:
         return await self._run_input_action('click', {'clicked': [x, y]})
@@ -356,7 +378,7 @@ class LimaWPEBackend:
         return await self._run_input_action('key', {'key': key})
 
     async def type_text(self, text: str) -> dict[str, Any]:
-        return await self._run_input_action('type_text', {'typed_len': len(text)})
+        return await self._run_input_action('type_text', {'text': text, 'typed_len': len(text)})
 
     async def scroll(self, dx: int, dy: int) -> dict[str, Any]:
         return await self._run_input_action('scroll', {'dx': dx, 'dy': dy})

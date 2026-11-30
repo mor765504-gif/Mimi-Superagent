@@ -959,21 +959,65 @@ class NativeServiceRegistry:
                 reason="live_adapter_not_bound",
             )
 
+        # This call cannot establish an independent readback or authenticate the
+        # catalog's claimed MCP provenance. Clear old claims even if it raises.
+        with self._lock:
+            st = self._states[sid]
+            st.discovery_state = "TOOLS_DISCOVERED"
+            st.auth_state = "AUTHORIZED" if cred_ref else "NOT_REQUIRED"
+            st.probe_state = "PROBE_FAILED"
+            st.readback_state = "NOT_VERIFIED"
+            st.official_mcp_verified = False
+
         raw = adapter(
             service_id=sid,
             action=action,
             params=call_params,
             credential_ref=cred_ref,
         )
+        # Keep existing payload-shaped callers (including empty search results),
+        # but reject malformed, error, WAIT, and metadata-only acknowledgments.
+        metadata = {
+            "source", "updated_at", "url", "status", "ok", "success",
+            "error", "errors", "isError", "usage", "service_id", "action",
+            "provenance", "is_official", "probe_state", "readback_state",
+            "official_mcp_verified",
+        }
+        valid = isinstance(raw, dict) and bool(raw)
+        if valid:
+            valid = (
+                all(isinstance(key, str) for key in raw)
+                and not raw.get("error") and not raw.get("errors")
+                and ("isError" not in raw or raw["isError"] is False)
+                and all(key not in raw or raw[key] is True for key in ("ok", "success"))
+                and ("status" not in raw or (
+                    isinstance(raw["status"], str)
+                    and raw["status"].upper() in {"OK", "SUCCESS", "SUCCEEDED", "COMPLETED"}
+                ))
+                and any(
+                    key not in metadata and value is not None
+                    and (not isinstance(value, str) or bool(value.strip()))
+                    for key, value in raw.items()
+                )
+            )
+        if not valid:
+            return ExecutionResult(
+                status="UNVERIFIED",
+                service_id=sid,
+                action=action,
+                provenance=rec["provenance"],
+                is_official=bool(contract["is_official"]),
+                auth_state="AUTHORIZED" if cred_ref else "NOT_REQUIRED",
+                probe_state="PROBE_FAILED",
+                readback_state="NOT_VERIFIED",
+                data=None,
+                manual_fallback_url=fallback_url,
+                reason="adapter_result_invalid_or_unsuccessful",
+            )
+
         now_iso = self._clock().isoformat()
         with self._lock:
-            st = self._states[sid]
-            st.discovery_state = "TOOLS_DISCOVERED"
-            st.auth_state = "AUTHORIZED" if cred_ref else "NOT_REQUIRED"
-            st.probe_state = "PROBED_OK"
-            st.readback_state = "READBACK_OK"
-            if rec["provenance"] == "official_mcp":
-                st.official_mcp_verified = True
+            self._states[sid].probe_state = "PROBED_OK"
 
         normalized = {
             "service_id": sid,
@@ -993,7 +1037,7 @@ class NativeServiceRegistry:
             is_official=bool(contract["is_official"]),
             auth_state=self._states[sid].auth_state,
             probe_state="PROBED_OK",
-            readback_state="READBACK_OK",
+            readback_state="NOT_VERIFIED",
             data=normalized,
             source=normalized["source"],
             updated_at=normalized["updated_at"],
