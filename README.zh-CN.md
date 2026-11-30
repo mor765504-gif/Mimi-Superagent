@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/assets/mimi-appicon-readme.jpg" alt="Mimi" width="84" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mimi-dark.png" />
+    <img src="docs/assets/mimi-light.png" alt="Mimi" width="84" height="84" />
+  </picture>
 </p>
 
 <h1 align="center">Mimi Superagent · 秘秘</h1>
