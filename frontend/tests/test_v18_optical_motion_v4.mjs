@@ -171,7 +171,9 @@ test('1. Authoritative reference files under docs/design-authority/optical-motio
     'docs/design-authority/optical-motion-v4/mimi-pointer-v42-renderer.js': '2595a0648bca3dbba72b3763c592e98a5d2beb4d',
   };
   for (const [rel, expected] of Object.entries(expectedBlobs)) {
-    const abs = path.join(REPO_ROOT, rel);
+    const direct = path.join(REPO_ROOT, rel);
+    const paired = path.join(REPO_ROOT, 'backend', rel);
+    const abs = fs.existsSync(direct) ? direct : paired;
     assert.ok(fs.existsSync(abs), `missing authority reference ${rel}`);
     const actual = execFileSync('git', ['-C', REPO_ROOT, 'hash-object', abs], { encoding: 'utf8' }).trim();
     assert.equal(actual, expected, `${rel} must remain byte-identical to authoritative blob`);
