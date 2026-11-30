@@ -22,7 +22,7 @@
   },
   "release_mapping": {
     "repository": "mor765504-gif/assisthub",
-    "source_commit": "e261fa53b59865bea02c6af4effd3958d92bf5a4",
+    "source_commit": "3528f174db6a0e36df45ef9ead521bc079810211",
     "layout": "paired",
     "visibility": "private",
     "path_mapping": {
@@ -34,7 +34,7 @@
     "scope": "private rebuild, tests, deploy, migrate and maintenance source; unrelated consolidated projects excluded",
     "integration_baseline": "5d06e86955171b6d4254a4aa046f183281f73ace",
     "production": "UNVERIFIED; source mapping is not deployment",
-    "previous_source_commit": "648add0b8ad4122c17ebaacf7e4e77b4e4d1e361",
+    "previous_source_commit": "e261fa53b59865bea02c6af4effd3958d92bf5a4",
     "promotion": "exact accepted paired delta from assisthub V17R baseline e252817c3 to VNext18 648add0b8 (integration/vnext18-20261128: T0=C0 unified GPT controller, 7x24 deterministic maintenance & W04 H01-H21 reliability, WPE/Lima/Selkies native guest, Vault/Passkey/Cookie & MGRS continuous delegation, dual themes/MO01-MO09/RR01-RR06 & remote HTTPS; Gate I4 local CI PASS, iOS signing/Linux-x64 external prerequisites preserved; twelve exclusions, six documentation overlays and independent release assets preserved)",
     "scope_policy": "docs/SOURCE-PROMOTION.md",
     "excluded_source_paths": [

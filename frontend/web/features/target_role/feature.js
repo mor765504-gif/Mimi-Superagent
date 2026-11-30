@@ -244,11 +244,21 @@ function project(ctx, session, redraw = false) {
       const hero = thread?.querySelector('.hero');
       if (hero) { const title=hero.querySelector('b'),sub=hero.querySelector('span'); if(title)title.textContent=words('秘秘','Mimi');if(sub)sub.textContent=''; }
     }
-    // Empty workspace uses real navigation actions; no prompt is sent automatically.
+    // Empty workspace uses concrete weekday + time-slot greeting without clutter pills.
     const hero=thread?.querySelector('.hero');
     if(hero && !projected.length){
       const en=english();hero.classList.add('workspace-welcome');
-      hero.innerHTML=`<b>${en?'What would you like to work on?':'今天想推进什么？'}</b>`;
+      const now=new Date(), h=now.getHours();
+      const wdZh=['周日','周一','周二','周三','周四','周五','周六'][now.getDay()];
+      const wdEn=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][now.getDay()];
+      let zhTitle, enTitle, zhSub, enSub;
+      if(h>=5&&h<9){ zhTitle=`${wdZh}早上好 · 今天先推进哪件事？`; enTitle=`Good morning (${wdEn}) · Ready to start?`; zhSub='可以整理晨间待办、查阅资料，或开始今天的专注任务。'; enSub='Organize morning priorities, review docs, or start a focused task.'; }
+      else if(h>=9&&h<12){ zhTitle=`${wdZh}上午好 · 专注时段已就绪`; enTitle=`${wdEn} morning · Focus session ready`; zhSub='适合拆解复杂任务、撰写方案或调用 MCP 扩展工具。'; enSub='Great window for breaking down tasks, writing, or launching MCP tools.'; }
+      else if(h>=12&&h<14){ zhTitle=`${wdZh}午间 · 随时记录新灵感`; enTitle=`${wdEn} midday · Capture ideas anytime`; zhSub='午休间隙有想法可以直接发一句，稍后继续推进。'; enSub='Drop a quick note or follow-up to pick up right after lunch.'; }
+      else if(h>=14&&h<18){ zhTitle=`${wdZh}下午 · 稳步收口与推进`; enTitle=`${wdEn} afternoon · Steady progress`; zhSub='继续推进在手项目，或打开扩展工作区集中验证结果。'; enSub='Advance active threads or verify outputs with built-in extensions.'; }
+      else if(h>=18&&h<22){ zhTitle=`${wdZh}晚上好 · 今日收尾与复盘`; enTitle=`Good evening (${wdEn}) · Daily wrap-up`; zhSub='归纳今天成果、整理明日计划，或让秘秘梳理要点。'; enSub='Summarize today’s progress, plan tomorrow, or review notes.'; }
+      else { zhTitle=`${wdZh}深夜 · 秘秘仍在线守候`; enTitle=`${wdEn} late night · Mimi is here`; zhSub='夜深请注意休息；若有临时灵感或待办，发一句话就能先记下。'; enSub='Take it easy tonight — jot down a quick thought whenever needed.'; }
+      hero.innerHTML=`<b>${en?enTitle:zhTitle}</b><span>${en?enSub:zhSub}</span>`;
     }
     const nodes = [...(thread?.querySelectorAll('.mine,.grp .bub') || [])];
     const materialPresentations=[];

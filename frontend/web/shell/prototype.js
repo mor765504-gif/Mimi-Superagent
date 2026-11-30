@@ -1106,12 +1106,19 @@ function unloadNativeMessages(){for(const [key,row]of nativeMessageNodes){releas
  threadScroll.changed();
 }
 
-function heroGreeting(){
- const h=new Date().getHours();
- const g=h>=5&&h<=10?['早上好','Good morning']:h>=11&&h<=13?['中午好','Good afternoon']:h>=14&&h<=17?['下午好','Good afternoon']:h>=18&&h<=22?['晚上好','Good evening']:['夜深了','Late night'];
- const en=document.documentElement.lang.toLowerCase().startsWith('en');
- const d=new Date().toLocaleDateString(en?'en-US':'zh-CN',{month:'long',day:'numeric',weekday:'short'});
- return `<b>${L(`${g[0]}，秘秘在呢`,`${g[1]}, Mimi is here`)}</b><span>${esc(d)}</span>`;
+function heroGreeting(roleName){
+ const now=new Date(), h=now.getHours();
+ const wdZh=['周日','周一','周二','周三','周四','周五','周六'][now.getDay()];
+ const wdEn=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][now.getDay()];
+ const isWorkshop=roleName&&roleName!=='秘秘'&&roleName!=='Mimi';
+ let zhTitle, enTitle, zhSub, enSub;
+ if(h>=5&&h<9){ zhTitle=`${wdZh}早上好`; enTitle=`Good morning · ${wdEn}`; zhSub=isWorkshop?'工坊晨间就绪，输入目标即可拆解任务进度':'新的一天刚开始，先聊聊今天要推进哪件事'; enSub='Ready for morning priorities'; }
+ else if(h>=9&&h<12){ zhTitle=`${wdZh}上午 · 工作时段`; enTitle=`${wdEn} morning`; zhSub=isWorkshop?'工坊与总控已在线，可随时派发或追踪任务':'上午精力充沛，适合处理重点任务与长文档'; enSub='Focused work session ready'; }
+ else if(h>=12&&h<14){ zhTitle=`${wdZh}午间 · 稍作休整`; enTitle=`${wdEn} midday`; zhSub=isWorkshop?'工坊静默待命，下午可随时继续派工':'午间有想法可以先发一句记下来'; enSub='Workshop standing by'; }
+ else if(h>=14&&h<18){ zhTitle=`${wdZh}下午 · 稳步推进`; enTitle=`${wdEn} afternoon`; zhSub=isWorkshop?'正在待命，适合并行验证、汇总结果与收口':'继续推进手头事项，或随时调用扩展工具'; enSub='Steady progress window'; }
+ else if(h>=18&&h<22){ zhTitle=`${wdZh}晚上好 · 总结复盘`; enTitle=`Good evening · ${wdEn}`; zhSub=isWorkshop?'可集中验收今日任务并安排夜间例行检查':'梳理今日进展与明日待办'; enSub='Evening review & wrap-up'; }
+ else { zhTitle=`${wdZh}深夜 · 保持在线`; enTitle=`${wdEn} late night`; zhSub=isWorkshop?'夜深工坊随时待命，留一句话即可记录并排队处理':'夜深注意休息，有临时想法发一句即可先记下'; enSub='Available anytime tonight'; }
+ return `<b>${L(zhTitle,enTitle)}</b><span data-shell-copy="true">${L(zhSub,enSub)}</span>`;
 }
 /* ================= F12: 复杂 GenUI 可展开（保留实况 DOM 状态） ================= */
 const COMPLEX_GENUI_SELECTOR='table, svg:not(.ico), .gu-bars, .gu-table, .gu-tw, iframe, .gu-app, [data-genui-surface="card"], .gu-card, .gu-commerce-card, .gu-gallery';
@@ -2372,8 +2379,17 @@ if(!ctx.fixture){
   ctx.emit('shell:before-render-thread',projection);
   if(projection.handled){ctx.emit('shell:render-thread',projection);return;}
   unloadNativeMessages();
+  if(view==='org'){
+   const en=document.documentElement.lang.toLowerCase().startsWith('en');
+   if(document.documentElement.dataset.mimiDesktopNative==='macos'){
+    thread.innerHTML=`<div class="hero" data-desktop-minimal-hero="true"><b>${en?'Organization · Coming soon':'组织功能 · 敬请期待'}</b><span data-shell-copy="true">${en?'Team hierarchy and collaborative graph are under active development.':'团队组织架构与多方协同图谱正在完善中，将在后续版本上线。'}</span></div>`;
+    ctx.emit('shell:render-thread',{view,element:thread});
+    applyCalm();
+    return;
+   }
+  }
   $('#app').classList.toggle('org-mode',view==='org');
-  thread.innerHTML=view==='org'?`<div class="org-tabs"><button data-act="orgmode" data-id="formal">正式组织</button><button data-act="orgmode" data-id="actual">实际协作</button></div><p class="ro">组织数据尚未连接</p>`:(view==='mimi'?`<div class="hero" data-desktop-minimal-hero="true">${heroGreeting()}</div>`:`<div class="hero"><b>${esc(bot(view)?.name||'秘秘')}</b><span></span></div>`);
+  thread.innerHTML=view==='org'?`<div class="org-tabs"><button data-act="orgmode" data-id="formal">正式组织</button><button data-act="orgmode" data-id="actual">实际协作</button></div><p class="ro">组织数据尚未连接</p>`:(view==='mimi'?`<div class="hero" data-desktop-minimal-hero="true">${heroGreeting('秘秘')}</div>`:`<div class="hero" data-desktop-minimal-hero="true">${heroGreeting(bot(view)?.name||'工坊')}</div>`);
   ctx.emit('shell:render-thread',{view,element:thread});
   decorateExpandableGenUI();
   syncHelperModeBarVisibility();

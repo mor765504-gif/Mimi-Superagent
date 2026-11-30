@@ -1904,7 +1904,6 @@ body {
 .guard {
   max-width: min(620px, 100%);
   border: 1px solid var(--glass-stroke);
-  border-left: 3px solid var(--lane-wait);
   border-radius: 16px;
   background: var(--mist);
   box-shadow: var(--shadow-1);
@@ -4186,8 +4185,8 @@ details.approval-details > summary::-webkit-details-marker {
 .cap-app-list,
 [data-capability-variant="A"] {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .cap-app-list .cap-card,
@@ -4195,18 +4194,111 @@ details.approval-details > summary::-webkit-details-marker {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 10px;
-  padding: 14px;
-  border-radius: var(--radius-card);
+  gap: 7px;
+  padding: 10px 9px;
+  border-radius: 12px;
   background: var(--sheet);
   border: 1px solid var(--glass-stroke);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.045), 0 4px 12px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   min-width: 0;
 }
 
+.cap-grid .cap-card-top {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.cap-grid .cap-card-ident {
+  gap: 6px;
+}
+
+.cap-grid .cap-icon-box {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+
+.cap-grid .cap-card-name {
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.cap-grid .cap-card-cat,
+.cap-grid .cap-state,
+.cap-grid .cap-card-alts {
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+.cap-grid .cap-card-cat {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.cap-grid .cap-card-actions {
+  gap: 5px;
+}
+
+.cap-grid .cap-card-actions button {
+  height: 26px;
+  min-height: 26px;
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 8px;
+}
+
 :root[data-mimi-desktop-native="macos"] dialog.cap-center {
-  margin-top: 52px;
-  max-height: calc(100vh - 68px);
+  position: fixed;
+  inset: 46px 0 0 0;
+  z-index: 60;
+  width: 100%;
+  max-width: 100%;
+  height: calc(100% - 46px);
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+  background: var(--sheet);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-mimi-desktop-native="macos"] dialog.cap-center::backdrop {
+  display: none;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-mimi-desktop-native="macos"] .cap-head {
+  padding: 8px 20px;
+  background: var(--sheet);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  border-bottom: 1px solid var(--line);
+  justify-content: flex-end;
+}
+
+:root[data-mimi-desktop-native="macos"] .cap-head-title {
+  display: none;
+}
+
+:root[data-mimi-desktop-native="macos"] .cap-body {
+  background: var(--sheet);
+  padding-bottom: 36px;
+}
+
+@media (max-width: 859px) {
+  .cap-grid,
+  .cap-app-list,
+  [data-capability-variant="A"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .cap-app-row,
@@ -5188,8 +5280,15 @@ summary:focus-visible,
   }
 }
 
-/* R2 wide desktop (>= 1025px) composer 30px button geometry while preserving <= 1024px 44px touch targets */
+/* R2 wide desktop (>= 1025px) symmetric centered 30px composer geometry */
 @media (min-width: 1025px) {
+  .comp {
+    display: flex;
+    align-items: center;
+    min-height: 46px;
+    padding: 8px;
+    gap: 6px;
+  }
   .comp .add,
   .comp .round,
   .comp .round.send,
@@ -5198,7 +5297,24 @@ summary:focus-visible,
     height: 30px;
     min-width: 30px;
     min-height: 30px;
-    margin-block: 4px;
+    margin: 0;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+  .comp .add .ico {
+    width: 16px;
+    height: 16px;
+    display: block;
+  }
+  .comp textarea {
+    min-height: 22px;
+    line-height: 22px;
+    padding: 4px;
+    margin: 0;
+    align-self: center;
   }
 }
 
@@ -5619,11 +5735,62 @@ summary:focus-visible,
 .device-page .row-spacer { flex: 1; }
 .device-page .row-end { font-size: 12px; color: var(--ink-3); flex: none; }
 
-/* Clean R2/R3 Independent Workshop Chrome (preserve 232px / 1fr / 290px proportions) */
-:root[data-workspace="workshop"] .mebtn,
-:root[data-mimi-workspace="workshop"] .mebtn,
+/* Clean R2/R3 Independent Workshop Chrome (unified with main window Mist Blue / OLED Dark aesthetic, preserving 232px / 1fr / 290px proportions) */
+:root[data-workspace="workshop"]:not([data-theme="dark"]),
+:root[data-mimi-workspace="workshop"]:not([data-theme="dark"]) {
+  background: #EAEDF3;
+}
+:root[data-workspace="workshop"]:not([data-theme="dark"]) body,
+:root[data-mimi-workspace="workshop"]:not([data-theme="dark"]) body,
+:root[data-workspace="workshop"]:not([data-theme="dark"]) .app,
+:root[data-mimi-workspace="workshop"]:not([data-theme="dark"]) .app {
+  background: #EAEDF3;
+}
+:root[data-theme="dark"][data-workspace="workshop"],
+:root[data-theme="dark"][data-mimi-workspace="workshop"],
+:root[data-theme="dark"][data-workspace="workshop"] body,
+:root[data-theme="dark"][data-mimi-workspace="workshop"] body,
+:root[data-theme="dark"][data-workspace="workshop"] .app,
+:root[data-theme="dark"][data-mimi-workspace="workshop"] .app {
+  background: #000000;
+}
+
+:root[data-workspace="workshop"] #overview-entry,
+:root[data-mimi-workspace="workshop"] #overview-entry,
+:root[data-workspace="workshop"] .shell-mode,
+:root[data-mimi-workspace="workshop"] .shell-mode,
+:root[data-workspace="workshop"] .app > .roster > .ro[role="status"],
+:root[data-mimi-workspace="workshop"] .app > .roster > .ro[role="status"],
+:root[data-workspace="workshop"] .rs-layer-new,
+:root[data-mimi-workspace="workshop"] .rs-layer-new,
+:root[data-workspace="workshop"] .rs-subs,
+:root[data-mimi-workspace="workshop"] .rs-subs,
+:root[data-workspace="workshop"] .rs-onboard-hint,
+:root[data-mimi-workspace="workshop"] .rs-onboard-hint,
+:root[data-workspace="workshop"] .rs-desktop-more,
+:root[data-mimi-workspace="workshop"] .rs-desktop-more,
+:root[data-workspace="workshop"] .rs-today-btn,
+:root[data-mimi-workspace="workshop"] .rs-today-btn,
+:root[data-workspace="workshop"] .rs-controls-capsule,
+:root[data-mimi-workspace="workshop"] .rs-controls-capsule,
+:root[data-workspace="workshop"] [data-groups-mapping],
+:root[data-mimi-workspace="workshop"] [data-groups-mapping],
 :root[data-workspace="workshop"] .app > .sheet > .head .desk-top-tools,
-:root[data-mimi-workspace="workshop"] .app > .sheet > .head .desk-top-tools {
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head .desk-top-tools,
+:root[data-workspace="workshop"] .app > .sheet > .head .cap-trigger,
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head .cap-trigger,
+:root[data-workspace="workshop"] .app > .sheet > .head .cand-badge,
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head .cand-badge,
+:root[data-workspace="workshop"] .app > .sheet > .head #ident .halo,
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head #ident .halo,
+:root[data-workspace="workshop"] .app > .sheet > .head #ident .wmark,
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head #ident .wmark,
+:root[data-workspace="workshop"] .app > .sheet > .head #ident .mimi-emblem,
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head #ident .mimi-emblem,
+:root[data-workspace="workshop"] .app > .sheet > .head #ident .av,
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head #ident .av,
+:root[data-workspace="workshop"] .app > .sheet > .head #ident .dot,
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head #ident .dot {
   display: none !important;
 }
 
@@ -5634,11 +5801,116 @@ summary:focus-visible,
   gap: 12px;
 }
 
+:root[data-workspace="workshop"] .app > .roster,
+:root[data-mimi-workspace="workshop"] .app > .roster {
+  padding: 38px 10px 12px 10px;
+  background: transparent;
+  border-right: 0;
+  gap: 10px;
+}
+
+:root[data-workspace="workshop"] .app > .roster .brand,
+:root[data-mimi-workspace="workshop"] .app > .roster .brand {
+  padding: 4px 6px;
+}
+
+:root[data-workspace="workshop"] .roster-foot,
+:root[data-mimi-workspace="workshop"] .roster-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 4px 0;
+  border-top: 0;
+  background: transparent;
+}
+
+:root[data-workspace="workshop"] .roster-foot .mebtn,
+:root[data-mimi-workspace="workshop"] .roster-foot .mebtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(59, 130, 246, 0.22);
+  background: rgba(59, 130, 246, 0.12);
+  color: #2563EB;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-workspace="workshop"] .roster-foot .mebtn .who,
+:root[data-mimi-workspace="workshop"] .roster-foot .mebtn .who {
+  display: none !important;
+}
+
+:root[data-workspace="workshop"] .roster-foot .mebtn .you,
+:root[data-workspace="workshop"] .roster-foot .mebtn .you svg,
+:root[data-workspace="workshop"] .roster-foot .mebtn .you,
+:root[data-workspace="workshop"] .roster-foot .mebtn .you svg {
+  width: 24px;
+  height: 24px;
+}
+
+:root[data-workspace="workshop"] .roster-foot button.iconbtn,
+:root[data-mimi-workspace="workshop"] .roster-foot button.iconbtn {
+  flex: none;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 :root[data-workspace="workshop"] .app > .sheet,
 :root[data-mimi-workspace="workshop"] .app > .sheet {
   margin-block: 12px;
   border-radius: 24px;
-  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  background: #FFFFFF;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+:root[data-theme="dark"][data-workspace="workshop"] .app > .sheet,
+:root[data-theme="dark"][data-mimi-workspace="workshop"] .app > .sheet {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: #0F0F12;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.52);
+}
+
+:root[data-workspace="workshop"] .app > .sheet > .head,
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head {
+  padding: 14px 20px 10px;
+  border-bottom: 0;
+}
+
+:root[data-workspace="workshop"] .app > .sheet > .head #pbtn,
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head #pbtn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-workspace="workshop"] .app > .sheet > .head #pbtn span,
+:root[data-mimi-workspace="workshop"] .app > .sheet > .head #pbtn span {
+  display: none;
 }
 
 :root[data-workspace="workshop"] .app > .today,
@@ -5646,12 +5918,40 @@ summary:focus-visible,
   position: static;
   width: 290px;
   max-width: 290px;
+  padding: 12px 0;
   background: transparent;
+  border-left: 0;
 }
 
 :root[data-workspace="workshop"] .app > .today > .today-in,
 :root[data-mimi-workspace="workshop"] .app > .today > .today-in {
   max-width: 290px;
+  background: transparent;
+}
+
+:root[data-workspace="workshop"] .app > .today .t-head,
+:root[data-mimi-workspace="workshop"] .app > .today .t-head {
+  padding: 6px 8px 10px;
+  border-bottom: 0;
+}
+
+:root[data-workspace="workshop"] .app > .today .t-body,
+:root[data-mimi-workspace="workshop"] .app > .today .t-body {
+  padding: 0 4px 12px;
+  gap: 10px;
+}
+
+:root[data-workspace="workshop"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card),
+:root[data-mimi-workspace="workshop"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card) {
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(15, 23, 42, 0.05);
+}
+
+:root[data-theme="dark"][data-workspace="workshop"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card),
+:root[data-theme="dark"][data-mimi-workspace="workshop"] .app > .today :is(.rt-card, .task-item, .notif-card, .t-card) {
+  background: rgba(28, 28, 30, 0.86);
+  border-color: rgba(255, 255, 255, 0.08);
 }
 
 /* Remove vertical indicator bar (::before) in desktop & workshop sidebars; use soft rounded pill highlight */

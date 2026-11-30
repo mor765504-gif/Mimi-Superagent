@@ -1743,7 +1743,7 @@ final class MimiSidebarViewController: NSViewController {
     private var navRows: [MimiPrimaryNavRowView] = []
     private let scrollView = NSScrollView()
     private let listStack = NSStackView()
-    private let accountAvatarBadge = NSView()
+    private let accountAvatarBadge = NSButton()
     private let accountIconView = NSImageView()
     private let accountButton = NSButton()
     private let themeToggleButton = NSButton()
@@ -1932,14 +1932,20 @@ final class MimiSidebarViewController: NSViewController {
         docView.addSubview(listStack)
         scrollView.documentView = docView
 
-        // Anchored Footer: Generous 32pt circular avatar badge + 14pt Account name on left, Moon + More on right
+        // Anchored Footer: Generous 32pt circular avatar badge only (no name label) on left, Moon + More on right
         let bottomBar = NSView()
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
 
         accountAvatarBadge.translatesAutoresizingMaskIntoConstraints = false
+        accountAvatarBadge.isBordered = false
+        accountAvatarBadge.title = ""
         accountAvatarBadge.wantsLayer = true
         accountAvatarBadge.layer?.cornerRadius = 16
         accountAvatarBadge.layer?.borderWidth = 1
+        accountAvatarBadge.target = self
+        accountAvatarBadge.action = #selector(handleAccount)
+        accountAvatarBadge.toolTip = "账户与设置"
+        accountAvatarBadge.setAccessibilityLabel("账户")
 
         accountIconView.translatesAutoresizingMaskIntoConstraints = false
         accountIconView.imageScaling = .scaleProportionallyUpOrDown
@@ -1955,9 +1961,8 @@ final class MimiSidebarViewController: NSViewController {
 
         accountButton.translatesAutoresizingMaskIntoConstraints = false
         accountButton.isBordered = false
+        accountButton.isHidden = true
         accountButton.title = "润"
-        accountButton.alignment = .left
-        accountButton.font = NSFont.systemFont(ofSize: 14, weight: .medium)
         accountButton.target = self
         accountButton.action = #selector(handleAccount)
         accountButton.setAccessibilityLabel("账户")
@@ -3486,12 +3491,15 @@ final class MimiWorkshopWindowController: NSWindowController {
         self.webView.navigationDelegate = navigationDelegate
         self.webView.uiDelegate = uiDelegate
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         win.title = "秘秘 · 独立工坊"
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.isMovableByWindowBackground = true
         win.isReleasedWhenClosed = false
         win.contentView = webView
         super.init(window: win)
@@ -4027,7 +4035,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             self?.dispatchToWeb(action: "navigate", payload: ["nav": "search"])
         }
         sidebarVC.onOpenOrg = { [weak self] in
-            self?.dispatchToWeb(action: "navigate", payload: ["nav": "organization"])
+            self?.presentOrgComingSoon()
         }
         sidebarVC.onToggleDark = { [weak self] in
             guard let s = self else { return }
@@ -4296,6 +4304,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
     }
 
+    private func presentOrgComingSoon() {
+        dispatchToWeb(action: "navigate", payload: ["nav": "organization"])
+        guard acceptanceConfigPath == nil else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "组织架构功能敬请期待"
+        alert.informativeText = "团队协作与组织图谱功能正在完善中，将在后续版本上线。"
+        alert.addButton(withTitle: "好的")
+        alert.beginSheetModal(for: window) { _ in }
+    }
+
     @objc func openWorkshopWindow() {
         if workshopWindowController == nil {
             workshopWindowController = MimiWorkshopWindowController(
@@ -4305,6 +4324,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             )
             workshopWindowController?.loadWorkshop(origin: origin)
         }
+        workshopWindowController?.window?.appearance = themeState.isDark ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua)
         workshopWindowController?.showWindow(nil)
         workshopWindowController?.window?.makeKeyAndOrderFront(nil)
     }
@@ -4364,14 +4384,23 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     private func applyTheme(brand: MimiBrand, mode: MimiAppearanceMode, dispatchToJS: Bool) {
         themeState = MimiThemeState(brand: brand, mode: mode)
         applyNativeThemeAndCandidates()
+        if let wsWin = workshopWindowController?.window {
+            wsWin.appearance = mode == .dark ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua)
+        }
         if dispatchToJS {
-            dispatchToWeb(action: "set_appearance", payload: [
+            let appearancePayload: [String: Any] = [
                 "brand": brand.rawValue,
                 "colorTheme": brand.rawValue,
                 "themeMode": mode.rawValue,
                 "theme": mode == .dark ? "dark" : "",
                 "reduceTransparency": effectiveReduceTransparency
-            ])
+            ]
+            dispatchToWeb(action: "set_appearance", payload: appearancePayload)
+            if let wsWeb = workshopWindowController?.webView,
+               let data = try? JSONSerialization.data(withJSONObject: ["action": "set_appearance", "payload": appearancePayload]),
+               let json = String(data: data, encoding: .utf8) {
+                wsWeb.evaluateJavaScript("window.__mimiNativeDispatch&&window.__mimiNativeDispatch(\(json));")
+            }
         }
     }
 
@@ -5079,8 +5108,21 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             let cb = onAcceptancePageLoaded
             onAcceptancePageLoaded = nil
             cb?()
-        } else if webView === workshopWindowController?.webView && acceptanceConfigPath != nil {
-            webView.evaluateJavaScript(dismissOverviewJS)
+        } else if webView === workshopWindowController?.webView {
+            if acceptanceConfigPath != nil {
+                webView.evaluateJavaScript(dismissOverviewJS)
+            }
+            let appearancePayload: [String: Any] = [
+                "brand": themeState.brand.rawValue,
+                "colorTheme": themeState.brand.rawValue,
+                "themeMode": themeState.mode.rawValue,
+                "theme": themeState.isDark ? "dark" : "",
+                "reduceTransparency": effectiveReduceTransparency
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: ["action": "set_appearance", "payload": appearancePayload]),
+               let json = String(data: data, encoding: .utf8) {
+                webView.evaluateJavaScript("window.__mimiNativeDispatch&&window.__mimiNativeDispatch(\(json));")
+            }
         }
     }
 

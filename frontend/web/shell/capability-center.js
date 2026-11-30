@@ -233,7 +233,6 @@ export function mountCapabilityCenter(ctx) {
             </div>
             <span class="cap-state" data-availability="${esc(item.availability)}" data-connection-state="${esc(connState)}">${esc(availLabel)}</span>
           </div>
-          ${item.tencent_prioritized ? `<span class="cap-priority-tag">${esc(say('腾讯生态优先', 'Tencent preferred'))}</span>` : ''}
         </div>
         ${alts ? `<div class="cap-card-alts"><span>${esc(say('可选替代：', 'Alternatives:'))}</span>${alts}</div>` : ''}
         <div class="cap-card-actions">
@@ -324,7 +323,7 @@ export function mountCapabilityCenter(ctx) {
       ${returnBannerHtml}
       <div class="cap-pane" data-cap-capabilities-pane ${activeSection === 'capabilities' ? '' : 'hidden'}>
         <p class="cap-honesty-note" role="note">${esc(preset === 'cn'
-          ? say('国内目录优先排列腾讯常用服务（企业微信、腾讯文档、腾讯云 COS），也保留飞书等可选替代；所有服务都在实际核验与授权后才会标为「已就绪」。', 'Domestic preset prioritizes Tencent services (WeCom, Tencent Docs, Tencent COS) while keeping alternatives like Feishu selectable. Services show as Ready only after verification and authorization.')
+          ? say('国内目录提供常见协作、文档与云存储连接预设，支持按需启用或切换同类工具；所有服务都在实际核验与授权后才会标为「已就绪」。', 'Domestic preset covers common collaboration, docs, and cloud integrations on demand; services show as Ready only after verification and authorization.')
           : say('国际目录同一服务商（如 Google 的 Gmail 与 Calendar）仅在官方支持时合并授权，同时保留各自独立回执与手动配置入口。', 'International preset shares sign-in only where officially supported (e.g., Google for Gmail & Calendar), keeping separate receipts and manual fallback paths.'))}</p>
         ${batchBarHtml}
         <div class="cap-grid cap-app-list" data-cap-grid data-capability-variant="A">${cardsHtml}</div>
