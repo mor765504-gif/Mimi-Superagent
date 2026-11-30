@@ -93,15 +93,54 @@ else
   PYTHONPATH="$BACKEND:$BACKEND/core" "$MIMI_ROOT/runtime/bin/python3" -m deploy.mimi_cli.mimi_harness "$@"
 fi
 # Read the required dependency list from the digest-verified kernel itself.
-"$MIMI_ROOT/runtime/bin/python3" - "$MIMI_ROOT/state/kernel/pyproject.toml" "$MIMI_ROOT/runtime/hermes-requirements.txt" <<'PYDEPS'
+# At this installation seam Mimi owns overlapping direct pins. Keep kernel
+# extras/markers and all non-overlapping requirements; pip still resolves and
+# enforces every package's transitive metadata (no dependency bypass).
+"$MIMI_ROOT/runtime/bin/python3" - "$MIMI_ROOT/state/kernel/pyproject.toml" "$MIMI_ROOT/runtime/hermes-requirements.txt" "$SOURCE/requirements-convergence.txt" <<'PYDEPS'
 import pathlib, sys, tomllib
+try:
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+except ImportError:
+    # pip is already bootstrapped in the private venv; no new bootstrap pin.
+    from pip._vendor.packaging.requirements import Requirement
+    from pip._vendor.packaging.utils import canonicalize_name
+
 metadata = tomllib.loads(pathlib.Path(sys.argv[1]).read_text())
 project = metadata['project']
 # The native API server imports aiohttp; reuse its exact upstream pin.
-aiohttp = [item for item in project['optional-dependencies']['homeassistant'] if item.startswith('aiohttp==')]
+aiohttp = [item for item in project['optional-dependencies']['homeassistant']
+           if canonicalize_name(Requirement(item).name) == 'aiohttp'
+           and str(Requirement(item).specifier).startswith('==')]
 if len(aiohttp) != 1:
     raise SystemExit('Pinned kernel aiohttp dependency missing; check kernel metadata.')
-pathlib.Path(sys.argv[2]).write_text('\n'.join(project['dependencies'] + aiohttp) + '\n')
+pins = {}
+for line in pathlib.Path(sys.argv[3]).read_text().splitlines():
+    line = line.split(' #', 1)[0].strip()
+    if not line or line.startswith('#'):
+        continue
+    req = Requirement(line)
+    specs = list(req.specifier)
+    if req.url or len(specs) != 1 or specs[0].operator != '==' or '*' in specs[0].version:
+        raise SystemExit(f'Mimi direct dependency must be an exact pin: {line}')
+    if req.marker and not req.marker.evaluate():
+        continue
+    name = canonicalize_name(req.name)
+    if name in pins and pins[name] != str(req.specifier):
+        raise SystemExit(f'Conflicting Mimi direct pins: {name}')
+    pins[name] = str(req.specifier)
+
+requirements = []
+for item in project['dependencies'] + aiohttp:
+    req = Requirement(item)
+    name = canonicalize_name(req.name)
+    if name in pins:
+        original = str(req)
+        req.specifier = type(req.specifier)(pins[name])
+        print(f'Mimi direct pin authority: {original} -> {req}', file=sys.stderr)
+        item = str(req)
+    requirements.append(item)
+pathlib.Path(sys.argv[2]).write_text('\n'.join(requirements) + '\n')
 PYDEPS
 if ! "$MIMI_ROOT/runtime/bin/python3" -m pip install -r "$MIMI_ROOT/runtime/hermes-requirements.txt" -r "$SOURCE/requirements-convergence.txt"; then
   echo "Dependency installation failed. Check network and Python version, then rerun the dependency command printed below." >&2

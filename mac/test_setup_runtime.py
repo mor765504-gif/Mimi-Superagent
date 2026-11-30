@@ -1,6 +1,7 @@
 """Setup entry-point recovery with private synthetic interpreters and homes.
 
-No pip install, model call, user migration, download, or UI launch is performed.
+Resolver regressions use real pip with offline, private metadata-only wheels.
+No model call, user migration, download, or UI launch is performed.
 """
 import os
 from pathlib import Path
@@ -11,6 +12,8 @@ import sys
 import tempfile
 import time
 import unittest
+import json
+import zipfile
 
 
 SCRIPT = Path(__file__).with_name('setup_runtime.sh')
@@ -264,6 +267,107 @@ class SetupTests(unittest.TestCase):
         result = self.run_setup()
         self.assert_success(result)
         self.assertTrue((self.home / 'runtime/bin/cua-driver').is_file())
+
+
+class DependencyAuthorityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory(prefix='mimi-offline-resolver-')
+        cls.root = Path(cls.temp.name)
+        cls.addClassCleanup(cls.temp.cleanup)
+        # This is a real isolated pip, never the host/global installation.
+        subprocess.run([sys.executable, '-m', 'venv', str(cls.root / 'venv')],
+                       check=True, capture_output=True, timeout=60)
+        cls.python = cls.root / 'venv/bin/python3'
+        cls.code = SCRIPT.read_text().split("<<'PYDEPS'\n", 1)[1].split('\nPYDEPS', 1)[0]
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(dir=self.root)
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+
+    def generate(self, deps, pins, aiohttp='aiohttp==1'):
+        metadata = self.work / 'pyproject.toml'
+        metadata.write_text('[project]\ndependencies = ' + json.dumps(deps) +
+                            '\n[project.optional-dependencies]\nhomeassistant = ' +
+                            json.dumps([aiohttp]) + '\n')
+        direct = self.work / 'mimi.txt'
+        direct.write_text(pins)
+        output = self.work / 'hermes.txt'
+        result = subprocess.run([str(self.python), '-', str(metadata), str(output), str(direct)],
+                                input=self.code, capture_output=True, text=True, timeout=15)
+        return result, output, direct
+
+    def wheel(self, name, version, requires=(), extra=()):
+        stem = f'{name}-{version}'
+        with zipfile.ZipFile(self.work / f'{stem}-py3-none-any.whl', 'w') as wheel:
+            info = f'{stem}.dist-info/'
+            wheel.writestr(info + 'METADATA',
+                          f'Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n' +
+                          ''.join(f'Provides-Extra: {item}\n' for item in extra) +
+                          ''.join(f'Requires-Dist: {item}\n' for item in requires))
+            wheel.writestr(info + 'WHEEL',
+                          'Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
+            wheel.writestr(info + 'RECORD', '')
+
+    def resolve(self, *requirements):
+        command = [str(self.python), '-m', 'pip', 'install', '--dry-run', '--ignore-installed',
+                   '--no-index', '--find-links', str(self.work), '--report',
+                   str(self.work / 'report.json')]
+        for path in requirements:
+            command += ['-r', str(path)]
+        return subprocess.run(command, capture_output=True, text=True, timeout=30)
+
+    def test_all_normalized_overlaps_preserve_extras_markers_and_nonoverlaps(self):
+        deps = ['Python_Dotenv==1.2.2', 'HTTPX[socks]==0.28.1', 'pyyaml==6.0.3',
+                'other>=2,<3', 'PYTHON.dotenv==1.2.2; sys_platform == "win32"']
+        result, output, _ = self.generate(
+            deps, 'python-dotenv==1.2.4\nhttpx==0.28.1\nPyYAML==6.0.3\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output.read_text().splitlines(), [
+            'Python_Dotenv==1.2.4', 'HTTPX[socks]==0.28.1', 'pyyaml==6.0.3',
+            'other>=2,<3', 'PYTHON.dotenv==1.2.4; sys_platform == "win32"', 'aiohttp==1'])
+
+    def test_real_resolver_direct_conflict_fixed_and_extras_still_enforced(self):
+        self.wheel('python_dotenv', '1.2.2')
+        self.wheel('python_dotenv', '1.2.4')
+        self.wheel('httpx', '0.28.1', ['socksio==1; extra == "socks"'], ['socks'])
+        self.wheel('socksio', '1')
+        self.wheel('aiohttp', '1')
+        deps = ['python-dotenv==1.2.2', 'httpx[socks]==0.28.1']
+        result, output, direct = self.generate(deps, 'python-dotenv==1.2.4\nhttpx==0.28.1\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        original = self.work / 'original.txt'
+        original.write_text('\n'.join(deps) + '\n')
+        failed = self.resolve(original, direct)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn('ResolutionImpossible', failed.stderr)
+        passed = self.resolve(output, direct)
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        selected = {item['metadata']['name']: item['metadata']['version']
+                    for item in json.loads((self.work / 'report.json').read_text())['install']}
+        self.assertEqual(selected, {'python_dotenv': '1.2.4', 'httpx': '0.28.1',
+                                    'socksio': '1', 'aiohttp': '1'})
+
+    def test_real_resolver_rejects_transitive_lock_conflict_after_direct_override(self):
+        self.wheel('python_dotenv', '1.2.4')
+        self.wheel('kernel_child', '1', ['python-dotenv==1.2.2'])
+        self.wheel('aiohttp', '1')
+        result, output, direct = self.generate(
+            ['python-dotenv==1.2.2', 'kernel-child==1'], 'python-dotenv==1.2.4\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        failed = self.resolve(output, direct)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn('ResolutionImpossible', failed.stderr)
+        self.assertIn('python-dotenv==1.2.2', failed.stdout)
+        self.assertIn('kernel-child==1', output.read_text())
+
+    def test_conflicting_or_unpinned_mimi_requirements_fail_closed(self):
+        for pins in ('Python_Dotenv==1.2.4\npython-dotenv==1.2.2\n', 'httpx>=0.28\n'):
+            with self.subTest(pins=pins):
+                result, output, _ = self.generate(['python-dotenv==1.2.2'], pins)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(output.exists())
 
 
 if __name__ == '__main__':

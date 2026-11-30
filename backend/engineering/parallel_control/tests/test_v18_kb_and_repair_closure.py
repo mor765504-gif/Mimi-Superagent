@@ -341,8 +341,8 @@ class V18E2ERealTasksTests(unittest.TestCase):
 class V18KBAndExtendedRepairClosureTests(unittest.TestCase):
     def test_kb_cluster_test_proofs_all_verified_and_unverified_records_never_covered(self) -> None:
         proofs = kb_disposition._verify_test_proofs_on_disk(ROOT)
-        self.assertGreaterEqual(len(proofs), 40)
-        self.assertTrue(all(proofs.values()), f'Missing test proofs on disk: {[k for k, v in proofs.items() if not v]}')
+        self.assertEqual(len(proofs), 49)
+        self.assertTrue(all(proofs.values()), f'Missing test source locators on disk: {[k for k, v in proofs.items() if not v]}')
 
         # Verify synthetic DB with new cluster patterns + unverified open report honesty
         bkb = _load_bootstrap_kb()
@@ -437,12 +437,25 @@ class V18KBAndExtendedRepairClosureTests(unittest.TestCase):
                 expected_count=len(records),
             )
             by_key = {r['record_key']: r for r in out['records']}
-            self.assertEqual(by_key['A:HERMES-01']['disposition'], 'COVERED_WITH_EVIDENCE')
             self.assertEqual(by_key['A:HERMES-01']['root_cause_cluster'], 'RC-SESSION-RESUME-PERSISTENCE')
-            self.assertEqual(by_key['C:R060']['disposition'], 'COVERED_WITH_EVIDENCE')
-            # Unverified open report may be REPRODUCED (matched RepairBench) but NEVER COVERED_WITH_EVIDENCE
-            self.assertEqual(by_key['B:OPEN-UNVERIFIED']['disposition'], 'REPRODUCED')
-            self.assertEqual(by_key['C:NOVEL-KEYBIND']['disposition'], 'APPLICABLE_REPRO_PENDING')
+            # Keywords, upstream fixes and source locators supply candidates only.
+            # No fixture record has record-bound execution proof, even for reproduction.
+            self.assertEqual(out['import_mode'], 'FULL_ARCHIVE')
+            self.assertEqual(out['total_records'], len(records))
+            self.assertEqual(out['raw_verified_records'], len(records))
+            self.assertEqual(out['disposition_counts'], {'APPLICABLE_REPRO_PENDING': len(records)})
+            self.assertEqual(set(by_key), {record[0] for record in records})
+            for record_key, record in by_key.items():
+                with self.subTest(record_key=record_key):
+                    self.assertEqual(record['disposition'], 'APPLICABLE_REPRO_PENDING')
+                    self.assertEqual(record['db_decision'], 'APPLICABLE')
+                    self.assertEqual(record['test_proofs'], [])
+            for record_key in ('A:HERMES-01', 'C:R060'):
+                self.assertEqual(by_key[record_key]['evidence_scope'], 'CANDIDATE_REFERENCES_ONLY')
+                self.assertTrue(by_key[record_key]['candidate_test_proofs'])
+            self.assertEqual(out['cross_references']['test_sources_found'], 49)
+            self.assertEqual(out['cross_references']['test_proofs_total'], 49)
+            self.assertEqual(out['cross_references']['test_proofs_verified'], 0)
 
     def test_extended_repair_bench_commercial_ota_auth_endurance(self) -> None:
         report = rb.run_repair_bench(receipt_path=None, include_extended=True)
