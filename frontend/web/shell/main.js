@@ -18,6 +18,17 @@ import { renderInlineCite, renderSourcesPanel, openImageLightbox, bindResearchIn
 import { featureEntries, bootstrap } from './feature-registry.generated.js';
 
 const root = document.querySelector('#app');
+const isWorkshopWorkspace = (() => {
+  try {
+    return new URLSearchParams(globalThis.location?.search || '').get('workspace') === 'workshop';
+  } catch {
+    return false;
+  }
+})();
+if (isWorkshopWorkspace) {
+  document.documentElement.dataset.mimiWorkspace = 'workshop';
+  delete document.documentElement.dataset.mimiDesktopNative;
+}
 const openingSplash = mountOpeningSplash({ doc: document });
 const overview = mountOverview(root);
 const stopMotionSystem = mountMotionSystem(root);
@@ -71,9 +82,10 @@ try {
     templates: Object.freeze({ renderToolTemplate, mapToolResultToTemplate, supportedTemplates, toPlainText, bindTemplateActions }),
     research: Object.freeze({ renderInlineCite, renderSourcesPanel, openImageLightbox, bindResearchInteractions }),
   });
+  let openServicePicker = () => {};
   const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true, entries:featureEntries, hostFeatures:context.features || [], genuiFlags:context.genui_flags,
     onAuthRetired(){document.querySelector('#menu')?.replaceChildren();showRecovery('auth');},
-    ui: { toast, activityRenderer: { renderActivityGroup, resolveIcon }, genuiLeaves, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
+    ui: { toast, openServicePicker: () => openServicePicker(), activityRenderer: { renderActivityGroup, resolveIcon }, genuiLeaves, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
   let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, offFollowup = () => {}, offOnboarding = () => {}, onServicePickerClick = () => {}, stopPluginApps = null, capabilityCenter = null, servicePicker = null, browserHandoff = null;
   offFollowup = runtime.ctx.on('mimi:evidence-followup', detail => {
     if (stopped || !detail) return;
@@ -116,6 +128,7 @@ try {
   stopSurface = createEnterpriseSurface(runtime.ctx,{open,close(){retire();demand=null;}});
   capabilityCenter = mountCapabilityCenter(runtime.ctx);
   servicePicker = mountFirstRunOnboarding(runtime.ctx, { root });
+  openServicePicker = () => servicePicker?.open?.();
   const headTools = root.querySelector('.head .tools');
   let servicePickerBtn = null;
   if (headTools && !headTools.querySelector('[data-open-service-picker]')) {
@@ -203,6 +216,15 @@ try {
     catch(error) {failed.push('mimi_profiles');toastError(error,'账号配置未能加载，请重试。','Could not load profile settings. Please retry.');}
   }
   if(!stopped)await runtime.ctx.dispatch('chat:restore-selection');
+  if (!stopped && isWorkshopWorkspace) {
+    if (!context.fixture) {
+      for (const wsId of ['workshop_hold_stop', 'workshop_redo']) {
+        try { await runtime.ensure(wsId); } catch {}
+      }
+    }
+    runtime.ctx.prototype.call('go', 'c0');
+    runtime.ctx.prototype.call('openPanel');
+  }
   if (stopped) throw Object.assign(new Error('runtime disposed'), {code:'RUNTIME_DISPOSED'});
   // Deliberate public integration port for producers and isolated browser tests.
   window.ui26 = Object.freeze({ ctx: runtime.ctx, get mounted(){return [...runtime.mounted];}, inspect:runtime.inspect, ensure:runtime.ensure, activate:open, deactivate:()=>{retire();demand=null;}, entries:featureEntries.map(({load,...entry})=>entry), failed, pluginApps: stopPluginApps ? Object.freeze({ mountApp: stopPluginApps.mountApp, activityBridge: stopPluginApps.activityBridge }) : null, ready: true });

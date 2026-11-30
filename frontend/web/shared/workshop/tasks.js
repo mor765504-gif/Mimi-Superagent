@@ -211,6 +211,17 @@ function laneTrack(t, lane, ctxOpts = {}) {
   return {key, html: h, born: bornAge < FRESH_MS ? ` style="--bd:${-Math.round(bornAge)}ms" data-born="1"` : ''};
 }
 
+export function taskStateMeta(t, lane, when = '') {
+  const statusLabel = lane?.label ? (LANE_LABEL_EN[lane.label] ? ui(lane.label, LANE_LABEL_EN[lane.label]) : esc(lane.label)) : '—';
+  const owner = t?.owner ? String(t.owner).trim() : '';
+  const time = when ? String(when).trim() : '';
+  return {
+    statusText: statusLabel || '—',
+    ownerText: owner || '—',
+    timeText: time || '—',
+  };
+}
+
 export function tasksHTML(tasks, opts = {}) {
   const {localizeEmpty=false, scope='default', groupId='', sessionId=''} = opts;
   if (!tasks.length) return localizeEmpty?`<p class="ro">${ui('没有任务记录。','No task records.')}</p>`:'<p class="ro">没有任务记录。</p>';
@@ -220,10 +231,13 @@ export function tasksHTML(tasks, opts = {}) {
   const row = ({t, lane}) => {
     const trk = laneTrack(t, lane, opts);
     const when = shortClock(t.events.at(-1)?.occurred_at ?? t.events.at(-1)?.observed_at);
+    const meta = taskStateMeta(t, lane, when);
     const retryNote = (t.attempts?.length > 1 || t.links?.length > 0)
       ? ` · ${ui(`第${t.attempts?.length || 2}次尝试`, `Attempt ${t.attempts?.length || 2}`)}`
       : '';
-    return `<button class="lane st-${lane.kind}"${trk.born} data-act="tdetail" data-id="${esc(t.id)}" data-lane-key="${esc(trk.key)}" data-task-id="${esc(t.id)}" data-attempt-id="${esc(t.attempt_id || '')}" data-stage-at="${lane.at}" data-stage-kind="${esc(lane.kind)}" title="${esc(t.state)}${t.attempt ? ' · ' + esc(t.attempt.state) : ''}" aria-label="${esc(t.name)}：${esc(lane.label)}（${esc(t.state)}）" data-workshop-aria-zh="${esc(t.name)}：${esc(lane.label)}（${esc(t.state)}）" data-workshop-aria-en="${esc(t.name)}: ${esc(LANE_LABEL_EN[lane.label]||lane.label)} (${esc(t.state)})"><svg class="fork" viewBox="0 0 26 20" aria-hidden="true"><path d="M7.25 0C7.25 7 9 10 16 10H26"/></svg><span class="lt"><b>${esc(t.name)}</b><time>${esc(when)}</time></span><span class="ls">${t.owner ? esc(t.owner) + ' · ' : ''}${LANE_LABEL_EN[lane.label]?ui(lane.label,LANE_LABEL_EN[lane.label]):esc(lane.label)}${retryNote}</span><span class="trk" aria-hidden="true">${trk.html}</span></button>`;
+    const taskName = t.name || t.id || '—';
+    const actionsHTML = `<span class="lane-actions" role="group" aria-label="${esc(ui(`${taskName} 操作`, `${taskName} actions`))}"><button type="button" class="lane-act" data-act="tdetail" data-id="${esc(t.id)}" aria-label="${esc(ui(`详情：${taskName}`, `Details: ${taskName}`))}">${ui('详情','Details')}</button><button type="button" class="lane-act" data-act="task" data-v="redo" data-id="${esc(t.id)}" aria-label="${esc(ui(`重派：${taskName}`, `Redo: ${taskName}`))}">${ui('重派','Redo')}</button><button type="button" class="lane-act" data-act="hold" data-id="${esc(t.id)}" aria-label="${esc(ui(`暂挂：${taskName}`, `Hold: ${taskName}`))}">${ui('暂挂','Hold')}</button><button type="button" class="lane-act" data-act="wstop" data-id="${esc(t.id)}" data-attempt-id="${esc(t.attempt_id || '')}" aria-label="${esc(ui(`停止：${taskName}`, `Stop: ${taskName}`))}">${ui('停止','Stop')}</button></span>`;
+    return `<div class="lane st-${lane.kind}"${trk.born} role="button" tabindex="0" data-act="tdetail" data-id="${esc(t.id)}" data-lane-key="${esc(trk.key)}" data-task-id="${esc(t.id)}" data-attempt-id="${esc(t.attempt_id || '')}" data-stage-at="${lane.at}" data-stage-kind="${esc(lane.kind)}" title="${esc(t.state)}${t.attempt ? ' · ' + esc(t.attempt.state) : ''}" aria-label="${esc(taskName)}：${esc(lane.label)} · ${esc(meta.ownerText)} · ${esc(meta.timeText)}" data-workshop-aria-zh="${esc(taskName)}：${esc(lane.label)}（${esc(t.state)}）" data-workshop-aria-en="${esc(taskName)}: ${esc(LANE_LABEL_EN[lane.label]||lane.label)} (${esc(t.state)})"><svg class="fork" viewBox="0 0 26 20" aria-hidden="true"><path d="M7.25 0C7.25 7 9 10 16 10H26"/></svg><span class="lt"><b>${esc(taskName)}</b><time data-task-time>${esc(meta.timeText)}</time></span><span class="ls"><span class="ls-meta"><span class="ls-status" data-task-status>${meta.statusText}</span> · <span class="ls-owner" data-task-owner>${esc(meta.ownerText)}</span> · <span class="ls-time">${esc(meta.timeText)}</span>${retryNote}</span>${actionsHTML}</span><span class="trk" aria-hidden="true">${trk.html}</span></div>`;
   };
   const out = `<div class="lanes" data-lane-scope="${esc(scopeTag)}"><div class="lhead"><i></i><b>${ui('总控','Coordinator')}</b><span>${ui(`派出 ${lanes.filter(x => x.lane.at >= 0).length} 包`,`Dispatched ${lanes.filter(x => x.lane.at >= 0).length} tasks`)}</span></div>${lanes.map(row).join('')}</div>` +
     `<div class="llegend"><span><i style="background:var(--lane-run, #5C7CF6)"></i>${ui('在做','In progress')}</span><span><i style="background:var(--lane-wait, #E08A1E)"></i>${ui('写完没人收','Awaiting collection')}</span><span><i style="background:var(--lane-bad, var(--bad))"></i>${ui('卡住','Blocked')}</span><span><i style="background:var(--lane-ok, var(--ok))"></i>${ui('已验收 / 已交付','Accepted / Delivered')}</span></div>`;

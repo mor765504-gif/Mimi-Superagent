@@ -3,6 +3,7 @@ import http.client
 import json
 from pathlib import Path
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -41,7 +42,9 @@ class RemoteHttpsAccessTests(unittest.TestCase):
         self.tmp = Path(self.tmpdir.name)
         self.cert, self.key = _make_self_signed_cert(self.tmp)
         self.audit_log = self.tmp / 'remote_audit.jsonl'
-        self.port = 18268
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe_sock:
+            probe_sock.bind(('127.0.0.1', 0))
+            self.port = probe_sock.getsockname()[1]
         self.remote_cfg = RemoteAccessConfig(
             enabled=True,
             bind_host='127.0.0.1',

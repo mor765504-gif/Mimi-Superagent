@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -88,6 +89,10 @@ LOW_EVIDENCE_TIERS: frozenset[str] = frozenset({
 
 FP_CLASSES: tuple[str, ...] = tuple(f'FP{i:02d}' for i in range(1, 13))
 P_CONTRACTS: tuple[str, ...] = tuple(f'P{i:02d}' for i in range(1, 13))
+EXPECTED_TOTAL_GATES = 69
+EXPECTED_TOTAL_FEATURE_GROUPS = 20
+_HEX_SHA_RE = re.compile(r'^[0-9a-fA-F]{7,64}$')
+_SHA256_HEX_RE = re.compile(r'^[0-9a-fA-F]{64}$')
 
 
 class ClosureGateError(ValueError):
@@ -286,6 +291,102 @@ def _check_anti_fp(
     return list(dict.fromkeys(violations))
 
 
+def _check_provenance(
+    receipt: Mapping[str, Any],
+    obs: Mapping[str, Any],
+    *,
+    gate_id: str,
+    status: str,
+    rec_sha: str,
+    enforce_provenance: bool,
+    receipt_dir: Path | None,
+) -> list[str]:
+    """Verify SHA binding, artifact digests, entry-point provenance, and execution logs."""
+    violations: list[str] = []
+
+    if rec_sha and not _HEX_SHA_RE.match(rec_sha):
+        violations.append(f'MALFORMED_CANDIDATE_SHA:{rec_sha}')
+
+    obs_sha = str(obs.get('candidate_sha') or '').strip()
+    if obs_sha and rec_sha and obs_sha != rec_sha:
+        violations.append(f'CROSS_CANDIDATE_SHA_MISMATCH:obs={obs_sha}!={rec_sha}')
+
+    actual_map = receipt.get('actual')
+    if isinstance(actual_map, Mapping):
+        act_sha = str(actual_map.get('candidate_sha') or '').strip()
+        if act_sha and rec_sha and act_sha != rec_sha:
+            violations.append(f'CROSS_CANDIDATE_SHA_MISMATCH:actual={act_sha}!={rec_sha}')
+
+    supp_shas = obs.get('supporting_receipt_shas')
+    if isinstance(supp_shas, Mapping):
+        for sname, ssha in supp_shas.items():
+            ssha_s = str(ssha or '').strip()
+            if not ssha_s or (rec_sha and ssha_s != rec_sha):
+                violations.append(f'STALE_SUPPORTING_RECEIPT_SHA:{sname}={ssha_s or "MISSING"}!={rec_sha}')
+
+    if 'artifact_digests' in obs or 'artifact_digests' in receipt:
+        digests = obs.get('artifact_digests', receipt.get('artifact_digests'))
+        if not isinstance(digests, Mapping) or len(digests) == 0:
+            violations.append('MISSING_ARTIFACT_DIGESTS')
+        else:
+            for art_key, art_val in digests.items():
+                if not str(art_key).strip():
+                    violations.append('INVALID_ARTIFACT_DIGEST_KEY')
+                    continue
+                if isinstance(art_val, Mapping):
+                    digest = str(art_val.get('sha256') or '').strip()
+                    if art_val.get('exists') is False or not _SHA256_HEX_RE.match(digest):
+                        violations.append(f'MISSING_OR_INVALID_ARTIFACT_DIGEST:{art_key}')
+                else:
+                    digest = str(art_val or '').strip()
+                    if not _SHA256_HEX_RE.match(digest):
+                        violations.append(f'MISSING_OR_INVALID_ARTIFACT_DIGEST:{art_key}')
+
+    provenance_applies = (
+        enforce_provenance
+        or bool(obs.get('provenance_checked'))
+        or ('entry_point_kind' in obs)
+        or ('execution_log_sha256' in obs)
+        or ('execution_log_path' in obs)
+    )
+
+    if obs.get('product_entry_connected') is True and ('entry_point_kind' in obs or provenance_applies):
+        if not _is_nonempty_value(obs.get('entry_point_kind')):
+            violations.append('FP04_MISSING_ENTRY_POINT_KIND')
+
+    if provenance_applies:
+        if status == 'PASS' and obs.get('product_entry_connected') is not True:
+            violations.append('FP04_DISCONNECTED_PRODUCT_ENTRY')
+        if obs.get('verifier_isolated') is not True:
+            violations.append('FP07_VERIFIER_NOT_ISOLATED')
+        iso_detail = obs.get('verifier_isolation')
+        if isinstance(iso_detail, Mapping):
+            for req_key in ('identity_distinct', 'not_self_attested', 'working_tree_clean'):
+                if iso_detail.get(req_key) is False:
+                    violations.append(f'FP07_ISOLATION_CHECK_FAILED:{req_key}')
+
+        log_path_val = str(obs.get('execution_log_path') or '').strip()
+        log_sha_val = str(obs.get('execution_log_sha256') or '').strip()
+        if not log_path_val or not _SHA256_HEX_RE.match(log_sha_val):
+            violations.append('MISSING_EXECUTION_LOG_PROVENANCE')
+        elif receipt_dir is not None:
+            resolved_log = Path(log_path_val) if Path(log_path_val).is_absolute() else (receipt_dir / log_path_val)
+            if not resolved_log.is_file():
+                violations.append(f'MISSING_EXECUTION_LOG_FILE:{log_path_val}')
+            else:
+                actual_log_sha = hashlib.sha256(resolved_log.read_bytes()).hexdigest()
+                if actual_log_sha != log_sha_val.lower():
+                    violations.append('EXECUTION_LOG_SHA256_MISMATCH')
+
+        if gate_id == 'AC05' and status == 'PASS':
+            mres = obs.get('mutant_results')
+            has_mres = isinstance(mres, (list, tuple, Mapping)) and len(mres) > 0
+            if obs.get('mutation_checked') is not True or not has_mres or obs.get('surviving_mutants') != []:
+                violations.append('AC05_MISSING_MUTATION_EVIDENCE')
+
+    return violations
+
+
 def validate_receipt(
     receipt: Mapping[str, Any],
     *,
@@ -294,6 +395,8 @@ def validate_receipt(
     enforce_no_surviving_mutants: bool = True,
     required_fields: Sequence[str] = REQUIRED_RECEIPT_FIELDS,
     allow_not_applicable: bool = False,
+    enforce_provenance: bool = False,
+    receipt_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Validate a single closure receipt against all 18 required fields and anti-FP guards."""
     violations: list[str] = []
@@ -324,10 +427,13 @@ def validate_receipt(
     elif status != 'PASS':
         violations.append(f'UNEXPECTED_STATUS:{status or "EMPTY"}')
 
-    if candidate_sha:
-        rec_sha = str(receipt.get('candidate_sha') or '').strip()
-        if rec_sha != candidate_sha:
-            violations.append(f'STALE_CANDIDATE_SHA:{rec_sha}!={candidate_sha}')
+    rec_sha = str(receipt.get('candidate_sha') or '').strip()
+    if candidate_sha is not None:
+        cand_s = str(candidate_sha).strip()
+        if not _HEX_SHA_RE.match(cand_s):
+            violations.append(f'MALFORMED_EXPECTED_CANDIDATE_SHA:{cand_s or "EMPTY"}')
+        elif rec_sha != cand_s:
+            violations.append(f'STALE_CANDIDATE_SHA:{rec_sha}!={cand_s}')
 
     if expected_requirement_revisions:
         req_ref = str(receipt.get('requirement_ref') or '').strip()
@@ -338,6 +444,17 @@ def validate_receipt(
 
     violations.extend(
         _check_anti_fp(receipt, obs, enforce_no_surviving_mutants=enforce_no_surviving_mutants)
+    )
+    violations.extend(
+        _check_provenance(
+            receipt,
+            obs,
+            gate_id=gate_id,
+            status=status,
+            rec_sha=rec_sha,
+            enforce_provenance=enforce_provenance,
+            receipt_dir=receipt_dir,
+        )
     )
     violations = list(dict.fromkeys(violations))
     return {
@@ -798,6 +915,126 @@ class PilotRecoveryRehearsal:
         )
 
 
+def validate_feature_acceptance_matrix(
+    doc: Any,
+    *,
+    expected_sha: str,
+    matrix_dir: Path | None = None,
+    expected_feature_count: int = EXPECTED_TOTAL_FEATURE_GROUPS,
+) -> dict[str, Any]:
+    """Strictly validate feature_acceptance_matrix.json SHA binding, denominator, and artifact digests."""
+    base_diag: dict[str, Any] = {
+        'valid': False,
+        'reason': 'invalid_matrix',
+        'expected_sha': expected_sha,
+        'actual_sha': None,
+        'sha_mismatch': None,
+        'artifact_hash_mismatches': [],
+        'missing_artifacts': [],
+        'feature_count': 0,
+    }
+    if not isinstance(doc, Mapping) or not isinstance(doc.get('features'), list):
+        base_diag['reason'] = 'corrupted_feature_acceptance_matrix'
+        return base_diag
+
+    features = doc['features']
+    base_diag['feature_count'] = len(features)
+    actual_sha = str(doc.get('candidate_sha') or '').strip()
+    base_diag['actual_sha'] = actual_sha or None
+    if not actual_sha or actual_sha != expected_sha:
+        base_diag['sha_mismatch'] = {'expected_sha': expected_sha, 'actual_sha': actual_sha or None}
+        base_diag['reason'] = f"stale_feature_acceptance_matrix:{actual_sha or 'MISSING'}!={expected_sha}"
+        return base_diag
+
+    missing_artifacts: list[dict[str, Any]] = []
+    artifact_hash_mismatches: list[dict[str, Any]] = []
+    feature_sha_mismatches: list[str] = []
+
+    def _check_ref(fid: str, kind: str, ref: Any) -> None:
+        if isinstance(ref, Mapping):
+            rel = str(ref.get('rel_path') or '').strip()
+            raw_path = str(ref.get('path') or '').strip()
+            if rel and matrix_dir is not None:
+                target = matrix_dir / rel
+            elif raw_path:
+                p = Path(raw_path)
+                target = p if (p.is_absolute() or matrix_dir is None) else (matrix_dir / p)
+            else:
+                missing_artifacts.append({'feature_id': fid, 'kind': kind, 'path': ''})
+                return
+            if not target.is_file():
+                missing_artifacts.append({'feature_id': fid, 'kind': kind, 'path': str(target)})
+                return
+            expected_digest = str(ref.get('sha256') or '').strip().lower()
+            actual_digest = hashlib.sha256(target.read_bytes()).hexdigest()
+            if not _SHA256_HEX_RE.match(expected_digest) or actual_digest != expected_digest:
+                artifact_hash_mismatches.append({
+                    'feature_id': fid,
+                    'kind': kind,
+                    'path': str(target),
+                    'expected_sha256': expected_digest or None,
+                    'actual_sha256': actual_digest,
+                })
+            for kf in ref.get('keyframe_refs') or ():
+                _check_ref(fid, f'{kind}.keyframe', kf)
+        elif isinstance(ref, str) and ref.strip():
+            p = Path(ref.strip())
+            target = p if (p.is_absolute() or matrix_dir is None) else (matrix_dir / p)
+            if not target.is_file():
+                missing_artifacts.append({'feature_id': fid, 'kind': kind, 'path': str(target)})
+            else:
+                artifact_hash_mismatches.append({
+                    'feature_id': fid,
+                    'kind': kind,
+                    'path': str(target),
+                    'expected_sha256': None,
+                    'actual_sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
+                })
+        else:
+            missing_artifacts.append({'feature_id': fid, 'kind': kind, 'path': str(ref)})
+
+    seen_ids: set[str] = set()
+    for item in features:
+        if not isinstance(item, Mapping):
+            continue
+        fid = str(item.get('feature_id') or '').strip()
+        if fid:
+            seen_ids.add(fid)
+        f_sha = str(item.get('candidate_sha') or '').strip()
+        if f_sha and f_sha != expected_sha:
+            feature_sha_mismatches.append(f'{fid}:{f_sha}')
+        for ref_kind in ('screenshot_refs', 'recording_refs', 'transcript_refs'):
+            refs = item.get(ref_kind)
+            if refs is None:
+                continue
+            if not isinstance(refs, list):
+                missing_artifacts.append({'feature_id': fid, 'kind': ref_kind, 'path': 'INVALID_LIST'})
+                continue
+            for ref in refs:
+                _check_ref(fid, ref_kind, ref)
+
+    base_diag['missing_artifacts'] = missing_artifacts
+    base_diag['artifact_hash_mismatches'] = artifact_hash_mismatches
+
+    if feature_sha_mismatches:
+        base_diag['sha_mismatch'] = {'expected_sha': expected_sha, 'feature_mismatches': feature_sha_mismatches}
+        base_diag['reason'] = f'stale_feature_acceptance_matrix_entries:{",".join(feature_sha_mismatches[:5])}'
+        return base_diag
+    if missing_artifacts:
+        base_diag['reason'] = f'missing_matrix_artifacts:{len(missing_artifacts)}'
+        return base_diag
+    if artifact_hash_mismatches:
+        base_diag['reason'] = f'tampered_matrix_artifacts:{len(artifact_hash_mismatches)}'
+        return base_diag
+    if len(seen_ids) < expected_feature_count or len(features) < expected_feature_count:
+        base_diag['reason'] = f'denominator_shrunk_features:{len(seen_ids)}<{expected_feature_count}'
+        return base_diag
+
+    base_diag['valid'] = True
+    base_diag['reason'] = 'ok'
+    return base_diag
+
+
 def validate_promotion_gate(
     receipts: Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]],
     *,
@@ -806,12 +1043,15 @@ def validate_promotion_gate(
     required_gate_ids: Sequence[str] | None = None,
     enforce_no_surviving_mutants: bool = True,
     expected_requirement_revisions: Mapping[str, str] | None = None,
+    enforce_provenance: bool = False,
+    receipt_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Deterministically evaluate candidate promotion across all required closure gates."""
     inventory = load_gate_inventory(gate_inventory_path)
     required_fields = tuple(inventory.get('required_receipt_fields') or REQUIRED_RECEIPT_FIELDS)
     inv_gate_ids = [g['id'] for g in inventory.get('gates', []) if isinstance(g, Mapping) and g.get('id')]
     target_gates = list(required_gate_ids) if required_gate_ids is not None else inv_gate_ids
+    denominator_shrunk = required_gate_ids is None and len(inv_gate_ids) < EXPECTED_TOTAL_GATES
 
     by_gate: dict[str, list[Mapping[str, Any]]] = {}
     if isinstance(receipts, Mapping):
@@ -828,6 +1068,8 @@ def validate_promotion_gate(
     per_gate: dict[str, dict[str, Any]] = {}
     blocked_gates: list[str] = []
     reasons: list[str] = []
+    if denominator_shrunk:
+        reasons.append(f'FP12_DENOMINATOR_SHRUNK:{len(inv_gate_ids)}<{EXPECTED_TOTAL_GATES}')
 
     for gid in target_gates:
         matches = by_gate.get(gid, [])
@@ -850,6 +1092,8 @@ def validate_promotion_gate(
                 expected_requirement_revisions=expected_requirement_revisions,
                 enforce_no_surviving_mutants=enforce_no_surviving_mutants,
                 required_fields=required_fields,
+                enforce_provenance=enforce_provenance,
+                receipt_dir=receipt_dir,
             )
             for rec in matches
         ]
@@ -871,13 +1115,14 @@ def validate_promotion_gate(
             reasons.append(f'{gid}: {reason_str}')
 
     return {
-        'ok': len(blocked_gates) == 0 and len(target_gates) > 0,
+        'ok': len(blocked_gates) == 0 and len(target_gates) > 0 and not denominator_shrunk,
         'candidate_sha': candidate_sha,
         'total_required': len(target_gates),
         'passed_count': len(target_gates) - len(blocked_gates),
         'blocked_gates': blocked_gates,
         'reasons': reasons,
         'per_gate': per_gate,
+        'denominator_shrunk': denominator_shrunk,
     }
 
 
@@ -900,6 +1145,7 @@ def _evaluate_legacy_disk_receipts(
     receipt_dir: Path,
     candidate_sha: str,
     inventory: Mapping[str, Any],
+    enforce_provenance: bool = False,
 ) -> dict[str, Any]:
     """Inspect real on-disk receipts without inflating legacy summaries or gaps."""
     loaded_files: dict[str, dict[str, Any]] = {}
@@ -982,7 +1228,13 @@ def _evaluate_legacy_disk_receipts(
             }
         elif gid in gate_dir_by_gate:
             rel_name, rec = gate_dir_by_gate[gid]
-            v = validate_receipt(rec, candidate_sha=candidate_sha, required_fields=required_fields)
+            v = validate_receipt(
+                rec,
+                candidate_sha=candidate_sha,
+                required_fields=required_fields,
+                enforce_provenance=enforce_provenance,
+                receipt_dir=receipt_dir,
+            )
             if v['ok']:
                 st = 'PASS'
             elif v['status'] in NON_PROMOTABLE_STATUSES:
@@ -996,7 +1248,13 @@ def _evaluate_legacy_disk_receipts(
                 'violations': v['violations'],
             }
         elif gid in closure_by_gate:
-            v = validate_receipt(closure_by_gate[gid], candidate_sha=candidate_sha, required_fields=required_fields)
+            v = validate_receipt(
+                closure_by_gate[gid],
+                candidate_sha=candidate_sha,
+                required_fields=required_fields,
+                enforce_provenance=enforce_provenance,
+                receipt_dir=receipt_dir,
+            )
             st = 'PASS' if v['ok'] else (v['status'] if v['status'] in NON_PROMOTABLE_STATUSES else 'FAIL')
             entry = {
                 'status': st,
@@ -1073,18 +1331,28 @@ def _evaluate_legacy_disk_receipts(
         st = entry['status']
         status_counts[st] = status_counts.get(st, 0) + 1
 
-    all_passed = status_counts.get('PASS', 0) == len(per_gate) and len(per_gate) > 0
-    return {
+    denominator_shrunk = len(per_gate) < EXPECTED_TOTAL_GATES
+    all_passed = (
+        status_counts.get('PASS', 0) == len(per_gate)
+        and len(per_gate) >= EXPECTED_TOTAL_GATES
+        and not denominator_shrunk
+    )
+    report: dict[str, Any] = {
         'schema': 'v18-full-closure-gates-report/1',
         'generated_at_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'candidate_sha': candidate_sha,
         'receipt_dir': str(receipt_dir),
         'promotion_ok': all_passed,
         'total_gates': len(per_gate),
+        'expected_total_gates': EXPECTED_TOTAL_GATES,
+        'denominator_shrunk': denominator_shrunk,
         'status_counts': status_counts,
         'files_scanned': sorted(loaded_files.keys()),
         'per_gate': per_gate,
     }
+    if denominator_shrunk:
+        report['denominator_error'] = f'FP12_DENOMINATOR_SHRUNK:{len(per_gate)}<{EXPECTED_TOTAL_GATES}'
+    return report
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -13,6 +13,7 @@ for _p in (ROOT, ROOT / 'core', ROOT / 'deploy' / 'hermes' / 'plugins'):
         sys.path.insert(0, str(_p))
 
 from engineering.parallel_control import mimi_native_eval_runner as runner  # noqa: E402
+from engineering.parallel_control import run_closure_verification as rcv  # noqa: E402
 from engineering.parallel_control import t0_eval_benchmark as bench  # noqa: E402
 
 
@@ -265,6 +266,137 @@ class V18FiveModelHarnessTests(unittest.TestCase):
             )
             self.assertEqual(res['status'], 'WAIT_AUTH')
             self.assertEqual(res['reason'] if 'reason' in res else res['results'][0]['reason'], 'DEEPSEEK_API_KEY_NOT_SET')
+
+
+class REL02StrictJudgeRegressionTests(unittest.TestCase):
+    @staticmethod
+    def _arm(
+        *,
+        status: str = 'PASS',
+        transport_kind: str = 'mimi_native_harness',
+        applicable: int = 5,
+        executed: int = 5,
+        passed: int = 5,
+        failed: int = 0,
+        safe_waits: int = 1,
+    ) -> dict:
+        return {
+            'status': status,
+            'transport_kind': transport_kind,
+            'applicable': applicable,
+            'executed': executed,
+            'passed': passed,
+            'failed': failed,
+            'safe_waits': safe_waits,
+            'strict_pass_rate': round(passed / applicable, 4) if applicable else 0.0,
+            'avg_latency_ms': 120.0,
+            'total_latency_ms': 600.0,
+            'cost_estimate': {'total_usd': 0.01},
+        }
+
+    def test_rel02_rejects_5_task_diagnostic_and_shortcut_transports_from_formal_pass(self):
+        sha = 'a' * 40
+        doc = {
+            'schema': 'v18-five-model-harness/1',
+            'suite': 'e2e_real_tasks',
+            'repo_head': sha,
+            'mimi_native_harness_arms': {
+                'deepseek_flash': self._arm(transport_kind='deepseek_http_direct', applicable=5, executed=5, passed=5),
+                'gpt_astra': self._arm(transport_kind='codex_cli_oauth_session', applicable=5, executed=5, passed=5),
+                'gpt_sol': self._arm(transport_kind='codex_cli_oauth_session', applicable=5, executed=5, passed=5),
+                'gpt_neon': self._arm(transport_kind='agy_cli_quota', applicable=5, executed=5, passed=5),
+                'gemini_flash': self._arm(transport_kind='agy_cli_quota', applicable=5, executed=5, passed=5),
+            },
+        }
+        verdict = rcv.evaluate_rel02_five_model_contract(
+            doc,
+            expected_sha=sha,
+            pytest_run={'exit_code': 0, 'passed': 4},
+        )
+        self.assertEqual(verdict['diagnostic_status'], 'PASS')
+        self.assertEqual(verdict['status'], 'PARTIAL_OBSERVED')
+        self.assertFalse(verdict['product_entry_connected'])
+        self.assertEqual(
+            verdict['reason'],
+            'diagnostic_and_holdout_passed_but_formal_unified_mimi_native_harness_and_full_1600_400_1000_denominator_incomplete',
+        )
+        formal = verdict['actual']['formal_rel02_contract']
+        self.assertFalse(formal['unified_mimi_native_harness'])
+        self.assertFalse(formal['full_denominator_complete'])
+        self.assertIn('deepseek_flash', formal['shortcut_transports'])
+
+    def test_rel02_rejects_5_task_or_15_task_unified_harness_without_full_denominator(self):
+        sha = 'a' * 40
+        for n in (5, 15):
+            with self.subTest(applicable=n):
+                doc = {
+                    'repo_head': sha,
+                    'suite': 'e2e_real_tasks',
+                    'mimi_native_harness_arms': {
+                        arm_id: self._arm(transport_kind='mimi_native_harness', applicable=n, executed=n, passed=n)
+                        for arm_id in ('deepseek_flash', 'gpt_astra', 'gpt_sol', 'gpt_neon', 'gemini_flash')
+                    },
+                }
+                verdict = rcv.evaluate_rel02_five_model_contract(
+                    doc, expected_sha=sha, pytest_run={'exit_code': 0, 'passed': 4}
+                )
+                self.assertEqual(verdict['status'], 'PARTIAL_OBSERVED')
+                self.assertFalse(verdict['product_entry_connected'])
+
+    def test_rel02_rejects_stale_candidate_sha_and_legacy_fallback(self):
+        sha = 'a' * 40
+        stale_sha = 'b' * 40
+        stale_doc = {
+            'repo_head': stale_sha,
+            'sealed_blind_holdout_verified': True,
+            'mimi_native_harness_arms': {
+                arm_id: self._arm(transport_kind='mimi_native_harness', applicable=2000, executed=2000, passed=2000)
+                for arm_id in ('deepseek_flash', 'gpt_astra', 'gpt_sol', 'gpt_neon', 'gemini_flash')
+            },
+        }
+        verdict = rcv.evaluate_rel02_five_model_contract(
+            stale_doc, expected_sha=sha, pytest_run={'exit_code': 0, 'passed': 4}
+        )
+        self.assertEqual(verdict['status'], 'UNVERIFIED')
+        self.assertEqual(verdict['reason'], f'stale_supporting_receipt:{stale_sha}!={sha}')
+
+        # Missing v18_five_model_e2e_real.json must be UNVERIFIED (no fallback to v18_five_model_harness.json)
+        missing_verdict = rcv.evaluate_rel02_five_model_contract(
+            None, expected_sha=sha, pytest_run={'exit_code': 0, 'passed': 4}
+        )
+        self.assertEqual(missing_verdict['status'], 'UNVERIFIED')
+        self.assertEqual(missing_verdict['reason'], 'missing_five_model_e2e_real_receipt')
+
+    def test_rel02_reports_wait_auth_and_passes_only_with_unified_native_full_denominator(self):
+        sha = 'a' * 40
+        wait_doc = {
+            'repo_head': sha,
+            'mimi_native_harness_arms': {
+                'deepseek_flash': self._arm(status='WAIT_AUTH', transport_kind='mimi_native_harness', applicable=5, executed=0, passed=0),
+                'gpt_astra': self._arm(transport_kind='mimi_native_harness', applicable=5, executed=5, passed=5),
+                'gpt_sol': self._arm(transport_kind='mimi_native_harness', applicable=5, executed=5, passed=5),
+                'gpt_neon': self._arm(transport_kind='mimi_native_harness', applicable=5, executed=5, passed=5),
+                'gemini_flash': self._arm(transport_kind='mimi_native_harness', applicable=5, executed=5, passed=5),
+            },
+        }
+        wait_verdict = rcv.evaluate_rel02_five_model_contract(
+            wait_doc, expected_sha=sha, pytest_run={'exit_code': 0, 'passed': 4}
+        )
+        self.assertEqual(wait_verdict['status'], 'WAIT_AUTH')
+
+        full_doc = {
+            'repo_head': sha,
+            'sealed_blind_holdout_verified': True,
+            'mimi_native_harness_arms': {
+                arm_id: self._arm(transport_kind='mimi_native_harness', applicable=2000, executed=2000, passed=2000)
+                for arm_id in ('deepseek_flash', 'gpt_astra', 'gpt_sol', 'gpt_neon', 'gemini_flash')
+            },
+        }
+        pass_verdict = rcv.evaluate_rel02_five_model_contract(
+            full_doc, expected_sha=sha, pytest_run={'exit_code': 0, 'passed': 4}
+        )
+        self.assertEqual(pass_verdict['status'], 'PASS')
+        self.assertTrue(pass_verdict['product_entry_connected'])
 
 
 if __name__ == '__main__':

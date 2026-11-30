@@ -1,10 +1,31 @@
-> Private release source snapshot from assisthub `8d43383dee7e17a85fa4c460eb70d30255ca5bc1` (`integration/vnext18-20261128`). Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). External `Xcode.app` / `IOS01` / `IOS08` / `PLATFORM_LINUX_X64_REQUIRED` / `WAIT_AUTH` prerequisites remain explicitly guarded.
+> Private release source snapshot from assisthub `61d67376112aaa612b2f717e8a1ae6b09ba730a7` (`integration/vnext18-20261128`). Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). External `Xcode.app` / `IOS01` / `IOS08` / `PLATFORM_LINUX_X64_REQUIRED` / `WAIT_AUTH` prerequisites remain explicitly guarded.
 
 # Mimi 当前状态与工作入口
 
 > **VNext18 下一阶段实际施工与收口（`T0=C0=秘秘` Epoch 4，2026-11-29）：** 依 [EXECUTION_HANDOFF](../plans/2026-11-28-v18-ios-testflight-motion/EXECUTION_HANDOFF.md)、[NEXT_STAGE](../plans/2026-11-28-v18-ios-testflight-motion/NEXT_STAGE.md)、[RELIABILITY](../plans/2026-11-28-v18-ios-testflight-motion/RELIABILITY.md)、[REPAIR_BENCH](../plans/2026-11-28-v18-ios-testflight-motion/REPAIR_BENCH.md)、[UI_FIDELITY](../plans/2026-11-28-v18-ios-testflight-motion/UI_FIDELITY.md)、[DESIGN_REFERENCE](../plans/2026-11-28-v18-ios-testflight-motion/DESIGN_REFERENCE.md)、[MOTION_REFERENCE](../plans/2026-11-28-v18-ios-testflight-motion/MOTION_REFERENCE.md) 与 [design-system](../../design-system/README.md) 完成 `#482`（`1006d7684`）三路洁净合流至 `integration/vnext18-20261128`（`edb53ab73` 上续建），保持单一权威控制账本与零第二总控/Harness/渲染器。
 
 核对日期：2026-11-30（下方保留全部 VNext18 基线与历史检查点）。此处是唯一动态项目状态入口；稳定工程规则见根 [AGENTS](../../AGENTS.md)。仅在有真实运行/宿主/凭证证据时计 `PASS`；缺失硬件、外部归档、Xcode 或 API Key 的项目诚实保留 `WAIT_AUTH` / `WAIT_HOST` / `WAIT_PROVIDER` / `WAIT_REFERRAL` / `WAIT_COMMERCIAL` / `PARTIAL_OBSERVED` / `NOT_RUN` / `MISSING_ARCHIVE`。
+
+## 2026-11-30 VNext18 · `#490` macOS 原生桌面端落地与 12 项桌面门禁闭环
+
+1. 已合流 `#490`（[`USER_CONFIRMED_MACOS_20261130.json`](../../design-system/desktop/USER_CONFIRMED_MACOS_20261130.json)），严格落地用户已确认的 32 项 macOS 原生桌面端选择（`F01–F12`、`S01–S10`、`B01–B10`），保持约 `16%/64%/20%` 三栏比例（`232pt` 下沉左侧栏 / 中央唯一悬浮毛玻璃整板 / `290pt` 下沉右侧后台面板，0 任务自动隐藏、`<1100pt` 收折）与水平内联胶囊输入区。
+2. 原生壳（[`Mimi.swift`](../../mac/Mimi.swift)）接入 macOS 26/27 Liquid Glass（`NSGlassEffectContainerView`、`NSGlassEffectView`、`effectIsInteractive`、`NSScrollEdgeEffectStyle` 与诚实降级分支）、独立工作坊窗口（`?workspace=workshop`）、浮动任务详情与通知 `NSPanel`（`MimiTaskDetailPanel`、`MimiFloatingNotificationPanel`）、内联高风险审批与 `--component-lab` 25 项未冻结参数审阅台。
+3. 完整保留手机端已冻结组件与设计契约（[`USER_CONFIRMED_20261130.json`](../../design-system/components/USER_CONFIRMED_20261130.json) Git blob SHA-1 = `51600c36ba8d23eccecc2df663a739d04f7f6d08`），`25` 个 `"unfrozen"` 键保持 `null`，由独立审阅包（`unfrozen_candidates_review.html`）交付确认，`MACD11` 诚实记为 `WAIT_USER_VISUAL_CONFIRM`。
+4. 扩展桌面端 12 项独立门禁（`MACD01–MACD12`，[`macos_desktop_closure_verifier.py`](../../engineering/parallel_control/macos_desktop_closure_verifier.py)）与实壳验收套件（[`run_vnext18_macos_desktop_acceptance.py`](../../tools/acceptance/run_vnext18_macos_desktop_acceptance.py)），原 69 项闭环门禁分母保持不变（合计 `69 + 12 = 81` 项）。
+
+## 2026-11-30 VNext18 · `#481` 验收驱动终轮收敛、反假阳性与全真闭环
+
+- **范围冻结与权威基线**：严格沿 `#481` 最新收敛补充执行，基线 `integration/vnext18-20261128`（`8d43383de` 上续建）与配对 `Mimi-Superagent`（`32f48b10` 上同步）、MGRS `#10`（`f1abfc21`），零新增功能/设计参数/依赖/第二验收权威。
+- **反假阳性审计与严格 `REL02` 判定器（[`closure_gates.py`](../../engineering/parallel_control/closure_gates.py)、[`run_closure_verification.py`](../../engineering/parallel_control/run_closure_verification.py)）**：
+  - 彻底移除 `_make_receipt` 中硬编码的 `verifier_isolated=True`、`product_entry_connected=True` 与 `surviving_mutants=[]`；逐项写入真实派生隔离度、入口类型 `entry_point_kind`、独立日志与 `execution_log_sha256`、`AC05` 真实变异结果关联，以及外部支撑回执与 `feature_acceptance_matrix.json` 全产物（截图/WebP/关键帧/CLI 转录）逐一 `candidate_sha` + SHA-256 校验。
+  - 修复 `REL02` 判定器，移除旧回执回退，严禁以 5/15 题诊断、直连 HTTP（`deepseek_http_direct`）或异构 CLI（`codex_cli_oauth_session`/`agy_cli_quota`）冒充统一秘秘原生全量通过；补齐跨候选 SHA、篡改产物哈希、硬编码自证与分母缩小的永久负例回归。
+- **全功能端到端实证与双向矩阵（[`run_vnext18_full_feature_acceptance.py`](../../tools/acceptance/run_vnext18_full_feature_acceptance.py)）**：
+  - 接入全部真实后端服务（`gu_renderer`、`gu_actions`、`approval`、`workshop_*` + `Store`、`groups`、`mimi_memory`、`personal_migration`、`attachments`、`notifications`、`plugins`、`browser_runtime`、`routines_guard`），修复 [`workshop_hold_stop/feature.js`](../../frontend/web/features/workshop_hold_stop/feature.js) 与 [`workshop_redo/feature.js`](../../frontend/web/features/workshop_redo/feature.js) 实时事件流光消费。
+  - `F07` 实测真实模型生成 GenUI → Chrome 实时点击 → SQLite 与 `/blocks?include_plain=1` 回读；`F08` 实测 `/api/features/approval/items` 拒绝/高风险批准/撤销/停止/错主体/旧版本负例；`F09` 实测真实工坊派工/回流/Hold-Stop/Redo/Git CAS 交付驱动双主题弧线光束及刷新零历史重放；`F06` 产出全部 24 品牌图标 1:1 核验（`v18_mcp_brand_icon_audit.json`）与真实连接状态转换；展开全部 96 项特征 × 4 平台 × 10 状态 = `3,840` 用例（`feature_platform_state_case_matrix.json`），明确 `F01–F20` 仅作验收分组。
+- **KB-771、盲集 Holdout 扩充与深层 WPE/Lima/Selkies（[`kb_disposition.py`](../../deploy/mimi_cli/kb_disposition.py)、[`mimi_native_eval_runner.py`](../../engineering/parallel_control/mimi_native_eval_runner.py)、[`mimi_vm_runtime.py`](../../deploy/mimi_cli/mimi_vm_runtime.py)、[`native_service_registry.py`](../../deploy/mimi_cli/native_service_registry.py)）**：
+  - 逐条核对 KB-771 待复现集并新增 12 项永久回归（`62/62` 落地实证，无真实复现证据者诚实保留 `APPLICABLE_REPRO_PENDING` / `NOT_APPLICABLE_WITH_REASON`）；独立核查确认主机历史压缩包（`Mimi-VNext16-*.zip`、`V17R-evidence-handoff-20261127.zip`）与 Git 历史不含 `1600/400/500/63` 原始集，`REL03` 诚实保持 `MISSING_ARCHIVE`。
+  - 评测集保留 5 题诊断的同时新增 10 题 `E2E_HOLDOUT_TASKS`、评分器 SHA-256、P50/P95 时延、`reasoning_tokens`、费用及安全等待与业务完成分离统计；在运行中 `mimi-v18-guest` 内完成 WPE 2.54.3 多页/Cookie/中文输入/外网可达/`1·4·8·16` Task Spaces/Normal-Perf 切换/`SIGKILL`与断网恢复实测及 277 服务完整 `provenance`/`official_entry`/`scope` 导出。
+  - 修复 [`test_host.py`](../../frontend/tests/integration/i0/test_host.py) 与 [`test_v18_remote_https.py`](../../frontend/tests/test_v18_remote_https.py) 端口硬编码冲突，完成隔离本地全套 CI、最终 candidate SHA 全量实测与双仓发行包更新（具体最新回执与外部阻塞见 `~/Dev/vnext18-runtime/receipts/`）。
 
 ## 2026-11-30 VNext18 · `#485`–`#488` 商业化开源收口、持久稳定性、TUF OTA、统一认证与 69 门禁实证闭环
 

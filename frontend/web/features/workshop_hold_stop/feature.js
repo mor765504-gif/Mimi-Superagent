@@ -31,7 +31,9 @@ export function createController(ctx, {repoId, render = () => {}} = {}) {
       ctx.emit('workshop:snapshot', value); draw();
       const log = await ctx.http(`${BASE}/events?repo_id=${encodeURIComponent(id)}&after_seq=0&limit=500`);
       if (disposed || seq !== refreshSeq) return;
-      events = log.events; draw();
+      events = log.events;
+      ctx.emit('workshop:events', { repo_id: id, events, snapshot });
+      draw();
     } catch (failure) {
       if (disposed || seq !== refreshSeq) return;
       error = failure.message; draw(); throw failure;

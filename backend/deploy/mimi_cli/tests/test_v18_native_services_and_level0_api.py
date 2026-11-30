@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
 
 from deploy.mimi_cli import capabilities
@@ -20,6 +22,7 @@ from deploy.mimi_cli.native_service_registry import (
     CANDIDATE_SERVICE_RECORDS,
     ChannelHistoryAccessDenied,
     ChannelRegistry,
+    DISPOSITION_CATEGORIES,
     GrantExhaustedError,
     GrantExpiredError,
     GrantIsolationError,
@@ -32,6 +35,9 @@ from deploy.mimi_cli.native_service_registry import (
     PROVENANCES,
     ServiceExcludedError,
     UnsupportedServiceActionError,
+    export_277_service_disposition,
+    probe_local_or_anonymous_services,
+    write_277_services_disposition_receipt,
 )
 
 
@@ -422,6 +428,85 @@ class NS03Level0APITests(unittest.TestCase):
         # Budget enforcement blocks exceeding budget
         with self.assertRaises(BudgetExceededError):
             api.record_usage(sid, "extra-task", principal="owner-1", cost_usd=0.90, billing_mode="hosted_api")
+
+
+class RC02ClosureDenominatorAndProbeTests(unittest.TestCase):
+    def test_277_service_disposition_embeds_candidate_sha_provenance_entry_and_scope(self):
+        repo_root = Path(__file__).resolve().parents[3]
+        expected_sha = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            text=True,
+        ).strip()
+        disp = export_277_service_disposition(repo_root=repo_root)
+        self.assertEqual(disp["candidate_sha"], expected_sha)
+        self.assertEqual(disp["repo_head"], expected_sha)
+        self.assertEqual(disp["total"], 277)
+        self.assertEqual(disp["expected_total"], 277)
+        self.assertEqual(disp["omitted_candidates"], [])
+        self.assertEqual(set(disp["counts"].keys()), set(DISPOSITION_CATEGORIES))
+        self.assertEqual(sum(disp["counts"].values()), 277)
+        self.assertEqual(sum(disp["provenance_counts"].values()), 277)
+        self.assertEqual(len(disp["records"]), 277)
+
+        for entry in disp["records"]:
+            self.assertIn(entry["provenance"], PROVENANCES)
+            self.assertIn("is_official", entry)
+            self.assertIn("official_entry", entry)
+            self.assertIn("scope", entry)
+            self.assertIn("disposition", entry)
+            if entry["tier"] in ("A", "B", "C", "D"):
+                self.assertTrue(entry["official_entry"], f"Missing official_entry for {entry['service_id']}")
+                self.assertTrue(entry["scope"], f"Missing scope for {entry['service_id']}")
+
+    def test_probe_local_or_anonymous_services_readback_and_rc02_receipt_writer(self):
+        repo_root = Path(__file__).resolve().parents[3]
+        expected_sha = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            text=True,
+        ).strip()
+
+        registry = NativeServiceRegistry()
+        probe = probe_local_or_anonymous_services(
+            registry,
+            principal="host-verify",
+            repo_root=repo_root,
+            check_remote_entries=False,
+        )
+        self.assertEqual(probe["candidate_sha"], expected_sha)
+        self.assertEqual(probe["fabricated_tokens"], 0)
+        self.assertEqual(probe["local_tools"]["git"]["status"], "OK")
+        self.assertEqual(probe["local_tools"]["git"]["readback_state"], "READBACK_OK")
+        self.assertEqual(probe["local_tools"]["git"]["repo_head"], expected_sha)
+
+        self.assertEqual(set(probe["anonymous_services"]), {"alibaba_1688", "shopify_shop", "train_12306"})
+        for sid in ("alibaba_1688", "shopify_shop", "train_12306"):
+            res = probe["results"][sid]
+            self.assertTrue(res["discovery_verified"])
+            self.assertTrue(res["g09_grant_enforced"])
+            self.assertFalse(res["live_adapter_bound"])
+            self.assertEqual(res["unauthenticated_invocation_status"], "UNVERIFIED")
+            self.assertEqual(res["readback_state"], "READBACK_OK")
+
+        # Zero inflation for unauthenticated SaaS services
+        self.assertIn("zhihu", probe["wait_auth_services"])
+        self.assertEqual(probe["results"]["zhihu"]["status"], "WAIT_AUTH")
+        self.assertFalse(probe["results"]["zhihu"]["fabricated_token"])
+
+        with tempfile.TemporaryDirectory() as td:
+            receipt_path = Path(td) / "v18_rc02_277_services_disposition.json"
+            doc = write_277_services_disposition_receipt(
+                receipt_path,
+                repo_root=repo_root,
+                check_remote_entries=False,
+            )
+            self.assertTrue(receipt_path.is_file())
+            loaded = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual(loaded["schema"], "v18-rc02-277-services/1")
+            self.assertEqual(loaded["candidate_sha"], expected_sha)
+            self.assertEqual(loaded["total_candidates"], 277)
+            self.assertEqual(loaded["omitted_candidates"], [])
+            self.assertEqual(len(loaded["records"]), 277)
+            self.assertEqual(doc["counts"], loaded["counts"])
 
 
 if __name__ == "__main__":

@@ -329,6 +329,34 @@ export function beam(from, to, delay = 0, signal, options = {}) {
   const rectB = to.getBoundingClientRect();
   if (!rectA.width || !rectB.width) return null;
 
+  const toPlainRect = r => ({
+    left: Number(r.left) || 0,
+    top: Number(r.top) || 0,
+    right: Number(r.right) || 0,
+    bottom: Number(r.bottom) || 0,
+    width: Number(r.width) || 0,
+    height: Number(r.height) || 0,
+  });
+
+  // B09 Native macOS Beam Bridge: post real WorkshopStore beam geometry when native desktop shell is active.
+  const host = view.__mimiHost || globalThis.__mimiHost;
+  if (host?.nativeDesktopShell && typeof host.emitBeam === 'function') {
+    const taskId = options.task_id ?? to?.dataset?.taskId ?? to?.closest?.('[data-task-id]')?.dataset?.taskId ?? from?.dataset?.taskId ?? '';
+    const rawStage = options.stage ?? to?.dataset?.stageAt ?? to?.closest?.('[data-stage-at]')?.dataset?.stageAt ?? '';
+    const stage = rawStage === '' ? '' : (Number.isFinite(Number(rawStage)) ? Number(rawStage) : String(rawStage));
+    const kind = options.kind ?? to?.dataset?.stageKind ?? to?.closest?.('[data-stage-kind]')?.dataset?.stageKind ?? 'run';
+    try {
+      host.emitBeam({
+        op: 'emit_beam',
+        task_id: String(taskId),
+        stage,
+        kind: String(kind),
+        source_rect: toPlainRect(rectA),
+        target_rect: toPlainRect(rectB),
+      });
+    } catch {}
+  }
+
   const vw = view.innerWidth || doc.documentElement?.clientWidth || 1280;
   const vh = view.innerHeight || doc.documentElement?.clientHeight || 800;
 

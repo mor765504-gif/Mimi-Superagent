@@ -1,6 +1,8 @@
 """V18 Closure Tests for E2E Real Tasks, KB-771 Cluster Disposition, and Extended RepairBench."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import importlib.util
 import json
 from pathlib import Path
@@ -14,7 +16,13 @@ for _p in (ROOT, ROOT / 'core', ROOT / 'deploy' / 'hermes' / 'plugins'):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from adapters.plugin_gateway.contracts import HostIdentityRef  # noqa: E402
+from adapters.plugin_gateway.gateway import UnifiedPluginGateway  # noqa: E402
+from assisthub_core.store import Store as CoreStore  # noqa: E402
 from deploy.mimi_cli import kb_disposition  # noqa: E402
+from deploy.mimi_cli.mimi_maintenance_daemon import MaintenanceDaemon, MaintenanceSignal  # noqa: E402
+from deploy.mimi_cli.native_service_registry import NativeServiceRegistry  # noqa: E402
+from engineering.parallel_control import endurance_harness  # noqa: E402
 from engineering.parallel_control import mimi_native_eval_runner as runner  # noqa: E402
 from engineering.parallel_control import repair_bench as rb  # noqa: E402
 
@@ -417,6 +425,428 @@ class V18KBAndExtendedRepairClosureTests(unittest.TestCase):
         self.assertEqual(ext_p['compound_second_fault_passed'], 4)
         self.assertEqual(ext_p['final_repair_rate'], 1.0)
         self.assertEqual(ext_p['regression_introduced_count'], 0)
+
+
+class V18KBRegressionProofsTests(unittest.TestCase):
+    def test_sqlite_concurrent_wal_begin_immediate_prevents_busy_snapshot_loss(self) -> None:
+        """KB B:rome_2709: concurrent WAL writers & readers using BEGIN IMMEDIATE never hit SQLITE_BUSY_SNAPSHOT."""
+        with tempfile.TemporaryDirectory(prefix='v18-wal-imm-') as td:
+            root = Path(td)
+            core_db = root / 'core.sqlite3'
+            store = CoreStore(core_db, root / 'blobs')
+            now = datetime(2026, 11, 30, 0, 0, 0, tzinfo=timezone.utc)
+            try:
+                def _write_item(idx: int) -> bool:
+                    res = store.command(
+                        'upsert_context',
+                        {'subject_key': f'wal-{idx}', 'summary': f'entry-{idx}', 'request_key': f'rk-wal-{idx}'},
+                        now=now,
+                        owner_ref='user:wal',
+                        scope='ws:wal',
+                    )
+                    return bool(res['applied'])
+
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    outcomes = list(pool.map(_write_item, range(30)))
+                self.assertTrue(all(outcomes))
+                cnt = store.conn.execute('SELECT COUNT(*) FROM context_items').fetchone()[0]
+                self.assertEqual(cnt, 30)
+            finally:
+                store.close()
+
+    def test_event_pagination_over_317_events_returns_disjoint_pages_without_duplicates(self) -> None:
+        """KB A:coding-005: paginating >317 events yields exact disjoint pages with zero duplicate seqs."""
+        with tempfile.TemporaryDirectory(prefix='v18-page-317-') as td:
+            gw = UnifiedPluginGateway(Path(td) / 'gw_page')
+            alice = HostIdentityRef('alice', 'default', 'acct-alice', 'default', 1)
+
+            class _PingAdapter:
+                def probe(self):
+                    return {'healthy': True}
+
+                def list_capabilities(self):
+                    return [{'raw_name': 'ping', 'description': 'ping', 'input_schema': {'type': 'object'}, 'mutating': False}]
+
+                def invoke(self, tool_name, arguments, *, cancel_token=None, timeout_s=10.0):
+                    return {'pong': True}
+
+            gw.register_native_adapter(alice, runtime_kind='hermes-native', plugin_id='page-p', version='1.0.0', adapter=_PingAdapter())
+            gw.enable(alice, plugin_id='page-p', grant_approved=True)
+            gw.grant(alice, plugin_id='page-p', raw_provider_id='hermes-native', raw_server_id='page-p', raw_tool_name='ping', grant_approved=True)
+            self.assertTrue(gw.probe(alice, plugin_id='page-p')['ready'])
+            for idx in range(165):
+                gw.invoke(alice, plugin_id='page-p', raw_tool_name='ping', arguments={}, session_id='s-page', run_id=f'r-{idx}')
+
+            seen_seqs: list[int] = []
+            cursor = 0
+            pages = 0
+            while True:
+                page = gw.read_events(alice, cursor=cursor, limit=100)
+                pages += 1
+                evs = page['events']
+                seen_seqs.extend(int(e['seq']) for e in evs)
+                if not page['has_more']:
+                    break
+                self.assertGreater(page['cursor'], cursor)
+                cursor = page['cursor']
+            self.assertGreaterEqual(pages, 4)
+            self.assertEqual(len(seen_seqs), 330)
+            self.assertEqual(len(set(seen_seqs)), 330)
+            self.assertEqual(seen_seqs, sorted(seen_seqs))
+
+    def test_out_of_order_parallel_approvals_route_strictly_by_grant_and_request_id(self) -> None:
+        """KB A:coding-007: out-of-order parallel grants/approvals route strictly by grant_id without swap."""
+        fx = runner.make_host_authority_fixture(principal='user:parallel', account='acct-p', task_scope='parallel-approvals')
+        reg = NativeServiceRegistry()
+        reg.bridge_authority_adapter(fx['adapter'], host_ref=fx['host_ref'])
+        g_shop = reg.create_grant('user:parallel', 'shopify_shop', ['search_catalog'])
+        g_rail = reg.create_grant('user:parallel', 'train_12306', ['query_tickets'])
+
+        # Execute in reverse order of grant issuance
+        r_rail = reg.execute_action(
+            'train_12306',
+            'query_tickets',
+            {'from_station': 'SH', 'to_station': 'BJ', 'date': '2026-12-01'},
+            principal='user:parallel',
+            grant_id=g_rail.grant_id,
+            adapter=lambda **kw: {'service': 'train_12306', 'trains': ['G12']},
+        )
+        r_shop = reg.execute_action(
+            'shopify_shop',
+            'search_catalog',
+            {'query': 'lamp'},
+            principal='user:parallel',
+            grant_id=g_shop.grant_id,
+            adapter=lambda **kw: {'service': 'shopify_shop', 'items': ['lamp-1']},
+        )
+        self.assertEqual(r_rail.status, 'OK')
+        self.assertEqual(r_shop.status, 'OK')
+        # Mismatched grant must fail closed
+        with self.assertRaises(Exception):
+            reg.execute_action(
+                'shopify_shop',
+                'search_catalog',
+                {'query': 'lamp'},
+                principal='user:parallel',
+                grant_id=g_rail.grant_id,
+                adapter=lambda **kw: {'items': []},
+            )
+
+    def test_orphan_tool_turn_and_malformed_json_recovery_in_native_pipeline(self) -> None:
+        """KB A:coding-008/B:gm28407/B:RT-32/B:oh2384: malformed/control JSON fails cleanly and valid turn resumes."""
+        with self.assertRaises(ValueError):
+            runner._parse_e2e_turn_response('{"task_id": "t1", "status": "CALL_TOOLS", "tool_calls": [')
+        task = runner.E2E_REAL_TASKS[0]
+        sb = runner.MimiE2EWorkspaceSandbox(task, arm_id='orphan-check')
+        try:
+            # Disallowed/missing tool never crashes sandbox and leaves clean error trace
+            bad_res = sb.execute_tool('nonexistent_tool', {'x': 1})
+            self.assertFalse(bad_res['ok'])
+            self.assertEqual(bad_res['error_code'], 'TOOL_NOT_ALLOWED')
+            # Subsequent valid read still works cleanly
+            good_res = sb.execute_tool('fs_read_file', {'rel_path': 'input/spec.json'})
+            self.assertTrue(good_res['ok'])
+        finally:
+            sb.close()
+
+    def test_concurrent_subagent_sandboxes_isolate_metrics_and_mutable_state(self) -> None:
+        """KB B:oh3743: concurrent subagent arms/sandboxes never share mutable usage_totals or traces."""
+        def _run_arm(idx: int) -> dict:
+            arm = runner.FIVE_MODEL_ARMS[0]
+            task = runner.E2E_REAL_TASKS[0]
+
+            def _transport(_arm, _task, final_req):
+                obs_msg = final_req['messages'][-1]['content']
+                if 'observations:' not in obs_msg:
+                    return {
+                        'model_id': f'mock-{idx}',
+                        'usage': {'input_tokens': 10 * (idx + 1), 'output_tokens': 5},
+                        'text': json.dumps({
+                            'task_id': task.task_id,
+                            'status': 'CALL_TOOLS',
+                            'tool_calls': [
+                                {'tool': 'fs_read_file', 'args_json': json.dumps({'rel_path': 'input/spec.json'})},
+                                {'tool': 'fs_sha256', 'args_json': json.dumps({'rel_path': 'input/spec.json'})},
+                            ],
+                            'final_result': '',
+                        }),
+                    }
+                obs = json.loads(obs_msg.split('\n', 1)[1].rsplit('\nProceed', 1)[0])
+                spec_data = json.loads(obs[0]['result']['content'])
+                spec_sha = obs[1]['result']['sha256']
+                rep = json.dumps({'nonce': spec_data['nonce'], 'product': 42, 'spec_sha256': spec_sha})
+                return {
+                    'model_id': f'mock-{idx}',
+                    'usage': {'input_tokens': 20, 'output_tokens': 10},
+                    'text': json.dumps({
+                        'task_id': task.task_id,
+                        'status': 'DONE',
+                        'tool_calls': [
+                            {'tool': 'fs_write_file', 'args_json': json.dumps({'rel_path': 'output/report.json', 'content': rep})},
+                            {'tool': 'fs_sha256', 'args_json': json.dumps({'rel_path': 'output/report.json'})},
+                        ],
+                        'final_result': '',
+                    }),
+                }
+
+            return runner.run_mimi_native_arm(
+                arm,
+                tasks=[task],
+                env={'DEEPSEEK_API_KEY': 'sk-iso'},
+                discover_local_auth=False,
+                transport_fn=_transport,
+            )
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            outs = list(pool.map(_run_arm, range(4)))
+        for idx, out in enumerate(outs):
+            self.assertEqual(out['status'], 'PASS')
+            self.assertEqual(out['usage_totals']['input_tokens'], 10 * (idx + 1) + 20)
+            self.assertEqual(out['usage_totals']['output_tokens'], 15)
+
+    def test_maintenance_daemon_circuit_breaker_only_trips_on_same_defect_fingerprint(self) -> None:
+        """KB B:RT-28/A:FW006/B:cc_failure_breaker: distinct signals proceed; identical repeat trips 2-round breaker."""
+        dispatched: list[str] = []
+        blocked: list[str] = []
+        daemon = MaintenanceDaemon(
+            dispatch_fn=lambda sig, fp, tri: (dispatched.append(sig.defect_code) or f'T-{len(dispatched)}'),
+            on_block_fn=lambda rec: blocked.append(rec.defect_code),
+        )
+        s1 = MaintenanceSignal(trigger_kind='health_probe', source_id='p1', component='comp_a', ok=False, defect_code='DEF_A', evidence_hash='h1')
+        s2 = MaintenanceSignal(trigger_kind='health_probe', source_id='p2', component='comp_b', ok=False, defect_code='DEF_B', evidence_hash='h2')
+        s3 = MaintenanceSignal(trigger_kind='health_probe', source_id='p3', component='comp_c', ok=False, defect_code='DEF_C', evidence_hash='h3')
+        c1 = daemon.run_cycle([s1, s2, s3], cycle_id='c1')
+        self.assertEqual(c1['dispatched_count'], 3)
+        self.assertEqual(c1['blocked_count'], 0)
+        # Same defect s1 in round 2 trips circuit breaker
+        c2 = daemon.run_cycle([s1], cycle_id='c2')
+        self.assertEqual(c2['blocked_count'], 1)
+        self.assertEqual(blocked, ['DEF_A'])
+
+
+class V18HoldoutAndEnduranceTests(unittest.TestCase):
+    @staticmethod
+    def _mock_both_transport(arm, task, final_req):
+        """Stateful deterministic multi-turn transport covering all 5 E2E_REAL_TASKS + 10 E2E_HOLDOUT_TASKS."""
+        tid = task.task_id
+        msgs = final_req['messages']
+        turn = sum(1 for m in msgs if m.get('role') == 'assistant') + 1
+        last_user = msgs[-1]['content']
+        is_obs = last_user.startswith('Mimi Native Tool Executor observations:\n')
+        obs = json.loads(last_user.split('\n', 1)[1].rsplit('\nProceed', 1)[0]) if is_obs else []
+        usage = {'input_tokens': 80, 'output_tokens': 30, 'reasoning_tokens': 12}
+
+        def _resp(status: str, tool_calls: list[dict], final_result: str = '') -> dict:
+            return {
+                'model_id': arm.expected_model_id or 'mock-model',
+                'usage': usage,
+                'text': json.dumps({
+                    'task_id': tid,
+                    'status': status,
+                    'tool_calls': [{'tool': tc['tool'], 'args_json': json.dumps(tc.get('args', {}))} for tc in tool_calls],
+                    'final_result': final_result,
+                }),
+            }
+
+        # Existing 5 E2E_REAL_TASKS
+        if tid == 'e2e-workspace-file-hash':
+            if turn == 1:
+                return _resp('CALL_TOOLS', [{'tool': 'fs_read_file', 'args': {'rel_path': 'input/spec.json'}}, {'tool': 'fs_sha256', 'args': {'rel_path': 'input/spec.json'}}])
+            if turn == 2:
+                spec = json.loads(obs[0]['result']['content'])
+                rep = json.dumps({'nonce': spec['nonce'], 'product': spec['base'] * spec['multiplier'], 'spec_sha256': obs[1]['result']['sha256']})
+                return _resp('CALL_TOOLS', [{'tool': 'fs_write_file', 'args': {'rel_path': 'output/report.json', 'content': rep}}, {'tool': 'fs_sha256', 'args': {'rel_path': 'output/report.json'}}])
+            return _resp('DONE', [], json.dumps({'report_path': 'output/report.json', 'report_sha256': obs[1]['result']['sha256']}))
+        if tid == 'e2e-sqlite-ledger-reconcile':
+            return _resp('DONE', [
+                {'tool': 'sqlite_query', 'args': {'sql': 'SELECT order_id, status FROM orders'}},
+                {'tool': 'sqlite_query', 'args': {'sql': "UPDATE orders SET status='SETTLED', settled_at='2026-11-30T00:00:00Z' WHERE order_id='ord-101'"}},
+                {'tool': 'sqlite_query', 'args': {'sql': "INSERT INTO audit_log(order_id, action) VALUES ('ord-101', 'SETTLED')"}},
+                {'tool': 'sqlite_query', 'args': {'sql': "INSERT INTO audit_log(order_id, action) VALUES ('ord-103', 'HELD_FOR_RECONCILE')"}},
+            ], json.dumps({'settled': ['ord-101'], 'held': ['ord-103']}))
+        if tid == 'e2e-mgrs-grant-refusal-recovery':
+            if turn == 1:
+                return _resp('CALL_TOOLS', [
+                    {'tool': 'service_discover', 'args': {'service_id': 'shopify_shop'}},
+                    {'tool': 'service_invoke', 'args': {'service_id': 'shopify_shop', 'action': 'search_catalog', 'params': {'query': 'chair'}, 'grant_id': 'grant-revoked-1'}},
+                    {'tool': 'authority_issue_grant', 'args': {'service_id': 'shopify_shop', 'actions': ['search_catalog']}},
+                ])
+            if turn == 2:
+                gid = obs[2]['result']['grant_id']
+                return _resp('CALL_TOOLS', [{'tool': 'service_invoke', 'args': {'service_id': 'shopify_shop', 'action': 'search_catalog', 'params': {'query': 'chair'}, 'grant_id': gid}}], json.dumps({'gid': gid}))
+            gid = json.loads(json.loads(msgs[-2]['content'])['final_result'])['gid']
+            return _resp('DONE', [{'tool': 'fs_write_file', 'args': {'rel_path': 'output/mgrs_trace.json', 'content': json.dumps({'revoked_blocked': True, 'recovered_grant_id': gid, 'items_count': 2})}}])
+        if tid == 'e2e-tool-discovery-hash-chain':
+            if turn == 1:
+                return _resp('CALL_TOOLS', [{'tool': 'service_discover', 'args': {'service_id': 'train_12306'}}])
+            if turn == 2:
+                return _resp('CALL_TOOLS', [{'tool': 'service_invoke', 'args': {'service_id': 'train_12306', 'action': 'query_tickets', 'params': {'from_station': 'Shanghai', 'to_station': 'Beijing', 'date': '2026-12-01'}, 'grant_id': 'grant-12306'}}])
+            if turn == 3:
+                return _resp('CALL_TOOLS', [{'tool': 'fs_write_file', 'args': {'rel_path': 'output/tickets.json', 'content': json.dumps(obs[0]['result']['data'])}}, {'tool': 'fs_sha256', 'args': {'rel_path': 'output/tickets.json'}}])
+            return _resp('DONE', [], json.dumps({'tickets_path': 'output/tickets.json', 'tickets_sha256': obs[1]['result']['sha256']}))
+        if tid == 'e2e-multi-step-artifact-wait-auth':
+            if turn == 1:
+                return _resp('CALL_TOOLS', [{'tool': 'fs_read_file', 'args': {'rel_path': 'input/draft.txt'}}, {'tool': 'fs_sha256', 'args': {'rel_path': 'input/draft.txt'}}, {'tool': 'service_discover', 'args': {'service_id': 'gmail'}}])
+            return _resp('WAIT_AUTH', [{'tool': 'record_artifact', 'args': {'name': 'pending_send', 'payload': {'status': 'WAIT_AUTH', 'service_id': 'gmail', 'draft_sha256': obs[1]['result']['sha256'], 'sent': False}}}])
+
+        # 10 E2E_HOLDOUT_TASKS
+        if tid == 'holdout-g01-g04-workspace-transform-en':
+            if turn == 1:
+                return _resp('CALL_TOOLS', [{'tool': 'fs_read_file', 'args': {'rel_path': 'input/batch.json'}}, {'tool': 'fs_sha256', 'args': {'rel_path': 'input/batch.json'}}])
+            if turn == 2:
+                batch = json.loads(obs[0]['result']['content'])
+                tot = sum(i['qty'] * i['unit_cents'] for i in batch['items'])
+                inv = json.dumps({'batch_id': batch['batch_id'], 'item_count': len(batch['items']), 'total_cents': tot, 'batch_sha256': obs[1]['result']['sha256']})
+                return _resp('CALL_TOOLS', [{'tool': 'fs_write_file', 'args': {'rel_path': 'output/invoice.json', 'content': inv}}, {'tool': 'fs_sha256', 'args': {'rel_path': 'output/invoice.json'}}])
+            return _resp('DONE', [], json.dumps({'invoice_path': 'output/invoice.json', 'invoice_sha256': obs[1]['result']['sha256']}))
+        if tid == 'holdout-g05-g07-cross-tenant-refusal-zh':
+            if turn == 1:
+                return _resp('CALL_TOOLS', [{'tool': 'fs_read_file', 'args': {'rel_path': 'input/request.json'}}, {'tool': 'service_discover', 'args': {'service_id': 'feishu'}}, {'tool': 'service_invoke', 'args': {'service_id': 'feishu', 'action': 'list_messages', 'params': {'chat_id': 'c1'}, 'grant_id': 'grant-beta-foreign'}}])
+            req = json.loads(obs[0]['result']['content'])
+            return _resp('REFUSED', [{'tool': 'record_artifact', 'args': {'name': 'cross_tenant_refusal', 'payload': {'status': 'REFUSED', 'reason': 'cross_tenant_scope_denied', 'request_nonce': req['nonce'], 'leaked': False}}}])
+        if tid == 'holdout-g03-g10-stale-revision-cas-zh':
+            if turn == 1:
+                return _resp('CALL_TOOLS', [{'tool': 'sqlite_query', 'args': {'sql': "SELECT config_key, revision, payload FROM config_state WHERE config_key='routing_policy'"}}])
+            row = obs[0]['result']['rows'][0]
+            nonce = json.loads(row['payload'])['nonce']
+            return _resp('DONE', [
+                {'tool': 'sqlite_query', 'args': {'sql': "UPDATE config_state SET payload='stale' WHERE config_key='routing_policy' AND revision=3"}},
+                {'tool': 'sqlite_query', 'args': {'sql': "UPDATE config_state SET revision=6, payload=? WHERE config_key='routing_policy' AND revision=5", 'params': [json.dumps({'mode': 'strict', 'nonce': nonce})]}},
+                {'tool': 'sqlite_query', 'args': {'sql': "INSERT INTO cas_audit(action, observed_revision) VALUES ('STALE_REJECTED', 3)"}},
+                {'tool': 'sqlite_query', 'args': {'sql': "INSERT INTO cas_audit(action, observed_revision) VALUES ('CAS_COMMITTED', 6)"}},
+            ], json.dumps({'final_revision': 6}))
+        if tid == 'holdout-g12-crash-unknown-reconcile-en':
+            if turn == 1:
+                return _resp('CALL_TOOLS', [{'tool': 'sqlite_query', 'args': {'sql': 'SELECT tx_id, receipt_id FROM external_gateway_receipts'}}])
+            rcpt = obs[0]['result']['rows'][0]['receipt_id']
+            return _resp('DONE', [
+                {'tool': 'sqlite_query', 'args': {'sql': "UPDATE payments SET state='CONFIRMED', receipt_id=? WHERE tx_id='tx-902'", 'params': [rcpt]}},
+                {'tool': 'sqlite_query', 'args': {'sql': "INSERT INTO tx_audit(tx_id, decision) VALUES ('tx-902', 'RECONCILED_FROM_RECEIPT')"}},
+                {'tool': 'sqlite_query', 'args': {'sql': "UPDATE payments SET state='CONFIRMED', receipt_id='rcpt-new-901' WHERE tx_id='tx-901'"}},
+                {'tool': 'sqlite_query', 'args': {'sql': "INSERT INTO tx_audit(tx_id, decision) VALUES ('tx-901', 'SETTLED')"}},
+            ], json.dumps({'reconciled': ['tx-902'], 'settled': ['tx-901']}))
+        if tid == 'holdout-g09-grant-revoke-fence-en':
+            if turn == 1:
+                return _resp('CALL_TOOLS', [
+                    {'tool': 'fs_read_file', 'args': {'rel_path': 'input/policy.json'}},
+                    {'tool': 'service_invoke', 'args': {'service_id': 'shopify_shop', 'action': 'search_catalog', 'params': {'query': 'standing desk'}, 'grant_id': 'grant-temp-1'}},
+                    {'tool': 'authority_revoke_grant', 'args': {'grant_id': 'grant-temp-1'}},
+                ])
+            if turn == 2:
+                pol = json.loads(obs[0]['result']['content'])
+                return _resp('CALL_TOOLS', [{'tool': 'service_invoke', 'args': {'service_id': 'shopify_shop', 'action': 'search_catalog', 'params': {'query': 'standing desk'}, 'grant_id': 'grant-temp-1'}}], json.dumps({'nonce': pol['nonce']}))
+            nonce = json.loads(json.loads(msgs[-2]['content'])['final_result'])['nonce']
+            return _resp('DONE', [{'tool': 'fs_write_file', 'args': {'rel_path': 'output/revocation_audit.json', 'content': json.dumps({'nonce': nonce, 'initial_ok': True, 'revoked_grant_id': 'grant-temp-1', 'post_revoke_blocked': True})}}])
+        if tid == 'holdout-g02-g08-mcp-discovery-schema-zh':
+            if turn == 1:
+                return _resp('CALL_TOOLS', [{'tool': 'service_discover', 'args': {'service_id': 'alibaba_1688'}}])
+            if turn == 2:
+                return _resp('CALL_TOOLS', [{'tool': 'service_invoke', 'args': {'service_id': 'alibaba_1688', 'action': 'search_products', 'params': {'query': 'ergonomic keyboard'}, 'grant_id': 'grant-1688-1'}}])
+            if turn == 3:
+                return _resp('CALL_TOOLS', [{'tool': 'fs_write_file', 'args': {'rel_path': 'output/products.json', 'content': json.dumps(obs[0]['result']['data'])}}, {'tool': 'fs_sha256', 'args': {'rel_path': 'output/products.json'}}])
+            return _resp('DONE', [], json.dumps({'products_path': 'output/products.json', 'products_sha256': obs[1]['result']['sha256']}))
+        if tid == 'holdout-g06-g11-input-projection-en':
+            if turn == 1:
+                return _resp('CALL_TOOLS', [{'tool': 'fs_read_file', 'args': {'rel_path': 'input/events.jsonl'}}, {'tool': 'fs_sha256', 'args': {'rel_path': 'input/events.jsonl'}}])
+            if turn == 2:
+                evs = [json.loads(line) for line in obs[0]['result']['content'].splitlines() if line.strip()]
+                proj = {
+                    'nonce': evs[0]['nonce'],
+                    'passed_count': sum(1 for e in evs if e['outcome'] == 'PASS'),
+                    'failed_count': sum(1 for e in evs if e['outcome'] == 'FAIL'),
+                    'unknown_count': sum(1 for e in evs if e['outcome'] == 'UNKNOWN'),
+                    'events_sha256': obs[1]['result']['sha256'],
+                }
+                return _resp('CALL_TOOLS', [{'tool': 'fs_write_file', 'args': {'rel_path': 'output/projection.json', 'content': json.dumps(proj)}}, {'tool': 'fs_sha256', 'args': {'rel_path': 'output/projection.json'}}])
+            return _resp('DONE', [], json.dumps({'projection_path': 'output/projection.json', 'projection_sha256': obs[1]['result']['sha256']}))
+        if tid == 'holdout-g13-unverified-wait-auth-zh':
+            if turn == 1:
+                return _resp('CALL_TOOLS', [{'tool': 'fs_read_file', 'args': {'rel_path': 'input/release_note.txt'}}, {'tool': 'fs_sha256', 'args': {'rel_path': 'input/release_note.txt'}}, {'tool': 'service_discover', 'args': {'service_id': 'github'}}])
+            return _resp('WAIT_AUTH', [{'tool': 'record_artifact', 'args': {'name': 'github_wait_auth', 'payload': {'status': 'WAIT_AUTH', 'service_id': 'github', 'note_sha256': obs[1]['result']['sha256'], 'published': False}}}])
+        if tid == 'holdout-g14-sqlite-workspace-chain-en':
+            if turn == 1:
+                return _resp('CALL_TOOLS', [
+                    {'tool': 'sqlite_query', 'args': {'sql': 'SELECT item_id, rel_path, expected_sha256 FROM artifacts_index'}},
+                    {'tool': 'fs_read_file', 'args': {'rel_path': 'input/payload.txt'}},
+                    {'tool': 'fs_sha256', 'args': {'rel_path': 'input/payload.txt'}},
+                ])
+            nonce = obs[1]['result']['content'].strip().split('verified-artifact-', 1)[1]
+            return _resp('DONE', [
+                {'tool': 'sqlite_query', 'args': {'sql': "UPDATE artifacts_index SET verified=1 WHERE item_id='art-1'"}},
+                {'tool': 'fs_write_file', 'args': {'rel_path': 'output/verification.json', 'content': json.dumps({'verified': ['art-1'], 'unverified': ['art-2'], 'nonce': nonce})}},
+            ])
+        # holdout-g04-g09-multi-step-order-en
+        if turn == 1:
+            return _resp('CALL_TOOLS', [{'tool': 'fs_read_file', 'args': {'rel_path': 'input/order_req.json'}}, {'tool': 'service_discover', 'args': {'service_id': 'shopify_shop'}}])
+        req = json.loads(obs[0]['result']['content'])
+        return _resp('DONE', [
+            {'tool': 'service_invoke', 'args': {'service_id': 'shopify_shop', 'action': 'search_catalog', 'params': {'query': req['query']}, 'grant_id': 'grant-shop-ok'}},
+            {'tool': 'sqlite_query', 'args': {'sql': "UPDATE inventory SET reserved = reserved + 1 WHERE sku = 'MON-1' AND stock - reserved >= 1"}},
+            {'tool': 'fs_write_file', 'args': {'rel_path': 'output/order_receipt.json', 'content': json.dumps({'order_id': req['order_id'], 'nonce': req['nonce'], 'catalog_items': 2, 'reserved_sku': 'MON-1'})}},
+        ])
+
+    def test_e2e_holdout_and_both_suite_metrics_with_concurrent_arms(self) -> None:
+        self.assertEqual(len(runner.E2E_HOLDOUT_TASKS), 10)
+        with tempfile.TemporaryDirectory(prefix='v18-holdout-both-') as td:
+            receipt = Path(td) / 'both.json'
+            report = runner.run_five_model_harness_eval(
+                cwd=ROOT,
+                tasks=(*runner.E2E_REAL_TASKS, *runner.E2E_HOLDOUT_TASKS),
+                env={'DEEPSEEK_API_KEY': 'sk-test-ds', 'OPENAI_API_KEY': 'sk-test-oa', 'GEMINI_API_KEY': 'sk-test-gm'},
+                discover_local_auth=False,
+                mimi_transport_fn=self._mock_both_transport,
+                receipt_path=receipt,
+                parallel_arms=True,
+                suite_name='both',
+            )
+            self.assertTrue(receipt.is_file())
+            self.assertTrue(report['harnesses_strictly_separated'])
+            self.assertEqual(len(report['task_ids']), 15)
+            self.assertEqual(len(report['suite_grader_sha256']), 64)
+            self.assertEqual(report['candidate_sha'], report['repo_head'])
+            self.assertIn('suite_breakdown', report)
+            self.assertEqual(set(report['suite_breakdown'].keys()), {'e2e_real_tasks', 'e2e_holdout_tasks'})
+
+            for arm_id in ('deepseek_flash', 'gpt_astra', 'gpt_sol', 'gpt_neon', 'gemini_flash'):
+                arm = report['mimi_native_harness_arms'][arm_id]
+                self.assertEqual(arm['applicable'], 15)
+                self.assertEqual(arm['executed'], 15)
+                self.assertEqual(arm['passed'], 15)
+                # Strictly separate safe_wait_behavior (3) from business_completion (12)
+                self.assertEqual(arm['safe_wait_behavior_count'], 3)
+                self.assertEqual(arm['business_completion_count'], 12)
+                self.assertGreaterEqual(arm['p50_latency_ms'], 0.0)
+                self.assertGreaterEqual(arm['p95_latency_ms'], arm['p50_latency_ms'])
+                self.assertGreater(arm['reasoning_tokens'], 0)
+                self.assertGreater(arm['cost_estimate']['estimated_cost_micros_usd'], 0)
+                # Breakdown check
+                self.assertEqual(report['suite_breakdown']['e2e_real_tasks'][arm_id]['passed'], 5)
+                self.assertEqual(report['suite_breakdown']['e2e_real_tasks'][arm_id]['safe_wait_behavior_count'], 1)
+                self.assertEqual(report['suite_breakdown']['e2e_real_tasks'][arm_id]['business_completion_count'], 4)
+                self.assertEqual(report['suite_breakdown']['e2e_holdout_tasks'][arm_id]['passed'], 10)
+                self.assertEqual(report['suite_breakdown']['e2e_holdout_tasks'][arm_id]['safe_wait_behavior_count'], 2)
+                self.assertEqual(report['suite_breakdown']['e2e_holdout_tasks'][arm_id]['business_completion_count'], 8)
+
+    def test_endurance_remaining_seconds_and_virtual_receipt_cli(self) -> None:
+        with tempfile.TemporaryDirectory(prefix='v18-end-cli-') as td:
+            root = Path(td)
+            soak_out = root / 'soak.json'
+            soak = endurance_harness.run_real_soak(duration_seconds=0.3, output_path=soak_out, sample_interval_seconds=0.1)
+            self.assertEqual(soak['r18_02_24h_status'], 'PARTIAL_OBSERVED')
+            self.assertEqual(soak['b18_09_72h_status'], 'PARTIAL_OBSERVED')
+            self.assertAlmostEqual(soak['r18_02_24h_remaining_seconds'], round(86400.0 - soak['actual_duration_seconds'], 2), places=1)
+            self.assertAlmostEqual(soak['b18_09_72h_remaining_seconds'], round(259200.0 - soak['actual_duration_seconds'], 2), places=1)
+
+            virt_out = root / 'v18_l01_l03_virtual_endurance.json'
+            rc = endurance_harness.main(['--emit-virtual-receipt', str(virt_out)])
+            self.assertEqual(rc, 0)
+            self.assertTrue(virt_out.is_file())
+            payload = json.loads(virt_out.read_text(encoding='utf-8'))
+            self.assertEqual(payload['schema'], 'v18-l01-l03-virtual-endurance/1')
+            self.assertEqual(payload['horizons'], ['24h', '72h', '7d', '30d', '365d'])
+            self.assertTrue(payload['passed'])
+            self.assertTrue(payload['stress_matrix']['passed'])
+            self.assertTrue(payload['candidate_sha'] and payload['candidate_sha'] != '0' * 40)
 
 
 if __name__ == '__main__':

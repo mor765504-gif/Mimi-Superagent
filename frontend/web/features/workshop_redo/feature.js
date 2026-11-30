@@ -224,6 +224,72 @@ export default {
     }
     let disposed = false;
     const beamLifetime = new AbortController();
+    let eventsHydrated = false;
+    const beamStorage = ctx.auth?.principal && ctx.auth?.profile ? globalThis.sessionStorage : null;
+    const beamSeqKey = repoId => `ui26.beam.seq.${ctx.auth?.principal ?? ''}.${ctx.auth?.profile ?? ''}.${repoId || 'default'}`;
+    const readLastSeq = repoId => {
+      try {
+        const n = Number(beamStorage?.getItem?.(beamSeqKey(repoId)) || 0);
+        return Number.isFinite(n) && n >= 0 ? n : 0;
+      } catch { return 0; }
+    };
+    const writeLastSeq = (repoId, seq) => {
+      try { beamStorage?.setItem?.(beamSeqKey(repoId), String(seq)); } catch {}
+    };
+    let lastBeamSeq = 0;
+
+    function isReturnProducerEvent(ev) {
+      const et = String(ev?.event_type || '');
+      const st = String(ev?.payload?.payload?.state || ev?.payload?.state || '');
+      if (['append_observation', 'record_evidence', 'attempt_exited', 'task_collected', 'task_accepted', 'task_delivered'].includes(et)) return true;
+      return ['EXITED', 'FAILED', 'CANCELLED', 'REVIEW_READY', 'ACCEPTED', 'BLOCKED'].includes(st);
+    }
+
+    function fireProducerEventBeams(repoId, eventsList) {
+      if (disposed || !doc || beamLifetime.signal.aborted || !Array.isArray(eventsList)) return;
+      const storedSeq = readLastSeq(repoId);
+      if (storedSeq > lastBeamSeq) lastBeamSeq = storedSeq;
+      const maxSeq = eventsList.reduce((m, ev) => Math.max(m, Number(ev?.seq) || 0), 0);
+      if (!eventsHydrated) {
+        eventsHydrated = true;
+        if (maxSeq > lastBeamSeq) {
+          lastBeamSeq = maxSeq;
+          writeLastSeq(repoId, lastBeamSeq);
+        }
+        return;
+      }
+      const fresh = eventsList
+        .filter(ev => Number.isFinite(Number(ev?.seq)) && Number(ev.seq) > lastBeamSeq)
+        .sort((a, b) => Number(a.seq) - Number(b.seq));
+      if (!fresh.length) return;
+      lastBeamSeq = Math.max(lastBeamSeq, maxSeq);
+      writeLastSeq(repoId, lastBeamSeq);
+      const view = ctx.prototype.get('view');
+      if (!isWorkshopView(view)) return;
+      const dispatchBeams = () => {
+        if (disposed || beamLifetime.signal.aborted) return;
+        const coordEl = doc.querySelector('.lanes .lhead i');
+        if (!coordEl) return;
+        fresh.slice(-6).forEach((ev, idx) => {
+          const tid = ev?.task_id ? String(ev.task_id) : '';
+          const escapedTid = tid && globalThis.CSS?.escape ? globalThis.CSS.escape(tid) : tid;
+          const laneRow = escapedTid ? doc.querySelector(`.lanes .lane[data-task-id="${escapedTid}"]`) : null;
+          const laneEl = laneRow?.querySelector('.nd') || laneRow || findBeamTarget(doc, ev);
+          if (!laneEl || laneEl === coordEl) return;
+          const returning = isReturnProducerEvent(ev);
+          const fromEl = returning ? laneEl : coordEl;
+          const toEl = returning ? coordEl : laneEl;
+          const eventKey = ev.event_id ? `ws:${ev.event_id}` : `ws:seq:${ev.seq}`;
+          beam(fromEl, toEl, idx * 90, beamLifetime.signal, { event_id: eventKey, scopeOk: true, coldLoad: false, durationMs: 950 });
+        });
+      };
+      if (typeof doc.defaultView?.requestAnimationFrame === 'function') {
+        doc.defaultView.requestAnimationFrame(() => dispatchBeams());
+      } else {
+        dispatchBeams();
+      }
+    }
+
     state.refresh = async () => {
       try {
         const data = await ctx.http('/api/features/workshop_redo/tasks');
@@ -233,6 +299,10 @@ export default {
         state.nextPollAt = 0;
         state.actions.setTasks(state.tasks);
         ctx.prototype.set('TASKS',state.tasks);
+        if (Array.isArray(data.events)) {
+          state._lastRefreshedEvents = data.events;
+          state._lastRepoId = data.repo_id || 'default';
+        }
       } catch (error) {
         if (disposed) return;
         state.error = error;
@@ -243,7 +313,13 @@ export default {
       if (!disposed) {
         ctx.ui.refresh();
         renderPanel();
-        if (!state.error) state.hydrated = true;
+        if (!state.error) {
+          state.hydrated = true;
+          if (Array.isArray(state._lastRefreshedEvents)) {
+            fireProducerEventBeams(state._lastRepoId || 'default', state._lastRefreshedEvents);
+            state._lastRefreshedEvents = null;
+          }
+        }
       }
     };
     // Lane view styles live beside the shared renderer, loaded once per document.
@@ -295,6 +371,15 @@ export default {
       ctx.on('shell:view', () => { void state.refresh(); }),
       ctx.on('chat:accepted', sent),
       ctx.on('workshop:changed', () => { void state.refresh(); }),
+      ctx.on('workshop:events', async payload => {
+        if (disposed || !payload || !Array.isArray(payload.events)) return;
+        const snapRev = payload.snapshot?.revision;
+        if (snapRev != null && snapRev !== state.revision) {
+          await state.refresh();
+          if (disposed) return;
+        }
+        fireProducerEventBeams(payload.repo_id || state._lastRepoId || 'default', payload.events);
+      }),
       ctx.on('workshop:acceptance', view => {
         if (disposed || !view?.task_id) return;
         state.acceptanceByTask.set(view.task_id, view);
@@ -332,6 +417,9 @@ export default {
         ctx.ui.refresh();
         renderPanel();
         state.hydrated = true;
+        if (Array.isArray(data.events)) {
+          fireProducerEventBeams(data.repo_id || 'default', data.events);
+        }
       } catch {
         state.consecutiveErrors += 1;
         const backoff = Math.min(MAX_POLL_BACKOFF_MS, POLL_MS * Math.pow(2, Math.min(3, state.consecutiveErrors)));

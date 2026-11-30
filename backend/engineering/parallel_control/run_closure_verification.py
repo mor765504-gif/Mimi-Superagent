@@ -9,6 +9,7 @@ and regenerating ``v18_full_closure_gates_report.json`` without status inflation
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -169,12 +170,16 @@ def _run_cmd(
     tail_source = stdout.strip() if stdout.strip() else combined
     if rc != 0 and stderr.strip() and stderr.strip() not in tail_source:
         tail_source = (tail_source + '\n' + stderr.strip()).strip()
+    full_output = f'$ {" ".join(cmd)}\n[exit_code={rc}]\n{stdout}'.strip()
+    if stderr.strip():
+        full_output = f'{full_output}\n[stderr]\n{stderr.strip()}'.strip()
     res = {
         'command': ' '.join(cmd),
         'exit_code': rc,
         'duration_ms': duration_ms,
         'stdout': stdout,
         'stderr': stderr,
+        'full_output': full_output,
         'output_tail': '\n'.join(tail_source.splitlines()[-12:]),
         **counts,
     }
@@ -201,6 +206,7 @@ def _combine_runs(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     skipped_count = sum(int(r.get('skipped_count', 0)) for r in runs)
     duration_ms = sum(int(r.get('duration_ms', 0)) for r in runs)
     tails = [str(r.get('output_tail') or '') for r in runs if r.get('output_tail')]
+    full_chunks = [str(r.get('full_output') or r.get('output_tail') or '') for r in runs if (r.get('full_output') or r.get('output_tail'))]
     return {
         'command': ' && '.join(commands),
         'exit_code': exit_code,
@@ -210,7 +216,71 @@ def _combine_runs(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         'errors': errors,
         'skipped_count': skipped_count,
         'duration_ms': duration_ms,
+        'full_output': '\n===\n'.join(full_chunks),
         'output_tail': '\n---\n'.join(tails)[-2000:],
+    }
+
+
+def _git_status_porcelain(repo_root: Path) -> tuple[bool, str]:
+    try:
+        proc = subprocess.run(
+            ['git', '-C', str(repo_root), 'status', '--porcelain'],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=15,
+        )
+        return proc.returncode == 0, proc.stdout.strip()
+    except Exception:
+        return False, ''
+
+
+def _compute_verifier_isolation(
+    repo_root: Path,
+    receipt_dir: Path,
+    *,
+    implementer: str,
+    verifier: str,
+    oracle_owner: str,
+    self_attested: bool = False,
+    pre_git_porcelain: str | None = None,
+) -> dict[str, Any]:
+    """Compute verifier_isolated strictly from identity, self-attestation, and repo cleanliness/RO checks."""
+    imp_norm = implementer.strip().lower()
+    ver_norm = verifier.strip().lower()
+    own_norm = oracle_owner.strip().lower()
+    identity_distinct = bool(imp_norm and ver_norm and own_norm and ver_norm != imp_norm and own_norm != imp_norm)
+    not_self_attested = not bool(self_attested)
+
+    git_ok, post_porcelain = _git_status_porcelain(repo_root)
+    working_tree_clean = git_ok and (post_porcelain == '')
+    read_only_repo_check = git_ok and (pre_git_porcelain is None or post_porcelain == pre_git_porcelain)
+
+    repo_resolved = repo_root.resolve()
+    rdir_resolved = receipt_dir.resolve()
+    receipt_dir_outside_repo = (
+        rdir_resolved != repo_resolved
+        and not str(rdir_resolved).startswith(str(repo_resolved) + os.sep)
+    )
+
+    isolated = bool(
+        identity_distinct
+        and not_self_attested
+        and git_ok
+        and working_tree_clean
+        and read_only_repo_check
+        and receipt_dir_outside_repo
+    )
+    return {
+        'verifier_isolated': isolated,
+        'details': {
+            'identity_distinct': identity_distinct,
+            'not_self_attested': not_self_attested,
+            'git_status_checked': git_ok,
+            'working_tree_clean': working_tree_clean,
+            'read_only_repo_check': read_only_repo_check,
+            'receipt_dir_outside_repo': receipt_dir_outside_repo,
+        },
     }
 
 
@@ -227,6 +297,7 @@ def _make_receipt(
     observation: Mapping[str, Any],
     command: str,
     gate_group: str,
+    receipt_dir: Path | None = None,
 ) -> dict[str, Any]:
     req_prefix = 'RETIREMENT' if gate_id.startswith('RET') else 'FULL_CLOSURE'
     obs = {
@@ -235,9 +306,6 @@ def _make_receipt(
         'implementer': IMPLEMENTER_IDENTITY,
         'verifier': ORACLE_IDENTITY,
         'oracle_owner': ORACLE_IDENTITY,
-        'verifier_isolated': True,
-        'product_entry_connected': True,
-        'surviving_mutants': [],
         **dict(observation),
     }
     rec = {
@@ -267,7 +335,12 @@ def _make_receipt(
         },
     }
     if rec['status'] == 'PASS':
-        validation = cg.validate_receipt(rec, candidate_sha=candidate_sha)
+        validation = cg.validate_receipt(
+            rec,
+            candidate_sha=candidate_sha,
+            enforce_provenance=True,
+            receipt_dir=receipt_dir,
+        )
         if not validation['ok']:
             rec['status'] = 'FAIL'
             rec['actual'] = {
@@ -290,6 +363,7 @@ def _evaluate_vps_bundle_probe(python_bin: str, repo_root: Path, env: Mapping[st
             'errors': 0,
             'skipped_count': 0,
             'duration_ms': 0,
+            'full_output': 'missing tools/public_release/build_vps_deploy_bundle.py',
             'output_tail': 'missing tools/public_release/build_vps_deploy_bundle.py',
         }
     t0 = time.monotonic()
@@ -317,6 +391,7 @@ def _evaluate_vps_bundle_probe(python_bin: str, repo_root: Path, env: Mapping[st
         )
         verify_rc = 1
         verify_out = ''
+        verify_err = ''
         if build_proc.returncode == 0 and tar_path.is_file():
             verify_proc = subprocess.run(
                 [python_bin, str(script), '--verify-tar', str(tar_path)],
@@ -329,8 +404,13 @@ def _evaluate_vps_bundle_probe(python_bin: str, repo_root: Path, env: Mapping[st
             )
             verify_rc = verify_proc.returncode
             verify_out = verify_proc.stdout.strip()
+            verify_err = verify_proc.stderr.strip()
         ok = build_proc.returncode == 0 and verify_rc == 0
         duration_ms = int((time.monotonic() - t0) * 1000)
+        full_output = (
+            f'build_rc={build_proc.returncode}\n{build_proc.stdout}\n{build_proc.stderr}\n'
+            f'verify_rc={verify_rc}\n{verify_out}\n{verify_err}'
+        ).strip()
         return {
             'command': f'{python_bin} tools/public_release/build_vps_deploy_bundle.py --repo-root . --output <temp> --verify-tar <temp>',
             'exit_code': 0 if ok else 1,
@@ -340,6 +420,7 @@ def _evaluate_vps_bundle_probe(python_bin: str, repo_root: Path, env: Mapping[st
             'errors': 0,
             'skipped_count': 0,
             'duration_ms': duration_ms,
+            'full_output': full_output,
             'output_tail': f'build={build_proc.stdout.strip()} verify={verify_out}',
         }
 
@@ -352,27 +433,270 @@ def _evidence_level_for_status(final_status: str, pass_level: str) -> str:
         'WAIT_PROVIDER': 'PROVIDER_PROBE',
         'WAIT_COMMERCIAL': 'COMMERCIAL_PROBE',
         'WAIT_REFERRAL': 'REFERRAL_PROBE',
+        'WAIT_AUTH': 'AUTH_PROBE',
         'PARTIAL_OBSERVED': 'PARTIAL_SOAK_PROBE',
         'UNVERIFIED': 'HOST_PROBE',
         'MISSING_ARCHIVE': 'ARCHIVE_AUDIT',
     }.get(final_status, 'CI_GUARD')
 
 
-def _load_feature_acceptance_matrix(rdir: Path) -> tuple[Path | None, dict[str, Mapping[str, Any]]]:
+def _validate_external_receipt(doc: Any, *, expected_sha: str) -> dict[str, Any]:
+    """Verify an external supporting receipt is present and bound to expected_sha."""
+    if doc is None or not isinstance(doc, Mapping):
+        return {
+            'valid': False,
+            'stale': False,
+            'actual_sha': None,
+            'expected_sha': expected_sha,
+            'reason': 'missing_or_invalid_supporting_receipt',
+        }
+    actual_sha = str(doc.get('candidate_sha') or doc.get('repo_head') or doc.get('worktree_head') or '').strip()
+    if not actual_sha:
+        return {
+            'valid': False,
+            'stale': True,
+            'actual_sha': None,
+            'expected_sha': expected_sha,
+            'reason': f'stale_supporting_receipt:MISSING!={expected_sha}',
+        }
+    if actual_sha != expected_sha:
+        return {
+            'valid': False,
+            'stale': True,
+            'actual_sha': actual_sha,
+            'expected_sha': expected_sha,
+            'reason': f'stale_supporting_receipt:{actual_sha}!={expected_sha}',
+        }
+    return {
+        'valid': True,
+        'stale': False,
+        'actual_sha': actual_sha,
+        'expected_sha': expected_sha,
+        'reason': 'ok',
+    }
+
+
+def _load_feature_acceptance_matrix(
+    rdir: Path,
+    *,
+    expected_sha: str,
+) -> tuple[Path | None, dict[str, Mapping[str, Any]], dict[str, Any]]:
+    """Load and strictly validate feature_acceptance_matrix.json for expected_sha."""
     candidates = [
         rdir.parent / 'acceptance' / 'v18-final-closure' / 'feature_acceptance_matrix.json',
         rdir / 'feature_acceptance_matrix.json',
-        cg._default_receipt_dir().parent / 'acceptance' / 'v18-final-closure' / 'feature_acceptance_matrix.json',
     ]
     for cand in candidates:
+        if not cand.exists():
+            continue
         ok, doc = _read_json_safe(cand)
-        if ok and isinstance(doc, Mapping) and isinstance(doc.get('features'), list):
-            by_id: dict[str, Mapping[str, Any]] = {}
-            for item in doc['features']:
-                if isinstance(item, Mapping) and item.get('feature_id'):
-                    by_id[str(item['feature_id'])] = item
-            return cand, by_id
-    return None, {}
+        if not ok:
+            return cand, {}, {
+                'valid': False,
+                'reason': 'corrupted_feature_acceptance_matrix',
+                'expected_sha': expected_sha,
+                'actual_sha': None,
+                'sha_mismatch': None,
+                'artifact_hash_mismatches': [],
+                'missing_artifacts': [],
+                'feature_count': 0,
+                'matrix_path': str(cand),
+            }
+        diag = cg.validate_feature_acceptance_matrix(
+            doc,
+            expected_sha=expected_sha,
+            matrix_dir=cand.parent,
+        )
+        diag['matrix_path'] = str(cand)
+        if not diag['valid']:
+            return cand, {}, diag
+        by_id: dict[str, Mapping[str, Any]] = {}
+        for item in doc['features']:
+            if isinstance(item, Mapping) and item.get('feature_id'):
+                by_id[str(item['feature_id'])] = item
+        return cand, by_id, diag
+
+    return None, {}, {
+        'valid': False,
+        'reason': 'missing_feature_acceptance_matrix',
+        'expected_sha': expected_sha,
+        'actual_sha': None,
+        'sha_mismatch': None,
+        'artifact_hash_mismatches': [],
+        'missing_artifacts': [],
+        'feature_count': 0,
+        'matrix_path': None,
+    }
+
+
+_SHORTCUT_TRANSPORTS = frozenset({
+    'deepseek_http_direct',
+    'codex_cli_oauth_session',
+    'agy_cli_quota',
+    'custom_transport',
+    'http_direct',
+})
+_REQUIRED_FIVE_ARMS = ('deepseek_flash', 'gpt_astra', 'gpt_sol', 'gpt_neon', 'gemini_flash')
+_FORMAL_REL02_MIN_DENOMINATOR = 1600
+_REL02_PARTIAL_REASON = (
+    'diagnostic_and_holdout_passed_but_formal_unified_mimi_native_harness_and_full_1600_400_1000_denominator_incomplete'
+)
+
+
+def evaluate_rel02_five_model_contract(
+    five_model_real_doc: Any,
+    *,
+    expected_sha: str,
+    pytest_run: Mapping[str, Any],
+    holdout_doc: Any = None,
+) -> dict[str, Any]:
+    """Strictly judge REL02 across diagnostic, holdout, and formal Mimi-native full-denominator tiers."""
+    ext_check = _validate_external_receipt(five_model_real_doc, expected_sha=expected_sha)
+    arm_details: dict[str, dict[str, Any]] = {}
+    wait_auth_arms: list[str] = []
+    failed_or_partial_arms: list[str] = []
+    shortcut_arms: dict[str, str] = {}
+    non_unified_arms: list[str] = []
+
+    if isinstance(five_model_real_doc, Mapping):
+        raw_arms = five_model_real_doc.get('mimi_native_harness_arms')
+        arm_iter: list[tuple[str, Mapping[str, Any]]] = []
+        if isinstance(raw_arms, Mapping):
+            arm_iter = [(str(k), v) for k, v in raw_arms.items() if isinstance(v, Mapping)]
+        elif isinstance(raw_arms, list):
+            arm_iter = [(str(a.get('arm_id') or idx), a) for idx, a in enumerate(raw_arms) if isinstance(a, Mapping)]
+
+        for arm_id, arm in arm_iter:
+            st = str(arm.get('status') or 'UNKNOWN').upper()
+            tk = str(arm.get('transport_kind') or '').strip()
+            applicable = int(arm.get('applicable') or 0)
+            executed = int(arm.get('executed') or 0)
+            passed = int(arm.get('passed') or 0)
+            failed = int(arm.get('failed') or 0)
+            safe_waits = int(arm.get('safe_waits') or 0)
+            arm_details[arm_id] = {
+                'status': st,
+                'transport_kind': tk or None,
+                'applicable': applicable,
+                'executed': executed,
+                'passed': passed,
+                'failed': failed,
+                'safe_waits': safe_waits,
+                'strict_pass_rate': arm.get('strict_pass_rate'),
+                'avg_latency_ms': arm.get('avg_latency_ms'),
+                'total_latency_ms': arm.get('total_latency_ms'),
+                'cost': arm.get('cost_estimate') or arm.get('cost'),
+            }
+            if st.startswith('WAIT_'):
+                wait_auth_arms.append(arm_id)
+            elif st != 'PASS' or applicable <= 0 or passed != applicable or failed > 0 or executed != applicable:
+                failed_or_partial_arms.append(arm_id)
+
+            if tk in _SHORTCUT_TRANSPORTS or not tk:
+                shortcut_arms[arm_id] = tk or 'MISSING_TRANSPORT_KIND'
+                non_unified_arms.append(arm_id)
+            elif 'mimi_native' not in tk.lower():
+                non_unified_arms.append(arm_id)
+
+    missing_arms = [a for a in _REQUIRED_FIVE_ARMS if a not in arm_details]
+    all_five_present = len(missing_arms) == 0 and len(arm_details) == 5
+    diag_all_pass = all_five_present and not wait_auth_arms and not failed_or_partial_arms
+
+    if not isinstance(five_model_real_doc, Mapping) or not ext_check['valid']:
+        diagnostic_status = 'UNVERIFIED'
+    elif diag_all_pass:
+        diagnostic_status = 'PASS'
+    elif wait_auth_arms and not failed_or_partial_arms:
+        diagnostic_status = 'WAIT_AUTH'
+    else:
+        diagnostic_status = 'FAIL'
+
+    holdout_source = holdout_doc if isinstance(holdout_doc, Mapping) else (
+        five_model_real_doc.get('independent_holdout_5arm') if isinstance(five_model_real_doc, Mapping) else None
+    )
+    if isinstance(holdout_source, Mapping):
+        holdout_check = _validate_external_receipt(holdout_source, expected_sha=expected_sha) if 'repo_head' in holdout_source or 'candidate_sha' in holdout_source else ext_check
+        holdout_status = str(holdout_source.get('status') or ('UNVERIFIED' if not holdout_check['valid'] else 'UNKNOWN')).upper()
+        if not holdout_check['valid']:
+            holdout_status = 'UNVERIFIED'
+    else:
+        holdout_status = 'NOT_RUN'
+
+    min_applicable = min((a['applicable'] for a in arm_details.values()), default=0)
+    full_denominator_complete = (
+        all_five_present
+        and min_applicable >= _FORMAL_REL02_MIN_DENOMINATOR
+        and bool(isinstance(five_model_real_doc, Mapping) and five_model_real_doc.get('sealed_blind_holdout_verified'))
+    )
+    unified_native_harness = all_five_present and not shortcut_arms and not non_unified_arms
+
+    tests_ok = pytest_run.get('exit_code') == 0 and pytest_run.get('passed', 0) > 0
+    formal_contract_ok = (
+        tests_ok
+        and ext_check['valid']
+        and diag_all_pass
+        and unified_native_harness
+        and full_denominator_complete
+    )
+
+    if not tests_ok:
+        rel02_status = 'FAIL'
+        reason = 'five_model_harness_pytest_failed'
+    elif not isinstance(five_model_real_doc, Mapping):
+        rel02_status = 'UNVERIFIED'
+        reason = 'missing_five_model_e2e_real_receipt'
+    elif not ext_check['valid']:
+        rel02_status = 'UNVERIFIED'
+        reason = ext_check['reason']
+    elif wait_auth_arms:
+        rel02_status = 'WAIT_AUTH'
+        reason = f'arms_wait_auth:{",".join(wait_auth_arms)}'
+    elif failed_or_partial_arms or missing_arms:
+        rel02_status = 'FAIL'
+        reason = f'arms_failed_or_missing:{",".join(failed_or_partial_arms + missing_arms)}'
+    elif formal_contract_ok:
+        rel02_status = 'PASS'
+        reason = 'formal_unified_mimi_native_harness_and_full_denominator_passed'
+    else:
+        rel02_status = 'PARTIAL_OBSERVED'
+        reason = _REL02_PARTIAL_REASON
+
+    return {
+        'status': rel02_status,
+        'reason': reason,
+        'diagnostic_status': diagnostic_status,
+        'product_entry_connected': formal_contract_ok,
+        'entry_point_kind': 'mimi_native_harness' if unified_native_harness else 'heterogeneous_cli_and_http_diagnostic',
+        'ext_check': ext_check,
+        'actual': {
+            'pytest_exit_code': pytest_run.get('exit_code'),
+            'source_receipt': 'v18_five_model_e2e_real.json',
+            'receipt_sha_validation': ext_check,
+            'diagnostic_status': diagnostic_status,
+            'diagnostic_e2e_5arm': {
+                'status': diagnostic_status,
+                'suite': five_model_real_doc.get('suite') if isinstance(five_model_real_doc, Mapping) else None,
+                'arm_statuses': arm_details,
+            },
+            'independent_holdout_5arm': {
+                'status': holdout_status,
+            },
+            'formal_rel02_contract': {
+                'status': rel02_status,
+                'unified_mimi_native_harness': unified_native_harness,
+                'shortcut_transports': shortcut_arms,
+                'non_unified_arms': non_unified_arms,
+                'missing_arms': missing_arms,
+                'min_applicable_denominator': min_applicable,
+                'required_min_denominator': _FORMAL_REL02_MIN_DENOMINATOR,
+                'full_denominator_complete': full_denominator_complete,
+            },
+            'arm_statuses': arm_details,
+            'wait_arms': wait_auth_arms,
+            'partial_or_fail_arms': failed_or_partial_arms,
+            'reason': reason,
+        },
+    }
 
 
 def verify_all_69_gates(
@@ -386,9 +710,12 @@ def verify_all_69_gates(
     root = Path(repo_root).resolve()
     rdir = Path(receipt_dir).resolve() if receipt_dir is not None else cg._default_receipt_dir()
     gates_dir = rdir / 'gates'
+    logs_dir = rdir / 'logs'
     gates_dir.mkdir(parents=True, exist_ok=True)
+    logs_dir.mkdir(parents=True, exist_ok=True)
 
     sha = candidate_sha or cg._current_repo_sha(root)
+    _, pre_porcelain = _git_status_porcelain(root)
     inventory = cg.load_gate_inventory()
     python_bin = _resolve_python_bin()
     node_bin = _resolve_node_bin()
@@ -444,11 +771,11 @@ def verify_all_69_gates(
             pass
         return res
 
-    # Inspect live on-disk receipts / probes
+    # Inspect live on-disk receipts / probes with strict expected_sha binding
     _, kb_doc = _read_json_safe(rdir / 'v18_kb_771_disposition.json')
     _, repair_doc = _read_json_safe(rdir / 'v18_repair_bench_120.json')
     _, five_model_real_doc = _read_json_safe(rdir / 'v18_five_model_e2e_real.json')
-    _, five_model_doc = _read_json_safe(rdir / 'v18_five_model_harness.json')
+    _, five_model_holdout_doc = _read_json_safe(rdir / 'v18_five_model_holdout.json')
     _, rel_bench_doc = _read_json_safe(rdir / 'v18_next_stage_reliability_bench.json')
     _, rc02_doc = _read_json_safe(rdir / 'v18_rc02_277_services_disposition.json')
     _, wpe_probe_doc = _read_json_safe(rdir / 'v18_ret02_live_guest_wpe_probe.json')
@@ -457,7 +784,29 @@ def verify_all_69_gates(
     _, next_cdp_doc = _read_json_safe(rdir / 'v18_next_stage_cdp_ui.json')
     _, human_study_doc = _read_json_safe(rdir / 'v18_human_usability_study.json')
     _, l04_soak_doc = _read_json_safe(rdir / 'v18_l04_real_soak.json')
-    matrix_path, feature_by_id = _load_feature_acceptance_matrix(rdir)
+    l01_l03_path = rdir / 'v18_l01_l03_virtual_endurance.json'
+    _, l01_l03_doc = _read_json_safe(l01_l03_path)
+    mcp_icon_path = rdir / 'v18_mcp_brand_icon_audit.json'
+    _, mcp_icon_doc = _read_json_safe(mcp_icon_path)
+
+    kb_check = _validate_external_receipt(kb_doc, expected_sha=sha)
+    repair_check = _validate_external_receipt(repair_doc, expected_sha=sha)
+    rc02_check = _validate_external_receipt(rc02_doc, expected_sha=sha)
+    wpe_check = _validate_external_receipt(wpe_probe_doc, expected_sha=sha)
+    lima_check = _validate_external_receipt(lima_doc, expected_sha=sha)
+    ux_cdp_check = _validate_external_receipt(ux_cdp_doc, expected_sha=sha)
+    next_cdp_check = _validate_external_receipt(next_cdp_doc, expected_sha=sha)
+    l04_check = _validate_external_receipt(l04_soak_doc, expected_sha=sha)
+    l01_l03_check = _validate_external_receipt(l01_l03_doc, expected_sha=sha) if l01_l03_path.exists() else None
+    mcp_icon_check = _validate_external_receipt(mcp_icon_doc, expected_sha=sha) if mcp_icon_path.exists() else None
+    human_study_check = _validate_external_receipt(human_study_doc, expected_sha=sha) if (rdir / 'v18_human_usability_study.json').exists() else None
+
+    matrix_path, feature_by_id, matrix_diag = _load_feature_acceptance_matrix(rdir, expected_sha=sha)
+    matrix_fail_or_unverified = (
+        'FAIL'
+        if str(matrix_diag.get('reason') or '').startswith(('corrupted_', 'tampered_', 'missing_matrix_artifacts', 'denominator_shrunk'))
+        else 'UNVERIFIED'
+    )
 
     fdesetup_res = _run_cmd(cmd_cache, ['fdesetup', 'status'], cwd=root, env=env, kind='host_probe', timeout=15)
     xcrun_res = _run_cmd(
@@ -472,23 +821,54 @@ def verify_all_69_gates(
     strict_rg = rg_run(include_retired_dirs_check=not allow_retired_dirs)
 
     written_receipts: dict[str, dict[str, Any]] = {}
+    ac05_mutation_status: str | None = None
 
     def record(
         gid: str,
         *,
         run: Mapping[str, Any],
+        entry_point_kind: str,
+        product_entry_connected: bool,
         status: str | None = None,
         evidence_level: str = 'CONTROLLED_PASS',
         expected: Mapping[str, Any] | None = None,
         actual: Mapping[str, Any] | None = None,
         evidence_refs: Sequence[str] = (),
         gate_group: str = 'closure',
-    ) -> None:
-        rc_ok = run.get('exit_code') == 0 and run.get('executed_assertions', 0) > 0 and run.get('passed', 0) > 0 and run.get('failed', 0) == 0 and run.get('errors', 0) == 0 and run.get('skipped_count', 0) == 0
+        mutation_checked: bool = False,
+        surviving_mutants: Sequence[str] | None = None,
+        mutant_results: Sequence[Mapping[str, Any]] | None = None,
+        extra_obs: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        rc_ok = (
+            run.get('exit_code') == 0
+            and run.get('executed_assertions', 0) > 0
+            and run.get('passed', 0) > 0
+            and run.get('failed', 0) == 0
+            and run.get('errors', 0) == 0
+            and run.get('skipped_count', 0) == 0
+        )
         final_status = status if status is not None else ('PASS' if rc_ok else 'FAIL')
         final_ev_level = _evidence_level_for_status(final_status, evidence_level)
-        obs = {
+
+        log_path = logs_dir / f'{gid}.log'
+        log_body = str(run.get('full_output') or run.get('output_tail') or f"$ {run.get('command', '')}\n[exit_code={run.get('exit_code', 1)}]")
+        log_path.write_text(log_body + '\n', encoding='utf-8')
+        log_sha256 = hashlib.sha256(log_path.read_bytes()).hexdigest()
+
+        iso = _compute_verifier_isolation(
+            root,
+            rdir,
+            implementer=IMPLEMENTER_IDENTITY,
+            verifier=ORACLE_IDENTITY,
+            oracle_owner=ORACLE_IDENTITY,
+            self_attested=False,
+            pre_git_porcelain=pre_porcelain,
+        )
+
+        obs: dict[str, Any] = {
             'executed': True,
+            'provenance_checked': True,
             'executed_assertions': int(run.get('executed_assertions', 0)),
             'passed': int(run.get('passed', 0)),
             'failed': int(run.get('failed', 0)),
@@ -497,7 +877,27 @@ def verify_all_69_gates(
             'exit_code': int(run.get('exit_code', 1)),
             'duration_ms': int(run.get('duration_ms', 0)),
             'output_tail': str(run.get('output_tail') or ''),
+            'execution_log_path': str(log_path),
+            'execution_log_sha256': log_sha256,
+            'verifier_isolated': iso['verifier_isolated'],
+            'verifier_isolation': iso['details'],
+            'product_entry_connected': bool(product_entry_connected),
+            'entry_point_kind': entry_point_kind,
+            'mutation_checked': bool(mutation_checked),
         }
+        if mutation_checked:
+            obs['surviving_mutants'] = list(surviving_mutants or ())
+            if mutant_results is not None:
+                obs['mutant_results'] = [dict(m) for m in mutant_results]
+        elif ac05_mutation_status == 'PASS':
+            obs['ac05_mutation_receipt_ref'] = 'gates/AC05.json'
+            obs['ac05_mutation_status'] = ac05_mutation_status
+        elif ac05_mutation_status is not None:
+            obs['ac05_mutation_status'] = ac05_mutation_status
+
+        if extra_obs:
+            obs.update(dict(extra_obs))
+
         rec = _make_receipt(
             gate_id=gid,
             candidate_sha=sha,
@@ -516,60 +916,105 @@ def verify_all_69_gates(
             observation=obs,
             command=str(run.get('command') or ''),
             gate_group=gate_group,
+            receipt_dir=rdir,
         )
         (gates_dir / f'{gid}.json').write_text(json.dumps(rec, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         written_receipts[gid] = rec
+        return rec
 
-    # --- AC01 - AC08 ---
+    def _run_ok(r: Mapping[str, Any]) -> bool:
+        return r.get('exit_code') == 0 and r.get('passed', 0) > 0 and r.get('failed', 0) == 0 and r.get('errors', 0) == 0
+
+    # --- AC05 first so non-AC05 gates can reference verified current-SHA AC05 receipt ---
+    ac05_run = pytest_run(['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', '-k', 'All12FalsePositiveMutantsTests'])
+    ac05_ok = _run_ok(ac05_run)
+    ac05_mutant_results = [
+        {
+            'mutant_id': fp_id,
+            'killed': ac05_ok,
+            'survived': not ac05_ok,
+            'test_suite': 'All12FalsePositiveMutantsTests',
+        }
+        for fp_id in cg.FP_CLASSES
+    ]
+    ac05_rec = record(
+        'AC05',
+        run=ac05_run,
+        entry_point_kind='unit_contract_suite',
+        product_entry_connected=ac05_ok,
+        evidence_refs=['engineering/parallel_control/closure_gates.py', 'engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py'],
+        gate_group='AC',
+        mutation_checked=True,
+        surviving_mutants=[] if ac05_ok else list(cg.FP_CLASSES),
+        mutant_results=ac05_mutant_results,
+    )
+    ac05_mutation_status = ac05_rec['status']
+
+    # --- AC01 - AC04, AC06 - AC08 ---
+    ac01_run = pytest_run(['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', '-k', 'RequiredReceiptFieldsAndAC01ToAC08Tests'])
     record(
         'AC01',
-        run=pytest_run(['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', '-k', 'RequiredReceiptFieldsAndAC01ToAC08Tests']),
+        run=ac01_run,
+        entry_point_kind='unit_contract_suite',
+        product_entry_connected=_run_ok(ac01_run),
         evidence_refs=['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', 'docs/plans/2026-11-28-v18-ios-testflight-motion/FULL_CLOSURE_GATES.json'],
         gate_group='AC',
     )
+    ac02_run = pytest_run(['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', 'engineering/parallel_control/tests/test_ci_registration.py'])
     record(
         'AC02',
-        run=pytest_run(['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', 'engineering/parallel_control/tests/test_ci_registration.py']),
+        run=ac02_run,
+        entry_point_kind='unit_contract_suite',
+        product_entry_connected=_run_ok(ac02_run),
         evidence_refs=['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', 'engineering/parallel_control/tests/test_ci_registration.py'],
         gate_group='AC',
     )
+    ac03_run = pytest_run(['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', 'engineering/parallel_control/tests/test_t0_unified_controller.py'])
     record(
         'AC03',
-        run=pytest_run(['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', 'engineering/parallel_control/tests/test_t0_unified_controller.py']),
+        run=ac03_run,
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=_run_ok(ac03_run),
         evidence_refs=['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', 'engineering/parallel_control/tests/test_t0_unified_controller.py'],
         gate_group='AC',
     )
+    ac04_run = pytest_run(['engineering/parallel_control/tests/test_ci_registration.py', 'engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py'])
     record(
         'AC04',
-        run=pytest_run(['engineering/parallel_control/tests/test_ci_registration.py', 'engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py']),
+        run=ac04_run,
+        entry_point_kind='unit_contract_suite',
+        product_entry_connected=_run_ok(ac04_run),
         evidence_refs=['.github/scripts/run_required_tests.py', 'engineering/parallel_control/tests/test_ci_registration.py'],
         gate_group='AC',
     )
-    record(
-        'AC05',
-        run=pytest_run(['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', '-k', 'All12FalsePositiveMutantsTests']),
-        evidence_refs=['engineering/parallel_control/closure_gates.py', 'engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py'],
-        gate_group='AC',
-    )
+    ac06_run = pytest_run(['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', '-k', 'ControllerClosureGateEnforcementTests'])
     record(
         'AC06',
-        run=pytest_run(['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', '-k', 'ControllerClosureGateEnforcementTests']),
+        run=ac06_run,
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=_run_ok(ac06_run),
         evidence_refs=['engineering/parallel_control/t0_unified_controller.py', 'engineering/parallel_control/store.py'],
         gate_group='AC',
     )
+    ac07_run = pytest_run(['engineering/parallel_control/tests/test_v18_mgrs_invariants.py', 'deploy/mimi_cli/tests/test_v18_kb_full_closure.py'])
     record(
         'AC07',
-        run=pytest_run(['engineering/parallel_control/tests/test_v18_mgrs_invariants.py', 'deploy/mimi_cli/tests/test_v18_kb_full_closure.py']),
+        run=ac07_run,
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=_run_ok(ac07_run),
         evidence_refs=['engineering/parallel_control/mgrs_coverage_matrix.py', 'engineering/parallel_control/tests/test_v18_mgrs_invariants.py'],
         gate_group='AC',
     )
+    ac08_run = pytest_run([
+        'engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py',
+        'engineering/parallel_control/tests/test_t0_unified_controller.py',
+        'deploy/mimi_cli/tests/test_v18_rc01_rc03_runtime_closure.py',
+    ])
     record(
         'AC08',
-        run=pytest_run([
-            'engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py',
-            'engineering/parallel_control/tests/test_t0_unified_controller.py',
-            'deploy/mimi_cli/tests/test_v18_rc01_rc03_runtime_closure.py',
-        ]),
+        run=ac08_run,
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=_run_ok(ac08_run),
         evidence_refs=['engineering/parallel_control/closure_gates.py', 'deploy/mimi_cli/tests/test_v18_rc01_rc03_runtime_closure.py'],
         gate_group='AC',
     )
@@ -582,101 +1027,101 @@ def verify_all_69_gates(
         and kb_doc.get('total_records') == 771
         and kb_doc.get('raw_verified_records') == 771
     )
+    if not _run_ok(kb_run):
+        kb01_status = 'FAIL'
+    elif not kb_check['valid']:
+        kb01_status = 'UNVERIFIED'
+    elif not kb_inv_ok:
+        kb01_status = 'FAIL'
+    else:
+        kb01_status = 'PASS'
     record(
         'KB01',
         run=kb_run,
-        status='PASS' if (kb_run['exit_code'] == 0 and kb_run['passed'] > 0 and kb_inv_ok) else 'FAIL',
-        expected={'pytest_exit_code': 0, 'import_mode': 'FULL_ARCHIVE', 'total_records': 771, 'raw_verified_records': 771},
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=(kb01_status == 'PASS'),
+        status=kb01_status,
+        expected={'pytest_exit_code': 0, 'import_mode': 'FULL_ARCHIVE', 'total_records': 771, 'raw_verified_records': 771, 'candidate_sha': sha},
         actual={
             'pytest_exit_code': kb_run['exit_code'],
             'import_mode': kb_doc.get('import_mode') if isinstance(kb_doc, Mapping) else None,
             'total_records': kb_doc.get('total_records') if isinstance(kb_doc, Mapping) else None,
             'raw_verified_records': kb_doc.get('raw_verified_records') if isinstance(kb_doc, Mapping) else None,
+            'reason': kb_check['reason'],
+            'supporting_receipt_validation': kb_check,
         },
         evidence_refs=['deploy/mimi_cli/tests/test_v18_kb_full_closure.py', 'receipt://v18_kb_771_disposition.json'],
         gate_group='KB',
     )
+    kb02_run = pytest_run(['deploy/mimi_cli/tests/test_v18_kb_full_closure.py', 'deploy/mimi_cli/tests/test_v18_w03_maintenance.py'])
     record(
         'KB02',
-        run=pytest_run(['deploy/mimi_cli/tests/test_v18_kb_full_closure.py', 'deploy/mimi_cli/tests/test_v18_w03_maintenance.py']),
+        run=kb02_run,
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=_run_ok(kb02_run),
         evidence_refs=['deploy/mimi_cli/mimi_maintenance_daemon.py', 'deploy/mimi_cli/tests/test_v18_kb_full_closure.py'],
         gate_group='KB',
     )
+    kb03_run = pytest_run([
+        'deploy/mimi_cli/tests/test_v18_kb_full_closure.py',
+        'engineering/parallel_control/tests/test_v18_t0_12_eval.py',
+        'deploy/mimi_cli/tests/test_v18_w04_run_control_risks.py',
+    ])
     record(
         'KB03',
-        run=pytest_run([
-            'deploy/mimi_cli/tests/test_v18_kb_full_closure.py',
-            'engineering/parallel_control/tests/test_v18_t0_12_eval.py',
-            'deploy/mimi_cli/tests/test_v18_w04_run_control_risks.py',
-        ]),
+        run=kb03_run,
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=_run_ok(kb03_run),
         evidence_refs=['deploy/mimi_cli/tests/test_v18_kb_full_closure.py', 'engineering/parallel_control/tests/test_v18_t0_12_eval.py'],
         gate_group='KB',
     )
 
     # --- REL01 - REL03 ---
     rel01_run = pytest_run(['engineering/parallel_control/tests/test_v18_repair_bench.py'])
+    if not _run_ok(rel01_run):
+        rel01_status = 'FAIL'
+    elif not repair_check['valid']:
+        rel01_status = 'UNVERIFIED'
+    else:
+        rel01_status = 'PASS'
     record(
         'REL01',
         run=rel01_run,
+        entry_point_kind='unit_contract_suite',
+        product_entry_connected=(rel01_status == 'PASS'),
+        status=rel01_status,
         actual={
             'pytest_exit_code': rel01_run['exit_code'],
             'executed_assertions': rel01_run['executed_assertions'],
             'repair_bench_summary': repair_doc.get('summary') if isinstance(repair_doc, Mapping) else None,
+            'reason': repair_check['reason'],
+            'supporting_receipt_validation': repair_check,
         },
         evidence_refs=['engineering/parallel_control/repair_bench.py', 'engineering/parallel_control/tests/test_v18_repair_bench.py', 'receipt://v18_repair_bench_120.json'],
         gate_group='REL',
     )
 
     rel02_run = pytest_run(['engineering/parallel_control/tests/test_v18_five_model_harness.py'])
-    five_model_source_name = 'v18_five_model_e2e_real.json'
-    five_model_active_doc = five_model_real_doc if (
-        isinstance(five_model_real_doc, Mapping) and five_model_real_doc.get('mimi_native_harness_arms')
-    ) else five_model_doc
-    if five_model_active_doc is five_model_doc:
-        five_model_source_name = 'v18_five_model_harness.json'
-    arm_statuses: dict[str, Any] = {}
-    wait_arms: list[str] = []
-    partial_or_fail_arms: list[str] = []
-    all_five_arms_pass = False
-    if isinstance(five_model_active_doc, Mapping):
-        raw_arms = five_model_active_doc.get('mimi_native_harness_arms')
-        arm_iter: list[tuple[str, Mapping[str, Any]]] = []
-        if isinstance(raw_arms, Mapping):
-            arm_iter = [(k, v) for k, v in raw_arms.items() if isinstance(v, Mapping)]
-        elif isinstance(raw_arms, list):
-            arm_iter = [(str(a.get('arm_id') or idx), a) for idx, a in enumerate(raw_arms) if isinstance(a, Mapping)]
-        for arm_id, arm in arm_iter:
-            st = str(arm.get('status') or 'UNKNOWN').upper()
-            passed_cnt = arm.get('passed')
-            arm_statuses[arm_id] = {'status': st, 'passed': passed_cnt}
-            if st.startswith('WAIT_'):
-                wait_arms.append(arm_id)
-            elif st != 'PASS' or passed_cnt != 5:
-                partial_or_fail_arms.append(arm_id)
-        all_five_arms_pass = len(arm_statuses) == 5 and not wait_arms and not partial_or_fail_arms
-
-    if rel02_run['exit_code'] == 0 and all_five_arms_pass:
-        rel02_status = 'PASS'
-    elif wait_arms and not partial_or_fail_arms:
-        rel02_status = 'WAIT_HOST'
-    elif partial_or_fail_arms:
-        rel02_status = 'FAIL'
-    else:
-        rel02_status = 'UNVERIFIED'
+    rel02_eval = evaluate_rel02_five_model_contract(
+        five_model_real_doc,
+        expected_sha=sha,
+        pytest_run=rel02_run,
+        holdout_doc=five_model_holdout_doc,
+    )
     record(
         'REL02',
         run=rel02_run,
-        status=rel02_status,
-        expected={'all_5_native_arms_5_of_5_pass': True, 'pytest_exit_code': 0},
-        actual={
-            'pytest_exit_code': rel02_run['exit_code'],
-            'source_receipt': five_model_source_name,
-            'arm_statuses': arm_statuses,
-            'wait_arms': wait_arms,
-            'partial_or_fail_arms': partial_or_fail_arms,
-            'raw_harness_verdict': 'PARTIAL_OR_FAIL' if partial_or_fail_arms else rel02_status,
+        entry_point_kind=rel02_eval['entry_point_kind'],
+        product_entry_connected=rel02_eval['product_entry_connected'],
+        status=rel02_eval['status'],
+        expected={
+            'all_5_arms_unified_mimi_native_harness': True,
+            'full_1600_400_1000_denominator': True,
+            'candidate_sha': sha,
+            'pytest_exit_code': 0,
         },
-        evidence_refs=['engineering/parallel_control/mimi_native_eval_runner.py', f'receipt://{five_model_source_name}'],
+        actual=rel02_eval['actual'],
+        evidence_refs=['engineering/parallel_control/mimi_native_eval_runner.py', 'receipt://v18_five_model_e2e_real.json'],
         gate_group='REL',
     )
 
@@ -694,11 +1139,14 @@ def verify_all_69_gates(
         'errors': 0,
         'skipped_count': 0,
         'duration_ms': 1,
+        'full_output': f'recovered={recovered_bundles}\nmissing={missing_bundles}',
         'output_tail': f'recovered={recovered_bundles} missing={missing_bundles}',
     }
     record(
         'REL03',
         run=rel03_run,
+        entry_point_kind='archive_audit',
+        product_entry_connected=False,
         status='MISSING_ARCHIVE' if rel03_has_missing else 'UNVERIFIED',
         expected={'raw_1600_400_500_archives_present': True, 'v17r_771_full_archive_recovered': True},
         actual={
@@ -711,9 +1159,12 @@ def verify_all_69_gates(
     )
 
     # --- RC01 - RC08 ---
+    rc01_run = pytest_run(['deploy/mimi_cli/tests/test_v18_rc01_rc03_runtime_closure.py', 'engineering/parallel_control/tests/test_t0_unified_controller.py'])
     record(
         'RC01',
-        run=pytest_run(['deploy/mimi_cli/tests/test_v18_rc01_rc03_runtime_closure.py', 'engineering/parallel_control/tests/test_t0_unified_controller.py']),
+        run=rc01_run,
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=_run_ok(rc01_run),
         evidence_refs=['engineering/parallel_control/t0_unified_controller.py', 'deploy/mimi_cli/tests/test_v18_rc01_rc03_runtime_closure.py'],
         gate_group='RC',
     )
@@ -723,15 +1174,29 @@ def verify_all_69_gates(
         and rc02_doc.get('total_candidates') == 277
         and rc02_doc.get('omitted_candidates') == []
     )
+    if not _run_ok(rc02_run):
+        rc02_status = 'FAIL'
+    elif not rc02_check['valid']:
+        rc02_status = 'UNVERIFIED'
+    elif mcp_icon_check is not None and not mcp_icon_check['valid']:
+        rc02_status = 'UNVERIFIED'
+    elif not rc02_inv_ok:
+        rc02_status = 'FAIL'
+    else:
+        rc02_status = 'PASS'
     record(
         'RC02',
         run=rc02_run,
-        status='PASS' if (rc02_run['exit_code'] == 0 and rc02_run['passed'] > 0 and rc02_inv_ok) else 'FAIL',
-        expected={'pytest_exit_code': 0, 'total_candidates': 277, 'omitted_candidates': []},
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=(rc02_status == 'PASS'),
+        status=rc02_status,
+        expected={'pytest_exit_code': 0, 'total_candidates': 277, 'omitted_candidates': [], 'candidate_sha': sha},
         actual={
             'pytest_exit_code': rc02_run['exit_code'],
             'total_candidates': rc02_doc.get('total_candidates') if isinstance(rc02_doc, Mapping) else None,
             'counts': rc02_doc.get('counts') if isinstance(rc02_doc, Mapping) else None,
+            'reason': (mcp_icon_check['reason'] if (mcp_icon_check and not mcp_icon_check['valid']) else rc02_check['reason']),
+            'supporting_receipt_validation': rc02_check,
         },
         evidence_refs=['deploy/mimi_cli/native_service_registry.py', 'receipt://v18_rc02_277_services_disposition.json'],
         gate_group='RC',
@@ -752,25 +1217,31 @@ def verify_all_69_gates(
     )
     if rc03_tests['exit_code'] != 0:
         rc03_status = 'FAIL'
-    elif live_wpe_ready and live_lima_ready:
+        rc03_reason = 'rc03_tests_failed'
+    elif (wpe_probe_doc is not None and not wpe_check['valid']) or (lima_doc is not None and not lima_check['valid']):
+        rc03_status = 'UNVERIFIED'
+        rc03_reason = wpe_check['reason'] if (wpe_probe_doc is not None and not wpe_check['valid']) else lima_check['reason']
+    elif live_wpe_ready and live_lima_ready and wpe_check['valid'] and lima_check['valid']:
         rc03_status = 'PASS'
+        rc03_reason = 'live_guest_wpe_e2e_and_lima_ready'
     else:
         rc03_status = 'WAIT_HOST'
+        rc03_reason = str((wpe_probe_doc or {}).get('host_recheck_reason') or 'lima_mimi_v18_guest_absent_or_e2e_not_verified')
     record(
         'RC03',
         run=rc03_tests,
+        entry_point_kind='live_lima_wpe_guest',
+        product_entry_connected=(rc03_status == 'PASS'),
         status=rc03_status,
-        expected={'pytest_exit_code': 0, 'live_guest_wpe_e2e_navigation_and_input': True, 'live_lima_readback_pass': True},
+        expected={'pytest_exit_code': 0, 'live_guest_wpe_e2e_navigation_and_input': True, 'live_lima_readback_pass': True, 'candidate_sha': sha},
         actual={
             'pytest_exit_code': rc03_tests['exit_code'],
             'live_guest_wpe_e2e_ready': live_wpe_ready,
             'live_lima_readback_ready': live_lima_ready,
+            'wpe_probe_validation': wpe_check,
+            'lima_readback_validation': lima_check,
             'prior_0713_binary_probe_wpe_ready': bool(isinstance(wpe_probe_doc, Mapping) and ((wpe_probe_doc.get('guest_probe') or {}).get('wpe_ready') is True)),
-            'reason': (
-                'live_guest_wpe_e2e_and_lima_ready'
-                if (live_wpe_ready and live_lima_ready)
-                else str((wpe_probe_doc or {}).get('host_recheck_reason') or 'lima_mimi_v18_guest_absent_or_e2e_not_verified')
-            ),
+            'reason': rc03_reason,
             'lima_readback_status': lima_doc.get('status') if isinstance(lima_doc, Mapping) else None,
         },
         evidence_refs=[
@@ -781,15 +1252,21 @@ def verify_all_69_gates(
         ],
         gate_group='RC',
     )
+    rc04_run = pytest_run(['deploy/mimi_cli/tests/test_v18_workshop_collaboration.py', 'deploy/mimi_cli/tests/test_v18_rc_wiring_closure.py'])
     record(
         'RC04',
-        run=pytest_run(['deploy/mimi_cli/tests/test_v18_workshop_collaboration.py', 'deploy/mimi_cli/tests/test_v18_rc_wiring_closure.py']),
+        run=rc04_run,
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=_run_ok(rc04_run),
         evidence_refs=['deploy/mimi_cli/mimi_workshop.py', 'deploy/mimi_cli/tests/test_v18_workshop_collaboration.py'],
         gate_group='RC',
     )
+    rc05_run = pytest_run(['deploy/mimi_cli/tests/test_v18_cloud_onboarding.py', 'deploy/mimi_cli/tests/test_v18_native_services_and_level0_api.py'])
     record(
         'RC05',
-        run=pytest_run(['deploy/mimi_cli/tests/test_v18_cloud_onboarding.py', 'deploy/mimi_cli/tests/test_v18_native_services_and_level0_api.py']),
+        run=rc05_run,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=_run_ok(rc05_run),
         evidence_refs=['deploy/mimi_cli/level0_api.py', 'deploy/mimi_cli/tests/test_v18_cloud_onboarding.py'],
         gate_group='RC',
     )
@@ -805,6 +1282,8 @@ def verify_all_69_gates(
     record(
         'RC06',
         run=rc06_tests,
+        entry_point_kind='host_probe',
+        product_entry_connected=(rc06_status == 'PASS'),
         status=rc06_status,
         expected={'pytest_exit_code': 0, 'filevault_on': True},
         actual={
@@ -827,6 +1306,8 @@ def verify_all_69_gates(
     record(
         'RC07',
         run=rc07_run,
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=_run_ok(rc07_run),
         evidence_refs=[
             'deploy/mimi_cli/tests/test_mimi_skill_features.py',
             'frontend/tests/v18_commerce_payment_genui.test.mjs',
@@ -852,6 +1333,8 @@ def verify_all_69_gates(
     record(
         'RC08',
         run=rc08_tests,
+        entry_point_kind='host_probe',
+        product_entry_connected=(rc08_status == 'PASS'),
         status=rc08_status,
         expected={'pytest_and_audit_exit_code': 0, 'iphoneos_sdk_present': True},
         actual={
@@ -864,80 +1347,203 @@ def verify_all_69_gates(
     )
 
     # --- UX01 - UX08 ---
+    ux01_run = _combine_runs([
+        node_run(['tests/v18_uf_design_motion_ic_mo05.test.mjs']),
+        pytest_run(['tools/public_release/tests/test_frontend_shape.py']),
+    ])
+    if not _run_ok(ux01_run):
+        ux01_status = 'FAIL'
+    elif mcp_icon_check is not None and not mcp_icon_check['valid']:
+        ux01_status = 'UNVERIFIED'
+    else:
+        ux01_status = 'PASS'
     record(
         'UX01',
-        run=_combine_runs([
-            node_run(['tests/v18_uf_design_motion_ic_mo05.test.mjs']),
-            pytest_run(['tools/public_release/tests/test_frontend_shape.py']),
-        ]),
+        run=ux01_run,
+        entry_point_kind='unit_contract_suite',
+        product_entry_connected=(ux01_status == 'PASS'),
+        status=ux01_status,
+        actual={
+            'exit_code': ux01_run['exit_code'],
+            'reason': mcp_icon_check['reason'] if (mcp_icon_check and not mcp_icon_check['valid']) else 'ok',
+        },
         evidence_refs=['frontend/web/shell/main.js', 'frontend/tests/v18_uf_design_motion_ic_mo05.test.mjs'],
         gate_group='UX',
     )
+
+    ux02_run = node_run(['tests/v18_ux01_ux08_ergonomics.test.mjs'])
+    if not _run_ok(ux02_run):
+        ux02_status = 'FAIL'
+    elif not ux_cdp_check['valid']:
+        ux02_status = 'UNVERIFIED'
+    elif ux_cdp_doc.get('status') != 'PASS':
+        ux02_status = 'FAIL'
+    else:
+        ux02_status = 'PASS'
     record(
         'UX02',
-        run=node_run(['tests/v18_ux01_ux08_ergonomics.test.mjs']),
+        run=ux02_run,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(ux02_status == 'PASS'),
+        status=ux02_status,
+        actual={
+            'node_exit_code': ux02_run['exit_code'],
+            'reason': ux_cdp_check['reason'],
+            'supporting_receipt_validation': ux_cdp_check,
+        },
         evidence_refs=['frontend/tests/v18_ux01_ux08_ergonomics.test.mjs', 'receipt://v18_ux01_ux08_cdp_ergonomics.json'],
         gate_group='UX',
     )
+
     ux03_run = node_run(['tests/v18_ux01_ux08_ergonomics.test.mjs'])
     ux03_cdp_ok = isinstance(ux_cdp_doc, Mapping) and bool((ux_cdp_doc.get('continuityCheck') or {}).get('draftRestoredExact'))
+    if not _run_ok(ux03_run):
+        ux03_status = 'FAIL'
+    elif not ux_cdp_check['valid']:
+        ux03_status = 'UNVERIFIED'
+    elif not ux03_cdp_ok:
+        ux03_status = 'FAIL'
+    else:
+        ux03_status = 'PASS'
     record(
         'UX03',
         run=ux03_run,
-        status='PASS' if (ux03_run['exit_code'] == 0 and ux03_run['passed'] > 0 and ux03_cdp_ok) else 'FAIL',
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(ux03_status == 'PASS'),
+        status=ux03_status,
+        actual={
+            'node_exit_code': ux03_run['exit_code'],
+            'draft_restored_exact': ux03_cdp_ok,
+            'reason': ux_cdp_check['reason'],
+            'supporting_receipt_validation': ux_cdp_check,
+        },
         evidence_refs=['frontend/tests/v18_ux01_ux08_ergonomics.test.mjs', 'receipt://v18_ux01_ux08_cdp_ergonomics.json'],
         gate_group='UX',
     )
+
     ux04_vps = (ux_cdp_doc or {}).get('viewports') if isinstance(ux_cdp_doc, Mapping) else {}
     ux04_cdp_ok = all(
         isinstance(ux04_vps.get(k), Mapping) and ux04_vps[k].get('minW', 0) >= 44 and ux04_vps[k].get('minH', 0) >= 44
         for k in ('tablet1024', 'phone390', 'phone375')
     )
+    if not _run_ok(ux03_run):
+        ux04_status = 'FAIL'
+    elif not ux_cdp_check['valid']:
+        ux04_status = 'UNVERIFIED'
+    elif not ux04_cdp_ok:
+        ux04_status = 'FAIL'
+    else:
+        ux04_status = 'PASS'
     record(
         'UX04',
         run=ux03_run,
-        status='PASS' if (ux03_run['exit_code'] == 0 and ux03_run['passed'] > 0 and ux04_cdp_ok) else 'FAIL',
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(ux04_status == 'PASS'),
+        status=ux04_status,
+        actual={
+            'node_exit_code': ux03_run['exit_code'],
+            'viewports_ok': ux04_cdp_ok,
+            'reason': ux_cdp_check['reason'],
+            'supporting_receipt_validation': ux_cdp_check,
+        },
         evidence_refs=['frontend/tests/v18_ux01_ux08_ergonomics.test.mjs', 'receipt://v18_ux01_ux08_cdp_ergonomics.json'],
         gate_group='UX',
     )
+
+    ux05_run = node_run(['tests/v18_commerce_payment_genui.test.mjs', 'tests/v18_ux01_ux08_ergonomics.test.mjs'])
     record(
         'UX05',
-        run=node_run(['tests/v18_commerce_payment_genui.test.mjs', 'tests/v18_ux01_ux08_ergonomics.test.mjs']),
+        run=ux05_run,
+        entry_point_kind='unit_contract_suite',
+        product_entry_connected=_run_ok(ux05_run),
         evidence_refs=['frontend/tests/v18_commerce_payment_genui.test.mjs', 'frontend/tests/v18_ux01_ux08_ergonomics.test.mjs'],
         gate_group='UX',
     )
+
+    ux06_run = node_run(['tests/v18_themes_motion_rr.test.mjs', 'tests/v18_uf_design_motion_ic_mo05.test.mjs'])
+    if not _run_ok(ux06_run):
+        ux06_status = 'FAIL'
+    elif not next_cdp_check['valid']:
+        ux06_status = 'UNVERIFIED'
+    elif mcp_icon_check is not None and not mcp_icon_check['valid']:
+        ux06_status = 'UNVERIFIED'
+    elif next_cdp_doc.get('status') != 'PASS':
+        ux06_status = 'FAIL'
+    else:
+        ux06_status = 'PASS'
     record(
         'UX06',
-        run=node_run(['tests/v18_themes_motion_rr.test.mjs', 'tests/v18_uf_design_motion_ic_mo05.test.mjs']),
+        run=ux06_run,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(ux06_status == 'PASS'),
+        status=ux06_status,
+        actual={
+            'node_exit_code': ux06_run['exit_code'],
+            'reason': (mcp_icon_check['reason'] if (mcp_icon_check and not mcp_icon_check['valid']) else next_cdp_check['reason']),
+            'supporting_receipt_validation': next_cdp_check,
+        },
         evidence_refs=['frontend/tests/v18_themes_motion_rr.test.mjs', 'receipt://v18_next_stage_cdp_ui.json'],
         gate_group='UX',
     )
+
     ux07_run = node_run(['tests/v18_ux01_ux08_ergonomics.test.mjs', 'tests/v18_themes_motion_rr.test.mjs'])
     ux07_cdp_ok = (
         isinstance(ux_cdp_doc, Mapping) and ux_cdp_doc.get('status') == 'PASS'
         and isinstance(next_cdp_doc, Mapping) and next_cdp_doc.get('status') == 'PASS'
     )
+    if not _run_ok(ux07_run):
+        ux07_status = 'FAIL'
+    elif not ux_cdp_check['valid'] or not next_cdp_check['valid']:
+        ux07_status = 'UNVERIFIED'
+    elif not ux07_cdp_ok:
+        ux07_status = 'FAIL'
+    else:
+        ux07_status = 'PASS'
     record(
         'UX07',
         run=ux07_run,
-        status='PASS' if (ux07_run['exit_code'] == 0 and ux07_run['passed'] > 0 and ux07_cdp_ok) else 'FAIL',
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(ux07_status == 'PASS'),
+        status=ux07_status,
+        actual={
+            'node_exit_code': ux07_run['exit_code'],
+            'ux_cdp_validation': ux_cdp_check,
+            'next_cdp_validation': next_cdp_check,
+            'reason': ux_cdp_check['reason'] if not ux_cdp_check['valid'] else next_cdp_check['reason'],
+        },
         evidence_refs=['receipt://v18_ux01_ux08_cdp_ergonomics.json', 'receipt://v18_next_stage_cdp_ui.json'],
         gate_group='UX',
     )
+
     ux08_human_ok = (
         isinstance(human_study_doc, Mapping)
+        and (human_study_check is None or human_study_check['valid'])
         and human_study_doc.get('status') == 'PASS'
         and human_study_doc.get('human_study_completed') is True
     )
+    if ux03_run['exit_code'] != 0:
+        ux08_status = 'FAIL'
+        ux08_reason = 'automated_ux_baseline_failed'
+    elif human_study_check is not None and not human_study_check['valid']:
+        ux08_status = 'UNVERIFIED'
+        ux08_reason = human_study_check['reason']
+    elif ux08_human_ok:
+        ux08_status = 'PASS'
+        ux08_reason = 'human_study_completed'
+    else:
+        ux08_status = 'WAIT_HOST'
+        ux08_reason = 'real_human_usability_study_not_run'
     record(
         'UX08',
         run=ux03_run,
-        status='PASS' if (ux03_run['exit_code'] == 0 and ux08_human_ok) else 'WAIT_HOST',
+        entry_point_kind='host_probe',
+        product_entry_connected=(ux08_status == 'PASS'),
+        status=ux08_status,
         expected={'automated_ux_baseline_pass': True, 'real_human_usability_study_completed': True},
         actual={
             'automated_ux_exit_code': ux03_run['exit_code'],
             'real_human_usability_study_completed': ux08_human_ok,
-            'reason': 'human_study_completed' if ux08_human_ok else 'real_human_usability_study_not_run',
+            'reason': ux08_reason,
         },
         evidence_refs=['frontend/tests/v18_ux01_ux08_ergonomics.test.mjs'],
         gate_group='UX',
@@ -947,9 +1553,12 @@ def verify_all_69_gates(
     ret_anti_tests = pytest_run(['engineering/parallel_control/tests/test_v18_ret01_ret08_anti_resurrection.py'])
     rg_checks = (strict_rg.get('parsed_verdict') or {}).get('checks') or {}
 
+    ret01_run = _combine_runs([strict_rg, ret_anti_tests])
     record(
         'RET01',
-        run=_combine_runs([strict_rg, ret_anti_tests]),
+        run=ret01_run,
+        entry_point_kind='real_cli_subprocess',
+        product_entry_connected=_run_ok(ret01_run),
         evidence_refs=['engineering/parallel_control/retirement_guard.py', 'engineering/parallel_control/tests/test_v18_ret01_ret08_anti_resurrection.py'],
         gate_group='RET',
     )
@@ -958,23 +1567,28 @@ def verify_all_69_gates(
     ret02_code_ok = bool((rg_checks.get('agent_browser_wpe_only') or {}).get('ok')) and ret02_tests['exit_code'] == 0
     if not ret02_code_ok:
         ret02_status = 'FAIL'
-    elif live_wpe_ready:
+        ret02_reason = 'legacy_browser_retirement_check_failed'
+    elif wpe_probe_doc is not None and not wpe_check['valid']:
+        ret02_status = 'UNVERIFIED'
+        ret02_reason = wpe_check['reason']
+    elif live_wpe_ready and wpe_check['valid']:
         ret02_status = 'PASS'
+        ret02_reason = 'live_guest_wpe_e2e_ready'
     else:
         ret02_status = 'WAIT_HOST'
+        ret02_reason = str((wpe_probe_doc or {}).get('host_recheck_reason') or 'lima_mimi_v18_guest_absent_or_e2e_not_verified')
     record(
         'RET02',
         run=ret02_tests,
+        entry_point_kind='live_lima_wpe_guest',
+        product_entry_connected=(ret02_status == 'PASS'),
         status=ret02_status,
-        expected={'legacy_browser_retired_in_code': True, 'live_guest_wpe_e2e_navigation_and_input': True},
+        expected={'legacy_browser_retired_in_code': True, 'live_guest_wpe_e2e_navigation_and_input': True, 'candidate_sha': sha},
         actual={
             'code_retirement_ok': ret02_code_ok,
             'live_guest_wpe_e2e_ready': live_wpe_ready,
-            'reason': (
-                'live_guest_wpe_e2e_ready'
-                if live_wpe_ready
-                else str((wpe_probe_doc or {}).get('host_recheck_reason') or 'lima_mimi_v18_guest_absent_or_e2e_not_verified')
-            ),
+            'wpe_probe_validation': wpe_check,
+            'reason': ret02_reason,
         },
         evidence_refs=['adapters/browser_runtime/engine.py', 'deploy/mimi_cli/mimi_vm_runtime.py', 'receipt://v18_ret02_live_guest_wpe_probe.json'],
         gate_group='RET',
@@ -985,6 +1599,8 @@ def verify_all_69_gates(
     record(
         'RET03',
         run=_combine_runs([ret03_rg, ret_anti_tests]),
+        entry_point_kind='real_cli_subprocess',
+        product_entry_connected=ret03_ok,
         status='PASS' if ret03_ok else 'FAIL',
         evidence_refs=['requirements-convergence.txt', 'requirements-dev-browser-tests.txt', 'engineering/parallel_control/retirement_guard.py'],
         gate_group='RET',
@@ -1000,47 +1616,73 @@ def verify_all_69_gates(
     record(
         'RET04',
         run=_combine_runs([strict_rg, ret_anti_tests]),
+        entry_point_kind='real_cli_subprocess',
+        product_entry_connected=ret04_ok,
         status='PASS' if ret04_ok else 'FAIL',
         evidence_refs=['docs/history/retirement-20261129', 'engineering/parallel_control/retirement_guard.py'],
         gate_group='RET',
     )
 
+    if not _run_ok(kb_run):
+        ret05_status = 'FAIL'
+    elif not kb_check['valid']:
+        ret05_status = 'UNVERIFIED'
+    elif not kb_inv_ok:
+        ret05_status = 'FAIL'
+    else:
+        ret05_status = 'PASS'
     record(
         'RET05',
         run=kb_run,
-        status='PASS' if (kb_run['exit_code'] == 0 and kb_run['passed'] > 0 and kb_inv_ok) else 'FAIL',
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=(ret05_status == 'PASS'),
+        status=ret05_status,
+        actual={
+            'pytest_exit_code': kb_run['exit_code'],
+            'reason': kb_check['reason'],
+            'supporting_receipt_validation': kb_check,
+        },
         evidence_refs=['deploy/mimi_cli/tests/test_v18_kb_full_closure.py', 'receipt://v18_kb_771_disposition.json'],
         gate_group='RET',
     )
 
+    ret06_run = pytest_run([
+        'engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py',
+        'engineering/parallel_control/tests/test_ci_registration.py',
+        'engineering/parallel_control/tests/test_v18_ret01_ret08_anti_resurrection.py',
+    ])
     record(
         'RET06',
-        run=pytest_run([
-            'engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py',
-            'engineering/parallel_control/tests/test_ci_registration.py',
-            'engineering/parallel_control/tests/test_v18_ret01_ret08_anti_resurrection.py',
-        ]),
+        run=ret06_run,
+        entry_point_kind='unit_contract_suite',
+        product_entry_connected=_run_ok(ret06_run),
         evidence_refs=['engineering/parallel_control/tests/test_v18_full_closure_ac_gates.py', 'engineering/parallel_control/tests/test_v18_ret01_ret08_anti_resurrection.py'],
         gate_group='RET',
     )
 
+    ret07_run = _combine_runs([
+        strict_rg,
+        pytest_run([
+            'deploy/mimi_cli/tests/test_v18_rc01_rc03_runtime_closure.py',
+            'deploy/mimi_cli/tests/test_v18_rc_wiring_closure.py',
+            'adapters/browser_runtime/tests/test_v18_track_b_wpe.py',
+        ]),
+    ])
     record(
         'RET07',
-        run=_combine_runs([
-            strict_rg,
-            pytest_run([
-                'deploy/mimi_cli/tests/test_v18_rc01_rc03_runtime_closure.py',
-                'deploy/mimi_cli/tests/test_v18_rc_wiring_closure.py',
-                'adapters/browser_runtime/tests/test_v18_track_b_wpe.py',
-            ]),
-        ]),
+        run=ret07_run,
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=_run_ok(ret07_run),
         evidence_refs=['deploy/mimi_cli/tests/test_v18_rc01_rc03_runtime_closure.py', 'engineering/parallel_control/retirement_guard.py'],
         gate_group='RET',
     )
 
+    ret08_run = _combine_runs([strict_rg, ret_anti_tests])
     record(
         'RET08',
-        run=_combine_runs([strict_rg, ret_anti_tests]),
+        run=ret08_run,
+        entry_point_kind='real_cli_subprocess',
+        product_entry_connected=_run_ok(ret08_run),
         evidence_refs=['engineering/parallel_control/retirement_guard.py', 'engineering/parallel_control/tests/test_v18_ret01_ret08_anti_resurrection.py'],
         gate_group='RET',
     )
@@ -1051,10 +1693,13 @@ def verify_all_69_gates(
         pytest_run(['tests/test_release_export_closure.py', 'tests/test_public_release.py']),
     ])
     ret09_wf_ok = bool((rg_checks.get('vps_deploy_workflow') or {}).get('ok'))
+    ret09_ok = _run_ok(ret09_tests) and ret09_wf_ok
     record(
         'RET09',
         run=ret09_tests,
-        status='PASS' if (ret09_tests['exit_code'] == 0 and ret09_tests['passed'] > 0 and ret09_wf_ok) else 'FAIL',
+        entry_point_kind='real_cli_subprocess',
+        product_entry_connected=ret09_ok,
+        status='PASS' if ret09_ok else 'FAIL',
         evidence_refs=['tools/public_release/build_vps_deploy_bundle.py', '.github/workflows/vps-run.yml', 'tools/public_release/v17m_ci_audit.py'],
         gate_group='RET',
     )
@@ -1063,6 +1708,8 @@ def verify_all_69_gates(
     record(
         'RET10',
         run=kb_run,
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=ret10_ok,
         status='PASS' if ret10_ok else 'FAIL',
         actual={
             'maintenance_context_isolation_ok': bool((rg_checks.get('maintenance_context_isolation') or {}).get('ok')),
@@ -1078,9 +1725,22 @@ def verify_all_69_gates(
         'deploy/mimi_cli/tests/test_v18_w03_maintenance.py',
     ])
     for gid in ('L01', 'L02', 'L03'):
+        if not _run_ok(l_tests):
+            l_gid_status = 'FAIL'
+        elif l01_l03_check is not None and not l01_l03_check['valid']:
+            l_gid_status = 'UNVERIFIED'
+        else:
+            l_gid_status = 'PASS'
         record(
             gid,
             run=l_tests,
+            entry_point_kind='real_core_store_service',
+            product_entry_connected=(l_gid_status == 'PASS'),
+            status=l_gid_status,
+            actual={
+                'pytest_exit_code': l_tests['exit_code'],
+                'reason': l01_l03_check['reason'] if (l01_l03_check and not l01_l03_check['valid']) else 'ok',
+            },
             evidence_refs=[
                 'engineering/parallel_control/endurance_harness.py',
                 'engineering/parallel_control/tests/test_v18_endurance_l01_l04.py',
@@ -1095,21 +1755,31 @@ def verify_all_69_gates(
     l04_b18 = str((l04_soak_doc or {}).get('b18_09_72h_status') or 'NOT_RUN')
     if l_tests['exit_code'] != 0:
         l04_status = 'FAIL'
+        l04_reason = 'endurance_tests_failed'
+    elif l04_soak_doc is not None and not l04_check['valid']:
+        l04_status = 'UNVERIFIED'
+        l04_reason = l04_check['reason']
     elif l04_passed and l04_actual_dur >= 86400 and l04_r18 == 'PASS_OBSERVED' and l04_b18 == 'PASS_OBSERVED':
         l04_status = 'PASS'
+        l04_reason = 'real_24h_72h_soak_observed'
     elif l04_passed and l04_actual_dur > 0:
         l04_status = 'PARTIAL_OBSERVED'
+        l04_reason = f'partial_real_soak_only:{l04_actual_dur}s<86400s'
     else:
         l04_status = 'NOT_RUN'
+        l04_reason = 'real_soak_not_run'
     record(
         'L04',
         run=l_tests,
+        entry_point_kind='real_core_store_service',
+        product_entry_connected=(l04_status == 'PASS'),
         status=l04_status,
         expected={
             'pytest_exit_code': 0,
             'actual_duration_seconds_min': 86400,
             'r18_02_24h_status': 'PASS_OBSERVED',
             'b18_09_72h_status': 'PASS_OBSERVED',
+            'candidate_sha': sha,
         },
         actual={
             'pytest_exit_code': l_tests['exit_code'],
@@ -1121,6 +1791,8 @@ def verify_all_69_gates(
             'virtual_days_not_substituted_for_real_gates': bool(
                 isinstance(l04_soak_doc, Mapping) and l04_soak_doc.get('virtual_days_not_substituted_for_real_gates')
             ),
+            'supporting_receipt_validation': l04_check,
+            'reason': l04_reason,
         },
         evidence_refs=[
             'engineering/parallel_control/tests/test_v18_endurance_l01_l04.py',
@@ -1138,6 +1810,8 @@ def verify_all_69_gates(
         record(
             gid,
             run=u_tests,
+            entry_point_kind='live_http_app_server',
+            product_entry_connected=_run_ok(u_tests),
             evidence_refs=[
                 'deploy/mimi_cli/ota_tuf.py',
                 'deploy/mimi_cli/tests/test_v18_ota_tuf_u01_u04.py',
@@ -1149,22 +1823,34 @@ def verify_all_69_gates(
     commercial_ui_mjs = node_run(['tests/v18_commercial_auth_ota_ui.test.mjs'])
     f15 = feature_by_id.get('F15')
     f15_ok = (
-        isinstance(f15, Mapping)
+        matrix_diag['valid']
+        and isinstance(f15, Mapping)
         and f15.get('status') == 'PASS'
         and bool(f15.get('screenshot_refs'))
         and bool(f15.get('recording_refs'))
     )
     matrix_ref = str(matrix_path) if matrix_path is not None else 'acceptance://feature_acceptance_matrix.json'
+    if not _run_ok(commercial_ui_mjs):
+        u05_status = 'FAIL'
+    elif not matrix_diag['valid']:
+        u05_status = matrix_fail_or_unverified
+    elif not f15_ok:
+        u05_status = 'FAIL'
+    else:
+        u05_status = 'PASS'
     record(
         'U05',
         run=commercial_ui_mjs,
-        status='PASS' if (commercial_ui_mjs['exit_code'] == 0 and commercial_ui_mjs['passed'] > 0 and f15_ok) else 'FAIL',
-        expected={'node_exit_code': 0, 'feature_F15_status': 'PASS', 'screenshots_and_recordings_present': True},
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(u05_status == 'PASS'),
+        status=u05_status,
+        expected={'node_exit_code': 0, 'feature_F15_status': 'PASS', 'screenshots_and_recordings_present': True, 'matrix_valid_for_sha': sha},
         actual={
             'node_exit_code': commercial_ui_mjs['exit_code'],
             'feature_F15_status': f15.get('status') if isinstance(f15, Mapping) else None,
             'screenshot_count': len(f15.get('screenshot_refs') or []) if isinstance(f15, Mapping) else 0,
             'recording_count': len(f15.get('recording_refs') or []) if isinstance(f15, Mapping) else 0,
+            'matrix_validation': matrix_diag,
         },
         evidence_refs=['frontend/tests/v18_commercial_auth_ota_ui.test.mjs', matrix_ref],
         gate_group='U',
@@ -1179,6 +1865,8 @@ def verify_all_69_gates(
         record(
             gid,
             run=a_tests,
+            entry_point_kind='live_http_app_server',
+            product_entry_connected=_run_ok(a_tests),
             evidence_refs=[
                 'deploy/mimi_cli/account_auth.py',
                 'deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py',
@@ -1210,6 +1898,8 @@ def verify_all_69_gates(
     record(
         'A03',
         run=a_tests,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(a03_status == 'PASS'),
         status=a03_status,
         expected={'sandbox_oidc_pytest_exit_code': 0, 'production_qq_wechat_google_credentials_verified': True},
         actual={
@@ -1217,7 +1907,7 @@ def verify_all_69_gates(
             'production_oauth_credentials_present': prod_oauth_ready,
             'reason': 'production_oauth_credentials_ready' if prod_oauth_ready else 'production_qq_wechat_google_oauth_credentials_and_review_absent',
         },
-        evidence_refs=['deploy/mimi_cli/account_auth.py', 'deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py', matrix_ref],
+        evidence_refs=['deploy/mimi_cli/account_auth.py', 'deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py'],
         gate_group='A',
     )
 
@@ -1230,6 +1920,8 @@ def verify_all_69_gates(
     record(
         'A04',
         run=a_tests,
+        entry_point_kind='host_probe',
+        product_entry_connected=(a04_status == 'PASS'),
         status=a04_status,
         expected={'apple_4_8_config_pytest_exit_code': 0, 'xcode_app_and_iphoneos_sdk_present': True},
         actual={
@@ -1238,27 +1930,39 @@ def verify_all_69_gates(
             'xcode_app_present': Path('/Applications/Xcode.app').is_dir(),
             'xcrun_output': xcrun_res['output_tail'],
         },
-        evidence_refs=['deploy/mimi_cli/account_auth.py', 'deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py', matrix_ref],
+        evidence_refs=['deploy/mimi_cli/account_auth.py', 'deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py'],
         gate_group='A',
     )
 
     a05_run = _combine_runs([a_tests, commercial_ui_mjs])
     f11 = feature_by_id.get('F11')
     f11_ui_ok = (
-        isinstance(f11, Mapping)
+        matrix_diag['valid']
+        and isinstance(f11, Mapping)
         and bool(f11.get('screenshot_refs'))
         and bool(f11.get('recording_refs'))
         and bool((f11.get('motion_assertions') or {}).get('switcher_and_delete_dialog'))
     )
+    if not _run_ok(a05_run):
+        a05_status = 'FAIL'
+    elif not matrix_diag['valid']:
+        a05_status = matrix_fail_or_unverified
+    elif not f11_ui_ok:
+        a05_status = 'FAIL'
+    else:
+        a05_status = 'PASS'
     record(
         'A05',
         run=a05_run,
-        status='PASS' if (a05_run['exit_code'] == 0 and a05_run['passed'] > 0 and f11_ui_ok) else 'FAIL',
-        expected={'auth_ui_and_server_exit_code': 0, 'feature_F11_ui_screenshots_and_recording': True},
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(a05_status == 'PASS'),
+        status=a05_status,
+        expected={'auth_ui_and_server_exit_code': 0, 'feature_F11_ui_screenshots_and_recording': True, 'matrix_valid_for_sha': sha},
         actual={
             'auth_ui_and_server_exit_code': a05_run['exit_code'],
             'f11_screenshot_count': len(f11.get('screenshot_refs') or []) if isinstance(f11, Mapping) else 0,
             'f11_recording_count': len(f11.get('recording_refs') or []) if isinstance(f11, Mapping) else 0,
+            'matrix_validation': matrix_diag,
         },
         evidence_refs=['frontend/tests/v18_commercial_auth_ota_ui.test.mjs', 'deploy/mimi_cli/tests/test_v18_account_auth_a01_a04.py', matrix_ref],
         gate_group='A',
@@ -1279,40 +1983,54 @@ def verify_all_69_gates(
     f16 = feature_by_id.get('F16')
     f17 = feature_by_id.get('F17')
 
-    f01_ok = isinstance(f01, Mapping) and f01.get('status') == 'PASS'
-    f12_ui_ok = isinstance(f12, Mapping) and bool(f12.get('screenshot_refs')) and bool(f12.get('recording_refs'))
-    f14_ok = isinstance(f14, Mapping) and f14.get('status') == 'PASS'
-    f16_ok = isinstance(f16, Mapping) and f16.get('status') == 'PASS'
-    f17_ok = isinstance(f17, Mapping) and f17.get('status') == 'PASS'
+    f01_ok = matrix_diag['valid'] and isinstance(f01, Mapping) and f01.get('status') == 'PASS'
+    f12_ui_ok = matrix_diag['valid'] and isinstance(f12, Mapping) and bool(f12.get('screenshot_refs')) and bool(f12.get('recording_refs'))
+    f14_ok = matrix_diag['valid'] and isinstance(f14, Mapping) and f14.get('status') == 'PASS'
+    f16_ok = matrix_diag['valid'] and isinstance(f16, Mapping) and f16.get('status') == 'PASS'
+    f17_ok = matrix_diag['valid'] and isinstance(f17, Mapping) and f17.get('status') == 'PASS'
 
+    bz01_run = _combine_runs([bz_official_pure_py, bz_billing_py, bz_server_py])
     record(
         'BZ01',
-        run=_combine_runs([bz_official_pure_py, bz_billing_py, bz_server_py]),
+        run=bz01_run,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=_run_ok(bz01_run),
         evidence_refs=['deploy/mimi_cli/official_services.py', 'deploy/mimi_cli/hosted_metering.py', 'deploy/mimi_cli/tests/test_v18_official_services_and_pure.py'],
         gate_group='BZ',
     )
 
     bz02_run = _combine_runs([bz_referral_py, bz_server_py, commercial_ui_mjs])
+    bz02_status = 'FAIL' if not _run_ok(bz02_run) else (matrix_fail_or_unverified if not matrix_diag['valid'] else ('PASS' if f01_ok else 'FAIL'))
     record(
         'BZ02',
         run=bz02_run,
-        status='PASS' if (bz02_run['exit_code'] == 0 and bz02_run['passed'] > 0 and f01_ok) else 'FAIL',
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(bz02_status == 'PASS'),
+        status=bz02_status,
+        actual={'exit_code': bz02_run['exit_code'], 'f01_ok': f01_ok, 'matrix_validation': matrix_diag},
         evidence_refs=['deploy/mimi_cli/mimi_onboarding.py', 'frontend/tests/v18_commercial_auth_ota_ui.test.mjs', matrix_ref],
         gate_group='BZ',
     )
 
+    bz03_run = _combine_runs([bz_official_pure_py, bz_server_py, commercial_ui_mjs])
     record(
         'BZ03',
-        run=_combine_runs([bz_official_pure_py, bz_server_py, commercial_ui_mjs]),
+        run=bz03_run,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=_run_ok(bz03_run),
         evidence_refs=['deploy/mimi_cli/official_services.py', 'deploy/mimi_cli/tests/test_v18_official_services_and_pure.py'],
         gate_group='BZ',
     )
 
     bz04_run = _combine_runs([bz_official_pure_py, bz_server_py, commercial_ui_mjs])
+    bz04_status = 'FAIL' if not _run_ok(bz04_run) else (matrix_fail_or_unverified if not matrix_diag['valid'] else ('PASS' if f14_ok else 'FAIL'))
     record(
         'BZ04',
         run=bz04_run,
-        status='PASS' if (bz04_run['exit_code'] == 0 and bz04_run['passed'] > 0 and f14_ok) else 'FAIL',
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(bz04_status == 'PASS'),
+        status=bz04_status,
+        actual={'exit_code': bz04_run['exit_code'], 'f14_ok': f14_ok, 'matrix_validation': matrix_diag},
         evidence_refs=['plugins/mimi-pure/mimi_pure.py', 'deploy/mimi_cli/tests/test_v18_official_services_and_pure.py', matrix_ref],
         gate_group='BZ',
     )
@@ -1329,6 +2047,8 @@ def verify_all_69_gates(
     record(
         'BZ05',
         run=bz05_run,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(bz05_status == 'PASS'),
         status=bz05_status,
         expected={'cps_validation_tests_exit_code': 0, 'verified_personal_tencent_cps_url_configured': True},
         actual={
@@ -1336,41 +2056,56 @@ def verify_all_69_gates(
             'live_referral_configured': live_referral_ready,
             'reason': 'verified_cps_url_configured' if live_referral_ready else 'real_personal_tencent_cps_referral_url_not_configured',
         },
-        evidence_refs=['deploy/mimi_cli/cloud_onboarding.py', 'deploy/mimi_cli/tests/test_v18_tencent_referral_and_onboarding.py', matrix_ref],
+        evidence_refs=['deploy/mimi_cli/cloud_onboarding.py', 'deploy/mimi_cli/tests/test_v18_tencent_referral_and_onboarding.py'],
         gate_group='BZ',
     )
 
+    bz06_run = _combine_runs([bz_referral_py, bz_ops_py, commercial_ui_mjs])
     record(
         'BZ06',
-        run=_combine_runs([bz_referral_py, bz_ops_py, commercial_ui_mjs]),
+        run=bz06_run,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=_run_ok(bz06_run),
         evidence_refs=['deploy/mimi_cli/cloud_onboarding.py', 'deploy/mimi_cli/commercial_ops.py', 'deploy/mimi_cli/tests/test_v18_tencent_referral_and_onboarding.py'],
         gate_group='BZ',
     )
 
+    bz07_run = _combine_runs([bz_billing_py, bz_comp_mjs, bz_server_py])
     record(
         'BZ07',
-        run=_combine_runs([bz_billing_py, bz_comp_mjs, bz_server_py]),
+        run=bz07_run,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=_run_ok(bz07_run),
         evidence_refs=['deploy/mimi_cli/hosted_metering.py', 'frontend/web/shared/workshop/quota.js', 'deploy/mimi_cli/tests/test_v18_commercial_billing.py'],
         gate_group='BZ',
     )
 
+    bz08_run = _combine_runs([bz_billing_py, bz_level0_py, bz_official_pure_py])
     record(
         'BZ08',
-        run=_combine_runs([bz_billing_py, bz_level0_py, bz_official_pure_py]),
+        run=bz08_run,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=_run_ok(bz08_run),
         evidence_refs=['deploy/mimi_cli/commercial_payments.py', 'deploy/mimi_cli/level0_api.py', 'deploy/mimi_cli/tests/test_v18_level0_commercial_auth.py'],
         gate_group='BZ',
     )
 
+    bz09_run = _combine_runs([bz_billing_py, bz_server_py])
     record(
         'BZ09',
-        run=_combine_runs([bz_billing_py, bz_server_py]),
+        run=bz09_run,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=_run_ok(bz09_run),
         evidence_refs=['deploy/mimi_cli/hosted_metering.py', 'deploy/mimi_cli/tests/test_v18_commercial_billing.py'],
         gate_group='BZ',
     )
 
+    bz10_run = _combine_runs([bz_billing_py, bz_level0_py])
     record(
         'BZ10',
-        run=_combine_runs([bz_billing_py, bz_level0_py]),
+        run=bz10_run,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=_run_ok(bz10_run),
         evidence_refs=['deploy/mimi_cli/hosted_metering.py', 'deploy/mimi_cli/level0_api.py', 'deploy/mimi_cli/tests/test_v18_commercial_billing.py'],
         gate_group='BZ',
     )
@@ -1389,6 +2124,8 @@ def verify_all_69_gates(
     record(
         'BZ11',
         run=bz11_run,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(bz11_status == 'PASS'),
         status=bz11_status,
         expected={'sandbox_payment_tests_exit_code': 0, 'live_merchant_and_deepseek_commercial_auth': True},
         actual={
@@ -1396,33 +2133,45 @@ def verify_all_69_gates(
             'live_merchant_and_commercial_auth_ready': live_commercial_ready,
             'reason': 'live_commercial_authorized' if live_commercial_ready else 'live_payment_merchant_credentials_and_upstream_resale_auth_absent',
         },
-        evidence_refs=['deploy/mimi_cli/commercial_payments.py', 'deploy/mimi_cli/tests/test_v18_commercial_billing.py', matrix_ref],
+        evidence_refs=['deploy/mimi_cli/commercial_payments.py', 'deploy/mimi_cli/tests/test_v18_commercial_billing.py'],
         gate_group='BZ',
     )
 
     bz12_run = _combine_runs([bz_level0_py, bz_server_py])
+    bz12_status = 'FAIL' if not _run_ok(bz12_run) else (matrix_fail_or_unverified if not matrix_diag['valid'] else ('PASS' if f16_ok else 'FAIL'))
     record(
         'BZ12',
         run=bz12_run,
-        status='PASS' if (bz12_run['exit_code'] == 0 and bz12_run['passed'] > 0 and f16_ok) else 'FAIL',
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(bz12_status == 'PASS'),
+        status=bz12_status,
+        actual={'exit_code': bz12_run['exit_code'], 'f16_ok': f16_ok, 'matrix_validation': matrix_diag},
         evidence_refs=['deploy/mimi_cli/level0_api.py', 'deploy/mimi_cli/tests/test_v18_level0_commercial_auth.py', matrix_ref],
         gate_group='BZ',
     )
 
     bz13_run = _combine_runs([bz_billing_py, commercial_ui_mjs, bz_comp_mjs])
+    bz13_status = 'FAIL' if not _run_ok(bz13_run) else (matrix_fail_or_unverified if not matrix_diag['valid'] else ('PASS' if f12_ui_ok else 'FAIL'))
     record(
         'BZ13',
         run=bz13_run,
-        status='PASS' if (bz13_run['exit_code'] == 0 and bz13_run['passed'] > 0 and f12_ui_ok) else 'FAIL',
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(bz13_status == 'PASS'),
+        status=bz13_status,
+        actual={'exit_code': bz13_run['exit_code'], 'f12_ui_ok': f12_ui_ok, 'matrix_validation': matrix_diag},
         evidence_refs=['frontend/web/features/commercial/feature.js', 'frontend/tests/v18_commercial_auth_ota_ui.test.mjs', matrix_ref],
         gate_group='BZ',
     )
 
     bz14_run = _combine_runs([bz_ops_py, bz_server_py])
+    bz14_status = 'FAIL' if not _run_ok(bz14_run) else (matrix_fail_or_unverified if not matrix_diag['valid'] else ('PASS' if f17_ok else 'FAIL'))
     record(
         'BZ14',
         run=bz14_run,
-        status='PASS' if (bz14_run['exit_code'] == 0 and bz14_run['passed'] > 0 and f17_ok) else 'FAIL',
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(bz14_status == 'PASS'),
+        status=bz14_status,
+        actual={'exit_code': bz14_run['exit_code'], 'f17_ok': f17_ok, 'matrix_validation': matrix_diag},
         evidence_refs=['deploy/mimi_cli/commercial_ops.py', 'deploy/mimi_cli/tests/test_v18_commercial_ops.py', matrix_ref],
         gate_group='BZ',
     )
@@ -1438,8 +2187,7 @@ def verify_all_69_gates(
         bz_comp_mjs,
     ])
     chains_ok = (
-        bz15_run['exit_code'] == 0
-        and bz15_run['passed'] > 0
+        _run_ok(bz15_run)
         and f01_ok
         and f14_ok
         and f15_ok
@@ -1451,7 +2199,11 @@ def verify_all_69_gates(
         external_blockers.append('WAIT_COMMERCIAL')
     if not live_referral_ready:
         external_blockers.append('WAIT_REFERRAL')
-    if not chains_ok:
+    if not _run_ok(bz15_run):
+        bz15_status = 'FAIL'
+    elif not matrix_diag['valid']:
+        bz15_status = matrix_fail_or_unverified
+    elif not chains_ok:
         bz15_status = 'FAIL'
     elif not external_blockers:
         bz15_status = 'PASS'
@@ -1460,15 +2212,19 @@ def verify_all_69_gates(
     record(
         'BZ15',
         run=bz15_run,
+        entry_point_kind='live_http_app_server',
+        product_entry_connected=(bz15_status == 'PASS'),
         status=bz15_status,
         expected={
             'four_sandbox_free_byok_pure_ota_chains_pass': True,
             'live_merchant_and_referral_ready': True,
+            'matrix_valid_for_sha': sha,
         },
         actual={
             'tests_exit_code': bz15_run['exit_code'],
             'four_sandbox_free_byok_pure_ota_chains_passed': chains_ok,
             'matrix_chains': {'F01': f01_ok, 'F14': f14_ok, 'F15': f15_ok, 'F16': f16_ok, 'F17': f17_ok},
+            'matrix_validation': matrix_diag,
             'external_blockers': external_blockers,
         },
         evidence_refs=[
@@ -1480,11 +2236,12 @@ def verify_all_69_gates(
         gate_group='BZ',
     )
 
-    # Evaluate all 69 gates via closure_gates (zero-inflation enforced)
+    # Evaluate all 69 gates via closure_gates (zero-inflation and provenance enforced)
     report = cg._evaluate_legacy_disk_receipts(
         receipt_dir=rdir,
         candidate_sha=sha,
         inventory=inventory,
+        enforce_provenance=True,
     )
     report_path = rdir / 'v18_full_closure_gates_report.json'
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')

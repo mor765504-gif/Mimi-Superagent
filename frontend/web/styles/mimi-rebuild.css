@@ -4369,3 +4369,863 @@ summary:focus-visible,
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
+
+/* ==========================================================================
+   8C. #490 macOS Desktop Design System (32 Choices + Spatial Contract)
+   Overrides legacy wide-desktop proportions and min(62%, 580px) composer
+   while keeping @media (max-width: 760px) mobile frozen parameters untouched.
+   ========================================================================== */
+
+/* F12: GenUI Wide Expansion Trigger & Frosted Overlay Dialog */
+.gu-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 150ms, color 150ms, border-color 150ms;
+}
+
+.gu-expand-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+  border-color: var(--accent-border);
+}
+
+.gu-expand-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--glass-drop);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.gu-expand-overlay[hidden] {
+  display: none;
+}
+
+.gu-expand-dialog {
+  width: min(1080px, calc(100vw - 48px));
+  min-height: min(420px, calc(100dvh - 120px));
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin: auto;
+  padding: 0;
+  border-radius: 24px;
+  border: 1px solid var(--glass-rim);
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--glass-specular), var(--shadow-3);
+}
+
+.gu-expand-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.38);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.gu-expand-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sheet);
+}
+
+.gu-expand-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 22px;
+}
+
+.gu-expand-dialog:not([open]),
+.desktop-genui-modal:not([open]),
+.desktop-task-detail-modal:not([open]) {
+  display: none;
+}
+
+.desktop-genui-modal {
+  width: min(1080px, calc(100vw - 48px));
+  min-height: min(420px, calc(100dvh - 120px));
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin: auto;
+  padding: 0;
+  border-radius: 24px;
+  border: 1px solid var(--glass-rim);
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--glass-specular), var(--shadow-3);
+}
+
+.desktop-genui-modal::backdrop {
+  background: rgba(15, 23, 42, 0.38);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+:root[data-theme="dark"] .gu-expand-dialog::backdrop,
+:root[data-theme="dark"] .desktop-genui-modal::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.desktop-modal-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sheet);
+}
+
+.desktop-genui-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 22px;
+}
+
+/* B05: Floating Task Detail Popover / Dialog (Transient Control Layer) */
+.task-detail-popover {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 70;
+  width: min(460px, calc(100vw - 32px));
+  max-height: min(76dvh, 680px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  border-radius: 22px;
+  border: 1px solid var(--glass-rim);
+  background: var(--glass-liquid-strong);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  color: var(--ink);
+  box-shadow: var(--glass-specular), var(--shadow-3);
+}
+
+.task-detail-popover[hidden] {
+  display: none;
+}
+
+.task-detail-popover::backdrop {
+  background: var(--glass-drop);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.desktop-task-detail-modal {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 70;
+  width: min(460px, calc(100vw - 32px));
+  max-height: min(76dvh, 680px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  border-radius: 22px;
+  border: 1px solid var(--glass-rim);
+  background: var(--glass-liquid-strong);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  color: var(--ink);
+  box-shadow: var(--glass-specular), var(--shadow-3);
+}
+
+.desktop-task-detail-modal[hidden] {
+  display: none;
+}
+
+.desktop-task-detail-modal::backdrop {
+  background: var(--glass-drop);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.task-detail-popover-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.task-detail-popover-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 16px 18px;
+}
+
+/* B07: Backstage Floating Event Notification Container */
+.backstage-float-toasts {
+  position: fixed;
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  right: 18px;
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(340px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.backstage-float-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--glass-rim);
+  background: var(--glass-liquid-strong);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  color: var(--ink);
+  box-shadow: var(--glass-specular), var(--shadow-2);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.backstage-float-toast[data-tone="wait"] {
+  border-left: 3px solid var(--lane-wait);
+}
+
+.backstage-float-toast[data-tone="bad"] {
+  border-left: 3px solid var(--lane-bad);
+}
+
+.backstage-float-toast[data-tone="ok"] {
+  border-left: 3px solid var(--lane-ok);
+}
+
+:root[data-theme="dark"][data-color-theme="quiet-violet"] .gu-expand-dialog,
+:root[data-theme="dark"][data-color-theme="quiet-violet"] .task-detail-popover,
+:root[data-theme="dark"][data-color-theme="quiet-violet"] .backstage-float-toast {
+  background: #1C1C1C;
+  color: #FFFFFF;
+}
+
+:root[data-theme="dark"][data-color-theme="quiet-violet"] .desktop-genui-modal,
+:root[data-theme="dark"][data-color-theme="quiet-violet"] .desktop-task-detail-modal {
+  background: #1C1C1C;
+  color: #FFFFFF;
+}
+
+:root[data-reduce-transparency="true"] .gu-expand-overlay,
+:root[data-reduce-transparency="true"] .task-detail-popover,
+:root[data-reduce-transparency="true"] .desktop-task-detail-modal,
+:root[data-reduce-transparency="true"] .backstage-float-toast,
+:root[data-presentation-mode="performance"] .gu-expand-overlay,
+:root[data-presentation-mode="performance"] .task-detail-popover,
+:root[data-presentation-mode="performance"] .desktop-task-detail-modal,
+:root[data-presentation-mode="performance"] .backstage-float-toast {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-reduce-transparency="true"] .task-detail-popover,
+:root[data-reduce-transparency="true"] .desktop-task-detail-modal,
+:root[data-reduce-transparency="true"] .backstage-float-toast {
+  background: var(--sheet);
+  border-color: var(--line);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .gu-expand-overlay,
+  .task-detail-popover,
+  .desktop-task-detail-modal,
+  .backstage-float-toast {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .task-detail-popover,
+  .desktop-task-detail-modal,
+  .backstage-float-toast {
+    background: var(--sheet);
+    border-color: var(--line);
+  }
+}
+
+/* Desktop Frontstage, Recessed Sidebars & Spatial Hierarchy (>= 761px) */
+@media (min-width: 761px) {
+  /* F05: Desktop 14pt / 21pt system typography (never leaks into <= 760px mobile) */
+  body,
+  .bub,
+  .mine,
+  .thread,
+  .gu,
+  .gu-text {
+    font-family: var(--f-sys);
+    font-size: 14px;
+    line-height: 21px;
+  }
+
+  .comp textarea {
+    font-family: var(--f-sys);
+    font-size: 14px;
+    line-height: 21px;
+    padding: 9px 6px;
+  }
+
+  /* F06, F07, F08: 700pt reading column + aligned continuous capsule composer */
+  .scroll > .thread,
+  .composer {
+    max-width: 700px;
+    width: 100%;
+    margin-inline: auto;
+    padding-inline: 24px;
+    box-sizing: border-box;
+  }
+
+  .app.org-mode .scroll > .thread {
+    max-width: 1040px;
+  }
+
+  .composer .attach,
+  .composer .comp {
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .comp-tools {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .comp-tools .comp-tool {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    flex-shrink: 0;
+  }
+
+  /* F11: User bubble preserved; assistant prose rendered unframed on desktop */
+  .bub:not(.gu-bub):not(.approval-card):not(.guard):not(.working) {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    border-radius: 0;
+    padding: 4px 2px;
+    max-width: 100%;
+  }
+
+  .bub.gu-bub:not(:has(.gu-card, .gu-commerce-card, .gu-app, .gu-bars, .gu-table, .gu-tw, .gu-gallery, [data-genui-surface="card"], table, iframe)):not(.approval-card):not(.guard):not(.working) {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    border-radius: 0;
+    padding: 4px 2px;
+    max-width: 100%;
+  }
+
+  :root[data-theme="dark"] .bub:not(.gu-bub):not(.approval-card):not(.guard):not(.working) {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  :root[data-theme="dark"] .bub.gu-bub:not(:has(.gu-card, .gu-commerce-card, .gu-app, .gu-bars, .gu-table, .gu-tw, .gu-gallery, [data-genui-surface="card"], table, iframe)):not(.approval-card):not(.guard):not(.working) {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  .bub.mb:not(.gu-bub):not(.approval-card):not(.guard):not(.working) {
+    padding-bottom: 10px;
+  }
+
+  .bub:not(.gu-bub):not(.approval-card):not(.guard):not(.working) + .bub:not(.gu-bub):not(.approval-card):not(.guard):not(.working) {
+    border-top-left-radius: 0;
+  }
+
+  /* F02 & Spatial Contract: Single floating frosted center .sheet; recessed .roster */
+  .app > .sheet {
+    border-radius: 32px;
+    background: var(--sheet);
+    backdrop-filter: blur(22px) saturate(145%);
+    -webkit-backdrop-filter: blur(22px) saturate(145%);
+    border: 1px solid var(--glass-edge);
+    box-shadow: var(--glass-hi), var(--glass-shadow);
+  }
+
+  /* F04: Right-grouped toolbar alignment inside floating header */
+  .app > .sheet > .head .tools {
+    margin-left: auto;
+  }
+
+  .app > .roster {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  /* S09: Complete sidebar collapse (--roster: 0px, zero narrow icon rail) */
+  .app.no-roster,
+  .app.org-mode.no-roster {
+    --roster: 0px;
+  }
+
+  .app.no-roster > .roster {
+    visibility: hidden;
+    overflow: hidden;
+    padding: 0;
+    width: 0;
+  }
+
+  .app.no-roster .show-roster {
+    display: flex;
+  }
+}
+
+/* Narrow Desktop (< 1100px): keep .today collapsed as on-demand slide-over detail */
+@media (min-width: 761px) and (max-width: 1099px) {
+  .app {
+    grid-template-columns: var(--roster) minmax(0, 1fr);
+  }
+
+  .app.no-roster {
+    grid-template-columns: 0 minmax(0, 1fr);
+  }
+
+  .app > .today {
+    position: fixed;
+    top: var(--gap);
+    right: var(--gap);
+    bottom: var(--gap);
+    z-index: 40;
+    width: min(360px, calc(100vw - 28px));
+    padding: 0;
+    border-radius: 24px;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    transform: translateX(calc(100% + 30px));
+    transition: transform 320ms var(--ease);
+  }
+
+  .app.today-open > .today {
+    transform: none;
+  }
+
+  .app > .today > .today-in {
+    width: 100%;
+    min-width: 0;
+    border-radius: 24px;
+    background: var(--glass-strong);
+    backdrop-filter: blur(28px) saturate(185%);
+    -webkit-backdrop-filter: blur(28px) saturate(185%);
+    border: 1px solid var(--glass-edge);
+    box-shadow: var(--glass-hi), var(--shadow-3);
+  }
+
+  .app.today-open .scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    background: rgba(20, 22, 28, 0.18);
+  }
+}
+
+/* Wide Desktop Reference Proportions (~16% / 64% / 20%, S02: 232pt, B02: 290pt) */
+@media (min-width: 1024px) and (pointer: fine) {
+  :root,
+  .app,
+  .app.org-mode {
+    --roster: clamp(204px, 16vw, 232px);
+    --today: clamp(248px, 20vw, 290px);
+    --gap: 14px;
+  }
+
+  .scroll > .thread,
+  .composer {
+    max-width: 700px;
+    width: 100%;
+    margin-inline: auto;
+  }
+}
+
+@media (min-width: 1100px) {
+  :root,
+  .app,
+  .app.org-mode {
+    --roster: clamp(204px, 16vw, 232px);
+    --today: clamp(248px, 20vw, 290px);
+    --gap: 14px;
+  }
+
+  .app {
+    grid-template-columns: var(--roster) minmax(0, 1fr) var(--today);
+  }
+
+  /* Recessed Right Backstage (.today) on wide desktop — single floating center sheet */
+  .app > .today {
+    position: static;
+    inset: auto;
+    z-index: auto;
+    width: auto;
+    padding: 0;
+    border-radius: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    transform: none;
+    overflow: hidden;
+  }
+
+  .app > .today > .today-in {
+    width: var(--today);
+    min-width: 0;
+    border-radius: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  /* B03 & S09: Collapse empty/hidden backstage & fully hidden sidebar */
+  .app.calm,
+  .app.no-panel,
+  .app[data-backstage-empty="true"]:not(.today-open) {
+    grid-template-columns: var(--roster) minmax(0, 1fr) 0;
+  }
+
+  .app.no-roster {
+    grid-template-columns: 0 minmax(0, 1fr) var(--today);
+  }
+
+  .app.calm.no-roster,
+  .app.no-roster.no-panel,
+  .app.no-roster[data-backstage-empty="true"]:not(.today-open) {
+    grid-template-columns: 0 minmax(0, 1fr) 0;
+  }
+
+  .app.calm > .today,
+  .app.no-panel > .today,
+  .app[data-backstage-empty="true"]:not(.today-open) > .today {
+    visibility: hidden;
+    overflow: hidden;
+  }
+
+  .app > .today #t-close {
+    display: none;
+  }
+}
+
+/* S04, S05, S08: Desktop Sidebar 34pt Density, Left Indicator Line & Hover/Focus Secondary Info */
+@media (min-width: 761px) and (pointer: fine), (min-width: 1025px) {
+  .app > .roster :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub),
+  .app > .roster[data-variant="B"] :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub) {
+    min-height: 34px;
+    height: auto;
+    padding: 5px 10px 5px 12px;
+    border-radius: 10px;
+    background: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+  }
+
+  .app > .roster :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub):hover,
+  .app > .roster[data-variant="B"] :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub):hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+
+  .app > .roster :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub)[aria-current="true"],
+  .app > .roster[data-variant="B"] :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub)[aria-current="true"] {
+    position: relative;
+    border-radius: 10px;
+    background: var(--hover);
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--ink);
+  }
+
+  :root[data-theme="dark"] .app > .roster :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub)[aria-current="true"],
+  :root[data-theme="dark"] .app > .roster[data-variant="B"] :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub)[aria-current="true"] {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  .app > .roster :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub)[aria-current="true"]::before,
+  .app > .roster[data-variant="B"] :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub)[aria-current="true"]::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 7px;
+    bottom: 7px;
+    width: 3px;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+
+  /* S08: Recent conversations show title first; secondary time/meta reveal on hover or keyboard focus */
+  .app > .roster .rs-layer-recent .rs-chat time {
+    opacity: 0;
+    transition: opacity 150ms var(--ease);
+  }
+
+  .app > .roster .rs-layer-recent .rs-chat .rs-meta small {
+    opacity: 0;
+    max-height: 0;
+    overflow: hidden;
+    transition: opacity 150ms var(--ease), max-height 150ms var(--ease);
+  }
+
+  .app > .roster .rs-layer-recent .rs-row:hover .rs-chat time,
+  .app > .roster .rs-layer-recent .rs-row:focus-within .rs-chat time,
+  .app > .roster .rs-layer-recent .rs-chat:hover time,
+  .app > .roster .rs-layer-recent .rs-chat:focus-visible time,
+  .app > .roster .rs-layer-recent .rs-chat:focus-within time,
+  .app > .roster .rs-layer-recent .rs-chat[aria-current="true"] time {
+    opacity: 1;
+  }
+
+  .app > .roster .rs-layer-recent .rs-row:hover .rs-chat .rs-meta small,
+  .app > .roster .rs-layer-recent .rs-row:focus-within .rs-chat .rs-meta small,
+  .app > .roster .rs-layer-recent .rs-chat:hover .rs-meta small,
+  .app > .roster .rs-layer-recent .rs-chat:focus-visible .rs-meta small,
+  .app > .roster .rs-layer-recent .rs-chat:focus-within .rs-meta small,
+  .app > .roster .rs-layer-recent .rs-chat[aria-current="true"] .rs-meta small {
+    opacity: 1;
+    max-height: 20px;
+  }
+}
+
+/* Native macOS WebView Host Mode (inside Mimi.app NSSplitViewController, not ?workspace=workshop) */
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  gap: 0;
+}
+
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app > .roster,
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app > .today,
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app > .sheet > .head {
+  display: none;
+}
+
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app > .sheet {
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+  background: var(--sheet);
+}
+
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .scroll > .thread,
+:root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .composer {
+  max-width: 700px;
+  width: 100%;
+  margin-inline: auto;
+}
+
+/* T04 Visual Refinement Pass: Inline composer tools, desktop clearance, sidebar nav row, non-wrapping pills & mobile toast */
+.comp-tools {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.comp-tools .comp-tool {
+  width: 32px;
+  height: 32px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.rs-nav-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rs-nav-row > .rs-tile {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rs-today-btn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  color: var(--ink-3);
+  transition: background 150ms, color 150ms;
+}
+
+.rs-today-btn:hover,
+.rs-today-btn[aria-current="true"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.menu button,
+.menu button b {
+  white-space: nowrap;
+}
+
+.menu button b {
+  flex-shrink: 0;
+}
+
+.bub.mb .macts button {
+  white-space: nowrap;
+  width: auto;
+  min-width: 28px;
+  padding-inline: 6px;
+}
+
+.today .three {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.today .three > button,
+.today .mini,
+.today .t-foot button {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: max-content;
+  padding-inline: 14px;
+  white-space: nowrap;
+}
+
+.today [data-auth-act="refresh"],
+.today [data-v18-act="refresh"] {
+  flex: none;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+@media (min-width: 761px) {
+  .scroll > .thread {
+    padding-bottom: 112px;
+  }
+  .mine {
+    border-radius: 20px;
+    max-width: 76%;
+  }
+}
+
+@media (min-width: 900px) and (max-width: 1099px) {
+  :root[data-workspace="workshop"] .app {
+    grid-template-columns: clamp(196px, 20vw, 232px) minmax(0, 1fr) clamp(260px, 28vw, 310px);
+  }
+  :root[data-workspace="workshop"] .app > .today {
+    position: static;
+    inset: auto;
+    z-index: auto;
+    width: auto;
+    transform: none;
+    overflow: hidden;
+  }
+  :root[data-workspace="workshop"] .app > .today > .today-in {
+    width: 100%;
+    min-width: 0;
+    border-radius: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  :root[data-workspace="workshop"] .app.today-open .scrim {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  :root:not([data-mimi-desktop-native="macos"]) .comp-tools {
+    display: none;
+  }
+  :root[data-mimi-desktop-native="macos"] body,
+  :root[data-mimi-desktop-native="macos"] .bub,
+  :root[data-mimi-desktop-native="macos"] .mine,
+  :root[data-mimi-desktop-native="macos"] .thread,
+  :root[data-mimi-desktop-native="macos"] .gu,
+  :root[data-mimi-desktop-native="macos"] .gu-text {
+    font-size: 14px;
+    line-height: 21px;
+  }
+  :root[data-mimi-desktop-native="macos"] .mine {
+    border-radius: 20px;
+    max-width: 76%;
+  }
+  :root[data-mimi-desktop-native="macos"] .comp {
+    min-height: 48px;
+    border-radius: 9999px;
+    padding: 6px 6px 6px 8px;
+  }
+  :root[data-mimi-desktop-native="macos"] .comp textarea {
+    font-size: 14px;
+    line-height: 21px;
+    min-height: 36px;
+    padding: 8px 6px;
+  }
+  :root[data-mimi-desktop-native="macos"] .comp .add,
+  :root[data-mimi-desktop-native="macos"] .comp .round.send {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .toast {
+    top: calc(60px + env(safe-area-inset-top, 0px));
+  }
+}

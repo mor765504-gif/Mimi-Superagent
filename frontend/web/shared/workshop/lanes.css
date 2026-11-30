@@ -118,3 +118,129 @@
 .rt-fail,.rt-alert{color:var(--lane-bad, var(--bad, #D7384E))}
 .rt-cancel{color:var(--ink-2)}
 .rt-policy{font-size:11px;color:var(--ink-3);margin:2px 0 0}
+
+/* Desktop Backstage B04 / B06 / B10: 6-stage thin-line metadata & hover/focus secondary actions */
+.lane:focus-visible,
+.trow:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--lane-run, #5C7CF6));
+  outline-offset: 2px;
+}
+
+.lane .ls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}
+
+.lane .lt time {
+  white-space: nowrap;
+}
+
+.trow {
+  position: relative;
+}
+
+.t-sec-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms var(--ease, cubic-bezier(.22, 1, .36, 1));
+}
+
+.trow:hover .t-sec-actions,
+.trow:focus-within .t-sec-actions,
+.trow:focus-visible .t-sec-actions,
+.lane:hover .t-sec-actions,
+.lane:focus-within .t-sec-actions,
+.lane:focus-visible .t-sec-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.t-sec-actions button {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.t-sec-actions button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.lane-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms var(--ease, cubic-bezier(.22, 1, .36, 1));
+}
+
+.trow:hover .lane-actions,
+.trow:focus-within .lane-actions,
+.trow:focus-visible .lane-actions,
+.lane:hover .lane-actions,
+.lane:focus-within .lane-actions,
+.lane:focus-visible .lane-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.lane-actions button {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.lane-actions button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .t-sec-actions,
+  .lane-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .t-sec-actions button,
+  .lane-actions button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 4px 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t-sec-actions,
+  .lane-actions {
+    transition: none;
+  }
+}
+
+:root[data-presentation-mode="performance"] .t-sec-actions,
+:root[data-presentation-mode="performance"] .lane-actions {
+  transition: none;
+}

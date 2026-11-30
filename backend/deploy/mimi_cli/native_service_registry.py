@@ -1,13 +1,20 @@
 """NS01-NS02 Canonical Native Service Registry, Channel Separation & MGRS G09 Grant Enforcement."""
 from __future__ import annotations
 
+import argparse
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import threading
 from typing import Any, Callable
+import urllib.error
+import urllib.request
 import uuid
 
 
@@ -1053,10 +1060,60 @@ class NativeServiceRegistry:
             return "APPLICABLE_LOCAL_OR_ANONYMOUS", "anonymous_or_local_unauthenticated_actions_supported"
         return "APPLICABLE_WAIT_AUTH", f"requires_live_auth:{rec.get('auth_mode', 'manual')}"
 
+    @staticmethod
+    def _resolve_repo_head(repo_root: str | Path | None = None) -> str:
+        root = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[2]
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(root), "rev-parse", "HEAD"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return proc.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return "unknown"
+
+    def _build_disposition_entry(
+        self,
+        rec: dict[str, Any],
+        *,
+        section: str,
+        md_doc_url: str = "",
+    ) -> dict[str, Any]:
+        """Build a full provenance/entry/scope disposition entry for one candidate."""
+        disp, reason = self._classify_disposition(rec)
+        official_entry = rec.get("doc_url") or md_doc_url or None
+        scope_notes = rec.get("scope_notes") or ""
+        return {
+            "service_id": rec["service_id"],
+            "name": rec["name"],
+            "tier": rec["tier"],
+            "role": rec["role"],
+            "provenance": rec["provenance"],
+            "is_official": rec["provenance"] in ("official_mcp", "official_sdk"),
+            "auth_mode": rec["auth_mode"],
+            "auth_spec": rec.get("auth_spec") or "",
+            "category": rec.get("category") or "",
+            "preset": rec.get("preset") or "",
+            "doc_url": official_entry,
+            "official_entry": official_entry,
+            "scope": scope_notes,
+            "scope_notes": scope_notes,
+            "disposition": disp,
+            "reason": reason,
+            "section": section,
+        }
+
     def export_277_service_disposition(
         self,
         *,
         candidates_md_path: str | Path | None = None,
+        repo_root: str | Path | None = None,
     ) -> dict[str, Any]:
         """Map every one of the 277 candidate services into a concrete disposition with zero omissions."""
         md_path = Path(candidates_md_path) if candidates_md_path is not None else self._default_candidates_md_path()
@@ -1066,6 +1123,7 @@ class NativeServiceRegistry:
 
         records_out: list[dict[str, Any]] = []
         counts: dict[str, int] = {cat: 0 for cat in DISPOSITION_CATEGORIES}
+        provenance_counts: dict[str, int] = {prov: 0 for prov in PROVENANCES}
         by_disposition: dict[str, list[dict[str, Any]]] = {cat: [] for cat in DISPOSITION_CATEGORIES}
         seen_names: set[str] = set()
         omitted: list[str] = []
@@ -1078,50 +1136,38 @@ class NativeServiceRegistry:
                 if sid is None:
                     omitted.append(name)
                     continue
-                rec = self._records[sid]
-                disp, reason = self._classify_disposition(rec)
-                entry = {
-                    "service_id": sid,
-                    "name": rec["name"],
-                    "tier": rec["tier"],
-                    "role": rec["role"],
-                    "provenance": rec["provenance"],
-                    "auth_mode": rec["auth_mode"],
-                    "disposition": disp,
-                    "reason": reason,
-                    "section": row["section"],
-                }
+                entry = self._build_disposition_entry(
+                    self._records[sid],
+                    section=row["section"],
+                    md_doc_url=row.get("doc_url", ""),
+                )
                 records_out.append(entry)
-                counts[disp] += 1
-                by_disposition[disp].append(entry)
+                counts[entry["disposition"]] += 1
+                provenance_counts[entry["provenance"]] = provenance_counts.get(entry["provenance"], 0) + 1
+                by_disposition[entry["disposition"]].append(entry)
             for rec in CANDIDATE_SERVICE_RECORDS:
                 if rec["name"] not in seen_names:
                     omitted.append(rec["name"])
         else:
             for rec in CANDIDATE_SERVICE_RECORDS:
-                disp, reason = self._classify_disposition(rec)
-                entry = {
-                    "service_id": rec["service_id"],
-                    "name": rec["name"],
-                    "tier": rec["tier"],
-                    "role": rec["role"],
-                    "provenance": rec["provenance"],
-                    "auth_mode": rec["auth_mode"],
-                    "disposition": disp,
-                    "reason": reason,
-                    "section": rec["tier"],
-                }
+                entry = self._build_disposition_entry(rec, section=rec["tier"])
                 records_out.append(entry)
-                counts[disp] += 1
-                by_disposition[disp].append(entry)
+                counts[entry["disposition"]] += 1
+                provenance_counts[entry["provenance"]] = provenance_counts.get(entry["provenance"], 0) + 1
+                by_disposition[entry["disposition"]].append(entry)
 
+        repo_head = self._resolve_repo_head(repo_root)
         return {
+            "candidate_sha": repo_head,
+            "repo_head": repo_head,
+            "generated_at_utc": self._clock().strftime("%Y-%m-%dT%H:%M:%SZ"),
             "total": len(records_out),
             "expected_total": len(CANDIDATE_SERVICE_RECORDS),
             "source": str(md_path) if md_rows else "CANDIDATE_SERVICE_RECORDS",
             "md_parsed_count": len(md_rows) if md_rows else len(CANDIDATE_SERVICE_RECORDS),
             "omitted_candidates": omitted,
             "counts": counts,
+            "provenance_counts": provenance_counts,
             "by_disposition": by_disposition,
             "records": records_out,
         }
@@ -1155,15 +1201,139 @@ class NativeServiceRegistry:
         except (subprocess.TimeoutExpired, OSError) as exc:
             return {"installed": False, "returncode": -1, "stdout": "", "stderr": str(exc)}
 
+    @staticmethod
+    def _probe_http_entry(url: str | None, *, timeout: float = 6.0) -> dict[str, Any]:
+        """Read-only HTTP reachability & SHA-256 readback for an official service entry URL."""
+        if not url or not str(url).startswith(("http://", "https://")):
+            return {"checked": False, "reachable": False, "http_status": None, "reason": "no_http_entry_url"}
+        req = urllib.request.Request(
+            str(url),
+            method="GET",
+            headers={"User-Agent": "MimiV18ServiceRegistryProbe/1.0"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = resp.read(65536)
+                return {
+                    "checked": True,
+                    "reachable": 200 <= int(resp.status) < 400,
+                    "http_status": int(resp.status),
+                    "final_url": str(resp.geturl()),
+                    "bytes_read": len(body),
+                    "content_sha256": hashlib.sha256(body).hexdigest(),
+                }
+        except urllib.error.HTTPError as exc:
+            return {
+                "checked": True,
+                "reachable": False,
+                "http_status": int(exc.code),
+                "final_url": str(url),
+                "error": f"http_error_{exc.code}",
+            }
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            return {
+                "checked": True,
+                "reachable": False,
+                "http_status": None,
+                "final_url": str(url),
+                "error": str(exc)[:180],
+            }
+
+    def _probe_anonymous_service_contract(
+        self,
+        sid: str,
+        rec: dict[str, Any],
+        *,
+        principal: str,
+        check_remote_entries: bool,
+    ) -> dict[str, Any]:
+        """Invoke real tool discovery, G09 enforcement, and honest adapter/entry readback for an anonymous service."""
+        discovered = self.discover_tools(sid, principal=principal)
+        tools = discovered.get("tools") or []
+        anon_action = next((t["action"] for t in tools if not t.get("auth_required")), None)
+
+        g09_enforced = False
+        probe_params: dict[str, Any] = {}
+        if anon_action:
+            spec = VERTICAL_ACTION_CONTRACTS[sid]["actions"][anon_action]
+            probe_params = {k: "probe" for k in spec.get("required", ())}
+            try:
+                self.execute_action(sid, anon_action, probe_params, principal=principal, grant_id=None)
+            except GrantRequiredError:
+                g09_enforced = True
+
+        adapter_status = "NOT_INVOKED"
+        adapter_reason = "no_unauthenticated_action"
+        if anon_action:
+            temp_grant = self.create_grant(
+                principal,
+                sid,
+                [anon_action],
+                ttl_seconds=60,
+                max_uses=1,
+                reusable=False,
+            )
+            exec_res = self.execute_action(
+                sid,
+                anon_action,
+                probe_params,
+                principal=principal,
+                grant_id=temp_grant.grant_id,
+                adapter=None,
+            )
+            adapter_status = exec_res.status
+            adapter_reason = exec_res.reason or ""
+
+        entry_probe = (
+            self._probe_http_entry(rec.get("doc_url"))
+            if check_remote_entries
+            else {"checked": False, "reachable": None, "reason": "remote_entry_check_disabled"}
+        )
+        discovery_ok = bool(tools) and self._states[sid].discovery_state == "TOOLS_DISCOVERED"
+        readback_ok = discovery_ok and g09_enforced and (
+            not check_remote_entries or bool(entry_probe.get("reachable"))
+        )
+        return {
+            "service_id": sid,
+            "disposition": "APPLICABLE_LOCAL_OR_ANONYMOUS",
+            "provenance": rec["provenance"],
+            "is_official": rec["provenance"] in ("official_mcp", "official_sdk"),
+            "official_entry": rec.get("doc_url"),
+            "scope": rec.get("scope_notes") or "",
+            "auth_state": "NOT_REQUIRED",
+            "status": "ANONYMOUS_READY_FOR_DISCOVERY",
+            "requires_login": False,
+            "discovery_verified": discovery_ok,
+            "discovered_actions": [t["action"] for t in tools],
+            "unsupported_actions": list(discovered.get("unsupported_actions") or []),
+            "g09_grant_enforced": g09_enforced,
+            "anonymous_action_tested": anon_action,
+            "live_adapter_bound": False,
+            "unauthenticated_invocation_status": adapter_status,
+            "unauthenticated_invocation_reason": adapter_reason,
+            "official_entry_probe": entry_probe,
+            "readback_state": "READBACK_OK" if readback_ok else "NOT_VERIFIED",
+        }
+
     def probe_local_or_anonymous_services(
         self,
         *,
         principal: str = "host",
         runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
         include_saas_wait_auth: bool = True,
+        repo_root: str | Path | None = None,
+        check_remote_entries: bool = False,
     ) -> dict[str, Any]:
-        """Safely probe read-only host tools while marking unauthenticated cloud SaaS services WAIT_AUTH."""
+        """Safely probe read-only host tools & anonymous services while marking unauthenticated SaaS WAIT_AUTH."""
+        resolved_root = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[2]
         git_ver = self._run_local_probe(["git", "--version"], runner=runner)
+        git_ok = bool(git_ver["installed"] and git_ver["returncode"] == 0)
+        git_head = self._run_local_probe(["git", "-C", str(resolved_root), "rev-parse", "HEAD"], runner=runner) if git_ok else {"returncode": 1, "stdout": ""}
+        git_log_head = self._run_local_probe(["git", "-C", str(resolved_root), "log", "-1", "--format=%H"], runner=runner) if git_ok else {"returncode": 1, "stdout": ""}
+        head_sha = git_head["stdout"] if git_head.get("returncode") == 0 else ""
+        log_sha = git_log_head["stdout"] if git_log_head.get("returncode") == 0 else ""
+        git_readback_ok = bool(head_sha and log_sha and head_sha == log_sha and len(head_sha) == 40)
+
         gh_ver = self._run_local_probe(["gh", "--version"], runner=runner)
         gh_auth = (
             self._run_local_probe(["gh", "auth", "status"], runner=runner)
@@ -1171,13 +1341,21 @@ class NativeServiceRegistry:
             else {"installed": gh_ver["installed"], "returncode": 1, "stdout": "", "stderr": "gh_not_authenticated"}
         )
         gh_authed = bool(gh_auth["installed"] and gh_auth["returncode"] == 0)
+        gh_login = None
+        if gh_authed and runner is None:
+            gh_user = self._run_local_probe(["gh", "api", "user", "--jq", ".login"])
+            if gh_user.get("returncode") == 0 and gh_user.get("stdout"):
+                gh_login = gh_user["stdout"]
 
         local_tools = {
             "git": {
-                "command": "git --version",
-                "status": "OK" if git_ver["installed"] and git_ver["returncode"] == 0 else "UNAVAILABLE",
+                "command": "git --version && git rev-parse HEAD",
+                "status": "OK" if git_ok else "UNAVAILABLE",
                 "auth_state": "NOT_REQUIRED",
-                "probe_state": "PROBED_OK" if git_ver["installed"] and git_ver["returncode"] == 0 else "PROBE_FAILED",
+                "probe_state": "PROBED_OK" if git_ok else "PROBE_FAILED",
+                "readback_state": "READBACK_OK" if git_readback_ok else ("NOT_VERIFIED" if not head_sha else "READBACK_FAILED"),
+                "readback_matched": git_readback_ok,
+                "repo_head": head_sha or None,
                 "output": git_ver["stdout"],
             },
             "gh": {
@@ -1187,6 +1365,8 @@ class NativeServiceRegistry:
                 "status": "OK" if gh_authed else "WAIT_AUTH",
                 "auth_state": "AUTHORIZED" if gh_authed else "WAIT_AUTH",
                 "probe_state": "PROBED_OK" if gh_ver["installed"] and gh_ver["returncode"] == 0 else "PROBE_FAILED",
+                "readback_state": "READBACK_OK" if gh_login else ("WAIT_AUTH" if not gh_authed else "NOT_VERIFIED"),
+                "account_login": gh_login,
                 "output": gh_ver["stdout"],
                 "fabricated_token": False,
             },
@@ -1201,13 +1381,12 @@ class NativeServiceRegistry:
                 disp, _ = self._classify_disposition(rec)
                 if disp == "APPLICABLE_LOCAL_OR_ANONYMOUS":
                     anonymous_services.append(sid)
-                    service_results[sid] = {
-                        "service_id": sid,
-                        "disposition": disp,
-                        "auth_state": "NOT_REQUIRED",
-                        "status": "ANONYMOUS_READY_FOR_DISCOVERY",
-                        "requires_login": False,
-                    }
+                    service_results[sid] = self._probe_anonymous_service_contract(
+                        sid,
+                        rec,
+                        principal=principal,
+                        check_remote_entries=check_remote_entries,
+                    )
                 elif include_saas_wait_auth and disp == "APPLICABLE_WAIT_AUTH":
                     has_cred = (principal, sid) in self._credentials
                     if not has_cred:
@@ -1232,7 +1411,10 @@ class NativeServiceRegistry:
                             "fabricated_token": False,
                         }
 
+        repo_head = head_sha or self._resolve_repo_head(resolved_root)
         return {
+            "candidate_sha": repo_head,
+            "repo_head": repo_head,
             "principal": principal,
             "local_tools": local_tools,
             "anonymous_services": sorted(anonymous_services),
@@ -1540,10 +1722,14 @@ def export_277_service_disposition(
     registry: NativeServiceRegistry | None = None,
     *,
     candidates_md_path: str | Path | None = None,
+    repo_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Module-level helper exporting all 277 candidate services into concrete dispositions."""
     target = registry or NativeServiceRegistry()
-    return target.export_277_service_disposition(candidates_md_path=candidates_md_path)
+    return target.export_277_service_disposition(
+        candidates_md_path=candidates_md_path,
+        repo_root=repo_root,
+    )
 
 
 def probe_local_or_anonymous_services(
@@ -1552,6 +1738,8 @@ def probe_local_or_anonymous_services(
     principal: str = "host",
     runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
     include_saas_wait_auth: bool = True,
+    repo_root: str | Path | None = None,
+    check_remote_entries: bool = False,
 ) -> dict[str, Any]:
     """Module-level helper safely probing host read-only tools and marking SaaS services WAIT_AUTH."""
     target = registry or NativeServiceRegistry()
@@ -1559,5 +1747,73 @@ def probe_local_or_anonymous_services(
         principal=principal,
         runner=runner,
         include_saas_wait_auth=include_saas_wait_auth,
+        repo_root=repo_root,
+        check_remote_entries=check_remote_entries,
     )
+
+
+def write_277_services_disposition_receipt(
+    output_path: str | Path,
+    *,
+    repo_root: str | Path | None = None,
+    check_remote_entries: bool = True,
+    principal: str = "host",
+) -> dict[str, Any]:
+    """Export current-candidate_sha-bound `v18_rc02_277_services_disposition.json` atomically."""
+    registry = NativeServiceRegistry()
+    disp = registry.export_277_service_disposition(repo_root=repo_root)
+    probe = registry.probe_local_or_anonymous_services(
+        principal=principal,
+        repo_root=repo_root,
+        check_remote_entries=check_remote_entries,
+    )
+    payload = {
+        "schema": "v18-rc02-277-services/1",
+        "generated_at_utc": disp["generated_at_utc"],
+        "candidate_sha": disp["candidate_sha"],
+        "repo_head": disp["repo_head"],
+        "total_candidates": disp["total"],
+        "expected_total": disp["expected_total"],
+        "source": disp["source"],
+        "omitted_candidates": disp["omitted_candidates"],
+        "counts": disp["counts"],
+        "provenance_counts": disp["provenance_counts"],
+        "local_anonymous_probe": probe,
+        "records": disp["records"],
+    }
+    dest = Path(output_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f".{dest.name}.{secrets.token_hex(6)}.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, dest)
+    return payload
+
+
+def _main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="NS01-NS02 277 Native Service Registry & RC02 receipt exporter")
+    parser.add_argument("--export-rc02-receipt", type=Path, help="Output path for v18_rc02_277_services_disposition.json")
+    parser.add_argument("--repo-root", type=Path, default=None, help="Repository root for candidate_sha resolution")
+    parser.add_argument("--no-remote", action="store_true", help="Skip live HTTP reachability probe for anonymous entries")
+    args = parser.parse_args(argv)
+    if args.export_rc02_receipt is not None:
+        doc = write_277_services_disposition_receipt(
+            args.export_rc02_receipt,
+            repo_root=args.repo_root,
+            check_remote_entries=not args.no_remote,
+        )
+        print(json.dumps({
+            "schema": doc["schema"],
+            "candidate_sha": doc["candidate_sha"],
+            "total_candidates": doc["total_candidates"],
+            "omitted_candidates": doc["omitted_candidates"],
+            "counts": doc["counts"],
+            "output_path": str(args.export_rc02_receipt),
+        }, ensure_ascii=False, indent=2))
+        return 0
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())
 

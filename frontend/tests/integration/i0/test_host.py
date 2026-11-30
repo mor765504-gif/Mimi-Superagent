@@ -1,6 +1,7 @@
 import http.client
 import json
 from pathlib import Path
+import socket
 import sys
 import shutil
 import subprocess
@@ -20,7 +21,8 @@ class HostTests(unittest.TestCase):
         @self.app.route('POST', '/api/features/test/items/<item_id>')
         def item(request):
             return {'id': request.params['item_id'], 'body': request.json, 'principal': request.auth['principal'], 'fixture': request.fixture}
-        self.server = create_server(self.app, 18262)
+        self.server = create_server(self.app, 0)
+        self.port = self.server.server_port
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
@@ -28,7 +30,7 @@ class HostTests(unittest.TestCase):
         self.server.shutdown(); self.server.server_close(); self.thread.join()
 
     def request(self, method, path, body=None, headers=None):
-        connection = http.client.HTTPConnection('127.0.0.1', 18262, timeout=5)
+        connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
         connection.request(method, path, body=body, headers=headers or {})
         response = connection.getresponse()
         data = response.read()
@@ -134,7 +136,7 @@ class HostTests(unittest.TestCase):
         @self.app.route('POST', '/api/features/test/conflict')
         def conflict(request):
             raise ApiError(409, 'VERSION_CONFLICT', 'Version changed')
-        transport = Transport({'core': 'http://127.0.0.1:18262'})
+        transport = Transport({'core': f'http://127.0.0.1:{self.port}'})
         self.assertEqual(transport.request('core', '/api/features/test/upstream'), {'source': 'isolated-upstream-fixture'})
         with self.assertRaises(ApiError) as raised:
             transport.request('core', '/api/features/test/conflict', method='POST', body={'version': 1})
@@ -173,11 +175,22 @@ class HostTests(unittest.TestCase):
                 f"            Path({str(terminal)!r}).touch()\n"
                 "            yield b'event: fixture.completed\\ndata: {}\\n\\n'\n"
                 "        return Response(frames(), 'text/event-stream')\n")
-            process = subprocess.Popen([sys.executable, str(root / 'server/app.py'), '--port', '18266', '--fixture'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            sub_port = None
+            for cand_port in range(18266, 18270):
+                try:
+                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe_sock:
+                        probe_sock.bind(('127.0.0.1', cand_port))
+                    sub_port = cand_port
+                    break
+                except OSError:
+                    continue
+            if sub_port is None:
+                self.fail('no free I0 port in 18266-18269')
+            process = subprocess.Popen([sys.executable, str(root / 'server/app.py'), '--port', str(sub_port), '--fixture'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
                 for attempt in range(50):
                     try:
-                        connection = http.client.HTTPConnection('127.0.0.1', 18266, timeout=1)
+                        connection = http.client.HTTPConnection('127.0.0.1', sub_port, timeout=1)
                         connection.request('GET', '/api/features/probe/raw')
                         response = connection.getresponse(); data = response.read(); status = response.status
                         connection.close()
@@ -189,7 +202,7 @@ class HostTests(unittest.TestCase):
                 else:
                     self.fail('isolated executable did not start')
                 self.assertEqual((status, data), (200, b'executable-response'))
-                connection = http.client.HTTPConnection('127.0.0.1', 18266, timeout=2)
+                connection = http.client.HTTPConnection('127.0.0.1', sub_port, timeout=2)
                 started = time.monotonic()
                 try:
                     connection.request('GET', '/api/features/probe/stream')

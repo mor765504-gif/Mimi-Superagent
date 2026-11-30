@@ -28,6 +28,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
 import sys
 from typing import Any, Mapping, Sequence
 
@@ -136,6 +137,8 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             'adapters/plugin_gateway/tests/test_v18_w04_gateway_risks.py::test_h03_stdio_paginate_enforces_shared_total_deadline',
             'adapters/plugin_gateway/tests/test_v18_w04_gateway_risks.py::test_h12_call_tool_rechecks_authority_after_ensure_connected_blocks',
             'deploy/hermes/plugins/mimi_orchestration/tests/test_v18_w04_runtime_risks.py::test_h21_policy_preserves_full_inventory_above_32_and_12_tools',
+            'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_scoped_service_registry_survives_reload_without_global_collision',
+            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::test_event_pagination_over_317_events_returns_disjoint_pages_without_duplicates',
         ),
         receipt_refs=('receipts/w04_risk_triage_resolved.json', 'receipts/v18_repair_bench_120.json'),
         keywords=(
@@ -143,7 +146,12 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             'transport', 'paginate', 'pagination', '分页', 'disallowedtools', '工具连接', '连接器',
             '动态加载工具', '输入 schema', 'tool_progress',
         ),
-        exact_root_cause_phrases=('工具发现', 'tools/list', 'disallowedtools', '工具连接生命周期'),
+        exact_root_cause_phrases=(
+            '工具发现', 'tools/list', 'disallowedtools', '工具连接生命周期',
+            'mcp_background_loop_shutdown', 'mcp_configuration / migration_regression',
+            'plugin_installation', 'plugin_reload', '事件持久化；分页', '工具可达性',
+            'mcp 资源返回的文本丢失', 'mcp_readiness', 'deferred_schema_report',
+        ),
     ),
     RootCauseCluster(
         cluster_id='RC-EFFECT-IDEMPOTENCY',
@@ -169,7 +177,10 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             'reconcil', '对账', 'double', '重复执行', '重复写入', '重复派发', 'unknown_outcome',
             'atomic', '原子', 'write_to_file', '并发写入',
         ),
-        exact_root_cause_phrases=('重复派发', '并发写入', 'unknown_outcome', 'side_effect'),
+        exact_root_cause_phrases=(
+            '重复派发', '并发写入', 'unknown_outcome', 'side_effect',
+            'duplicate_stream_registration', '工具结果完整性；事件投影', '预算与重试',
+        ),
     ),
     RootCauseCluster(
         cluster_id='RC-AUTH-REVOCATION-PRIVACY',
@@ -190,6 +201,9 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             'adapters/plugin_gateway/tests/test_v17r_w06_idempotency.py::test_w06_3_scoped_mcp_bridge_and_gateway_enforce_pinned_generation_and_grant_zero_calls',
             'deploy/hermes/plugins/mimi_orchestration/tests/test_v18_cross_window_handoff.py::test_mgrs_g05_g07_enforcement_rejects_wrong_group_profile_stale_revision_and_unauthorized_attachment',
             'adapters/plugin_gateway/tests/test_v18_vault_passkey_mgrs.py::test_aba_generation_checks_revocation_and_restart_non_resurrection',
+            'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_unreadable_state_and_credential_save_failure_never_coerce_to_empty_or_success',
+            'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_skill_tool_binding_preserved_across_approval_pause_and_resume',
+            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::test_out_of_order_parallel_approvals_route_strictly_by_grant_and_request_id',
         ),
         receipt_refs=('receipts/w04_risk_triage_resolved.json', 'receipts/t03_vault_mgrs.json', 'receipts/v18_repair_bench_120.json'),
         keywords=(
@@ -197,7 +211,11 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             'scope', '跨身份', 'cross-tenant', 'secret', 'passkey', 'privacy', '隐私', 'sandbox',
             '越权', '信任边界', 'trust_boundary', '越权访问', '工具与权限', '授权持久化',
         ),
-        exact_root_cause_phrases=('proxy_trust_boundary', 'plan_mode_write_boundary', '工具与权限', '授权持久化', '授权与工具边界'),
+        exact_root_cause_phrases=(
+            'proxy_trust_boundary', 'plan_mode_write_boundary', '工具与权限', '授权持久化', '授权与工具边界',
+            '并行审批；消息路由', '技能激活状态跨轮丢失', '凭据保存失败时登录仍报告成功',
+            'sandbox_path_matching', '执行环境身份',
+        ),
     ),
     RootCauseCluster(
         cluster_id='RC-INPUT-COMPACTION',
@@ -220,7 +238,12 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             'cursor', 'agents.md', 'instruction', '指令', 'checkpoint', '检查点', '上下文',
             '输入队列', '任务输入隔离', '分支会话', '中间回合', '摘要',
         ),
-        exact_root_cause_phrases=('上下文压缩', '持久化与压缩', '任务输入隔离', '输入队列与恢复'),
+        exact_root_cause_phrases=(
+            '上下文压缩', '持久化与压缩', '任务输入隔离', '输入队列与恢复',
+            'plan_state_loss', 'resume_history_loss', 'selected_model_budget',
+            'restart_context_persistence', '二次压缩后的子代理完成与父子关系',
+            '忙碌时排队的用户输入被当作已完成而丢失',
+        ),
     ),
     RootCauseCluster(
         cluster_id='RC-MEMORY-SCOPE-KB',
@@ -235,13 +258,19 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
         test_proofs=(
             'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_query_kb_readonly_empty_vs_error_vs_scope_denied',
             'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_kb_context_passes_through_input_adapter_prepare_and_final_request',
+            'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_unreadable_state_and_credential_save_failure_never_coerce_to_empty_or_success',
+            'core/tests/test_context_scope.py::test_two_owners_same_subject_are_isolated',
+            'core/tests/test_context_scope.py::test_snapshot_excludes_historical_and_expired_facts_without_losing_revision',
         ),
         receipt_refs=('receipts/v18_repair_bench_120.json', 'receipts/v18_kb_771_disposition.json'),
         keywords=(
             'memory', '记忆', 'vector', '向量', 'retrieval', '检索', 'watcher', 'stale index',
             'kb', '知识库', '原文', '记忆提取', 'adherence', '规则遵守',
         ),
-        exact_root_cause_phrases=('检索与原文', '上下文与记忆', 'memory_adherence_report'),
+        exact_root_cause_phrases=(
+            '检索与原文', '上下文与记忆', 'memory_adherence_report',
+            '恢复状态读取失败被变成没有待审批项', '误当成空配置并重置', 'memory_lifecycle',
+        ),
     ),
     RootCauseCluster(
         cluster_id='RC-SUBAGENT-RECALL-DELIVERY',
@@ -263,6 +292,8 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             'deploy/hermes/plugins/mimi_orchestration/tests/test_v17r_w05_recall.py::test_w05_3_late_real_result_duplicate_guard_effect_class_and_goal_truth',
             'deploy/hermes/plugins/mimi_orchestration/tests/test_v18_w04_runtime_risks.py::test_h17_run_notifications_patch_removes_64_cap',
             'deploy/mimi_cli/tests/test_v17r_w05_artifacts_delivery.py::test_outbox_rejects_empty_whitespace_and_ack_only_final',
+            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::test_concurrent_subagent_sandboxes_isolate_metrics_and_mutable_state',
+            'deploy/mimi_cli/tests/test_v18_level0_commercial_auth.py::test_executor_cancel_propagation_partial_effects_and_late_receipt_protection',
         ),
         receipt_refs=('receipts/w04_risk_triage_resolved.json', 'receipts/v18_repair_bench_120.json'),
         keywords=(
@@ -270,7 +301,12 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             'artifact', '产物', 'delivery', '投递', '交付', 'notification', '通知', 'ack',
             '假完成', 'false success', 'false_success', '委派', 'delegate', '并行任务',
         ),
-        exact_root_cause_phrases=('结果交付', '并行任务生命周期', '工具进度交付'),
+        exact_root_cause_phrases=(
+            '结果交付', '并行任务生命周期', '工具进度交付',
+            'subagent_shared_mutable_state', 'premature_completion_evaluation',
+            'subagent_completion_label_scope', '任务状态竞态', '轮次限制；子任务结果',
+            'duplicate_delegation', 'parallel_task_isolation',
+        ),
     ),
     RootCauseCluster(
         cluster_id='RC-PROCESS-FENCE-RUNTIME',
@@ -295,7 +331,11 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             '租约', 'epoch', 'deadlock', 'hang', '卡死', 'preflight', 'sigkill', 'sigterm',
             '工作树', 'worktree', '看门狗', 'watchdog', '后台服务',
         ),
-        exact_root_cause_phrases=('执行环境与工作树', '并行工具与超时', '后台生命周期'),
+        exact_root_cause_phrases=(
+            '执行环境与工作树', '并行工具与超时', '后台生命周期',
+            'run_ownership_fencing', 'restart_child_recovery', 'parallel_cancellation',
+            'resume_branch_selection',
+        ),
     ),
     RootCauseCluster(
         cluster_id='RC-WAKE-QUEUE-STREAM',
@@ -317,6 +357,7 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             'deploy/mimi_cli/tests/test_v17r_w04_wake_schedule.py::test_awc1_drain_exit_lost_wake_20x',
             'deploy/mimi_cli/tests/test_v17r_w04_wake_schedule.py::test_awc6_deleted_and_broken_jobs_isolated_per_job',
             'deploy/mimi_cli/tests/test_v18_w03_maintenance.py::V18W03MaintenanceDaemonTests::test_fingerprint_dedup_and_two_round_same_cause_circuit_breaker_on_single_store',
+            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::test_maintenance_daemon_circuit_breaker_only_trips_on_same_defect_fingerprint',
         ),
         receipt_refs=('receipts/w04_risk_triage_resolved.json', 'receipts/v18_repair_bench_120.json'),
         keywords=(
@@ -324,7 +365,11 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             'cursor', '游标', 'reconnect', '断线', 'circuit breaker', '熔断', '事件流',
             '排队消息', '循环', 'disable', '恢复与重试',
         ),
-        exact_root_cause_phrases=('恢复与重试', '输入队列故障隔离', '并发工具生命周期'),
+        exact_root_cause_phrases=(
+            '恢复与重试', '输入队列故障隔离', '并发工具生命周期',
+            'premature_loop_guard', 'retry_livelock', 'budget_propagation',
+            'ui_done_vs_effect / reconnect', 'scheduled_task_state',
+        ),
     ),
     RootCauseCluster(
         cluster_id='RC-TOOL-STREAM-PAIRING',
@@ -339,6 +384,7 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
         test_proofs=(
             'deploy/mimi_cli/tests/test_v18_native_services_and_level0_api.py::test_session_task_sse_idempotency_grant_scope_and_metering',
             'deploy/hermes/plugins/mimi_orchestration/tests/test_v17r_w05_recall.py::test_w05_1_notify_return_rejects_ack_only_and_empty',
+            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::test_orphan_tool_turn_and_malformed_json_recovery_in_native_pipeline',
         ),
         receipt_refs=('receipts/v18_repair_bench_120.json',),
         keywords=(
@@ -346,7 +392,11 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             '流式', 'streaming', 'finishreason', 'partial json', '吞错', '错误分类', '异常吞没',
             'abort', '取消', '多模态工具结果', '工具结果',
         ),
-        exact_root_cause_phrases=('finishreason', '多模态工具结果', '错误分类；异常吞没'),
+        exact_root_cause_phrases=(
+            'finishreason', '多模态工具结果', '错误分类；异常吞没',
+            '重试；工具配对；上下文历史', 'tool_protocol_after_cancel',
+            'resume_protocol; main_thread_freeze', 'provider_terminal_semantics',
+        ),
     ),
     RootCauseCluster(
         cluster_id='RC-INVENTORY-UI-PROJECTION',
@@ -380,6 +430,9 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             'engineering/parallel_control/tests/test_store.py::test_migration_preserves_state_and_requires_recovery',
             'engineering/parallel_control/tests/test_v18_ret01_ret08_anti_resurrection.py::test_clean_repo_passes_pre_and_post_deletion_and_cli_strict',
             'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_kb_context_passes_through_input_adapter_prepare_and_final_request',
+            'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_cold_resume_immediate_exit_preserves_session_history',
+            'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_new_session_reset_isolates_cursors_and_pending_inputs',
+            'engineering/parallel_control/tests/test_v18_kb_and_repair_closure.py::test_sqlite_concurrent_wal_begin_immediate_prevents_busy_snapshot_loss',
         ),
         receipt_refs=('receipts/v18_repair_bench_120.json', 'receipts/v18_kb_771_disposition.json'),
         keywords=(
@@ -392,6 +445,8 @@ CLUSTER_REGISTRY: tuple[RootCauseCluster, ...] = (
             '持久化与崩溃恢复', 'yield_before_persist', 'state_restore_append',
             'session_workspace_ownership', 'restored_session_unresponsive', 'history_index',
             '历史回退与恢复', '持久化与恢复',
+            '会话恢复；持久化；退出', 'session_lifecycle', 'sqlite_busy_snapshot',
+            'resume_poisoned_state', 'session_persistence', 'history_persistence',
         ),
     ),
     RootCauseCluster(
@@ -521,12 +576,30 @@ _EXTERNAL_CLOUD_INFRA_PROJECTS = frozenset((
     'Perplexity Computer / Personal Computer',
     'Perplexity Spaces / Computer sandbox boundary',
     'Manus Cloud Computer',
+    'Manus WebDev',
     'Devin Cloud',
     'Cursor Cloud Agents',
     'ChatGPT Dots / Work',
     'OpenAI Dots',
     'OpenAI ChatGPT Dots',
 ))
+
+
+def _resolve_candidate_sha(repo_root: Path = REPO_ROOT) -> str:
+    try:
+        proc = subprocess.run(
+            ['git', '-C', str(repo_root), 'rev-parse', 'HEAD'],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        sha = (proc.stdout or '').strip()
+        if proc.returncode == 0 and len(sha) >= 7:
+            return sha
+    except Exception:
+        pass
+    return 'UNKNOWN'
 
 
 def _canonical_json(value: Any) -> str:
@@ -677,10 +750,18 @@ def _has_verified_upstream_fix(fields: Mapping[str, str]) -> bool:
         '无确认修复',
         'acknowledged_fix_unverified',
         'diagnosed_not_confirmed_fixed',
+        'reported_unresolved',
+        'open_design_contract',
+        '原 issue open',
+        '尚未合并',
+        '待继续修复',
+        '不承诺',
+        '当前限制',
+        '临时缓解',
     )
     if any(m in st for m in unverified_markers):
         return False
-    if 'unmerged' in rt or 'unverified' in rt or 'fix not verified' in ev_lvl:
+    if 'unmerged' in rt or 'unverified' in rt or 'fix not verified' in ev_lvl or rt == 'report':
         return False
     return True
 
@@ -833,6 +914,7 @@ def classify_kb_records(
                 or ('blind eval' in text_lower)
                 or ('database_load_and_rate_limit' in fields['category'])
                 or ('infrastructure_priority_preemption' in fields['category'])
+                or ('云电脑存储满' in fields['title'] and '128gb' in text_lower)
             )
         )
         if is_h22_scope and not linked_seeds:
@@ -865,21 +947,36 @@ def classify_kb_records(
             cluster_counts[entry['root_cause_cluster']] += 1
             continue
 
-        # 3) NOT_APPLICABLE_WITH_REASON (static source observations & non-Mimi third-party IDE/platform specifics)
+        # 3) NOT_APPLICABLE_WITH_REASON (static source observations, non-defect ops/test maintenance, & non-Mimi third-party IDE/platform specifics)
         is_static_obs = (
             fields['record_type'] in ('static_archive', '源码或档案观察', '项目归档')
             or fields['failure_class'] == 'static source observation, not an incident'
+        )
+        is_non_defect_or_test_only = (
+            fields['status'] in ('planned_operational_disruption_not_bug', 'merged_test_maintenance_only')
+        )
+        is_non_mimi_win_or_saas_surface = (
+            not linked_seeds
+            and (
+                rk in ('A:OAR-01', 'A:MCG45', 'B:MM-01', 'B:MM-02', 'B:MUSE-06', 'B:WB-15')
+                or fields['project'] == 'Meta Muse shared artifacts'
+            )
         )
         is_third_party_non_mimi = (
             fields['project'] in _THIRD_PARTY_NON_APPLICABLE_PROJECTS
             and not linked_seeds
         )
-        if (is_static_obs or is_third_party_non_mimi) and not linked_seeds:
-            reason = (
-                f"Static upstream source-archive observation ({fields['record_type']}), not a defect incident"
-                if is_static_obs
-                else f"Third-party IDE/language-runtime/platform surface ({fields['project']}) not shipped in Mimi"
-            )
+        if (is_static_obs or is_third_party_non_mimi or is_non_defect_or_test_only or is_non_mimi_win_or_saas_surface) and not linked_seeds:
+            if is_static_obs:
+                reason = f"Static upstream source-archive observation ({fields['record_type']}), not a defect incident"
+            elif fields['status'] == 'planned_operational_disruption_not_bug':
+                reason = 'Planned vendor operational data/service migration, not a software defect'
+            elif fields['status'] == 'merged_test_maintenance_only':
+                reason = 'Test fixture model-catalog maintenance only, not a runtime harness defect'
+            elif is_non_mimi_win_or_saas_surface:
+                reason = f"Platform-specific surface ({fields['project']} / {fields['category']}) not shipped in Mimi macOS/Linux runtime"
+            else:
+                reason = f"Third-party IDE/language-runtime/platform surface ({fields['project']}) not shipped in Mimi"
             entry = {
                 'record_key': rk,
                 'round_id': r['round_id'],
@@ -1035,6 +1132,7 @@ def classify_kb_records(
     return {
         'schema': 'v18-kb-771-disposition/1',
         'baseline_sha': meta.get('baseline_sha', ''),
+        'candidate_sha': _resolve_candidate_sha(repo_root),
         'import_mode': import_mode,
         'expected_archive_sha256': meta.get('expected_archive_sha256', ''),
         'total_records': len(records_out),

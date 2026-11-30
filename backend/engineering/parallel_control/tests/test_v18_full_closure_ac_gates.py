@@ -1,12 +1,14 @@
 """V18 Full Closure Guards Tests: AC01-AC08, FP01-FP12, P01-P12, MGRS FSM, Pilot Recovery, Controller & CLI."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 for _p in (ROOT, ROOT / 'core', ROOT / 'deploy' / 'hermes' / 'plugins'):
@@ -14,6 +16,7 @@ for _p in (ROOT, ROOT / 'core', ROOT / 'deploy' / 'hermes' / 'plugins'):
         sys.path.insert(0, str(_p))
 
 from engineering.parallel_control import closure_gates as cg  # noqa: E402
+from engineering.parallel_control import run_closure_verification as rcv  # noqa: E402
 from engineering.parallel_control.store import Store  # noqa: E402
 from engineering.parallel_control.t0_unified_controller import (  # noqa: E402
     T0UnifiedController,
@@ -508,6 +511,313 @@ class ControllerClosureGateEnforcementTests(unittest.TestCase):
             self.assertEqual(report['per_gate']['REL03']['status'], 'MISSING_ARCHIVE')
             self.assertEqual(report['per_gate']['AC01']['status'], 'NOT_RUN')
             self.assertEqual(cg.main(['--receipt-dir', str(rdir), '--output', str(out), '--candidate-sha', 'f' * 40, '--strict']), 1)
+
+
+def _write_feature_matrix(
+    acc_dir: Path,
+    *,
+    candidate_sha: str,
+    feature_count: int = 20,
+    tamper_kind: str | None = None,
+    missing_kind: str | None = None,
+) -> Path:
+    acc_dir.mkdir(parents=True, exist_ok=True)
+    features = []
+    for idx in range(1, feature_count + 1):
+        fid = f'F{idx:02d}'
+        shot = acc_dir / 'screenshots' / f'{fid}.png'
+        rec = acc_dir / 'recordings' / f'{fid}.webp'
+        tr = acc_dir / 'transcripts' / f'{fid}.txt'
+        for p, payload in ((shot, f'png-{fid}'.encode()), (rec, f'webp-{fid}'.encode()), (tr, f'txt-{fid}'.encode())):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(payload)
+
+        shot_sha = hashlib.sha256(shot.read_bytes()).hexdigest()
+        rec_sha = hashlib.sha256(rec.read_bytes()).hexdigest()
+        tr_sha = hashlib.sha256(tr.read_bytes()).hexdigest()
+
+        if idx == 15 and tamper_kind == 'screenshot':
+            shot.write_bytes(b'tampered-screenshot')
+        elif idx == 15 and tamper_kind == 'recording':
+            rec.write_bytes(b'tampered-recording')
+        elif idx == 15 and tamper_kind == 'transcript':
+            tr.write_bytes(b'tampered-transcript')
+
+        if idx == 15 and missing_kind == 'screenshot':
+            shot.unlink()
+        elif idx == 15 and missing_kind == 'recording':
+            rec.unlink()
+        elif idx == 15 and missing_kind == 'transcript':
+            tr.unlink()
+
+        features.append({
+            'feature_id': fid,
+            'candidate_sha': candidate_sha,
+            'status': 'PASS',
+            'screenshot_refs': [{'path': str(shot), 'rel_path': f'screenshots/{fid}.png', 'sha256': shot_sha}],
+            'recording_refs': [{'path': str(rec), 'rel_path': f'recordings/{fid}.webp', 'sha256': rec_sha}],
+            'transcript_refs': [{'path': str(tr), 'rel_path': f'transcripts/{fid}.txt', 'sha256': tr_sha}],
+            'motion_assertions': {'switcher_and_delete_dialog': True},
+        })
+
+    matrix_path = acc_dir / 'feature_acceptance_matrix.json'
+    matrix_path.write_text(json.dumps({
+        'schema': 'v18-feature-acceptance-matrix/1',
+        'candidate_sha': candidate_sha,
+        'features': features,
+    }), encoding='utf-8')
+    return matrix_path
+
+
+class ProvenanceAndNegativeRegressionTests(unittest.TestCase):
+    def test_make_receipt_has_no_hardcoded_isolation_entry_or_mutant_defaults(self):
+        sha = 'a' * 40
+        rec = rcv._make_receipt(
+            gate_id='AC01',
+            candidate_sha=sha,
+            attempt_id='att-1',
+            status='PASS',
+            evidence_level='CONTROLLED_PASS',
+            expected={'exit_code': 0},
+            actual={'exit_code': 0},
+            evidence_refs=['ev://1'],
+            observation={'executed_assertions': 3, 'passed': 3, 'failed': 0, 'errors': 0, 'exit_code': 0},
+            command='pytest -q',
+            gate_group='AC',
+        )
+        obs = rec['execution_observation']
+        self.assertNotIn('verifier_isolated', obs)
+        self.assertNotIn('product_entry_connected', obs)
+        self.assertNotIn('surviving_mutants', obs)
+        self.assertEqual(rec['status'], 'FAIL')
+        self.assertTrue(rec['downstream_impact']['blocks_promotion'])
+
+    def test_validate_receipt_rejects_empty_forged_isolation_self_attest_and_missing_log_sha(self):
+        sha = 'a' * 40
+        # Empty receipt rejected
+        empty_v = cg.validate_receipt({}, candidate_sha=sha, enforce_provenance=True)
+        self.assertFalse(empty_v['ok'])
+        self.assertIn('INVALID_EXECUTION_OBSERVATION', empty_v['violations'])
+
+        with tempfile.TemporaryDirectory(prefix='cg-prov-') as tmp:
+            rdir = Path(tmp)
+            log_file = rdir / 'logs' / 'AC01.log'
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            log_file.write_text('real log output\n', encoding='utf-8')
+            good_sha = hashlib.sha256(log_file.read_bytes()).hexdigest()
+
+            base_obs = {
+                'provenance_checked': True,
+                'entry_point_kind': 'unit_contract_suite',
+                'execution_log_path': str(log_file),
+                'execution_log_sha256': good_sha,
+                'verifier_isolation': {
+                    'identity_distinct': True,
+                    'not_self_attested': True,
+                    'working_tree_clean': True,
+                },
+            }
+            valid = _make_valid_receipt('AC01', candidate_sha=sha, obs_overrides=base_obs)
+            self.assertTrue(cg.validate_receipt(valid, candidate_sha=sha, enforce_provenance=True, receipt_dir=rdir)['ok'])
+
+            for bad_obs, expected_tok in (
+                ({'self_attested': True}, 'FP05_SELF_ATTESTATION'),
+                ({'verifier_isolated': False}, 'FP07_TEST_CONTAMINATION'),
+                ({'verifier_isolated': None}, 'FP07_VERIFIER_NOT_ISOLATED'),
+                ({'verifier_isolation': {'identity_distinct': True, 'not_self_attested': True, 'working_tree_clean': False}}, 'FP07_ISOLATION_CHECK_FAILED:working_tree_clean'),
+                ({'entry_point_kind': ''}, 'FP04_MISSING_ENTRY_POINT_KIND'),
+                ({'execution_log_sha256': ''}, 'MISSING_EXECUTION_LOG_PROVENANCE'),
+                ({'execution_log_sha256': '0' * 64}, 'EXECUTION_LOG_SHA256_MISMATCH'),
+                ({'candidate_sha': 'b' * 40}, 'CROSS_CANDIDATE_SHA_MISMATCH'),
+                ({'artifact_digests': {}}, 'MISSING_ARTIFACT_DIGESTS'),
+                ({'artifact_digests': {'a.png': {'sha256': 'bad', 'exists': True}}}, 'MISSING_OR_INVALID_ARTIFACT_DIGEST'),
+            ):
+                with self.subTest(bad_obs=bad_obs):
+                    merged = {**base_obs, **bad_obs}
+                    rec = _make_valid_receipt('AC01', candidate_sha=sha, obs_overrides=merged)
+                    res = cg.validate_receipt(rec, candidate_sha=sha, enforce_provenance=True, receipt_dir=rdir)
+                    self.assertFalse(res['ok'])
+                    self.assertTrue(any(expected_tok in v for v in res['violations']), res['violations'])
+
+        # Malformed candidate_sha rejected
+        malformed = _make_valid_receipt('AC01', candidate_sha='UNKNOWN')
+        self.assertFalse(cg.validate_receipt(malformed, candidate_sha='UNKNOWN')['ok'])
+
+    def test_feature_acceptance_matrix_rejects_stale_sha_tampered_or_missing_artifacts_and_shrunk_denominator(self):
+        sha = 'a' * 40
+        stale_sha = 'b' * 40
+        with tempfile.TemporaryDirectory(prefix='matrix-prov-') as tmp:
+            base = Path(tmp)
+            rdir = base / 'receipts'
+            rdir.mkdir()
+            acc_dir = base / 'acceptance' / 'v18-final-closure'
+
+            # Valid 20-feature matrix passes
+            _write_feature_matrix(acc_dir, candidate_sha=sha, feature_count=20)
+            mpath, by_id, diag = rcv._load_feature_acceptance_matrix(rdir, expected_sha=sha)
+            self.assertIsNotNone(mpath)
+            self.assertTrue(diag['valid'], diag)
+            self.assertEqual(len(by_id), 20)
+
+            # Stale candidate_sha rejected
+            _write_feature_matrix(acc_dir, candidate_sha=stale_sha, feature_count=20)
+            _, by_id_stale, diag_stale = rcv._load_feature_acceptance_matrix(rdir, expected_sha=sha)
+            self.assertFalse(diag_stale['valid'])
+            self.assertEqual(by_id_stale, {})
+            self.assertIsNotNone(diag_stale['sha_mismatch'])
+
+            # Tampered screenshot, recording, and transcript sha256 rejected
+            for kind in ('screenshot', 'recording', 'transcript'):
+                _write_feature_matrix(acc_dir, candidate_sha=sha, feature_count=20, tamper_kind=kind)
+                _, by_id_tamp, diag_tamp = rcv._load_feature_acceptance_matrix(rdir, expected_sha=sha)
+                self.assertFalse(diag_tamp['valid'], kind)
+                self.assertEqual(by_id_tamp, {})
+                self.assertTrue(diag_tamp['artifact_hash_mismatches'], diag_tamp)
+
+            # Missing screenshot, recording, and transcript files rejected
+            for kind in ('screenshot', 'recording', 'transcript'):
+                _write_feature_matrix(acc_dir, candidate_sha=sha, feature_count=20, missing_kind=kind)
+                _, by_id_miss, diag_miss = rcv._load_feature_acceptance_matrix(rdir, expected_sha=sha)
+                self.assertFalse(diag_miss['valid'], kind)
+                self.assertEqual(by_id_miss, {})
+                self.assertTrue(diag_miss['missing_artifacts'], diag_miss)
+
+            # Denominator shrinkage (<20 groups posing as full features) rejected
+            _write_feature_matrix(acc_dir, candidate_sha=sha, feature_count=19)
+            _, by_id_shrunk, diag_shrunk = rcv._load_feature_acceptance_matrix(rdir, expected_sha=sha)
+            self.assertFalse(diag_shrunk['valid'])
+            self.assertEqual(by_id_shrunk, {})
+            self.assertIn('denominator_shrunk_features:19<20', diag_shrunk['reason'])
+
+    def test_validate_external_receipt_and_gate_denominator_shrinkage(self):
+        sha = 'c' * 40
+        old_sha = 'd' * 40
+        stale_chk = rcv._validate_external_receipt({'repo_head': old_sha}, expected_sha=sha)
+        self.assertFalse(stale_chk['valid'])
+        self.assertEqual(stale_chk['reason'], f'stale_supporting_receipt:{old_sha}!={sha}')
+
+        missing_sha_chk = rcv._validate_external_receipt({'import_mode': 'FULL_ARCHIVE'}, expected_sha=sha)
+        self.assertFalse(missing_sha_chk['valid'])
+        self.assertEqual(missing_sha_chk['reason'], f'stale_supporting_receipt:MISSING!={sha}')
+
+        # Denominator shrinkage (<69 gates) fails validate_promotion_gate & _evaluate_legacy_disk_receipts
+        with tempfile.TemporaryDirectory(prefix='denom-gates-') as tmp:
+            inv_path = Path(tmp) / 'shrunk_gates.json'
+            full_inv = cg.load_gate_inventory()
+            shrunk_inv = {**full_inv, 'gates': full_inv['gates'][:68]}
+            inv_path.write_text(json.dumps(shrunk_inv), encoding='utf-8')
+            receipts = [_make_valid_receipt(g['id'], candidate_sha=sha) for g in shrunk_inv['gates']]
+
+            verdict = cg.validate_promotion_gate(receipts, candidate_sha=sha, gate_inventory_path=inv_path)
+            self.assertFalse(verdict['ok'])
+            self.assertTrue(verdict['denominator_shrunk'])
+            self.assertTrue(any('FP12_DENOMINATOR_SHRUNK:68<69' in r for r in verdict['reasons']))
+
+            rdir = Path(tmp) / 'rdir'
+            gdir = rdir / 'gates'
+            gdir.mkdir(parents=True)
+            for rec in receipts:
+                (gdir / f"{rec['gate_id']}.json").write_text(json.dumps(rec), encoding='utf-8')
+            disk_report = cg._evaluate_legacy_disk_receipts(receipt_dir=rdir, candidate_sha=sha, inventory=shrunk_inv)
+            self.assertFalse(disk_report['promotion_ok'])
+            self.assertTrue(disk_report['denominator_shrunk'])
+
+    def test_verify_all_69_gates_marks_stale_external_receipts_and_matrix_unverified_and_logs_sha(self):
+        with tempfile.TemporaryDirectory(prefix='v69-prov-') as tmp:
+            tmp_path = Path(tmp).resolve()
+            repo = tmp_path / 'repo'
+            repo.mkdir()
+            subprocess.run(['git', 'init', '-b', 'cand'], cwd=repo, check=True, capture_output=True)
+            subprocess.run(['git', 'config', 'user.email', 'test@example.com'], cwd=repo, check=True)
+            subprocess.run(['git', 'config', 'user.name', 'Test'], cwd=repo, check=True)
+            (repo / 'frontend').mkdir()
+            (repo / 'docs' / 'history' / 'retirement-20261129').mkdir(parents=True)
+            (repo / 'README.md').write_text('ok\n', encoding='utf-8')
+            subprocess.run(['git', 'add', '.'], cwd=repo, check=True)
+            subprocess.run(['git', 'commit', '-m', 'init'], cwd=repo, check=True, capture_output=True)
+            sha = subprocess.run(['git', '-C', str(repo), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+            stale_sha = '9' * 40
+
+            rdir = tmp_path / 'receipts'
+            rdir.mkdir()
+            (rdir / 'v18_kb_771_disposition.json').write_text(json.dumps({
+                'candidate_sha': stale_sha, 'import_mode': 'FULL_ARCHIVE', 'total_records': 771, 'raw_verified_records': 771,
+            }), encoding='utf-8')
+            (rdir / 'v18_repair_bench_120.json').write_text(json.dumps({'repo_head': stale_sha, 'summary': {}}), encoding='utf-8')
+            (rdir / 'v18_rc02_277_services_disposition.json').write_text(json.dumps({
+                'repo_head': stale_sha, 'total_candidates': 277, 'omitted_candidates': [],
+            }), encoding='utf-8')
+            (rdir / 'v18_ux01_ux08_cdp_ergonomics.json').write_text(json.dumps({
+                'repo_head': stale_sha, 'status': 'PASS', 'continuityCheck': {'draftRestoredExact': True},
+                'viewports': {'tablet1024': {'minW': 44, 'minH': 44}, 'phone390': {'minW': 44, 'minH': 44}, 'phone375': {'minW': 44, 'minH': 44}},
+            }), encoding='utf-8')
+            (rdir / 'v18_next_stage_cdp_ui.json').write_text(json.dumps({'repo_head': stale_sha, 'status': 'PASS'}), encoding='utf-8')
+            (rdir / 'v18_next_stage_reliability_bench.json').write_text(json.dumps({
+                'repo_head': stale_sha,
+                'historical_recovery_audit': {'external_bundles': [{'bundle_id': 'b1', 'status': 'MISSING_ARCHIVE'}]},
+            }), encoding='utf-8')
+            _write_feature_matrix(tmp_path / 'acceptance' / 'v18-final-closure', candidate_sha=stale_sha, feature_count=20)
+
+            def fake_run_cmd(cache, cmd, *, cwd, env, kind, timeout=180):
+                stdout = '{}'
+                if 'retirement_guard' in ' '.join(cmd):
+                    stdout = json.dumps({'ok': True, 'checks': {
+                        'agent_browser_wpe_only': {'ok': True},
+                        'browser_requirements': {'ok': True},
+                        'canonical_authorities': {'ok': True},
+                        'retired_trees': {'ok': True},
+                        'vps_deploy_workflow': {'ok': True},
+                        'maintenance_context_isolation': {'ok': True},
+                    }, 'violations': []})
+                elif 'v17m_ci_audit' in ' '.join(cmd):
+                    stdout = json.dumps({'ok': True, 'targets': {'a': True}})
+                elif cmd[:1] == ['fdesetup']:
+                    stdout = 'FileVault is On.'
+                return {
+                    'command': ' '.join(cmd),
+                    'exit_code': 0,
+                    'duration_ms': 1,
+                    'stdout': stdout,
+                    'stderr': '',
+                    'full_output': f'$ {" ".join(cmd)}\n{stdout}',
+                    'output_tail': stdout,
+                    'executed_assertions': 2,
+                    'passed': 2,
+                    'failed': 0,
+                    'errors': 0,
+                    'skipped_count': 0,
+                }
+
+            with mock.patch.object(rcv, '_run_cmd', side_effect=fake_run_cmd), \
+                 mock.patch.object(rcv, '_evaluate_vps_bundle_probe', return_value={
+                     'command': 'vps-probe', 'exit_code': 0, 'executed_assertions': 2, 'passed': 2,
+                     'failed': 0, 'errors': 0, 'skipped_count': 0, 'duration_ms': 1,
+                     'full_output': 'ok', 'output_tail': 'ok',
+                 }):
+                report = rcv.verify_all_69_gates(repo_root=repo, receipt_dir=rdir, candidate_sha=sha)
+
+            self.assertEqual(report['total_gates'], 69)
+            self.assertFalse(report['promotion_ok'])
+            for gid in ('KB01', 'REL01', 'RC02', 'UX02', 'UX03', 'UX04', 'UX06', 'UX07', 'RET05'):
+                self.assertEqual(report['per_gate'][gid]['status'], 'UNVERIFIED', gid)
+                rec = json.loads((rdir / 'gates' / f'{gid}.json').read_text(encoding='utf-8'))
+                self.assertIn(f'stale_supporting_receipt:{stale_sha}!={sha}', rec['actual']['reason'])
+            for gid in ('U05', 'A05', 'BZ02', 'BZ04', 'BZ12', 'BZ13', 'BZ14'):
+                self.assertEqual(report['per_gate'][gid]['status'], 'UNVERIFIED', gid)
+            self.assertEqual(report['per_gate']['REL03']['status'], 'MISSING_ARCHIVE')
+
+            ac01_rec = json.loads((rdir / 'gates' / 'AC01.json').read_text(encoding='utf-8'))
+            self.assertEqual(ac01_rec['status'], 'PASS')
+            self.assertTrue(ac01_rec['execution_observation']['verifier_isolated'])
+            self.assertFalse(ac01_rec['execution_observation']['mutation_checked'])
+            self.assertNotIn('surviving_mutants', ac01_rec['execution_observation'])
+            self.assertEqual(ac01_rec['execution_observation']['ac05_mutation_receipt_ref'], 'gates/AC05.json')
+            self.assertTrue(Path(ac01_rec['execution_observation']['execution_log_path']).is_file())
+
+            ac05_rec = json.loads((rdir / 'gates' / 'AC05.json').read_text(encoding='utf-8'))
+            self.assertTrue(ac05_rec['execution_observation']['mutation_checked'])
+            self.assertEqual(ac05_rec['execution_observation']['surviving_mutants'], [])
+            self.assertEqual(len(ac05_rec['execution_observation']['mutant_results']), 12)
 
 
 if __name__ == '__main__':

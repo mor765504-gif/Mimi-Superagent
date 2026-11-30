@@ -25,7 +25,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Any
+from typing import Any, Sequence
 from zoneinfo import ZoneInfo
 
 try:
@@ -1847,6 +1847,8 @@ def run_real_soak(
     if errors:
         r18_02_24h_status = 'FAIL'
         b18_09_72h_status = 'FAIL'
+    r18_02_24h_remaining_seconds = max(0.0, round(86400.0 - actual_duration_seconds, 2))
+    b18_09_72h_remaining_seconds = max(0.0, round(259200.0 - actual_duration_seconds, 2))
 
     report = {
         'mode': 'REAL_UNACCELERATED_SOAK',
@@ -1872,7 +1874,9 @@ def run_real_soak(
             'storage_end_bytes': db_values[-1] if db_values else 0,
         },
         'r18_02_24h_status': r18_02_24h_status,
+        'r18_02_24h_remaining_seconds': r18_02_24h_remaining_seconds,
         'b18_09_72h_status': b18_09_72h_status,
+        'b18_09_72h_remaining_seconds': b18_09_72h_remaining_seconds,
         'virtual_days_not_substituted_for_real_gates': True,
         'errors': errors,
         'passed': not errors and actual_duration_seconds >= float(duration_seconds) * 0.95,
@@ -1888,10 +1892,113 @@ def run_real_soak(
     return report
 
 
+def emit_virtual_endurance_receipt(
+    output_path: Path | str,
+    *,
+    seed: int = 20261130,
+    task_space_counts: tuple[int, ...] = (1, 4, 8, 16),
+    command_ref: str = 'engineering.parallel_control.endurance_harness --emit-virtual-receipt',
+) -> dict[str, Any]:
+    """Run L01-L02 virtual endurance across all 5 horizons and L03 stress matrix, emitting atomic JSON receipt."""
+    started = time.monotonic()
+    candidate_sha = _resolve_candidate_sha()
+    period_starts: dict[str, datetime | None] = {
+        '24h': None,
+        '72h': None,
+        '7d': None,
+        '30d': datetime(2026, 1, 15, 0, 0, 0, tzinfo=timezone.utc),
+        '365d': datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc),
+    }
+    periods: dict[str, dict[str, Any]] = {}
+    for horizon in ('24h', '72h', '7d', '30d', '365d'):
+        periods[horizon] = run_virtual_endurance(
+            horizon,
+            seed=seed,
+            start_at=period_starts[horizon],
+            timezone_name='America/New_York',
+            command_ref=command_ref,
+        )
+    stress_matrix = run_stress_matrix(
+        task_space_counts=task_space_counts,
+        seed=seed,
+        command_ref=command_ref,
+    )
+    all_periods_passed = all(bool(periods[h]['passed']) for h in ('24h', '72h', '7d', '30d', '365d'))
+    all_passed = bool(all_periods_passed and stress_matrix['passed'])
+    receipt = {
+        'schema': 'v18-l01-l03-virtual-endurance/1',
+        'generated_at_utc': datetime.now(timezone.utc).isoformat(),
+        'candidate_sha': candidate_sha,
+        'seed': seed,
+        'command': command_ref,
+        'actual_wall_seconds': round(time.monotonic() - started, 6),
+        'horizons': ['24h', '72h', '7d', '30d', '365d'],
+        'periods': periods,
+        'stress_matrix': stress_matrix,
+        'virtual_days_not_substituted_for_real_gates': True,
+        'passed': all_passed,
+    }
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp_out = out.with_suffix(out.suffix + '.tmp')
+    tmp_out.write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+    os.replace(tmp_out, out)
+    return receipt
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description='VNext18 L01-L04 Endurance & Real Soak Harness')
+    parser.add_argument(
+        '--emit-virtual-receipt',
+        type=Path,
+        default=None,
+        help='Run 24h/72h/7d/30d/365d virtual endurance + L03 stress matrix and write receipt JSON',
+    )
+    parser.add_argument('--seed', type=int, default=20261130, help='Deterministic PRNG seed')
+    parser.add_argument('--real-soak-seconds', type=float, default=None, help='Optional L04 real soak duration in seconds')
+    parser.add_argument('--real-soak-output', type=Path, default=None, help='Output path for L04 real soak JSON')
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    summary: dict[str, Any] = {}
+    if args.emit_virtual_receipt is not None:
+        rec = emit_virtual_endurance_receipt(args.emit_virtual_receipt, seed=args.seed)
+        summary['virtual_receipt'] = {
+            'path': str(args.emit_virtual_receipt),
+            'candidate_sha': rec['candidate_sha'],
+            'passed': rec['passed'],
+            'horizons': {h: rec['periods'][h]['passed'] for h in rec['horizons']},
+            'stress_matrix_passed': rec['stress_matrix']['passed'],
+        }
+    if args.real_soak_seconds is not None:
+        soak = run_real_soak(duration_seconds=args.real_soak_seconds, output_path=args.real_soak_output)
+        summary['real_soak'] = {
+            'candidate_sha': soak['candidate_sha'],
+            'actual_duration_seconds': soak['actual_duration_seconds'],
+            'r18_02_24h_status': soak['r18_02_24h_status'],
+            'r18_02_24h_remaining_seconds': soak['r18_02_24h_remaining_seconds'],
+            'b18_09_72h_status': soak['b18_09_72h_status'],
+            'b18_09_72h_remaining_seconds': soak['b18_09_72h_remaining_seconds'],
+            'passed': soak['passed'],
+        }
+    if not summary:
+        parser.print_help()
+        return 2
+    print(json.dumps(summary, indent=2, sort_keys=True))
+    return 0
+
+
 __all__ = [
     'DEFAULT_TENANTS',
     'HORIZON_SECONDS',
+    'emit_virtual_endurance_receipt',
+    'main',
     'run_real_soak',
     'run_stress_matrix',
     'run_virtual_endurance',
 ]
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

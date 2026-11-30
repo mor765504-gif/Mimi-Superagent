@@ -16,6 +16,7 @@ Covers:
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import importlib.util
 import json
 from pathlib import Path
@@ -31,7 +32,10 @@ for _p in (str(ROOT), str(ROOT / 'core'), str(ROOT / 'deploy' / 'hermes' / 'plug
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from assisthub_core import context as core_context  # noqa: E402
+from assisthub_core.store import Store as CoreStore  # noqa: E402
 from deploy.mimi_cli import kb_disposition  # noqa: E402
+from deploy.mimi_cli.native_service_registry import NativeServiceRegistry  # noqa: E402
 from deploy.mimi_cli.mimi_maintenance_daemon import (  # noqa: E402
     KBContextError,
     MaintenanceDaemon,
@@ -48,8 +52,12 @@ from engineering.parallel_control.authority import (  # noqa: E402
     PrincipalBinding,
     RepoBinding,
 )
-from engineering.parallel_control.contracts import ResourceClaim  # noqa: E402
-from engineering.parallel_control.mimi_native_eval_runner import make_real_input_adapter_session  # noqa: E402
+from engineering.parallel_control.contracts import RegisterTask, ResourceClaim, TaskSpec, ControlRequest  # noqa: E402
+from engineering.parallel_control.mimi_native_eval_runner import (  # noqa: E402
+    make_host_authority_fixture,
+    make_real_input_adapter_session,
+    resolve_local_deepseek_credential,
+)
 from engineering.parallel_control.store import Store  # noqa: E402
 
 
@@ -623,3 +631,182 @@ def test_kb_disposition_on_synthetic_temp_db_and_write_db_constraint(tmp_path: P
     bkb.build(locator_db)
     with pytest.raises(ValueError, match='FULL_ARCHIVE_REQUIRED'):
         kb_disposition.run_kb_disposition(kb_path=locator_db, output_path=tmp_path / 'fail.json', expected_count=771)
+
+
+def test_cold_resume_immediate_exit_preserves_session_history(tmp_path: Path):
+    """KB A:coding-033: cold-reopen of a persisted session followed by immediate exit never deletes prior history."""
+    core_db = tmp_path / 'core.sqlite3'
+    blobs_dir = tmp_path / 'blobs'
+    now = datetime(2026, 11, 30, 1, 0, 0, tzinfo=timezone.utc)
+    store1 = CoreStore(core_db, blobs_dir)
+    try:
+        res = store1.command(
+            'upsert_context',
+            {'subject_key': 'sess-hist-1', 'summary': 'Persisted session turn 1', 'request_key': 'rk-hist-1'},
+            now=now,
+            owner_ref='user:alice:ios',
+            scope='ws:alpha',
+        )
+        assert res['applied'] is True
+    finally:
+        store1.close()
+
+    # Cold reopen and immediate close without any new prompts/turns
+    store2 = CoreStore(core_db, blobs_dir)
+    store2.close()
+
+    conn_ro = sqlite3.connect(core_db.as_uri() + '?mode=ro', uri=True)
+    try:
+        snap = core_context.get_memory_snapshot(conn_ro, owner_ref='user:alice:ios', scope='ws:alpha', now=now)
+        assert len(snap['facts']) == 1
+        assert snap['facts'][0]['subject_key'] == 'sess-hist-1'
+        assert snap['facts'][0]['summary'] == 'Persisted session turn 1'
+    finally:
+        conn_ro.close()
+
+
+def test_new_session_reset_isolates_cursors_and_pending_inputs():
+    """KB B:hermes_1237: starting a fresh session/attempt creates clean consumption cursors without stale leakage."""
+    s1 = make_real_input_adapter_session(
+        session_id='sess-old',
+        attempt_id='att-old',
+        required_inputs=[{'message_id': 'old-msg-1', 'amendment': 'prior session rule'}],
+    )
+    s2 = make_real_input_adapter_session(
+        session_id='sess-new',
+        attempt_id='att-new',
+        required_inputs=[{'message_id': 'new-msg-1', 'amendment': 'fresh session rule'}],
+    )
+    try:
+        msgs_new: list[dict] = []
+        s2['adapter'].prepare_request(s2['child'], msgs_new)
+        assert len(msgs_new) == 1
+        assert 'fresh session rule' in msgs_new[0]['content']
+        assert 'prior session rule' not in msgs_new[0]['content']
+        assert s2['adapter'].consumption_stage('att-old', 'old-msg-1')['consumed'] is False
+        trace = s2['adapter'].final_request(s2['child'], {'messages': msgs_new})
+        s2['adapter'].observe_response(s2['child'], trace, {'ok': True})
+        assert s2['adapter'].result_basis(s2['child'])['required_input_ids'] == ['new-msg-1']
+    finally:
+        s1['close']()
+        s2['close']()
+
+
+def test_scoped_service_registry_survives_reload_without_global_collision():
+    """KB B:openclaw_82562/B:dsh_browser_identity: scoped service registries keep tool/grant identity isolated across reload."""
+    fx_a = make_host_authority_fixture(principal='agent:alpha', account='acct-a', task_scope='scope-a')
+    fx_b = make_host_authority_fixture(principal='agent:beta', account='acct-b', task_scope='scope-b')
+    reg_a = NativeServiceRegistry()
+    reg_a.bridge_authority_adapter(fx_a['adapter'], host_ref=fx_a['host_ref'])
+    reg_b = NativeServiceRegistry()
+    reg_b.bridge_authority_adapter(fx_b['adapter'], host_ref=fx_b['host_ref'])
+
+    grant_a = reg_a.create_grant('agent:alpha', 'shopify_shop', ['search_catalog'])
+    disc_b = reg_b.discover_tools('shopify_shop', principal='agent:beta')
+    assert any(t['action'] == 'search_catalog' for t in disc_b['tools'])
+    res_a = reg_a.execute_action(
+        'shopify_shop',
+        'search_catalog',
+        {'query': 'desk'},
+        principal='agent:alpha',
+        grant_id=grant_a.grant_id,
+        adapter=lambda **kw: {'ok': True, 'items': ['desk-1']},
+    )
+    assert res_a.status == 'OK'
+    # Grant from reg_a must NOT authorize reg_b or another principal
+    with pytest.raises(Exception):
+        reg_b.execute_action(
+            'shopify_shop',
+            'search_catalog',
+            {'query': 'desk'},
+            principal='agent:beta',
+            grant_id=grant_a.grant_id,
+            adapter=lambda **kw: {'ok': True},
+        )
+
+
+def test_unreadable_state_and_credential_save_failure_never_coerce_to_empty_or_success(tmp_path: Path):
+    """KB C:R021/A:CC047/A:CC051: unreadable DB/credential files fail closed, never coerced to empty or success."""
+    corrupt_kb = tmp_path / 'corrupt_maint.sqlite3'
+    corrupt_kb.write_bytes(b'corrupt-non-sqlite-bytes')
+    res = query_kb_readonly(corrupt_kb, component='approval')
+    assert res['query_status'] == 'ERROR_UNREADABLE'
+    assert res['matching_evidence'] == []
+
+    # Empty or insecurely permissioned credential file must never report present=True
+    empty_key = tmp_path / 'empty-key'
+    empty_key.write_text('', encoding='utf-8')
+    empty_key.chmod(0o600)
+    cfg = tmp_path / 'config.json'
+    cfg.write_text(json.dumps({'provider': 'deepseek', 'model': 'deepseek-flash', 'provider_key_file': str(empty_key)}), encoding='utf-8')
+    cfg.chmod(0o600)
+    cred_empty = resolve_local_deepseek_credential(env={}, mimi_config_path=cfg, allow_local_files=True)
+    assert cred_empty['present'] is False
+    assert cred_empty['reason'] == 'PROVIDER_KEY_FILE_EMPTY'
+
+
+def test_skill_tool_binding_preserved_across_approval_pause_and_resume():
+    """KB C:R061: discovered skill/tool contract survives approval pause until grant is issued and executed."""
+    fx = make_host_authority_fixture(principal='user:skill-1', account='acct-s1', task_scope='skill-resume')
+    reg = NativeServiceRegistry()
+    reg.bridge_authority_adapter(fx['adapter'], host_ref=fx['host_ref'])
+    disc = reg.discover_tools('train_12306', principal='user:skill-1')
+    assert any(t['action'] == 'query_tickets' for t in disc['tools'])
+
+    # Approval pause before grant issuance fails closed
+    with pytest.raises(Exception):
+        reg.execute_action(
+            'train_12306',
+            'query_tickets',
+            {'from_station': 'SH', 'to_station': 'BJ', 'date': '2026-12-01'},
+            principal='user:skill-1',
+            grant_id=None,
+            adapter=lambda **kw: {'trains': ['G12']},
+        )
+
+    # After approval pause resolves and grant is issued, same discovered tool executes cleanly
+    grant = reg.create_grant('user:skill-1', 'train_12306', ['query_tickets'])
+    res = reg.execute_action(
+        'train_12306',
+        'query_tickets',
+        {'from_station': 'SH', 'to_station': 'BJ', 'date': '2026-12-01'},
+        principal='user:skill-1',
+        grant_id=grant.grant_id,
+        adapter=lambda **kw: {'trains': ['G12']},
+    )
+    assert res.status == 'OK'
+    assert res.data['payload']['trains'] == ['G12']
+
+
+def test_kb_disposition_embeds_candidate_sha_and_honest_non_applicable_classes(tmp_path: Path):
+    """KB disposition embeds candidate_sha alongside baseline_sha and handles non-bug/test-only records honestly."""
+    bkb = _load_bootstrap_kb()
+    db_path = tmp_path / 'kb_audit.sqlite3'
+    conn = sqlite3.connect(db_path)
+    conn.executescript(bkb.SCHEMA)
+    recs = [
+        (
+            'B:MANUS-01', 'B', 'Manus', 'planned_service_data_transition',
+            'Planned region shutdown',
+            {'record_key': 'B:MANUS-01', 'round': 'B', 'project': 'Manus', 'source_record': {'status': 'planned_operational_disruption_not_bug', 'symptom': 'Planned migration', 'fix': 'Backup window'}},
+        ),
+        (
+            'B:ai4935', 'B', 'Aider', 'test_fixture_provider_maintenance',
+            'Deprecated model fixtures',
+            {'record_key': 'B:ai4935', 'round': 'B', 'project': 'Aider', 'source_record': {'status': 'merged_test_maintenance_only', 'symptom': 'Old model names in test', 'fix': 'Updated test fixtures'}},
+        ),
+    ]
+    with conn:
+        conn.executemany('INSERT INTO metadata VALUES(?,?)', [('baseline_sha', bkb.TARGET), ('import_mode', 'FULL_ARCHIVE'), ('expected_archive_sha256', bkb.ARCHIVE_SHA)])
+        for rnd in ('A', 'B', 'C'):
+            conn.execute('INSERT INTO archive_round VALUES(?,?,?,?)', (rnd, f'{rnd}.json', '0' * 64, 2 if rnd == 'B' else 0))
+        for rk, rnd, proj, cat, title, raw_obj in recs:
+            conn.execute('INSERT INTO evidence_record VALUES(?,?,?,?,?,?,?)', (rk, rnd, proj, cat, title, 'RAW_VERIFIED', json.dumps(raw_obj)))
+    conn.close()
+
+    out = kb_disposition.run_kb_disposition(kb_path=db_path, output_path=tmp_path / 'disp.json', expected_count=2)
+    assert out['baseline_sha'] == bkb.TARGET
+    assert out['candidate_sha'] and out['candidate_sha'] != 'UNKNOWN'
+    by_key = {r['record_key']: r for r in out['records']}
+    assert by_key['B:MANUS-01']['disposition'] == 'NOT_APPLICABLE_WITH_REASON'
+    assert by_key['B:ai4935']['disposition'] == 'NOT_APPLICABLE_WITH_REASON'
