@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
+import {spawnSync} from 'node:child_process';
+import workshopRedo from '../web/features/workshop_redo/feature.js';
+import {createController} from '../web/features/workshop_hold_stop/feature.js';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -385,4 +389,194 @@ test('5. ANATOMY_REDLINE_20261130.json & component-lab.html cover all 12 confirm
   assert.match(labHtml, /buildTaperedBeamPaths/);
   assert.match(labHtml, /data-theme-pick="quiet-violet"/);
   assert.match(labHtml, /data-theme-pick="mist-blue"/);
+});
+
+
+// Controlled native executor, actual Core/C1/Runtime/NativeWorkshop HTTP routes.
+// This is product event-flow regression with a minimal DOM, not visual/provider acceptance.
+function nativeProductFlow(temp) {
+  const script = String.raw`
+import asyncio, json, sqlite3, sys, threading
+from pathlib import Path
+from types import SimpleNamespace
+root, source = Path(sys.argv[1]), Path.cwd()
+for p in (source, source/'core', source/'frontend', source/'deploy/hermes/plugins'):
+    sys.path.insert(0, str(p))
+from assisthub_core.store import Store as CoreStore
+from assisthub_core.ui26_profiles import NativeReadback
+from mimi_orchestration.schema import migrate
+from mimi_orchestration.store import Store
+from mimi_orchestration.runtime import Runtime
+from server.shared.profiles_host import ProfilesHost
+from server.app import App, Request
+from server.features.workshop_redo.feature import register
+from deploy.mimi_cli.mimi_workshop import build
+class Executor:
+    async def ensure_started(self, attempt_id, basis, execution_binding):
+        return {'status':'BOUND','native_ref':{'delegation_id':attempt_id}}
+core = CoreStore(root/'core.db', root/'blobs')
+conn = sqlite3.connect(root/'native.db', check_same_thread=False)
+migrate(conn); conn.commit()
+store = Store(conn); epoch = store.acquire_writer('beam-regression')
+scope=('owner','default'); port=object()
+auth={'authenticated':True,'principal':'owner','profile':'default'}
+host=ProfilesHost(SimpleNamespace(store=core), selectors={scope:'selector'},identity_for=lambda _:auth,
+    scopes={scope:dict(bindings={'mimi':'default'},config_revision='1',native_port=port,clients={'default':object()},issuer_id='test',issuer_key=b'x'*32)})
+c1=host.services[scope]
+r=c1.reserve('mimi','create'); a=c1.mark_native_attempt(port,r['route_id'],r['revision'])
+route=c1.complete_native(port,NativeReadback(a['route_id'],a['attempt_id'],a['native_sid'],'default','created'),a['revision'])
+sid=route['native_sid']; url='/api/sessions/'+sid+'/chat'
+env=c1.issue_turn(port,'turn',sid,'POST',url,b'{}')
+admitted=c1.admit_turn(port,env,native_sid=sid,hermes_profile='default',method='POST',path=url,body=b'{}')
+class C1Client:
+    def call(self, requested_scope, operation, **values):
+        assert requested_scope==list(scope) and operation=='validate'
+        return c1.validate_operation(port,values['operation_id'])
+class Resolver:
+    runner=SimpleNamespace(_ui26_native_client=C1Client())
+    def resolve(self, task): return {'resource_capacities':{'cpu':2}}
+rt=Runtime(store,Executor(),writer_epoch=epoch,resolve_binding=Resolver().resolve,verifiers={'ok':lambda t,e:True})
+context=dict(principal_ref='p',scope_ref='s',origin_event_id='origin',writer_epoch=epoch)
+node=dict(node_key='one',goal='Read controlled result',context_refs=[],result_rule={'kind':'native_check','name':'ok'},execution_profile_ref='inherit',environment_ref='work',resource_claims={'cpu':1})
+tid=rt.submit_plan(context,'submit',1,[node],[])['refs']['one']
+loop=asyncio.new_event_loop(); thread=threading.Thread(target=loop.run_forever); thread.start()
+def run(coro): return asyncio.run_coroutine_threadsafe(coro,loop).result(10)
+run(rt.start()); run(rt.pump())
+task=store.get('tasks',tid); a=store.get('attempts',task['current_attempt'])
+with store.atomic(epoch):
+    task['ui26_turn_ref']={'scope':list(scope),'operation_id':admitted['operation_id']}
+    store.put('tasks',tid,task)
+options,cleanup=build(core_host=SimpleNamespace(store=core),profile_host=host,native=rt,scope=scope,workspace=source,repo_id='local',state_dir=root,execution_profiles={'inherit':{'source_profile':'default'}})
+app=App(services=options['services']); app.set_auth_provider(lambda _:auth); register(app)
+def request(method, suffix, body=None):
+    status, data=app.handle(Request(method,'/api/features/workshop_redo/'+suffix,{}, {},json=body))
+    assert status==200,(status,data)
+    return data
+def snap(): return request('GET','tasks')
+def event(attempt, name, kind, **kw):
+    rt.record_native_event(dict(event_id=name,attempt_id=attempt['attempt_id'],native_ref=attempt['native_ref'],native_seq=1,kind=kind,evidence_ref='controlled',**kw))
+    run(rt.pump())
+try:
+    initial=snap()
+    event(a,'start','execution_started'); started=snap()
+    body=dict(task_id=tid,attempt_id=a['attempt_id'],expected_version=started['revision'],request_key='collect')
+    pending=request('POST','collect',body); assert pending['status']=='pending'
+    event(a,'finish','execution_finished',receipt_id='receipt',result_ref='mimi-00000000000000000000000000000000:result',basis=a['basis'],receipt={'results':[{'status':'completed','summary':'controlled result'}]})
+    finished=snap(); collected=request('POST','collect',body)
+    assert collected['status']=='collected'
+    assert request('POST','collect',body)==collected
+    event(a,'quiet','execution_quiet'); quiet=snap()
+    redo_body=dict(task_id=tid,attempt_id=a['attempt_id'],expected_version=quiet['revision'],request_key='redo')
+    redo=request('POST','redo',redo_body)
+    for _ in range(8):
+        if redo['status']!='pending': break
+        run(rt.pump())
+        new_id=store.get('tasks',tid)['current_attempt']
+        new=store.get('attempts',new_id)
+        if new_id!=a['attempt_id'] and new.get('native_ref'):
+            event(new,'start-redo','execution_started')
+        redo=request('POST','redo',redo_body)
+    assert redo['status']=='started',(redo,store.get('tasks',tid),store.all('actions'))
+    run(rt.pump()); new=store.get('attempts',redo['attempt_id'])
+    redone=snap()
+    print(json.dumps(dict(initial=initial,started=started,pending=pending,finished=finished,collected=collected,redo=redo,redone=redone)))
+finally:
+    cleanup(); run(rt.close()); loop.call_soon_threadsafe(loop.stop); thread.join(5); loop.close(); conn.close(); core.close()
+`;
+  const result = spawnSync(path.join(os.homedir(), 'Dev/vnext18-runtime/venv/bin/python'),
+    ['-B', '-c', script, temp], {cwd:REPO_ROOT, encoding:'utf8', timeout:30000,
+      env:{...process.env, TMPDIR:temp, PYTHONDONTWRITEBYTECODE:'1'}});
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  return JSON.parse(result.stdout);
+}
+
+test('6. actual native routes → mounted workshop consumer: collect, redo, replay and scope', async t => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'v18-beam-flow-'));
+  t.after(() => fs.rmSync(temp, {recursive:true,force:true}));
+  const flow = nativeProductFlow(temp);
+  resetBeamHistory();
+  const env=createBeamTestEnv(), doc=env.document;
+  const trunk=new env.FakeEl('i'); env.body.append(trunk);
+  let rows=[], html='', current=flow.initial, receipt=flow.pending, unavailable=false;
+  const ports={view:'c0',panelSub:null}, listeners=new Map();
+  // Endpoint nodes come only from the feature's real tasksHTML projection.
+  const slot={dataset:{},querySelector:()=>null,querySelectorAll:()=>[],
+    set innerHTML(value){
+      html=value; for(const row of rows) row.remove(); rows=[];
+      for(const match of value.matchAll(/data-task-id="([^"]*)" data-attempt-id="([^"]*)"/g)) {
+        const row=new env.FakeEl('button'), node=new env.FakeEl('i');
+        row.dataset={taskId:match[1],attemptId:match[2]};
+        node._rect={left:500,right:508,top:100,bottom:108,width:8,height:8};
+        row.append(node);
+        row.querySelector=sel=>sel==='.nd'?node:null; env.body.append(row); rows.push(row);
+      }
+    },get innerHTML(){return html;}};
+  doc.querySelector=sel=>sel==='.lanes .lhead i'?trunk:sel.startsWith('link')?{}:null;
+  doc.querySelectorAll=sel=>sel==='.lanes .lane[data-task-id]'?rows:[];
+  const body={ownerDocument:doc,querySelector:()=>slot};
+  const ctx={auth:{authenticated:true,principal:'owner',profile:'default'},slots:{'p-body':body},
+    prototype:{get:k=>ports[k],set:(k,v)=>ports[k]=v},ui:{refresh(){},toast(){}},
+    http:async (_url,opts)=>{if(unavailable)throw Error('offline'); return opts?.method==='POST'?receipt:current;},
+    on:(name,fn)=>{if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name).add(fn);return()=>listeners.get(name).delete(fn);},
+    emit:(name,data)=>{for(const fn of listeners.get(name)||[])fn(data);}};
+  let cleanup=await workshopRedo.mount(ctx);
+  t.after(()=>{cleanup();resetBeamHistory();});
+  assert.equal(getActiveBeamCount(),0,'cold initial snapshot');
+  current=flow.started;
+  await workshopRedo.actions['workshop:refresh']({},ctx);
+  assert.equal(getActiveBeamCount(),1,'actual execution_started reaches lane SVG');
+  const first=env.body.querySelectorAll('.beam-svg')[0];
+  assert.ok(first.dataset.beamKey.includes(flow.started.events[0].event_id));
+  assert.equal(first.children[2].getAttribute('d'), buildTaperedBeamPaths(trunk._rect,rows[0].children[0]._rect,0.16).bodyPath, 'dispatch geometry starts at coordinator');
+  env.stepRaf(1000);
+  await workshopRedo.actions['workshop:refresh']({},ctx);
+  assert.equal(getActiveBeamCount(),0,'duplicate snapshot does not replay');
+  await workshopRedo.actions['task:collect']({id:flow.collected.task_id},ctx);
+  assert.equal(getActiveBeamCount(),0,'pending receipt is no return');
+  current=flow.finished; receipt=flow.collected;
+  await workshopRedo.actions['task:collect']({id:flow.collected.task_id},ctx);
+  assert.equal(getActiveBeamCount(),1,'actual collect receipt reaches return SVG');
+  assert.equal(env.body.querySelectorAll('.beam-svg').at(-1).children[2].getAttribute('d'), buildTaperedBeamPaths(rows[0].children[0]._rect,trunk._rect,0.16).bodyPath, 'collection geometry returns from exact lane');
+  env.stepRaf(1000);
+  await workshopRedo.actions['task:collect']({id:flow.collected.task_id},ctx);
+  assert.equal(getActiveBeamCount(),0,'same collection operation deduplicates');
+  unavailable=true;
+  await workshopRedo.actions['workshop:refresh']({},ctx);
+  unavailable=false; current={...flow.redone,events:[...flow.redone.events].reverse()};
+  await workshopRedo.actions['workshop:refresh']({},ctx);
+  assert.equal(getActiveBeamCount(),1,'recovered new attempt reaches exact new lane');
+  assert.match(env.body.querySelectorAll('.beam-svg').at(-1).dataset.beamKey,new RegExp(flow.redo.attempt_id));
+  env.stepRaf(1000);
+  cleanup(); cleanup=await workshopRedo.mount(ctx);
+  assert.equal(getActiveBeamCount(),0,'remount suppresses all historical events');
+  current={...flow.redone,revision:flow.redone.revision+1,events:[...flow.redone.events,
+    {...flow.redone.events.at(-1),seq:99,event_id:'foreign',scope:{principal:'other',profile:'default'}}]};
+  await workshopRedo.actions['workshop:refresh']({},ctx);
+  assert.equal(getActiveBeamCount(),0,'foreign principal suppressed');
+  current={...current,revision:current.revision+1,events:[...current.events,
+    {...flow.started.events[0],seq:100,event_id:'stale-attempt'}]};
+  await workshopRedo.actions['workshop:refresh']({},ctx);
+  assert.equal(getActiveBeamCount(),0,'old attempt cannot target new attempt DOM');
+  current={...current,revision:current.revision+1,events:[...current.events,
+    {...flow.redone.events.at(-1),seq:101,event_id:'off-view'}]};
+  ports.view='mimi';
+  await workshopRedo.actions['workshop:refresh']({},ctx);
+  ports.view='c0';
+  await workshopRedo.actions['workshop:refresh']({},ctx);
+  assert.equal(getActiveBeamCount(),0,'off-view event is consumed without later catch-up');
+  console.log(JSON.stringify({boundary:'CONTROLLED_NATIVE_PRODUCT_ROUTES_MINIMAL_DOM',
+    tasks:flow.redone.tasks.length,attempts:flow.redone.attempts.length,
+    events:[flow.initial.events.length,flow.started.events.length,flow.finished.events.length,flow.redone.events.length],
+    collected:flow.collected.status,redo:flow.redo.status}));
+});
+
+test('7. actual event page is forwarded by workshop controller', async () => {
+  const messages=[];
+  const controller=createController({auth:{},prototype:{set(){}},
+    http:async url=>url.includes('/events?')?{events:[{seq:1,event_id:'event'}]}:{repo_id:'r',tasks:[],attempts:[],workers:[]},
+    emit:(name,data)=>messages.push([name,data])},{repoId:'r'});
+  await controller.refresh();
+  assert.deepEqual(messages.map(([name])=>name),['workshop:snapshot','workshop:events']);
+  assert.equal(messages[1][1].events[0].event_id,'event');
+  controller.dispose();
 });

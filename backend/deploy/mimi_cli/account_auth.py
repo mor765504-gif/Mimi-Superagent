@@ -2257,13 +2257,53 @@ class AccountAuthAuthority:
             target = next((r for r in active_rows if r["identity_id"] == identity_id), None)
             if target is None:
                 raise AccountLinkError("E_IDENTITY_NOT_FOUND", "Linked identity not found on active account")
-            has_local_pw = bool(
-                conn.execute(
-                    "SELECT local_secret_hash FROM mimi_accounts WHERE account_id = ?",
-                    (account.account_id,),
-                ).fetchone()["local_secret_hash"]
-            )
-            if len(active_rows) <= 1 and not has_local_pw:
+            # A password verifier is backing material for a local identity, not
+            # another login path. Count only identities that survive this unlink,
+            # using the same write transaction as the revocation.
+            secret_hash = conn.execute(
+                "SELECT local_secret_hash FROM mimi_accounts WHERE account_id = ?",
+                (account.account_id,),
+            ).fetchone()["local_secret_hash"]
+            usable_remaining = 0
+            for row in active_rows:
+                if row["identity_id"] == identity_id:
+                    continue
+                try:
+                    cfg = self.registry.get(row["provider_id"])
+                except ProviderConfigError:
+                    continue
+                if row["issuer"] != cfg.issuer:
+                    continue
+                if cfg.protocol == "local_account":
+                    if not secret_hash:
+                        continue
+                    try:
+                        scheme, salt, digest = secret_hash.split("$", 2)
+                        if scheme != "scrypt" or not base64.b64decode(salt) or len(base64.b64decode(digest)) != 32:
+                            continue
+                    except (ValueError, TypeError):
+                        continue
+                elif cfg.protocol == "local_passkey":
+                    if self._passkey_rp is None or not conn.execute(
+                        """
+                        SELECT 1 FROM device_pairings
+                        WHERE account_id = ? AND credential_id = ? AND revoked = 0
+                          AND credential_blob_b64 IS NOT NULL AND credential_blob_b64 != ''
+                        """,
+                        (account.account_id, row["subject"]),
+                    ).fetchone():
+                        continue
+                elif not (
+                    cfg.authorization_endpoint and cfg.token_endpoint
+                    and cfg.client_id and not cfg.client_id.startswith("UNCONFIGURED")
+                    and cfg.allowed_redirect_uris
+                    and (cfg.is_public_client or (
+                        cfg.client_secret and not cfg.client_secret.startswith("UNCONFIGURED")
+                    ))
+                ):
+                    continue
+                usable_remaining += 1
+            if usable_remaining == 0:
                 raise AccountLinkError(
                     "E_CANNOT_UNLINK_LAST_IDENTITY",
                     "Cannot unlink the last remaining login identity; use account deletion instead",

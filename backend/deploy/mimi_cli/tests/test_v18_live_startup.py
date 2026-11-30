@@ -21,7 +21,9 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 
 ROOT = Path(__file__).resolve().parents[3]
-FRONTEND = ROOT / 'frontend'
+# Paired releases place this test in backend/deploy and frontend beside backend.
+PRODUCT_ROOT = ROOT.parent if ROOT.name == 'backend' else ROOT
+FRONTEND = PRODUCT_ROOT / 'frontend'
 
 
 def test_fresh_configured_cli_startup_and_authentication():

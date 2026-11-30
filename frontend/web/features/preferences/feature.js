@@ -206,7 +206,7 @@ function renderSettingsEnhancements(ctx) {
         <button type="button" class="v18-choice-btn" data-v18-act="theme-mode" data-value="dark" aria-pressed="${String(themeMode === 'dark')}">${t('深色 (OLED)', 'Dark (OLED)')}</button>
       </div>
       <div class="v18-seg-row" role="group" aria-label="${t('主题色', 'Color theme')}">
-        <button type="button" class="v18-choice-btn" data-v18-act="color-theme" data-value="mist-blue" aria-pressed="${String(colorTheme === 'mist-blue')}"><span class="v18-swatch" data-swatch="mist-blue" aria-hidden="true"></span><span>${t('雾霾蓝', 'Mist Blue')}</span></button>
+        <button type="button" class="v18-choice-btn" data-v18-act="color-theme" data-value="mist-blue" aria-pressed="${String(colorTheme === 'mist-blue')}"><span class="v18-swatch" data-swatch="mist-blue" aria-hidden="true"></span><span>${t('云雾蓝', 'Mist Blue')}</span></button>
         <button type="button" class="v18-choice-btn" data-v18-act="color-theme" data-value="quiet-violet" aria-pressed="${String(colorTheme === 'quiet-violet')}"><span class="v18-swatch" data-swatch="quiet-violet" aria-hidden="true"></span><span>${t('静谧紫', 'Quiet Violet')}</span></button>
       </div>
     </div>

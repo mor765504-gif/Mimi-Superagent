@@ -31,7 +31,9 @@ export function createController(ctx, {repoId, render = () => {}} = {}) {
       ctx.emit('workshop:snapshot', value); draw();
       const log = await ctx.http(`${BASE}/events?repo_id=${encodeURIComponent(id)}&after_seq=0&limit=500`);
       if (disposed || seq !== refreshSeq) return;
-      events = log.events; draw();
+      events = log.events;
+      ctx.emit('workshop:events', {repo_id:id, events, snapshot});
+      draw();
     } catch (failure) {
       if (disposed || seq !== refreshSeq) return;
       error = failure.message; draw(); throw failure;
@@ -208,6 +210,7 @@ export default {
     const controller = createController(ctx, {repoId: ctx.root?.dataset.workshopRepoId,
       render: state => {renderFeature(ctx, state); renderRoster(ctx, state);}});
     instances.set(ctx, controller);
+    const changedOff = ctx.on('workshop:changed', () => { void controller.refresh().catch(() => {}); });
     const off = ctx.on('shell:render-panel', () => renderFeature(ctx, controller.state()));
     // Use the existing renderer and its search/filter/group interactions. U17
     // augments only its own worker detail and task controls after the shell event.
@@ -224,7 +227,7 @@ export default {
       if(binding.configured && binding.repo_id) await controller.refresh(binding.repo_id);
       else {controller.unavailable(binding.reason || 'WORKSHOP_UNCONFIGURED');ctx.emit('workshop:error', {operation:'binding',error:new Error(binding.reason || 'WORKSHOP_UNCONFIGURED')});}
     } catch (error) { controller.unavailable(error.message);ctx.emit('workshop:error', {operation: 'binding', error}); }
-    return () => {ctx.root?.ownerDocument?.removeEventListener('mimi:language',onLanguage);stopCopy();controller.dispose(); off(); snapshotOff(); observer?.disconnect(); instances.delete(ctx);};
+    return () => {ctx.root?.ownerDocument?.removeEventListener('mimi:language',onLanguage);stopCopy();controller.dispose(); changedOff(); off(); snapshotOff(); observer?.disconnect(); instances.delete(ctx);};
   },
   actions: {hold: invoke('hold'), wstop: invoke('stop'), 'workshop:resume': invoke('resume'),
     'workshop:inspect': invoke('inspect'), 'workshop:release': invoke('release'),

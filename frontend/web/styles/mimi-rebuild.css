@@ -388,6 +388,7 @@ body {
     width: 44px;
     height: 44px;
     min-width: 44px;
+    max-width: 44px;
     min-height: 44px;
     border-radius: 50%;
     flex: none;
@@ -420,6 +421,7 @@ body {
     display: flex;
     align-items: center;
     gap: 2px;
+    height: 44px;
     min-height: 44px;
     padding: 0 4px;
     border-radius: 999px;
