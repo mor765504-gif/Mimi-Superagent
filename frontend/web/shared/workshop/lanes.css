@@ -47,7 +47,7 @@
 @keyframes ldraw{from{stroke-dashoffset:32}to{stroke-dashoffset:0}}
 @keyframes lgrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @keyframes lpop{0%{transform:scale(.3)}60%{transform:scale(1.4)}100%{transform:scale(1)}}
-/* 消息发出后飞向右栏的光：原创 Mimi 弧形双尖流光（SVG 曲线渐尖光体 + 短纯白热核 + 局部柔和光晕） */
+/* 消息发出后飞向右栏的光：Mimi V4.1 光学流光（48 层连续光强 + 双层高斯光晕 + 下缘折光；由 optical/motion-v4.js + beam.js 渲染） */
 :root {
   --beam-color: var(--lane-run, #5C7CF6);
   --beam-glow: color-mix(in srgb, var(--beam-color) 52%, transparent);
@@ -68,6 +68,9 @@
   z-index: 30;
   pointer-events: none;
   overflow: visible;
+}
+.beam-svg[data-native-shell-delegated="true"] {
+  display: none;
 }
 .beam-svg .beam-bloom {
   fill: var(--beam-glow);

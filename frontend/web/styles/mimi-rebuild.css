@@ -4220,14 +4220,14 @@ details.approval-details > summary::-webkit-details-marker {
 }
 
 .cap-grid .cap-card-name {
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.25;
 }
 
 .cap-grid .cap-card-cat,
 .cap-grid .cap-state,
 .cap-grid .cap-card-alts {
-  font-size: 10.5px;
+  font-size: 9.8px;
   line-height: 1.3;
 }
 

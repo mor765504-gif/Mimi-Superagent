@@ -1287,6 +1287,8 @@ final class MimiFrontstagePanelView: NSView {
     private var bottomConstraint: NSLayoutConstraint!
     private var leadingConstraint: NSLayoutConstraint!
     private var trailingConstraint: NSLayoutConstraint!
+    private var preferredWidthConstraint: NSLayoutConstraint!
+    private var maxWidthConstraint: NSLayoutConstraint!
     private var titleLeadingConstraint: NSLayoutConstraint!
 
     var onToggleBackstage: (() -> Void)? {
@@ -1350,12 +1352,18 @@ final class MimiFrontstagePanelView: NSView {
 
         topConstraint = shadowWrapper.topAnchor.constraint(equalTo: topAnchor, constant: 12)
         bottomConstraint = bottomAnchor.constraint(equalTo: shadowWrapper.bottomAnchor, constant: 12)
-        leadingConstraint = shadowWrapper.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
-        trailingConstraint = trailingAnchor.constraint(equalTo: shadowWrapper.trailingAnchor, constant: 12)
+        leadingConstraint = shadowWrapper.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12)
+        trailingConstraint = trailingAnchor.constraint(greaterThanOrEqualTo: shadowWrapper.trailingAnchor, constant: 12)
+        preferredWidthConstraint = shadowWrapper.widthAnchor.constraint(equalTo: widthAnchor, constant: -24)
+        preferredWidthConstraint.priority = NSLayoutConstraint.Priority(150)
+        maxWidthConstraint = shadowWrapper.widthAnchor.constraint(lessThanOrEqualToConstant: 920)
+        maxWidthConstraint.priority = NSLayoutConstraint.Priority(220)
         titleLeadingConstraint = titleLabel.leadingAnchor.constraint(equalTo: headerOverlay.leadingAnchor, constant: 20)
 
         NSLayoutConstraint.activate([
             topConstraint, bottomConstraint, leadingConstraint, trailingConstraint,
+            shadowWrapper.centerXAnchor.constraint(equalTo: centerXAnchor),
+            preferredWidthConstraint, maxWidthConstraint,
             frostedView.topAnchor.constraint(equalTo: shadowWrapper.topAnchor),
             frostedView.bottomAnchor.constraint(equalTo: shadowWrapper.bottomAnchor),
             frostedView.leadingAnchor.constraint(equalTo: shadowWrapper.leadingAnchor),
@@ -1396,6 +1404,8 @@ final class MimiFrontstagePanelView: NSView {
         bottomConstraint.constant = inset
         leadingConstraint.constant = inset
         trailingConstraint.constant = inset
+        preferredWidthConstraint.constant = -(inset * 2)
+        maxWidthConstraint.constant = backstageOpen ? 1600 : 920
 
         let r = candidates.panelCornerRadius
         frostedView.isHidden = true
@@ -2838,36 +2848,98 @@ final class MimiSidebarRestoreButton: NSView {
     }
 }
 
-// MARK: - Window-Spanning Native Beam Overlay (B09)
+// MARK: - Window-Spanning Native Beam Overlay (B09 · V4.1 Optical Motion Authority)
 
-/// Click-through overlay rendering the quadratic Bezier tapered luminous dispatch arc
-/// with brighter wider mid-segment, white core, and local glow.
+/// Click-through overlay rendering the authoritative V4.1 optical dispatch beam:
+/// 128 arc-length samples, 64 contour subdivisions per side, cubic Catmull-Rom closed paths,
+/// 48 continuous optical shells + 2 Gaussian-blurred halos (3.22 / 1.28 pt) + 1 lower-edge caustic (0.4 pt).
 final class MimiNativeBeamOverlayView: NSView {
+    private struct OpticalPalette {
+        let edge: (CGFloat, CGFloat, CGFloat)
+        let mid: (CGFloat, CGFloat, CGFloat)
+        let hot: (CGFloat, CGFloat, CGFloat)
+        let halo: (CGFloat, CGFloat, CGFloat)
+        let lightEdge: (CGFloat, CGFloat, CGFloat)
+    }
+
+    private struct ArcSample {
+        let x: CGFloat
+        let y: CGFloat
+        let nx: CGFloat
+        let ny: CGFloat
+        let s: CGFloat
+    }
+
+    private struct FrameSample {
+        let x: CGFloat
+        let y: CGFloat
+        let nx: CGFloat
+        let ny: CGFloat
+        let u: CGFloat
+        let w: CGFloat
+    }
+
+    private enum LayerKind { case far, near, shell, edge }
+
+    private struct OpticalLayerSpec {
+        let kind: LayerKind
+        let radius: CGFloat
+        let offset: CGFloat
+        let alpha: CGFloat
+        let blur: CGFloat
+        let f: CGFloat
+    }
+
     private struct BeamArc {
         let id: Int
-        let start: NSPoint
-        let control: NSPoint
-        let end: NSPoint
+        let p0: NSPoint
+        let p1: NSPoint
+        let p2: NSPoint
+        let p3: NSPoint
+        let table: [ArcSample]
+        let totalLength: CGFloat
         let accent: NSColor
+        let isViolet: Bool
+        let isDark: Bool
         let peakWidth: CGFloat
         let glowRadius: CGFloat
         let startTime: CFTimeInterval
         let duration: TimeInterval
         let reduceMotion: Bool
-
-        func bezierPoint(_ t: CGFloat) -> NSPoint {
-            let u = 1.0 - t
-            let x = u * u * start.x + 2 * u * t * control.x + t * t * end.x
-            let y = u * u * start.y + 2 * u * t * control.y + t * t * end.y
-            return NSPoint(x: x, y: y)
-        }
     }
+
+    private static let bluePalette = OpticalPalette(
+        edge: (53, 96, 164), mid: (127, 174, 241), hot: (247, 252, 255), halo: (119, 160, 231), lightEdge: (42, 82, 151)
+    )
+    private static let violetPalette = OpticalPalette(
+        edge: (114, 48, 137), mid: (190, 126, 216), hot: (255, 249, 255), halo: (180, 103, 207), lightEdge: (106, 42, 128)
+    )
+    private static let stops: [CGFloat] = [0, 0.14, 0.35, 0.58, 0.8, 0.94, 1.0]
+    private static let beamAlpha: [CGFloat] = [0, 0.57, 0.94, 1.0, 0.83, 0.40, 0]
+    private static let causticAlpha: [CGFloat] = [0, 0, 0.07, 0.72, 0.14, 0, 0]
+    private static let hotWeights: [CGFloat] = [0, 0, 0.07, 0.22, 0.11, 0, 0]
+    private static let refineMult: [CGFloat] = [0, 0.4, 0.72, 1.05, 0.74, 0.4, 0]
+    private static let colorSpace = CGColorSpaceCreateDeviceRGB()
+
+    private static let layerSpecs: [OpticalLayerSpec] = {
+        var specs: [OpticalLayerSpec] = [
+            OpticalLayerSpec(kind: .far, radius: 1.55, offset: 0.7, alpha: 0.23 * 0.88, blur: 3.22, f: 0),
+            OpticalLayerSpec(kind: .near, radius: 1.2, offset: 0.55, alpha: 0.47 * 0.96, blur: 1.28, f: 0),
+        ]
+        for i in 0..<48 {
+            let f = CGFloat(i) / 47.0
+            specs.append(OpticalLayerSpec(kind: .shell, radius: 1.0 - 0.955 * f, offset: -1.65 * f, alpha: 1.0, blur: 0, f: f))
+        }
+        specs.append(OpticalLayerSpec(kind: .edge, radius: 0.043, offset: 4.03, alpha: 0.58, blur: 0.4, f: 0))
+        return specs
+    }()
 
     private var timer: Timer?
     private var nextBeamId: Int = 1
     private var beams: [BeamArc] = []
 
     private(set) var lastBeamTelemetry: [String: Any] = [:]
+    private(set) var lastDrawDurationMs: Double = 0.0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -2887,30 +2959,146 @@ final class MimiNativeBeamOverlayView: NSView {
         needsDisplay = true
     }
 
+    private static func clamp(_ v: CGFloat, _ lo: CGFloat = 0, _ hi: CGFloat = 1) -> CGFloat {
+        max(lo, min(hi, v))
+    }
+
+    private static func smooth(_ v: CGFloat) -> CGFloat {
+        let x = clamp(v)
+        return x * x * (3 - 2 * x)
+    }
+
+    private static func smoother(_ v: CGFloat) -> CGFloat {
+        let x = clamp(v)
+        return x * x * x * (x * (x * 6 - 15) + 10)
+    }
+
+    private static func mixRGB(_ a: (CGFloat, CGFloat, CGFloat), _ b: (CGFloat, CGFloat, CGFloat), _ t: CGFloat) -> (CGFloat, CGFloat, CGFloat) {
+        (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t)
+    }
+
+    private static func buildArcTable(p0: NSPoint, p1: NSPoint, p2: NSPoint, p3: NSPoint) -> ([ArcSample], CGFloat) {
+        func eval(_ t: CGFloat) -> (CGFloat, CGFloat, CGFloat, CGFloat) {
+            let u = 1.0 - t
+            let u2 = u * u
+            let t2 = t * t
+            let x = u2 * u * p0.x + 3 * u2 * t * p1.x + 3 * u * t2 * p2.x + t2 * t * p3.x
+            let y = u2 * u * p0.y + 3 * u2 * t * p1.y + 3 * u * t2 * p2.y + t2 * t * p3.y
+            let vx = 3 * u2 * (p1.x - p0.x) + 6 * u * t * (p2.x - p1.x) + 3 * t2 * (p3.x - p2.x)
+            let vy = 3 * u2 * (p1.y - p0.y) + 6 * u * t * (p2.y - p1.y) + 3 * t2 * (p3.y - p2.y)
+            let d = hypot(vx, vy)
+            let inv = d > 1e-6 ? 1.0 / d : 1.0
+            // Unflipped AppKit coordinates (+y is up): (vy, -vx) points downward so lower belly (+7.2) matches SVG.
+            return (x, y, vy * inv, -vx * inv)
+        }
+        let first = eval(0)
+        var table: [ArcSample] = [ArcSample(x: first.0, y: first.1, nx: first.2, ny: first.3, s: 0)]
+        table.reserveCapacity(129)
+        var total: CGFloat = 0
+        var prevX = first.0
+        var prevY = first.1
+        for i in 1...128 {
+            let pt = eval(CGFloat(i) / 128.0)
+            total += hypot(pt.0 - prevX, pt.1 - prevY)
+            table.append(ArcSample(x: pt.0, y: pt.1, nx: pt.2, ny: pt.3, s: total))
+            prevX = pt.0
+            prevY = pt.1
+        }
+        return (table, total)
+    }
+
+    private static func samplePoint(table: [ArcSample], total: CGFloat, s rawS: CGFloat) -> ArcSample {
+        let s = clamp(rawS, 0, total)
+        var lo = 0
+        var hi = table.count - 1
+        while lo + 1 < hi {
+            let mid = (lo + hi) >> 1
+            if table[mid].s <= s { lo = mid } else { hi = mid }
+        }
+        let a = table[lo]
+        let b = table[hi]
+        let span = b.s - a.s
+        let f = span > 1e-6 ? (s - a.s) / span : 0
+        let nx = a.nx + (b.nx - a.nx) * f
+        let ny = a.ny + (b.ny - a.ny) * f
+        let d = hypot(nx, ny)
+        let inv = d > 1e-6 ? 1.0 / d : 1.0
+        return ArcSample(
+            x: a.x + (b.x - a.x) * f,
+            y: a.y + (b.y - a.y) * f,
+            nx: nx * inv,
+            ny: ny * inv,
+            s: s
+        )
+    }
+
+    private static func buildLayerCGPath(samples: [FrameSample], spec: OpticalLayerSpec) -> CGPath {
+        let path = CGMutablePath()
+        guard samples.count >= 2 else { return path }
+        var upper: [CGPoint] = []
+        var lower: [CGPoint] = []
+        upper.reserveCapacity(samples.count)
+        lower.reserveCapacity(samples.count)
+        for k in samples {
+            let mod = 1.0 + 0.018 * sin(CGFloat.pi * 2.0 * k.u + 0.4) * sin(CGFloat.pi * k.u)
+            let uOff = (-3.9 * spec.radius + spec.offset) * k.w
+            let lOff = (7.2 * spec.radius + spec.offset) * k.w * mod
+            upper.append(CGPoint(x: k.x + k.nx * uOff, y: k.y + k.ny * uOff))
+            lower.append(CGPoint(x: k.x + k.nx * lOff, y: k.y + k.ny * lOff))
+        }
+        func appendCatmullRom(_ pts: [CGPoint]) {
+            let n = pts.count
+            for i in 0..<(n - 1) {
+                let a = pts[max(0, i - 1)]
+                let b = pts[i]
+                let c = pts[i + 1]
+                let e = pts[min(n - 1, i + 2)]
+                let cp1 = CGPoint(x: b.x + (c.x - a.x) / 6.0, y: b.y + (c.y - a.y) / 6.0)
+                let cp2 = CGPoint(x: c.x - (e.x - b.x) / 6.0, y: c.y - (e.y - b.y) / 6.0)
+                path.addCurve(to: c, control1: cp1, control2: cp2)
+            }
+        }
+        path.move(to: upper[0])
+        appendCatmullRom(upper)
+        appendCatmullRom(Array(lower.reversed()))
+        path.closeSubpath()
+        return path
+    }
+
     func fireBeam(
         from start: NSPoint,
         to end: NSPoint,
         accent: NSColor,
         candidates: MimiLabCandidates,
         reduceMotion: Bool,
-        taskId: String?
+        taskId: String?,
+        isViolet: Bool = false,
+        isDark: Bool = true
     ) {
         let now = CACurrentMediaTime()
         let activeCount = beams.count
-        let midX = (start.x + end.x) * 0.5
-        let baseLift = max(48, min(140, abs(end.x - start.x) * 0.22))
+        let dx = end.x - start.x
+        let baseLift = max(48, min(140, abs(dx) * 0.22))
         let staggerLift = CGFloat((activeCount % 4) - 1) * 16.0
-        let control = NSPoint(x: midX, y: max(start.y, end.y) + baseLift + staggerLift)
-        let peakWidth = candidates.beamPeakWidth
-        let glowRadius = candidates.beamGlowRadius
-        let duration = reduceMotion ? 0.30 : candidates.beamDuration
+        let lift = baseLift + staggerLift
+        let p1 = NSPoint(x: start.x + dx * 0.4, y: max(start.y, end.y) + lift)
+        let p2 = NSPoint(x: end.x - dx * 0.25, y: end.y + lift * 0.3)
+        let (table, totalLength) = Self.buildArcTable(p0: start, p1: p1, p2: p2, p3: end)
+        let peakWidth: CGFloat = 11.1 // V4.1 up(3.9) + down(7.2)
+        let glowRadius: CGFloat = 3.22
+        let duration = reduceMotion ? 0.30 : 0.90
 
         let arc = BeamArc(
             id: nextBeamId,
-            start: start,
-            control: control,
-            end: end,
+            p0: start,
+            p1: p1,
+            p2: p2,
+            p3: end,
+            table: table,
+            totalLength: totalLength,
             accent: accent,
+            isViolet: isViolet,
+            isDark: isDark,
             peakWidth: peakWidth,
             glowRadius: glowRadius,
             startTime: now,
@@ -2924,6 +3112,15 @@ final class MimiNativeBeamOverlayView: NSView {
         }
 
         lastBeamTelemetry = [
+            "optical_model": "v4.1",
+            "shell_count": 48,
+            "halo_count": 2,
+            "caustic_count": 1,
+            "arc_samples": 128,
+            "contour_subdivisions": 64,
+            "beam_length_pt": Double(min(totalLength, 112.0)),
+            "theme": isViolet ? "violet" : "blue",
+            "dark": isDark,
             "task_id": taskId ?? "",
             "concurrent_beams": beams.count,
             "start_x": Double(start.x),
@@ -2958,67 +3155,126 @@ final class MimiNativeBeamOverlayView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard !beams.isEmpty else { return }
-        let now = CACurrentMediaTime()
+        guard !beams.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let drawStart = CACurrentMediaTime()
+        let now = drawStart
 
         for beam in beams {
-            let p = CGFloat(max(0, min(1, (now - beam.startTime) / max(0.05, beam.duration))))
-            let alphaEnvelope = sin(p * .pi)
-            if alphaEnvelope <= 0.01 { continue }
-
+            let t = Self.clamp(CGFloat((now - beam.startTime) / max(0.05, beam.duration)))
             if beam.reduceMotion {
-                let r = 10 + 8 * p
-                let glowRect = NSRect(x: beam.end.x - r, y: beam.end.y - r, width: r * 2, height: r * 2)
+                let alphaEnvelope = sin(t * .pi)
+                if alphaEnvelope <= 0.01 { continue }
+                let r = 10 + 8 * t
+                let glowRect = NSRect(x: beam.p3.x - r, y: beam.p3.y - r, width: r * 2, height: r * 2)
                 beam.accent.withAlphaComponent(0.55 * alphaEnvelope).setFill()
                 NSBezierPath(ovalIn: glowRect).fill()
                 NSColor.white.withAlphaComponent(0.85 * alphaEnvelope).setFill()
-                NSBezierPath(ovalIn: NSRect(x: beam.end.x - 4, y: beam.end.y - 4, width: 8, height: 8)).fill()
+                NSBezierPath(ovalIn: NSRect(x: beam.p3.x - 4, y: beam.p3.y - 4, width: 8, height: 8)).fill()
                 continue
             }
 
-            // Eased head and trailing tail along quadratic Bezier
-            let head = min(1.0, p * 1.15)
-            let tail = max(0.0, head - 0.42)
-            let steps = 28
+            let packetOpacity = min(1.0, Self.smooth(t / 0.09), Self.smooth((1.0 - t) / 0.07))
+            if packetOpacity <= 0.005 || beam.totalLength < 2.0 { continue }
 
-            NSGraphicsContext.saveGraphicsState()
-            let shadow = NSShadow()
-            shadow.shadowColor = beam.accent.withAlphaComponent(0.85 * alphaEnvelope)
-            shadow.shadowBlurRadius = beam.glowRadius
-            shadow.shadowOffset = .zero
-            shadow.set()
+            let beamLen = min(beam.totalLength, 112.0)
+            let motion = Self.smoother(Self.clamp(t / 0.94))
+            let head = (beam.totalLength + beamLen) * motion
+            let tail = head - beamLen
+            let aS = Self.clamp(tail, 0, beam.totalLength)
+            let bS = Self.clamp(head, 0, beam.totalLength)
+            let span = bS - aS
+            guard span > 0.15 else { continue }
 
-            for i in 0..<steps {
-                let f0 = CGFloat(i) / CGFloat(steps)
-                let f1 = CGFloat(i + 1) / CGFloat(steps)
-                let t0 = tail + (head - tail) * f0
-                let t1 = tail + (head - tail) * f1
-                guard t1 > t0 else { continue }
-
-                let taper = sin(f1 * .pi)
-                let segWidth = max(1.2, beam.peakWidth * pow(taper, 0.75))
-
-                let p0 = beam.bezierPoint(t0)
-                let p1 = beam.bezierPoint(t1)
-
-                let outer = NSBezierPath()
-                outer.lineCapStyle = .round
-                outer.lineWidth = segWidth
-                outer.move(to: p0)
-                outer.line(to: p1)
-                beam.accent.withAlphaComponent((0.35 + 0.60 * taper) * alphaEnvelope).setStroke()
-                outer.stroke()
-
-                let core = NSBezierPath()
-                core.lineCapStyle = .round
-                core.lineWidth = max(0.8, segWidth * 0.36)
-                core.move(to: p0)
-                core.line(to: p1)
-                NSColor.white.withAlphaComponent((0.45 + 0.55 * taper) * alphaEnvelope).setStroke()
-                core.stroke()
+            let ptA = Self.samplePoint(table: beam.table, total: beam.totalLength, s: aS)
+            let ptB = Self.samplePoint(table: beam.table, total: beam.totalLength, s: bS)
+            var samples: [FrameSample] = []
+            samples.reserveCapacity(65)
+            for i in 0...64 {
+                let s = aS + span * CGFloat(i) / 64.0
+                let u = Self.clamp((s - tail) / max(1e-6, beamLen))
+                let w = pow(max(0, sin(CGFloat.pi * pow(u, 1.16))), 1.06)
+                    * Self.smooth(s / 10.0)
+                    * Self.smooth((beam.totalLength - s) / 10.0)
+                let pt = Self.samplePoint(table: beam.table, total: beam.totalLength, s: s)
+                samples.append(FrameSample(x: pt.x, y: pt.y, nx: pt.nx, ny: pt.ny, u: u, w: w))
             }
-            NSGraphicsContext.restoreGraphicsState()
+
+            let palette = beam.isViolet ? Self.violetPalette : Self.bluePalette
+            let edge = beam.isDark ? palette.edge : palette.lightEdge
+            let startPt = CGPoint(x: ptA.x, y: ptA.y)
+            let endPt = CGPoint(x: ptB.x, y: ptB.y)
+
+            ctx.saveGState()
+            ctx.setAlpha(packetOpacity)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+
+            for spec in Self.layerSpecs {
+                let cgPath = Self.buildLayerCGPath(samples: samples, spec: spec)
+                let layerAlpha: CGFloat
+                switch spec.kind {
+                case .far: layerAlpha = (beam.isDark ? 0.23 : 0.15) * 0.88
+                case .near: layerAlpha = (beam.isDark ? 0.47 : 0.35) * 0.96
+                case .shell: layerAlpha = 1.0
+                case .edge: layerAlpha = 0.58
+                }
+
+                let base: (CGFloat, CGFloat, CGFloat)
+                switch spec.kind {
+                case .shell:
+                    let split: CGFloat = 0.63
+                    base = spec.f < split
+                        ? Self.mixRGB(edge, palette.mid, Self.smooth(spec.f / split))
+                        : Self.mixRGB(palette.mid, palette.hot, Self.smooth((spec.f - split) / (1.0 - split)))
+                case .edge:
+                    base = Self.mixRGB(palette.mid, palette.hot, 0.30)
+                case .far:
+                    base = palette.halo
+                case .near:
+                    base = Self.mixRGB(palette.halo, palette.mid, 0.25)
+                }
+
+                var comps: [CGFloat] = []
+                comps.reserveCapacity(Self.stops.count * 4)
+                let stopAlphas = (spec.kind == .edge) ? Self.causticAlpha : Self.beamAlpha
+                for j in 0..<Self.stops.count {
+                    let c: (CGFloat, CGFloat, CGFloat)
+                    if spec.kind == .shell {
+                        let intensity = Self.hotWeights[j] * pow(spec.f, 0.6) * Self.refineMult[j]
+                        c = Self.mixRGB(base, palette.hot, intensity)
+                    } else {
+                        c = base
+                    }
+                    comps.append(c.0 / 255.0)
+                    comps.append(c.1 / 255.0)
+                    comps.append(c.2 / 255.0)
+                    comps.append(stopAlphas[j] * layerAlpha)
+                }
+
+                guard let grad = CGGradient(
+                    colorSpace: Self.colorSpace,
+                    colorComponents: comps,
+                    locations: Self.stops,
+                    count: Self.stops.count
+                ) else { continue }
+
+                ctx.saveGState()
+                if spec.blur > 0.01 {
+                    let haloColor = CGColor(
+                        colorSpace: Self.colorSpace,
+                        components: [base.0 / 255.0, base.1 / 255.0, base.2 / 255.0, layerAlpha]
+                    )
+                    ctx.setShadow(offset: .zero, blur: spec.blur * 2.0, color: haloColor)
+                }
+                ctx.addPath(cgPath)
+                ctx.clip()
+                ctx.drawLinearGradient(grad, start: startPt, end: endPt, options: [])
+                ctx.restoreGState()
+            }
+
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
         }
+        lastDrawDurationMs = (CACurrentMediaTime() - drawStart) * 1000.0
     }
 }
 
@@ -3740,7 +3996,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 .comp .rec,
                 .comp .recb,
                 :root[data-mimi-desktop-native="macos"] .helper-mode-bar,
-                :root[data-mimi-desktop-native="macos"] [data-helper-mode-bar] {
+                :root[data-mimi-desktop-native="macos"] [data-helper-mode-bar],
+                :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .beam-svg {
                   display: none !important;
                 }
                 :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app > .sheet > .scroll {
@@ -4564,7 +4821,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             accent: themeState.accentColor,
             candidates: labCandidates,
             reduceMotion: effectiveReduceMotion,
-            taskId: beam.taskId
+            taskId: beam.taskId,
+            isViolet: themeState.brand == .quietViolet,
+            isDark: themeState.isDark
         )
     }
 
@@ -4663,7 +4922,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 let rx = CGFloat((dict["sourceRelX"] as? NSNumber)?.doubleValue ?? 0.72)
                 let ry = CGFloat((dict["sourceRelY"] as? NSNumber)?.doubleValue ?? 0.24)
                 let beam = MimiBeamEvent(
-                    taskId: dict["taskId"] as? String,
+                    taskId: (dict["taskId"] as? String) ?? (dict["task_id"] as? String),
                     sourceRelX: max(0.05, min(0.95, rx)),
                     sourceRelY: max(0.05, min(0.95, ry)),
                     label: dict["label"] as? String

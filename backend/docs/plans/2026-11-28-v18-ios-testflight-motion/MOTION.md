@@ -1,5 +1,7 @@
 # V18 Motion · 九类动效与系统交互
 
+> **2026-12-01 工坊派工光束与 Computer Use 指针唯一权威（历史覆盖声明）：** 工坊派工光束已统一替换为 **V4.1**，Computer Use 指针已统一替换为 **V4.2**，唯一可执行视觉基准见 [docs/design-authority/optical-motion-v4/README.md](../../../docs/design-authority/optical-motion-v4/README.md)。旧版冲突光束/指针参数与 V5/V6/V7 候选仅保留为历史记录，不得参与施工决策；MO01–MO09 及其他已确认设计与功能不变。
+
 
 > **用户最新视觉基准：** 施工必须先读 [DESIGN_REFERENCE](DESIGN_REFERENCE.md) 与 [MOTION_REFERENCE](MOTION_REFERENCE.md)，查看仓内实际原图/关键帧预览；恢复中央悬浮整板和 iOS26 原生浮动玻璃/选中透镜，独立深色语义token，移除丸子可见UI及其素材依赖。旧指导中保留丸子/像素角色或补画表情的要求以此为准；不改Persona和业务能力。完整素材按 [assets/README](assets/README.md) 所列边界取得，实际视觉和真机验收仍NOT_RUN。
 状态 PLANNED / NOT_RUN。需求来自用户 2026-11-28 截图可见部分：视差滚动、吸顶导航、滚动渐显、悬停菜单、开场动画、跑马灯、横向滚动、遮罩展开、滚动叙事。不是九种效果铺满所有页面；明确每项实际场景并测试。保持主聊天轻快、连续、可读；增强在欢迎页、导航、工坊、GenUI 和内容型报告。遵循 [README 双主题](README.md#双主题--用户已确认2026-11-28)：云雾蓝为默认（#5C7CF6），静谧紫为可选（#72246C）；与深浅外观独立，不按工作/研究模式切换。保留 OLED 黑色/浅色层级，移除丸子/像素吉祥物视觉，使用文字品牌与功能图标。移动端无 hover，使用系统/明确触控入口。

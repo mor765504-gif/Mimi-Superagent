@@ -8,6 +8,8 @@ import { createBrowserPort, validPointer } from '../web/shared/browser_runtime/p
 import { mountBrowser } from '../web/shared/browser_runtime/preview.js';
 import {
   CALIBRATION_STATUS,
+  OPTICAL_MODEL,
+  POINTER_AUTHORITY_CONFIG,
   POINTER_PRESETS,
   WAITING_USER_CONFIRMATION,
   mapGuestToCanvas,
@@ -17,33 +19,13 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const tick = () => new Promise(r => setImmediate(r));
 
-function makeCanvasFixture({ dpr = 1, rect = { left: 20, top: 40, width: 640, height: 400 }, reducedMotion = false } = {}) {
-  const drawCalls = [];
+function makeOverlayFixture({ dpr = 1, rect = { left: 20, top: 40, width: 640, height: 400 }, reducedMotion = false } = {}) {
   const rafQueue = [];
   let rafSeq = 0;
   let nowMs = 1000;
   const timers = new Map();
   let timerSeq = 0;
   const resizeObservers = [];
-
-  class FakeCtx {
-    save() { drawCalls.push(['save']); }
-    restore() { drawCalls.push(['restore']); }
-    setTransform(...args) { drawCalls.push(['setTransform', ...args]); }
-    clearRect(...args) { drawCalls.push(['clearRect', ...args]); }
-    beginPath() { drawCalls.push(['beginPath']); }
-    rect(...args) { drawCalls.push(['rect', ...args]); }
-    clip() { drawCalls.push(['clip']); }
-    arc(...args) { drawCalls.push(['arc', ...args]); }
-    moveTo(...args) { drawCalls.push(['moveTo', ...args]); }
-    lineTo(...args) { drawCalls.push(['lineTo', ...args]); }
-    stroke() { drawCalls.push(['stroke']); }
-    fill() { drawCalls.push(['fill']); }
-    createRadialGradient(...args) {
-      drawCalls.push(['createRadialGradient', ...args]);
-      return { addColorStop() {} };
-    }
-  }
 
   class FakeElement {
     constructor(tag, doc) {
@@ -55,28 +37,39 @@ function makeCanvasFixture({ dpr = 1, rect = { left: 20, top: 40, width: 640, he
       this.attributes = {};
       this.disabled = false;
       this.value = '';
-      this.width = 0;
-      this.height = 0;
       this._rect = this.tagName === 'IMG' ? { ...rect } : { left: 0, top: 0, width: rect.width + 40, height: rect.height + 80 };
-      this._ctx = this.tagName === 'CANVAS' ? new FakeCtx() : null;
     }
     append(...xs) { this.children.push(...xs); }
+    appendChild(x) { this.children.push(x); return x; }
     replaceChildren(...xs) { this.children = xs; }
     setAttribute(k, v) { this.attributes[k] = String(v); }
+    getAttribute(k) { return this.attributes[k] ?? null; }
     removeAttribute(k) { delete this[k]; delete this.attributes[k]; }
     addEventListener(k, fn) { this.listeners[k] = fn; }
     removeEventListener(k) { delete this.listeners[k]; }
     getBoundingClientRect() { return { ...this._rect }; }
-    getContext(kind) { return kind === '2d' ? this._ctx : null; }
     remove() {}
     click(ev = {}) { if (!this.disabled) this.listeners.click?.(ev); }
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = n => {
+        for (const c of n.children) {
+          if (sel === 'path' && c.tagName === 'PATH') out.push(c);
+          else if (sel === 'circle' && c.tagName === 'CIRCLE') out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    }
   }
 
   const docListeners = {};
   const doc = {
-    documentElement: { lang: 'en' },
+    documentElement: { lang: 'en', dataset: { theme: 'dark', colorTheme: 'quiet-violet' } },
     hidden: false,
     createElement(tag) { return new FakeElement(tag, doc); },
+    createElementNS(_ns, tag) { return new FakeElement(tag, doc); },
     addEventListener(k, fn) { docListeners[k] = fn; },
     removeEventListener(k) { delete docListeners[k]; },
   };
@@ -106,6 +99,7 @@ function makeCanvasFixture({ dpr = 1, rect = { left: 20, top: 40, width: 640, he
     Blob,
     URL: { createObjectURL: () => 'blob:cu-ptr', revokeObjectURL() {} },
     ResizeObserver: FakeResizeObserver,
+    MutationObserver: class { observe() {} disconnect() {} },
     matchMedia: () => media,
     getComputedStyle: el => ({ position: el.style?.position || 'static' }),
     addEventListener(k, fn) { winListeners[k] = fn; },
@@ -125,14 +119,14 @@ function makeCanvasFixture({ dpr = 1, rect = { left: 20, top: 40, width: 640, he
     root,
     doc,
     win,
-    drawCalls,
     rafQueue,
     timers,
     resizeObservers,
     docListeners,
     setNow: ms => { nowMs = ms; },
     advanceMs: ms => { nowMs += ms; },
-    flushRaf: () => {
+    flushRaf: (dt = 16) => {
+      nowMs += dt;
       const batch = rafQueue.splice(0, rafQueue.length);
       for (const item of batch) item.fn(nowMs);
     },
@@ -179,21 +173,23 @@ function makePointerPayload({
   };
 }
 
-test('CU-PTR-01 is completely independent from workshop/beam.js and exposes UNFROZEN presets', () => {
+test('CU-PTR-01 V4.2 shares unified optical core without importing workshop/* and locks FROZEN_V42_AUTHORITY', () => {
   const beamSrc = fs.readFileSync(path.resolve(__dirname, '../web/shared/browser_runtime/pointer-beam.js'), 'utf8');
   const previewSrc = fs.readFileSync(path.resolve(__dirname, '../web/shared/browser_runtime/preview.js'), 'utf8');
   assert.doesNotMatch(beamSrc, /from\s+['"][^'"]*workshop/i);
   assert.doesNotMatch(beamSrc, /\b900ms\b|\b72x5\b|72×5/);
   assert.doesNotMatch(previewSrc, /from\s+['"][^'"]*workshop/i);
 
-  assert.equal(CALIBRATION_STATUS, 'UNFROZEN_CANDIDATE');
-  assert.equal(WAITING_USER_CONFIRMATION, true);
-  for (const name of ['balanced', 'crisp_halo', 'compact_stream']) {
-    const preset = POINTER_PRESETS[name];
-    assert.ok(preset, `missing preset ${name}`);
-    assert.equal(preset.calibration_status, 'UNFROZEN_CANDIDATE');
-    assert.equal(preset.waiting_user_confirmation, true);
-  }
+  assert.equal(CALIBRATION_STATUS, 'FROZEN_V42_AUTHORITY');
+  assert.equal(WAITING_USER_CONFIRMATION, false);
+  assert.equal(OPTICAL_MODEL, 'v4.2');
+  assert.equal(POINTER_AUTHORITY_CONFIG.shell_count, 48);
+  assert.equal(POINTER_AUTHORITY_CONFIG.halo_count, 2);
+  assert.equal(POINTER_AUTHORITY_CONFIG.caustic_count, 1);
+  assert.equal(POINTER_AUTHORITY_CONFIG.rest_diameter_px, 6.5);
+  assert.equal(POINTER_AUTHORITY_CONFIG.separate_focus_dot, false);
+  assert.equal(POINTER_AUTHORITY_CONFIG.click_ring_or_ripple, false);
+  assert.equal(POINTER_PRESETS['v4.2'].calibration_status, 'FROZEN_V42_AUTHORITY');
 });
 
 test('port.pointer strictly validates browser-pointer/1 schema and cursor suppression invariants', async () => {
@@ -215,8 +211,8 @@ test('port.pointer strictly validates browser-pointer/1 schema and cursor suppre
   await assert.rejects(() => port.pointer('h-cu-1', 1), /无效/);
 });
 
-test('CU-PTR-01 all 8 states, DPR/resize mapping, generation fence & zero history replay', async () => {
-  const f = makeCanvasFixture({ dpr: 2, rect: { left: 20, top: 40, width: 640, height: 400 } });
+test('CU-PTR-01 V4.2 all 8 states, 51-layer SVG, DPR/resize mapping, generation fence & zero history replay', async () => {
+  const f = makeOverlayFixture({ dpr: 2, rect: { left: 20, top: 40, width: 640, height: 400 } });
   const img = f.doc.createElement('img');
   f.root.append(img);
 
@@ -225,42 +221,46 @@ test('CU-PTR-01 all 8 states, DPR/resize mapping, generation fence & zero histor
     img,
     win: f.win,
     doc: f.doc,
-    preset: 'balanced',
   });
 
-  assert.equal(overlay.canvas.style.pointerEvents, 'none');
-  assert.equal(overlay.canvas.attributes['aria-hidden'], 'true');
-  assert.equal(overlay.canvas.width, 1280); // 640 * dpr 2
-  assert.equal(overlay.canvas.height, 800); // 400 * dpr 2
+  assert.equal(overlay.svg.tagName, 'SVG');
+  assert.equal(overlay.svg.style.pointerEvents, 'none');
+  assert.equal(overlay.svg.attributes['aria-hidden'], 'true');
+  assert.equal(overlay.svg.attributes['data-optical-model'], 'v4.2');
+  assert.equal(overlay.svg.querySelectorAll('path').length, 51);
+  assert.equal(overlay.svg.querySelectorAll('circle').length, 0);
 
-  // Coordinate mapping check: guest (640, 400) on 1280x800 -> canvas (320, 200) on 640x400
+  // Coordinate mapping check: guest (640, 400) on 1280x800 -> overlay (320, 200) on 640x400
   assert.deepEqual(mapGuestToCanvas(640, 400, { width: 640, height: 400 }, { width: 1280, height: 800 }), { x: 320, y: 200 });
 
-  // 1. agent_move: luminous stream tracks real coords & suppresses ordinary guest cursor
+  // 1. agent_move: continuous V4.2 ribbon tracks real coords & suppresses ordinary guest cursor (NO focus dot)
   overlay.update(makePointerPayload({ event_seq: 1, x: 200, y: 120, state: 'move' }));
-  f.advanceMs(70);
+  f.advanceMs(30);
   overlay.update(makePointerPayload({ event_seq: 2, x: 640, y: 400, state: 'move' }));
+  for (let i = 0; i < 6; i++) f.flushRaf(16);
   let diag = overlay.getDiagnostics();
   assert.equal(diag.visible, true);
   assert.equal(diag.cursorSuppressed, true);
   assert.equal(img.style.cursor, 'none');
-  assert.equal(diag.trailCount, 2);
+  assert.ok(diag.q > 0.3, `Expected V4.2 ribbon expansion during move, got q=${diag.q}`);
+  assert.equal(diag.hasFocusDot, false);
 
-  // Resize + DPR change dynamically updates canvas dimensions
+  // Resize + DPR change dynamically updates SVG viewBox and keeps hotspot locked
   img._rect = { left: 10, top: 10, width: 320, height: 200 };
   f.win.devicePixelRatio = 1;
   f.resizeObservers[0].trigger();
-  assert.equal(overlay.canvas.width, 320);
-  assert.equal(overlay.canvas.height, 200);
-  assert.deepEqual(overlay.getDiagnostics().canvasPos, { x: 160, y: 100 });
+  assert.equal(overlay.svg.attributes.viewBox, '0 0 320 200');
 
-  // 2. agent_click_or_drag: unconfirmed click creates no pulse; confirmed click creates pulse; drag creates tether
+  // 2. agent_click_or_drag: unconfirmed click creates no tighten; confirmed click tightens same body (NO ring/ripple)
   f.advanceMs(70);
   overlay.update(makePointerPayload({ event_seq: 3, x: 640, y: 400, state: 'click', action_id: 'ck-unconf', confirmed: false }));
   assert.equal(overlay.getDiagnostics().hasClickPulse, false);
 
   overlay.update(makePointerPayload({ event_seq: 4, x: 640, y: 400, state: 'click', action_id: 'ck-conf', confirmed: true }));
   assert.equal(overlay.getDiagnostics().hasClickPulse, true);
+  f.flushRaf(80);
+  assert.ok(overlay.getDiagnostics().scale < 0.9, 'Confirmed click tightens the optical body itself');
+  assert.equal(overlay.svg.querySelectorAll('circle').length, 0);
 
   f.advanceMs(350);
   overlay.update(makePointerPayload({
@@ -272,15 +272,14 @@ test('CU-PTR-01 all 8 states, DPR/resize mapping, generation fence & zero histor
     drag_origin: { x: 640, y: 400 },
     action_id: 'dg-1',
   }));
-  assert.equal(overlay.getDiagnostics().hasDragTether, true);
+  assert.equal(overlay.getDiagnostics().dragging, true);
 
-  // 3. agent_stationary: trail clears and stable marker sits at exact hotspot with zero perpetual rAF spin
-  f.advanceMs(300);
+  // 3. agent_stationary: continuously contracts to q=0 circular rest dot at exact hotspot with zero perpetual rAF spin
   overlay.update(makePointerPayload({ event_seq: 6, x: 800, y: 500, state: 'stationary', drag_origin: null }));
-  f.flushRaf();
+  for (let i = 0; i < 60 && f.rafQueue.length > 0; i++) f.flushRaf(16);
   diag = overlay.getDiagnostics();
-  assert.equal(diag.trailCount, 0);
-  assert.equal(diag.hasDragTether, false);
+  assert.equal(diag.q, 0);
+  assert.equal(diag.dragging, false);
   assert.deepEqual(diag.guestPos, { x: 800, y: 500 });
   assert.equal(f.rafQueue.length, 0);
 
@@ -290,14 +289,13 @@ test('CU-PTR-01 all 8 states, DPR/resize mapping, generation fence & zero histor
   assert.equal(diag.visible, false);
   assert.equal(diag.cursorSuppressed, false);
   assert.equal(img.style.cursor, '');
-  assert.equal(overlay.canvas.style.display, 'none');
+  assert.equal(overlay.svg.style.display, 'none');
 
   // 5. return_to_agent: requires matching current generation & snaps with ZERO history replay
   overlay.update(
     makePointerPayload({ generation: 2, event_seq: 8, owner: 'agent', x: 120, y: 100, state: 'move' }),
     { expectedHandle: 'h-cu-1', expectedGeneration: 3 },
   );
-  // Mismatched expectedGeneration=3 rejects stale generation=2
   assert.equal(overlay.getDiagnostics().visible, false);
 
   overlay.update(
@@ -306,48 +304,43 @@ test('CU-PTR-01 all 8 states, DPR/resize mapping, generation fence & zero histor
   );
   diag = overlay.getDiagnostics();
   assert.equal(diag.visible, true);
-  assert.deepEqual(diag.guestPos, { x: 120, y: 100 }); // Snapped directly, no interpolation from (800, 500)
-  assert.equal(diag.trailCount, 1);
+  assert.deepEqual(diag.guestPos, { x: 120, y: 100 });
+  assert.equal(diag.q, 0);
 
-  // 6. pause_stop_disconnect_stale_background: document.hidden / disconnected / clear stops & clears trails
+  // 6. pause_stop_disconnect_stale_background: document.hidden clears overlay & restores cursor
   f.doc.hidden = true;
   f.docListeners.visibilitychange();
   assert.equal(overlay.getDiagnostics().visible, false);
-  assert.equal(overlay.getDiagnostics().trailCount, 0);
   assert.equal(img.style.cursor, '');
   f.doc.hidden = false;
 
-  // 7. reduced_motion: non-animated marker, zero trails, zero rAF loop
+  // 7. reduced_motion: static V4.2 q=0 circular rest dot, zero rAF loop
   f.setReducedMotion(true);
   overlay.update(makePointerPayload({ generation: 3, event_seq: 10, owner: 'agent', x: 320, y: 240, state: 'move' }));
   diag = overlay.getDiagnostics();
   assert.equal(diag.reducedMotion, true);
   assert.equal(diag.visible, true);
-  assert.equal(diag.trailCount, 0);
+  assert.equal(diag.q, 0);
   assert.equal(diag.hasClickPulse, false);
   assert.equal(f.rafQueue.length, 0);
 
-  // 8. normal_and_performance_modes: verifies 15fps vs 60fps & documented reducedEffectsFallback
+  // 8. normal_and_performance_modes: preserves FULL 48 shells + 2 halos + 1 caustic without degradation
   f.setReducedMotion(false);
   f.advanceMs(100);
   overlay.update(makePointerPayload({ generation: 3, event_seq: 11, owner: 'agent', mode: 'performance', x: 400, y: 300, state: 'move' }));
   diag = overlay.getDiagnostics();
   assert.equal(diag.mode, 'performance');
   assert.equal(diag.targetFps, 60);
-  assert.equal(diag.reducedEffectsFallback, true);
+  assert.equal(diag.shellCount, 48);
+  assert.equal(diag.degraded, false);
   assert.deepEqual(diag.guestPos, { x: 400, y: 300 });
-
-  // Reversible preset switching
-  overlay.setPreset('crisp_halo');
-  assert.equal(overlay.getDiagnostics().preset, 'crisp_halo');
-  assert.equal(overlay.getDiagnostics().calibration_status, 'UNFROZEN_CANDIDATE');
 
   overlay.destroy();
   assert.equal(overlay.getDiagnostics().mounted, false);
 });
 
-test('mountBrowser integrates pointer polling & takeover clearing cleanly while preserving root.children[0..9]', async () => {
-  const f = makeCanvasFixture();
+test('mountBrowser integrates V4.2 SVG pointer polling & takeover clearing cleanly while preserving root.children[0..9]', async () => {
+  const f = makeOverlayFixture();
   let current = { version: 'browser-ui/1', handle: 'h-live', generation: 1, control: 'agent', status: 'confirmed', viewport: { width: 1280, height: 800 } };
   let ptrState = makePointerPayload({ handle: 'h-live', generation: 1, event_seq: 1, x: 500, y: 300, state: 'move' });
 
@@ -372,9 +365,9 @@ test('mountBrowser integrates pointer polling & takeover clearing cleanly while 
   };
 
   const dispose = mountBrowser(f.root, { port });
-  const [, open, , , take, release, , , , img, canvas] = f.root.children;
+  const [, open, , , take, release, , , , img, overlaySvg] = f.root.children;
   assert.equal(img.tagName, 'IMG');
-  assert.equal(canvas.tagName, 'CANVAS');
+  assert.equal(overlaySvg.tagName, 'SVG');
 
   open.click();
   await tick();

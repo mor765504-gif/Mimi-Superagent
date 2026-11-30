@@ -223,32 +223,33 @@ test('2. #486/#487 12 Confirmed Mobile Components in mimi-rebuild.css', () => {
   assert.match(css, /\.approval-panel--high-risk,\s*\[data-approval-risk="high"\]/);
 });
 
-test('3. Original Mimi Arc-Following Tapered Luminous Beam geometry & Lancer-inspired lifecycle', () => {
+test('3. Mimi V4.1 Optical Dispatch Beam geometry (48 shells + 2 halos + 1 caustic) & Lancer-inspired lifecycle', () => {
   const lanesCss = readRepo('frontend/web/shared/workshop/lanes.css');
   assert.match(lanesCss, /\.beam-svg\s*\{/);
   assert.match(lanesCss, /\.beam-body\s*\{/);
   assert.match(lanesCss, /\.beam-core\s*\{[^}]*fill:\s*#FFFFFF;/);
   assert.match(lanesCss, /:root\[data-color-theme="quiet-violet"\][\s\S]*?--beam-color:\s*#72246C;/);
 
-  // Pure SVG tapered geometry math
+  // Pure SVG V4.1 48-shell + 2-halo + 1-caustic tapered geometry math
   const rectA = { left: 20, right: 120, top: 300, bottom: 340, width: 100, height: 40 };
   const rectB = { left: 520, right: 620, top: 140, bottom: 180, width: 100, height: 40 };
-  const geom = buildTaperedBeamPaths(rectA, rectB, 0.5);
+  const geom = buildTaperedBeamPaths(rectA, rectB, 0.51);
 
+  assert.equal(geom.model, 'v4.1');
+  assert.equal(geom.shellCount, 48);
+  assert.equal(geom.haloCount, 2);
+  assert.equal(geom.causticCount, 1);
+  assert.equal(geom.layerPaths.length, 51);
   assert.ok(geom.bodyPath.startsWith('M ') && geom.bodyPath.endsWith(' Z'));
   assert.ok(geom.corePath.startsWith('M ') && geom.corePath.endsWith(' Z'));
   assert.ok(geom.bloomPath.startsWith('M ') && geom.bloomPath.endsWith(' Z'));
+  assert.ok(geom.causticPath.startsWith('M ') && geom.causticPath.endsWith(' Z'));
 
   // Both ends taper cleanly to zero width; mid-section noticeably wider
-  assert.equal(geom.bodySamples[0].halfWidth, 0);
-  assert.equal(geom.bodySamples[geom.bodySamples.length - 1].halfWidth, 0);
+  assert.ok(geom.bodySamples[0].halfWidth < 1e-12);
+  assert.ok(geom.bodySamples[geom.bodySamples.length - 1].halfWidth < 1e-12);
   const maxBodyHalf = Math.max(...geom.bodySamples.map(s => s.halfWidth));
-  assert.ok(maxBodyHalf * 2 >= 3.8, `Expected wide mid-body >= 3.8px, got ${maxBodyHalf * 2}`);
-
-  // Short pure-white inner core embedded inside wider colored body
-  assert.equal(geom.coreSamples[0].halfWidth, 0);
-  assert.equal(geom.coreSamples[geom.coreSamples.length - 1].halfWidth, 0);
-  assert.ok(geom.coreStart > geom.sStart && geom.coreEnd < geom.sEnd);
+  assert.ok(maxBodyHalf * 2 >= 8.0, `Expected V4.1 wide mid-body >= 8.0px, got ${maxBodyHalf * 2}`);
   assert.ok(geom.corePeakWidth < geom.bodyPeakWidth);
 
   // Arc-following curvature (mid point deviates vertically from straight chord)
@@ -284,12 +285,14 @@ test('3. Original Mimi Arc-Following Tapered Luminous Beam geometry & Lancer-ins
   assert.equal(env.stats().pendingRafs, 1);
 
   // Move dst1 and dispatch scroll -> dynamic endpoint updates on next rAF tick
-  const dBefore = b1.children[2].getAttribute('d');
+  const packetG = b1.children[1];
+  assert.equal(packetG.children.length, 51);
+  const dBefore = packetG.children[2].getAttribute('d');
   dst1._rect = { left: 480, right: 580, top: 40, bottom: 80, width: 100, height: 40 };
   env.view.dispatchEvent(new Event('scroll'));
   env.stepRaf(300);
-  const dAfter = b1.children[2].getAttribute('d');
-  assert.notEqual(dAfter, dBefore, 'Dynamic endpoint tracking updates SVG path after scroll');
+  const dAfter = packetG.children[2].getAttribute('d');
+  assert.notEqual(dAfter, dBefore, 'Dynamic endpoint tracking updates V4.1 SVG path after scroll');
 
   // Complete flight -> idle frame stop
   env.stepRaf(600);
