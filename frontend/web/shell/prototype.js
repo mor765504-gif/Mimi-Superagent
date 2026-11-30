@@ -505,7 +505,8 @@ function syncGlobalControls(){
 function renderBrand(todo){
  const brand=$('.brand'); if(!brand) return;
  const en=document.documentElement.lang.toLowerCase().startsWith('en');
- const label=en?'Mimi · Back to top':'Mimi · 回到顶部';
+ const brandName=en?'Mimi':'秘秘';
+ const label=en?'Mimi · Back to top':'秘秘 · 回到顶部';
  const tip=en?'Back to top':'回到顶部';
  let me=brand.querySelector('.me-brand');
  if(!me){
@@ -513,10 +514,10 @@ function renderBrand(todo){
   me=document.createElement('button');
   me.type='button';
   me.className='me-brand';
-  me.innerHTML='<b>Mimi</b>';
+  me.innerHTML=`<b>${brandName}</b>`;
   old.replaceWith(me);
  }else if(me.querySelector('.mimi-emblem')||!me.querySelector('b')){
-  me.innerHTML='<b>Mimi</b>';
+  me.innerHTML=`<b>${brandName}</b>`;
  }
  me.dataset.act='brand-top';
  delete me.dataset.id;
@@ -525,7 +526,7 @@ function renderBrand(todo){
  dockOverviewEntry();
  syncGlobalControls();
  const titleEl=me.querySelector('b');
- if(titleEl) titleEl.textContent='Mimi';
+ if(titleEl) titleEl.textContent=brandName;
 }
 const sidebarPinKey=()=>`ui26.sidebar.pinned.v1:${JSON.stringify([ctx.auth?.principal||null,ctx.auth?.profile||null])}`;
 let pinnedMem=null;
@@ -2421,7 +2422,8 @@ function buildShellStateSnapshot(){
    theme:document.documentElement.dataset.theme||'',
    theme_mode:document.documentElement.dataset.themeMode||'system',
    color_theme:document.documentElement.dataset.colorTheme||'mist-blue',
-   presentation_mode:document.documentElement.dataset.presentationMode||'normal'
+   presentation_mode:document.documentElement.dataset.presentationMode||'normal',
+   lang:document.documentElement.lang||'zh-CN'
   },
   user_display_name:$('.mebtn .who b')?.textContent?.trim()||ctx.auth?.profile?.display_name||'',
   unread_backstage_notifications:backstageUnreadNotifications.filter(n=>n.unread).length

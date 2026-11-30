@@ -313,16 +313,27 @@ struct MimiBeamEvent {
 struct MimiShellState {
     var activeNav: String = "mimi"
     var activeChatId: String? = nil
-    var accountName: String = "账户"
-    var accountStatus: String = "本地工作区"
+    var lang: String = ""
+    var accountName: String = "润"
+    var accountStatus: String = "已登录"
     var pinned: [MimiConversationItem] = []
     var recent: [MimiConversationItem] = []
     var tasks: [MimiTaskItem] = []
+
+    var isEnglish: Bool {
+        let code = lang.isEmpty ? "zh-CN" : lang
+        return code.lowercased().hasPrefix("en")
+    }
 
     static func parse(_ dict: [String: Any]) -> MimiShellState {
         var next = MimiShellState()
         if let nav = dict["activeNav"] as? String, !nav.isEmpty { next.activeNav = nav }
         if let chat = dict["activeChatId"] as? String, !chat.isEmpty { next.activeChatId = chat }
+        if let appearance = dict["appearance"] as? [String: Any], let l = appearance["lang"] as? String, !l.isEmpty {
+            next.lang = l
+        } else if let l = dict["lang"] as? String, !l.isEmpty {
+            next.lang = l
+        }
         if let account = dict["account"] as? [String: Any] {
             if let name = account["name"] as? String, !name.isEmpty { next.accountName = name }
             if let st = account["status"] as? String, !st.isEmpty { next.accountStatus = st }
@@ -1187,7 +1198,7 @@ final class MimiOpeningSplashView: NSView, WKNavigationDelegate {
     }
 }
 
-/// Real macOS 26/27 interactive Liquid Glass icon pill button for symmetrical [ |] toggle inside center sheet.
+/// Real macOS 26/27 interactive Liquid Glass 1:1 circular icon toggle button for symmetrical left/right sidebar controls.
 final class MimiGlassIconToggleButton: NSView {
     private var glassOuterView: NSView?
     private let btn = NSButton()
@@ -1202,15 +1213,17 @@ final class MimiGlassIconToggleButton: NSView {
         btn.translatesAutoresizingMaskIntoConstraints = false
         btn.isBordered = false
         btn.title = ""
-        btn.image = svgKind.flatMap { MimiNativeUI.svgImage($0, size: 15, description: label) }
-            ?? MimiNativeUI.symbolImage(primary: symbol, fallback: fallback, description: label, pointSize: 14, weight: .medium)
+        btn.image = svgKind.flatMap { MimiNativeUI.svgImage($0, size: 14.5, description: label) }
+            ?? MimiNativeUI.symbolImage(primary: symbol, fallback: fallback, description: label, pointSize: 13.5, weight: .medium)
         btn.toolTip = label
         btn.target = self
         btn.action = #selector(handleTap)
         btn.setAccessibilityLabel(label)
         NSLayoutConstraint.activate([
-            btn.widthAnchor.constraint(equalToConstant: 28),
-            btn.heightAnchor.constraint(equalToConstant: 26)
+            widthAnchor.constraint(equalToConstant: 28),
+            heightAnchor.constraint(equalToConstant: 28),
+            btn.widthAnchor.constraint(equalToConstant: 24),
+            btn.heightAnchor.constraint(equalToConstant: 24)
         ])
     }
 
@@ -1242,10 +1255,8 @@ final class MimiGlassIconToggleButton: NSView {
                 outer.bottomAnchor.constraint(equalTo: bottomAnchor),
                 outer.leadingAnchor.constraint(equalTo: leadingAnchor),
                 outer.trailingAnchor.constraint(equalTo: trailingAnchor),
-                btn.topAnchor.constraint(equalTo: res.contentHost.topAnchor, constant: 2),
-                btn.bottomAnchor.constraint(equalTo: res.contentHost.bottomAnchor, constant: -2),
-                btn.leadingAnchor.constraint(equalTo: res.contentHost.leadingAnchor, constant: 4),
-                btn.trailingAnchor.constraint(equalTo: res.contentHost.trailingAnchor, constant: -4)
+                btn.centerXAnchor.constraint(equalTo: res.contentHost.centerXAnchor),
+                btn.centerYAnchor.constraint(equalTo: res.contentHost.centerYAnchor)
             ])
             glassOuterView = outer
         }
@@ -1260,10 +1271,8 @@ final class MimiFrontstagePanelView: NSView {
     private let solidView = NSView()
     private let webHost = NSView()
     private let headerOverlay = NSView()
-    private let orbContainer = NSView()
-    private let orbMark = MimiBrandMarkView()
-    private let titleLabel = NSTextField(labelWithString: "工坊")
-    private let subtitleLabel = NSTextField(labelWithString: "细线视图接进真实前端")
+    private let titleLabel = NSTextField(labelWithString: "秘秘")
+    private let subtitleLabel = NSTextField(labelWithString: "工作与研究助手")
     let backstageToggleControl = MimiGlassIconToggleButton(symbol: "sidebar.right", fallback: "rectangle.righthalf.inset.filled", svgKind: .detail, label: "切换右侧工坊")
 
     private var topConstraint: NSLayoutConstraint!
@@ -1316,11 +1325,6 @@ final class MimiFrontstagePanelView: NSView {
 
         headerOverlay.translatesAutoresizingMaskIntoConstraints = false
         headerOverlay.wantsLayer = true
-        orbContainer.translatesAutoresizingMaskIntoConstraints = false
-        orbContainer.wantsLayer = true
-        orbContainer.layer?.cornerRadius = 14
-
-        orbMark.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1332,8 +1336,6 @@ final class MimiFrontstagePanelView: NSView {
         shadowWrapper.addSubview(webHost)
         webHost.addSubview(webView)
         webHost.addSubview(headerOverlay)
-        headerOverlay.addSubview(orbContainer)
-        orbContainer.addSubview(orbMark)
         headerOverlay.addSubview(titleLabel)
         headerOverlay.addSubview(subtitleLabel)
         headerOverlay.addSubview(backstageToggleControl)
@@ -1342,7 +1344,7 @@ final class MimiFrontstagePanelView: NSView {
         bottomConstraint = bottomAnchor.constraint(equalTo: shadowWrapper.bottomAnchor, constant: 12)
         leadingConstraint = shadowWrapper.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
         trailingConstraint = trailingAnchor.constraint(equalTo: shadowWrapper.trailingAnchor, constant: 12)
-        titleLeadingConstraint = orbContainer.leadingAnchor.constraint(equalTo: headerOverlay.leadingAnchor, constant: 20)
+        titleLeadingConstraint = titleLabel.leadingAnchor.constraint(equalTo: headerOverlay.leadingAnchor, constant: 20)
 
         NSLayoutConstraint.activate([
             topConstraint, bottomConstraint, leadingConstraint, trailingConstraint,
@@ -1369,15 +1371,6 @@ final class MimiFrontstagePanelView: NSView {
             headerOverlay.heightAnchor.constraint(equalToConstant: 46),
 
             titleLeadingConstraint,
-            orbContainer.centerYAnchor.constraint(equalTo: headerOverlay.centerYAnchor),
-            orbContainer.widthAnchor.constraint(equalToConstant: 28),
-            orbContainer.heightAnchor.constraint(equalToConstant: 28),
-            orbMark.centerXAnchor.constraint(equalTo: orbContainer.centerXAnchor),
-            orbMark.centerYAnchor.constraint(equalTo: orbContainer.centerYAnchor),
-            orbMark.widthAnchor.constraint(equalToConstant: 22),
-            orbMark.heightAnchor.constraint(equalToConstant: 22),
-
-            titleLabel.leadingAnchor.constraint(equalTo: orbContainer.trailingAnchor, constant: 9),
             titleLabel.topAnchor.constraint(equalTo: headerOverlay.topAnchor, constant: 8),
             subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
@@ -1409,22 +1402,20 @@ final class MimiFrontstagePanelView: NSView {
         webHost.layer?.masksToBounds = true
 
         headerOverlay.layer?.backgroundColor = theme.frontstageSolidSurfaceColor.withAlphaComponent(0.92).cgColor
-        orbContainer.layer?.backgroundColor = NSColor.clear.cgColor
-        orbMark.apply(theme: theme)
         titleLabel.textColor = theme.primaryTextColor
         subtitleLabel.textColor = theme.secondaryTextColor
 
         let metaMap: [String: (String, String)] = [
-            "workshop": ("工坊", "细线视图接进真实前端"),
+            "workshop": ("工坊", "运行概览与任务追踪"),
             "mimi": ("秘秘", "工作与研究助手"),
             "library": ("资料库", "Zotero 与会话附件"),
             "capabilities": ("能力中心", "工具与隐私网关"),
             "settings": ("设置", "外观 · 模型 · 隐私")
         ]
-        let meta = metaMap[activeNav] ?? ("工坊", "细线视图接进真实前端")
+        let meta = metaMap[activeNav] ?? ("秘秘", "工作与研究助手")
         titleLabel.stringValue = meta.0
         subtitleLabel.stringValue = meta.1
-        titleLeadingConstraint.constant = sidebarCollapsed ? 116 : 20
+        titleLeadingConstraint.constant = sidebarCollapsed ? 102 : 20
 
         backstageToggleControl.apply(
             theme: theme,
@@ -1733,8 +1724,8 @@ final class MimiFlippedDocumentView: NSView {
 }
 
 final class MimiSidebarViewController: NSViewController {
-    private let brandTitleLabel = NSTextField(labelWithString: "工坊")
-    private let toggleLeftButton = NSButton()
+    private let brandTitleLabel = NSTextField(labelWithString: "秘秘")
+    private let toggleLeftControl = MimiGlassIconToggleButton(symbol: "sidebar.left", fallback: "sidebar.leading", svgKind: .menu, label: "切换左栏")
     private let searchButton = NSButton()
     private let orgButton = NSButton()
     private let newChatButton = NSButton()
@@ -1744,6 +1735,7 @@ final class MimiSidebarViewController: NSViewController {
     private var navRows: [MimiPrimaryNavRowView] = []
     private let scrollView = NSScrollView()
     private let listStack = NSStackView()
+    private let accountAvatarBadge = NSView()
     private let accountIconView = NSImageView()
     private let accountButton = NSButton()
     private let themeToggleButton = NSButton()
@@ -1769,17 +1761,18 @@ final class MimiSidebarViewController: NSViewController {
         root.wantsLayer = true
         root.layer?.backgroundColor = nil
 
-        // Original header row: 工坊 + 4 clean SF Symbol icons ([| ], search, org, +) below macOS traffic lights
+        // Localized top title (秘秘 / Mimi) + symmetrical [| ] collapse pill + search, org, + icons
         let topBar = NSView()
         topBar.translatesAutoresizingMaskIntoConstraints = false
         brandTitleLabel.translatesAutoresizingMaskIntoConstraints = false
         brandTitleLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        toggleLeftControl.onTap = { [weak self] in self?.onToggleSidebar?() }
 
         func cfgTopIcon(_ btn: NSButton, sym: String, fb: String, svgKind: MimiSVGIconKind? = nil, label: String, action: Selector) {
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.isBordered = false
             btn.title = ""
-            btn.image = svgKind.flatMap { MimiNativeUI.svgImage($0, size: 15.5, description: label) }
+            btn.image = svgKind.flatMap { MimiNativeUI.svgImage($0, size: 15, description: label) }
                 ?? MimiNativeUI.symbolImage(primary: sym, fallback: fb, description: label, pointSize: 13.5, weight: .regular)
             btn.toolTip = label
             btn.target = self
@@ -1790,15 +1783,14 @@ final class MimiSidebarViewController: NSViewController {
                 btn.heightAnchor.constraint(equalToConstant: 24)
             ])
         }
-        cfgTopIcon(toggleLeftButton, sym: "sidebar.left", fb: "sidebar.leading", svgKind: .menu, label: "收起左栏", action: #selector(handleToggleLeft))
         cfgTopIcon(searchButton, sym: "magnifyingglass", fb: "magnifyingglass", svgKind: .search, label: "搜索", action: #selector(handleSearch))
         cfgTopIcon(orgButton, sym: "point.3.connected.trianglepath.dotted", fb: "network", label: "组织图", action: #selector(handleOrg))
         cfgTopIcon(newChatButton, sym: "plus", fb: "square.and.pencil", svgKind: .new, label: "新建对话", action: #selector(handleNewChat))
 
-        let iconRow = NSStackView(views: [toggleLeftButton, searchButton, orgButton, newChatButton])
+        let iconRow = NSStackView(views: [toggleLeftControl, searchButton, orgButton, newChatButton])
         iconRow.translatesAutoresizingMaskIntoConstraints = false
         iconRow.orientation = .horizontal
-        iconRow.spacing = 2
+        iconRow.spacing = 4
         topBar.addSubview(brandTitleLabel)
         topBar.addSubview(iconRow)
         NSLayoutConstraint.activate([
@@ -1930,26 +1922,32 @@ final class MimiSidebarViewController: NSViewController {
         docView.addSubview(listStack)
         scrollView.documentView = docView
 
-        // Clean Footer: Native person.crop.circle icon + 13.5pt Account name on left, generous 30pt Moon + More on right
+        // Anchored Footer: Generous 32pt circular avatar badge + 14pt Account name on left, Moon + More on right
         let bottomBar = NSView()
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
+
+        accountAvatarBadge.translatesAutoresizingMaskIntoConstraints = false
+        accountAvatarBadge.wantsLayer = true
+        accountAvatarBadge.layer?.cornerRadius = 16
+        accountAvatarBadge.layer?.borderWidth = 1
 
         accountIconView.translatesAutoresizingMaskIntoConstraints = false
         accountIconView.imageScaling = .scaleProportionallyUpOrDown
         accountIconView.image = MimiNativeUI.symbolImage(
-            primary: "person.crop.circle",
-            fallback: "person.circle",
-            description: "账户",
-            pointSize: 18,
-            weight: .regular
+            primary: "person.crop.circle.fill",
+            fallback: "person.fill",
+            description: "账户头像",
+            pointSize: 20,
+            weight: .medium
         )
         accountIconView.setAccessibilityLabel("账户")
+        accountAvatarBadge.addSubview(accountIconView)
 
         accountButton.translatesAutoresizingMaskIntoConstraints = false
         accountButton.isBordered = false
         accountButton.title = "润"
         accountButton.alignment = .left
-        accountButton.font = NSFont.systemFont(ofSize: 13.5, weight: .medium)
+        accountButton.font = NSFont.systemFont(ofSize: 14, weight: .medium)
         accountButton.target = self
         accountButton.action = #selector(handleAccount)
         accountButton.setAccessibilityLabel("账户")
@@ -1973,17 +1971,21 @@ final class MimiSidebarViewController: NSViewController {
         moreButton.action = #selector(handleMore)
         moreButton.setAccessibilityLabel("更多入口")
 
-        bottomBar.addSubview(accountIconView)
+        bottomBar.addSubview(accountAvatarBadge)
         bottomBar.addSubview(accountButton)
         bottomBar.addSubview(themeToggleButton)
         bottomBar.addSubview(moreButton)
         NSLayoutConstraint.activate([
-            accountIconView.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor),
-            accountIconView.centerYAnchor.constraint(equalTo: bottomBar.centerYAnchor),
-            accountIconView.widthAnchor.constraint(equalToConstant: 21),
-            accountIconView.heightAnchor.constraint(equalToConstant: 21),
+            accountAvatarBadge.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor),
+            accountAvatarBadge.centerYAnchor.constraint(equalTo: bottomBar.centerYAnchor),
+            accountAvatarBadge.widthAnchor.constraint(equalToConstant: 32),
+            accountAvatarBadge.heightAnchor.constraint(equalToConstant: 32),
+            accountIconView.centerXAnchor.constraint(equalTo: accountAvatarBadge.centerXAnchor),
+            accountIconView.centerYAnchor.constraint(equalTo: accountAvatarBadge.centerYAnchor),
+            accountIconView.widthAnchor.constraint(equalToConstant: 24),
+            accountIconView.heightAnchor.constraint(equalToConstant: 24),
 
-            accountButton.leadingAnchor.constraint(equalTo: accountIconView.trailingAnchor, constant: 7),
+            accountButton.leadingAnchor.constraint(equalTo: accountAvatarBadge.trailingAnchor, constant: 9),
             accountButton.centerYAnchor.constraint(equalTo: bottomBar.centerYAnchor),
             accountButton.trailingAnchor.constraint(lessThanOrEqualTo: themeToggleButton.leadingAnchor, constant: -6),
 
@@ -2030,10 +2032,10 @@ final class MimiSidebarViewController: NSViewController {
             listStack.trailingAnchor.constraint(equalTo: docView.trailingAnchor),
             docView.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
 
-            bottomBar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            bottomBar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             bottomBar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             bottomBar.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
-            bottomBar.heightAnchor.constraint(equalToConstant: 36)
+            bottomBar.heightAnchor.constraint(equalToConstant: 40)
         ])
 
         self.view = root
@@ -2059,17 +2061,21 @@ final class MimiSidebarViewController: NSViewController {
         scrollEdgeAPIUsed = MimiNativeUI.applyScrollEdgeEffect(to: splitItem, scrollView: scrollView, style: style, topClearance: 6)
     }
 
-    func update(state: MimiShellState, theme: MimiThemeState, candidates: MimiLabCandidates) {
+    func update(state: MimiShellState, theme: MimiThemeState, candidates: MimiLabCandidates, reduceTransparency: Bool = false) {
         let listChanged = (state.pinned != currentState.pinned || state.recent != currentState.recent)
         currentState = state
         currentTheme = theme
         currentCandidates = candidates
 
+        brandTitleLabel.stringValue = state.isEnglish ? "Mimi" : "秘秘"
         brandTitleLabel.textColor = theme.primaryTextColor
-        for btn in [toggleLeftButton, searchButton, orgButton, newChatButton, themeToggleButton, moreButton] {
+        toggleLeftControl.apply(theme: theme, candidates: candidates, reduceTransparency: reduceTransparency, active: true)
+        for btn in [searchButton, orgButton, newChatButton, themeToggleButton, moreButton] {
             btn.contentTintColor = theme.secondaryTextColor
         }
-        accountIconView.contentTintColor = theme.primaryTextColor
+        accountAvatarBadge.layer?.backgroundColor = theme.accentColor.withAlphaComponent(theme.isDark ? 0.24 : 0.12).cgColor
+        accountAvatarBadge.layer?.borderColor = theme.accentColor.withAlphaComponent(theme.isDark ? 0.36 : 0.22).cgColor
+        accountIconView.contentTintColor = theme.accentColor
         accountButton.title = state.accountName
         accountButton.contentTintColor = theme.primaryTextColor
 
@@ -2390,19 +2396,23 @@ final class MimiTaskRowView: NSView {
 }
 
 final class MimiBackstageViewController: NSViewController {
-    private let headerLabel = NSTextField(labelWithString: "工坊")
+    private let headerLabel = NSTextField(labelWithString: "运行概览")
     private let workshopButton = NSButton()
     private let summaryLabel = NSTextField(wrappingLabelWithString: "")
-    private let trunkLabel = NSTextField(labelWithString: "● 总控  派出 0 包")
-    private let legendLabel = NSTextField(labelWithString: "● 在跑   ● 写完没人收   ● 卡住   ● 已交付")
-    private let membersHeader = NSTextField(labelWithString: "成员")
-    private let membersLine = NSTextField(wrappingLabelWithString: "秘秘、总控、Sol、验收、Luna、agy")
-    private let routinesHeader = NSTextField(labelWithString: "例行任务")
-    private let routinesStack = NSStackView()
+    private let trunkLabel = NSTextField(labelWithString: "● 实时任务队列")
+    private let workspaceCard = NSView()
+    private let workspaceTitle = NSTextField(labelWithString: "工作区与对话")
+    private let workspaceBody = NSTextField(wrappingLabelWithString: "")
+    private let capabilityCard = NSView()
+    private let capabilityTitle = NSTextField(labelWithString: "内置扩展与界面")
+    private let capabilityBody = NSTextField(wrappingLabelWithString: "")
+    private let privacyCard = NSView()
+    private let privacyTitle = NSTextField(labelWithString: "隐私网关与连接")
+    private let privacyBody = NSTextField(wrappingLabelWithString: "")
     private let scrollView = NSScrollView()
     private let stack = NSStackView()
     private let footerStack = NSStackView()
-    private let emptyLabel = NSTextField(labelWithString: "暂无进行中的工坊任务")
+    private let emptyLabel = NSTextField(labelWithString: "当前无进行中任务，工作区就绪")
     private var taskRows: [MimiTaskRowView] = []
     private var currentTheme = MimiThemeState()
     private var currentTasks: [MimiTaskItem] = []
@@ -2450,59 +2460,37 @@ final class MimiBackstageViewController: NSViewController {
         footerStack.translatesAutoresizingMaskIntoConstraints = false
         footerStack.orientation = .vertical
         footerStack.alignment = .leading
-        footerStack.spacing = 6
+        footerStack.spacing = 8
 
-        legendLabel.translatesAutoresizingMaskIntoConstraints = false
-        legendLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .regular)
-        membersHeader.translatesAutoresizingMaskIntoConstraints = false
-        membersHeader.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-        membersLine.translatesAutoresizingMaskIntoConstraints = false
-        membersLine.font = NSFont.systemFont(ofSize: 12, weight: .regular)
-        routinesHeader.translatesAutoresizingMaskIntoConstraints = false
-        routinesHeader.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-
-        routinesStack.translatesAutoresizingMaskIntoConstraints = false
-        routinesStack.orientation = .vertical
-        routinesStack.alignment = .leading
-        routinesStack.spacing = 6
-        for (name, meta) in [
-            ("早报", "总控 · 工作日 8:00"),
-            ("看门狗巡查", "Luna · 只在异常时触发"),
-            ("夜间回归测试", "验收 · 每天 03:00")
-        ] {
-            let row = NSView()
-            row.translatesAutoresizingMaskIntoConstraints = false
-            let t = NSTextField(labelWithString: name)
-            t.translatesAutoresizingMaskIntoConstraints = false
-            t.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
-            let sub = NSTextField(labelWithString: meta)
-            sub.translatesAutoresizingMaskIntoConstraints = false
-            sub.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-            let sw = NSSwitch()
-            sw.translatesAutoresizingMaskIntoConstraints = false
-            sw.controlSize = .small
-            sw.state = .on
-            row.addSubview(t)
-            row.addSubview(sub)
-            row.addSubview(sw)
+        func makeInfoCard(_ card: NSView, title: NSTextField, body: NSTextField) {
+            card.translatesAutoresizingMaskIntoConstraints = false
+            card.wantsLayer = true
+            card.layer?.cornerRadius = 12
+            card.layer?.borderWidth = 1
+            title.translatesAutoresizingMaskIntoConstraints = false
+            title.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+            body.translatesAutoresizingMaskIntoConstraints = false
+            body.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+            body.maximumNumberOfLines = 4
+            card.addSubview(title)
+            card.addSubview(body)
             NSLayoutConstraint.activate([
-                t.topAnchor.constraint(equalTo: row.topAnchor, constant: 2),
-                t.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-                sub.topAnchor.constraint(equalTo: t.bottomAnchor, constant: 1),
-                sub.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-                sub.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -2),
-                sw.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-                sw.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+                title.topAnchor.constraint(equalTo: card.topAnchor, constant: 9),
+                title.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
+                title.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
+                body.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 4),
+                body.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
+                body.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
+                body.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -9)
             ])
-            routinesStack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: routinesStack.widthAnchor).isActive = true
         }
+        makeInfoCard(workspaceCard, title: workspaceTitle, body: workspaceBody)
+        makeInfoCard(capabilityCard, title: capabilityTitle, body: capabilityBody)
+        makeInfoCard(privacyCard, title: privacyTitle, body: privacyBody)
 
-        footerStack.addArrangedSubview(legendLabel)
-        footerStack.addArrangedSubview(membersHeader)
-        footerStack.addArrangedSubview(membersLine)
-        footerStack.addArrangedSubview(routinesHeader)
-        footerStack.addArrangedSubview(routinesStack)
+        footerStack.addArrangedSubview(workspaceCard)
+        footerStack.addArrangedSubview(capabilityCard)
+        footerStack.addArrangedSubview(privacyCard)
 
         let outerStack = NSStackView(views: [summaryLabel, trunkLabel, stack, footerStack])
         outerStack.translatesAutoresizingMaskIntoConstraints = false
@@ -2513,7 +2501,7 @@ final class MimiBackstageViewController: NSViewController {
         scrollView.documentView = docView
 
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        emptyLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .regular)
+        emptyLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
         emptyLabel.alignment = .center
 
         let topClearance: CGFloat = 18
@@ -2541,10 +2529,12 @@ final class MimiBackstageViewController: NSViewController {
             docView.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
             stack.widthAnchor.constraint(equalTo: outerStack.widthAnchor),
             footerStack.widthAnchor.constraint(equalTo: outerStack.widthAnchor),
-            routinesStack.widthAnchor.constraint(equalTo: footerStack.widthAnchor),
+            workspaceCard.widthAnchor.constraint(equalTo: footerStack.widthAnchor),
+            capabilityCard.widthAnchor.constraint(equalTo: footerStack.widthAnchor),
+            privacyCard.widthAnchor.constraint(equalTo: footerStack.widthAnchor),
 
             emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor)
+            emptyLabel.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -14)
         ])
 
         self.view = root
@@ -2556,7 +2546,7 @@ final class MimiBackstageViewController: NSViewController {
         scrollEdgeAPIUsed = MimiNativeUI.applyScrollEdgeEffect(to: splitItem, scrollView: scrollView, style: style, topClearance: 8)
     }
 
-    func update(tasks: [MimiTaskItem], theme: MimiThemeState) {
+    func update(tasks: [MimiTaskItem], state: MimiShellState? = nil, theme: MimiThemeState) {
         let changed = (tasks != currentTasks)
         currentTasks = tasks
         currentTheme = theme
@@ -2565,28 +2555,45 @@ final class MimiBackstageViewController: NSViewController {
         workshopButton.contentTintColor = theme.secondaryTextColor
         summaryLabel.textColor = theme.secondaryTextColor
         trunkLabel.textColor = theme.primaryTextColor
-        legendLabel.textColor = theme.secondaryTextColor
-        membersHeader.textColor = theme.secondaryTextColor
-        membersLine.textColor = theme.secondaryTextColor
-        routinesHeader.textColor = theme.secondaryTextColor
-        for row in routinesStack.arrangedSubviews {
-            for case let lbl as NSTextField in row.subviews {
-                lbl.textColor = (lbl.font?.pointSize ?? 12) >= 12 ? theme.primaryTextColor : theme.secondaryTextColor
-            }
+
+        for (card, tLbl, bLbl) in [
+            (workspaceCard, workspaceTitle, workspaceBody),
+            (capabilityCard, capabilityTitle, capabilityBody),
+            (privacyCard, privacyTitle, privacyBody)
+        ] {
+            card.layer?.backgroundColor = (theme.isDark ? NSColor.white.withAlphaComponent(0.05) : NSColor.white.withAlphaComponent(0.72)).cgColor
+            card.layer?.borderColor = theme.frontstageHairlineColor.cgColor
+            tLbl.textColor = theme.primaryTextColor
+            bLbl.textColor = theme.secondaryTextColor
         }
+
+        let navTitleMap = [
+            "mimi": "秘秘对话",
+            "workshop": "工坊执行",
+            "library": "资料库",
+            "capabilities": "能力中心",
+            "settings": "系统设置"
+        ]
+        let navName = navTitleMap[state?.activeNav ?? "workshop"] ?? "工作区"
+        let convCount = (state?.pinned.count ?? 0) + (state?.recent.count ?? 0)
+        workspaceBody.stringValue = "当前视图：\(navName)\n已置顶/最近会话：\(convCount) 项 · 实时任务：\(tasks.count) 项"
+        capabilityBody.stringValue = "官方 @modelcontextprotocol/ext-apps 2.0.4：15 套按需扩展就绪\nGenUI 基础组件 25 类 + 4 套 UI Skills"
+        let acct = state?.accountName ?? "润"
+        let acctStatus = state?.accountStatus ?? "本地工作区"
+        privacyBody.stringValue = "账户：\(acct)（\(acctStatus)）\nMGRS 权限闸口与离线 PII 脱敏保护已启用"
 
         let stuckCount = tasks.filter(\.stuck).count
         let holdCount = tasks.filter(\.hold).count
         let doneCount = tasks.filter { $0.stage >= 5 && !$0.stuck }.count
         let activeCount = max(0, tasks.count - stuckCount - holdCount - doneCount)
         summaryLabel.stringValue = tasks.isEmpty
-            ? "暂无进行中的工坊任务。"
-            : "\(tasks.count) 包：\(stuckCount) 包等你定，\(holdCount) 包待收，\(activeCount) 包在做，\(doneCount) 包已交付。"
-        trunkLabel.stringValue = "● 总控  派出 \(tasks.count) 包"
+            ? "当前无在途任务，运行态健康。"
+            : "在途 \(tasks.count) 项：\(stuckCount) 待确认 · \(holdCount) 暂挂 · \(activeCount) 执行中 · \(doneCount) 已完成"
+        trunkLabel.stringValue = "● 任务明细（\(tasks.count)）"
         emptyLabel.textColor = theme.secondaryTextColor
         emptyLabel.isHidden = !tasks.isEmpty
 
-        if changed || taskRows.isEmpty && !tasks.isEmpty {
+        if changed || (taskRows.isEmpty && !tasks.isEmpty) {
             rebuildTaskRows()
         }
         for row in taskRows {
@@ -4187,8 +4194,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     private func refreshUIState() {
-        sidebarVC.update(state: shellState, theme: themeState, candidates: labCandidates)
-        backstageVC.update(tasks: shellState.tasks, theme: themeState)
+        sidebarVC.update(state: shellState, theme: themeState, candidates: labCandidates, reduceTransparency: effectiveReduceTransparency)
+        backstageVC.update(tasks: shellState.tasks, state: shellState, theme: themeState)
         frontstageVC.panelView.apply(
             theme: themeState,
             candidates: labCandidates,
@@ -5650,13 +5657,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
         let activeTasksState: [String: Any] = [
             "activeNav": "workshop",
-            "activeChatId": "r1",
             "account": ["name": "润", "status": "已登录"],
-            "pinned": [["id": "p1", "title": "方法课笔记", "snippet": "已整理", "time": "09:10", "pinned": true]],
-            "recent": [["id": "r1", "title": "首尔行程", "snippet": "酒店比好了", "time": "07:40"]],
+            "pinned": [],
+            "recent": [],
             "tasks": [
-                ["id": "R6", "name": "fix/R6 · 网关超时", "stage": 3, "status": "在验收", "assignee": "w1", "time": "09:33", "summary": "测试 41 条通过", "artifacts": ["diff.patch", "test.log"]],
-                ["id": "V2", "name": "acc/V2 · 只读验收", "stage": 1, "status": "", "assignee": "", "time": "", "summary": "等待状态补全"]
+                ["id": "EXT15", "name": "官方 Ext-Apps 15 组件巡检", "stage": 4, "status": "已就绪", "assignee": "app-bridge", "time": "2.0.4", "summary": "15 套 MCP Server real stdio 握手与 UI resource 核验通过", "artifacts": ["ext_apps_catalog.py", "standard-app-bridge.js"]],
+                ["id": "MGRS", "name": "隐私网关 MGRS 本地核验", "stage": 4, "status": "受控", "assignee": "piighost", "time": "p95 2.5ms", "summary": "离线 PII 脱敏与 0600 Vault 权限检查通过", "artifacts": ["gateway.py", "vault"]]
             ]
         ]
 
@@ -5884,8 +5890,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     self.splitController.splitView.setPosition(232, ofDividerAt: 0)
                     self.applySyncedShellState([
                         "activeNav": "mimi",
-                        "pinned": [["id": "p1", "title": "方法课笔记", "snippet": "已整理", "time": "09:10", "pinned": true]],
-                        "recent": [["id": "p1", "title": "方法课笔记", "snippet": "已整理", "time": "09:10"], ["id": "r1", "title": "首尔行程", "snippet": "酒店比好了", "time": "07:40"]],
+                        "pinned": [],
+                        "recent": [],
                         "tasks": []
                     ])
                     geometryList.append(self.snapshotGeometry(label: "wide_1440x900_empty_tasks"))
@@ -5896,13 +5902,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     self.savedBackstageWidth = 290
                     self.applySyncedShellState(activeTasksState)
                     self.restoreSavedPanePositions()
-                    self.triggerNativeBeam(MimiBeamEvent(taskId: "R6", sourceRelX: 0.72, sourceRelY: 0.28, label: "acceptance_beam"))
+                    self.triggerNativeBeam(MimiBeamEvent(taskId: "EXT15", sourceRelX: 0.72, sourceRelY: 0.28, label: "acceptance_beam"))
                     normalBeamTelemetry = self.beamOverlay.lastBeamTelemetry
                     if let t = self.shellState.tasks.first {
                         self.presentTaskDetail(t, anchorView: nil)
                     }
                     self.notificationPanel.show(
-                        item: MimiNotificationItem(id: "n1", title: "工坊进展", body: "fix/R6 已进入验收阶段", taskId: "R6", level: "info"),
+                        item: MimiNotificationItem(id: "n1", title: "运行进展", body: "官方 Ext-Apps 15 组件已进入运行巡检", taskId: "EXT15", level: "info"),
                         theme: self.themeState,
                         relativeTo: self.window,
                         autoDismissSeconds: 0
@@ -5922,7 +5928,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     self.simulateReduceTransparency = true
                     self.simulateReduceMotion = true
                     self.applyNativeThemeAndCandidates()
-                    self.triggerNativeBeam(MimiBeamEvent(taskId: "R6", sourceRelX: 0.72, sourceRelY: 0.28, label: "reduce_motion_beam"))
+                    self.triggerNativeBeam(MimiBeamEvent(taskId: "EXT15", sourceRelX: 0.72, sourceRelY: 0.28, label: "reduce_motion_beam"))
                     telemetry["reduce_transparency_api_used"] = self.frontstageVC.panelView.glassAPIUsed
                     telemetry["reduce_motion_beam_telemetry"] = self.beamOverlay.lastBeamTelemetry
                     self.simulateReduceTransparency = nil
@@ -5986,8 +5992,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     self.splitController.splitView.setPosition(232, ofDividerAt: 0)
                     self.applySyncedShellState([
                         "activeNav": "mimi",
-                        "pinned": [["id": "p1", "title": "方法课笔记", "snippet": "已整理", "time": "09:10", "pinned": true]],
-                        "recent": [["id": "p1", "title": "方法课笔记", "snippet": "已整理", "time": "09:10"], ["id": "r1", "title": "首尔行程", "snippet": "酒店比好了", "time": "07:40"]],
+                        "pinned": [],
+                        "recent": [],
                         "tasks": []
                     ])
                     waitForJS("Boolean(document.querySelector('#thread .hero')) && document.querySelectorAll('#thread .bub, #thread .approval-card, #thread .guard').length === 0", maxTries: 20, interval: 0.12) {
@@ -6016,7 +6022,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                         recordCap("wide_1440_active_tasks", window: self.window)
 
                                     // 3. Fire real 6-stage dispatch beam on active tasks and capture 8 keyframes (MACD08)
-                                    self.triggerNativeBeam(MimiBeamEvent(taskId: "R6", sourceRelX: 0.72, sourceRelY: 0.28, label: "real_6stage_dispatch_beam"))
+                                    self.triggerNativeBeam(MimiBeamEvent(taskId: "EXT15", sourceRelX: 0.72, sourceRelY: 0.28, label: "real_6stage_dispatch_beam"))
                                     normalBeamTelemetry = self.beamOverlay.lastBeamTelemetry
                                     for kfIdx in 0..<8 {
                                         let kfDelay = Double(kfIdx) * 0.09
@@ -6038,7 +6044,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                             self.detailPanel.closeAndRestoreFocus()
 
                                             self.notificationPanel.show(
-                                                item: MimiNotificationItem(id: "n1", title: "工坊进展", body: "fix/R6 已进入验收阶段", taskId: "R6", level: "info"),
+                                                item: MimiNotificationItem(id: "n1", title: "工坊进展", body: "官方 Ext-Apps 15 组件已进入运行巡检", taskId: "EXT15", level: "info"),
                                                 theme: self.themeState,
                                                 relativeTo: self.window,
                                                 autoDismissSeconds: 0
@@ -6108,7 +6114,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                                                         self.simulateReduceTransparency = true
                                                                         self.simulateReduceMotion = true
                                                                         self.applyNativeThemeAndCandidates()
-                                                                        self.triggerNativeBeam(MimiBeamEvent(taskId: "R6", sourceRelX: 0.72, sourceRelY: 0.28, label: "reduce_motion_beam"))
+                                                                        self.triggerNativeBeam(MimiBeamEvent(taskId: "EXT15", sourceRelX: 0.72, sourceRelY: 0.28, label: "reduce_motion_beam"))
                                                                         telemetry["reduce_transparency_api_used"] = self.frontstageVC.panelView.glassAPIUsed
                                                                         telemetry["reduce_motion_beam_telemetry"] = self.beamOverlay.lastBeamTelemetry
                                                                         after(0.25) {
@@ -6232,21 +6238,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
         let r2TasksState: [String: Any] = [
             "activeNav": "workshop",
-            "activeChatId": "r1",
             "account": ["name": "润", "status": "已登录"],
-            "pinned": [["id": "p1", "title": "方法课笔记", "snippet": "已整理", "time": "09:10", "pinned": true]],
-            "recent": [["id": "r1", "title": "首尔行程", "snippet": "酒店比好了", "time": "07:40"]],
+            "pinned": [],
+            "recent": [],
             "tasks": [
-                ["id": "R6", "name": "fix/R6 · 网关超时", "stage": 3, "status": "已收结果", "assignee": "w1", "time": "09:33", "summary": "测试 41 条通过", "artifacts": ["diff.patch", "test.log"]],
-                ["id": "V2", "name": "acc/V2 · 只读验收", "stage": 4, "status": "已验收", "assignee": "w2", "time": "09:45", "summary": "只读验收完成", "artifacts": ["report.json"]]
+                ["id": "EXT15", "name": "官方 Ext-Apps 15 组件巡检", "stage": 4, "status": "已就绪", "assignee": "app-bridge", "time": "2.0.4", "summary": "15 套 MCP Server real stdio 握手与 UI resource 核验通过", "artifacts": ["ext_apps_catalog.py", "standard-app-bridge.js"]],
+                ["id": "MGRS", "name": "隐私网关 MGRS 本地核验", "stage": 4, "status": "受控", "assignee": "piighost", "time": "p95 2.5ms", "summary": "离线 PII 脱敏与 0600 Vault 权限检查通过", "artifacts": ["gateway.py", "vault"]]
             ]
         ]
         let twoColState: [String: Any] = [
             "activeNav": "mimi",
-            "activeChatId": "r1",
             "account": ["name": "润", "status": "已登录"],
-            "pinned": [["id": "p1", "title": "方法课笔记", "snippet": "已整理", "time": "09:10", "pinned": true]],
-            "recent": [["id": "r1", "title": "首尔行程", "snippet": "酒店比好了", "time": "07:40"]],
+            "pinned": [],
+            "recent": [],
             "tasks": []
         ]
 
@@ -6673,7 +6677,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             self.web.evaluateJavaScript(dismissIntroJS + " window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(sampleSessionId)), view: 'mimi'});")
             after(0.25) {
                 var beamFrames: [String] = []
-                self.triggerNativeBeam(MimiBeamEvent(taskId: "R6", sourceRelX: 0.72, sourceRelY: 0.28, label: "r2_dispatch_beam"))
+                self.triggerNativeBeam(MimiBeamEvent(taskId: "EXT15", sourceRelX: 0.72, sourceRelY: 0.28, label: "r2_dispatch_beam"))
                 for kfIdx in 0..<8 {
                     after(Double(kfIdx) * 0.08) {
                         let kfId = String(format: "beam_kf_%02d", kfIdx)

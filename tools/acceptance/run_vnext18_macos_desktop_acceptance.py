@@ -1019,7 +1019,7 @@ def _start_real_backend(
         "mimi": {"session_id": live_sid},
         "c0": {"session_id": live_sid},
     }
-    ws_host = _AcceptanceWorkshopHost(state_root.parent / "ws", principal=principal, session_id=live_sid, repo_id="accept-ws")
+    ws_host = _AcceptanceWorkshopHost(state_root.parent / "ws", principal=principal, session_id=live_sid, repo_id="mimi-workspace")
     app.services["workshop_control"] = ws_host.control
     app.services["workshop_collaboration"] = ws_host.collaboration
     app.services["workshop_setup"] = {"configured": True, "repo_id": ws_host.repo_id}
@@ -1033,7 +1033,7 @@ def _start_real_backend(
             task=TaskSpec(
                 task_id="ws-task-1",
                 repo_id=ws_host.repo_id,
-                goal="Verify native workshop & beam",
+                goal="VNext18 桌面运行态与扩展包巡检",
                 acceptance_refs=("unit", "smoke"),
                 base_sha=ws_host.run.combined_sha,
                 write_set=("src",),

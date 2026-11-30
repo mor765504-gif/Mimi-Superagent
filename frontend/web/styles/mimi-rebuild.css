@@ -4182,11 +4182,31 @@ details.approval-details > summary::-webkit-details-marker {
   border-bottom: 0;
 }
 
+.cap-grid,
 .cap-app-list,
 [data-capability-variant="A"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
+  gap: 12px;
+}
+
+.cap-app-list .cap-card,
+[data-capability-variant="A"] .cap-card {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-card);
+  background: var(--sheet);
+  border: 1px solid var(--glass-stroke);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.045), 0 4px 12px rgba(15, 23, 42, 0.04);
+  min-width: 0;
+}
+
+:root[data-mimi-desktop-native="macos"] dialog.cap-center {
+  margin-top: 52px;
+  max-height: calc(100vh - 68px);
 }
 
 .cap-app-row,
@@ -4350,15 +4370,12 @@ details.approval-details > summary::-webkit-details-marker {
   }
 }
 
-/* Variant A flat list rows apply across both desktop and mobile Capability Center */
-.cap-app-list .cap-card,
-[data-capability-variant="A"] .cap-card {
-  background: transparent;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  box-shadow: none;
-  padding: 10px 4px;
+/* Desktop grid presentation preserved; only stack single-column on very narrow viewports */
+@media (max-width: 520px) {
+  .cap-app-list,
+  [data-capability-variant="A"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* ==========================================================================

@@ -248,8 +248,7 @@ function project(ctx, session, redraw = false) {
     const hero=thread?.querySelector('.hero');
     if(hero && !projected.length){
       const en=english();hero.classList.add('workspace-welcome');
-      const mascot=typeof ctx.prototype?.get==='function' ? ctx.prototype.call('dango','idle',96,88) : '';
-      hero.innerHTML=`${mascot}<b>${en?'What would you like to work on?':'今天想推进什么？'}</b><span>${en?'Start with a message. Connect tools on demand and track progress in one place.':'从一条消息开始；按需启用工具与服务，在同一会话里跟进进展与结果。'}</span><div class="welcome-actions"><button type="button" data-workspace-focus>${en?'Write a message':'写消息'}</button><button type="button" data-open-capabilities>${en?'Capabilities':'能力中心'}</button><button type="button" data-act="chat:sessions">${en?'Sessions':'切换会话'}</button></div>`;
+      hero.innerHTML=`<b>${en?'What would you like to work on?':'今天想推进什么？'}</b>`;
     }
     const nodes = [...(thread?.querySelectorAll('.mine,.grp .bub') || [])];
     const materialPresentations=[];

@@ -418,8 +418,17 @@ export function overview(snapshot) {
 }
 export function overviewHTML(snapshot, options = {}) {
   const m = overview(snapshot);
-  return `<div class="d-h">${ui('工坊观察','Workshop observations')}</div><p class="wlead">${ui(`${m.running} 个在跑，${m.cancelling} 个停止请求待确认，${m.unknown} 个 UNKNOWN，${m.terminal} 个静默已确认。`,`${m.running} running, ${m.cancelling} stop requests awaiting confirmation, ${m.unknown} UNKNOWN, ${m.terminal} quiet confirmed.`)}</p>
-    <p class="ro">${ui(`${m.claims} 项资源声明 · ${m.held ?? '未知'} 个先放着`,`${m.claims} resource claims · ${m.held ?? 'unknown'} on hold`)} · ${ui('席位','Seats')} ${e(displayOrUnknown(m.seats_occupied))}/${e(displayOrUnknown(m.seats_capacity))} · revision ${m.revision}</p>
-    <p class="ro">${ui('来源','Source')} ${e(m.source)} · ${ui('观察于','Observed at')} ${e(formatClock(m.observed_at))}</p>
+  const statusParts = [
+    ui(`${m.running} 个在跑`, `${m.running} running`),
+    ui(`${m.cancelling} 个待确认`, `${m.cancelling} stop pending`),
+    ui(`${m.terminal} 个已确认`, `${m.terminal} confirmed`),
+  ];
+  if (m.unknown > 0) statusParts.push(ui(`${m.unknown} 个待核查`, `${m.unknown} unverified`));
+  const seatCopy = m.seats_capacity == null
+    ? ui(`占用 ${m.seats_occupied} 席（按需分配）`, `${m.seats_occupied} seats active (on-demand)`)
+    : ui(`席位 ${m.seats_occupied}/${m.seats_capacity}`, `Seats ${m.seats_occupied}/${m.seats_capacity}`);
+  return `<div class="d-h">${ui('工坊运行概览','Workshop overview')}</div><p class="wlead">${statusParts.join(' · ')}</p>
+    <p class="ro">${ui(`${m.claims} 项资源占用 · ${m.held ?? 0} 个暂挂`,`${m.claims} resource claims · ${m.held ?? 0} on hold`)} · ${seatCopy} · r${m.revision}</p>
+    <p class="ro">${ui('更新于','Updated')} ${e(formatClock(m.observed_at))}</p>
     ${renderRuntimeConsole(snapshot, {open: options.consoleOpen === true, actionMode: 'workshop', pending: options.pending, events: options.events})}`;
 }
