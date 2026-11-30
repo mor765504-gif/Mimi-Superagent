@@ -2,7 +2,7 @@ import {language} from '../../shared/i18n.js';
 import {mountCopy, copy as ui} from '../../shared/workshop/copy.js';
 import { projectTasks, tasksHTML, taskSummary, taskSummaryEnglish, taskDetail as renderTaskDetail, taskHTML, escapeHTML } from '../../shared/workshop/tasks.js';
 import { createWorkshopActions } from '../../shared/workshop/collect.js';
-import { beam } from '../../shared/workshop/beam.js';
+import { trackedBeam } from '../../shared/ui/motion.js';
 
 const say=(zh,en)=>language()==='en'?en:zh;
 const mounted = new WeakMap();
@@ -144,6 +144,12 @@ function findBeamTarget(doc, payload) {
     ? doc.querySelector('.lanes .lhead i') : null;
 }
 
+function laneBeamEndpoints(doc, payload, reverse = false) {
+  const target = findBeamTarget(doc, payload);
+  const source = target?.closest('.lanes')?.querySelector('.lhead i');
+  return reverse ? [target, source] : [source, target];
+}
+
 export default {
   id: 'workshop_redo',
   async mount(ctx) {
@@ -212,7 +218,7 @@ export default {
     }
     let disposed = false;
     let beamLifetime = new AbortController();
-    const resetFlights = () => { beamLifetime.abort(); beamLifetime = new AbortController(); };
+    const resetFlights = () => { beamLifetime.abort(); retryBeams.clear(); beamLifetime = new AbortController(); };
     let refreshSeq = 0;
     const cursors = new Map();
     let currentRepo = null;
@@ -227,6 +233,7 @@ export default {
       if (receipts.size > 512) receipts.delete(receipts.values().next().value);
       try { beamStorage?.setItem(receiptKey, JSON.stringify([...receipts])); } catch {}
     };
+    const pendingBeams = new Set(), retryBeams = new Set();
     const visibleScope = event => {
       if (ctx.prototype.get('view') !== 'c0' || ctx.prototype.get('panelSub')) return false;
       if (event?.scope && (event.scope.principal !== ctx.auth?.principal || event.scope.profile !== ctx.auth?.profile)) return false;
@@ -236,6 +243,28 @@ export default {
             (event.session_id && event.session_id !== task.session_id)) return false;
       }
       return true;
+    };
+    const fly = (key, resolve, valid) => {
+      const motionAllowed = () => !doc?.hidden && doc?.documentElement?.dataset?.presentationMode !== 'performance' &&
+        !doc?.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (receipts.has(key) || pendingBeams.has(key) || !motionAllowed()) return;
+      const signal = beamLifetime.signal, repo = currentRepo;
+      const principal = ctx.auth?.principal, profile = ctx.auth?.profile;
+      pendingBeams.add(key);
+      trackedBeam(doc, resolve, {signal, dedupeKey:key,
+        scopeOk: () => !disposed && !state.error && repo === currentRepo &&
+          principal === ctx.auth?.principal && profile === ctx.auth?.profile && valid(),
+        onPaint: () => { remember(key); retryBeams.delete(key); },
+        onFinish: (painted, reason) => {
+          pendingBeams.delete(key);
+          if (reason === 'clipped') retryBeams.delete(key);
+          if (!painted && reason !== 'clipped' && !signal.aborted && !disposed && repo === currentRepo &&
+              principal === ctx.auth?.principal && profile === ctx.auth?.profile && valid() && motionAllowed()) {
+            retryBeams.add(key);
+            if (retryBeams.size > 512) retryBeams.delete(retryBeams.values().next().value);
+          }
+        },
+      });
     };
     function producerEvents(data) {
       const repo = data?.repo_id;
@@ -248,23 +277,18 @@ export default {
       // Initial snapshot, including a remount, never replays historical effects.
       if (previous === undefined) return;
       for (const ev of ordered) {
-        if (ev.seq <= previous || !ev.event_id || !visibleScope(ev)) continue;
+        if (!ev.event_id || !visibleScope(ev)) continue;
         // A terminal event is not proof of parent collection or delivery.
         if (ev.event_type !== 'execution_started') continue;
         const key = JSON.stringify([ctx.auth?.principal, ctx.auth?.profile, repo, ev.task_id, ev.attempt_id, ev.event_id]);
-        if (receipts.has(key)) continue;
-        remember(key);
-        const to = findBeamTarget(doc, ev), from = doc?.querySelector('.lanes .lhead i');
-        if (from && to) beam(from, to, 0, beamLifetime.signal, {dedupeKey:key});
+        if (ev.seq <= previous && !retryBeams.has(key)) continue;
+        fly(key, () => laneBeamEndpoints(doc, ev), () => visibleScope(ev));
       }
     }
     function collected(result) {
       if (disposed || state.error || !currentRepo || result?.status !== 'collected' || !result.operation_id || !result.result || !visibleScope()) return;
       const key = JSON.stringify([ctx.auth?.principal, ctx.auth?.profile, currentRepo, result.task_id, result.attempt_id, result.operation_id]);
-      if (receipts.has(key)) return;
-      remember(key);
-      const from = findBeamTarget(doc, result), to = doc?.querySelector('.lanes .lhead i');
-      if (from && to) beam(from, to, 0, beamLifetime.signal, {dedupeKey:key});
+      fly(key, () => laneBeamEndpoints(doc, result, true), () => visibleScope(result));
     }
 
     state.collected = collected;
@@ -312,15 +336,9 @@ export default {
         return;
       }
       const dedupeKey = payload ? `beam:${payload.message_id || payload.presentation_key || payload.run_id || ''}:${payload.session_id || payload.origin_session_id || ''}` : '';
-      const tryFire = () => {
-        if (disposed || beamLifetime.signal.aborted) return false;
-        const fromEl = findCommittedMessageNode(doc, payload);
-        const toEl = findBeamTarget(doc, payload);
-        if (!fromEl || !toEl) return false;
-        beam(fromEl, toEl, 0, beamLifetime.signal, { dedupeKey: dedupeKey && dedupeKey !== 'beam::' ? dedupeKey : '', scopeOk: true });
-        return true;
-      };
-      tryFire();
+      fly(dedupeKey, () => [findCommittedMessageNode(doc, payload), findBeamTarget(doc, payload)],
+        () => visibleScope() && (!payload?.scope ||
+          payload.scope.principal === ctx.auth?.principal && payload.scope.profile === ctx.auth?.profile));
     };
 
     const unsubscribers = [

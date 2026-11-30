@@ -1,4 +1,4 @@
-> Private release source snapshot from assisthub `28472f7c3afdc0a7f008875919d87fdcedf4bb4e` (`integration/vnext18-20261128`). Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). External `Xcode.app` / `IOS01` / `IOS08` / `PLATFORM_LINUX_X64_REQUIRED` / `WAIT_AUTH` prerequisites remain explicitly guarded.
+> Private release source snapshot from assisthub `d5de043435f72b6a5ff49528b085795fcddd3c29` (`integration/vnext18-20261128`). Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). External `Xcode.app` / `IOS01` / `IOS08` / `PLATFORM_LINUX_X64_REQUIRED` / `WAIT_AUTH` prerequisites remain explicitly guarded.
 
 # Mimi 当前状态与工作入口
 

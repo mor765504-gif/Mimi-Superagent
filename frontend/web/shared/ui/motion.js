@@ -1,3 +1,5 @@
+import { beam } from '../workshop/beam.js';
+
 // Decorative motion only. Never changes run status or suppresses state rendering.
 const FIRST_LAUNCH_INTRO_KEY = 'mimi.motion.intro.played.v1';
 
@@ -243,4 +245,88 @@ export function mountMotionSystem(root) {
       try { stop?.(); } catch {}
     }
   };
+}
+
+// Intersect the actual endpoint with the viewport and every clipping ancestor.
+// Keep geometry tied to that node; never scroll or choose a replacement target.
+function visibleBeamRect(node, doc) {
+  if (!node?.isConnected) return null;
+  const box = node.getBoundingClientRect(), view = doc.defaultView;
+  if (!(box.width > 0 && box.height > 0)) return null;
+  let left = Math.max(0, box.left), top = Math.max(0, box.top);
+  let right = Math.min(view.innerWidth || doc.documentElement.clientWidth, box.right);
+  let bottom = Math.min(view.innerHeight || doc.documentElement.clientHeight, box.bottom);
+  for (let ancestor = node; ancestor; ancestor = ancestor.parentElement) {
+    const style = view.getComputedStyle?.(ancestor);
+    if (style?.display === 'none' || style?.visibility === 'hidden' || style?.visibility === 'collapse') return null;
+    if (ancestor === node) continue;
+    const clipsX = /^(auto|scroll|hidden|clip|overlay)$/.test(style?.overflowX || style?.overflow || '');
+    const clipsY = /^(auto|scroll|hidden|clip|overlay)$/.test(style?.overflowY || style?.overflow || '');
+    if (!clipsX && !clipsY) continue;
+    const bounds = ancestor.getBoundingClientRect();
+    const x = bounds.left + (ancestor.clientLeft || 0), y = bounds.top + (ancestor.clientTop || 0);
+    if (clipsX) { left = Math.max(left, x); right = Math.min(right, x + ancestor.clientWidth); }
+    if (clipsY) { top = Math.max(top, y); bottom = Math.min(bottom, y + ancestor.clientHeight); }
+  }
+  return right > left && bottom > top ? {left, right, top, bottom, width:right-left, height:bottom-top} : null;
+}
+
+// A flight owns endpoint identities, not DOM nodes that shell rendering replaces.
+// Each scheduler connectivity read refreshes the same rect object, so the beam's
+// cached geometry also follows layout changes without requiring a scroll event.
+export function trackedBeam(doc, resolve, {signal, scopeOk = () => true, dedupeKey = '', onPaint = () => {}, onFinish = () => {}} = {}) {
+  const view = doc?.defaultView;
+  if (!view?.requestAnimationFrame) { onFinish(); return; }
+  const lifetime = new AbortController();
+  let raf = 0, svg = null, finished = false, painted = false, previousVisible = false, clipped = false;
+  const started = view.performance.now();
+  const allowed = () => !signal?.aborted && !lifetime.signal.aborted && scopeOk() && !doc.hidden &&
+    doc.documentElement?.dataset?.presentationMode !== 'performance' &&
+    !view.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const endpoint = index => {
+    const rect = {};
+    const read = () => {
+      const node = allowed() ? resolve()?.[index] : null;
+      const raw = node?.isConnected ? node.getBoundingClientRect() : null;
+      const box = visibleBeamRect(node, doc);
+      if (!box) {
+        if (raw?.width > 0 && raw?.height > 0) clipped = true;
+        return false;
+      }
+      for (const key of ['left','right','top','bottom','width','height']) rect[key] = box[key];
+      return true;
+    };
+    return {ownerDocument:doc, get isConnected() { return read(); },
+      getBoundingClientRect() { read(); return rect; }};
+  };
+  const from = endpoint(0), to = endpoint(1);
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    if (raf) view.cancelAnimationFrame(raf);
+    lifetime.abort(); signal?.removeEventListener('abort', finish);
+    onFinish(painted, clipped ? 'clipped' : undefined);
+  };
+  const check = () => {
+    raf = 0;
+    if (!allowed() || view.performance.now() - started >= 1400) { finish(); return; }
+    const fromVisible = from.isConnected, toVisible = to.isConnected;
+    const endpointsVisible = fromVisible && toVisible;
+    if (clipped || (svg && !endpointsVisible)) { clipped = true; finish(); return; }
+    if (svg && !svg.isConnected) { finish(); return; }
+    if (!svg && endpointsVisible) {
+      // The caller owns durable dedupe after a paint opportunity; beam() must
+      // not consume its global key before endpoints survive a real frame.
+      svg = beam(from, to, 0, lifetime.signal);
+      if (svg && dedupeKey) svg.dataset.beamKey = dedupeKey;
+    }
+    const visible = Boolean(svg?.isConnected && endpointsVisible &&
+      Number(svg.style.opacity) > 0 && svg.children[2]?.getAttribute('d')?.endsWith(' Z'));
+    if (previousVisible && visible && !painted) { painted = true; onPaint(); }
+    previousVisible = visible;
+    raf = view.requestAnimationFrame(check);
+  };
+  signal?.addEventListener('abort', finish, {once:true});
+  check();
+  return finish;
 }
