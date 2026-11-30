@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 import hashlib
 import json
+import math
 import platform
 import secrets
 import socket
@@ -17,8 +18,261 @@ from typing import Any, Mapping, Sequence
 
 STREAM_PROTOCOL = 'selkies/1'
 STREAM_TRANSPORT = 'selkies-webrtc-ws'
+POINTER_PROTOCOL = 'browser-pointer/1'
 VALID_STREAM_MODES = frozenset({'normal', 'performance'})
 VALID_INPUT_OWNERS = frozenset({'agent', 'human'})
+VALID_POINTER_OWNERS = frozenset({'agent', 'human', 'none'})
+VALID_POINTER_STATES = frozenset({
+    'idle',
+    'move',
+    'click',
+    'drag_start',
+    'drag_move',
+    'drag_end',
+    'stationary',
+    'paused',
+    'disconnected',
+})
+
+_UNSET = object()
+
+
+def _finite_coord(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f'invalid pointer coordinate {name}: {value!r}')
+    return float(value)
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+class PointerTelemetryTracker:
+    """Thread-safe authoritative pointer sample tracker with generation fencing."""
+
+    def __init__(
+        self,
+        *,
+        x: float = 0.0,
+        y: float = 0.0,
+        scene_generation: int = 1,
+        window_generation: int = 1,
+    ) -> None:
+        self._lock = threading.RLock()
+        self._x = float(x)
+        self._y = float(y)
+        self._state = 'idle'
+        self._button_down = False
+        self._drag_origin: dict[str, float] | None = None
+        self._action_id: str | None = None
+        self._confirmed = False
+        self._event_seq = 0
+        self._timestamp_ms = _now_ms()
+        self._scene_generation = int(scene_generation)
+        self._window_generation = int(window_generation)
+
+    @property
+    def button_down(self) -> bool:
+        with self._lock:
+            return self._button_down
+
+    def record(
+        self,
+        state: str,
+        x: float,
+        y: float,
+        *,
+        button_down: bool | None = None,
+        drag_origin: Mapping[str, Any] | None | object = _UNSET,
+        action_id: str | None = None,
+        confirmed: bool = True,
+        scene_generation: int | None = None,
+        window_generation: int | None = None,
+        timestamp_ms: int | None = None,
+    ) -> dict[str, Any]:
+        if state not in VALID_POINTER_STATES:
+            raise ValueError(f'invalid pointer state: {state!r}')
+        nx = _finite_coord(x, 'x')
+        ny = _finite_coord(y, 'y')
+        with self._lock:
+            self._x = nx
+            self._y = ny
+            self._state = state
+            if button_down is not None:
+                self._button_down = bool(button_down)
+            if drag_origin is not _UNSET:
+                if drag_origin is None:
+                    self._drag_origin = None
+                else:
+                    self._drag_origin = {
+                        'x': _finite_coord(drag_origin['x'], 'drag_origin.x'),
+                        'y': _finite_coord(drag_origin['y'], 'drag_origin.y'),
+                    }
+            self._action_id = str(action_id) if action_id is not None else None
+            self._confirmed = bool(confirmed)
+            self._event_seq += 1
+            self._timestamp_ms = int(timestamp_ms) if timestamp_ms is not None else _now_ms()
+            if scene_generation is not None:
+                self._scene_generation = int(scene_generation)
+            if window_generation is not None:
+                self._window_generation = int(window_generation)
+            return self.snapshot()
+
+    def mark_stationary(
+        self,
+        *,
+        scene_generation: int | None = None,
+        window_generation: int | None = None,
+        timestamp_ms: int | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            self._state = 'stationary'
+            self._button_down = False
+            self._drag_origin = None
+            self._event_seq += 1
+            self._timestamp_ms = int(timestamp_ms) if timestamp_ms is not None else _now_ms()
+            if scene_generation is not None:
+                self._scene_generation = int(scene_generation)
+            if window_generation is not None:
+                self._window_generation = int(window_generation)
+            return self.snapshot()
+
+    def mark_paused(
+        self,
+        *,
+        reason_state: str = 'paused',
+        clear_confirmed: bool = True,
+        scene_generation: int | None = None,
+        window_generation: int | None = None,
+        timestamp_ms: int | None = None,
+    ) -> dict[str, Any]:
+        if reason_state not in ('paused', 'disconnected'):
+            reason_state = 'paused'
+        with self._lock:
+            self._state = reason_state
+            self._button_down = False
+            self._drag_origin = None
+            if clear_confirmed:
+                self._confirmed = False
+            self._event_seq += 1
+            self._timestamp_ms = int(timestamp_ms) if timestamp_ms is not None else _now_ms()
+            if scene_generation is not None:
+                self._scene_generation = int(scene_generation)
+            if window_generation is not None:
+                self._window_generation = int(window_generation)
+            return self.snapshot()
+
+    def sync_generations(
+        self,
+        *,
+        scene_generation: int | None = None,
+        window_generation: int | None = None,
+        reset_idle: bool = False,
+        timestamp_ms: int | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if scene_generation is not None:
+                self._scene_generation = int(scene_generation)
+            if window_generation is not None:
+                self._window_generation = int(window_generation)
+            if reset_idle:
+                self._state = 'idle'
+                self._button_down = False
+                self._drag_origin = None
+                self._action_id = None
+                self._event_seq += 1
+                self._timestamp_ms = int(timestamp_ms) if timestamp_ms is not None else _now_ms()
+            return self.snapshot()
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                'scene_generation': self._scene_generation,
+                'window_generation': self._window_generation,
+                'event_seq': self._event_seq,
+                'timestamp_ms': self._timestamp_ms,
+                'pointer': {
+                    'x': self._x,
+                    'y': self._y,
+                    'state': self._state,
+                    'button_down': self._button_down,
+                    'drag_origin': dict(self._drag_origin) if self._drag_origin is not None else None,
+                    'action_id': self._action_id,
+                    'confirmed': self._confirmed,
+                },
+            }
+
+
+def build_browser_pointer_envelope(
+    *,
+    handle: str,
+    generation: int,
+    scene_generation: int,
+    window_generation: int,
+    owner: str,
+    connected: bool,
+    mode: str,
+    viewport: Mapping[str, Any],
+    event_seq: int,
+    timestamp_ms: int,
+    pointer: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Build a canonical browser-pointer/1 envelope with strict cursor suppression invariants."""
+    norm_owner = owner if owner in VALID_POINTER_OWNERS else 'none'
+    norm_mode = mode if mode in VALID_STREAM_MODES else 'normal'
+    is_connected = bool(connected)
+    if not is_connected and norm_owner == 'agent':
+        # Disconnected streams cannot suppress the guest cursor.
+        pass
+    guest_cursor_suppressed = bool(is_connected and norm_owner == 'agent')
+    raw_ptr = dict(pointer)
+    ptr_state = str(raw_ptr.get('state') or 'idle')
+    if ptr_state not in VALID_POINTER_STATES:
+        ptr_state = 'idle'
+    button_down = bool(raw_ptr.get('button_down', False))
+    drag_origin_raw = raw_ptr.get('drag_origin')
+    drag_origin = (
+        {'x': float(drag_origin_raw['x']), 'y': float(drag_origin_raw['y'])}
+        if isinstance(drag_origin_raw, Mapping) and 'x' in drag_origin_raw and 'y' in drag_origin_raw
+        else None
+    )
+    confirmed = bool(raw_ptr.get('confirmed', False))
+    action_id = raw_ptr.get('action_id')
+    if not is_connected:
+        ptr_state = 'disconnected'
+        button_down = False
+        drag_origin = None
+        confirmed = False
+    elif norm_owner != 'agent' and ptr_state in ('move', 'drag_start', 'drag_move', 'drag_end', 'stationary'):
+        ptr_state = 'paused'
+        button_down = False
+        drag_origin = None
+    return {
+        'version': POINTER_PROTOCOL,
+        'handle': str(handle),
+        'generation': int(generation),
+        'scene_generation': int(scene_generation),
+        'window_generation': int(window_generation),
+        'owner': norm_owner,
+        'connected': is_connected,
+        'mode': norm_mode,
+        'viewport': {
+            'width': int(viewport['width']),
+            'height': int(viewport['height']),
+        },
+        'guest_cursor_suppressed': guest_cursor_suppressed,
+        'event_seq': int(event_seq),
+        'timestamp_ms': int(timestamp_ms),
+        'pointer': {
+            'x': float(raw_ptr.get('x', 0.0)),
+            'y': float(raw_ptr.get('y', 0.0)),
+            'state': ptr_state,
+            'button_down': button_down,
+            'drag_origin': drag_origin,
+            'action_id': str(action_id) if action_id is not None else None,
+            'confirmed': confirmed,
+        },
+    }
 
 
 class SelkiesTransportError(RuntimeError):
@@ -80,10 +334,15 @@ class SelkiesStreamSession:
     encoder: dict[str, Any] = field(default_factory=probe_encoder_capabilities)
     last_frame_sha256: str | None = None
     updated_at: float = field(default_factory=time.time)
+    pointer: PointerTelemetryTracker = field(default_factory=PointerTelemetryTracker)
 
     @property
     def target_fps(self) -> int:
         return 15 if self.mode == 'normal' else 60
+
+    @property
+    def guest_cursor_suppressed(self) -> bool:
+        return bool(self.connected and self.input_owner == 'agent')
 
     @property
     def codec(self) -> str:
@@ -103,6 +362,7 @@ class SelkiesStreamSession:
             'codec': self.codec,
             'target_fps': self.target_fps,
             'input_owner': self.input_owner,
+            'guest_cursor_suppressed': self.guest_cursor_suppressed,
             'scene_generation': self.scene_generation,
             'window_generation': self.window_generation,
             'connected': self.connected,
@@ -119,6 +379,7 @@ class SelkiesStreamSession:
             'webcodecs_available': bool(self.encoder.get('webcodecs_available', False)),
             'last_frame_sha256': self.last_frame_sha256,
             'updated_at': self.updated_at,
+            'pointer': self.pointer.snapshot()['pointer'],
         }
 
 
@@ -182,6 +443,10 @@ class SelkiesStreamManager:
                 scene_generation=int(scene_generation),
                 window_generation=int(window_generation),
                 encoder=deepcopy(self._encoder_caps),
+                pointer=PointerTelemetryTracker(
+                    scene_generation=int(scene_generation),
+                    window_generation=int(window_generation),
+                ),
             )
             self._sessions[session_id] = stream
             self._emit('stream.opened', stream)
@@ -213,6 +478,7 @@ class SelkiesStreamManager:
     ) -> dict[str, Any]:
         with self._lock:
             stream = self._require(session_id)
+            prev_owner = stream.input_owner
             if scene_generation is not None:
                 stream.scene_generation = int(scene_generation)
             if window_generation is not None:
@@ -221,8 +487,111 @@ class SelkiesStreamManager:
                 if input_owner not in VALID_INPUT_OWNERS:
                     raise SelkiesTransportError('INVALID_INPUT_OWNER', f'unsupported input_owner: {input_owner!r}')
                 stream.input_owner = input_owner
+            if input_owner == 'human' and prev_owner != 'human':
+                stream.pointer.mark_paused(
+                    reason_state='paused',
+                    clear_confirmed=False,
+                    scene_generation=stream.scene_generation,
+                    window_generation=stream.window_generation,
+                )
+            elif input_owner == 'agent' and prev_owner != 'agent':
+                stream.pointer.sync_generations(
+                    scene_generation=stream.scene_generation,
+                    window_generation=stream.window_generation,
+                    reset_idle=True,
+                )
+            else:
+                stream.pointer.sync_generations(
+                    scene_generation=stream.scene_generation,
+                    window_generation=stream.window_generation,
+                )
             stream.updated_at = time.time()
             return stream.to_dict()
+
+    def record_pointer_event(
+        self,
+        session_id: str,
+        *,
+        state: str,
+        x: float,
+        y: float,
+        button_down: bool | None = None,
+        drag_origin: Mapping[str, Any] | None | object = _UNSET,
+        action_id: str | None = None,
+        confirmed: bool = True,
+        scene_generation: int | None = None,
+        window_generation: int | None = None,
+        timestamp_ms: int | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            stream = self._require(session_id)
+            if scene_generation is not None:
+                stream.scene_generation = int(scene_generation)
+            if window_generation is not None:
+                stream.window_generation = int(window_generation)
+            snap = stream.pointer.record(
+                state,
+                x,
+                y,
+                button_down=button_down,
+                drag_origin=drag_origin,
+                action_id=action_id,
+                confirmed=confirmed,
+                scene_generation=stream.scene_generation,
+                window_generation=stream.window_generation,
+                timestamp_ms=timestamp_ms,
+            )
+            stream.updated_at = time.time()
+            return snap
+
+    def mark_pointer_stationary(
+        self,
+        session_id: str,
+        *,
+        scene_generation: int | None = None,
+        window_generation: int | None = None,
+        timestamp_ms: int | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            stream = self._require(session_id)
+            if scene_generation is not None:
+                stream.scene_generation = int(scene_generation)
+            if window_generation is not None:
+                stream.window_generation = int(window_generation)
+            snap = stream.pointer.mark_stationary(
+                scene_generation=stream.scene_generation,
+                window_generation=stream.window_generation,
+                timestamp_ms=timestamp_ms,
+            )
+            stream.updated_at = time.time()
+            return snap
+
+    def pointer_state(
+        self,
+        session_id: str,
+        *,
+        handle: str | None = None,
+        generation: int | None = None,
+        viewport: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            stream = self._require(session_id)
+            snap = stream.pointer.snapshot()
+            owner = stream.input_owner if stream.connected else 'none'
+            vp = dict(viewport or {'width': 1280, 'height': 800})
+            return build_browser_pointer_envelope(
+                handle=handle or stream.stream_id,
+                generation=generation if generation is not None else stream.scene_generation,
+                scene_generation=stream.scene_generation,
+                window_generation=stream.window_generation,
+                owner=owner,
+                connected=stream.connected,
+                mode=stream.mode,
+                viewport=vp,
+                event_seq=snap['event_seq'],
+                timestamp_ms=snap['timestamp_ms'],
+                pointer=snap['pointer'],
+            )
 
     def switch_mode(self, session_id: str, mode: str) -> dict[str, Any]:
         """Hot-switch Normal <-> Performance preserving session, profile, owner & generations."""
@@ -300,6 +669,12 @@ class SelkiesStreamManager:
             stream = self._require(session_id)
             stream.connected = False
             stream.disconnect_count += 1
+            stream.pointer.mark_paused(
+                reason_state='disconnected',
+                clear_confirmed=True,
+                scene_generation=stream.scene_generation,
+                window_generation=stream.window_generation,
+            )
             stream.updated_at = time.time()
             self._emit('stream.disconnected', stream, reason=reason)
             return stream.to_dict()
@@ -314,6 +689,11 @@ class SelkiesStreamManager:
             stream.keyframe_seq += 1
             stream.keyframe_required = True
             stream.reconnect_token = f'selkies_{secrets.token_hex(12)}'
+            stream.pointer.sync_generations(
+                scene_generation=stream.scene_generation,
+                window_generation=stream.window_generation,
+                reset_idle=True,
+            )
             stream.updated_at = time.time()
             self._emit('stream.reconnected', stream, reason='keyframe_resync')
             out = stream.to_dict()
@@ -326,6 +706,12 @@ class SelkiesStreamManager:
             if removed is None:
                 return False
             removed.connected = False
+            removed.pointer.mark_paused(
+                reason_state='disconnected',
+                clear_confirmed=True,
+                scene_generation=removed.scene_generation,
+                window_generation=removed.window_generation,
+            )
             self._emit('stream.closed', removed)
             return True
 

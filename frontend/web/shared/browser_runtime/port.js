@@ -2,8 +2,28 @@ const uiError=key=>Object.assign(Error(key),{browserCopyKey:key});
 const base='/api/features/browser_runtime/';
 const exact=(v,keys)=>v && typeof v==='object' && !Array.isArray(v) && Object.keys(v).sort().join()===keys.slice().sort().join();
 const str=x=>typeof x==='string' && !!x && x.trim()===x && x.length<=256 && !x.includes('\0');
+const finite=x=>typeof x==='number' && Number.isFinite(x);
+const POINTER_STATES=['idle','move','click','drag_start','drag_move','drag_end','stationary','paused','disconnected'];
 export function validState(s) {
  return exact(s,['version','handle','generation','control','status','viewport']) && s.version==='browser-ui/1' && str(s.handle) && Number.isSafeInteger(s.generation) && s.generation>0 && ['agent','self','other'].includes(s.control) && ['confirmed','unknown','closed'].includes(s.status) && exact(s.viewport,['width','height']) && Number.isInteger(s.viewport.width) && s.viewport.width>0 && s.viewport.width<=2048 && Number.isInteger(s.viewport.height) && s.viewport.height>0 && s.viewport.height<=1536;
+}
+export function validPointer(p) {
+ if (!exact(p,['version','handle','generation','scene_generation','window_generation','owner','connected','mode','viewport','guest_cursor_suppressed','event_seq','timestamp_ms','pointer'])) return false;
+ if (p.version!=='browser-pointer/1' || !str(p.handle)) return false;
+ if (!Number.isSafeInteger(p.generation) || p.generation<=0) return false;
+ if (!Number.isSafeInteger(p.scene_generation) || p.scene_generation<0) return false;
+ if (!Number.isSafeInteger(p.window_generation) || p.window_generation<0) return false;
+ if (!['agent','human','none'].includes(p.owner) || typeof p.connected!=='boolean') return false;
+ if (!['normal','performance'].includes(p.mode) || typeof p.guest_cursor_suppressed!=='boolean') return false;
+ if (p.guest_cursor_suppressed && (p.owner!=='agent' || !p.connected)) return false;
+ if (!Number.isSafeInteger(p.event_seq) || p.event_seq<0 || !Number.isSafeInteger(p.timestamp_ms) || p.timestamp_ms<0) return false;
+ if (!exact(p.viewport,['width','height']) || !Number.isInteger(p.viewport.width) || p.viewport.width<=0 || p.viewport.width>2048 || !Number.isInteger(p.viewport.height) || p.viewport.height<=0 || p.viewport.height>1536) return false;
+ const ptr=p.pointer;
+ if (!exact(ptr,['x','y','state','button_down','drag_origin','action_id','confirmed'])) return false;
+ if (!finite(ptr.x) || !finite(ptr.y) || !POINTER_STATES.includes(ptr.state) || typeof ptr.button_down!=='boolean' || typeof ptr.confirmed!=='boolean') return false;
+ if (ptr.drag_origin!==null && (!exact(ptr.drag_origin,['x','y']) || !finite(ptr.drag_origin.x) || !finite(ptr.drag_origin.y))) return false;
+ if (ptr.action_id!==null && !str(ptr.action_id)) return false;
+ return true;
 }
 export function frameBytes(result) {
  if (!exact(result,['state','frame']) || !validState(result.state)) throw uiError('浏览器帧无效');
@@ -25,6 +45,7 @@ export function createBrowserPort(http, sessionId) {
   takeover:(handle,generation)=>call('takeover',{handle,generation}),
   release:(handle,generation)=>call('release',{handle,generation}),
   renew:(handle,generation)=>call('renew',{handle,generation}),
+  pointer:async(handle,generation)=>{const r=await post('pointer',{handle,generation});if(!validPointer(r)||r.handle!==handle)throw uiError('浏览器状态无效');return r},
   input:(handle,generation,event)=>call('input',{handle,generation,...event}),
   frame:async(handle,generation)=>{const r=await post('frame',{handle,generation});const bytes=frameBytes(r);if(r.state.handle!==handle || r.state.generation!==generation || r.state.status!=='confirmed')throw uiError('浏览器帧已失效');return {state:r.state,bytes}},
   disconnect:async(handle,generation)=>{const r=await post('disconnect',{handle,generation},{keepalive:true});if(!exact(r,['released'])||typeof r.released!=='boolean')throw uiError('浏览器断开回执无效');return r},

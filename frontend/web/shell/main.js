@@ -15,8 +15,13 @@ import { renderImage, renderMediaList, renderGallery, bindMediaInteractions } fr
 import { renderArtifactCard, renderGithubCard, renderAppArtifact, bindArtifactActions } from '../shared/genui/artifacts/index.js';
 import { renderToolTemplate, mapToolResultToTemplate, supportedTemplates, toPlainText, bindTemplateActions } from '../shared/genui/templates/index.js';
 import { renderInlineCite, renderSourcesPanel, openImageLightbox, bindResearchInteractions } from '../shared/genui/research/index.js';
+import { FIRST_RELEASE_ASR_DEFERRED } from '../features/asr/feature.js';
 import { featureEntries, bootstrap } from './feature-registry.generated.js';
 
+// Presentation-only identity from the existing native WKWebView bridge; no UA guessing or auth change.
+if (globalThis.__mimiHost?.platform === 'macos-wkwebview') {
+  document.documentElement.dataset.mimiPlatform = 'macos-desktop';
+}
 const root = document.querySelector('#app');
 const isWorkshopWorkspace = (() => {
   try {
@@ -110,6 +115,17 @@ try {
   });
   runtime.ctx.on('auth:restored',()=>{document.querySelector('#authority-stale')?.remove();document.querySelector('#shell-status')?.classList.remove('on');});
   runtime.attachPrototype(mountPrototype(runtime.ctx));
+  if (FIRST_RELEASE_ASR_DEFERRED) {
+    document.documentElement.dataset.mimiVoiceAsr = 'DEFERRED_BY_USER';
+    const compEl = root?.querySelector?.('#comp');
+    if (compEl) {
+      for (const el of compEl.querySelectorAll('.comp-tools, .comp-tool, [data-act="mic"]')) el.remove?.();
+      const recBtn = compEl.querySelector('[data-act="stop-rec"]');
+      if (recBtn) recBtn.hidden = true;
+      const recWave = compEl.querySelector('.rec');
+      if (recWave) recWave.hidden = true;
+    }
+  }
   if(!context.fixture){runtime.ctx.prototype.set('GROUPS',[]);runtime.ctx.prototype.set('SIDES',[]);runtime.ctx.prototype.call('renderList');}
   let demand = null, epoch = 0;
   const retire = () => { epoch++; stopEnterprise(); stopEnterprise=()=>{}; if(demand)runtime.deactivate(demand); };

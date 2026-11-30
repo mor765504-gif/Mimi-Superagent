@@ -22,6 +22,7 @@ from .engine import (
     write_verified_handoff_file,
 )
 from .perception import PerceptionSnapshot, normalize_atspi_tree
+from .selkies_stream import PointerTelemetryTracker
 
 WPE_ENGINE_FAMILY = 'wpe-webkit'
 WPE_TARGET_SERIES = '2.54.x'
@@ -104,6 +105,7 @@ class InMemoryWPEBackend:
         self.closed = False
         self._frame_tick = 0
         self._window_id = 101
+        self.cursor = {'x': 0.0, 'y': 0.0, 'button_down': False}
 
     async def prepare(
         self,
@@ -153,10 +155,44 @@ class InMemoryWPEBackend:
             'elements': deepcopy(self.elements),
         }
 
+    async def move(self, x: float, y: float) -> dict[str, Any]:
+        self.calls.append(('move', (x, y)))
+        if self.fail_on_action == 'move':
+            raise RuntimeError('wpe_move_unconfirmed')
+        self.cursor['x'] = float(x)
+        self.cursor['y'] = float(y)
+        self._frame_tick += 1
+        return {'moved': [float(x), float(y)]}
+
+    async def mouse_down(self, x: float, y: float, *, button: str = 'left') -> dict[str, Any]:
+        self.calls.append(('mouse_down', (x, y, button)))
+        if self.fail_on_action == 'mouse_down':
+            raise RuntimeError('wpe_mouse_down_unconfirmed')
+        self.cursor = {'x': float(x), 'y': float(y), 'button_down': True}
+        self._frame_tick += 1
+        return {'down': [float(x), float(y)], 'button': button}
+
+    async def mouse_up(self, x: float, y: float, *, button: str = 'left') -> dict[str, Any]:
+        self.calls.append(('mouse_up', (x, y, button)))
+        if self.fail_on_action == 'mouse_up':
+            raise RuntimeError('wpe_mouse_up_unconfirmed')
+        self.cursor = {'x': float(x), 'y': float(y), 'button_down': False}
+        self._frame_tick += 1
+        return {'up': [float(x), float(y)], 'button': button}
+
+    async def drag(self, x1: float, y1: float, x2: float, y2: float) -> dict[str, Any]:
+        self.calls.append(('drag', (x1, y1, x2, y2)))
+        if self.fail_on_action == 'drag':
+            raise RuntimeError('wpe_drag_unconfirmed')
+        self.cursor = {'x': float(x2), 'y': float(y2), 'button_down': False}
+        self._frame_tick += 1
+        return {'dragged': [[float(x1), float(y1)], [float(x2), float(y2)]]}
+
     async def click(self, x: float, y: float) -> dict[str, Any]:
         self.calls.append(('click', (x, y)))
         if self.fail_on_action == 'click':
             raise RuntimeError('wpe_click_unconfirmed')
+        self.cursor = {'x': float(x), 'y': float(y), 'button_down': False}
         self._frame_tick += 1
         return {'clicked': [x, y]}
 
@@ -348,6 +384,18 @@ class LimaWPEBackend:
         if _is_production_wpe_mode(production=self._production, require_real_backend=self._require_real_backend):
             raise RuntimeError('backend_unavailable_fail_closed')
         return payload
+
+    async def move(self, x: float, y: float) -> dict[str, Any]:
+        return await self._run_input_action('move', {'moved': [x, y]})
+
+    async def mouse_down(self, x: float, y: float, *, button: str = 'left') -> dict[str, Any]:
+        return await self._run_input_action('mouse_down', {'down': [x, y], 'button': button})
+
+    async def mouse_up(self, x: float, y: float, *, button: str = 'left') -> dict[str, Any]:
+        return await self._run_input_action('mouse_up', {'up': [x, y], 'button': button})
+
+    async def drag(self, x1: float, y1: float, x2: float, y2: float) -> dict[str, Any]:
+        return await self._run_input_action('drag', {'from': [x1, y1], 'to': [x2, y2]})
 
     async def click(self, x: float, y: float) -> dict[str, Any]:
         return await self._run_input_action('click', {'clicked': [x, y]})
@@ -569,6 +617,12 @@ class WPENativeDriver:
         self._last_snapshot: PerceptionSnapshot | None = None
         self._downloads: list[dict[str, Any]] = []
         self._cdp_url = None
+        self._pointer = PointerTelemetryTracker(
+            x=float(self.viewport.get('width', 1280)) / 2.0,
+            y=float(self.viewport.get('height', 800)) / 2.0,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
 
     @property
     def transport_mode(self) -> str:
@@ -678,6 +732,11 @@ class WPENativeDriver:
             raise EnvironmentTransportError(410, 'BROWSER_CLOSED', 'WPE browser session closed')
         self._unknown = False
         self._scene_generation += 1
+        self._pointer.sync_generations(
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+            reset_idle=True,
+        )
         return await self.observe_perception(include_frame=True)
 
     async def navigate(self, url: str) -> None:
@@ -706,16 +765,196 @@ class WPENativeDriver:
         self._require_confirmed()
         return await self._backend.screenshot()
 
-    async def click(self, x: float, y: float) -> None:
-        self._require_confirmed()
+    @staticmethod
+    def _validate_xy(x: float, y: float) -> tuple[float, float]:
         if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in (x, y)):
             raise ValueError('invalid coordinates')
+        return float(x), float(y)
+
+    async def move(self, x: float, y: float, *, action_id: str | None = None) -> None:
+        self._require_confirmed()
+        nx, ny = self._validate_xy(x, y)
         try:
-            await self._backend.click(float(x), float(y))
+            mover = getattr(self._backend, 'move', None)
+            if callable(mover):
+                await mover(nx, ny)
         except Exception as exc:
             self._unknown = True
+            self._pointer.mark_paused(
+                reason_state='paused',
+                clear_confirmed=True,
+                scene_generation=self._scene_generation,
+                window_generation=self._window_generation,
+            )
+            raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'move unconfirmed: {exc}') from exc
+        self._scene_generation += 1
+        self._pointer.record(
+            'drag_move' if self._pointer.button_down else 'move',
+            nx,
+            ny,
+            button_down=self._pointer.button_down,
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+
+    async def mouse_down(self, x: float, y: float, *, button: str = 'left', action_id: str | None = None) -> None:
+        self._require_confirmed()
+        nx, ny = self._validate_xy(x, y)
+        try:
+            down_fn = getattr(self._backend, 'mouse_down', None)
+            if callable(down_fn):
+                await down_fn(nx, ny, button=button)
+        except Exception as exc:
+            self._unknown = True
+            self._pointer.mark_paused(
+                reason_state='paused',
+                clear_confirmed=True,
+                scene_generation=self._scene_generation,
+                window_generation=self._window_generation,
+            )
+            raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'mouse_down unconfirmed: {exc}') from exc
+        self._scene_generation += 1
+        self._pointer.record(
+            'drag_start',
+            nx,
+            ny,
+            button_down=True,
+            drag_origin={'x': nx, 'y': ny},
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+
+    async def mouse_up(self, x: float, y: float, *, button: str = 'left', action_id: str | None = None) -> None:
+        self._require_confirmed()
+        nx, ny = self._validate_xy(x, y)
+        try:
+            up_fn = getattr(self._backend, 'mouse_up', None)
+            if callable(up_fn):
+                await up_fn(nx, ny, button=button)
+        except Exception as exc:
+            self._unknown = True
+            self._pointer.mark_paused(
+                reason_state='paused',
+                clear_confirmed=True,
+                scene_generation=self._scene_generation,
+                window_generation=self._window_generation,
+            )
+            raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'mouse_up unconfirmed: {exc}') from exc
+        self._scene_generation += 1
+        self._pointer.record(
+            'drag_end',
+            nx,
+            ny,
+            button_down=False,
+            drag_origin=None,
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+
+    async def drag(self, x1: float, y1: float, x2: float, y2: float, *, action_id: str | None = None) -> None:
+        self._require_confirmed()
+        sx, sy = self._validate_xy(x1, y1)
+        ex, ey = self._validate_xy(x2, y2)
+        try:
+            drag_fn = getattr(self._backend, 'drag', None)
+            if callable(drag_fn):
+                await drag_fn(sx, sy, ex, ey)
+            else:
+                down_fn = getattr(self._backend, 'mouse_down', None)
+                move_fn = getattr(self._backend, 'move', None)
+                up_fn = getattr(self._backend, 'mouse_up', None)
+                if callable(down_fn):
+                    await down_fn(sx, sy)
+                if callable(move_fn):
+                    await move_fn((sx + ex) / 2.0, (sy + ey) / 2.0)
+                    await move_fn(ex, ey)
+                if callable(up_fn):
+                    await up_fn(ex, ey)
+        except Exception as exc:
+            self._unknown = True
+            self._pointer.mark_paused(
+                reason_state='paused',
+                clear_confirmed=True,
+                scene_generation=self._scene_generation,
+                window_generation=self._window_generation,
+            )
+            raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'drag unconfirmed: {exc}') from exc
+        self._scene_generation += 1
+        self._pointer.record(
+            'drag_start',
+            sx,
+            sy,
+            button_down=True,
+            drag_origin={'x': sx, 'y': sy},
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+        self._pointer.record(
+            'drag_move',
+            (sx + ex) / 2.0,
+            (sy + ey) / 2.0,
+            button_down=True,
+            drag_origin={'x': sx, 'y': sy},
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+        self._pointer.record(
+            'drag_end',
+            ex,
+            ey,
+            button_down=False,
+            drag_origin={'x': sx, 'y': sy},
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+
+    async def click(self, x: float, y: float, *, action_id: str | None = None) -> None:
+        self._require_confirmed()
+        nx, ny = self._validate_xy(x, y)
+        try:
+            await self._backend.click(nx, ny)
+        except Exception as exc:
+            self._unknown = True
+            self._pointer.mark_paused(
+                reason_state='paused',
+                clear_confirmed=True,
+                scene_generation=self._scene_generation,
+                window_generation=self._window_generation,
+            )
             raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'click unconfirmed: {exc}') from exc
         self._scene_generation += 1
+        self._pointer.record(
+            'click',
+            nx,
+            ny,
+            button_down=False,
+            drag_origin=None,
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+
+    def mark_pointer_stationary(self) -> dict[str, Any]:
+        return self._pointer.mark_stationary(
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+
+    def pointer_state(self) -> dict[str, Any]:
+        return self._pointer.snapshot()
 
     async def key(self, key: str) -> None:
         self._require_confirmed()
@@ -793,6 +1032,12 @@ class WPENativeDriver:
         if self._closed:
             return
         self._closing = True
+        self._pointer.mark_paused(
+            reason_state='disconnected',
+            clear_confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
         try:
             if self.environment is not None:
                 await self._transport.close_browser(self.environment, self._instance_ref)

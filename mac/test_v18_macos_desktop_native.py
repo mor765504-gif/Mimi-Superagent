@@ -67,6 +67,13 @@ class MacOSDesktopNativeTests(unittest.TestCase):
             "toggleBackstage",
             "--component-lab",
             "--acceptance-capture",
+            "--acceptance-mode",
+            "r2-17scenes",
+            "savedSidebarWidth",
+            "savedBackstageWidth",
+            "deferredVoiceAsrActions",
+            "voiceAsrDeferred: true",
+            "verifyIndependentCollapseInvariant",
         ]:
             self.assertIn(required, swift, f"Missing expected symbol/contract: {required}")
 
@@ -214,6 +221,19 @@ class MacOSDesktopNativeTests(unittest.TestCase):
                 wide_active["frontstage_panel_bounds"]["width"],
                 wide_active["frontstage_bounds"]["width"],
             )
+
+            # Verify independent collapse invariant (LAYOUT_BASELINE.json) & first-release ASR deferment
+            collapse_check = telemetry["independent_collapse_check"]
+            self.assertTrue(collapse_check["ok"], collapse_check)
+            self.assertLessEqual(collapse_check["backstage_delta_pt"], 0.5)
+            self.assertLessEqual(collapse_check["sidebar_delta_pt"], 0.5)
+
+            r2_comp = telemetry["r2_compliance"]
+            self.assertTrue(r2_comp["voice_asr_deferred"])
+            self.assertEqual(r2_comp["native_mic_menu_entries"], 0)
+            self.assertTrue(r2_comp["native_asr_dispatch_blocked"])
+            self.assertTrue(r2_comp["audio_file_import_preserved"])
+            self.assertTrue(r2_comp["independent_collapse_ok"])
 
             # Verify Reduce Motion & no reload replay + secondary windows
             self.assertTrue(telemetry["reduce_motion_beam_telemetry"]["reduce_motion_honored"])

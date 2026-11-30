@@ -1,4 +1,6 @@
-> Private release source snapshot from assisthub `61d67376112aaa612b2f717e8a1ae6b09ba730a7` (`integration/vnext18-20261128`). Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). External `Xcode.app` / `IOS01` / `IOS08` / `PLATFORM_LINUX_X64_REQUIRED` / `WAIT_AUTH` prerequisites remain explicitly guarded.
+> Private release source snapshot from assisthub `648add0b8ad4122c17ebaacf7e4e77b4e4d1e361` (`integration/vnext18-20261128`). Statements below retain their source scope and date. This copy is not a live release ledger. Stable release rules are in [root AGENTS](../../../AGENTS.md). External `Xcode.app` / `IOS01` / `IOS08` / `PLATFORM_LINUX_X64_REQUIRED` / `WAIT_AUTH` prerequisites remain explicitly guarded.
+
+> **2026-11-30 用户最新确认 · R2（现行桌面唯一验收目标）：** [R2目标及机器可读清单](../../design-system/desktop/review-r2/README.md) 优先于本文件所有旧桌面视觉参数、旧截图、候选、组件实验室和旧工具排列。只按R2当前模式17张原尺寸PNG和交互HTML实施/验收；输入框仅左加号、右发送/停止，扩展入口纳入加号，附件在上方，首发ASR明确延期（无麦克风/语音入口或调用，保留音频文件处理及接口）。移动端除首发语音可用性外原冻结参数不变；原28秒视频仍作为原创流光及原始构图校准证据。原全部非冲突功能、安全、隐私、真实运行、CI及验收分母不变。旧视觉段落仅历史解释，不是平行施工指令；本文件原字节前像已归档。参考包二进制须实际导入并核对SHA，缺失或未运行不得PASS。
 
 # Mimi 当前状态与工作入口
 

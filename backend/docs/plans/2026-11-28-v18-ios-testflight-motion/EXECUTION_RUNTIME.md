@@ -1,3 +1,5 @@
+> **R2 补录独立 Computer Use 指针流光：** [CU-PTR-01](../../../design-system/desktop/review-r2/TARGET.json) 是该动效的现行机器可读验收入口。Agent 指针替换成流光；人工接管恢复普通指针；不是工坊消息派工光束。沿既有真实光标/输入事件、Guest 权威、客户端合成、owner/generation 与撤权机制实施，禁另建控制器或假坐标。独立逐帧验收，精确光学/几何/时序未冻结，NOT_RUN。
+
 # VNext18 · Mimi Browser & Computer Use Runtime
 2026-11-28。静态施工合同，NOT_RUN。以 [MASTER_CONTROL](MASTER_CONTROL.md) 为本轮总入口。本次用户提出的 WPE/Lima/Selkies/Xpra/Vault 选型整合为一条真实执行路径，不独立建设数套 runtime。固定 V17R `e252817c36253128622a8606dd32c2b31810a947`；全部新依赖版本与实际主机验证待 E02/W owner 完成后由 T0 固定。
 

@@ -311,6 +311,24 @@ def validate_native_acceptance_receipt(
     if not narrow_present:
         geom_violations.append("MISSING_NARROW_DESKTOP_GEOMETRY")
 
+    collapse_check = receipt_doc.get("independent_collapse_check")
+    if isinstance(collapse_check, Mapping) and collapse_check:
+        if collapse_check.get("ok") is not True:
+            geom_violations.append("INDEPENDENT_COLLAPSE_RESIZED_OPPOSITE_PANE")
+
+    r2_comp = receipt_doc.get("r2_compliance")
+    if isinstance(r2_comp, Mapping) and r2_comp:
+        if (
+            r2_comp.get("voice_asr_deferred") is not True
+            or r2_comp.get("native_mic_menu_entries") != 0
+            or r2_comp.get("native_asr_dispatch_blocked") is not True
+            or r2_comp.get("audio_file_import_preserved") is not True
+        ):
+            violations.append("R2_ASR_DEFERMENT_OR_AUDIO_IMPORT_VIOLATION")
+        if r2_comp.get("dom_present") is True:
+            if int(r2_comp.get("mic_button_count") or 0) != 0 or int(r2_comp.get("composer_visible_button_count") or 0) != 2:
+                violations.append("R2_COMPOSER_TWO_BUTTON_OR_ZERO_MIC_VIOLATION")
+
     # Review pack & 32 choices audit
     review_arts = receipt_doc.get("review_artifacts") if isinstance(receipt_doc.get("review_artifacts"), Mapping) else {}
     verified_set = digest_check["verified_paths"]
@@ -728,6 +746,11 @@ def verify_all_desktop_gates(
             if not contracts_audit["desktop_contract_ok"]:
                 st = "FAIL"
                 reasons.extend(contracts_audit["errors"])
+            elif gid in ("MACD03", "MACD04") and acc_val["present"] and not acc_val["stale"]:
+                r2_errs = [v for v in acc_val["violations"] if v.startswith("R2_")]
+                if r2_errs:
+                    st = "FAIL"
+                    reasons.extend(r2_errs)
 
         elif gid == "MACD06":
             entry_kind = "shared_contract_and_cross_platform_regression"
@@ -746,6 +769,10 @@ def verify_all_desktop_gates(
                 reasons.extend(acc_val["violations"])
             else:
                 st, reasons = _base_visual_status(gid)
+                r2_errs = [v for v in acc_val["violations"] if v.startswith("R2_")]
+                if r2_errs:
+                    st = "FAIL"
+                    reasons.extend(r2_errs)
 
         elif gid == "MACD07":
             st, reasons = _base_visual_status(gid)

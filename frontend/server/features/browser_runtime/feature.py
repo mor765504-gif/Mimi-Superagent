@@ -1,13 +1,18 @@
 """Authenticated UI bridge to an explicitly injected browser host port."""
 import base64
 import binascii
+import math
 import struct
+import time
 from copy import deepcopy
 from server.shared.transport import ApiError
 from server.features.groups.feature import authorize_session
 
 _STATES={'agent','self','other'}
 _STATUS={'confirmed','unknown','closed'}
+_POINTER_OWNERS={'agent','human','none'}
+_POINTER_MODES={'normal','performance'}
+_POINTER_STATES={'idle','move','click','drag_start','drag_move','drag_end','stationary','paused','disconnected'}
 _ERRORS={
     400:{'BROWSER_BAD_REQUEST','ENVIRONMENT_CAPABILITY_MISSING','ENVIRONMENT_INVALID','ENVIRONMENT_REQUIRED','DOWNLOADS_OUTSIDE_HANDOFF_DIR'},
     401:{'AUTH_REQUIRED'},
@@ -32,6 +37,138 @@ def frame(v):
     except (ValueError,binascii.Error): return False
     return 24<=len(raw)<=4194304 and base64.b64encode(raw).decode()==f['data_base64'] and raw[:8]==b'\x89PNG\r\n\x1a\n' and raw[8:16]==b'\x00\x00\x00\rIHDR' and struct.unpack('>II',raw[16:24])==(p['width'],p['height'])
 
+def _finite_num(v):
+    return type(v) in (int,float) and math.isfinite(v)
+
+def valid_pointer(v):
+    if type(v) is not dict or set(v)!={'version','handle','generation','scene_generation','window_generation','owner','connected','mode','viewport','guest_cursor_suppressed','event_seq','timestamp_ms','pointer'}:
+        return False
+    p=v['viewport']; ptr=v['pointer']
+    if not (v['version']=='browser-pointer/1' and text(v['handle']) and type(v['generation']) is int and 1<=v['generation']<=9007199254740991 and type(v['scene_generation']) is int and 0<=v['scene_generation']<=9007199254740991 and type(v['window_generation']) is int and 0<=v['window_generation']<=9007199254740991 and v['owner'] in _POINTER_OWNERS and type(v['connected']) is bool and v['mode'] in _POINTER_MODES and type(v['guest_cursor_suppressed']) is bool and type(v['event_seq']) is int and v['event_seq']>=0 and type(v['timestamp_ms']) is int and v['timestamp_ms']>=0):
+        return False
+    if v['guest_cursor_suppressed'] and (v['owner']!='agent' or not v['connected']):
+        return False
+    if type(p) is not dict or set(p)!={'width','height'} or type(p['width']) is not int or not 1<=p['width']<=2048 or type(p['height']) is not int or not 1<=p['height']<=1536:
+        return False
+    if type(ptr) is not dict or set(ptr)!={'x','y','state','button_down','drag_origin','action_id','confirmed'}:
+        return False
+    if not (_finite_num(ptr['x']) and _finite_num(ptr['y']) and ptr['state'] in _POINTER_STATES and type(ptr['button_down']) is bool and type(ptr['confirmed']) is bool):
+        return False
+    if ptr['drag_origin'] is not None:
+        if type(ptr['drag_origin']) is not dict or set(ptr['drag_origin'])!={'x','y'} or not (_finite_num(ptr['drag_origin']['x']) and _finite_num(ptr['drag_origin']['y'])):
+            return False
+    if ptr['action_id'] is not None and not text(ptr['action_id']):
+        return False
+    return True
+
+def _build_pointer_from_service(service, b, auth):
+    st=service.call('status',{'handle':b['handle']},deepcopy(auth))
+    if not state(st) or st['handle']!=b['handle']:
+        raise ApiError(503,'BROWSER_UNKNOWN','Invalid browser service response')
+    host_svc=getattr(service,'service',service)
+    handles=getattr(host_svc,'_handles',None)
+    row=handles.get(b['handle']) if isinstance(handles,dict) else None
+    binding=row.get('binding') if isinstance(row,dict) else None
+    scope=binding.get('scope') if isinstance(binding,dict) else None
+    sid=scope[2] if isinstance(scope,tuple) and len(scope)>=3 else None
+    streams=getattr(host_svc,'streams',None)
+    handoffs=getattr(host_svc,'handoffs',None)
+    stream=streams.get_stream(sid) if (streams is not None and sid and callable(getattr(streams,'get_stream',None))) else None
+    paused=bool(handoffs.is_session_paused(sid)) if (handoffs is not None and sid and callable(getattr(handoffs,'is_session_paused',None))) else False
+    bound=binding.get('bound') if isinstance(binding,dict) else None
+    engine=getattr(bound,'engine',None) if bound is not None else None
+    engine_snap=engine.pointer_state() if (engine is not None and callable(getattr(engine,'pointer_state',None))) else None
+
+    stream_connected=bool(stream.get('connected',True)) if isinstance(stream,dict) else True
+    connected=(st['status']=='confirmed') and stream_connected
+    if st['status']=='closed' or not stream_connected:
+        owner='none'
+    elif paused or st['control']!='agent' or (isinstance(stream,dict) and stream.get('input_owner')=='human'):
+        owner='human'
+    elif st['status']=='unknown':
+        owner='none'
+    else:
+        owner='agent'
+    mode=stream.get('mode','normal') if isinstance(stream,dict) and stream.get('mode') in _POINTER_MODES else 'normal'
+
+    stream_ptr=stream.get('pointer') if isinstance(stream,dict) and isinstance(stream.get('pointer'),dict) else None
+    snap=engine_snap
+    if isinstance(stream,dict) and callable(getattr(streams,'pointer_state',None)) and sid:
+        try:
+            stream_env=streams.pointer_state(sid,handle=b['handle'],generation=st['generation'],viewport=st['viewport'])
+        except Exception:
+            stream_env=None
+    else:
+        stream_env=None
+
+    if isinstance(snap,dict) and isinstance(stream_env,dict):
+        use_stream=stream_env['event_seq']>snap.get('event_seq',0)
+        src_snap=stream_env if use_stream else snap
+    else:
+        src_snap=snap if isinstance(snap,dict) else stream_env
+
+    vp=st['viewport']
+    if isinstance(src_snap,dict) and isinstance(src_snap.get('pointer'),dict):
+        ptr=deepcopy(src_snap['pointer'])
+        scene_gen=int(src_snap.get('scene_generation',st['generation']))
+        win_gen=int(src_snap.get('window_generation',st['generation']))
+        event_seq=int(src_snap.get('event_seq',0))
+        ts_ms=int(src_snap.get('timestamp_ms',int(time.time()*1000)))
+    elif stream_ptr is not None:
+        ptr=deepcopy(stream_ptr)
+        scene_gen=int(stream.get('scene_generation',st['generation']))
+        win_gen=int(stream.get('window_generation',st['generation']))
+        event_seq=0
+        ts_ms=int(time.time()*1000)
+    else:
+        ptr={
+            'x':vp['width']/2.0,
+            'y':vp['height']/2.0,
+            'state':'disconnected' if st['status']=='closed' else ('paused' if st['status']!='confirmed' else 'idle'),
+            'button_down':False,
+            'drag_origin':None,
+            'action_id':None,
+            'confirmed':False,
+        }
+        scene_gen=st['generation']
+        win_gen=st['generation']
+        event_seq=0
+        ts_ms=int(time.time()*1000)
+
+    stale_gen=st['generation']!=b['generation']
+    if st['status']=='closed' or not stream_connected:
+        ptr['state']='disconnected'
+        ptr['button_down']=False
+        ptr['drag_origin']=None
+        ptr['confirmed']=False
+    elif paused or st['status']!='confirmed' or stale_gen:
+        ptr['state']='paused'
+        ptr['button_down']=False
+        ptr['drag_origin']=None
+        if st['status']!='confirmed':
+            ptr['confirmed']=False
+    elif owner!='agent' and ptr['state'] in ('move','drag_start','drag_move','drag_end','stationary'):
+        ptr['state']='paused'
+        ptr['button_down']=False
+        ptr['drag_origin']=None
+
+    guest_cursor_suppressed=bool(connected and owner=='agent' and not stale_gen)
+    return {
+        'version':'browser-pointer/1',
+        'handle':b['handle'],
+        'generation':st['generation'],
+        'scene_generation':scene_gen,
+        'window_generation':win_gen,
+        'owner':owner,
+        'connected':connected,
+        'mode':mode,
+        'viewport':dict(vp),
+        'guest_cursor_suppressed':guest_cursor_suppressed,
+        'event_seq':event_seq,
+        'timestamp_ms':ts_ms,
+        'pointer':ptr,
+    }
+
 def _require_auth(request):
     auth=request.auth
     if not auth.get('authenticated') or not text(auth.get('principal')) or not text(auth.get('profile')):
@@ -49,7 +186,7 @@ def register(app):
         auth=_require_auth(request)
         b=request.json
         if request.query or type(b) is not dict: bad()
-        keys={'context':{'session_id'},'open':{'session_id'},'status':{'handle'},'frame':{'handle','generation'},'takeover':{'handle','generation'},'release':{'handle','generation'},'renew':{'handle','generation'},'disconnect':{'handle','generation'}}
+        keys={'context':{'session_id'},'open':{'session_id'},'status':{'handle'},'frame':{'handle','generation'},'takeover':{'handle','generation'},'release':{'handle','generation'},'renew':{'handle','generation'},'pointer':{'handle','generation'},'disconnect':{'handle','generation'}}
         if op=='input':
             if b.get('kind')=='click': expected={'handle','generation','kind','x','y'}
             elif b.get('kind')=='key': expected={'handle','generation','kind','key'}
@@ -69,10 +206,17 @@ def register(app):
         if service is None:
             if op=='context': return {'version':'browser-ui/1','session_id':b['session_id'],'availability':'unconfigured'}
             raise ApiError(503,'BROWSER_UNAVAILABLE','Browser service unavailable')
-        try: result=service.call(op,deepcopy(b),deepcopy(auth))
+        try:
+            if op=='pointer':
+                ptr_fn=getattr(service,'pointer_state',None)
+                result=ptr_fn(deepcopy(b),deepcopy(auth)) if callable(ptr_fn) else _build_pointer_from_service(service,b,auth)
+            else:
+                result=service.call(op,deepcopy(b),deepcopy(auth))
+        except ApiError:
+            raise
         except Exception as e:
             _raise_typed(e,'Browser request unavailable')
-        valid=(type(result) is dict and set(result)=={'version','session_id','availability'} and result['version']=='browser-ui/1' and result['session_id']==b.get('session_id') and result['availability'] in ('available','unconfigured','paused')) if op=='context' else (type(result) is dict and set(result)=={'released'} and type(result['released']) is bool) if op=='disconnect' else frame(result) if op=='frame' else state(result)
+        valid=(type(result) is dict and set(result)=={'version','session_id','availability'} and result['version']=='browser-ui/1' and result['session_id']==b.get('session_id') and result['availability'] in ('available','unconfigured','paused')) if op=='context' else (type(result) is dict and set(result)=={'released'} and type(result['released']) is bool) if op=='disconnect' else valid_pointer(result) if op=='pointer' else frame(result) if op=='frame' else state(result)
         if valid and op not in ('context','open','disconnect'):
             st=result['state'] if op=='frame' else result
             valid=st['handle']==b['handle']
@@ -81,7 +225,7 @@ def register(app):
             if valid and op=='frame': valid=st['status']=='confirmed'
         if not valid: raise ApiError(503,'BROWSER_UNKNOWN','Invalid browser service response')
         return result
-    for op in ('context','open','status','frame','takeover','release','renew','input','disconnect'):
+    for op in ('context','open','status','frame','takeover','release','renew','input','pointer','disconnect'):
         app.route('POST','/api/features/browser_runtime/'+op)(lambda request,op=op:run(request,op))
 
     def run_handoff(request, action):

@@ -1,0 +1,148 @@
+{
+  "schema": "mimi-desktop-layout-baseline/1",
+  "date": "2026-11-30",
+  "scope": "macOS desktop only; other platforms retain their own responsive contracts",
+  "status": "CONFIRMED_CONSTRAINTS_WITH_IMPLEMENTATION_CANDIDATES_NATIVE_VALIDATION_NOT_RUN",
+  "authority": {
+    "confirmed": "USER_CONFIRMED_MACOS_20261130.json",
+    "confirmed_blob": "5617ee2072effe735be96bc50437dd38ef7272f7",
+    "mobile_unchanged_blob": "51600c36ba8d23eccecc2df663a739d04f7f6d08",
+    "source_order": [
+      "32 confirmed desktop choices and supplemental spatial requirement",
+      "original video geometry for calibration",
+      "existing product functionality and shared contracts",
+      "reversible implementation candidates"
+    ]
+  },
+  "user_confirmed": {
+    "persistent_floating_main_panels": 1,
+    "environment_side_panes": true,
+    "wide_reference_outer_zones_percent": [
+      16,
+      64,
+      20
+    ],
+    "wide_reference_side_defaults_pt": {
+      "left": 232,
+      "right": 290
+    },
+    "reading_max_pt": 700,
+    "body_pt": 14,
+    "body_line_pt": 21,
+    "composer_alignment": "same visible reading edges",
+    "sidebar_primary_row_pt": 34,
+    "sidebar_order": [
+      "Mimi",
+      "Workshop",
+      "Library",
+      "Capabilities"
+    ],
+    "sidebar_selection": "side_indicator_line",
+    "assistant_message": "unframed",
+    "task_default": "original_six_stage_lanes",
+    "workshop_visibility": "when actual tasks exist",
+    "account": "bottom",
+    "new": "top",
+    "native_controls": "system_default"
+  },
+  "original_video": {
+    "source": "User re-upload 2026-11-30, v0200fg10000dbj4t8vog65oifff32hg(2).mp4",
+    "sha256": "f08c85142f53a9dfdad08969b01c80032ebf7f2365f5d227cf162f2c2144ff87",
+    "duration_s": 28,
+    "width_px": 910,
+    "height_px": 512,
+    "fps": 30,
+    "frame_count": 840,
+    "frame_22": {
+      "index_zero_based": 660,
+      "sha256_png": "ea3fce6a79d4cd88188dbeed54e6de0bc611021198b611ec5740d265773b93b2",
+      "sheet_xyxy_approx_px": [
+        147,
+        7,
+        732,
+        505
+      ],
+      "composer_xyxy_approx_px": [
+        259,
+        473,
+        620,
+        498
+      ],
+      "first_workshop_task_top_y_approx_px": 73,
+      "outer_zones_percent_approx": [
+        16.15,
+        64.29,
+        19.56
+      ]
+    },
+    "measurement_note": "Approximate raster boundaries, ±2px uncertainty; not native pt. Old composer 62% is evidence only, not a current target. First-task y is the example with six tasks, not a fixed coordinate."
+  },
+  "implementation_candidates": {
+    "status": "REVERSIBLE_NOT_USER_FROZEN",
+    "applies_to": "Existing macOS WKWebView frontend, not native AppKit glass",
+    "css_owner": "frontend/web/styles/mimi-rebuild.css",
+    "host_selector": "html[data-mimi-platform=\"macos-desktop\"]",
+    "shared_reading_cap_css_px_at_default_zoom": 700,
+    "content_inline_inset_css_px": 22,
+    "outer_gap_css_px": 14,
+    "wide_breakpoint_css_px": 1181,
+    "wide_grid_gap_css_px": 0,
+    "wide_left_band_css": "clamp(180px, 16.111111vw, 310px)",
+    "wide_right_band_css": "clamp(220px, 20.138889vw, 376px)",
+    "reference_width_css_px": 1440,
+    "expected_bands_at_reference_css_px": [
+      232,
+      918,
+      290
+    ],
+    "typography_css": {
+      "font_size": ".875rem",
+      "line_height": 1.5
+    },
+    "note": "Reference width/threshold, min/max bounds, padding, optical details and CSS-to-native mapping are candidates, not frozen. Side content padding provides separation inside the outer bands. Closing one side must not resize the other."
+  },
+  "flow_assertions": {
+    "left": "new and navigation at top; pinned and recent naturally below; only global account controls at bottom",
+    "right": "header then summary/coordinator trunk then actual task rows and legend; top aligned, scroll when full; members and scheduled tasks only when real data and routes exist",
+    "reading": "thread and composer physical pixel edges must coincide in same-condition default layout; compare actual bounding rectangles and rendered pixels; no provisional 2 CSS px tolerance constitutes a pass",
+    "no_reflow_of_state": true,
+    "no_duplicate_business_authority": true,
+    "unrelated_gates_retained": true
+  },
+  "evidence": {
+    "archive_bundle": "Mimi_desktop_original_20261130.zip",
+    "bundle_sha256": "07bbde967e64399186e910104a6a2288689857de7b1b9af39a64c3a7f2265377",
+    "bundle_contents": "original MP4, 56 2fps frames, frame 22s, contact sheet, manifest, SHA256SUMS",
+    "repo_binary_status": "HANDOFF_REQUIRED: original bytes available in chat artifact; connector has no container-file upload bridge. Existing tracked 360x203 reference remains preview only.",
+    "native_acceptance": "NOT_RUN"
+  },
+  "pixel_acceptance": {
+    "authority": "PIXEL_ACCEPTANCE.md",
+    "status": "NOT_RUN",
+    "matched_approved_deterministic_reference": {
+      "changed_pixels": 0,
+      "max_channel_delta": 0,
+      "automatic_tolerance": false,
+      "automatic_mask": false
+    },
+    "compare_full_frame": true,
+    "compare_every_applicable_roi": true,
+    "raw_reference_frame_count": 840,
+    "raw_reference_fps": 30,
+    "reference_frame_count_policy": "Decode all original frames; lock complete expected sequence for each golden case. No frame selection or time warp.",
+    "original_video_role": "Historical lossy source: mandatory pixel-wise diagnostic after documented scene/coordinate alignment; not an automatically passing or exact golden source.",
+    "incomparable_status": "INCOMPARABLE or NOT_RUN, never PASS",
+    "approved_change_policy": "Keep original reference and exact diff; user-confirmed design changes only, independently lock matching new golden; no candidate-to-golden self-approval",
+    "outputs": [
+      "reference PNG",
+      "candidate PNG",
+      "overlay-50-50.png",
+      "absolute-max-channel-delta.png",
+      "changed-pixels-heatmap.png",
+      "report.json",
+      "native and DOM physical bounds",
+      "capture manifest and hashes",
+      "real event IDs and acceptance receipts"
+    ]
+  }
+}

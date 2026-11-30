@@ -5,6 +5,8 @@ import { mountMascotMotion } from './mascot-motion.js';
 import { renderIconHTML } from '../shared/icons/resolve.js';
 import { sanitizeUserText } from '../shared/i18n.js';
 import { laneOf as sharedLaneOf, taskStateMeta as sharedTaskStateMeta } from '../shared/workshop/tasks.js';
+import { FIRST_RELEASE_ASR_DEFERRED } from '../features/asr/feature.js';
+export { FIRST_RELEASE_ASR_DEFERRED };
 // Fixed research-agent-v2 6f53951dc4fe13293dab06bc362a692050f548e8.
 // Track 5 UF/IC convergence: geometric Mimi emblem + 4-layer keyed sidebar, zero dango assets.
 export function mountPrototype(ctx){
@@ -214,8 +216,8 @@ function showPanelWide(){
 }
 function renderAttach(){ const el=$('#attach'); if(el) el.innerHTML=attached.map((a,i)=>`<span class="chip">${a.quote?ic('quote','ico s'):''}${esc(a.name)}<button type="button" data-act="unattach" data-i="${i}" aria-label="移除 ${esc(a.name)}">${ic('close','ico s')}</button></span>`).join(''); $('#comp')?.classList?.toggle('has-text',!!input?.value?.trim()||attached.length>0) }
 let recT=0, recS=0;
-function startRec(){ $('#comp').classList.add('recording'); setMood('listening'); recS=0; $('#rec-time').textContent='0:00'; recT=setInterval(()=>{ recS++; $('#rec-time').textContent='0:'+String(recS).padStart(2,'0'); if(recS>=30) stopRec() },1000) }
-function stopRec(){ clearInterval(recT); $('#comp').classList.remove('recording'); setMood('idle'); input.value='帮我看看今天有什么'; grow(); $('#comp').classList.add('has-text'); input.focus() }
+function startRec(){ if(FIRST_RELEASE_ASR_DEFERRED){ $('#comp')?.classList?.remove('recording'); return {ok:false,status:'DEFERRED_BY_USER'}; } $('#comp').classList.add('recording'); setMood('listening'); recS=0; $('#rec-time').textContent='0:00'; recT=setInterval(()=>{ recS++; $('#rec-time').textContent='0:'+String(recS).padStart(2,'0'); if(recS>=30) stopRec() },1000) }
+function stopRec(){ clearInterval(recT); recT=0; $('#comp')?.classList?.remove('recording'); setMood('idle'); if(FIRST_RELEASE_ASR_DEFERRED){ return {ok:false,status:'DEFERRED_BY_USER'}; } input.value='帮我看看今天有什么'; grow(); $('#comp').classList.add('has-text'); input.focus() }
 let view=isWorkshopWorkspace()?'c0':'mimi', panelSub=null, q='', syncShellTimer=0;
 const THREADS={};
 
@@ -1679,7 +1681,7 @@ const offHelperSession=ctx.on?.('chat:session',p=>{
 
 const offHelperProjection=ctx.on?.('chat:projection',()=>{syncHelperModeBarVisibility();decorateExpandableGenUI();applyCalm();});
 
-/* ================= F09: 输入栏内嵌精简工具 ================= */
+/* ================= R2: 2-Button Composer (no permanent inline .comp-tool buttons; ASR deferred) ================= */
 function ensureTuneSymbol(){
  if(typeof document.getElementById!=='function'||document.getElementById('i-tune'))return;
  const defs=document.querySelector?.('svg defs');
@@ -1695,16 +1697,12 @@ function ensureTuneSymbol(){
 }
 function syncComposerInlineTools(){
  ensureTuneSymbol();
- const comp=$('#comp'); if(!comp||typeof document.createElement!=='function')return;
- let bar=comp.querySelector('[data-composer-inline-tools]');
- if(!bar){
-  bar=document.createElement('span');
-  bar.className='comp-tools';
-  bar.dataset.composerInlineTools='';
-  bar.innerHTML=`<button class="ghost comp-tool" type="button" data-act="pick-file" aria-label="上传文件" title="上传文件">${ic('file','ico s')}</button><button class="ghost comp-tool" type="button" data-act="pick-img" aria-label="发图片" title="发图片">${ic('image','ico s')}</button><button class="ghost comp-tool" type="button" data-act="desktop-helper-mode" aria-label="回复方式" title="回复方式" aria-haspopup="menu">${ic('tune','ico s')}</button><button class="ghost comp-tool" type="button" data-act="mic" aria-label="语音输入" title="语音输入">${ic('mic','ico s')}</button>`;
-  const sendBtn=comp.querySelector('.round.send');
-  if(sendBtn&&sendBtn.parentNode===comp)comp.insertBefore(bar,sendBtn);
-  else comp.append(bar);
+ const comp=$('#comp'); if(!comp)return;
+ comp.querySelector('[data-composer-inline-tools]')?.remove?.();
+ for(const el of comp.querySelectorAll('.comp-tools, .comp-tool, [data-act="mic"]')) el.remove?.();
+ if(FIRST_RELEASE_ASR_DEFERRED){
+  const recBtn=comp.querySelector('[data-act="stop-rec"]'); if(recBtn) recBtn.hidden=true;
+  const recEl=comp.querySelector('.rec'); if(recEl) recEl.hidden=true;
  }
 }
 syncComposerInlineTools();
@@ -1740,7 +1738,52 @@ $('#find-in').addEventListener('input',e=>{ q=e.target.value.trim(); renderList(
 const menu=$('#menu'); let owner=null;
 menu.addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target.id==='mf-name'){ e.preventDefault(); menu.querySelector('.mbtns .primary')?.click() } });
 
-function openMenu(a,html){ menu.innerHTML=html; localizeShellCopy(); menu.classList.add('open'); owner=a; const r=a.getBoundingClientRect(), mw=menu.offsetWidth, mh=menu.offsetHeight; let y=r.top-mh-8; if(y<10) y=r.bottom+8; menu.style.left=Math.max(10,Math.min(r.left,innerWidth-mw-10))+'px'; menu.style.top=y+'px'; menu.querySelector('button')?.focus({preventScroll:true}) }
+function buildAddMenuHTML({extraSectionsHtml=''}={}){
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ const activeSpec=HELPER_MODES.find(m=>m.id===helperMode)||HELPER_MODES[0];
+ const modeLabel=en?activeSpec.en:activeSpec.zh;
+ return `<div class="menu-r2" data-r2-add-menu="true">`+
+  `<div class="menu-group" data-menu-group="content">`+
+   `<h6>${en?'Add content':'添加内容'}</h6>`+
+   `<button role="menuitem" data-act="pick-file">${ic('file')}${en?'Upload file':'上传文件'}</button>`+
+   `<button role="menuitem" data-act="pick-img">${ic('image')}${en?'Upload image':'上传图片'}</button>`+
+  `</div>`+
+  `<div class="menu-sep"></div>`+
+  `<div class="menu-group" data-menu-group="tools">`+
+   `<h6>${en?'Tools & capabilities':'工具与能力'}</h6>`+
+   `<button role="menuitem" data-open-capabilities>${ic('gear')}${en?'Capabilities':'选择能力'}</button>`+
+   `<button role="menuitem" data-act="desktop-helper-mode">${ic('tune')}${en?'Work mode':'工作模式'}<small>${esc(modeLabel)}</small></button>`+
+  `</div>`+
+  (extraSectionsHtml?`<div class="menu-sep"></div>${extraSectionsHtml}`:'')+
+ `</div>`;
+}
+function normalizeExternalAddMenu(a,html){
+ if(typeof html!=='string'||html.includes('data-r2-add-menu')) return html;
+ const isAddTrigger=a?.dataset?.act==='mention-menu'||a?.classList?.contains?.('add');
+ if(!isAddTrigger||!html.includes('data-act="pick-file"')||!html.includes('data-act="pick-img"')) return html;
+ const en=document.documentElement.lang.toLowerCase().startsWith('en');
+ const mentionMatches=html.match(/<button[^>]*data-act="(?:mention|chat:clear-target)"[\s\S]*?<\/button>/g)||[];
+ const hasQuote=html.includes('data-act="quote"');
+ const extraParts=[];
+ if(mentionMatches.length) extraParts.push(`<h6>${en?'Mention someone':'@ 谁'}</h6>${mentionMatches.join('')}`);
+ if(hasQuote) extraParts.push(`<button role="menuitem" data-act="quote">${ic('quote')}${en?'Quote recent finds':'引用昨夜刷到的'}</button>`);
+ return buildAddMenuHTML({extraSectionsHtml:extraParts.join('<div class="menu-sep"></div>')});
+}
+function openMenu(a,html){
+ const normalized=normalizeExternalAddMenu(a,html);
+ menu.innerHTML=normalized;
+ if(FIRST_RELEASE_ASR_DEFERRED){ for(const el of menu.querySelectorAll('[data-act="mic"]')) el.remove(); }
+ localizeShellCopy();
+ menu.classList.add('open'); owner=a;
+ const isAdd=a?.dataset?.act==='mention-menu'||a?.classList?.contains?.('add');
+ if(menu.dataset) menu.dataset.menuKind=isAdd?'composer-add':'context';
+ const offset=(a?.closest?.('#comp')||isAdd||!isSmall())?10:8;
+ const r=a.getBoundingClientRect(), mw=menu.offsetWidth, mh=menu.offsetHeight;
+ let y=r.top-mh-offset; if(y<10) y=r.bottom+offset;
+ menu.style.left=Math.max(10,Math.min(r.left,innerWidth-mw-10))+'px';
+ menu.style.top=y+'px';
+ menu.querySelector('button')?.focus({preventScroll:true});
+}
 function closeMenu(){ if(owner?.dataset?.act==='desktop-more') owner.setAttribute('aria-expanded','false'); menu.classList.remove('open'); owner=null }
 
 /* ================= 所有按钮 ================= */
@@ -1858,8 +1901,10 @@ async function handleAction(e){
    break;
   }
   case 'desktop-helper-mode': {
-   if(owner===b){ closeMenu(); break }
-   openMenu(b,helperModeMenuHTML({heading:true}));
+   const fromMenu=Boolean(menu.contains(b));
+   if(!fromMenu&&owner===b){ closeMenu(); break }
+   const anchor=fromMenu?(owner||$('.comp .add')||b):b;
+   openMenu(anchor,helperModeMenuHTML({heading:true}));
    break;
   }
   case 'desktop-tracking': {
@@ -2005,8 +2050,8 @@ async function handleAction(e){
   case 'del-goal': { const i=GOALS.findIndex(x=>x.id===id); const [g]=GOALS.splice(i,1); window._g={g,i}; panelSub=null; renderPanel(); $('#p-body').insertAdjacentHTML('afterbegin',`<div class="after" style="margin:0 2px 8px">已删掉「${esc(g.title)}」<button data-act="restore-goal">撤销</button></div>`); break }
   case 'restore-goal': if(window._g){ GOALS.splice(window._g.i,0,window._g.g); window._g=null; renderPanel() } break;
   case 'save-goal': { const n=$('#g-name').value.trim(); if(!n){ $('#g-err').textContent='先给它起个名字'; $('#g-name').focus(); return } const st=$('#g-step').value.trim(); const g={id:'gl'+Date.now(),title:n,sub:'刚建好',steps:[[st||'想清楚第一步',0]]}; GOALS.unshift(g); panelSub='goal:'+g.id; renderPanel(); break }
-  case 'mic': closeMenu(); startRec(); break;
-  case 'stop-rec': stopRec(); break;
+  case 'mic': closeMenu(); return startRec();
+  case 'stop-rec': return stopRec();
   case 'pick-file': closeMenu(); $('#file-in').click(); break;
   case 'pick-img': closeMenu(); $('#img-in').click(); break;
   case 'quote': openMenu(owner||$('.comp .add'),'<h6>引用到对话</h6>'+FEED.map(f=>`<button role="menuitem" data-act="quote-one" data-id="${f.id}">${esc(f.title)}</button>`).join('')); break;
@@ -2047,7 +2092,16 @@ async function handleAction(e){
   case 'undo': { const m=THREADS[view].find(x=>x.id===id); if(m.ask.state==='yes'&&m.task&&m.prevAt!=null){ const t=TASKS.find(x=>x.id===m.task); if(t){ t.at=m.prevAt; if(m.wasStuck) t.stuck=true } } m.ask.state=null; renderThread(); renderPanel(); renderList(); break }
   case 'guard': { const m=THREADS[view].find(x=>x.id===id); const r=ROUTINES.find(x=>x.id==='r1'); m.state={pause:'已暂停「谷时刷 B 站」',snooze:'30 天内不再问',keep:'继续跑，下次 20 次后再问'}[b.dataset.v]; if(b.dataset.v==='pause') r.on=false; renderThread(); renderPanel(); break }
   case 'guard-undo': { const m=THREADS[view].find(x=>x.id===id); m.state=null; ROUTINES.find(x=>x.id==='r1').on=true; renderThread(); renderPanel(); break }
-  case 'mention-menu': { if(owner===b){ closeMenu(); break } if(isMimiView()){ openMenu(b,`<button role="menuitem" data-act="mic">${ic('mic')}语音输入</button><button role="menuitem" data-act="pick-img">${ic('image')}发图片</button><button role="menuitem" data-act="pick-file">${ic('file')}上传文件</button><button role="menuitem" data-act="quote">${ic('quote')}引用昨夜刷到的</button><div class="menu-sep"></div>${helperModeMenuHTML({heading:true})}`); break } const g=grp(view); const ids=g?g.members:[view]; openMenu(b,'<h6>@ 谁</h6>'+ids.map(m=>{const x=bot(m); const mk=x.kind==='seat'?seatIco(x,18):x.kind==='cond'?conductor(22,false):x.kind==='mimi'?mimiEmblem(20,20):`<i class="pip" style="background:${ST[x.st]}"></i>`; return `<button role="menuitem" data-act="mention" data-id="${m}"><span class="mk">${mk}</span>${esc(x.name)}${x.model?`<small>${esc(x.model)}</small>`:''}</button>`}).join('')+`<div class="menu-sep"></div>${helperModeMenuHTML({heading:true})}`); break }
+  case 'mention-menu': {
+   if(owner===b&&menu.classList.contains('open')){ closeMenu(); break }
+   const en=document.documentElement.lang.toLowerCase().startsWith('en');
+   const quoteHtml=FEED.length?`<div class="menu-group" data-menu-group="context"><button role="menuitem" data-act="quote">${ic('quote')}${en?'Quote recent finds':'引用昨夜刷到的'}</button></div>`:'';
+   if(isMimiView()){ openMenu(b,buildAddMenuHTML({extraSectionsHtml:quoteHtml})); break }
+   const g=grp(view); const ids=g?g.members:[view];
+   const mentionHtml=`<div class="menu-group" data-menu-group="mention"><h6>${en?'Mention someone':'@ 谁'}</h6>`+ids.map(m=>{const x=bot(m); const mk=x.kind==='seat'?seatIco(x,18):x.kind==='cond'?conductor(22,false):x.kind==='mimi'?mimiEmblem(20,20):`<i class="pip" style="background:${ST[x.st]}"></i>`; return `<button role="menuitem" data-act="mention" data-id="${m}"><span class="mk">${mk}</span>${esc(x.name)}${x.model?`<small>${esc(x.model)}</small>`:''}</button>`}).join('')+`</div>`+(quoteHtml?`<div class="menu-sep"></div>${quoteHtml}`:'');
+   openMenu(b,buildAddMenuHTML({extraSectionsHtml:mentionHtml}));
+   break;
+  }
   case 'mention': { closeMenu(); const n=bot(id).name; input.value='@'+n+' '+input.value; grow(); input.focus(); break }
  }
 }
@@ -2071,16 +2125,8 @@ const shellChrome = [
  ['.solo.r','aria-label','看详情','View details'], ['#pbtn','title','右侧详情','Details'],
  ['#pbtn span','text','详情','Details'], ['.comp .add','aria-label','添加','Add'],
  ['label[for="input"]','text','发消息','Message'], ['.send','aria-label','发送','Send'],
- ['.recb','aria-label','停止录音','Stop recording'], ['#panel','aria-label','运行面板','Activity panel'],
+ ['#panel','aria-label','运行面板','Activity panel'],
  ['#sub-back','aria-label','返回','Back'], ['[data-act="panel-close"]','aria-label','关闭','Close'],
- ['.comp-tool[data-act="pick-file"]','aria-label','上传文件','Upload file'],
- ['.comp-tool[data-act="pick-file"]','title','上传文件','Upload file'],
- ['.comp-tool[data-act="pick-img"]','aria-label','发图片','Send image'],
- ['.comp-tool[data-act="pick-img"]','title','发图片','Send image'],
- ['.comp-tool[data-act="desktop-helper-mode"]','aria-label','回复方式','Response mode'],
- ['.comp-tool[data-act="desktop-helper-mode"]','title','回复方式','Response mode'],
- ['.comp-tool[data-act="mic"]','aria-label','语音输入','Voice input'],
- ['.comp-tool[data-act="mic"]','title','语音输入','Voice input'],
  ['.me-brand','aria-label','Mimi · 回到顶部','Mimi · Back to top'],
  ['.me-brand','title','回到顶部','Back to top']
 ];
@@ -2089,8 +2135,10 @@ const shellChrome = [
 const shellLabels = [
  ['#menu [data-act="nk"][data-id="side"]','侧聊','Side chat'], ['#menu [data-act="nk"][data-id="group"]','群聊','Group chat'],
  ['#menu [data-act="menu-cancel"]','取消','Cancel'], ['#menu #mf-ok','建好','Create'],
- ['#menu [data-act="mic"]','语音输入','Voice input'], ['#menu [data-act="pick-img"]','发图片','Send image'],
- ['#menu [data-act="pick-file"]','上传文件','Upload file'], ['#menu [data-act="quote"]','引用昨夜刷到的','Quote recent finds'],
+ ['#menu [data-act="pick-img"]','上传图片','Upload image'], ['#menu [data-act="pick-img"]','发图片','Send image'],
+ ['#menu [data-act="pick-file"]','上传文件','Upload file'], ['#menu [data-open-capabilities]','选择能力','Capabilities'],
+ ['#menu [data-act="desktop-helper-mode"]','工作模式','Work mode'], ['#menu [data-act="chat:clear-target"]','由秘秘回复','Reply with Mimi'],
+ ['#menu [data-act="quote"]','引用昨夜刷到的','Quote recent finds'],
  ['.oseg2 [data-id="graph"]','图谱','Graph'], ['.oseg2 [data-id="list"]','列表','List'],
  ['.oglegend span','上下级','Reporting line'], ['.oglegend span','光点越常出现 = 30 天调用越多','More pulses = more calls in 30 days'],
  ['.oglegend span','常叫但没登记','Frequent calls not registered'], ['.oglegend span','平时由谁转来','Usual referral'], ['.oglegend span','在同一个群','Same group'], ['.oglegend span','临时 agent','Temporary agents'],
@@ -2144,6 +2192,7 @@ const fixedFragments = [
  [/^今天$/,()=>`Today`], [/^在推进的$/,()=>`In progress`], [/^新建$/,()=>`New`], [/^组织$/,()=>`Organization`],
  [/^(\d+) 个岗位 · (\d+) 个临时 agent 在跑$/,m=>`${m[1]} seats · ${m[2]} temporary agents running`],
  [/^(.+) · 上级 (.+)$/,m=>`${m[1]} · Reports to ${m[2]}`],
+ [/^添加内容$/,()=>`Add content`], [/^工具与能力$/,()=>`Tools & capabilities`],
  [/^引用到对话$/,()=>`Quote in chat`], [/^@ 谁$/,()=>`Mention someone`], [/^在 B 站打开原视频$/,()=>`Open original video on Bilibili`],
  [/^想推进什么$/,()=>`What would you like to advance?`], [/^加一步$/,()=>`Add a step`], [/^加上$/,()=>`Add`],
 ];
@@ -2684,7 +2733,9 @@ decorateExpandableGenUI:()=>decorateExpandableGenUI,
 collapseExpandedGenui:()=>collapseExpandedGenui,
 closeTaskDetailModal:()=>closeTaskDetailModal,
 draftsByView:()=>draftsByView,
-scrollByView:()=>scrollByView};
+scrollByView:()=>scrollByView,
+FIRST_RELEASE_ASR_DEFERRED:()=>FIRST_RELEASE_ASR_DEFERRED,
+buildAddMenuHTML:()=>buildAddMenuHTML};
 const setters={conductor:v=>conductor=v,
 crew:v=>crew=v,
 setMood:v=>setMood=v,

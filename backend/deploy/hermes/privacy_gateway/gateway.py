@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import math
 import re
 import secrets
 from threading import RLock
@@ -16,7 +17,34 @@ class PrivacyRefusal(ValueError):
 PREFIX = "<<MIMIPII_"
 TOKEN = re.compile(r"<<MIMIPII_[A-Z][A-Z0-9_]{0,31}:[a-f0-9]{32}>>")
 LABEL = re.compile(r"[A-Z][A-Z0-9_]{0,31}")
-SECRET_LABELS = frozenset({"PASSWORD", "API_KEY", "SECRET", "CREDENTIAL", "CREDIT_CARD", "CVV", "OTP", "ACCESS_TOKEN", "PRIVATE_KEY", "US_BANK_NUMBER", "IBAN_CODE"})
+SECRET_LABELS = frozenset({
+    "PASSWORD",
+    "API_KEY",
+    "SECRET",
+    "CREDENTIAL",
+    "CREDIT_CARD",
+    "CVV",
+    "OTP",
+    "ACCESS_TOKEN",
+    "PRIVATE_KEY",
+    "US_BANK_NUMBER",
+    "IBAN_CODE",
+    "BEARER_TOKEN",
+    "JWT",
+})
+
+
+def _validate_text_input(text: Any, *, allow_prefix: bool = False) -> str:
+    """Validate text is decodable non-binary UTF-8 without NUL bytes or reserved token prefixes."""
+    if not isinstance(text, str) or "\x00" in text:
+        raise PrivacyRefusal("unconvertible binary or non-text content")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise PrivacyRefusal("unconvertible binary or non-text content") from None
+    if not allow_prefix and PREFIX in text:
+        raise PrivacyRefusal("invalid or reserved input text")
+    return text
 
 
 @dataclass(frozen=True)
@@ -131,8 +159,7 @@ class Gateway:
 
     async def mask_text(self, scope: Scope, text: str) -> str:
         self.vault._check(scope)
-        if not isinstance(text, str) or PREFIX in text:
-            raise PrivacyRefusal("invalid or reserved input text")
+        _validate_text_input(text, allow_prefix=False)
         hits = []
         for label, value in self.known:
             if not value:
@@ -159,8 +186,7 @@ class Gateway:
     ) -> str:
         """Mask raw text while preserving active vault-owned tokens; refuse forged/unknown tokens."""
         self.vault._check(scope)
-        if not isinstance(text, str):
-            raise PrivacyRefusal("invalid or reserved input text")
+        _validate_text_input(text, allow_prefix=True)
         pieces: list[str] = []
         cursor = 0
         for match in TOKEN.finditer(text):
@@ -193,6 +219,8 @@ class Gateway:
         if value is None or type(value) is bool:
             return value
         if type(value) in (int, float):
+            if isinstance(value, float) and not math.isfinite(value):
+                raise PrivacyRefusal("unsupported numeric content")
             if await self.mask_text(scope, str(value)) != str(value):
                 raise PrivacyRefusal("sensitive numeric field needs a typed adapter")
             return value

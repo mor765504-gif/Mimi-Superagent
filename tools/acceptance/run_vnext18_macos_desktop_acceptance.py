@@ -345,10 +345,15 @@ def evaluate_geometry_and_reference(
         if scenarios_out[nk]["frontstage_fraction"] < 0.58:
             violations.append(f"NARROW_CENTER_BELOW_58PCT:{nk}={scenarios_out[nk]['frontstage_fraction']}")
 
+    collapse_check = telemetry.get("independent_collapse_check")
+    if isinstance(collapse_check, Mapping) and collapse_check.get("ok") is not True:
+        violations.append(f"INDEPENDENT_COLLAPSE_RESIZED_OPPOSITE_PANE:{collapse_check}")
+
     return {
         "ok": len(violations) == 0,
         "reference": ref_info,
         "scenarios": scenarios_out,
+        "independent_collapse_check": collapse_check if isinstance(collapse_check, Mapping) else None,
         "violations": violations,
     }
 
@@ -951,9 +956,37 @@ def _start_real_backend(
     pw_file.write_text(local_pw, encoding="utf-8")
     pw_file.chmod(0o600)
 
-    # Seed empty session (F10/B03), real user turn + prose turn + live GenUI + approval + WorkshopStore task
+    # Seed empty session (F10/B03), ordinary two-column session, and main active session (user + prose + GenUI + approval)
     empty_sid = hermes_proto.ensure_session("accept-desktop-empty", title="新对话")
     owned_chat_sessions.setdefault(principal, set()).add(empty_sid)
+
+    ordinary_sid = hermes_proto.ensure_session("accept-desktop-ordinary", title="日常对话")
+    owned_chat_sessions.setdefault(principal, set()).add(ordinary_sid)
+    with hermes_proto.lock:
+        ord_rid = f"run-{secrets.token_hex(5)}"
+        ord_mid = f"user-{ord_rid}"
+        hermes_proto.messages.setdefault(ordinary_sid, []).append(
+            {
+                "id": ord_mid,
+                "session_id": ordinary_sid,
+                "role": "user",
+                "content": "请把今天要核对的两份文档要点先理清楚。",
+                "native_message_identity": {
+                    "origin_session_id": ordinary_sid,
+                    "session_id": ordinary_sid,
+                    "run_id": ord_rid,
+                    "stream_message_id": ord_mid,
+                    "message_id": ord_mid,
+                    "role": "user",
+                    "native_identity": "verified",
+                    "run_status": "completed",
+                },
+            }
+        )
+    hermes_proto.seed_verified_assistant_message(
+        ordinary_sid,
+        "好的，已经按重点整理好了：\n1. 先确认左栏导航与置顶/最近从顶部自然排列。\n2. 中央阅读列与输入框左右边界对齐在 700pt 以内，助手回复保持无外框连续排版。",
+    )
 
     live_sid = hermes_proto.ensure_session("accept-desktop-main", title="Mimi Desktop Session")
     owned_chat_sessions.setdefault(principal, set()).add(live_sid)
@@ -1045,6 +1078,7 @@ def _start_real_backend(
         "cookie_name": cookie_name,
         "session_cookie": session_cookie,
         "session_id": live_sid,
+        "ordinary_session_id": ordinary_sid,
         "empty_session_id": empty_sid,
         "genui": genui_result,
         "connections_probe_status": st_conn,
@@ -1195,6 +1229,8 @@ def run_desktop_acceptance(
         "telemetry_present": telemetry_path.is_file() and bool(telemetry),
         "native_apis": telemetry.get("native_apis") or {},
         "geometry_measurements": geom_eval,
+        "independent_collapse_check": telemetry.get("independent_collapse_check") or {},
+        "r2_compliance": telemetry.get("r2_compliance") or {},
         "appearance_variants": telemetry.get("appearance_variants") or {},
         "accessibility": telemetry.get("accessibility") or {},
         "live_backend": {

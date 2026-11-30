@@ -405,6 +405,7 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'deploy/hermes/privacy_gateway/__init__.py',
     'deploy/hermes/privacy_gateway/adapters.py',
     'deploy/hermes/privacy_gateway/gateway.py',
+    'deploy/hermes/privacy_gateway/persistent_vault.py',
     'deploy/hermes/privacy_gateway/seam01.py',
     'deploy/hermes/plugins/mimi_capabilities/plugin.yaml',
     'deploy/hermes/plugins/mimi_capabilities/policy.py',

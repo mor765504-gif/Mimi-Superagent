@@ -585,6 +585,127 @@ body {
   }
 }
 
+/* macOS desktop restoration — existing layout owner.
+ * Confirmed DESKTOP F05/F06/F08/S02/S04/B02, one center panel, assistant unframed.
+ * Width algorithm, insets and breakpoint are reversible candidate CSS px, not frozen native pt.
+ * MACD native verification remains separate. Other hosts unchanged. */
+:root[data-mimi-platform="macos-desktop"] {
+  --desktop-reading-max: 700px;
+  --desktop-reading-inset: 24px;
+  --desktop-body-size: .875rem;
+  --desktop-body-leading: 1.5;
+}
+@media (min-width: 761px) {
+  :root[data-mimi-platform="macos-desktop"] {
+    --roster: clamp(180px, 16.111111vw, 310px);
+    --today: clamp(220px, 20.138889vw, 376px);
+    --gap: 14px;
+  }
+  :root[data-mimi-platform="macos-desktop"] .app.org-mode {
+    --roster: inherit;
+    --today: inherit;
+  }
+  :root[data-mimi-platform="macos-desktop"] .app:not(.org-mode) > .sheet > .scroll > .thread,
+  :root[data-mimi-platform="macos-desktop"] .app:not(.org-mode) > .sheet > .composer {
+    width: min(var(--desktop-reading-max), calc(100% - var(--desktop-reading-inset) - var(--desktop-reading-inset)));
+    max-width: var(--desktop-reading-max);
+    margin-inline: auto;
+    padding-inline: 0;
+    box-sizing: border-box;
+  }
+  :root[data-mimi-platform="macos-desktop"] .app:not(.org-mode) > .sheet > .composer > .comp {
+    width: 100%;
+    max-width: 100%;
+    margin-inline: 0;
+  }
+  :root[data-mimi-platform="macos-desktop"] .app:not(.org-mode) .thread,
+  :root[data-mimi-platform="macos-desktop"] .app:not(.org-mode) .thread :is(.bub,.mine,.gu,.gu-text) {
+    font-family: var(--f-sys);
+    font-size: var(--desktop-body-size);
+    line-height: var(--desktop-body-leading);
+  }
+  :root[data-mimi-platform="macos-desktop"] .app:not(.org-mode) .thread .grp {
+    width: 100%;
+    min-width: 0;
+  }
+  :root[data-mimi-platform="macos-desktop"] .app:not(.org-mode) .thread .bub:not(.guard):not(.approval-card) {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+  }
+  :root[data-mimi-platform="macos-desktop"] .app > .roster > .agents {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: stretch;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  :root[data-mimi-platform="macos-desktop"] .app > .roster > .agents > * {
+    flex: 0 0 auto;
+    margin-block-start: 0;
+  }
+  :root[data-mimi-platform="macos-desktop"] .app > .roster .rs-layer-primary :is(.rs-tile,.rs-nav) {
+    position: relative;
+    min-height: 34px;
+    height: 34px;
+  }
+  :root[data-mimi-platform="macos-desktop"] .app > .roster .rs-layer-primary :is(.rs-tile,.rs-nav)[aria-current="true"] {
+    background: transparent;
+    border-color: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  :root[data-mimi-platform="macos-desktop"] .app > .roster .rs-layer-primary :is(.rs-tile,.rs-nav)[aria-current="true"]::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    top: 25%;
+    bottom: 25%;
+    width: 2px; /* candidate, not user frozen */
+    border-radius: 1px;
+    background: var(--accent);
+    pointer-events: none;
+  }
+  :root[data-mimi-platform="macos-desktop"] .app > .today > .today-in {
+    justify-content: flex-start;
+    min-height: 0;
+  }
+  :root[data-mimi-platform="macos-desktop"] .app > .today > .today-in > .t-body:not([hidden]) {
+    display: block;
+    align-content: start;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  :root[data-mimi-platform="macos-desktop"] .app > .today #p-body :is([data-workshop-u18],.lanes) {
+    margin-block-start: 0;
+  }
+}
+@media (min-width: 1181px) {
+  :root[data-mimi-platform="macos-desktop"] .app {
+    column-gap: 0;
+    padding-inline: 0;
+    padding-block: var(--gap);
+  }
+  :root[data-mimi-platform="macos-desktop"] .app > .roster {
+    padding-inline-end: var(--gap);
+  }
+  :root[data-mimi-platform="macos-desktop"] .app > .today {
+    padding-inline: var(--gap);
+  }
+  :root[data-mimi-platform="macos-desktop"] .app:is(.calm,.no-panel,[data-backstage-empty="true"]:not(.today-open)) > .sheet {
+    margin-inline-end: var(--gap);
+  }
+  :root[data-mimi-platform="macos-desktop"] .app.no-roster > .sheet {
+    margin-inline-start: var(--gap);
+  }
+}
+
 /* 3. Left Sidebar: Brand Header + Docked Hairline Info Trigger, Frameless Smart Nav & Channels */
 .roster {
   padding: 10px 10px 0 14px;
@@ -4701,16 +4822,17 @@ summary:focus-visible,
     font-family: var(--f-sys);
     font-size: 14px;
     line-height: 21px;
-    padding: 9px 6px;
+    min-height: 21px;
+    padding: 8px 0;
   }
 
-  /* F06, F07, F08: 700pt reading column + aligned continuous capsule composer */
+  /* R2: 700pt reading column + aligned continuous capsule composer (0px edge diff) */
   .scroll > .thread,
   .composer {
+    width: min(700px, calc(100% - 48px));
     max-width: 700px;
-    width: 100%;
     margin-inline: auto;
-    padding-inline: 24px;
+    padding-inline: 0;
     box-sizing: border-box;
   }
 
@@ -4722,24 +4844,18 @@ summary:focus-visible,
   .composer .comp {
     max-width: 100%;
     width: 100%;
+    margin-inline: 0;
+    box-sizing: border-box;
   }
 
-  .comp-tools {
-    display: inline-flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 2px;
-    flex-shrink: 0;
+  .comp {
+    min-height: 48px;
+    padding: 5px 7px 5px 12px;
+    gap: 9px;
+    align-items: flex-end;
   }
 
-  .comp-tools .comp-tool {
-    width: 32px;
-    height: 32px;
-    padding: 0;
-    flex-shrink: 0;
-  }
-
-  /* F11: User bubble preserved; assistant prose rendered unframed on desktop */
+  /* F11 & R2 GenUI content-first: User bubble preserved; assistant prose & GenUI wrapper unframed on desktop */
   .bub:not(.gu-bub):not(.approval-card):not(.guard):not(.working) {
     background: transparent;
     border: 0;
@@ -4758,6 +4874,15 @@ summary:focus-visible,
     max-width: 100%;
   }
 
+  .bub.gu-bub:not(.approval-card):not(.guard):not(.working) {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    border-radius: 0;
+    padding: 4px 0;
+    max-width: 100%;
+  }
+
   :root[data-theme="dark"] .bub:not(.gu-bub):not(.approval-card):not(.guard):not(.working) {
     background: transparent;
     border-color: transparent;
@@ -4765,6 +4890,12 @@ summary:focus-visible,
   }
 
   :root[data-theme="dark"] .bub.gu-bub:not(:has(.gu-card, .gu-commerce-card, .gu-app, .gu-bars, .gu-table, .gu-tw, .gu-gallery, [data-genui-surface="card"], table, iframe)):not(.approval-card):not(.guard):not(.working) {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  :root[data-theme="dark"] .bub.gu-bub:not(.approval-card):not(.guard):not(.working) {
     background: transparent;
     border-color: transparent;
     box-shadow: none;
@@ -4778,7 +4909,7 @@ summary:focus-visible,
     border-top-left-radius: 0;
   }
 
-  /* F02 & Spatial Contract: Single floating frosted center .sheet; recessed .roster */
+  /* F02 & R2 Spatial Contract: Single floating frosted center .sheet (32px radius, 60px header); recessed .roster */
   .app > .sheet {
     border-radius: 32px;
     background: var(--sheet);
@@ -4786,6 +4917,12 @@ summary:focus-visible,
     -webkit-backdrop-filter: blur(22px) saturate(145%);
     border: 1px solid var(--glass-edge);
     box-shadow: var(--glass-hi), var(--glass-shadow);
+  }
+
+  .app > .sheet > .head {
+    min-height: 60px;
+    height: 60px;
+    box-sizing: border-box;
   }
 
   /* F04: Right-grouped toolbar alignment inside floating header */
@@ -4800,6 +4937,60 @@ summary:focus-visible,
     box-shadow: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+
+  /* R2: Top-down flow in left sidebar & right backstage */
+  .app > .roster > .agents {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: stretch;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .app > .roster > .agents > * {
+    flex: 0 0 auto;
+    margin-block-start: 0;
+  }
+
+  .app > .today > .today-in {
+    justify-content: flex-start;
+    min-height: 0;
+  }
+
+  .app > .today > .today-in > .t-body:not([hidden]) {
+    display: block;
+    align-content: start;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  /* R2: 6-stage lane metrics on desktop */
+  .app > .today .lane {
+    min-height: 65px;
+    grid-template-columns: 20px 1fr;
+    grid-template-rows: auto auto 17px;
+    box-sizing: border-box;
+  }
+
+  .app > .today .lane .fork {
+    width: 20px;
+    height: 17px;
+  }
+
+  .app > .today .lane .trk {
+    height: 17px;
+  }
+
+  .app > .today .lane .nd {
+    width: 6px;
+    height: 6px;
+  }
+
+  .app > .today .lane .nd.ok {
+    width: 10px;
+    height: 10px;
   }
 
   /* S09: Complete sidebar collapse (--roster: 0px, zero narrow icon rail) */
@@ -4870,21 +5061,22 @@ summary:focus-visible,
   }
 }
 
-/* Wide Desktop Reference Proportions (~16% / 64% / 20%, S02: 232pt, B02: 290pt) */
+/* Wide Desktop Reference Proportions (R2 TARGET: 232px / 918px / 290px at 1440px) */
 @media (min-width: 1024px) and (pointer: fine) {
   :root,
   .app,
   .app.org-mode {
-    --roster: clamp(204px, 16vw, 232px);
-    --today: clamp(248px, 20vw, 290px);
+    --roster: clamp(180px, 16.111111vw, 310px);
+    --today: clamp(220px, 20.138889vw, 376px);
     --gap: 14px;
   }
 
   .scroll > .thread,
   .composer {
+    width: min(700px, calc(100% - 48px));
     max-width: 700px;
-    width: 100%;
     margin-inline: auto;
+    padding-inline: 0;
   }
 }
 
@@ -4892,8 +5084,8 @@ summary:focus-visible,
   :root,
   .app,
   .app.org-mode {
-    --roster: clamp(204px, 16vw, 232px);
-    --today: clamp(248px, 20vw, 290px);
+    --roster: clamp(180px, 16.111111vw, 310px);
+    --today: clamp(220px, 20.138889vw, 376px);
     --gap: 14px;
   }
 
@@ -4917,7 +5109,8 @@ summary:focus-visible,
   }
 
   .app > .today > .today-in {
-    width: var(--today);
+    width: 100%;
+    max-width: var(--today);
     min-width: 0;
     border-radius: 0;
     border: 0;
@@ -4927,7 +5120,7 @@ summary:focus-visible,
     -webkit-backdrop-filter: none;
   }
 
-  /* B03 & S09: Collapse empty/hidden backstage & fully hidden sidebar */
+  /* B03 & S09: Collapse empty/hidden backstage & fully hidden sidebar independently */
   .app.calm,
   .app.no-panel,
   .app[data-backstage-empty="true"]:not(.today-open) {
@@ -4949,6 +5142,8 @@ summary:focus-visible,
   .app[data-backstage-empty="true"]:not(.today-open) > .today {
     visibility: hidden;
     overflow: hidden;
+    padding: 0;
+    width: 0;
   }
 
   .app > .today #t-close {
@@ -4956,8 +5151,63 @@ summary:focus-visible,
   }
 }
 
-/* S04, S05, S08: Desktop Sidebar 34pt Density, Left Indicator Line & Hover/Focus Secondary Info */
+/* R2 wide desktop (>= 1025px) composer 30px button geometry while preserving <= 1024px 44px touch targets */
+@media (min-width: 1025px) {
+  .comp .add,
+  .comp .round,
+  .comp .round.send,
+  .comp .round.stop-gen {
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
+    margin-block: 4px;
+  }
+}
+
+/* S04, S05, S08 & R2 Composer/Popover Desktop Geometry */
 @media (min-width: 761px) and (pointer: fine), (min-width: 1025px) {
+  .app > .roster .rs-layer-primary :is(.rs-tile, .rs-nav) {
+    min-height: 34px;
+    height: 34px;
+  }
+
+  .menu {
+    width: 244px;
+    min-width: 244px;
+    padding: 7px;
+    border-radius: 20px;
+    box-sizing: border-box;
+  }
+
+  .menu:has([data-link-preview-scroll]) {
+    width: auto;
+    max-width: calc(100vw - 24px);
+  }
+
+  .menu h6 {
+    margin: 6px 10px 4px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+
+  .menu button:not(.menu-mode-pill),
+  .menu [role="menuitem"]:not(.menu-mode-pill) {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 10px;
+    gap: 10px;
+    border-radius: 12px;
+    font-size: 13.5px;
+    font-weight: 500;
+  }
+
+  .menu button:not(.menu-mode-pill) .ico,
+  .menu [role="menuitem"]:not(.menu-mode-pill) .ico {
+    width: 16px;
+    height: 16px;
+  }
   .app > .roster :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub),
   .app > .roster[data-variant="B"] :is(.rs-tile, .rs-nav, .rs-chat, .rs-dept, .rs-sub) {
     min-height: 34px;
@@ -5059,27 +5309,34 @@ summary:focus-visible,
 
 :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .scroll > .thread,
 :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .composer {
+  width: min(700px, calc(100% - 48px));
   max-width: 700px;
-  width: 100%;
   margin-inline: auto;
+  padding-inline: 0;
+  box-sizing: border-box;
 }
 
-/* T04 Visual Refinement Pass: Inline composer tools, desktop clearance, sidebar nav row, non-wrapping pills & mobile toast */
-.comp-tools {
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
+/* R2 2-Button Composer Enforcement, Mutual Exclusion (Send vs Stop) & First-Release ASR Deferral */
+.comp-tools,
+.comp .comp-tool,
+.comp [data-act="mic"],
+.comp .round.recb,
+.comp .rec {
+  display: none !important;
 }
 
-.comp-tools .comp-tool {
-  width: 32px;
-  height: 32px;
-  min-width: 28px;
-  min-height: 28px;
-  padding: 0;
-  flex-shrink: 0;
+.comp .round.send {
+  display: flex;
+}
+
+.comp[data-run-phase="running"] .round.send,
+.comp[data-run-phase="stopping"] .round.send,
+.comp:has(.round.stop-gen:not([hidden])) .round.send {
+  display: none;
+}
+
+.comp .round.stop-gen:not([hidden]) {
+  display: flex;
 }
 
 .rs-nav-row {

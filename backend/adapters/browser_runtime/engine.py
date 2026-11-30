@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 from urllib.parse import urlsplit
 
+from .selkies_stream import PointerTelemetryTracker
+
 EGOLITE_APP_NAME = 'ego_lite'
 EGOLITE_BUNDLE_ID = 'com.citrolabs.ego.lite'
 DEFAULT_EGOLITE_APP_PATH = Path('/Applications/ego lite.app')
@@ -629,6 +631,20 @@ class BrowserEngine:
         self.headless = bool(headless)
         self.executable = executable
         self._downloads: list[dict[str, Any]] = []
+        self._scene_generation = 1
+        self._window_generation = 1
+        self._pointer = PointerTelemetryTracker(
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+
+    @property
+    def scene_generation(self) -> int:
+        return self._scene_generation
+
+    @property
+    def window_generation(self) -> int:
+        return self._window_generation
 
     @property
     def environment_id(self) -> str | None:
@@ -951,21 +967,138 @@ class BrowserEngine:
         if self._closing or self._closed:
             raise RuntimeError('browser session closed')
 
+    @staticmethod
+    def _validate_xy(x, y):
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in (x, y)):
+            raise ValueError('invalid coordinates')
+        return float(x), float(y)
+
     async def navigate(self, url):
         self._require_open()
         if not isinstance(url, str) or not url:
             raise ValueError('invalid URL')
         await self._page.goto(url, wait_until='load')
+        self._scene_generation += 1
+        self._window_generation += 1
+        self._pointer.sync_generations(
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
 
     async def screenshot(self):
         self._require_open()
         return await self._page.screenshot(type='png')
 
-    async def click(self, x, y):
+    async def move(self, x, y, *, action_id: str | None = None):
         self._require_open()
-        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in (x, y)):
-            raise ValueError('invalid coordinates')
-        await self._page.mouse.click(x, y)
+        nx, ny = self._validate_xy(x, y)
+        await self._page.mouse.move(nx, ny)
+        self._scene_generation += 1
+        self._pointer.record(
+            'drag_move' if self._pointer.button_down else 'move',
+            nx,
+            ny,
+            button_down=self._pointer.button_down,
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+
+    async def mouse_down(self, x, y, *, button: str = 'left', action_id: str | None = None):
+        self._require_open()
+        nx, ny = self._validate_xy(x, y)
+        await self._page.mouse.move(nx, ny)
+        await self._page.mouse.down(button=button)
+        self._scene_generation += 1
+        self._pointer.record(
+            'drag_start',
+            nx,
+            ny,
+            button_down=True,
+            drag_origin={'x': nx, 'y': ny},
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+
+    async def mouse_up(self, x, y, *, button: str = 'left', action_id: str | None = None):
+        self._require_open()
+        nx, ny = self._validate_xy(x, y)
+        await self._page.mouse.move(nx, ny)
+        await self._page.mouse.up(button=button)
+        self._scene_generation += 1
+        self._pointer.record(
+            'drag_end',
+            nx,
+            ny,
+            button_down=False,
+            drag_origin=None,
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+
+    async def drag(self, x1, y1, x2, y2, *, action_id: str | None = None):
+        self._require_open()
+        sx, sy = self._validate_xy(x1, y1)
+        ex, ey = self._validate_xy(x2, y2)
+        await self._page.mouse.move(sx, sy)
+        await self._page.mouse.down()
+        await self._page.mouse.move((sx + ex) / 2.0, (sy + ey) / 2.0)
+        await self._page.mouse.move(ex, ey)
+        await self._page.mouse.up()
+        self._scene_generation += 1
+        self._pointer.record(
+            'drag_start',
+            sx,
+            sy,
+            button_down=True,
+            drag_origin={'x': sx, 'y': sy},
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+        self._pointer.record(
+            'drag_end',
+            ex,
+            ey,
+            button_down=False,
+            drag_origin={'x': sx, 'y': sy},
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+
+    async def click(self, x, y, *, action_id: str | None = None):
+        self._require_open()
+        nx, ny = self._validate_xy(x, y)
+        await self._page.mouse.click(nx, ny)
+        self._scene_generation += 1
+        self._pointer.record(
+            'click',
+            nx,
+            ny,
+            button_down=False,
+            drag_origin=None,
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+
+    def mark_pointer_stationary(self) -> dict[str, Any]:
+        return self._pointer.mark_stationary(
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
+
+    def pointer_state(self) -> dict[str, Any]:
+        return self._pointer.snapshot()
 
     async def key(self, key):
         self._require_open()
@@ -1075,6 +1208,12 @@ class BrowserEngine:
         # Fence effects immediately, but retain ownership until each awaited
         # cleanup confirms completion. No detached cleanup outlives the caller.
         self._closing = True
+        self._pointer.mark_paused(
+            reason_state='disconnected',
+            clear_confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
         async with self._close_lock:
             errors = []
             for attribute, method in (('_context', 'close'), ('_browser', 'close'), ('_playwright', 'stop')):

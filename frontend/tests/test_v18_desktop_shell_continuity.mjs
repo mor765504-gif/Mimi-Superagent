@@ -624,17 +624,30 @@ test('1. Desktop Sidebar 4-Nav (S03/S07/S10), Zero Feature Loss, Pinned/Recent S
       assert.ok(s2Btn.querySelector('.rs-secondary')?.textContent, 'Secondary info exposed for hover & focus');
       assert.ok(s2Btn.querySelector('.rs-time')?.textContent, 'Time exposed for hover & focus');
 
-      // F09 Compact inline composer tools
+      // R2 2-Button Composer (no permanent .comp-tool buttons, no mic; entries moved into + popover)
       const comp = env.document.getElementById('comp');
-      for (const sel of ['[data-act="mention-menu"]', '[data-act="pick-file"]', '[data-act="pick-img"]', '[data-act="desktop-helper-mode"]', '[data-act="mic"]', '.round.send', '.round.stop-gen']) {
-        assert.ok(comp.querySelector(sel), `Composer includes inline tool ${sel}`);
-      }
-      const protoSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'web/shell/prototype.js'), 'utf8');
-      assert.match(protoSrc, /syncComposerInlineTools/);
-      assert.match(protoSrc, /data-act="pick-file"/);
-      assert.match(protoSrc, /data-act="pick-img"/);
-      assert.match(protoSrc, /data-act="desktop-helper-mode"/);
-      assert.match(protoSrc, /data-act="mic"/);
+      assert.ok(comp.querySelector('[data-act="mention-menu"]'), 'Composer includes + add button');
+      assert.ok(comp.querySelector('.round.send'), 'Composer includes send button');
+      assert.ok(comp.querySelector('.round.stop-gen'), 'Composer includes stop-gen button');
+      assert.equal(comp.querySelectorAll('.comp-tool').length, 0, 'Composer must not render permanent .comp-tool buttons');
+      assert.equal(comp.querySelector('[data-act="mic"]'), null, 'Composer must not render mic button');
+
+      // Clicking + button opens R2 2-group popover without mic entry
+      const addBtn = comp.querySelector('[data-act="mention-menu"]');
+      addBtn.click();
+      await flush();
+      assert.equal(menu.classList.contains('open'), true);
+      assert.ok(menu.querySelector('[data-menu-group="content"] [data-act="pick-file"]'));
+      assert.ok(menu.querySelector('[data-menu-group="content"] [data-act="pick-img"]'));
+      assert.ok(menu.querySelector('[data-menu-group="tools"] [data-open-capabilities]'));
+      assert.ok(menu.querySelector('[data-menu-group="tools"] [data-act="desktop-helper-mode"]'));
+      assert.equal(menu.querySelector('[data-act="mic"]'), null, '+ popover must not include mic entry');
+
+      // First-release ASR deferral guard
+      assert.equal(api.get('FIRST_RELEASE_ASR_DEFERRED'), true);
+      const recRes = await api.action('mic', {});
+      assert.deepEqual(recRes, { ok: false, status: 'DEFERRED_BY_USER' });
+      assert.equal(comp.classList.contains('recording'), false);
     } finally {
       api.dispose();
     }

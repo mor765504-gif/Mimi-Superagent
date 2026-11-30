@@ -460,10 +460,73 @@ def _int_or_none(value) -> int | None:
     return None
 
 
-def _http_model_caller(payload: dict, provider_cfg: dict) -> dict:
+SUPPORTED_PRIVACY_TRANSPORTS = frozenset({
+    'http_json',
+    'openai_chat_completions',
+    'openai_responses',
+    'codex_responses',
+    'anthropic_messages',
+    'auxiliary_json',
+})
+
+UNSUPPORTED_PRIVACY_TRANSPORTS = frozenset({
+    'external_oar_agent',
+    'third_party_site',
+    'opaque_cli_pty',
+    'raw_binary_transport',
+})
+
+MODEL_REQUEST_ENTRYPOINTS = (
+    {'id': 'primary_t0_turn', 'surface': 'StandaloneChatRuntime.run_turn', 'transport': 'openai_chat_completions', 'protected': True},
+    {'id': 'codex_responses_turn', 'surface': 'StandaloneChatRuntime.run_codex_turn', 'transport': 'codex_responses', 'protected': True},
+    {'id': 'auxiliary_title', 'surface': 'StandaloneChatRuntime.run_auxiliary_call(title)', 'transport': 'auxiliary_json', 'protected': True},
+    {'id': 'auxiliary_compaction', 'surface': 'StandaloneChatRuntime.run_auxiliary_call(compaction)', 'transport': 'auxiliary_json', 'protected': True},
+    {'id': 'auxiliary_moa', 'surface': 'StandaloneChatRuntime.run_auxiliary_call(moa)', 'transport': 'auxiliary_json', 'protected': True},
+    {'id': 'http_model_caller', 'surface': '_http_model_caller', 'transport': 'http_json', 'protected': True},
+    {'id': 'external_oar_agent', 'surface': 'external_oar_internal_reasoning', 'transport': 'external_oar_agent', 'protected': False},
+    {'id': 'third_party_site', 'surface': 'third_party_site_requests', 'transport': 'third_party_site', 'protected': False},
+)
+
+
+def _privacy_refusal_cls():
+    try:
+        from deploy.hermes.privacy_gateway.gateway import PrivacyRefusal
+        return PrivacyRefusal
+    except Exception:
+        return ValueError
+
+
+def _is_passthrough_hook(hook) -> bool:
+    return hook is None or isinstance(hook, PassthroughPrivacyHook) or bool(getattr(hook, 'is_passthrough', False))
+
+
+def _http_model_caller(
+    payload: dict,
+    provider_cfg: dict,
+    *,
+    privacy_hook=None,
+    scope: dict | None = None,
+    privacy_mode: str = 'auto',
+    transport: str = 'openai_chat_completions',
+) -> dict:
     """Call OpenAI-compatible chat/completions endpoint using resolved provider config."""
+    refusal_cls = _privacy_refusal_cls()
+    if transport not in SUPPORTED_PRIVACY_TRANSPORTS:
+        raise refusal_cls(f'unsupported_transport_for_privacy_mode:{transport}')
+    if privacy_mode == 'required' and _is_passthrough_hook(privacy_hook):
+        raise refusal_cls('passthrough_forbidden_in_required_privacy_mode')
+    wire_payload = payload
+    if privacy_hook is not None and not _is_passthrough_hook(privacy_hook):
+        if scope is None:
+            raise refusal_cls('privacy_scope_required_for_http_egress')
+        if hasattr(privacy_hook, 'prepare_request'):
+            wire_payload, body, _ctx = privacy_hook.prepare_request(payload, scope=scope, transport=transport)
+        else:
+            wire_payload, _ctx = privacy_hook.redact_request(payload, scope=scope)
+            body = json.dumps(wire_payload, ensure_ascii=False).encode('utf-8')
+    else:
+        body = json.dumps(wire_payload, ensure_ascii=False).encode('utf-8')
     url = provider_cfg['base_url'].rstrip('/') + '/chat/completions'
-    body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
     headers = {
         'Content-Type': 'application/json',
         'Authorization': f"Bearer {provider_cfg['api_key']}",
@@ -550,15 +613,24 @@ def _default_core_tool_defs(state_root: Path | None) -> list[dict]:
         return []
 
 
-def _default_privacy_hook(*, privacy_mode: str = 'auto', authority_check=None, env: dict | None = None):
+def _default_privacy_hook(
+    *,
+    privacy_mode: str = 'auto',
+    authority_check=None,
+    env: dict | None = None,
+    vault_dir: Path | str | None = None,
+):
     """Attach the real W05 SEAM-01 gateway when requested or provisioned; never bypass on explicit demand."""
+    env_map = env if env is not None else os.environ
+    raw_flag = str(env_map.get('MIMI_PRIVACY_GATEWAY', '')).strip().lower()
+    env_required = raw_flag in ('1', 'true', 'yes', 'required')
     if privacy_mode == 'passthrough':
+        if env_required:
+            raise ValueError('passthrough_forbidden_in_required_privacy_mode')
         return PassthroughPrivacyHook()
     if privacy_mode not in ('auto', 'required'):
         raise ValueError(f'unsupported_privacy_mode:{privacy_mode}')
-    env_map = env if env is not None else os.environ
-    raw_flag = str(env_map.get('MIMI_PRIVACY_GATEWAY', '')).strip().lower()
-    required = privacy_mode == 'required' or raw_flag in ('1', 'true', 'yes', 'required')
+    required = privacy_mode == 'required' or env_required
     if not required and raw_flag in ('0', 'false', 'no', 'passthrough'):
         return PassthroughPrivacyHook()
     has_engines = (
@@ -567,7 +639,10 @@ def _default_privacy_hook(*, privacy_mode: str = 'auto', authority_check=None, e
     )
     if required or has_engines:
         from deploy.hermes.privacy_gateway import build_seam01_hook
-        return build_seam01_hook(default_authority_check=authority_check)
+        hook_kwargs = {'default_authority_check': authority_check}
+        if vault_dir is not None:
+            hook_kwargs['vault_dir'] = vault_dir
+        return build_seam01_hook(**hook_kwargs)
     return PassthroughPrivacyHook()
 
 
@@ -1312,11 +1387,20 @@ class StandaloneChatRuntime:
             node_registry=node_registry,
             env=env,
         )
+        env_map = env if env is not None else os.environ
+        raw_flag = str(env_map.get('MIMI_PRIVACY_GATEWAY', '')).strip().lower()
+        effective_mode = 'required' if (privacy_mode == 'required' or raw_flag in ('1', 'true', 'yes', 'required')) else privacy_mode
+        if effective_mode not in ('auto', 'required', 'passthrough'):
+            raise ValueError(f'unsupported_privacy_mode:{effective_mode}')
+        self.privacy_mode = effective_mode
         self.privacy_hook = (
             privacy_hook
             if privacy_hook is not None
-            else _default_privacy_hook(privacy_mode=privacy_mode, authority_check=authority_check, env=env)
+            else _default_privacy_hook(privacy_mode=effective_mode, authority_check=authority_check, env=env)
         )
+        if self.privacy_mode == 'required':
+            if _is_passthrough_hook(self.privacy_hook) or not hasattr(self.privacy_hook, 'gateway_coverage'):
+                raise ValueError('passthrough_forbidden_in_required_privacy_mode')
         self.event_emitter = event_emitter
         self.metering_service = metering_service
         env_map = env if env is not None else os.environ
@@ -1477,8 +1561,128 @@ class StandaloneChatRuntime:
         if self.store is not None:
             self.store.save(self.session)
 
-    def run_turn(self, user_text: str, *, max_tool_rounds: int = 8) -> dict:
+    def _assert_privacy_ready(self, transport: str) -> None:
+        refusal_cls = _privacy_refusal_cls()
+        if self.privacy_mode == 'required':
+            if _is_passthrough_hook(self.privacy_hook) or not hasattr(self.privacy_hook, 'gateway_coverage'):
+                raise refusal_cls('passthrough_forbidden_in_required_privacy_mode')
+        if (self.privacy_mode == 'required' or not _is_passthrough_hook(self.privacy_hook)) and transport not in SUPPORTED_PRIVACY_TRANSPORTS:
+            raise refusal_cls(f'unsupported_transport_for_privacy_mode:{transport}')
+
+    def _prepare_wire_payload(self, outbound_payload: dict, *, scope: dict, transport: str) -> tuple[dict, bytes | None, Any]:
+        self._assert_privacy_ready(transport)
+        if hasattr(self.privacy_hook, 'prepare_request') and not _is_passthrough_hook(self.privacy_hook):
+            return self.privacy_hook.prepare_request(outbound_payload, scope=scope, transport=transport)
+        redacted_payload, ctx = self.privacy_hook.redact_request(outbound_payload, scope=scope)
+        return redacted_payload, None, ctx
+
+    def _call_model_with_retry(
+        self,
+        outbound_payload: dict,
+        *,
+        scope: dict,
+        transport: str,
+        max_retries: int = 0,
+    ) -> tuple[dict, Any, dict, str, str, str]:
+        last_exc: Exception | None = None
+        for _attempt in range(max(1, int(max_retries) + 1)):
+            attempt_id = f'att-{uuid.uuid4().hex[:12]}'
+            request_id = f'req-{uuid.uuid4().hex[:12]}'
+            idempotency_key = f"{self.session['session_id']}:{scope.get('lineage', 'turn')}:{_attempt}"
+            redacted_payload, _wire_bytes, ctx = self._prepare_wire_payload(
+                outbound_payload,
+                scope=scope,
+                transport=transport,
+            )
+            try:
+                raw_response = self.model_caller(redacted_payload, self.provider_cfg)
+                return raw_response, ctx, redacted_payload, attempt_id, request_id, idempotency_key
+            except Exception as exc:
+                self._emit_usage(
+                    attempt_id=attempt_id,
+                    request_id=request_id,
+                    idempotency_key=idempotency_key,
+                    observed_model=None,
+                    raw_usage=None,
+                    status='failed',
+                )
+                last_exc = exc
+        assert last_exc is not None
+        raise last_exc
+
+    def run_auxiliary_call(
+        self,
+        kind: str,
+        payload: dict,
+        *,
+        transport: str = 'auxiliary_json',
+        max_retries: int = 0,
+    ) -> dict:
+        """Execute an auxiliary model request (title/compaction/MoA/summarization) through SEAM-01."""
+        if not isinstance(kind, str) or not kind.strip():
+            raise ValueError('auxiliary_kind_required')
+        if not isinstance(payload, dict):
+            raise ValueError('auxiliary_payload_must_be_object')
+        run_id = f'aux-{kind.strip()}-{uuid.uuid4().hex[:8]}'
+        self.session['state_revision'] += 1
+        scope = {
+            'principal': 'owner',
+            'profile': 'default',
+            'account': self.session['session_id'],
+            'lineage': run_id,
+            'auth_generation': str(self.session['state_revision']),
+        }
+        outbound_payload = dict(payload)
+        outbound_payload.setdefault('model', self.provider_cfg['model'])
+        outbound_payload.setdefault('subsystem', f'auxiliary:{kind.strip()}')
+        raw_response, ctx, _redacted, attempt_id, request_id, idempotency_key = self._call_model_with_retry(
+            outbound_payload,
+            scope=scope,
+            transport=transport,
+            max_retries=max_retries,
+        )
+        raw_text, _tool_calls, observed_model, raw_usage = _extract_choice(raw_response)
+        self._emit_usage(
+            attempt_id=attempt_id,
+            request_id=request_id,
+            idempotency_key=idempotency_key,
+            observed_model=observed_model,
+            raw_usage=raw_usage,
+            status='ok',
+        )
+        restored_text = self.privacy_hook.restore_response(raw_text, ctx) if raw_text else ''
+        if not isinstance(restored_text, str):
+            restored_text = str(restored_text.get('content', '') if isinstance(restored_text, dict) else restored_text)
+        return {
+            'status': 'ok',
+            'kind': kind.strip(),
+            'text': restored_text,
+            'raw_redacted_text': raw_text,
+            'session_id': self.session['session_id'],
+            'state_revision': self.session['state_revision'],
+        }
+
+    def run_codex_turn(self, user_text: str, *, max_tool_rounds: int = 8, max_retries: int = 0) -> dict:
+        """Execute a Codex Responses-transport turn enforced by the same SEAM-01 privacy boundary."""
+        return self.run_turn(
+            user_text,
+            max_tool_rounds=max_tool_rounds,
+            transport='codex_responses',
+            max_retries=max_retries,
+        )
+
+    def run_turn(
+        self,
+        user_text: str,
+        *,
+        max_tool_rounds: int = 8,
+        attachments: list[dict] | None = None,
+        memory_context: list[dict] | None = None,
+        transport: str = 'openai_chat_completions',
+        max_retries: int = 0,
+    ) -> dict:
         """Execute one natural-language user turn with SEAM-01 hooks and tool loop."""
+        self._assert_privacy_ready(transport)
         if self.provider_cfg['billing_mode'] == 'hosted' and self.metering_service is not None:
             self.metering_service.preflight('hosted', self.invite_code)
         run_id = f'run-{uuid.uuid4().hex[:12]}'
@@ -1498,29 +1702,23 @@ class StandaloneChatRuntime:
         observed_sources: list[dict] = []
         try:
             for _round in range(max_tool_rounds):
-                attempt_id = f'att-{uuid.uuid4().hex[:12]}'
-                request_id = f'req-{uuid.uuid4().hex[:12]}'
-                idempotency_key = f"{self.session['session_id']}:{run_id}:{_round}"
                 outbound_payload = {
                     'model': self.provider_cfg['model'],
                     'messages': list(self.session['messages']),
                 }
                 if self.tools:
                     outbound_payload['tools'] = list(self.tools)
+                if attachments:
+                    outbound_payload['attachments'] = list(attachments)
+                if memory_context:
+                    outbound_payload['memory'] = list(memory_context)
 
-                redacted_payload, ctx = self.privacy_hook.redact_request(outbound_payload, scope=scope)
-                try:
-                    raw_response = self.model_caller(redacted_payload, self.provider_cfg)
-                except Exception:
-                    self._emit_usage(
-                        attempt_id=attempt_id,
-                        request_id=request_id,
-                        idempotency_key=idempotency_key,
-                        observed_model=None,
-                        raw_usage=None,
-                        status='failed',
-                    )
-                    raise
+                raw_response, ctx, _redacted_payload, attempt_id, request_id, idempotency_key = self._call_model_with_retry(
+                    outbound_payload,
+                    scope=scope,
+                    transport=transport,
+                    max_retries=max_retries,
+                )
 
                 raw_text, tool_calls, observed_model, raw_usage = _extract_choice(raw_response)
                 self._emit_usage(

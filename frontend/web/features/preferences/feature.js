@@ -13,6 +13,10 @@ export const THEME_MODES = Object.freeze(['system', 'light', 'dark']);
 export const COLOR_THEMES = Object.freeze(['mist-blue', 'quiet-violet']);
 export const PRESENTATION_MODES = Object.freeze(['normal', 'performance']);
 export const PRODUCT_VERSION = '1.8.0 (1800)';
+export const PRIVACY_SCOPE_NOTICE = Object.freeze({
+  zh: '仅保护秘秘自身总控及内部辅助模型出网请求，不接管外部 Agent 或第三方站点，普通 API 脱敏不等同硬件级零访问',
+  en: "Protects only Mimi's own coordinator & internal auxiliary model outbound requests; does not intercept external Agents or third-party sites, and standard API redaction is not hardware-level zero-access.",
+});
 const CONSUMERS = { bili_browse: ['刷站', 'Browsing'], bili_collect: ['收藏', 'Collecting'], bili_follow: ['关注', 'Following'], proactive: ['主动提议', 'Suggestions'] };
 const states = new WeakMap();
 const DISPLAY_KEY = 'ui26.preferences.display.v1';
@@ -66,7 +70,21 @@ function state(ctx) {
       }),
       commercialState: createCommercialState(),
       otaState: createOtaState({ current_version: PRODUCT_VERSION }),
-      enhancementsLoaded: { auth: false, commercial: false, ota: false },
+      privacyState: {
+        loaded: false,
+        pending: false,
+        enabled: false,
+        status: 'unloaded',
+        engine_ready: false,
+        generation: 1,
+        version: 0,
+        revoked: false,
+        revoked_at: null,
+        last_failure: null,
+        unavailableReason: null,
+        error: null,
+      },
+      enhancementsLoaded: { auth: false, commercial: false, ota: false, privacy: false },
       bindings: null,
     });
   }
@@ -164,6 +182,130 @@ function visibleStatusText(ctx) {
   const saved = s.current.version === 0 ? say('默认习惯 v0', 'Default habits v0') : `${say('已保存', 'Saved')} v${s.current.version}`;
   return `${saved} · ${waiting.length ? `${say('等待下次消费者读取', 'Waiting for consumers to read this version')} (${waiting.map(name => say(...CONSUMERS[name])).join(', ')})` : say('消费者已读取此版本', 'Consumers have read this version')}`;
 }
+function escHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[ch]));
+}
+function applyPrivacySnapshot(s, data) {
+  if (!data || typeof data !== 'object' || typeof data.enabled !== 'boolean') {
+    throw new Error('隐私保护状态格式错误');
+  }
+  s.privacyState = {
+    ...s.privacyState,
+    loaded: true,
+    enabled: Boolean(data.enabled),
+    status: String(data.status || (data.enabled ? 'active' : 'disabled')),
+    engine_ready: Boolean(data.engine_ready),
+    generation: Number.isInteger(data.generation) ? data.generation : s.privacyState.generation,
+    version: Number.isInteger(data.version) ? data.version : s.privacyState.version,
+    revoked: Boolean(data.revoked),
+    revoked_at: data.revoked_at || null,
+    last_failure: data.last_failure || null,
+    unavailableReason: null,
+    error: null,
+  };
+}
+async function refreshPrivacyState(ctx) {
+  const s = state(ctx);
+  try {
+    const data = await ctx.http('/api/features/preferences/privacy');
+    applyPrivacySnapshot(s, data);
+  } catch (err) {
+    const status = Number(err?.status || 0);
+    if (status === 404 || status === 501 || status === 503) {
+      s.privacyState.unavailableReason = err?.code || `HTTP_${status}`;
+      s.privacyState.status = 'unavailable';
+      s.privacyState.enabled = false;
+      s.privacyState.last_failure = err?.code || `HTTP_${status}`;
+    } else {
+      s.privacyState.error = err;
+      s.privacyState.last_failure = err?.code || err?.message || 'PRIVACY_READ_FAILED';
+    }
+  }
+  renderSettingsEnhancements(ctx);
+}
+async function togglePrivacyProtection(ctx, targetEnabled) {
+  const s = state(ctx);
+  if (s.privacyState.pending) return;
+  s.privacyState.pending = true;
+  renderSettingsEnhancements(ctx);
+  try {
+    const data = await ctx.http('/api/features/preferences/privacy', {
+      method: 'PATCH',
+      body: { enabled: Boolean(targetEnabled), expected_version: s.privacyState.version },
+    });
+    applyPrivacySnapshot(s, data);
+  } catch (err) {
+    s.privacyState.error = err;
+    s.privacyState.enabled = false;
+    s.privacyState.status = err?.code === 'PRIVACY_ENGINE_UNAVAILABLE' ? 'unavailable' : 'failed';
+    s.privacyState.last_failure = err?.code || err?.message || 'PRIVACY_UPDATE_FAILED';
+    ctx.ui?.toast?.(mapUserError(err, { lang: language(documentOf(ctx)) }));
+  } finally {
+    s.privacyState.pending = false;
+    renderSettingsEnhancements(ctx);
+  }
+}
+async function revokePrivacyScope(ctx) {
+  const s = state(ctx);
+  if (s.privacyState.pending) return;
+  s.privacyState.pending = true;
+  renderSettingsEnhancements(ctx);
+  try {
+    const data = await ctx.http('/api/features/preferences/privacy/revoke', { method: 'POST', body: {} });
+    applyPrivacySnapshot(s, data);
+  } catch (err) {
+    s.privacyState.error = err;
+    s.privacyState.last_failure = err?.code || err?.message || 'PRIVACY_REVOKE_FAILED';
+    ctx.ui?.toast?.(mapUserError(err, { lang: language(documentOf(ctx)) }));
+  } finally {
+    s.privacyState.pending = false;
+    renderSettingsEnhancements(ctx);
+  }
+}
+function privacyStatusLabel(ps, en) {
+  if (ps.pending) return en ? 'Updating…' : '正在更新…';
+  if (ps.status === 'active' && ps.enabled) return en ? `Active (gen ${ps.generation})` : `已开启脱敏保护（代次 ${ps.generation}）`;
+  if (ps.status === 'revoked' || ps.revoked) return en ? `Revoked (gen ${ps.generation})` : `已撤销占位符作用域（代次 ${ps.generation}）`;
+  if (ps.status === 'unavailable' || ps.unavailableReason) return en ? 'Unavailable (fail-closed)' : '保护不可用（已阻断放行）';
+  if (ps.last_failure || ps.status === 'failed') return en ? 'Error / Fail-closed' : '状态异常（未启用保护）';
+  if (!ps.loaded) return en ? 'Not loaded yet' : '未启用 / 待读取';
+  return en ? 'Off (not redacting)' : '未开启保护';
+}
+function renderPrivacyGatewayHTML(ctx, en) {
+  const s = state(ctx);
+  const ps = s.privacyState;
+  const t = (zh, english) => (en ? english : zh);
+  const statusTextVal = privacyStatusLabel(ps, en);
+  const failureDetail = ps.last_failure
+    ? `<p style="margin:0;color:var(--ink-2)" data-v18-privacy-failure>${t('最近状态/失败：', 'Last failure/status: ')}${escHtml(ps.last_failure)}</p>`
+    : '';
+  const revokedDetail = ps.revoked_at
+    ? `<p style="margin:0;color:var(--ink-3)" data-v18-privacy-revoked-at>${t('最近撤销时间：', 'Last revoked: ')}${escHtml(ps.revoked_at)}</p>`
+    : '';
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+      <b style="font-size:13.5px">${t('出网隐私脱敏网关', 'Outbound Privacy Gateway')}</b>
+      <span style="font-size:12px;color:var(--ink-2)" data-v18-privacy-status="${escHtml(ps.status)}">${escHtml(statusTextVal)}</span>
+    </div>
+    <div class="v18-seg-row" role="group" aria-label="${t('出网隐私脱敏保护', 'Outbound privacy gateway protection')}">
+      <button type="button" class="v18-choice-btn" data-v18-act="privacy-toggle" data-value="on" aria-pressed="${String(Boolean(ps.enabled))}" ${ps.pending ? 'disabled' : ''}>${t('开启保护', 'Enable Protection')}</button>
+      <button type="button" class="v18-choice-btn" data-v18-act="privacy-toggle" data-value="off" aria-pressed="${String(!ps.enabled)}" ${ps.pending ? 'disabled' : ''}>${t('关闭保护', 'Disable')}</button>
+    </div>
+    <div style="display:flex;justify-content:flex-end;margin-top:8px">
+      <button type="button" class="v18-choice-btn" data-v18-act="privacy-revoke" ${ps.pending ? 'disabled' : ''}>${t('立即撤销当前占位符凭证', 'Revoke Active Scope')}</button>
+    </div>
+    <div class="v18-notice-box" style="margin:8px 0 0">
+      <p style="margin:0" data-v18-privacy-scope-notice>${en ? PRIVACY_SCOPE_NOTICE.en : PRIVACY_SCOPE_NOTICE.zh}</p>
+      ${failureDetail}
+      ${revokedDetail}
+    </div>`;
+}
 function renderSettingsEnhancements(ctx) {
   const doc = documentOf(ctx);
   const body = doc?.getElementById?.('p-body');
@@ -217,6 +359,8 @@ function renderSettingsEnhancements(ctx) {
         <button type="button" class="v18-choice-btn" data-v18-act="presentation-mode" data-value="performance" aria-pressed="${String(presMode === 'performance')}">${t('性能模式', 'Performance')}</button>
       </div>
     </div>
+    <div class="d-h">${t('隐私与出网边界', 'Privacy & Outbound Boundary')}</div>
+    <div class="v18-settings-group" data-v18-privacy-section>${renderPrivacyGatewayHTML(ctx, en)}</div>
     <div class="d-h">${t('账号与登录', 'Account & Sign-In')}</div>
     <div class="v18-settings-group" data-v18-auth-section>${authHtml}</div>
     <div class="d-h">${t('官方服务、账单与纯净模式', 'Official Service, Billing & Pure Mode')}</div>
@@ -259,6 +403,10 @@ function loadSettingsEnhancementsOnDemand(ctx) {
   if (!s.enhancementsLoaded.ota && features.includes('ota')) {
     s.enhancementsLoaded.ota = true;
     void refreshOtaState(ctx, s.otaState, rerender);
+  }
+  if (!s.enhancementsLoaded.privacy) {
+    s.enhancementsLoaded.privacy = true;
+    void refreshPrivacyState(ctx);
   }
 }
 function paintStatus(ctx) {
@@ -402,6 +550,11 @@ export default {
           const topic = btn.dataset?.topic;
           s.aboutTopic = s.aboutTopic === topic ? null : topic;
           renderSettingsEnhancements(ctx);
+        } else if (act === 'privacy-toggle') {
+          const targetEnabled = btn.dataset?.value === 'on';
+          void togglePrivacyProtection(ctx, targetEnabled);
+        } else if (act === 'privacy-revoke') {
+          void revokePrivacyScope(ctx);
         }
         return;
       }

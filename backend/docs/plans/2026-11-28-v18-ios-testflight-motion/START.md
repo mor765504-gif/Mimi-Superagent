@@ -1,3 +1,7 @@
+> **2026-11-30 用户最新确认 · R2（现行桌面唯一验收目标）：** [R2目标及机器可读清单](../../../design-system/desktop/review-r2/README.md) 优先于本文件所有旧桌面视觉参数、旧截图、候选、组件实验室和旧工具排列。只按R2当前模式17张原尺寸PNG和交互HTML实施/验收；输入框仅左加号、右发送/停止，扩展入口纳入加号，附件在上方，首发ASR明确延期（无麦克风/语音入口或调用，保留音频文件处理及接口）。移动端除首发语音可用性外原冻结参数不变；原28秒视频仍作为原创流光及原始构图校准证据。原全部非冲突功能、安全、隐私、真实运行、CI及验收分母不变。旧视觉段落仅历史解释，不是平行施工指令；本文件原字节前像已归档。参考包二进制须实际导入并核对SHA，缺失或未运行不得PASS。
+
+> **2026-11-30 现行桌面入口：** [桌面布局基线](../../../design-system/desktop/LAYOUT.md)及其 32 项用户确认值优先。旧桌面候选尺寸、比例、导航与截图不再具备施工效力；其他功能、移动端合同、隐私网关和真实验收门禁不变。历史原文已归档。原28秒视频已重新取得，完整证据包需从会话宿主同步到工程工作区；未同步之前不能宣称已入仓或逐帧验收通过。
+
 # START · VNext18 实际施工入口
 
 > **下一阶段实际启动：** [EXECUTION_HANDOFF](EXECUTION_HANDOFF.md) 统一0级指令、#481/#482三方合流、既有32席滚动分工、全量增量合同、原失败复验及双仓交付。已有效主控移交直接继承；本说明不创建第二权威或宣称实施完成。
@@ -13,7 +17,7 @@
 > **最新布局决定：** [DESIGN_REFERENCE §1.1–1.3](DESIGN_REFERENCE.md) 明确桌面沿用上一条28秒原比例，iPad/iPhone Duo 内屏参考本次B站先导片适配比例，窄屏/外屏单栏。采用同组件/renderer和实际窗口空间、原生size class/安全区/折叠保留区适配，不全端强制统一比例；保留原玻璃、四主题、去丸子和派工逻辑。新增 UF-F 独立跨端验收，触控精确参考画面尚缺原视频/23张图片，不伪造测量。
 
 
-> **用户最新视觉基准：** 施工必须先读 [DESIGN_REFERENCE](DESIGN_REFERENCE.md) 与 [MOTION_REFERENCE](MOTION_REFERENCE.md)，查看仓内实际原图/关键帧预览；恢复中央悬浮整板和 iOS26 原生浮动玻璃/选中透镜，独立深色语义token，移除丸子可见UI及其素材依赖。旧指导中保留丸子/像素角色或补画表情的要求以此为准；不改Persona和业务能力。完整素材按 [assets/README](assets/README.md) 所列边界取得，实际视觉和真机验收仍NOT_RUN。
+> **用户最新视觉基准：** 桌面施工必须先读 [R2唯一验收目标](../../../design-system/desktop/review-r2/README.md)，另读 [MOTION_REFERENCE](MOTION_REFERENCE.md) 作原创动效校准；旧设计参考仅保留非冲突跨平台合同；恢复中央悬浮整板和 iOS26 原生浮动玻璃/选中透镜，独立深色语义token，移除丸子可见UI及其素材依赖。旧指导中保留丸子/像素角色或补画表情的要求以此为准；不改Persona和业务能力。完整素材按 [assets/README](assets/README.md) 所列边界取得，实际视觉和真机验收仍NOT_RUN。
 状态：预置静态指引 / NOT_RUN。适用于 2026-11-28 VNext18；非历史 10-18 run。收到用户实际启动指令后按本文件行动，不再输出另一份总方案代替施工。总范围和32逻辑席位见 [MASTER_CONTROL](MASTER_CONTROL.md)，分包与接口冻结见 [WORK_PACKAGES](WORK_PACKAGES.md)，集成与恢复见 [INTEGRATION](INTEGRATION.md)，验收见 [V18_ACCEPTANCE](V18_ACCEPTANCE.md)。本文件本身不触发执行、消费或生产发布。
 
 > 下一阶段启动须同时读取 [NEXT_STAGE.md](NEXT_STAGE.md) 与 [NATIVE_SERVICE_CANDIDATES.md](NATIVE_SERVICE_CANDIDATES.md)。先对齐 #481 实际最新候选和原控制账本，按增量合同补齐新目标、文件级写集与独立验收，Mac Confidential 优先，组间讨论/跨窗口消息、原生 MCP、支付、图标及部署按可用容量并行。不得把上一阶段的 PASS 直接计入新增门禁。读取 [UI_FIDELITY.md](UI_FIDELITY.md)，以用户原型与真实界面测量、录屏及原生工坊事件为依据，复用现有 lanes/tasks/beam 和 GenUI；按用户早期视频/原型与 Apple iOS 26 规范恢复比例、雾面玻璃及原始动效，不能以重做组件、增加全局CSS层或孤立动效测试替代。同步读取 [RELIABILITY.md](RELIABILITY.md)，先恢复历史题库、原失败轨迹与独立封存，冻结评分、真实模型身份、预算及 MGRS 覆盖矩阵；验证原生执行路径后滚动进行五模型对照与自动故障回归，不等待全题库完成才修复已证实问题。

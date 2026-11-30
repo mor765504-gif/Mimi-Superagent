@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 from typing import Any, Mapping, Sequence
+import uuid
 
 from .engine import EnvironmentTransportError
 from .perception import PerceptionSnapshot, diff_perception_snapshots
-from .selkies_stream import SelkiesStreamManager
+from .selkies_stream import SelkiesStreamManager, build_browser_pointer_envelope
 from .takeover import HandoffCoordinator, redact_sensitive_data
 from .wpe_driver import WPE_ENGINE_FAMILY, WPENativeDriver
 
@@ -79,14 +80,73 @@ class WPEAgentContract:
             }
         return None
 
-    def _sync_stream(self) -> None:
+    def _sync_stream(self, *, sync_pointer: bool = False) -> None:
         if self.streams.get_stream(self.driver.session_id) is not None:
+            owner = 'human' if self.handoffs.is_session_paused(self.driver.session_id) else 'agent'
             self.streams.sync_generation(
                 self.driver.session_id,
                 scene_generation=self.driver.scene_generation,
                 window_generation=self.driver.window_generation,
-                input_owner='human' if self.handoffs.is_session_paused(self.driver.session_id) else 'agent',
+                input_owner=owner,
             )
+            if sync_pointer and owner == 'agent' and self.driver.commit_status == 'CONFIRMED':
+                snap = self.driver.pointer_state()
+                ptr = snap['pointer']
+                self.streams.record_pointer_event(
+                    self.driver.session_id,
+                    state=ptr['state'],
+                    x=ptr['x'],
+                    y=ptr['y'],
+                    button_down=ptr['button_down'],
+                    drag_origin=ptr['drag_origin'],
+                    action_id=ptr['action_id'],
+                    confirmed=ptr['confirmed'],
+                    scene_generation=self.driver.scene_generation,
+                    window_generation=self.driver.window_generation,
+                    timestamp_ms=snap['timestamp_ms'],
+                )
+
+    def pointer_state(
+        self,
+        *,
+        handle: str | None = None,
+        generation: int | None = None,
+    ) -> dict[str, Any]:
+        """Return authoritative browser-pointer/1 telemetry for the active WPE session."""
+        stream = self.streams.get_stream(self.driver.session_id)
+        paused = self.handoffs.is_session_paused(self.driver.session_id)
+        connected = bool(stream['connected']) if stream is not None else self.driver.is_ready()
+        if not self.driver.is_ready():
+            connected = False
+        if not connected:
+            owner = 'none'
+        elif paused or (stream is not None and stream.get('input_owner') == 'human'):
+            owner = 'human'
+        else:
+            owner = 'agent'
+        mode = str(stream.get('mode') or 'normal') if stream is not None else 'normal'
+        snap = self.driver.pointer_state()
+        ptr = dict(snap['pointer'])
+        if paused and connected:
+            ptr['state'] = 'paused'
+            ptr['button_down'] = False
+            ptr['drag_origin'] = None
+        if self.driver.commit_status != 'CONFIRMED':
+            ptr['confirmed'] = False
+            ptr['state'] = 'disconnected' if self.driver.commit_status == 'CLOSED' else 'paused'
+        return build_browser_pointer_envelope(
+            handle=handle or (stream['stream_id'] if stream is not None else self.driver.session_id),
+            generation=generation if generation is not None else self.driver.scene_generation,
+            scene_generation=self.driver.scene_generation,
+            window_generation=self.driver.window_generation,
+            owner=owner,
+            connected=connected,
+            mode=mode,
+            viewport=self.driver.viewport,
+            event_seq=snap['event_seq'],
+            timestamp_ms=snap['timestamp_ms'],
+            pointer=ptr,
+        )
 
     async def observe(
         self,
@@ -157,13 +217,25 @@ class WPEAgentContract:
             return fence_err
 
         args = dict(params or {})
+        action_id = str(args.get('action_id') or f'act_{uuid.uuid4().hex[:12]}')
         before: PerceptionSnapshot | None = await self.driver.observe_perception(include_frame=True) if verify_readback else None
         act_name = str(action or '').strip().lower()
+        pointer_action = act_name in ('move', 'click', 'mouse_down', 'mouse_up', 'drag', 'stationary')
         try:
             if act_name == 'navigate':
                 await self.driver.navigate(str(args['url']))
+            elif act_name == 'move':
+                await self.driver.move(args['x'], args['y'], action_id=action_id)
+            elif act_name == 'mouse_down':
+                await self.driver.mouse_down(args['x'], args['y'], button=str(args.get('button', 'left')), action_id=action_id)
+            elif act_name == 'mouse_up':
+                await self.driver.mouse_up(args['x'], args['y'], button=str(args.get('button', 'left')), action_id=action_id)
+            elif act_name == 'drag':
+                await self.driver.drag(args['x1'], args['y1'], args['x2'], args['y2'], action_id=action_id)
+            elif act_name == 'stationary':
+                self.driver.mark_pointer_stationary()
             elif act_name == 'click':
-                await self.driver.click(args['x'], args['y'])
+                await self.driver.click(args['x'], args['y'], action_id=action_id)
             elif act_name == 'key':
                 await self.driver.key(str(args['key']))
             elif act_name == 'type':
@@ -179,7 +251,7 @@ class WPEAgentContract:
                     'code': 'UNSUPPORTED_ACTION',
                 }
         except EnvironmentTransportError as exc:
-            self._sync_stream()
+            self._sync_stream(sync_pointer=False)
             return {
                 'ok': False,
                 'interface': 'act',
@@ -189,18 +261,21 @@ class WPEAgentContract:
                 'error': str(exc),
                 'scene_generation': self.driver.scene_generation,
                 'window_generation': self.driver.window_generation,
+                'pointer': self.driver.pointer_state()['pointer'],
             }
 
-        self._sync_stream()
+        self._sync_stream(sync_pointer=pointer_action)
         readback = await self.driver.observe_perception(include_frame=True) if verify_readback else None
         delta = diff_perception_snapshots(before, readback) if readback is not None else None
         return {
             'ok': True,
             'interface': 'act',
             'action': act_name,
+            'action_id': action_id,
             'status': 'CONFIRMED',
             'scene_generation': self.driver.scene_generation,
             'window_generation': self.driver.window_generation,
+            'pointer': self.driver.pointer_state()['pointer'],
             'readback': readback.to_dict() if readback is not None else None,
             'delta': delta,
         }

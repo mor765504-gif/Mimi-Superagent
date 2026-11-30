@@ -63,16 +63,16 @@ test('2. Spatial contract, ~16%/64%/20% wide proportions, recessed panes, <1100p
   const css = readRepo('frontend/web/styles/mimi-rebuild.css');
   const s8c = getSection8C(css);
 
-  // Wide desktop reference defaults: 232pt left / 290pt right (~16%/64%/20% at 1440px, never 35% right pane)
-  assert.match(s8c, /@media\s*\(min-width:\s*1024px\)\s*and\s*\(pointer:\s*fine\)\s*\{[\s\S]*?--roster:\s*clamp\(204px,\s*16vw,\s*232px\);[\s\S]*?--today:\s*clamp\(248px,\s*20vw,\s*290px\);/);
-  assert.match(s8c, /@media\s*\(min-width:\s*1100px\)\s*\{[\s\S]*?--roster:\s*clamp\(204px,\s*16vw,\s*232px\);[\s\S]*?--today:\s*clamp\(248px,\s*20vw,\s*290px\);/);
+  // Wide desktop reference defaults: 232px left / 290px right at 1440px (R2 TARGET.json)
+  assert.match(s8c, /@media\s*\(min-width:\s*1024px\)\s*and\s*\(pointer:\s*fine\)\s*\{[\s\S]*?--roster:\s*clamp\(180px,\s*16\.111111vw,\s*310px\);[\s\S]*?--today:\s*clamp\(220px,\s*20\.138889vw,\s*376px\);/);
+  assert.match(s8c, /@media\s*\(min-width:\s*1100px\)\s*\{[\s\S]*?--roster:\s*clamp\(180px,\s*16\.111111vw,\s*310px\);[\s\S]*?--today:\s*clamp\(220px,\s*20\.138889vw,\s*376px\);/);
 
   // Mathematical check at 1440px reference width
-  const rosterAt1440 = Math.min(Math.max(204, 0.16 * 1440), 232);
-  const todayAt1440 = Math.min(Math.max(248, 0.20 * 1440), 290);
+  const rosterAt1440 = Math.round(Math.min(Math.max(180, (16.111111 / 100) * 1440), 310));
+  const todayAt1440 = Math.round(Math.min(Math.max(220, (20.138889 / 100) * 1440), 376));
   const centerRatio = (1440 - rosterAt1440 - todayAt1440 - 42) / 1440;
-  assert.ok(rosterAt1440 <= 232 && rosterAt1440 / 1440 <= 0.17);
-  assert.ok(todayAt1440 <= 290 && todayAt1440 / 1440 <= 0.21);
+  assert.equal(rosterAt1440, 232);
+  assert.equal(todayAt1440, 290);
   assert.ok(centerRatio >= 0.60, `Center stage must remain dominant (~64%), got ${(centerRatio * 100).toFixed(1)}%`);
 
   // Single floating frosted center panel (.sheet) & recessed .roster / .today
@@ -93,7 +93,7 @@ test('2. Spatial contract, ~16%/64%/20% wide proportions, recessed panes, <1100p
   // Native macOS webview mode (Mimi.app NSSplitViewController, excluding ?workspace=workshop)
   assert.match(s8c, /:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.app\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);\s*padding:\s*0;/);
   assert.match(s8c, /:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.app\s*>\s*\.roster,\s*:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.app\s*>\s*\.today,\s*:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.app\s*>\s*\.sheet\s*>\s*\.head\s*\{\s*display:\s*none;/);
-  assert.match(s8c, /:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.scroll\s*>\s*\.thread,\s*:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.composer\s*\{\s*max-width:\s*700px;/);
+  assert.match(s8c, /:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.scroll\s*>\s*\.thread,\s*:root\[data-mimi-desktop-native="macos"\]:not\(\[data-workspace="workshop"\]\)\s+\.composer\s*\{[^}]*max-width:\s*700px;/);
 });
 
 test('3. Frontstage F05-F12: 14pt/21pt desktop typography, 700px column & aligned composer, zero min(62%, 580px) regression, unframed prose & GenUI expansion', () => {
@@ -103,8 +103,8 @@ test('3. Frontstage F05-F12: 14pt/21pt desktop typography, 700px column & aligne
   // F05: 14px / 21px system font on desktop (>= 761px)
   assert.match(s8c, /@media\s*\(min-width:\s*761px\)[\s\S]*?font-family:\s*var\(--f-sys\);[\s\S]*?font-size:\s*14px;[\s\S]*?line-height:\s*21px;/);
 
-  // F06, F07, F08: 700px reading column + continuous capsule composer aligned cleanly
-  assert.match(s8c, /\.scroll\s*>\s*\.thread,\s*\.composer\s*\{\s*max-width:\s*700px;\s*width:\s*100%;\s*margin-inline:\s*auto;/);
+  // F06, F07, F08 & R2: 700px reading column + continuous capsule composer aligned cleanly (0px edge diff)
+  assert.match(s8c, /\.scroll\s*>\s*\.thread,\s*\.composer\s*\{\s*width:\s*min\(700px,\s*calc\(100%\s*-\s*48px\)\);\s*max-width:\s*700px;\s*margin-inline:\s*auto;/);
   assert.match(css, /\.comp\s*\{[^}]*border-radius:\s*9999px;/);
 
   // Zero min(62%, 580px) regression in macOS Desktop section & final cascade winner
