@@ -220,9 +220,12 @@ enum MimiSVGIconKind: String {
     case detail
     case file
     case grid
+    case group
     case image
+    case library
     case menu
     case more
+    case network
     case new
     case plus
     case search
@@ -230,6 +233,7 @@ enum MimiSVGIconKind: String {
     case settings
     case work
     case workActive = "work-active"
+    case workshopHub = "workshop-hub"
 }
 
 struct MimiNavItem {
@@ -396,7 +400,7 @@ enum MimiNativeUI {
     static let primaryNavItems: [MimiNavItem] = [
         MimiNavItem(id: "mimi", title: "秘秘", symbolName: "bubble.left.and.bubble.right", fallbackSymbolName: "bubble.left", svgKind: .chat, selectedSvgKind: .chatActive),
         MimiNavItem(id: "workshop", title: "工坊", symbolName: "hammer", fallbackSymbolName: "wrench", svgKind: .work, selectedSvgKind: .workActive),
-        MimiNavItem(id: "library", title: "资料库", symbolName: "books.vertical", fallbackSymbolName: "book", svgKind: nil, selectedSvgKind: nil),
+        MimiNavItem(id: "library", title: "资料库", symbolName: "books.vertical", fallbackSymbolName: "book", svgKind: .library, selectedSvgKind: .library),
         MimiNavItem(id: "capabilities", title: "能力", symbolName: "sparkles", fallbackSymbolName: "star", svgKind: .grid, selectedSvgKind: .grid)
     ]
 
@@ -422,16 +426,20 @@ enum MimiNativeUI {
         .detail: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="15" rx="1.4" fill="none" stroke="#000000" stroke-width="2.2"/><path d="M12.7 5v14M15.5 8.3h3.2m-3.2 4h3.2" fill="none" stroke="#000000" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
         .file: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/></svg>"##,
         .grid: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.4" fill="#000000"/><rect x="14.0" y="3.5" width="6.5" height="6.5" rx="1.4" fill="none" stroke="#000000" stroke-width="1.8"/><rect x="3.5" y="14.0" width="6.5" height="6.5" rx="1.4" fill="none" stroke="#000000" stroke-width="1.8"/><rect x="14.0" y="14.0" width="6.5" height="6.5" rx="1.4" fill="none" stroke="#000000" stroke-width="1.8"/></svg>"##,
+        .group: ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="#000000" width="24" height="24"><path d="M164.38,181.1a52,52,0,1,0-72.76,0,75.89,75.89,0,0,0-30,28.89,12,12,0,0,0,20.78,12,53,53,0,0,1,91.22,0,12,12,0,1,0,20.78-12A75.89,75.89,0,0,0,164.38,181.1ZM100,144a28,28,0,1,1,28,28A28,28,0,0,1,100,144Zm147.21,9.59a12,12,0,0,1-16.81-2.39c-8.33-11.09-19.85-19.59-29.33-21.64a12,12,0,0,1-1.82-22.91,20,20,0,1,0-24.78-28.3,12,12,0,1,1-21-11.6,44,44,0,1,1,73.28,48.35,92.18,92.18,0,0,1,22.85,21.69A12,12,0,0,1,247.21,153.59Zm-192.28-24c-9.48,2.05-21,10.55-29.33,21.65A12,12,0,0,1,6.41,136.79,92.37,92.37,0,0,1,29.26,115.1a44,44,0,1,1,73.28-48.35,12,12,0,1,1-21,11.6,20,20,0,1,0-24.78,28.3,12,12,0,0,1-1.82,22.91Z" /></svg>"##,
         .image: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2.7" y="4" width="18.6" height="16" rx="2.5" fill="none" stroke="#000000" stroke-width="2.2"/><path d="M3.3 16c3.7-4.8 6.3-.8 8.5-3s4.5-4.6 9.1 1" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        .library: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M12 6.1Q7.3 3.2 2.7 4.7v14.1q4.7-1.3 9.3 1.2 4.6-2.5 9.3-1.2V4.7Q16.7 3.2 12 6.1Zm0 0v13.5" fill="none" stroke="#000000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
         .menu: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="17" rx="2.6" fill="none" stroke="#000000" stroke-width="2.2"/><path d="M8.2 4v16" fill="none" stroke="#000000" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
         .more: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.85" fill="#000000"/><circle cx="12" cy="12" r="1.85" fill="#000000"/><circle cx="18" cy="12" r="1.85" fill="#000000"/></svg>"##,
+        .network: ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="#000000" width="24" height="24"><path d="M200,152a35.77,35.77,0,0,0-16.46,4l-21.39-16.64A35.49,35.49,0,0,0,164,128.65l10.35-3.44A36,36,0,1,0,164,100c0,1.11.06,2.21.16,3.3l-7.78,2.59A36,36,0,0,0,128,92c-1,0-1.88,0-2.81.12l-4.45-10A36,36,0,1,0,96,92c1,0,1.88,0,2.81-.12l4.45,10a35.91,35.91,0,0,0-8.59,39.7L73.39,160.49a36,36,0,1,0,15.94,17.93l21.28-18.91a35.91,35.91,0,0,0,36.8-1.21L167,173.56A36,36,0,1,0,200,152Zm0-64a12,12,0,1,1-12,12A12,12,0,0,1,200,88ZM84,56A12,12,0,1,1,96,68,12,12,0,0,1,84,56ZM56,204a12,12,0,1,1,12-12A12,12,0,0,1,56,204Zm60-76a12,12,0,1,1,12,12A12,12,0,0,1,116,128Zm84,72a12,12,0,1,1,12-12A12,12,0,0,1,200,200Z" /></svg>"##,
         .new: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/></svg>"##,
         .plus: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16" fill="none" stroke="#000000" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
         .search: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7" fill="none" stroke="#000000" stroke-width="2.15"/><path d="M6.5 9a3.6 3.6 0 0 1 3.6-3m5.4 9.4 5 5" fill="none" stroke="#000000" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
         .send: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2.13" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(12 12) scale(1.08) translate(-12.75 -11.25)"><path d="M19.469 2.173 A1.85 1.85 0 0 1 21.827 4.531 L16.633 19.347 A1.6 1.6 0 0 1 13.662 19.468 L11.334 14.238 A3.1 3.1 0 0 0 9.762 12.666 L4.532 10.338 A1.6 1.6 0 0 1 4.653 7.367 Z"/><path d="M21.390 2.610L10.694 13.306"/></g></svg>"##,
         .settings: ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="#000000" width="24" height="24"><path d="M128,76a52,52,0,1,0,52,52A52.06,52.06,0,0,0,128,76Zm0,80a28,28,0,1,1,28-28A28,28,0,0,1,128,156Zm113.86-49.57A12,12,0,0,0,236,98.34L208.21,82.49l-.11-31.31a12,12,0,0,0-4.25-9.12,116,116,0,0,0-38-21.41,12,12,0,0,0-9.68.89L128,37.27,99.83,21.53a12,12,0,0,0-9.7-.9,116.06,116.06,0,0,0-38,21.47,12,12,0,0,0-4.24,9.1l-.14,31.34L20,98.35a12,12,0,0,0-5.85,8.11,110.7,110.7,0,0,0,0,43.11A12,12,0,0,0,20,157.66l27.82,15.85.11,31.31a12,12,0,0,0,4.25,9.12,116,116,0,0,0,38,21.41,12,12,0,0,0,9.68-.89L128,218.73l28.14,15.74a12,12,0,0,0,9.7.9,116.06,116.06,0,0,0,38-21.47,12,12,0,0,0,4.24-9.1l.14-31.34,27.81-15.81a12,12,0,0,0,5.85-8.11A110.7,110.7,0,0,0,241.86,106.43Zm-22.63,33.18-26.88,15.28a11.94,11.94,0,0,0-4.55,4.59c-.54,1-1.11,1.93-1.7,2.88a12,12,0,0,0-1.83,6.31L184.13,199a91.83,91.83,0,0,1-21.07,11.87l-27.15-15.19a12,12,0,0,0-5.86-1.53h-.29c-1.14,0-2.3,0-3.44,0a12.08,12.08,0,0,0-6.14,1.51L93,210.82A92.27,92.27,0,0,1,71.88,199l-.11-30.24a12,12,0,0,0-1.83-6.32c-.58-.94-1.16-1.91-1.7-2.88A11.92,11.92,0,0,0,63.7,155L36.8,139.63a86.53,86.53,0,0,1,0-23.24l26.88-15.28a12,12,0,0,0,4.55-4.58c.54-1,1.11-1.94,1.7-2.89a12,12,0,0,0,1.83-6.31L71.87,57A91.83,91.83,0,0,1,92.94,45.17l27.15,15.19a11.92,11.92,0,0,0,6.15,1.52c1.14,0,2.3,0,3.44,0a12.08,12.08,0,0,0,6.14-1.51L163,45.18A92.27,92.27,0,0,1,184.12,57l.11,30.24a12,12,0,0,0,1.83,6.32c.58.94,1.16,1.91,1.7,2.88A11.92,11.92,0,0,0,192.3,101l26.9,15.33A86.53,86.53,0,0,1,219.23,139.61Z"/></svg>"##,
         .work: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2.7" y="7.7" width="18.6" height="12.6" rx="2.4" fill="none" stroke="#000000" stroke-width="2.2"/><path d="M8.4 7.6V5.8a1.8 1.8 0 0 1 1.8-1.8h3.6a1.8 1.8 0 0 1 1.8 1.8v1.8" fill="none" stroke="#000000" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
-        .workActive: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2.7" y="7.7" width="18.6" height="12.6" rx="2.4" fill="#000000" stroke="#000000" stroke-width="2.2"/><path d="M8.4 7.6V5.8a1.8 1.8 0 0 1 1.8-1.8h3.6a1.8 1.8 0 0 1 1.8 1.8v1.8" fill="none" stroke="#000000" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"##
+        .workActive: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2.7" y="7.7" width="18.6" height="12.6" rx="2.4" fill="#000000" stroke="#000000" stroke-width="2.2"/><path d="M8.4 7.6V5.8a1.8 1.8 0 0 1 1.8-1.8h3.6a1.8 1.8 0 0 1 1.8 1.8v1.8" fill="none" stroke="#000000" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        .workshopHub: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" /><path d="M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M13.41 10.59l2.59 -2.59" /><path d="M7 12a5 5 0 0 1 5 -5" /></svg>"##
     ]
 
     static func svgImage(_ kind: MimiSVGIconKind, size: CGFloat = 16, description: String) -> NSImage? {
@@ -1784,7 +1792,7 @@ final class MimiSidebarViewController: NSViewController {
             ])
         }
         cfgTopIcon(searchButton, sym: "magnifyingglass", fb: "magnifyingglass", svgKind: .search, label: "搜索", action: #selector(handleSearch))
-        cfgTopIcon(orgButton, sym: "point.3.connected.trianglepath.dotted", fb: "network", label: "组织图", action: #selector(handleOrg))
+        cfgTopIcon(orgButton, sym: "point.3.connected.trianglepath.dotted", fb: "network", svgKind: .network, label: "组织图", action: #selector(handleOrg))
         cfgTopIcon(newChatButton, sym: "plus", fb: "square.and.pencil", svgKind: .new, label: "新建对话", action: #selector(handleNewChat))
 
         let iconRow = NSStackView(views: [toggleLeftControl, searchButton, orgButton, newChatButton])
@@ -1843,7 +1851,9 @@ final class MimiSidebarViewController: NSViewController {
             } else {
                 let symView = NSImageView()
                 symView.translatesAutoresizingMaskIntoConstraints = false
-                symView.image = MimiNativeUI.symbolImage(primary: sym, fallback: fb, description: title, pointSize: 15, weight: .medium)
+                let medallionSvg: MimiSVGIconKind? = (pid == "workshop") ? .workshopHub : (pid == "crew" ? .group : nil)
+                symView.image = medallionSvg.flatMap { MimiNativeUI.svgImage($0, size: 19, description: title) }
+                    ?? MimiNativeUI.symbolImage(primary: sym, fallback: fb, description: title, pointSize: 15, weight: .medium)
                 circle.addSubview(symView)
                 NSLayoutConstraint.activate([
                     symView.centerXAnchor.constraint(equalTo: circle.centerXAnchor),

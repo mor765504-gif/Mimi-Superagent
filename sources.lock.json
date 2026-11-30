@@ -22,7 +22,7 @@
   },
   "release_mapping": {
     "repository": "mor765504-gif/assisthub",
-    "source_commit": "749c543f15a21fd93cc3a0855679f07e365ab990",
+    "source_commit": "e261fa53b59865bea02c6af4effd3958d92bf5a4",
     "layout": "paired",
     "visibility": "private",
     "path_mapping": {
