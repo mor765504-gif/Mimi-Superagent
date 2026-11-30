@@ -1135,9 +1135,18 @@ def main() -> int:
             )['report'],
         }
 
+        def _git_sha() -> str:
+            try:
+                return subprocess.check_output(
+                    ['git', 'rev-parse', 'HEAD'], cwd=str(REPO_ROOT), text=True
+                ).strip()
+            except Exception:
+                return 'unknown'
+
         receipt = {
             'schema': 'cu-ptr-01-acceptance/1',
             'gate_id': 'CU-PTR-01',
+            'candidate_sha': _git_sha(),
             'calibration_status': 'UNFROZEN_CANDIDATE',
             'waiting_user_confirmation': True,
             'independent_from_workshop_beam': True,

@@ -18,6 +18,7 @@ import {
   stripToolModelBindings,
 } from '../../shared/capabilities/plugin-catalog.js';
 import { renderPluginManagementHTML } from './panel.js';
+import { mountPluginAppContainer } from '../plugin_apps/app-container.js';
 
 const DEFAULT_MARKET_INDEX_URL = 'https://plugins.dsh.example/format-1/index.json';
 
@@ -168,7 +169,12 @@ export function mountPluginManagementView(ctx, container, options = {}) {
     authStatuses: { ...(options.authStatuses || {}) },
     disabledConnectorIds: new Set(options.disabledIds || []),
     customConnectorEntries: options.customEntries || null,
+    extApps: null,
+    extCategory: 'all',
+    extPendingId: null,
+    activeExtLaunch: null,
   };
+  let activeExtAppInstance = null;
 
   function recomputeCatalogProjection(rawInventory = null) {
     const unified = buildUnifiedCapabilityCatalog(state.preset, {
@@ -198,6 +204,38 @@ export function mountPluginManagementView(ctx, container, options = {}) {
 
   recomputeCatalogProjection({ entries: [] });
 
+  function mountActiveExtAppStage() {
+    if (!state.activeExtLaunch) return;
+    const stageHost = container.querySelector?.('[data-ext-app-stage]');
+    if (!stageHost) return;
+    activeExtAppInstance?.dispose?.('rerender');
+    activeExtAppInstance = null;
+    const launch = state.activeExtLaunch;
+    activeExtAppInstance = mountPluginAppContainer(stageHost, {
+      descriptor: {
+        protocol: 'ext-apps/2.0',
+        name: launch.app?.name_zh || launch.app?.name_en || launch.tool_name,
+        resource: launch.resource,
+        _meta: { ui: { resourceUri: launch.app?.ui_resource_uri } },
+      },
+      scope: launch.scope,
+      bridgeGranted: true,
+      ctx,
+      toolInput: launch.arguments || {},
+      toolResult: launch.tool_result || null,
+      extAppMeta: launch.app || null,
+      onClose: () => {
+        state.activeExtLaunch = null;
+        activeExtAppInstance = null;
+      },
+      onRevoke: async () => {
+        await revokePlugin(launch.app?.plugin_id).catch(() => {});
+        state.activeExtLaunch = null;
+        activeExtAppInstance = null;
+      },
+    });
+  }
+
   function render() {
     if (disposed) return;
     const theme = doc?.documentElement?.getAttribute?.('data-theme') === 'dark' ? 'dark' : 'light';
@@ -207,6 +245,7 @@ export function mountPluginManagementView(ctx, container, options = {}) {
       theme,
       showConnectors,
     });
+    mountActiveExtAppStage();
   }
 
   function findInstalledPlugin(pluginId) {
@@ -223,13 +262,18 @@ export function mountPluginManagementView(ctx, container, options = {}) {
     state.bannerError = null;
     render();
     try {
-      const [catOutcome, statusOutcome] = await Promise.allSettled([
+      const [catOutcome, statusOutcome, extOutcome] = await Promise.allSettled([
         ctx.http('/api/features/plugins/catalog'),
         ctx.http('/api/features/plugins/status'),
+        ctx.http('/api/features/plugins/ext-apps/catalog'),
       ]);
 
       if (catOutcome.status === 'rejected' && statusOutcome.status === 'rejected') {
         throw catOutcome.reason || statusOutcome.reason;
+      }
+
+      if (extOutcome.status === 'fulfilled' && extOutcome.value?.items) {
+        state.extApps = extOutcome.value;
       }
 
       const catInv = catOutcome.status === 'fulfilled'
@@ -948,12 +992,42 @@ export function mountPluginManagementView(ctx, container, options = {}) {
       return;
     }
 
+    const extCatBtn = target.closest('[data-ext-cat]');
+    if (extCatBtn) {
+      state.extCategory = extCatBtn.dataset?.extCat || extCatBtn.getAttribute('data-ext-cat') || 'all';
+      render();
+      return;
+    }
+
     const actBtn = target.closest('[data-plugin-act]');
     if (!actBtn || actBtn.disabled || actBtn.hasAttribute?.('disabled')) return;
     const act = actBtn.dataset?.pluginAct || actBtn.getAttribute('data-plugin-act');
     const pluginId = actBtn.dataset?.pluginId || actBtn.getAttribute('data-plugin-id');
+    const extAppId = actBtn.dataset?.extAppId || actBtn.getAttribute('data-ext-app-id') || null;
     const targetVersion = actBtn.dataset?.targetVersion || actBtn.getAttribute('data-target-version') || null;
     const packageName = actBtn.dataset?.packageName || actBtn.getAttribute('data-package-name') || null;
+
+    if (act === 'open-ext-app' && extAppId) {
+      void (async () => {
+        state.extPendingId = extAppId;
+        state.bannerError = null;
+        render();
+        try {
+          const launched = await ctx.http('/api/features/plugins/ext-apps/open', {
+            method: 'POST',
+            body: { app_id: extAppId, grant_approved: true },
+          });
+          state.activeExtLaunch = launched;
+          await refreshInventory().catch(() => {});
+        } catch (err) {
+          state.bannerError = extractErrorMessage(err, say('官方 MCP App 按需启动失败', 'Failed to launch official MCP App'));
+        } finally {
+          state.extPendingId = null;
+          render();
+        }
+      })();
+      return;
+    }
 
     if (act === 'close-modal') {
       state.modal = null;

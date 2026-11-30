@@ -89,6 +89,15 @@ from adapters.plugin_gateway.store_adapter import (
     assert_no_secrets_in_payload,
     utc_now_iso,
 )
+from adapters.plugin_gateway.ext_apps_catalog import (
+    EXT_APP_CATEGORIES,
+    OFFICIAL_EXT_APPS,
+    OFFICIAL_EXT_APPS_BUNDLE_VERSION,
+    OFFICIAL_SKILLS,
+    build_ext_app_descriptor,
+    resolve_ext_app_spec,
+    resolve_ext_app_stdio_command,
+)
 
 
 def _ensure_core_importable() -> None:
@@ -193,6 +202,7 @@ _MCP_RUNTIME_CONFIG_KEYS = frozenset((
     "credential_ref_id",
     "scope_key",
     "connection_key",
+    "max_frame_bytes",
 ))
 
 
@@ -1981,6 +1991,7 @@ class UnifiedPluginGateway:
             package_state=entry.package_state,
             projection_flags=entry.projection_flags,
             generation=entry.generation,
+            max_frame_bytes=int(cfg.get("max_frame_bytes") or 4 * 1024 * 1024),
         )
 
     def _probe_mcp_locked(
@@ -3161,6 +3172,281 @@ class UnifiedPluginGateway:
             return tool_result_msg.to_dict()
 
         raise PluginContractError("E_UNSUPPORTED", f"Unsupported MCP Apps bridge method {msg.method!r}")
+
+    # ------------------------------------------------------------------
+    # Built-in Official `@modelcontextprotocol/ext-apps` (15 Apps + On-Demand MGRS Launch)
+    # ------------------------------------------------------------------
+
+    def list_ext_apps(self, identity: Any) -> dict[str, Any]:
+        """List all 15 built-in official MCP Apps & 4 Skills without spawning any subprocess."""
+        self._resolve_identity(identity)
+        items: list[dict[str, Any]] = []
+        for spec in OFFICIAL_EXT_APPS:
+            st = self._plugin_status_dict(spec.plugin_id)
+            items.append({
+                **spec.to_dict(),
+                "installed": bool(st.get("installed", False)),
+                "enabled": bool(st.get("enabled", False)),
+                "active_grant": bool(st.get("active_grant", False)),
+                "runtime_state": st.get("runtime_state", "stopped"),
+                "package_state": st.get("package_state", "absent"),
+                "generation": int(st.get("generation", 0) or 0),
+                "capabilities": st.get("capabilities") or [],
+            })
+        return {
+            "contract_version": CONTRACT_VERSION,
+            "bundle_version": OFFICIAL_EXT_APPS_BUNDLE_VERSION,
+            "categories": [dict(c) for c in EXT_APP_CATEGORIES],
+            "skills": [dict(s) for s in OFFICIAL_SKILLS],
+            "items": items,
+        }
+
+    def launch_ext_app(
+        self,
+        identity: Any,
+        *,
+        app_id: str,
+        grant_approved: bool = False,
+        scopes: Sequence[str] | None = None,
+        tool_name: str | None = None,
+        arguments: Mapping[str, Any] | None = None,
+        grant_id: str | None = None,
+        session_id: str = "session-default",
+        run_id: str = "run-default",
+        deadline_ms: int = 30_000,
+    ) -> dict[str, Any]:
+        """On-demand MGRS-authorized install, stdio startup, tool invocation & UI resource read."""
+        _, hi_ref = self._resolve_identity(identity)
+        spec = resolve_ext_app_spec(app_id)
+        if spec is None:
+            raise PluginContractError("E_NOT_INSTALLED", f"Unknown official ext-app {app_id!r}")
+
+        target_tool = str(tool_name or spec.entry_tool).strip()
+        call_args = dict(spec.default_args if arguments is None else arguments)
+        req_scopes = tuple(scopes) if scopes else spec.required_grants
+
+        if self.revocation_fence.is_plugin_disabled(spec.plugin_id):
+            if not grant_approved:
+                raise PluginContractError("E_GRANT_REVOKED", f"Plugin {spec.plugin_id!r} has been revoked")
+
+        # Require explicit grant_approved OR an already active non-revoked grant before spawning anything
+        existing_grant = None
+        for g in self._active_grants.values():
+            if (
+                g.plugin_id == spec.plugin_id
+                and g.host_identity == hi_ref
+                and not g.revoked
+                and not self.revocation_fence.is_grant_revoked(g.grant_id)
+            ):
+                existing_grant = g
+                break
+        if not grant_approved and existing_grant is None:
+            raise PluginContractError(
+                "E_GRANT_DENIED",
+                f"MGRS explicit authorization (grant_approved=true) is required to launch {spec.app_id}",
+            )
+
+        with self._plugin_lock(spec.plugin_id):
+            cmd = resolve_ext_app_stdio_command(spec)
+            desc = build_ext_app_descriptor(spec)
+            if self.store.get_installation(spec.plugin_id) is None:
+                planned = self.plan(
+                    identity,
+                    operation="install",
+                    plugin_id=spec.plugin_id,
+                    source_kind="first_party",
+                    source_ref=desc["source_ref"],
+                    descriptor=desc,
+                    target_version=spec.pinned_version,
+                    install_approved=True,
+                    grant_approved=bool(grant_approved),
+                )
+                self.apply(
+                    identity,
+                    plan=planned["plan"],
+                    descriptor=desc,
+                    runtime_config={
+                        "runtime_kind": "mcp",
+                        "transport": "stdio",
+                        "command": cmd,
+                        "framing": "newline",
+                        "raw_provider_id": "mcp",
+                        "raw_server_id": spec.raw_server_id,
+                        "display_alias": spec.name_zh,
+                        "max_frame_bytes": 12 * 1024 * 1024,
+                    },
+                )
+            else:
+                # Refresh pinned stdio launcher path before probe
+                cur_cfg = self.store.get_config(spec.plugin_id)
+                cur_cfg.update({
+                    "runtime_kind": "mcp",
+                    "transport": "stdio",
+                    "command": cmd,
+                    "framing": "newline",
+                    "raw_provider_id": "mcp",
+                    "raw_server_id": spec.raw_server_id,
+                    "display_alias": spec.name_zh,
+                    "max_frame_bytes": 12 * 1024 * 1024,
+                })
+                self.store.save_config(spec.plugin_id, cur_cfg)
+
+            entry = self.inventory.get_plugin(spec.plugin_id)
+            if entry is not None and (not entry.enabled or "revoked" in entry.projection_flags):
+                self.enable(identity, plugin_id=spec.plugin_id, grant_approved=True)
+                entry = self.inventory.get_plugin(spec.plugin_id)
+
+            active_grant_id = grant_id
+            if grant_approved or existing_grant is None:
+                g_res = self.grant(
+                    identity,
+                    plugin_id=spec.plugin_id,
+                    raw_provider_id="mcp",
+                    raw_server_id=spec.raw_server_id,
+                    tool_names=(target_tool,),
+                    scopes=req_scopes,
+                    ttl_seconds=3600,
+                    grant_approved=True,
+                )
+                active_grant_id = (g_res.get("grants") or [{}])[0].get("grant_id")
+            else:
+                active_grant_id = existing_grant.grant_id
+
+            entry = self.inventory.get_plugin(spec.plugin_id)
+            if entry is None or entry.runtime_state != "ready":
+                probe_res = self.probe(
+                    identity,
+                    plugin_id=spec.plugin_id,
+                    timeout_s=max(15.0, float(deadline_ms) / 1000.0),
+                )
+                if not probe_res.get("ready"):
+                    err_info = probe_res.get("error") or {}
+                    raise PluginContractError(
+                        str(err_info.get("code") or "E_TRANSPORT_FAILURE"),
+                        str(err_info.get("message") or f"Failed to probe official ext-app {spec.app_id}"),
+                    )
+                entry = self.inventory.get_plugin(spec.plugin_id)
+
+            # Promote discovered sub-tools (e.g. poll-system-stats, read_pdf_bytes, poll_tts_audio)
+            # into an explicit MGRS grant for this session when user approved launch.
+            discovered_tools = tuple(
+                dict.fromkeys([target_tool] + [c.raw_tool_name for c in (entry.capabilities if entry else [])])
+            )
+            if grant_approved and discovered_tools:
+                g_full = self.grant(
+                    identity,
+                    plugin_id=spec.plugin_id,
+                    raw_provider_id="mcp",
+                    raw_server_id=spec.raw_server_id,
+                    tool_names=discovered_tools,
+                    scopes=req_scopes,
+                    ttl_seconds=3600,
+                    grant_approved=True,
+                )
+                active_grant_id = (g_full.get("grants") or [{}])[0].get("grant_id") or active_grant_id
+
+            invoked = self.invoke(
+                identity,
+                plugin_id=spec.plugin_id,
+                raw_provider_id="mcp",
+                raw_server_id=spec.raw_server_id,
+                raw_tool_name=target_tool,
+                arguments=call_args,
+                grant_id=active_grant_id,
+                session_id=session_id,
+                run_id=run_id,
+                deadline_ms=deadline_ms,
+                required_scope="tool.invoke",
+                raise_on_error=True,
+            )
+
+            owner_key = self._mcp_owner_keys.get(spec.plugin_id)
+            if owner_key is None:
+                raise PluginContractError("E_TRANSPORT_FAILURE", f"MCP owner missing after probe for {spec.plugin_id}")
+            items = self.mcp_manager.read_resource(owner_key, spec.ui_resource_uri)
+            if not items:
+                raise PluginContractError("E_UNSUPPORTED", f"Official ext-app UI resource {spec.ui_resource_uri} returned empty")
+            res_dict = items[0].to_dict()
+
+            cap_data = (invoked.get("capability_result") or {}).get("data")
+            tool_result = cap_data if isinstance(cap_data, Mapping) else {"content": [], "structuredContent": cap_data}
+            entry_after = self.inventory.get_plugin(spec.plugin_id)
+            generation = entry_after.generation if entry_after is not None else 1
+
+            return {
+                "ok": True,
+                "protocol": "ext-apps/2.0",
+                "app": spec.to_dict(),
+                "status": self._plugin_status_dict(spec.plugin_id),
+                "grant_id": active_grant_id,
+                "scope": {
+                    "plugin_id": spec.plugin_id,
+                    "server_id": spec.raw_server_id,
+                    "tool_name": target_tool,
+                    "session_id": session_id,
+                    "run_id": run_id,
+                    "generation": generation,
+                    "version": spec.pinned_version,
+                    "resource_uri": spec.ui_resource_uri,
+                },
+                "tool_name": target_tool,
+                "arguments": call_args,
+                "tool_result": dict(tool_result),
+                "resource": res_dict,
+            }
+
+    def read_ext_app_resource(
+        self,
+        identity: Any,
+        *,
+        plugin_id: str,
+        uri: str,
+        generation: int | None = None,
+        grant_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Read an MCP App resource strictly under active MGRS grant + RevocationFence."""
+        _, hi_ref = self._resolve_identity(identity)
+        pid = validate_plugin_id(plugin_id, "$.plugin_id")
+        clean_uri = str(uri or "").strip()
+        if not clean_uri or "file://" in clean_uri.lower() or ".." in clean_uri:
+            raise PluginContractError("E_BAD_MANIFEST", "Invalid or unsafe MCP resource URI")
+
+        with self._plugin_lock(pid):
+            entry = self.inventory.get_plugin(pid)
+            if entry is None:
+                raise PluginContractError("E_NOT_INSTALLED", f"Plugin {pid!r} is not installed")
+            if self.revocation_fence.is_plugin_disabled(pid) or "revoked" in entry.projection_flags:
+                raise PluginContractError("E_GRANT_REVOKED", f"Plugin {pid!r} has been revoked")
+            if not entry.enabled:
+                raise PluginContractError("E_GRANT_DENIED", f"Plugin {pid!r} is disabled")
+            if generation is not None and int(generation) != int(entry.generation):
+                raise PluginContractError("E_STALE_GENERATION", "Generation mismatch on MCP resource read")
+
+            matching_grant = next(
+                (
+                    g for g in self._active_grants.values()
+                    if g.plugin_id == pid
+                    and g.generation == entry.generation
+                    and g.host_identity == hi_ref
+                    and not g.revoked
+                    and not self.revocation_fence.is_grant_revoked(g.grant_id)
+                    and (grant_id is None or g.grant_id == grant_id)
+                    and ("resource.read" in g.scopes or "tool.invoke" in g.scopes)
+                ),
+                None,
+            )
+            if matching_grant is None:
+                raise PluginContractError("E_GRANT_DENIED", "Active resource.read MGRS grant required")
+
+            owner_key = self._mcp_owner_keys.get(pid)
+            if owner_key is None:
+                raise PluginContractError("E_TRANSPORT_FAILURE", f"MCP server {pid!r} is not running")
+            contents = self.mcp_manager.read_resource(owner_key, clean_uri)
+            return {
+                "ok": True,
+                "uri": clean_uri,
+                "contents": [c.to_dict() for c in contents],
+            }
 
     # ------------------------------------------------------------------
     # Runtime Teardown & Shutdown

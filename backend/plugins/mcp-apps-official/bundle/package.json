@@ -1,0 +1,6 @@
+{
+  "name": "@mimi/mcp-apps-official-entry",
+  "version": "2.0.4",
+  "private": true,
+  "description": "Lightweight entry marker for Mimi Built-in Official MCP UI Extension Pack (15 Apps + 4 Skills)."
+}

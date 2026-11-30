@@ -14,6 +14,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Mimi</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleIdentifier</key><string>org.mimi.superagent.local</string>
 <key>CFBundleName</key><string>Mimi</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -31,6 +32,8 @@ fi
 mkdir -p "$APP/Contents/Resources"
 cp "$(dirname "$0")/tools.py" "$APP/Contents/Resources/tools.py"
 cp "$(dirname "$0")/tool-help.html" "$APP/Contents/Resources/tool-help.html"
+if [ -f "$(dirname "$0")/AppIcon.icns" ]; then cp "$(dirname "$0")/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"; fi
+if [ -f "$(dirname "$0")/AppIcon-Dark.icns" ]; then cp "$(dirname "$0")/AppIcon-Dark.icns" "$APP/Contents/Resources/AppIcon-Dark.icns"; fi
 if [ -n "$SOURCE" ]; then
   { [ -f "$SOURCE/backend/deploy/mimi_cli/mimi_harness.py" ] || [ -f "$SOURCE/deploy/mimi_cli/mimi_harness.py" ]; } && [ -f "$SOURCE/frontend/server/app.py" ] || { echo 'Missing Mimi harness or frontend' >&2; exit 1; }
   if find "$SOURCE" -name .git -print -quit | grep -q .; then echo 'Refusing source with Git metadata' >&2; exit 1; fi

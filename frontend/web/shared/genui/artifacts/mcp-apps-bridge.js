@@ -22,6 +22,14 @@ export {
   assessMcpAppResource,
   adaptMcpAppToNativeGenui,
 };
+export {
+  EXT_APPS_SDK_VERSION,
+  STANDARD_MCP_APP_INVOKE_ENDPOINT,
+  STANDARD_MCP_APP_RESOURCE_ENDPOINT,
+  createMimiHostStyles,
+  mountStandardMcpAppBridge,
+  prepareStandardMcpAppHtml,
+} from './standard-app-bridge.js';
 
 export const AUTHORITATIVE_UI_PROTOCOL = 'mimi-ui/1';
 export const MCP_APP_PROTOCOL_VERSION = 'v17p-mcp-app/1';

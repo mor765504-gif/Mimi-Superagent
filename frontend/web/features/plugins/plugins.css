@@ -719,3 +719,24 @@
     transition: none;
   }
 }
+
+.plg-extapps-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.plg-ext-stage:empty {
+  display: none;
+}
+
+.plg-meta-pill.warn {
+  background: rgba(245, 158, 11, 0.14);
+  color: #B45309;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+:root[data-theme="dark"] .plg-meta-pill.warn {
+  color: #FBBF24;
+}

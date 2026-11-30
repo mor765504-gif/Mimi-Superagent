@@ -6,11 +6,13 @@
 import { language } from '../../shared/i18n.js';
 import { escapeHTML, isSafeApiUrl } from '../../shared/workshop/artifacts.js';
 import {
+  EXT_APPS_SDK_VERSION,
   MCP_APP_BROKER_ENDPOINT,
   MCP_APP_PROTOCOL_VERSION,
   adaptMcpAppToNativeGenui,
   assessConfinedMcpApp,
   createMcpAppBridge,
+  mountStandardMcpAppBridge,
   renderMcpAppFallbackCard,
   sanitizeBridgeMessage,
 } from '../../shared/genui/artifacts/mcp-apps-bridge.js';
@@ -77,10 +79,14 @@ export function mountPluginAppContainer(
     onRevoke = null,
     onClose = null,
     createContentWindow = null,
+    toolInput = {},
+    toolResult = null,
+    extAppMeta = null,
   } = {},
 ) {
   const doc = getDoc(hostEl, ctx);
   const win = doc?.defaultView || globalThis.window || null;
+  const isStandardExtApp = descriptor?.protocol === 'ext-apps/2.0';
 
   // Path 1: Ungranted view -> preserve exact V17 W06 static adapter behavior
   if (!bridgeGranted) {
@@ -104,9 +110,27 @@ export function mountPluginAppContainer(
     };
   }
 
-  const assessment = assessConfinedMcpApp(descriptor, { bridgeGranted: true, scope });
+  const assessment = isStandardExtApp
+    ? {
+        compatible: Boolean(scope?.plugin_id && (descriptor?.resource?.text || descriptor?.html)),
+        status: 'STANDARD_EXT_APP_BRIDGE',
+        reason_code: 'OK',
+        reasons: [],
+        resource_uri: String(descriptor?.resource?.uri || scope?.resource_uri || 'ui://ext-app/mcp-app.html'),
+        scope: {
+          session_id: String(scope?.session_id || 'session-default'),
+          run_id: String(scope?.run_id || 'run-default'),
+          plugin_id: String(scope?.plugin_id || ''),
+          server_id: String(scope?.server_id || ''),
+          tool_name: String(scope?.tool_name || ''),
+          generation: Number(scope?.generation || 1),
+          version: String(scope?.version || EXT_APPS_SDK_VERSION),
+          resource_uri: String(descriptor?.resource?.uri || scope?.resource_uri || 'ui://ext-app/mcp-app.html'),
+        },
+      }
+    : assessConfinedMcpApp(descriptor, { bridgeGranted: true, scope });
   const title = String(
-    descriptor?.title || descriptor?.name || scope?.tool_name || tr(doc, 'MCP 交互组件', 'MCP App'),
+    descriptor?.title || descriptor?.name || extAppMeta?.name_zh || scope?.tool_name || tr(doc, 'MCP 交互组件', 'MCP App'),
   ).trim();
 
   // Path 2: Granted, but unsupported or policy-blocked -> honest fallback card (zero iframe!)
@@ -201,9 +225,25 @@ export function mountPluginAppContainer(
   const sandboxChip = createEl(doc, 'span', 'gu-art-chip plugin-app-chip', {
     'data-sandbox-attribution': 'allow-scripts',
   });
-  sandboxChip.textContent = tr(doc, '受限沙箱 · 无宿主凭据', 'sandbox=allow-scripts · isolated');
+  sandboxChip.textContent = isStandardExtApp
+    ? tr(doc, `ext-apps/${EXT_APPS_SDK_VERSION} · MGRS 受控沙箱`, `ext-apps/${EXT_APPS_SDK_VERSION} · MGRS confined`)
+    : tr(doc, '受限沙箱 · 无宿主凭据', 'sandbox=allow-scripts · isolated');
 
   metaRow.append(pluginChip, toolChip, originChip, sandboxChip);
+  if (extAppMeta?.is_demo_dataset || extAppMeta?.data_nature === 'demo_dataset') {
+    const demoChip = createEl(doc, 'span', 'gu-art-chip plugin-app-chip plugin-app-chip-demo', {
+      'data-demo-dataset-disclosure': 'true',
+      title: String(extAppMeta.data_disclaimer_zh || ''),
+    });
+    demoChip.textContent = tr(doc, '官方演示数据 · 非真实业务数据', 'Official Demo Data · Non-production');
+    metaRow.append(demoChip);
+  } else if (extAppMeta?.data_disclaimer_zh) {
+    const dataChip = createEl(doc, 'span', 'gu-art-chip plugin-app-chip', {
+      'data-data-nature': String(extAppMeta.data_nature || 'live_local'),
+    });
+    dataChip.textContent = tr(doc, extAppMeta.data_disclaimer_zh, extAppMeta.data_disclaimer_en || extAppMeta.data_disclaimer_zh);
+    metaRow.append(dataChip);
+  }
   titleWrap.append(titleStrong, metaRow);
 
   // Badges & Explicit Controls
@@ -216,6 +256,15 @@ export function mountPluginAppContainer(
     role: 'status',
     'aria-live': 'polite',
   });
+
+  const fullscreenBtn = isStandardExtApp
+    ? createEl(doc, 'button', 'gu-art-btn gu-art-btn-sm plugin-app-btn', {
+        type: 'button',
+        'data-plugin-app-act': 'fullscreen',
+        'aria-pressed': 'false',
+      })
+    : null;
+  if (fullscreenBtn) fullscreenBtn.textContent = tr(doc, '全屏', 'Fullscreen');
 
   const toggleBtn = createEl(doc, 'button', 'gu-art-btn gu-art-btn-sm plugin-app-btn', {
     type: 'button',
@@ -236,7 +285,8 @@ export function mountPluginAppContainer(
   });
   closeBtn.textContent = tr(doc, '关闭', 'Close');
 
-  controlsWrap.append(statusBadge, toggleBtn, revokeBtn, closeBtn);
+  if (fullscreenBtn) controlsWrap.append(statusBadge, fullscreenBtn, toggleBtn, revokeBtn, closeBtn);
+  else controlsWrap.append(statusBadge, toggleBtn, revokeBtn, closeBtn);
   header.append(kindPill, titleWrap, controlsWrap);
 
   // Notice slot (hidden while active; displays clean closed/revoked/error notice)
@@ -281,6 +331,11 @@ export function mountPluginAppContainer(
       stageEl.hidden = true;
       toggleBtn.disabled = true;
       toggleBtn.setAttribute('disabled', '');
+      if (fullscreenBtn) {
+        fullscreenBtn.disabled = true;
+        fullscreenBtn.setAttribute('disabled', '');
+        card.classList?.remove?.('is-fullscreen');
+      }
       revokeBtn.disabled = true;
       revokeBtn.setAttribute('disabled', '');
       closeBtn.disabled = true;
@@ -316,30 +371,20 @@ export function mountPluginAppContainer(
     }
   }
 
-  const bridge = createMcpAppBridge({
-    scope: boundScope,
-    iframe,
-    win,
-    ctx,
-    brokerEndpoint,
-    onActivityEvent: ev => {
-      activityBridge?.consume?.(ev);
-    },
-    onStateChange: info => {
-      if (info?.state) syncStatusUi(info.state, info);
-    },
-  });
+  if (isStandardExtApp) {
+    card.setAttribute('data-plugin-app-mode', 'ext_app_bridge');
+    card.setAttribute('data-ext-app-protocol', 'ext-apps/2.0');
+  }
 
-  const srcdoc = bridge.buildSrcdoc({
-    html: htmlContent,
-    css: cssContent,
-    js: jsContent,
-    resourceUri: assessment.resource_uri,
-    doc,
-  });
-  iframe.setAttribute('srcdoc', srcdoc);
-
-  syncStatusUi('initializing');
+  let isFullscreen = false;
+  function applyDisplayMode(nextMode) {
+    isFullscreen = nextMode === 'fullscreen';
+    card.classList?.toggle?.('is-fullscreen', isFullscreen);
+    if (fullscreenBtn) {
+      fullscreenBtn.setAttribute('aria-pressed', isFullscreen ? 'true' : 'false');
+      fullscreenBtn.textContent = isFullscreen ? tr(doc, '退出全屏', 'Exit Fullscreen') : tr(doc, '全屏', 'Fullscreen');
+    }
+  }
 
   stageEl.append(iframe);
   card.append(header, noticeEl, stageEl);
@@ -347,8 +392,61 @@ export function mountPluginAppContainer(
 
   // Support lightweight non-browser DOM harnesses via optional `createContentWindow` factory
   if (!iframe.contentWindow && typeof createContentWindow === 'function') {
-    iframe.contentWindow = createContentWindow(iframe, srcdoc);
+    iframe.contentWindow = createContentWindow(iframe, '');
   }
+
+  const bridge = isStandardExtApp
+    ? mountStandardMcpAppBridge({
+        iframe,
+        win,
+        doc,
+        ctx,
+        scope: boundScope,
+        toolInput,
+        toolResult,
+        resource,
+        callbacks: {
+          onStateChange: info => {
+            if (info?.state) syncStatusUi(info.state, info);
+          },
+          onDisplayModeChange: applyDisplayMode,
+        },
+      })
+    : createMcpAppBridge({
+        scope: boundScope,
+        iframe,
+        win,
+        ctx,
+        brokerEndpoint,
+        onActivityEvent: ev => {
+          activityBridge?.consume?.(ev);
+        },
+        onStateChange: info => {
+          if (info?.state) syncStatusUi(info.state, info);
+        },
+      });
+
+  if (!isStandardExtApp) {
+    const srcdoc = bridge.buildSrcdoc({
+      html: htmlContent,
+      css: cssContent,
+      js: jsContent,
+      resourceUri: assessment.resource_uri,
+      doc,
+    });
+    iframe.setAttribute('srcdoc', srcdoc);
+    if (!iframe.contentWindow && typeof createContentWindow === 'function') {
+      iframe.contentWindow = createContentWindow(iframe, srcdoc);
+    }
+  }
+
+  syncStatusUi('initializing');
+
+  const onFullscreenClick = ev => {
+    ev?.preventDefault?.();
+    if (bridge.disposed || bridge.revoked || !isStandardExtApp) return;
+    void bridge.setDisplayMode?.(isFullscreen ? 'inline' : 'fullscreen');
+  };
 
   const onToggleClick = ev => {
     ev?.preventDefault?.();
@@ -407,12 +505,13 @@ export function mountPluginAppContainer(
     void performRevoke('user_revoked');
   };
 
+  if (fullscreenBtn) fullscreenBtn.addEventListener('click', onFullscreenClick);
   toggleBtn.addEventListener('click', onToggleClick);
   closeBtn.addEventListener('click', onCloseClick);
   revokeBtn.addEventListener('click', onRevokeClick);
 
   return {
-    mode: 'confined',
+    mode: isStandardExtApp ? 'ext_app_bridge' : 'confined',
     assessment,
     element: card,
     iframe,
@@ -421,6 +520,7 @@ export function mountPluginAppContainer(
     close: performClose,
     revoke: performRevoke,
     dispose(reason = 'container_disposed') {
+      if (fullscreenBtn) fullscreenBtn.removeEventListener('click', onFullscreenClick);
       toggleBtn.removeEventListener('click', onToggleClick);
       closeBtn.removeEventListener('click', onCloseClick);
       revokeBtn.removeEventListener('click', onRevokeClick);

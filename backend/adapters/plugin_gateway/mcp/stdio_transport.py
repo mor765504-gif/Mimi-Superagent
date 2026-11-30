@@ -492,12 +492,16 @@ class StdioMcpTransport:
 
     def _read_next_message(self, stream) -> tuple[dict[str, Any] | None, int]:
         framing = self.config.framing
+        frame_limit = max(
+            1024,
+            min(16 * 1024 * 1024, int(getattr(self.config, "max_frame_bytes", MAX_MCP_FRAME_BYTES) or MAX_MCP_FRAME_BYTES)),
+        )
         while True:
-            raw_line = stream.readline(MAX_MCP_FRAME_BYTES + 1)
+            raw_line = stream.readline(frame_limit + 1)
             if not raw_line:
                 return (None, 0)
-            if len(raw_line) > MAX_MCP_FRAME_BYTES:
-                raise PluginContractError("E_BAD_MANIFEST", "Incoming MCP stdio line exceeds 4 MiB bound")
+            if len(raw_line) > frame_limit:
+                raise PluginContractError("E_BAD_MANIFEST", f"Incoming MCP stdio line exceeds {frame_limit} byte bound")
             stripped = raw_line.strip()
             if not stripped:
                 continue
@@ -509,8 +513,8 @@ class StdioMcpTransport:
                     content_length = int(stripped.split(b":", 1)[1].strip())
                 except ValueError as exc:
                     raise PluginContractError("E_BAD_MANIFEST", "Malformed Content-Length header") from exc
-                if content_length < 0 or content_length > MAX_MCP_FRAME_BYTES:
-                    raise PluginContractError("E_BAD_MANIFEST", "Content-Length exceeds 4 MiB bound")
+                if content_length < 0 or content_length > frame_limit:
+                    raise PluginContractError("E_BAD_MANIFEST", f"Content-Length exceeds {frame_limit} byte bound")
                 while True:
                     hdr = stream.readline(8192)
                     if not hdr:

@@ -82,11 +82,13 @@ enum MimiBrand: String, CaseIterable {
 }
 
 enum MimiAppearanceMode: String, CaseIterable {
+    case system
     case light
     case dark
 
     var label: String {
         switch self {
+        case .system: return "跟随系统"
         case .light: return "浅色"
         case .dark: return "深色 OLED"
         }
@@ -97,13 +99,23 @@ struct MimiThemeState: Equatable {
     var brand: MimiBrand = .mistBlue
     var mode: MimiAppearanceMode = .light
 
-    var isDark: Bool { mode == .dark }
+    var isDark: Bool {
+        switch mode {
+        case .dark:
+            return true
+        case .light:
+            return false
+        case .system:
+            let match = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
+            return match == .darkAqua
+        }
+    }
 
     var accentColor: NSColor {
         switch brand {
         case .mistBlue:
-            return isDark ? NSColor(srgbRed: 0.35, green: 0.50, blue: 1.0, alpha: 1.0)
-                          : NSColor(srgbRed: 0.216, green: 0.341, blue: 1.0, alpha: 1.0) // #3757FF
+            return isDark ? NSColor(srgbRed: 0.361, green: 0.486, blue: 0.965, alpha: 1.0) // #5C7CF6
+                          : NSColor(srgbRed: 0.145, green: 0.329, blue: 1.0, alpha: 1.0)   // #2554FF matches user icon dot
         case .quietViolet:
             return NSColor(srgbRed: 0.447, green: 0.141, blue: 0.424, alpha: 1.0) // #72246C
         }
@@ -115,38 +127,57 @@ struct MimiThemeState: Equatable {
         }
         switch brand {
         case .mistBlue:
-            return NSColor(srgbRed: 0.925, green: 0.945, blue: 0.976, alpha: 1.0)
+            return NSColor(srgbRed: 0.902, green: 0.929, blue: 0.961, alpha: 1.0) // #E6EDF5 recessed Mist Blue
         case .quietViolet:
-            return NSColor(srgbRed: 0.953, green: 0.933, blue: 0.961, alpha: 1.0)
+            return NSColor(srgbRed: 0.929, green: 0.906, blue: 0.949, alpha: 1.0) // #EDE7F2 recessed Quiet Violet
+        }
+    }
+
+    var frostedTintColor: NSColor {
+        if isDark {
+            return NSColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 0.78)
+        }
+        switch brand {
+        case .mistBlue:
+            return NSColor(srgbRed: 0.878, green: 0.914, blue: 0.957, alpha: 0.56)
+        case .quietViolet:
+            return NSColor(srgbRed: 0.910, green: 0.875, blue: 0.941, alpha: 0.56)
         }
     }
 
     var frontstageSolidSurfaceColor: NSColor {
         if isDark {
-            return NSColor(srgbRed: 0.110, green: 0.110, blue: 0.110, alpha: 1.0) // #1C1C1C
+            return NSColor(srgbRed: 0.067, green: 0.071, blue: 0.078, alpha: 1.0) // #111214 elevated above #000000 wings
         }
-        return NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.98)
+        return NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0) // #FFFFFF crisp elevated sheet
+    }
+
+    var elevatedCircleColor: NSColor {
+        isDark ? NSColor(srgbRed: 0.110, green: 0.110, blue: 0.118, alpha: 1.0) // #1C1C1E
+               : NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
     }
 
     var frontstageHairlineColor: NSColor {
         isDark ? NSColor.white.withAlphaComponent(0.12)
-               : NSColor.black.withAlphaComponent(0.08)
+               : NSColor(srgbRed: 0.06, green: 0.09, blue: 0.16, alpha: 0.08)
     }
 
     var primaryTextColor: NSColor {
-        isDark ? NSColor.white : NSColor.labelColor
+        isDark ? NSColor.white : NSColor(srgbRed: 0.098, green: 0.114, blue: 0.145, alpha: 1.0) // #191D25
     }
 
     var secondaryTextColor: NSColor {
-        isDark ? NSColor.white.withAlphaComponent(0.64) : NSColor.secondaryLabelColor
+        isDark ? NSColor(srgbRed: 0.557, green: 0.557, blue: 0.576, alpha: 1.0) // #8E8E93
+               : NSColor(srgbRed: 0.459, green: 0.486, blue: 0.533, alpha: 1.0)
     }
 
     var rowHoverColor: NSColor {
-        isDark ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.045)
+        isDark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.045)
     }
 
     var rowSelectedTintColor: NSColor {
-        accentColor.withAlphaComponent(isDark ? 0.16 : 0.09)
+        isDark ? NSColor(srgbRed: 0.110, green: 0.110, blue: 0.118, alpha: 0.92)
+               : NSColor.white.withAlphaComponent(0.88)
     }
 }
 
@@ -181,11 +212,33 @@ struct MimiLabCandidates: Equatable {
 
 // MARK: - Domain Models (Synced via __mimiHost.syncShellState)
 
+enum MimiSVGIconKind: String {
+    case back
+    case chat
+    case chatActive = "chat-active"
+    case close
+    case detail
+    case file
+    case grid
+    case image
+    case menu
+    case more
+    case new
+    case plus
+    case search
+    case send
+    case settings
+    case work
+    case workActive = "work-active"
+}
+
 struct MimiNavItem {
     let id: String
     let title: String
     let symbolName: String
     let fallbackSymbolName: String
+    let svgKind: MimiSVGIconKind?
+    let selectedSvgKind: MimiSVGIconKind?
 }
 
 struct MimiConversationItem: Equatable {
@@ -330,10 +383,10 @@ struct MimiShellState {
 
 enum MimiNativeUI {
     static let primaryNavItems: [MimiNavItem] = [
-        MimiNavItem(id: "mimi", title: "秘秘", symbolName: "bubble.left.and.bubble.right", fallbackSymbolName: "bubble.left"),
-        MimiNavItem(id: "workshop", title: "工坊", symbolName: "hammer", fallbackSymbolName: "wrench"),
-        MimiNavItem(id: "library", title: "资料库", symbolName: "books.vertical", fallbackSymbolName: "book"),
-        MimiNavItem(id: "capabilities", title: "能力", symbolName: "sparkles", fallbackSymbolName: "star")
+        MimiNavItem(id: "mimi", title: "秘秘", symbolName: "bubble.left.and.bubble.right", fallbackSymbolName: "bubble.left", svgKind: .chat, selectedSvgKind: .chatActive),
+        MimiNavItem(id: "workshop", title: "工坊", symbolName: "hammer", fallbackSymbolName: "wrench", svgKind: .work, selectedSvgKind: .workActive),
+        MimiNavItem(id: "library", title: "资料库", symbolName: "books.vertical", fallbackSymbolName: "book", svgKind: nil, selectedSvgKind: nil),
+        MimiNavItem(id: "capabilities", title: "能力", symbolName: "sparkles", fallbackSymbolName: "star", svgKind: .grid, selectedSvgKind: .grid)
     ]
 
     static let moreMenuRoutes: [(title: String, action: String, isNativeWindow: Bool)] = [
@@ -349,6 +402,38 @@ enum MimiNativeUI {
         ("独立工坊", "native:workshop_window", true),
         ("原生组件实验室", "native:component_lab", true)
     ]
+
+    private static let svgTemplateCache: [MimiSVGIconKind: String] = [
+        .back: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="m15.5 4.5-7.5 7.5 7.5 7.5" fill="none" stroke="#000000" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        .chat: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="15" rx="5" fill="none" stroke="#000000" stroke-width="2.2"/><path d="M7 11.5h10" fill="none" stroke="#000000" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        .chatActive: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="#000000" fill-rule="evenodd" d="M7.5 2.9h9A6.1 6.1 0 0 1 22.6 9v5A6.1 6.1 0 0 1 16.5 20.1h-9A6.1 6.1 0 0 1 1.4 14V9A6.1 6.1 0 0 1 7.5 2.9ZM7 10.375h10a1.125 1.125 0 0 1 0 2.25H7a1.125 1.125 0 0 1 0-2.25Z"/></svg>"##,
+        .close: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="m5.5 5.5 13 13m0-13-13 13" fill="none" stroke="#000000" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        .detail: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="15" rx="1.4" fill="none" stroke="#000000" stroke-width="2.2"/><path d="M12.7 5v14M15.5 8.3h3.2m-3.2 4h3.2" fill="none" stroke="#000000" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        .file: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/></svg>"##,
+        .grid: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.4" fill="#000000"/><rect x="14.0" y="3.5" width="6.5" height="6.5" rx="1.4" fill="none" stroke="#000000" stroke-width="1.8"/><rect x="3.5" y="14.0" width="6.5" height="6.5" rx="1.4" fill="none" stroke="#000000" stroke-width="1.8"/><rect x="14.0" y="14.0" width="6.5" height="6.5" rx="1.4" fill="none" stroke="#000000" stroke-width="1.8"/></svg>"##,
+        .image: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2.7" y="4" width="18.6" height="16" rx="2.5" fill="none" stroke="#000000" stroke-width="2.2"/><path d="M3.3 16c3.7-4.8 6.3-.8 8.5-3s4.5-4.6 9.1 1" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        .menu: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="17" rx="2.6" fill="none" stroke="#000000" stroke-width="2.2"/><path d="M8.2 4v16" fill="none" stroke="#000000" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        .more: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.85" fill="#000000"/><circle cx="12" cy="12" r="1.85" fill="#000000"/><circle cx="18" cy="12" r="1.85" fill="#000000"/></svg>"##,
+        .new: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/></svg>"##,
+        .plus: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16" fill="none" stroke="#000000" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        .search: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7" fill="none" stroke="#000000" stroke-width="2.15"/><path d="M6.5 9a3.6 3.6 0 0 1 3.6-3m5.4 9.4 5 5" fill="none" stroke="#000000" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        .send: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2.13" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(12 12) scale(1.08) translate(-12.75 -11.25)"><path d="M19.469 2.173 A1.85 1.85 0 0 1 21.827 4.531 L16.633 19.347 A1.6 1.6 0 0 1 13.662 19.468 L11.334 14.238 A3.1 3.1 0 0 0 9.762 12.666 L4.532 10.338 A1.6 1.6 0 0 1 4.653 7.367 Z"/><path d="M21.390 2.610L10.694 13.306"/></g></svg>"##,
+        .settings: ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="#000000" width="24" height="24"><path d="M128,76a52,52,0,1,0,52,52A52.06,52.06,0,0,0,128,76Zm0,80a28,28,0,1,1,28-28A28,28,0,0,1,128,156Zm113.86-49.57A12,12,0,0,0,236,98.34L208.21,82.49l-.11-31.31a12,12,0,0,0-4.25-9.12,116,116,0,0,0-38-21.41,12,12,0,0,0-9.68.89L128,37.27,99.83,21.53a12,12,0,0,0-9.7-.9,116.06,116.06,0,0,0-38,21.47,12,12,0,0,0-4.24,9.1l-.14,31.34L20,98.35a12,12,0,0,0-5.85,8.11,110.7,110.7,0,0,0,0,43.11A12,12,0,0,0,20,157.66l27.82,15.85.11,31.31a12,12,0,0,0,4.25,9.12,116,116,0,0,0,38,21.41,12,12,0,0,0,9.68-.89L128,218.73l28.14,15.74a12,12,0,0,0,9.7.9,116.06,116.06,0,0,0,38-21.47,12,12,0,0,0,4.24-9.1l.14-31.34,27.81-15.81a12,12,0,0,0,5.85-8.11A110.7,110.7,0,0,0,241.86,106.43Zm-22.63,33.18-26.88,15.28a11.94,11.94,0,0,0-4.55,4.59c-.54,1-1.11,1.93-1.7,2.88a12,12,0,0,0-1.83,6.31L184.13,199a91.83,91.83,0,0,1-21.07,11.87l-27.15-15.19a12,12,0,0,0-5.86-1.53h-.29c-1.14,0-2.3,0-3.44,0a12.08,12.08,0,0,0-6.14,1.51L93,210.82A92.27,92.27,0,0,1,71.88,199l-.11-30.24a12,12,0,0,0-1.83-6.32c-.58-.94-1.16-1.91-1.7-2.88A11.92,11.92,0,0,0,63.7,155L36.8,139.63a86.53,86.53,0,0,1,0-23.24l26.88-15.28a12,12,0,0,0,4.55-4.58c.54-1,1.11-1.94,1.7-2.89a12,12,0,0,0,1.83-6.31L71.87,57A91.83,91.83,0,0,1,92.94,45.17l27.15,15.19a11.92,11.92,0,0,0,6.15,1.52c1.14,0,2.3,0,3.44,0a12.08,12.08,0,0,0,6.14-1.51L163,45.18A92.27,92.27,0,0,1,184.12,57l.11,30.24a12,12,0,0,0,1.83,6.32c.58.94,1.16,1.91,1.7,2.88A11.92,11.92,0,0,0,192.3,101l26.9,15.33A86.53,86.53,0,0,1,219.23,139.61Z"/></svg>"##,
+        .work: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2.7" y="7.7" width="18.6" height="12.6" rx="2.4" fill="none" stroke="#000000" stroke-width="2.2"/><path d="M8.4 7.6V5.8a1.8 1.8 0 0 1 1.8-1.8h3.6a1.8 1.8 0 0 1 1.8 1.8v1.8" fill="none" stroke="#000000" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        .workActive: ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2.7" y="7.7" width="18.6" height="12.6" rx="2.4" fill="#000000" stroke="#000000" stroke-width="2.2"/><path d="M8.4 7.6V5.8a1.8 1.8 0 0 1 1.8-1.8h3.6a1.8 1.8 0 0 1 1.8 1.8v1.8" fill="none" stroke="#000000" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"##
+    ]
+
+    static func svgImage(_ kind: MimiSVGIconKind, size: CGFloat = 16, description: String) -> NSImage? {
+        guard let markup = svgTemplateCache[kind],
+              let data = markup.data(using: .utf8),
+              let img = NSImage(data: data) else {
+            return nil
+        }
+        img.size = NSSize(width: size, height: size)
+        img.isTemplate = true
+        img.accessibilityDescription = description
+        return img
+    }
 
     static func symbolImage(primary: String, fallback: String, description: String, pointSize: CGFloat = 15, weight: NSFont.Weight = .regular) -> NSImage? {
         let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
@@ -490,9 +575,9 @@ final class MimiEnvironmentBackdropView: NSView {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
         vfx.translatesAutoresizingMaskIntoConstraints = false
-        vfx.material = .underWindowBackground
+        vfx.material = .sidebar
         vfx.blendingMode = .behindWindow
-        vfx.state = .followsWindowActiveState
+        vfx.state = .active
 
         solidLayerView.translatesAutoresizingMaskIntoConstraints = false
         solidLayerView.wantsLayer = true
@@ -514,29 +599,685 @@ final class MimiEnvironmentBackdropView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func apply(theme: MimiThemeState, reduceTransparency: Bool) {
-        vfx.isHidden = reduceTransparency
-        solidLayerView.isHidden = !reduceTransparency
+    func apply(theme: MimiThemeState, reduceTransparency: Bool, staticCapture: Bool = false) {
+        wantsLayer = true
         if reduceTransparency {
+            vfx.isHidden = true
+            solidLayerView.isHidden = false
             solidLayerView.layer?.backgroundColor = theme.environmentSolidColor.cgColor
+            layer?.backgroundColor = theme.environmentSolidColor.cgColor
         } else {
-            wantsLayer = true
-            layer?.backgroundColor = theme.environmentSolidColor.withAlphaComponent(theme.isDark ? 0.45 : 0.25).cgColor
+            vfx.isHidden = false
+            vfx.material = .sidebar
+            vfx.blendingMode = staticCapture ? .withinWindow : .behindWindow
+            vfx.state = .active
+            solidLayerView.isHidden = false
+            solidLayerView.layer?.backgroundColor = theme.frostedTintColor.cgColor
+            layer?.backgroundColor = theme.isDark
+                ? NSColor.black.withAlphaComponent(0.92).cgColor
+                : (staticCapture ? theme.environmentSolidColor.cgColor : NSColor.clear.cgColor)
         }
     }
 }
 
-/// The single persistent floating frosted content panel in the center split pane (F02).
+/// Vector renderer for the user's official wavy-M + orbital dot brand icon.
+final class MimiBrandMarkView: NSView {
+    static let inkSVGPath = "M287.10 836.94C273.41 835.17 259.78 831.07 246.98 825.14C234.19 819.21 222.26 811.47 211.64 802.38C201.02 793.30 191.72 782.88 183.71 771.58C175.71 760.28 168.99 748.12 163.30 735.45C157.60 722.78 152.91 709.62 149.01 696.17C145.11 682.72 142.00 668.97 139.60 655.04C137.20 641.11 135.54 626.99 134.58 612.87C133.63 598.74 133.39 584.63 133.65 570.70C133.92 556.78 134.67 543.05 135.52 529.45C136.37 515.86 137.28 502.38 138.14 488.69C139.00 475.00 139.79 461.06 141.15 446.80C142.52 432.55 144.51 417.95 148.28 403.79C152.06 389.63 157.72 375.94 165.82 364.32C173.93 352.71 184.50 343.24 196.54 337.52C208.59 331.79 222.01 329.86 234.59 332.20C247.18 334.54 258.81 341.14 267.69 350.91C276.56 360.68 282.65 373.54 285.84 387.52C289.03 401.51 289.41 416.52 288.26 431.05C287.12 445.59 284.54 459.61 281.89 473.02C279.25 486.42 276.54 499.28 274.44 512.48C272.33 525.68 270.79 539.33 270.12 553.91C269.45 568.49 269.65 584.02 271.21 599.43C272.78 614.85 275.75 630.06 280.56 642.82C285.36 655.58 292.03 665.78 300.35 671.68C308.66 677.59 318.59 679.15 329.34 676.58C340.10 674.00 351.63 667.35 363.33 658.61C375.03 649.87 386.90 639.15 398.90 628.94C410.90 618.74 423.07 609.11 435.54 601.89C448.01 594.66 460.81 589.85 473.75 588.21C486.69 586.57 499.74 588.11 512.53 592.51C525.33 596.91 537.84 604.18 549.96 612.87C562.08 621.56 573.83 631.61 585.37 640.68C596.91 649.74 608.28 657.71 619.63 662.40C630.98 667.09 642.31 668.41 653.74 665.92C665.16 663.43 676.67 657.13 688.57 648.91C700.46 640.70 712.79 630.71 725.85 622.08C738.90 613.45 752.74 606.32 766.80 603.03C780.87 599.73 795.15 600.31 807.86 604.88C820.57 609.44 831.61 617.92 838.94 628.49C846.27 639.06 849.80 651.60 848.91 663.93C848.02 676.26 842.73 688.31 834.38 698.94C826.03 709.57 814.74 718.81 802.55 726.92C790.36 735.03 777.36 742.10 764.70 748.94C752.03 755.79 739.66 762.48 727.45 769.24C715.24 775.99 703.12 782.80 690.60 788.75C678.08 794.69 665.14 799.70 651.85 802.35C638.55 805.00 624.93 805.21 611.47 802.44C598.00 799.67 584.72 793.90 571.88 786.36C559.05 778.83 546.65 769.62 534.58 761.28C522.51 752.95 510.75 745.63 499.16 741.56C487.56 737.50 476.14 736.77 464.91 739.80C453.67 742.83 442.66 749.57 431.78 758.46C420.90 767.35 410.17 778.28 399.21 788.88C388.25 799.48 377.03 809.67 365.17 817.72C353.31 825.77 340.79 831.68 327.65 834.90C314.52 838.13 300.80 838.71 287.10 836.94Z"
+    static let dotSVGPath = "M796.13 406.41C787.86 405.59 779.69 403.40 772.16 399.97C764.64 396.54 757.78 391.87 751.92 386.24C746.05 380.62 741.20 374.06 737.23 366.95C733.26 359.85 730.15 352.23 727.51 344.41C724.87 336.59 722.66 328.58 720.73 320.52C718.79 312.46 717.14 304.33 716.08 296.17C715.03 288.01 714.62 279.81 715.34 271.73C716.06 263.65 717.94 255.68 721.14 248.18C724.34 240.69 728.86 233.67 734.45 227.54C740.04 221.41 746.68 216.18 753.94 212.15C761.21 208.12 769.09 205.30 777.15 203.82C785.22 202.35 793.48 202.22 801.55 203.39C809.61 204.55 817.49 207.01 824.88 210.55C832.27 214.09 839.17 218.70 845.42 224.08C851.67 229.45 857.28 235.60 862.16 242.24C867.05 248.88 871.22 256.03 874.63 263.50C878.04 270.97 880.69 278.77 882.51 286.76C884.34 294.75 885.34 302.93 885.46 311.14C885.59 319.35 884.84 327.60 883.16 335.67C881.49 343.74 878.88 351.63 875.34 359.07C871.79 366.51 867.29 373.49 861.92 379.69C856.54 385.88 850.29 391.27 843.35 395.55C836.41 399.83 828.78 403.00 820.78 404.85C812.78 406.70 804.41 407.24 796.13 406.41Z"
+
+    private static let cachedInkPath: CGPath = parseSVGContour(inkSVGPath)
+    private static let cachedDotPath: CGPath = parseSVGContour(dotSVGPath)
+
+    private static func parseSVGContour(_ d: String) -> CGPath {
+        let path = CGMutablePath()
+        var tokens: [String] = []
+        var cur = ""
+        for ch in d {
+            if ch == "M" || ch == "C" || ch == "Z" || ch == "L" {
+                if !cur.isEmpty { tokens.append(cur); cur = "" }
+                tokens.append(String(ch))
+            } else if ch == " " || ch == "," || ch == "\n" || ch == "\t" {
+                if !cur.isEmpty { tokens.append(cur); cur = "" }
+            } else if ch == "-" && !cur.isEmpty {
+                tokens.append(cur)
+                cur = "-"
+            } else {
+                cur.append(ch)
+            }
+        }
+        if !cur.isEmpty { tokens.append(cur) }
+        var idx = 0
+        func nextNum() -> CGFloat {
+            guard idx < tokens.count else { return 0 }
+            let val = Double(tokens[idx]) ?? 0
+            idx += 1
+            return CGFloat(val)
+        }
+        while idx < tokens.count {
+            let cmd = tokens[idx]
+            idx += 1
+            switch cmd {
+            case "M":
+                let x = nextNum(), y = nextNum()
+                path.move(to: CGPoint(x: x, y: y))
+            case "C":
+                let x1 = nextNum(), y1 = nextNum()
+                let x2 = nextNum(), y2 = nextNum()
+                let x = nextNum(), y = nextNum()
+                path.addCurve(to: CGPoint(x: x, y: y), control1: CGPoint(x: x1, y: y1), control2: CGPoint(x: x2, y: y2))
+            case "L":
+                let x = nextNum(), y = nextNum()
+                path.addLine(to: CGPoint(x: x, y: y))
+            case "Z":
+                path.closeSubpath()
+            default:
+                break
+            }
+        }
+        return path
+    }
+
+    var inkColor: NSColor = NSColor(srgbRed: 0.071, green: 0.071, blue: 0.075, alpha: 1.0) { didSet { needsDisplay = true } }
+    var dotColor: NSColor = NSColor(srgbRed: 0.216, green: 0.341, blue: 1.0, alpha: 1.0) { didSet { needsDisplay = true } }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.backgroundColor = nil
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func apply(theme: MimiThemeState) {
+        inkColor = theme.isDark
+            ? NSColor(srgbRed: 0.961, green: 0.961, blue: 0.969, alpha: 1.0)
+            : NSColor(srgbRed: 0.071, green: 0.071, blue: 0.075, alpha: 1.0)
+        dotColor = theme.brand == .quietViolet
+            ? theme.accentColor
+            : (theme.isDark
+                ? NSColor(srgbRed: 0.290, green: 0.408, blue: 1.0, alpha: 1.0)
+                : NSColor(srgbRed: 0.216, green: 0.341, blue: 1.0, alpha: 1.0))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 2, bounds.height > 2 else { return }
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        // Official splash/icon contour viewBox: (125, 198, 770, 642), Y-down SVG mapped cleanly into Cocoa Y-up
+        let vbMinX: CGFloat = 125.0
+        let vbMinY: CGFloat = 198.0
+        let vbW: CGFloat = 770.0
+        let vbH: CGFloat = 642.0
+        let scale = min(bounds.width / vbW, bounds.height / vbH)
+        let padX = (bounds.width - vbW * scale) * 0.5
+        let padY = (bounds.height - vbH * scale) * 0.5
+
+        ctx.saveGState()
+        // Translate to top-left of viewBox inside Cocoa rect, flip Y, then offset -vbMinX/-vbMinY
+        ctx.translateBy(x: padX - vbMinX * scale, y: bounds.height - padY + vbMinY * scale)
+        ctx.scaleBy(x: scale, y: -scale)
+
+        ctx.setFillColor(inkColor.cgColor)
+        ctx.addPath(Self.cachedInkPath)
+        ctx.fillPath()
+
+        ctx.setFillColor(dotColor.cgColor)
+        ctx.addPath(Self.cachedDotPath)
+        ctx.fillPath()
+        ctx.restoreGState()
+    }
+}
+
+/// Native frosted/liquid-glass cold-start opening splash (MO05) embedding the user's exact mimi-splash SVG + motion.js physics.
+final class MimiOpeningSplashView: NSView, WKNavigationDelegate {
+    private let bgEffect = NSVisualEffectView()
+    private let matteLayer = NSView()
+    private let splashWebView: WKWebView
+    private var dismissScheduled = false
+    private var pageReady = false
+    private var pendingFreezeSeconds: Double?
+    private var pendingFreezeCompletion: (() -> Void)?
+    private var pendingPlayReduceMotion: Bool?
+    private var pendingPlayCompletion: (() -> Void)?
+
+    init(theme: MimiThemeState, reduceMotion: Bool, reduceTransparency: Bool, freezeAtSeconds: Double? = nil) {
+        let cfg = WKWebViewConfiguration()
+        cfg.suppressesIncrementalRendering = false
+        splashWebView = WKWebView(frame: .zero, configuration: cfg)
+        pendingFreezeSeconds = freezeAtSeconds
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+
+        bgEffect.translatesAutoresizingMaskIntoConstraints = false
+        bgEffect.material = .hudWindow
+        bgEffect.blendingMode = .withinWindow
+        bgEffect.state = .active
+        bgEffect.isHidden = reduceTransparency
+
+        matteLayer.translatesAutoresizingMaskIntoConstraints = false
+        matteLayer.wantsLayer = true
+        matteLayer.layer?.backgroundColor = (theme.isDark ? NSColor.black : NSColor.white)
+            .withAlphaComponent(reduceTransparency ? 1.0 : (theme.isDark ? 0.62 : 0.68)).cgColor
+
+        splashWebView.translatesAutoresizingMaskIntoConstraints = false
+        splashWebView.setValue(false, forKey: "drawsBackground")
+        splashWebView.navigationDelegate = self
+
+        addSubview(bgEffect)
+        addSubview(matteLayer)
+        addSubview(splashWebView)
+
+        NSLayoutConstraint.activate([
+            bgEffect.topAnchor.constraint(equalTo: topAnchor),
+            bgEffect.bottomAnchor.constraint(equalTo: bottomAnchor),
+            bgEffect.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bgEffect.trailingAnchor.constraint(equalTo: trailingAnchor),
+            matteLayer.topAnchor.constraint(equalTo: topAnchor),
+            matteLayer.bottomAnchor.constraint(equalTo: bottomAnchor),
+            matteLayer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            matteLayer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            splashWebView.topAnchor.constraint(equalTo: topAnchor),
+            splashWebView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            splashWebView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            splashWebView.trailingAnchor.constraint(equalTo: trailingAnchor)
+        ])
+
+        let html = Self.buildSplashHTML(
+            isDark: theme.isDark,
+            dotColor: theme.brand == .quietViolet
+                ? (theme.isDark ? "#9E8CFC" : "#6D59D6")
+                : (theme.isDark ? "#4A68FF" : "#3757FF"),
+            reduceMotion: reduceMotion,
+            freezeAt: freezeAtSeconds
+        )
+        splashWebView.loadHTMLString(html, baseURL: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pageReady = true
+        if let frozen = pendingFreezeSeconds {
+            let cb = pendingFreezeCompletion
+            pendingFreezeCompletion = nil
+            renderFrame(at: frozen) { cb?() }
+        } else if let rm = pendingPlayReduceMotion, let cb = pendingPlayCompletion {
+            pendingPlayReduceMotion = nil
+            pendingPlayCompletion = nil
+            schedulePlaybackDismiss(reduceMotion: rm, completion: cb)
+        }
+    }
+
+    func renderFrame(at seconds: Double, completion: @escaping () -> Void) {
+        pendingFreezeSeconds = seconds
+        guard pageReady else {
+            pendingFreezeCompletion = completion
+            return
+        }
+        splashWebView.evaluateJavaScript("window.__mimiSplashFreeze && window.__mimiSplashFreeze(\(seconds));") { _, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                completion()
+            }
+        }
+    }
+
+    func playAndDismiss(reduceMotion: Bool, completion: @escaping () -> Void) {
+        guard !dismissScheduled else { return }
+        dismissScheduled = true
+        if pageReady {
+            schedulePlaybackDismiss(reduceMotion: reduceMotion, completion: completion)
+        } else {
+            pendingPlayReduceMotion = reduceMotion
+            pendingPlayCompletion = completion
+            // Safety fallback in case WebKit navigation takes longer
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                guard let self = self, self.superview != nil, self.pendingPlayCompletion != nil else { return }
+                let cb = self.pendingPlayCompletion
+                self.pendingPlayCompletion = nil
+                self.removeFromSuperview()
+                cb?()
+            }
+        }
+    }
+
+    private func schedulePlaybackDismiss(reduceMotion: Bool, completion: @escaping () -> Void) {
+        splashWebView.evaluateJavaScript("window.__mimiSplashPlay && window.__mimiSplashPlay();", completionHandler: nil)
+        let holdSeconds: Double = reduceMotion ? 0.45 : 2.15
+        DispatchQueue.main.asyncAfter(deadline: .now() + holdSeconds) { [weak self] in
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.24
+                self?.animator().alphaValue = 0.0
+            }, completionHandler: {
+                self?.removeFromSuperview()
+                completion()
+            })
+        }
+    }
+
+    private static func buildSplashHTML(isDark: Bool, dotColor: String, reduceMotion: Bool, freezeAt: Double?) -> String {
+        let inkColor = isDark ? "#F5F5F7" : "#121213"
+        let freezeLiteral = freezeAt.map { String($0) } ?? "null"
+        let rmLiteral = reduceMotion ? "true" : "false"
+        return #"""
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Mimi Splash</title>
+<style>
+  :root { --bg: transparent; --ink: \#(inkColor); --dot: \#(dotColor); --word: \#(inkColor); }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; background: transparent; overflow: hidden; user-select: none; -webkit-user-select: none; }
+  body { display: grid; place-items: center; }
+  .stage { display: flex; flex-direction: column; align-items: center; gap: min(2.8vw, 1.5vh); margin-bottom: 4vh; }
+  svg { display: block; width: 100%; height: auto; overflow: visible; shape-rendering: geometricPrecision; }
+  .mark { width: min(16vw, 8.9vh); min-width: 74px; }
+  .word { width: min(13.5vw, 7.4vh); min-width: 62px; }
+  .stroke { fill: none; stroke: #fff; stroke-width: 190; stroke-linecap: round; stroke-linejoin: round; }
+  .ink { fill: var(--ink); }
+  .dot { fill: var(--dot); }
+  .letters { fill: none; stroke: var(--word); stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div class="mark">
+      <svg id="logo" viewBox="125 198 770 642" aria-label="Mimi logo">
+        <defs>
+          <mask id="reveal" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+            <path id="stroke" class="stroke"
+              d="M222 402 C212 470 200 530 204 600 C210 700 250 762 305 762 C372 762 430 660 490 660 C550 660 582 734 636 734 C692 734 735 682 786 664" />
+          </mask>
+        </defs>
+        <g id="root">
+          <g id="inkG">
+            <path id="ink" class="ink" mask="url(#reveal)" opacity="0" d="\#(MimiBrandMarkView.inkSVGPath)" />
+          </g>
+          <g id="dot" visibility="hidden"><path class="dot" d="\#(MimiBrandMarkView.dotSVGPath)" /></g>
+        </g>
+      </svg>
+    </div>
+    <div class="word" aria-label="Mimi">
+      <svg id="wordSvg" viewBox="-1 4 160 58">
+        <defs>
+          <clipPath id="baseline"><rect x="-20" y="-20" width="200" height="81.5" /></clipPath>
+        </defs>
+        <g id="wordG">
+          <g id="letters" class="letters" clip-path="url(#baseline)">
+            <path id="l0" transform="translate(0 64)" d="M5 56 V9 L26 40 L47 9 V56" />
+            <path id="l1" transform="translate(0 64)" d="M67 28 V56" />
+            <path id="l2" transform="translate(0 64)" d="M87 56 V36 C87 29 92 24.5 98.5 24.5 C105 24.5 110 29 110 36 V56 M110 36 C110 29 115 24.5 121.5 24.5 C128 24.5 133 29 133 36 V56" />
+            <path id="l3" transform="translate(0 64)" d="M153 28 V56" />
+          </g>
+          <g id="i0" visibility="hidden"><circle class="dot" cx="67" cy="11" r="5.8" /></g>
+          <g id="i1" visibility="hidden"><circle class="dot" cx="153" cy="11" r="5.8" /></g>
+        </g>
+      </svg>
+    </div>
+  </div>
+<script>
+(function (root) {
+  'use strict';
+  const clamp01 = x => x < 0 ? 0 : x > 1 ? 1 : x;
+  function cubicBezier(p1x, p1y, p2x, p2y) {
+    const cx = 3 * p1x, bx = 3 * (p2x - p1x) - cx, ax = 1 - cx - bx;
+    const cy = 3 * p1y, by = 3 * (p2y - p1y) - cy, ay = 1 - cy - by;
+    const sx = t => ((ax * t + bx) * t + cx) * t;
+    const sy = t => ((ay * t + by) * t + cy) * t;
+    const dsx = t => (3 * ax * t + 2 * bx) * t + cx;
+    return x => {
+      if (x <= 0) return 0;
+      if (x >= 1) return 1;
+      let t = x;
+      for (let i = 0; i < 8; i++) {
+        const e = sx(t) - x, d = dsx(t);
+        if (Math.abs(e) < 1e-7) return sy(t);
+        if (Math.abs(d) < 1e-6) break;
+        t -= e / d;
+      }
+      let lo = 0, hi = 1; t = x;
+      for (let i = 0; i < 40; i++) {
+        const v = sx(t);
+        if (Math.abs(v - x) < 1e-7) break;
+        if (v < x) lo = t; else hi = t;
+        t = (lo + hi) / 2;
+      }
+      return sy(t);
+    };
+  }
+  const sabs = (v, eps) => Math.sqrt(v * v + eps * eps) - eps;
+  const bump = u => u <= 0 ? 0 : u * u * Math.exp(2 * (1 - u));
+  function spring(x0, v0, zeta, omega, t) {
+    if (t <= 0) return x0;
+    const wd = omega * Math.sqrt(1 - zeta * zeta);
+    const e = Math.exp(-zeta * omega * t);
+    return e * (x0 * Math.cos(wd * t) + ((v0 + zeta * omega * x0) / wd) * Math.sin(wd * t));
+  }
+  const LOGO = { pivot: [356, 583], dotC: [800, 305] };
+  const WORD = {
+    base: 61,
+    letters: [
+      { cx: 26,  top: 4,    dx: -13 },
+      { cx: 67,  top: 23,   dx: -4  },
+      { cx: 110, top: 19.5, dx: 4   },
+      { cx: 153, top: 23,   dx: 13  },
+    ],
+    idots: [{ cx: 67, cy: 11, letter: 1 }, { cx: 153, cy: 11, letter: 3 }],
+  };
+  const T = { draw: [0, 0.54], glide: 0.75, launch: 0.40, letters: [0.64, 0.68, 0.72, 0.76], hoverStart: 1.5, end: 2.0 };
+  const easeDraw = cubicBezier(0.5, 0, 0.15, 1);
+  const JUMP = { y0: 64, apex: -36, g: 6500, k: 0.00035, eps: 120, zeta: 0.44, omega: 2 * Math.PI / 0.34 };
+  JUMP.tRise = Math.sqrt(2 * (JUMP.y0 - JUMP.apex) / JUMP.g);
+  JUMP.tFall = Math.sqrt(2 * (-JUMP.apex) / JUMP.g);
+  JUMP.tImpact = JUMP.tRise + JUMP.tFall;
+  JUMP.v0 = -JUMP.g * JUMP.tRise;
+  JUMP.vi = JUMP.g * JUMP.tFall;
+  const DOT = {
+    d0: [34, 300], throwK: 3.2, zeta: 0.82, omega: 2 * Math.PI / 0.52,
+    scaleZeta: 0.72, scaleOmega: 2 * Math.PI / 0.36,
+    stretchK: 0.0011, stretchMax: 0.55,
+    hoverY: -58, liftA: 26, liftT: 0.15, dropG: 7200, settleZeta: 0.5, settleOmega: 2 * Math.PI / 0.2,
+    squashK: 0.013, bottom: 406,
+  };
+  function create(cfg) {
+    const lu = cfg.logoUnitsPerPx, wu = cfg.wordUnitsPerPx;
+    const impacts = T.letters.map(t => t + JUMP.tImpact);
+    const thudAmp = [0.9, 0.75, 0.65, 0.55];
+    const shockAt = t => {
+      let s = 0;
+      for (let j = 0; j < impacts.length; j++) s += thudAmp[j] * bump((t - impacts[j]) / 0.08);
+      return s;
+    };
+    const H = DOT.hoverY;
+    const v0 = [-DOT.d0[0] * DOT.throwK, -(DOT.d0[1] - H) * DOT.throwK];
+    const rise = tau => [spring(DOT.d0[0], v0[0], DOT.zeta, DOT.omega, tau),
+                         H + spring(DOT.d0[1] - H, v0[1], DOT.zeta, DOT.omega, tau)];
+    const riseV = tau => { const e = 1e-5, a = rise(tau + e), b = rise(tau - e); return [(a[0]-b[0])/(2*e), (a[1]-b[1])/(2*e)]; };
+    const landAt = impacts[impacts.length - 1];
+    const lift = (t, td) => { const u = clamp01((t - (td - DOT.liftT)) / DOT.liftT); const sn = Math.sin(Math.PI / 2 * u); return -DOT.liftA * sn * sn; };
+    const fallTime = td => {
+      const y = rise(td - T.launch)[1] + lift(td, td), v = riseV(td - T.launch)[1], g = DOT.dropG;
+      return (-v + Math.sqrt(v * v - 2 * g * y)) / g;
+    };
+    let lo = T.launch + 0.3, hi = landAt - 0.02;
+    for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (mid + fallTime(mid) > landAt) hi = mid; else lo = mid; }
+    const tDrop = (lo + hi) / 2;
+    const yD = rise(tDrop - T.launch)[1] + lift(tDrop, tDrop), vD = riseV(tDrop - T.launch)[1];
+    const vLand = vD + DOT.dropG * (landAt - tDrop);
+    function dotPos(tau) {
+      const t = tau + T.launch;
+      const x = rise(tau)[0];
+      let y;
+      if (t < tDrop) y = rise(tau)[1] + lift(t, tDrop);
+      else if (t < landAt) { const u = t - tDrop; y = yD + vD * u + 0.5 * DOT.dropG * u * u; }
+      else y = spring(0, vLand, DOT.settleZeta, DOT.settleOmega, t - landAt);
+      return [x, y];
+    }
+    function letterState(i, t) {
+      const L = WORD.letters[i];
+      const H = WORD.base - L.top;
+      const tau = t - T.letters[i];
+      let y, sy, dx;
+      if (tau <= 0) return { visible: false, dx: L.dx, y: JUMP.y0, sx: 1, sy: 1, H, cx: L.cx };
+      const u = clamp01(tau / JUMP.tImpact);
+      dx = L.dx * Math.pow(1 - u, 3);
+      if (tau < JUMP.tImpact) {
+        const v = JUMP.v0 + JUMP.g * tau;
+        y = JUMP.y0 + JUMP.v0 * tau + 0.5 * JUMP.g * tau * tau;
+        sy = 1 + JUMP.k * sabs(v, JUMP.eps);
+      } else {
+        const vi = JUMP.vi, e = JUMP.eps;
+        const s0 = JUMP.k * sabs(vi, e);
+        const sv0 = -vi / H + JUMP.k * JUMP.g * vi / Math.sqrt(vi * vi + e * e);
+        y = 0;
+        sy = 1 + spring(s0, sv0, JUMP.zeta, JUMP.omega, tau - JUMP.tImpact);
+      }
+      const sx = 1 / Math.sqrt(sy);
+      return { visible: true, dx, y, sx, sy, H, cx: L.cx };
+    }
+    function sample(t) {
+      const o = {};
+      const dp = clamp01((t - T.draw[0]) / (T.draw[1] - T.draw[0]));
+      o.drawP = easeDraw(dp);
+      o.inkOpacity = (() => { const u = clamp01(t / 0.06); return u * u * (3 - 2 * u); })();
+      o.drawDone = t >= T.draw[1];
+      const ug = clamp01(t / T.glide);
+      o.rootTx = -38 * Math.pow(1 - ug, 4);
+      o.rootTy = 0;
+      o.inkAngle = 0;
+      o.inkTy = 0;
+      const tau = t - T.launch;
+      if (tau <= 0) {
+        o.dot = { visible: false };
+      } else {
+        const p = dotPos(tau);
+        const h = 1e-4, p2 = dotPos(tau + h), p1 = dotPos(Math.max(0, tau - h));
+        const vx = (p2[0] - p1[0]) / (2 * h), vy = (p2[1] - p1[1]) / (2 * h);
+        const w = 0.024, boxV = u => { const a1 = dotPos(u + w), b1 = dotPos(Math.max(1e-6, u - w)), dw = u + w - Math.max(1e-6, u - w);
+          return [(a1[0] - b1[0]) / dw, (a1[1] - b1[1]) / dw]; };
+        let sx_ = 0, sy_ = 0, ws = 0;
+        for (let k = -4; k <= 4; k++) { const wk = 5 - Math.abs(k), v = boxV(tau + k * 0.006); sx_ += wk * v[0]; sy_ += wk * v[1]; ws += wk; }
+        sx_ /= ws; sy_ /= ws;
+        const speed = Math.sqrt(sx_ * sx_ + sy_ * sy_ + 260 * 260) - 260;
+        const st = 1 + DOT.stretchMax * Math.tanh(DOT.stretchK * speed / DOT.stretchMax);
+        const sc = 1 - spring(1, 0, DOT.scaleZeta, DOT.scaleOmega, tau);
+        let hover = 0;
+        if (t > T.hoverStart) hover = -1.6 * lu * (1 - Math.cos(2 * Math.PI * (t - T.hoverStart) / 4.0)) / 2;
+        let ux = 0, uy = 1;
+        const vm = Math.hypot(vx, vy);
+        if (vm > 1e-6) { ux = vx / vm; uy = vy / vm; }
+        const a = sc * (1 / Math.sqrt(st)), b = sc * st;
+        let m11 = a + (b - a) * ux * ux, m12 = (b - a) * ux * uy, m21 = m12, m22 = a + (b - a) * uy * uy;
+        const q = t > landAt ? DOT.squashK * Math.max(0, p[1]) : 0;
+        const qx = 1 + q * 0.6, qy = 1 - q;
+        const [cx, cy] = LOGO.dotC, by = DOT.bottom;
+        const A11 = qx * m11, A12 = qx * m12, A21 = qy * m21, A22 = qy * m22;
+        const ex = cx - (m11 * cx + m12 * cy), ey = cy - (m21 * cx + m22 * cy);
+        const tx = p[0], ty = p[1] + hover;
+        o.dot = {
+          visible: true, x: tx, y: ty, sc, st, speed, q,
+          m: [A11, A21, A12, A22, qx * ex + (1 - qx) * cx + tx, qy * ey + (1 - qy) * by + ty],
+        };
+      }
+      o.letters = WORD.letters.map((_, i) => {
+        const s = letterState(i, t);
+        const B = WORD.base;
+        s.m = [s.sx, 0, 0, s.sy, s.dx + s.cx - s.sx * s.cx, s.y + B - s.sy * B];
+        s.topY = s.y + B - s.sy * s.H;
+        return s;
+      });
+      o.idots = WORD.idots.map(d => {
+        const t0 = impacts[d.letter] + 0.03;
+        const tt = t - t0;
+        if (tt <= 0) return { visible: false };
+        const k = 1 - spring(1, 0, 0.42, 2 * Math.PI / 0.3, tt);
+        const sc = Math.max(0, k);
+        const dy = 9 * (1 - k);
+        return { visible: true, sc, dy, m: [sc, 0, 0, sc, d.cx - sc * d.cx, d.cy + dy - sc * d.cy] };
+      });
+      o.wordTy = shockAt(t) * wu;
+      o.settled = t >= T.end;
+      return o;
+    }
+    return { sample, T, JUMP, impacts, tDrop, landAt, vLand };
+  }
+  root.MimiMotion = { create, T };
+})(window);
+(() => {
+  const REDUCED = \#(rmLiteral);
+  let freezeSeconds = \#(freezeLiteral);
+  const $ = id => document.getElementById(id);
+  const el = {
+    logo: $('logo'), wordSvg: $('wordSvg'), stroke: $('stroke'), root: $('root'), inkG: $('inkG'),
+    ink: $('ink'), dot: $('dot'), wordG: $('wordG'), letters: $('letters'),
+    l: [0, 1, 2, 3].map(i => $('l' + i)), i: [$('i0'), $('i1')],
+  };
+  const set = (node, attr, val) => {
+    const c = node._c || (node._c = {});
+    if (c[attr] === val) return;
+    c[attr] = val;
+    if (val === null) node.removeAttribute(attr); else node.setAttribute(attr, val);
+  };
+  const f = n => (Math.abs(n) < 1e-5 ? 0 : +n.toFixed(4));
+  const mat = m => `matrix(${m.map(f).join(' ')})`;
+  let motion, L, raf = 0, t0 = null;
+  function render(t) {
+    const o = motion.sample(t);
+    if (!o.drawDone) {
+      set(el.ink, 'mask', 'url(#reveal)');
+      el.stroke.style.strokeDashoffset = (L * (1 - o.drawP)).toFixed(2);
+    } else set(el.ink, 'mask', null);
+    set(el.ink, 'opacity', o.inkOpacity >= 1 ? null : f(o.inkOpacity));
+    const settled = o.settled;
+    set(el.root, 'transform', settled ? null : `translate(${f(o.rootTx)} ${f(o.rootTy)})`);
+    set(el.inkG, 'transform', settled ? null : `rotate(${f(o.inkAngle)} 356 583) translate(0 ${f(o.inkTy)})`);
+    if (o.dot.visible) {
+      set(el.dot, 'visibility', null);
+      set(el.dot, 'transform', mat(o.dot.m));
+    } else set(el.dot, 'visibility', 'hidden');
+    o.letters.forEach((s, i) => set(el.l[i], 'transform', settled ? null : mat(s.m)));
+    set(el.letters, 'clip-path', settled ? null : 'url(#baseline)');
+    o.idots.forEach((d, i) => {
+      if (!d.visible) return set(el.i[i], 'visibility', 'hidden');
+      set(el.i[i], 'visibility', null);
+      set(el.i[i], 'transform', settled ? null : mat(d.m));
+    });
+    set(el.wordG, 'transform', settled ? null : `translate(0 ${f(o.wordTy)})`);
+    return o;
+  }
+  function tick(now) {
+    if (t0 === null) t0 = now;
+    render((now - t0) / 1000);
+    raf = requestAnimationFrame(tick);
+  }
+  function initMetrics() {
+    [el.root, el.inkG, el.ink, el.dot, el.wordG, el.letters, ...el.l, ...el.i].forEach(n => n._c = {});
+    const lw = el.logo.getBoundingClientRect().width || 80;
+    const ww = el.wordSvg.getBoundingClientRect().width || 66;
+    motion = MimiMotion.create({ logoUnitsPerPx: 770 / lw, wordUnitsPerPx: 160 / ww });
+    L = Math.ceil(el.stroke.getTotalLength()) + 1;
+    el.stroke.style.strokeDasharray = `${L} ${L + 400}`;
+  }
+  window.__mimiSplashFreeze = sec => {
+    cancelAnimationFrame(raf);
+    freezeSeconds = Number(sec);
+    initMetrics();
+    render(freezeSeconds);
+  };
+  window.__mimiSplashPlay = () => {
+    cancelAnimationFrame(raf);
+    freezeSeconds = null;
+    initMetrics();
+    if (REDUCED) { render(motion.T.end + 1); return; }
+    t0 = null;
+    render(0);
+    raf = requestAnimationFrame(tick);
+  };
+  initMetrics();
+  if (REDUCED) render(motion.T.end + 1);
+  else if (freezeSeconds !== null) render(freezeSeconds);
+  else { render(0); raf = requestAnimationFrame(tick); }
+})();
+</script>
+</body>
+</html>
+"""#
+    }
+}
+
+/// Real macOS 26/27 interactive Liquid Glass icon pill button for symmetrical [ |] toggle inside center sheet.
+final class MimiGlassIconToggleButton: NSView {
+    private var glassOuterView: NSView?
+    private let btn = NSButton()
+    private var currentKey = ""
+    private(set) var glassAPIUsed = "pending"
+    private(set) var effectIsInteractiveUsed = false
+    var onTap: (() -> Void)?
+
+    init(symbol: String, fallback: String, svgKind: MimiSVGIconKind? = nil, label: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        btn.isBordered = false
+        btn.title = ""
+        btn.image = svgKind.flatMap { MimiNativeUI.svgImage($0, size: 15, description: label) }
+            ?? MimiNativeUI.symbolImage(primary: symbol, fallback: fallback, description: label, pointSize: 14, weight: .medium)
+        btn.toolTip = label
+        btn.target = self
+        btn.action = #selector(handleTap)
+        btn.setAccessibilityLabel(label)
+        NSLayoutConstraint.activate([
+            btn.widthAnchor.constraint(equalToConstant: 28),
+            btn.heightAnchor.constraint(equalToConstant: 26)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func handleTap() { onTap?() }
+
+    func apply(theme: MimiThemeState, candidates: MimiLabCandidates, reduceTransparency: Bool, active: Bool) {
+        let key = "\(candidates.glassStyle.rawValue)-\(reduceTransparency)-\(theme.isDark)"
+        if key != currentKey {
+            currentKey = key
+            btn.removeFromSuperview()
+            glassOuterView?.removeFromSuperview()
+            let res = MimiNativeUI.makeGlassControlSurface(
+                cornerRadius: 14,
+                interactive: true,
+                style: candidates.glassStyle,
+                reduceTransparency: reduceTransparency,
+                theme: theme
+            )
+            glassAPIUsed = res.apiUsed
+            effectIsInteractiveUsed = res.effectIsInteractiveUsed
+            let outer = res.outerView
+            outer.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(outer)
+            res.contentHost.addSubview(btn)
+            NSLayoutConstraint.activate([
+                outer.topAnchor.constraint(equalTo: topAnchor),
+                outer.bottomAnchor.constraint(equalTo: bottomAnchor),
+                outer.leadingAnchor.constraint(equalTo: leadingAnchor),
+                outer.trailingAnchor.constraint(equalTo: trailingAnchor),
+                btn.topAnchor.constraint(equalTo: res.contentHost.topAnchor, constant: 2),
+                btn.bottomAnchor.constraint(equalTo: res.contentHost.bottomAnchor, constant: -2),
+                btn.leadingAnchor.constraint(equalTo: res.contentHost.leadingAnchor, constant: 4),
+                btn.trailingAnchor.constraint(equalTo: res.contentHost.trailingAnchor, constant: -4)
+            ])
+            glassOuterView = outer
+        }
+        btn.contentTintColor = active ? (theme.isDark ? .white : theme.accentColor) : theme.secondaryTextColor
+    }
+}
+
+/// The single persistent floating center content panel (F02) with symmetric 12pt insets & symmetrical [ |] header control.
 final class MimiFrontstagePanelView: NSView {
     private let shadowWrapper = NSView()
     private let frostedView = NSVisualEffectView()
     private let solidView = NSView()
     private let webHost = NSView()
+    private let headerOverlay = NSView()
+    private let orbContainer = NSView()
+    private let orbMark = MimiBrandMarkView()
+    private let titleLabel = NSTextField(labelWithString: "工坊")
+    private let subtitleLabel = NSTextField(labelWithString: "细线视图接进真实前端")
+    let backstageToggleControl = MimiGlassIconToggleButton(symbol: "sidebar.right", fallback: "rectangle.righthalf.inset.filled", svgKind: .detail, label: "切换右侧工坊")
 
     private var topConstraint: NSLayoutConstraint!
     private var bottomConstraint: NSLayoutConstraint!
     private var leadingConstraint: NSLayoutConstraint!
     private var trailingConstraint: NSLayoutConstraint!
+    private var titleLeadingConstraint: NSLayoutConstraint!
+
+    var onToggleBackstage: (() -> Void)? {
+        didSet { backstageToggleControl.onTap = onToggleBackstage }
+    }
+
+    var glassAPIUsed: String { backstageToggleControl.glassAPIUsed }
+    var effectIsInteractiveUsed: Bool { backstageToggleControl.effectIsInteractiveUsed }
 
     var panelFrameInWindow: NSRect {
         shadowWrapper.convert(shadowWrapper.bounds, to: nil)
@@ -552,13 +1293,13 @@ final class MimiFrontstagePanelView: NSView {
         shadowWrapper.wantsLayer = true
         shadowWrapper.shadow = NSShadow()
         shadowWrapper.layer?.shadowColor = NSColor.black.cgColor
-        shadowWrapper.layer?.shadowOpacity = 0.14
-        shadowWrapper.layer?.shadowRadius = 18
-        shadowWrapper.layer?.shadowOffset = NSSize(width: 0, height: -4)
+        shadowWrapper.layer?.shadowOpacity = 0.07
+        shadowWrapper.layer?.shadowRadius = 6
+        shadowWrapper.layer?.shadowOffset = NSSize(width: 0, height: -1.5)
 
         frostedView.translatesAutoresizingMaskIntoConstraints = false
-        frostedView.material = .popover
-        frostedView.blendingMode = .behindWindow
+        frostedView.material = .contentBackground
+        frostedView.blendingMode = .withinWindow
         frostedView.state = .active
         frostedView.wantsLayer = true
         frostedView.layer?.masksToBounds = true
@@ -568,22 +1309,40 @@ final class MimiFrontstagePanelView: NSView {
         solidView.wantsLayer = true
         solidView.layer?.masksToBounds = true
         solidView.layer?.borderWidth = 1.0
-        solidView.isHidden = true
 
         webHost.translatesAutoresizingMaskIntoConstraints = false
         webView.translatesAutoresizingMaskIntoConstraints = false
         webView.setValue(false, forKey: "drawsBackground")
+
+        headerOverlay.translatesAutoresizingMaskIntoConstraints = false
+        headerOverlay.wantsLayer = true
+        orbContainer.translatesAutoresizingMaskIntoConstraints = false
+        orbContainer.wantsLayer = true
+        orbContainer.layer?.cornerRadius = 14
+
+        orbMark.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        subtitleLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
 
         addSubview(shadowWrapper)
         shadowWrapper.addSubview(frostedView)
         shadowWrapper.addSubview(solidView)
         shadowWrapper.addSubview(webHost)
         webHost.addSubview(webView)
+        webHost.addSubview(headerOverlay)
+        headerOverlay.addSubview(orbContainer)
+        orbContainer.addSubview(orbMark)
+        headerOverlay.addSubview(titleLabel)
+        headerOverlay.addSubview(subtitleLabel)
+        headerOverlay.addSubview(backstageToggleControl)
 
-        topConstraint = shadowWrapper.topAnchor.constraint(equalTo: topAnchor, constant: 46)
+        topConstraint = shadowWrapper.topAnchor.constraint(equalTo: topAnchor, constant: 12)
         bottomConstraint = bottomAnchor.constraint(equalTo: shadowWrapper.bottomAnchor, constant: 12)
         leadingConstraint = shadowWrapper.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
         trailingConstraint = trailingAnchor.constraint(equalTo: shadowWrapper.trailingAnchor, constant: 12)
+        titleLeadingConstraint = orbContainer.leadingAnchor.constraint(equalTo: headerOverlay.leadingAnchor, constant: 20)
 
         NSLayoutConstraint.activate([
             topConstraint, bottomConstraint, leadingConstraint, trailingConstraint,
@@ -602,25 +1361,44 @@ final class MimiFrontstagePanelView: NSView {
             webView.topAnchor.constraint(equalTo: webHost.topAnchor),
             webView.bottomAnchor.constraint(equalTo: webHost.bottomAnchor),
             webView.leadingAnchor.constraint(equalTo: webHost.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: webHost.trailingAnchor)
+            webView.trailingAnchor.constraint(equalTo: webHost.trailingAnchor),
+
+            headerOverlay.topAnchor.constraint(equalTo: webHost.topAnchor),
+            headerOverlay.leadingAnchor.constraint(equalTo: webHost.leadingAnchor),
+            headerOverlay.trailingAnchor.constraint(equalTo: webHost.trailingAnchor),
+            headerOverlay.heightAnchor.constraint(equalToConstant: 46),
+
+            titleLeadingConstraint,
+            orbContainer.centerYAnchor.constraint(equalTo: headerOverlay.centerYAnchor),
+            orbContainer.widthAnchor.constraint(equalToConstant: 28),
+            orbContainer.heightAnchor.constraint(equalToConstant: 28),
+            orbMark.centerXAnchor.constraint(equalTo: orbContainer.centerXAnchor),
+            orbMark.centerYAnchor.constraint(equalTo: orbContainer.centerYAnchor),
+            orbMark.widthAnchor.constraint(equalToConstant: 22),
+            orbMark.heightAnchor.constraint(equalToConstant: 22),
+
+            titleLabel.leadingAnchor.constraint(equalTo: orbContainer.trailingAnchor, constant: 9),
+            titleLabel.topAnchor.constraint(equalTo: headerOverlay.topAnchor, constant: 8),
+            subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
+
+            backstageToggleControl.trailingAnchor.constraint(equalTo: headerOverlay.trailingAnchor, constant: -14),
+            backstageToggleControl.centerYAnchor.constraint(equalTo: headerOverlay.centerYAnchor)
         ])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func apply(theme: MimiThemeState, candidates: MimiLabCandidates, reduceTransparency: Bool) {
+    func apply(theme: MimiThemeState, candidates: MimiLabCandidates, reduceTransparency: Bool, activeNav: String = "workshop", sidebarCollapsed: Bool = false, backstageOpen: Bool = true) {
         let inset = candidates.panelInset
-        topConstraint.constant = max(inset, 46)
+        topConstraint.constant = inset
         bottomConstraint.constant = inset
         leadingConstraint.constant = inset
         trailingConstraint.constant = inset
 
         let r = candidates.panelCornerRadius
-        frostedView.isHidden = reduceTransparency
-        solidView.isHidden = !reduceTransparency
-
-        frostedView.layer?.cornerRadius = r
-        frostedView.layer?.borderColor = theme.frontstageHairlineColor.cgColor
+        frostedView.isHidden = true
+        solidView.isHidden = false
 
         solidView.layer?.cornerRadius = r
         solidView.layer?.backgroundColor = theme.frontstageSolidSurfaceColor.cgColor
@@ -630,7 +1408,34 @@ final class MimiFrontstagePanelView: NSView {
         webHost.layer?.cornerRadius = r
         webHost.layer?.masksToBounds = true
 
-        shadowWrapper.layer?.shadowOpacity = theme.isDark ? 0.38 : 0.12
+        headerOverlay.layer?.backgroundColor = theme.frontstageSolidSurfaceColor.withAlphaComponent(0.92).cgColor
+        orbContainer.layer?.backgroundColor = NSColor.clear.cgColor
+        orbMark.apply(theme: theme)
+        titleLabel.textColor = theme.primaryTextColor
+        subtitleLabel.textColor = theme.secondaryTextColor
+
+        let metaMap: [String: (String, String)] = [
+            "workshop": ("工坊", "细线视图接进真实前端"),
+            "mimi": ("秘秘", "工作与研究助手"),
+            "library": ("资料库", "Zotero 与会话附件"),
+            "capabilities": ("能力中心", "工具与隐私网关"),
+            "settings": ("设置", "外观 · 模型 · 隐私")
+        ]
+        let meta = metaMap[activeNav] ?? ("工坊", "细线视图接进真实前端")
+        titleLabel.stringValue = meta.0
+        subtitleLabel.stringValue = meta.1
+        titleLeadingConstraint.constant = sidebarCollapsed ? 116 : 20
+
+        backstageToggleControl.apply(
+            theme: theme,
+            candidates: candidates,
+            reduceTransparency: reduceTransparency,
+            active: backstageOpen
+        )
+
+        shadowWrapper.layer?.shadowOpacity = theme.isDark ? 0.42 : 0.07
+        shadowWrapper.layer?.shadowRadius = 6
+        shadowWrapper.layer?.shadowOffset = NSSize(width: 0, height: -1.5)
     }
 }
 
@@ -687,12 +1492,13 @@ final class MimiPrimaryNavRowView: NSView {
         indicatorLine.isHidden = true
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.image = MimiNativeUI.symbolImage(primary: item.symbolName, fallback: item.fallbackSymbolName, description: item.title, pointSize: 14, weight: .regular)
+        iconView.image = item.svgKind.flatMap { MimiNativeUI.svgImage($0, size: 16, description: item.title) }
+            ?? MimiNativeUI.symbolImage(primary: item.symbolName, fallback: item.fallbackSymbolName, description: item.title, pointSize: 14, weight: .regular)
         iconView.imageScaling = .scaleProportionallyDown
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.stringValue = item.title
-        titleLabel.font = NSFont.systemFont(ofSize: 13.5, weight: .regular)
+        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
         titleLabel.lineBreakMode = .byTruncatingTail
 
         addSubview(indicatorLine)
@@ -760,12 +1566,15 @@ final class MimiPrimaryNavRowView: NSView {
         isSelected = selected
         currentTheme = theme
         indicatorWidthConstraint.constant = indicatorWidth
-        indicatorLine.isHidden = !selected
-        indicatorLine.layer?.backgroundColor = theme.accentColor.cgColor
-        iconView.contentTintColor = selected ? theme.accentColor : theme.secondaryTextColor
-        titleLabel.textColor = selected ? theme.primaryTextColor : theme.secondaryTextColor
-        titleLabel.font = NSFont.systemFont(ofSize: 13.5, weight: selected ? .semibold : .regular)
-        layer?.backgroundColor = isHovered && !selected ? theme.rowHoverColor.cgColor : nil
+        indicatorLine.isHidden = true
+        layer?.cornerRadius = 9
+        if let activeSvg = selected ? (item.selectedSvgKind ?? item.svgKind) : item.svgKind {
+            iconView.image = MimiNativeUI.svgImage(activeSvg, size: 16, description: item.title)
+        }
+        iconView.contentTintColor = selected ? (theme.isDark ? .white : theme.accentColor) : theme.secondaryTextColor
+        titleLabel.textColor = theme.primaryTextColor
+        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: selected ? .semibold : .regular)
+        layer?.backgroundColor = selected ? theme.rowSelectedTintColor.cgColor : (isHovered ? theme.rowHoverColor.cgColor : nil)
         setAccessibilityValue(selected ? "已选中" : "未选中")
     }
 }
@@ -774,14 +1583,13 @@ final class MimiPrimaryNavRowView: NSView {
 final class MimiConversationRowView: NSView {
     private let item: MimiConversationItem
     private let titleLabel = NSTextField(labelWithString: "")
+    private let timeLabel = NSTextField(labelWithString: "")
     private let metaLabel = NSTextField(labelWithString: "")
     private let badgeView = NSView()
     private var trackingAreaRef: NSTrackingArea?
     private var isHovered = false
     private var isSelected = false
     private var currentTheme = MimiThemeState()
-    private var titleCenterY: NSLayoutConstraint!
-    private var titleTop: NSLayoutConstraint!
     var onSelect: ((String) -> Void)?
 
     init(item: MimiConversationItem) {
@@ -789,46 +1597,73 @@ final class MimiConversationRowView: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = 10
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.stringValue = item.title
-        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let metaText = [item.snippet, item.time].filter { !$0.isEmpty }.joined(separator: " · ")
+        timeLabel.translatesAutoresizingMaskIntoConstraints = false
+        timeLabel.stringValue = item.time
+        timeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        timeLabel.alignment = .right
+        timeLabel.isHidden = item.time.isEmpty
+        timeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let snippetText = item.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        let metaText = [snippetText, item.time].filter { !$0.isEmpty }.joined(separator: " · ")
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
-        metaLabel.stringValue = metaText.isEmpty ? "—" : metaText
-        metaLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        metaLabel.stringValue = snippetText
+        metaLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
         metaLabel.lineBreakMode = .byTruncatingTail
-        metaLabel.isHidden = true
+        metaLabel.maximumNumberOfLines = 1
+        metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let hasSnippet = !snippetText.isEmpty
+        metaLabel.isHidden = !hasSnippet
 
+        let hasBadge = item.unread || item.attention
         badgeView.translatesAutoresizingMaskIntoConstraints = false
         badgeView.wantsLayer = true
         badgeView.layer?.cornerRadius = 3
-        badgeView.isHidden = !(item.unread || item.attention)
+        badgeView.isHidden = !hasBadge
 
         addSubview(badgeView)
         addSubview(titleLabel)
+        addSubview(timeLabel)
         addSubview(metaLabel)
 
-        titleCenterY = titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
-        titleTop = titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 6)
-
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
+        let textLeading: CGFloat = hasBadge ? 20 : 10
+        var constraints: [NSLayoutConstraint] = [
             badgeView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             badgeView.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             badgeView.widthAnchor.constraint(equalToConstant: 6),
             badgeView.heightAnchor.constraint(equalToConstant: 6),
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            titleCenterY,
-            metaLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
-            metaLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            metaLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
-            bottomAnchor.constraint(greaterThanOrEqualTo: metaLabel.bottomAnchor, constant: 5)
-        ])
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: textLeading),
+            timeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            timeLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: item.time.isEmpty ? trailingAnchor : timeLabel.leadingAnchor, constant: item.time.isEmpty ? -10 : -6)
+        ]
+
+        if hasSnippet {
+            constraints += [
+                heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+                titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 7),
+                metaLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
+                metaLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+                metaLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+                bottomAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 7)
+            ]
+        } else {
+            constraints += [
+                heightAnchor.constraint(equalToConstant: 34),
+                titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
+            ]
+        }
+        NSLayoutConstraint.activate(constraints)
 
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -850,13 +1685,9 @@ final class MimiConversationRowView: NSView {
     }
 
     private func refreshVisualState() {
-        let showSecondary = isHovered && !(metaLabel.stringValue == "—" && item.snippet.isEmpty && item.time.isEmpty)
-        metaLabel.isHidden = !showSecondary
-        titleCenterY.isActive = !showSecondary
-        titleTop.isActive = showSecondary
-
         titleLabel.textColor = isSelected ? currentTheme.primaryTextColor : currentTheme.secondaryTextColor
-        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: isSelected ? .medium : .regular)
+        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: isSelected ? .semibold : .regular)
+        timeLabel.textColor = currentTheme.secondaryTextColor
         metaLabel.textColor = currentTheme.secondaryTextColor
         badgeView.layer?.backgroundColor = (item.attention ? NSColor.systemOrange : currentTheme.accentColor).cgColor
         if isSelected {
@@ -902,12 +1733,20 @@ final class MimiFlippedDocumentView: NSView {
 }
 
 final class MimiSidebarViewController: NSViewController {
+    private let brandTitleLabel = NSTextField(labelWithString: "工坊")
+    private let toggleLeftButton = NSButton()
+    private let searchButton = NSButton()
+    private let orgButton = NSButton()
     private let newChatButton = NSButton()
+    private let pinsRow = NSStackView()
+    private var pinMedallions: [(id: String, circle: NSView, icon: NSImageView?, mark: MimiBrandMarkView?, label: NSTextField, badge: NSTextField?)] = []
     private let navStack = NSStackView()
     private var navRows: [MimiPrimaryNavRowView] = []
     private let scrollView = NSScrollView()
     private let listStack = NSStackView()
+    private let accountIconView = NSImageView()
     private let accountButton = NSButton()
+    private let themeToggleButton = NSButton()
     private let moreButton = NSButton()
     private var convRows: [(id: String, view: MimiConversationRowView)] = []
     private var currentTheme = MimiThemeState()
@@ -915,10 +1754,14 @@ final class MimiSidebarViewController: NSViewController {
     private var currentState = MimiShellState()
     private(set) var scrollEdgeAPIUsed = "pending"
 
+    var onToggleSidebar: (() -> Void)?
+    var onSearch: (() -> Void)?
+    var onOpenOrg: (() -> Void)?
     var onNewChat: (() -> Void)?
     var onSelectNav: ((String) -> Void)?
     var onSelectConversation: ((String) -> Void)?
     var onOpenAccount: (() -> Void)?
+    var onToggleDark: (() -> Void)?
     var onShowMoreMenu: ((NSView) -> Void)?
 
     override func loadView() {
@@ -926,22 +1769,140 @@ final class MimiSidebarViewController: NSViewController {
         root.wantsLayer = true
         root.layer?.backgroundColor = nil
 
-        // Top + 新建对话 button (S07)
-        newChatButton.translatesAutoresizingMaskIntoConstraints = false
-        newChatButton.bezelStyle = .rounded
-        newChatButton.isBordered = false
-        newChatButton.wantsLayer = true
-        newChatButton.layer?.cornerRadius = 8
-        newChatButton.title = "  新建对话"
-        newChatButton.image = MimiNativeUI.symbolImage(primary: "square.and.pencil", fallback: "plus", description: "新建对话", pointSize: 13.5, weight: .medium)
-        newChatButton.imagePosition = .imageLeading
-        newChatButton.alignment = .left
-        newChatButton.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        newChatButton.target = self
-        newChatButton.action = #selector(handleNewChat)
-        newChatButton.setAccessibilityLabel("新建对话")
+        // Original header row: 工坊 + 4 clean SF Symbol icons ([| ], search, org, +) below macOS traffic lights
+        let topBar = NSView()
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        brandTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        brandTitleLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
 
-        // 4 Primary Nav Rows (S03–S06)
+        func cfgTopIcon(_ btn: NSButton, sym: String, fb: String, svgKind: MimiSVGIconKind? = nil, label: String, action: Selector) {
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.isBordered = false
+            btn.title = ""
+            btn.image = svgKind.flatMap { MimiNativeUI.svgImage($0, size: 15.5, description: label) }
+                ?? MimiNativeUI.symbolImage(primary: sym, fallback: fb, description: label, pointSize: 13.5, weight: .regular)
+            btn.toolTip = label
+            btn.target = self
+            btn.action = action
+            btn.setAccessibilityLabel(label)
+            NSLayoutConstraint.activate([
+                btn.widthAnchor.constraint(equalToConstant: 24),
+                btn.heightAnchor.constraint(equalToConstant: 24)
+            ])
+        }
+        cfgTopIcon(toggleLeftButton, sym: "sidebar.left", fb: "sidebar.leading", svgKind: .menu, label: "收起左栏", action: #selector(handleToggleLeft))
+        cfgTopIcon(searchButton, sym: "magnifyingglass", fb: "magnifyingglass", svgKind: .search, label: "搜索", action: #selector(handleSearch))
+        cfgTopIcon(orgButton, sym: "point.3.connected.trianglepath.dotted", fb: "network", label: "组织图", action: #selector(handleOrg))
+        cfgTopIcon(newChatButton, sym: "plus", fb: "square.and.pencil", svgKind: .new, label: "新建对话", action: #selector(handleNewChat))
+
+        let iconRow = NSStackView(views: [toggleLeftButton, searchButton, orgButton, newChatButton])
+        iconRow.translatesAutoresizingMaskIntoConstraints = false
+        iconRow.orientation = .horizontal
+        iconRow.spacing = 2
+        topBar.addSubview(brandTitleLabel)
+        topBar.addSubview(iconRow)
+        NSLayoutConstraint.activate([
+            topBar.heightAnchor.constraint(equalToConstant: 28),
+            brandTitleLabel.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 2),
+            brandTitleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            iconRow.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
+            iconRow.centerYAnchor.constraint(equalTo: topBar.centerYAnchor)
+        ])
+
+        // 3 Circular Medallions (秘秘 / 工坊 / 秘秘小组) — neutral white/dark circles, NO Tuanzi bitmap
+        pinsRow.translatesAutoresizingMaskIntoConstraints = false
+        pinsRow.orientation = .horizontal
+        pinsRow.distribution = .fillEqually
+        pinsRow.spacing = 6
+        for (pid, title, sym, fb, showBadge) in [
+            ("mimi", "秘秘", "sparkles", "star", false),
+            ("workshop", "工坊", "circle.circle.fill", "circle.circle", true),
+            ("crew", "秘秘小组", "person.2", "person.2.fill", false)
+        ] {
+            let wrap = NSView()
+            wrap.translatesAutoresizingMaskIntoConstraints = false
+            let circle = NSButton()
+            circle.translatesAutoresizingMaskIntoConstraints = false
+            circle.isBordered = false
+            circle.title = ""
+            circle.wantsLayer = true
+            circle.layer?.cornerRadius = 21
+            circle.layer?.shadowColor = NSColor.black.cgColor
+            circle.layer?.shadowOffset = NSSize(width: 0, height: -2)
+            circle.layer?.shadowRadius = 6
+            circle.identifier = NSUserInterfaceItemIdentifier(pid)
+            circle.target = self
+            circle.action = #selector(handlePinTap(_:))
+            circle.setAccessibilityLabel(title)
+
+            var iv: NSImageView? = nil
+            var mk: MimiBrandMarkView? = nil
+            if pid == "mimi" {
+                let brandMark = MimiBrandMarkView()
+                brandMark.translatesAutoresizingMaskIntoConstraints = false
+                circle.addSubview(brandMark)
+                NSLayoutConstraint.activate([
+                    brandMark.centerXAnchor.constraint(equalTo: circle.centerXAnchor),
+                    brandMark.centerYAnchor.constraint(equalTo: circle.centerYAnchor),
+                    brandMark.widthAnchor.constraint(equalToConstant: 24),
+                    brandMark.heightAnchor.constraint(equalToConstant: 24)
+                ])
+                mk = brandMark
+            } else {
+                let symView = NSImageView()
+                symView.translatesAutoresizingMaskIntoConstraints = false
+                symView.image = MimiNativeUI.symbolImage(primary: sym, fallback: fb, description: title, pointSize: 15, weight: .medium)
+                circle.addSubview(symView)
+                NSLayoutConstraint.activate([
+                    symView.centerXAnchor.constraint(equalTo: circle.centerXAnchor),
+                    symView.centerYAnchor.constraint(equalTo: circle.centerYAnchor)
+                ])
+                iv = symView
+            }
+
+            let lbl = NSTextField(labelWithString: title)
+            lbl.translatesAutoresizingMaskIntoConstraints = false
+            lbl.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+            lbl.alignment = .center
+
+            var badgeLbl: NSTextField? = nil
+            if showBadge {
+                let b = NSTextField(labelWithString: "2")
+                b.translatesAutoresizingMaskIntoConstraints = false
+                b.font = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .bold)
+                b.alignment = .center
+                b.wantsLayer = true
+                b.layer?.cornerRadius = 7.5
+                b.layer?.masksToBounds = true
+                wrap.addSubview(b)
+                badgeLbl = b
+            }
+
+            wrap.addSubview(circle)
+            wrap.addSubview(lbl)
+            NSLayoutConstraint.activate([
+                circle.topAnchor.constraint(equalTo: wrap.topAnchor),
+                circle.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
+                circle.widthAnchor.constraint(equalToConstant: 42),
+                circle.heightAnchor.constraint(equalToConstant: 42),
+                lbl.topAnchor.constraint(equalTo: circle.bottomAnchor, constant: 4),
+                lbl.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
+                lbl.bottomAnchor.constraint(equalTo: wrap.bottomAnchor)
+            ])
+            if let b = badgeLbl {
+                wrap.addSubview(b, positioned: .above, relativeTo: circle)
+                NSLayoutConstraint.activate([
+                    b.topAnchor.constraint(equalTo: circle.topAnchor, constant: -2),
+                    b.trailingAnchor.constraint(equalTo: circle.trailingAnchor, constant: 2),
+                    b.widthAnchor.constraint(greaterThanOrEqualToConstant: 15),
+                    b.heightAnchor.constraint(equalToConstant: 15)
+                ])
+            }
+            pinsRow.addArrangedSubview(wrap)
+            pinMedallions.append((pid, circle, iv, mk, lbl, badgeLbl))
+        }
+
+        // 4 Primary Nav Rows (S03–S06, preserved at exact 34pt height + 3pt vertical side indicator bar)
         navStack.translatesAutoresizingMaskIntoConstraints = false
         navStack.orientation = .vertical
         navStack.alignment = .leading
@@ -969,77 +1930,130 @@ final class MimiSidebarViewController: NSViewController {
         docView.addSubview(listStack)
         scrollView.documentView = docView
 
-        // Bottom Account + More bar (S07, S10)
-        let bottomBar = NSStackView()
+        // Clean Footer: Native person.crop.circle icon + 13.5pt Account name on left, generous 30pt Moon + More on right
+        let bottomBar = NSView()
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
-        bottomBar.orientation = .horizontal
-        bottomBar.distribution = .fill
-        bottomBar.spacing = 6
+
+        accountIconView.translatesAutoresizingMaskIntoConstraints = false
+        accountIconView.imageScaling = .scaleProportionallyUpOrDown
+        accountIconView.image = MimiNativeUI.symbolImage(
+            primary: "person.crop.circle",
+            fallback: "person.circle",
+            description: "账户",
+            pointSize: 18,
+            weight: .regular
+        )
+        accountIconView.setAccessibilityLabel("账户")
 
         accountButton.translatesAutoresizingMaskIntoConstraints = false
         accountButton.isBordered = false
-        accountButton.title = " 账户"
-        accountButton.image = MimiNativeUI.symbolImage(primary: "person.crop.circle", fallback: "person", description: "账户", pointSize: 14)
-        accountButton.imagePosition = .imageLeading
+        accountButton.title = "润"
         accountButton.alignment = .left
-        accountButton.font = NSFont.systemFont(ofSize: 12.5, weight: .regular)
+        accountButton.font = NSFont.systemFont(ofSize: 13.5, weight: .medium)
         accountButton.target = self
         accountButton.action = #selector(handleAccount)
         accountButton.setAccessibilityLabel("账户")
 
+        themeToggleButton.translatesAutoresizingMaskIntoConstraints = false
+        themeToggleButton.isBordered = false
+        themeToggleButton.title = ""
+        themeToggleButton.image = MimiNativeUI.symbolImage(primary: "moon", fallback: "circle.lefthalf.filled", description: "切换深浅外观", pointSize: 15.5, weight: .regular)
+        themeToggleButton.toolTip = "切换浅色 / OLED 深色"
+        themeToggleButton.target = self
+        themeToggleButton.action = #selector(handleToggleDark)
+        themeToggleButton.setAccessibilityLabel("切换浅色与深色")
+
         moreButton.translatesAutoresizingMaskIntoConstraints = false
         moreButton.isBordered = false
         moreButton.title = ""
-        moreButton.image = MimiNativeUI.symbolImage(primary: "ellipsis.circle", fallback: "ellipsis", description: "更多", pointSize: 15)
+        moreButton.image = MimiNativeUI.svgImage(.more, size: 17, description: "更多")
+            ?? MimiNativeUI.symbolImage(primary: "ellipsis.circle", fallback: "ellipsis", description: "更多", pointSize: 16, weight: .regular)
         moreButton.toolTip = "更多入口"
         moreButton.target = self
         moreButton.action = #selector(handleMore)
         moreButton.setAccessibilityLabel("更多入口")
 
-        bottomBar.addArrangedSubview(accountButton)
-        bottomBar.addArrangedSubview(moreButton)
+        bottomBar.addSubview(accountIconView)
+        bottomBar.addSubview(accountButton)
+        bottomBar.addSubview(themeToggleButton)
+        bottomBar.addSubview(moreButton)
+        NSLayoutConstraint.activate([
+            accountIconView.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor),
+            accountIconView.centerYAnchor.constraint(equalTo: bottomBar.centerYAnchor),
+            accountIconView.widthAnchor.constraint(equalToConstant: 21),
+            accountIconView.heightAnchor.constraint(equalToConstant: 21),
 
-        let topClearance: CGFloat = 44
+            accountButton.leadingAnchor.constraint(equalTo: accountIconView.trailingAnchor, constant: 7),
+            accountButton.centerYAnchor.constraint(equalTo: bottomBar.centerYAnchor),
+            accountButton.trailingAnchor.constraint(lessThanOrEqualTo: themeToggleButton.leadingAnchor, constant: -6),
 
-        root.addSubview(newChatButton)
+            moreButton.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor),
+            moreButton.centerYAnchor.constraint(equalTo: bottomBar.centerYAnchor),
+            moreButton.widthAnchor.constraint(equalToConstant: 30),
+            moreButton.heightAnchor.constraint(equalToConstant: 30),
+
+            themeToggleButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -4),
+            themeToggleButton.centerYAnchor.constraint(equalTo: bottomBar.centerYAnchor),
+            themeToggleButton.widthAnchor.constraint(equalToConstant: 30),
+            themeToggleButton.heightAnchor.constraint(equalToConstant: 30)
+        ])
+
+        let topClearance: CGFloat = 38
+
+        root.addSubview(topBar)
+        root.addSubview(pinsRow)
         root.addSubview(navStack)
         root.addSubview(scrollView)
         root.addSubview(bottomBar)
 
         NSLayoutConstraint.activate([
-            newChatButton.topAnchor.constraint(equalTo: root.topAnchor, constant: topClearance),
-            newChatButton.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            newChatButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-            newChatButton.heightAnchor.constraint(equalToConstant: 32),
+            topBar.topAnchor.constraint(equalTo: root.topAnchor, constant: topClearance),
+            topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            topBar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
 
-            navStack.topAnchor.constraint(equalTo: newChatButton.bottomAnchor, constant: 10),
+            pinsRow.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 12),
+            pinsRow.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            pinsRow.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+
+            navStack.topAnchor.constraint(equalTo: pinsRow.bottomAnchor, constant: 12),
             navStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
             navStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
 
             scrollView.topAnchor.constraint(equalTo: navStack.bottomAnchor, constant: 12),
-            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
-            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6),
+            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
             scrollView.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -8),
 
             listStack.topAnchor.constraint(equalTo: docView.topAnchor, constant: 4),
             listStack.bottomAnchor.constraint(equalTo: docView.bottomAnchor, constant: -8),
-            listStack.leadingAnchor.constraint(equalTo: docView.leadingAnchor, constant: 4),
-            listStack.trailingAnchor.constraint(equalTo: docView.trailingAnchor, constant: -4),
+            listStack.leadingAnchor.constraint(equalTo: docView.leadingAnchor),
+            listStack.trailingAnchor.constraint(equalTo: docView.trailingAnchor),
             docView.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
 
-            bottomBar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            bottomBar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
             bottomBar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             bottomBar.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
-            bottomBar.heightAnchor.constraint(equalToConstant: 30),
-            moreButton.widthAnchor.constraint(equalToConstant: 28)
+            bottomBar.heightAnchor.constraint(equalToConstant: 36)
         ])
 
         self.view = root
     }
 
+    @objc private func handleToggleLeft() { onToggleSidebar?() }
+    @objc private func handleSearch() { onSearch?() }
+    @objc private func handleOrg() { onOpenOrg?() }
     @objc private func handleNewChat() { onNewChat?() }
     @objc private func handleAccount() { onOpenAccount?() }
+    @objc private func handleToggleDark() { onToggleDark?() }
     @objc private func handleMore() { onShowMoreMenu?(moreButton) }
+    @objc private func handlePinTap(_ sender: NSButton) {
+        guard let pid = sender.identifier?.rawValue else { return }
+        if pid == "mimi" || pid == "workshop" {
+            onSelectNav?(pid)
+        } else {
+            onSelectNav?("workshop")
+        }
+    }
 
     func configureScrollEdge(for splitItem: NSSplitViewItem, style: MimiScrollEdgeStyleOption) {
         scrollEdgeAPIUsed = MimiNativeUI.applyScrollEdgeEffect(to: splitItem, scrollView: scrollView, style: style, topClearance: 6)
@@ -1051,11 +2065,30 @@ final class MimiSidebarViewController: NSViewController {
         currentTheme = theme
         currentCandidates = candidates
 
-        newChatButton.contentTintColor = theme.primaryTextColor
-        newChatButton.layer?.backgroundColor = theme.rowHoverColor.cgColor
-        accountButton.title = " \(state.accountName)"
-        accountButton.contentTintColor = theme.secondaryTextColor
-        moreButton.contentTintColor = theme.secondaryTextColor
+        brandTitleLabel.textColor = theme.primaryTextColor
+        for btn in [toggleLeftButton, searchButton, orgButton, newChatButton, themeToggleButton, moreButton] {
+            btn.contentTintColor = theme.secondaryTextColor
+        }
+        accountIconView.contentTintColor = theme.primaryTextColor
+        accountButton.title = state.accountName
+        accountButton.contentTintColor = theme.primaryTextColor
+
+        for item in pinMedallions {
+            let isSelected = (item.id == "mimi" && state.activeNav == "mimi") || (item.id == "workshop" && state.activeNav == "workshop")
+            item.circle.layer?.backgroundColor = (isSelected ? theme.elevatedCircleColor : theme.elevatedCircleColor.withAlphaComponent(theme.isDark ? 0.65 : 0.78)).cgColor
+            item.circle.layer?.shadowOpacity = isSelected ? (theme.isDark ? 0.55 : 0.12) : 0.04
+            item.icon?.contentTintColor = isSelected ? theme.primaryTextColor : theme.secondaryTextColor
+            item.mark?.apply(theme: theme)
+            item.label.textColor = isSelected ? theme.primaryTextColor : theme.secondaryTextColor
+            item.label.font = NSFont.systemFont(ofSize: 11, weight: isSelected ? .semibold : .regular)
+            if let badge = item.badge {
+                let count = max(0, state.tasks.count)
+                badge.isHidden = count == 0
+                badge.stringValue = "\(min(count, 99))"
+                badge.textColor = .white
+                badge.layer?.backgroundColor = (theme.brand == .quietViolet ? theme.accentColor : theme.primaryTextColor).cgColor
+            }
+        }
 
         for row in navRows {
             row.update(selected: row.item.id == state.activeNav, theme: theme, indicatorWidth: candidates.indicatorLineWidth)
@@ -1084,10 +2117,20 @@ final class MimiSidebarViewController: NSViewController {
         }
         convRows.removeAll()
 
-        func appendSection(_ header: String, items: [MimiConversationItem]) {
+        func appendSection(_ header: String, items: [MimiConversationItem], isPinned: Bool) {
             guard !items.isEmpty else { return }
+            let hWrap = NSView()
+            hWrap.translatesAutoresizingMaskIntoConstraints = false
             let h = makeSectionHeader(header)
-            listStack.addArrangedSubview(h)
+            hWrap.addSubview(h)
+            NSLayoutConstraint.activate([
+                h.topAnchor.constraint(equalTo: hWrap.topAnchor, constant: isPinned ? 2 : 10),
+                h.bottomAnchor.constraint(equalTo: hWrap.bottomAnchor, constant: -2),
+                h.leadingAnchor.constraint(equalTo: hWrap.leadingAnchor, constant: 10),
+                h.trailingAnchor.constraint(lessThanOrEqualTo: hWrap.trailingAnchor, constant: -10)
+            ])
+            listStack.addArrangedSubview(hWrap)
+            hWrap.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
             for item in items {
                 let row = MimiConversationRowView(item: item)
                 row.onSelect = { [weak self] id in self?.onSelectConversation?(id) }
@@ -1097,8 +2140,8 @@ final class MimiSidebarViewController: NSViewController {
             }
         }
 
-        appendSection("置顶", items: currentState.pinned)
-        appendSection("最近对话", items: currentState.recent)
+        appendSection("置顶", items: currentState.pinned, isPinned: true)
+        appendSection("最近对话", items: currentState.recent, isPinned: false)
     }
 
     var primaryNavFrames: [[String: Any]] {
@@ -1115,7 +2158,7 @@ final class MimiSidebarViewController: NSViewController {
 
 // MARK: - Right Recessed Native Backstage (B01–B10)
 
-/// Original 6-stage thin-line lane view (B04).
+/// Original 6-stage thin-line lane view matching 28s original video (B04).
 final class MimiSixStageLaneView: NSView {
     var stage: Int = 0 { didSet { needsDisplay = true } }
     var stuck: Bool = false { didSet { needsDisplay = true } }
@@ -1133,40 +2176,65 @@ final class MimiSixStageLaneView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         let count = 6
-        let padX: CGFloat = 4
+        let padX: CGFloat = 5
         let usableW = max(12, bounds.width - padX * 2)
         let step = usableW / CGFloat(count - 1)
         let y = bounds.midY
 
-        let baseColor = theme.isDark ? NSColor.white.withAlphaComponent(0.18) : NSColor.black.withAlphaComponent(0.14)
-        let activeColor: NSColor = stuck ? (hold ? .systemGray : .systemOrange) : (stage >= 5 ? .systemGreen : theme.accentColor)
+        let unreachedColor = theme.isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.11)
+        let reachedColor = theme.isDark ? NSColor.white.withAlphaComponent(0.42) : NSColor.black.withAlphaComponent(0.32)
+        let stallAmber = NSColor(srgbRed: 0.875, green: 0.584, blue: 0.141, alpha: 1.0)
+        let stallRed = NSColor(srgbRed: 0.855, green: 0.282, blue: 0.282, alpha: 1.0)
+        let okGreen = NSColor(srgbRed: 0.149, green: 0.643, blue: 0.376, alpha: 1.0)
+        let activeColor: NSColor = stuck ? stallRed : (hold ? stallAmber : (stage >= 5 ? okGreen : theme.accentColor))
 
-        let bgPath = NSBezierPath()
-        bgPath.lineWidth = 1.5
-        bgPath.move(to: NSPoint(x: padX, y: y))
-        bgPath.line(to: NSPoint(x: padX + usableW, y: y))
-        baseColor.setStroke()
-        bgPath.stroke()
-
-        let activeEndX = padX + step * CGFloat(min(count - 1, max(0, stage)))
-        if activeEndX > padX {
-            let fgPath = NSBezierPath()
-            fgPath.lineWidth = 2.0
-            fgPath.move(to: NSPoint(x: padX, y: y))
-            fgPath.line(to: NSPoint(x: activeEndX, y: y))
-            activeColor.setStroke()
-            fgPath.stroke()
+        for seg in 0..<(count - 1) {
+            let x0 = padX + step * CGFloat(seg)
+            let x1 = padX + step * CGFloat(seg + 1)
+            let path = NSBezierPath()
+            path.lineWidth = 1.4
+            path.move(to: NSPoint(x: x0, y: y))
+            path.line(to: NSPoint(x: x1, y: y))
+            if seg < stage {
+                reachedColor.setStroke()
+                path.stroke()
+            } else if seg == stage && (stuck || hold) {
+                path.setLineDash([3.0, 2.5], count: 2, phase: 0)
+                activeColor.setStroke()
+                path.stroke()
+            } else {
+                unreachedColor.setStroke()
+                path.stroke()
+            }
         }
 
         for idx in 0..<count {
             let cx = padX + step * CGFloat(idx)
-            let isReached = idx <= stage
+            let isReached = idx < stage
             let isCurrent = idx == min(count - 1, stage)
-            let radius: CGFloat = isCurrent ? 3.5 : 2.3
+            let radius: CGFloat = isCurrent ? (stage >= 5 ? 5.2 : 3.2) : (isReached ? 2.4 : 1.9)
             let dotRect = NSRect(x: cx - radius, y: y - radius, width: radius * 2, height: radius * 2)
             let dot = NSBezierPath(ovalIn: dotRect)
-            (isReached ? activeColor : baseColor).setFill()
+            if isCurrent {
+                activeColor.setFill()
+            } else if isReached {
+                reachedColor.setFill()
+            } else {
+                unreachedColor.setFill()
+            }
             dot.fill()
+
+            if isCurrent && stage >= 5 && !stuck && !hold {
+                let chk = NSBezierPath()
+                chk.lineWidth = 1.4
+                chk.lineCapStyle = .round
+                chk.lineJoinStyle = .round
+                chk.move(to: NSPoint(x: cx - 2.3, y: y - 0.2))
+                chk.line(to: NSPoint(x: cx - 0.5, y: y - 2.0))
+                chk.line(to: NSPoint(x: cx + 2.6, y: y + 1.9))
+                NSColor.white.setStroke()
+                chk.stroke()
+            }
         }
     }
 }
@@ -1323,10 +2391,17 @@ final class MimiTaskRowView: NSView {
 
 final class MimiBackstageViewController: NSViewController {
     private let headerLabel = NSTextField(labelWithString: "工坊")
-    private let countBadge = NSTextField(labelWithString: "0")
     private let workshopButton = NSButton()
+    private let summaryLabel = NSTextField(wrappingLabelWithString: "")
+    private let trunkLabel = NSTextField(labelWithString: "● 总控  派出 0 包")
+    private let legendLabel = NSTextField(labelWithString: "● 在跑   ● 写完没人收   ● 卡住   ● 已交付")
+    private let membersHeader = NSTextField(labelWithString: "成员")
+    private let membersLine = NSTextField(wrappingLabelWithString: "秘秘、总控、Sol、验收、Luna、agy")
+    private let routinesHeader = NSTextField(labelWithString: "例行任务")
+    private let routinesStack = NSStackView()
     private let scrollView = NSScrollView()
     private let stack = NSStackView()
+    private let footerStack = NSStackView()
     private let emptyLabel = NSTextField(labelWithString: "暂无进行中的工坊任务")
     private var taskRows: [MimiTaskRowView] = []
     private var currentTheme = MimiThemeState()
@@ -1342,23 +2417,23 @@ final class MimiBackstageViewController: NSViewController {
         root.layer?.backgroundColor = nil
 
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
-        headerLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-
-        countBadge.translatesAutoresizingMaskIntoConstraints = false
-        countBadge.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        countBadge.alignment = .center
-        countBadge.wantsLayer = true
-        countBadge.layer?.cornerRadius = 8
+        headerLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
 
         workshopButton.translatesAutoresizingMaskIntoConstraints = false
         workshopButton.isBordered = false
         workshopButton.title = " 独立工坊"
-        workshopButton.image = MimiNativeUI.symbolImage(primary: "macwindow.on.rectangle", fallback: "rectangle.stack", description: "打开独立工坊", pointSize: 12.5)
+        workshopButton.image = MimiNativeUI.symbolImage(primary: "macwindow.on.rectangle", fallback: "rectangle.stack", description: "打开独立工坊", pointSize: 11.5)
         workshopButton.imagePosition = .imageLeading
-        workshopButton.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+        workshopButton.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
         workshopButton.target = self
         workshopButton.action = #selector(handleWorkshop)
         workshopButton.setAccessibilityLabel("打开独立工坊")
+
+        summaryLabel.translatesAutoresizingMaskIntoConstraints = false
+        summaryLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+
+        trunkLabel.translatesAutoresizingMaskIntoConstraints = false
+        trunkLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.borderType = .noBorder
@@ -1369,42 +2444,104 @@ final class MimiBackstageViewController: NSViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 6
+        stack.spacing = 4
         stack.setHuggingPriority(.required, for: .vertical)
-        docView.addSubview(stack)
+
+        footerStack.translatesAutoresizingMaskIntoConstraints = false
+        footerStack.orientation = .vertical
+        footerStack.alignment = .leading
+        footerStack.spacing = 6
+
+        legendLabel.translatesAutoresizingMaskIntoConstraints = false
+        legendLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .regular)
+        membersHeader.translatesAutoresizingMaskIntoConstraints = false
+        membersHeader.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        membersLine.translatesAutoresizingMaskIntoConstraints = false
+        membersLine.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        routinesHeader.translatesAutoresizingMaskIntoConstraints = false
+        routinesHeader.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+
+        routinesStack.translatesAutoresizingMaskIntoConstraints = false
+        routinesStack.orientation = .vertical
+        routinesStack.alignment = .leading
+        routinesStack.spacing = 6
+        for (name, meta) in [
+            ("早报", "总控 · 工作日 8:00"),
+            ("看门狗巡查", "Luna · 只在异常时触发"),
+            ("夜间回归测试", "验收 · 每天 03:00")
+        ] {
+            let row = NSView()
+            row.translatesAutoresizingMaskIntoConstraints = false
+            let t = NSTextField(labelWithString: name)
+            t.translatesAutoresizingMaskIntoConstraints = false
+            t.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+            let sub = NSTextField(labelWithString: meta)
+            sub.translatesAutoresizingMaskIntoConstraints = false
+            sub.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+            let sw = NSSwitch()
+            sw.translatesAutoresizingMaskIntoConstraints = false
+            sw.controlSize = .small
+            sw.state = .on
+            row.addSubview(t)
+            row.addSubview(sub)
+            row.addSubview(sw)
+            NSLayoutConstraint.activate([
+                t.topAnchor.constraint(equalTo: row.topAnchor, constant: 2),
+                t.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+                sub.topAnchor.constraint(equalTo: t.bottomAnchor, constant: 1),
+                sub.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+                sub.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -2),
+                sw.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+                sw.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+            ])
+            routinesStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: routinesStack.widthAnchor).isActive = true
+        }
+
+        footerStack.addArrangedSubview(legendLabel)
+        footerStack.addArrangedSubview(membersHeader)
+        footerStack.addArrangedSubview(membersLine)
+        footerStack.addArrangedSubview(routinesHeader)
+        footerStack.addArrangedSubview(routinesStack)
+
+        let outerStack = NSStackView(views: [summaryLabel, trunkLabel, stack, footerStack])
+        outerStack.translatesAutoresizingMaskIntoConstraints = false
+        outerStack.orientation = .vertical
+        outerStack.alignment = .leading
+        outerStack.spacing = 8
+        docView.addSubview(outerStack)
         scrollView.documentView = docView
 
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         emptyLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .regular)
         emptyLabel.alignment = .center
 
-        let topClearance: CGFloat = 52
+        let topClearance: CGFloat = 18
 
         root.addSubview(headerLabel)
-        root.addSubview(countBadge)
         root.addSubview(workshopButton)
         root.addSubview(scrollView)
         root.addSubview(emptyLabel)
 
         NSLayoutConstraint.activate([
             headerLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: topClearance),
-            headerLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
-            countBadge.leadingAnchor.constraint(equalTo: headerLabel.trailingAnchor, constant: 6),
-            countBadge.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
-            countBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 20),
-            workshopButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            headerLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            workshopButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
             workshopButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
 
-            scrollView.topAnchor.constraint(equalTo: headerLabel.bottomAnchor, constant: 10),
-            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
-            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
+            scrollView.topAnchor.constraint(equalTo: headerLabel.bottomAnchor, constant: 8),
+            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
             scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
 
-            stack.topAnchor.constraint(equalTo: docView.topAnchor, constant: 4),
-            stack.bottomAnchor.constraint(equalTo: docView.bottomAnchor, constant: -8),
-            stack.leadingAnchor.constraint(equalTo: docView.leadingAnchor, constant: 4),
-            stack.trailingAnchor.constraint(equalTo: docView.trailingAnchor, constant: -4),
+            outerStack.topAnchor.constraint(equalTo: docView.topAnchor, constant: 2),
+            outerStack.bottomAnchor.constraint(equalTo: docView.bottomAnchor, constant: -8),
+            outerStack.leadingAnchor.constraint(equalTo: docView.leadingAnchor, constant: 4),
+            outerStack.trailingAnchor.constraint(equalTo: docView.trailingAnchor, constant: -4),
             docView.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
+            stack.widthAnchor.constraint(equalTo: outerStack.widthAnchor),
+            footerStack.widthAnchor.constraint(equalTo: outerStack.widthAnchor),
+            routinesStack.widthAnchor.constraint(equalTo: footerStack.widthAnchor),
 
             emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor)
@@ -1416,7 +2553,7 @@ final class MimiBackstageViewController: NSViewController {
     @objc private func handleWorkshop() { onOpenWorkshop?() }
 
     func configureScrollEdge(for splitItem: NSSplitViewItem, style: MimiScrollEdgeStyleOption) {
-        scrollEdgeAPIUsed = MimiNativeUI.applyScrollEdgeEffect(to: splitItem, scrollView: scrollView, style: style, topClearance: 42)
+        scrollEdgeAPIUsed = MimiNativeUI.applyScrollEdgeEffect(to: splitItem, scrollView: scrollView, style: style, topClearance: 8)
     }
 
     func update(tasks: [MimiTaskItem], theme: MimiThemeState) {
@@ -1425,10 +2562,27 @@ final class MimiBackstageViewController: NSViewController {
         currentTheme = theme
 
         headerLabel.textColor = theme.primaryTextColor
-        countBadge.stringValue = " \(tasks.count) "
-        countBadge.textColor = theme.accentColor
-        countBadge.layer?.backgroundColor = theme.accentColor.withAlphaComponent(0.14).cgColor
-        workshopButton.contentTintColor = theme.accentColor
+        workshopButton.contentTintColor = theme.secondaryTextColor
+        summaryLabel.textColor = theme.secondaryTextColor
+        trunkLabel.textColor = theme.primaryTextColor
+        legendLabel.textColor = theme.secondaryTextColor
+        membersHeader.textColor = theme.secondaryTextColor
+        membersLine.textColor = theme.secondaryTextColor
+        routinesHeader.textColor = theme.secondaryTextColor
+        for row in routinesStack.arrangedSubviews {
+            for case let lbl as NSTextField in row.subviews {
+                lbl.textColor = (lbl.font?.pointSize ?? 12) >= 12 ? theme.primaryTextColor : theme.secondaryTextColor
+            }
+        }
+
+        let stuckCount = tasks.filter(\.stuck).count
+        let holdCount = tasks.filter(\.hold).count
+        let doneCount = tasks.filter { $0.stage >= 5 && !$0.stuck }.count
+        let activeCount = max(0, tasks.count - stuckCount - holdCount - doneCount)
+        summaryLabel.stringValue = tasks.isEmpty
+            ? "暂无进行中的工坊任务。"
+            : "\(tasks.count) 包：\(stuckCount) 包等你定，\(holdCount) 包待收，\(activeCount) 包在做，\(doneCount) 包已交付。"
+        trunkLabel.stringValue = "● 总控  派出 \(tasks.count) 包"
         emptyLabel.textColor = theme.secondaryTextColor
         emptyLabel.isHidden = !tasks.isEmpty
 
@@ -1505,11 +2659,12 @@ final class MimiFloatingToolbarView: NSView {
         contentRow.alignment = .centerY
         contentRow.spacing = 4
 
-        func configIconBtn(_ btn: NSButton, sym: String, fb: String, label: String, action: Selector) {
+        func configIconBtn(_ btn: NSButton, sym: String, fb: String, svgKind: MimiSVGIconKind? = nil, label: String, action: Selector) {
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.isBordered = false
             btn.title = ""
-            btn.image = MimiNativeUI.symbolImage(primary: sym, fallback: fb, description: label, pointSize: 13.5, weight: .medium)
+            btn.image = svgKind.flatMap { MimiNativeUI.svgImage($0, size: 15, description: label) }
+                ?? MimiNativeUI.symbolImage(primary: sym, fallback: fb, description: label, pointSize: 13.5, weight: .medium)
             btn.toolTip = label
             btn.target = self
             btn.action = action
@@ -1522,9 +2677,9 @@ final class MimiFloatingToolbarView: NSView {
 
         configIconBtn(serviceBtn, sym: "cpu", fb: "sparkles", label: "选择服务模式", action: #selector(handleService))
         configIconBtn(themeBtn, sym: "paintpalette", fb: "circle.lefthalf.filled", label: "切换外观主题", action: #selector(handleTheme))
-        configIconBtn(backstageBtn, sym: "sidebar.right", fb: "rectangle.righthalf.inset.filled", label: "切换右侧工坊后台", action: #selector(handleBackstage))
+        configIconBtn(backstageBtn, sym: "sidebar.right", fb: "rectangle.righthalf.inset.filled", svgKind: .detail, label: "切换右侧工坊后台", action: #selector(handleBackstage))
         configIconBtn(workshopBtn, sym: "macwindow.on.rectangle", fb: "rectangle.stack", label: "打开独立工坊窗口", action: #selector(handleWorkshop))
-        configIconBtn(moreBtn, sym: "ellipsis.circle", fb: "ellipsis", label: "更多路由与实验室", action: #selector(handleMore))
+        configIconBtn(moreBtn, sym: "ellipsis.circle", fb: "ellipsis", svgKind: .more, label: "更多路由与实验室", action: #selector(handleMore))
 
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
         badgeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .bold)
@@ -1612,7 +2767,8 @@ final class MimiSidebarRestoreButton: NSView {
         btn.translatesAutoresizingMaskIntoConstraints = false
         btn.isBordered = false
         btn.title = ""
-        btn.image = MimiNativeUI.symbolImage(primary: "sidebar.left", fallback: "sidebar.leading", description: "显示侧栏", pointSize: 14, weight: .medium)
+        btn.image = MimiNativeUI.svgImage(.menu, size: 15.5, description: "显示侧栏")
+            ?? MimiNativeUI.symbolImage(primary: "sidebar.left", fallback: "sidebar.leading", description: "显示侧栏", pointSize: 14, weight: .medium)
         btn.toolTip = "显示侧栏 (⌘\\)"
         btn.target = self
         btn.action = #selector(handleTap)
@@ -1665,17 +2821,29 @@ final class MimiSidebarRestoreButton: NSView {
 /// Click-through overlay rendering the quadratic Bezier tapered luminous dispatch arc
 /// with brighter wider mid-segment, white core, and local glow.
 final class MimiNativeBeamOverlayView: NSView {
+    private struct BeamArc {
+        let id: Int
+        let start: NSPoint
+        let control: NSPoint
+        let end: NSPoint
+        let accent: NSColor
+        let peakWidth: CGFloat
+        let glowRadius: CGFloat
+        let startTime: CFTimeInterval
+        let duration: TimeInterval
+        let reduceMotion: Bool
+
+        func bezierPoint(_ t: CGFloat) -> NSPoint {
+            let u = 1.0 - t
+            let x = u * u * start.x + 2 * u * t * control.x + t * t * end.x
+            let y = u * u * start.y + 2 * u * t * control.y + t * t * end.y
+            return NSPoint(x: x, y: y)
+        }
+    }
+
     private var timer: Timer?
-    private var startTime: CFTimeInterval = 0
-    private var duration: TimeInterval = 0.85
-    private var startPoint: NSPoint = .zero
-    private var controlPoint: NSPoint = .zero
-    private var endPoint: NSPoint = .zero
-    private var peakWidth: CGFloat = 10
-    private var glowRadius: CGFloat = 14
-    private var accentColor: NSColor = .systemBlue
-    private var reduceMotionPulseOnly = false
-    private var isActive = false
+    private var nextBeamId: Int = 1
+    private var beams: [BeamArc] = []
 
     private(set) var lastBeamTelemetry: [String: Any] = [:]
 
@@ -1693,7 +2861,7 @@ final class MimiNativeBeamOverlayView: NSView {
     func clearBeam() {
         timer?.invalidate()
         timer = nil
-        isActive = false
+        beams.removeAll()
         needsDisplay = true
     }
 
@@ -1705,22 +2873,37 @@ final class MimiNativeBeamOverlayView: NSView {
         reduceMotion: Bool,
         taskId: String?
     ) {
-        clearBeam()
-        startPoint = start
-        endPoint = end
+        let now = CACurrentMediaTime()
+        let activeCount = beams.count
         let midX = (start.x + end.x) * 0.5
-        let arcLift = max(48, min(140, abs(end.x - start.x) * 0.22))
-        controlPoint = NSPoint(x: midX, y: max(start.y, end.y) + arcLift)
-        accentColor = accent
-        peakWidth = candidates.beamPeakWidth
-        glowRadius = candidates.beamGlowRadius
-        duration = reduceMotion ? 0.30 : candidates.beamDuration
-        reduceMotionPulseOnly = reduceMotion
-        startTime = CACurrentMediaTime()
-        isActive = true
+        let baseLift = max(48, min(140, abs(end.x - start.x) * 0.22))
+        let staggerLift = CGFloat((activeCount % 4) - 1) * 16.0
+        let control = NSPoint(x: midX, y: max(start.y, end.y) + baseLift + staggerLift)
+        let peakWidth = candidates.beamPeakWidth
+        let glowRadius = candidates.beamGlowRadius
+        let duration = reduceMotion ? 0.30 : candidates.beamDuration
+
+        let arc = BeamArc(
+            id: nextBeamId,
+            start: start,
+            control: control,
+            end: end,
+            accent: accent,
+            peakWidth: peakWidth,
+            glowRadius: glowRadius,
+            startTime: now,
+            duration: duration,
+            reduceMotion: reduceMotion
+        )
+        nextBeamId += 1
+        beams.append(arc)
+        if beams.count > 8 {
+            beams.removeFirst(beams.count - 8)
+        }
 
         lastBeamTelemetry = [
             "task_id": taskId ?? "",
+            "concurrent_beams": beams.count,
             "start_x": Double(start.x),
             "start_y": Double(start.y),
             "end_x": Double(end.x),
@@ -1732,89 +2915,88 @@ final class MimiNativeBeamOverlayView: NSView {
             "timestamp": Date().timeIntervalSince1970
         ]
 
-        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            self?.tick()
+        if timer == nil {
+            let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+                self?.tick()
+            }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
         }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
         needsDisplay = true
     }
 
     private func tick() {
-        let elapsed = CACurrentMediaTime() - startTime
-        if elapsed >= duration {
-            clearBeam()
-            return
+        let now = CACurrentMediaTime()
+        beams.removeAll { now - $0.startTime >= $0.duration }
+        if beams.isEmpty {
+            timer?.invalidate()
+            timer = nil
         }
         needsDisplay = true
     }
 
-    private func bezierPoint(_ t: CGFloat) -> NSPoint {
-        let u = 1.0 - t
-        let x = u * u * startPoint.x + 2 * u * t * controlPoint.x + t * t * endPoint.x
-        let y = u * u * startPoint.y + 2 * u * t * controlPoint.y + t * t * endPoint.y
-        return NSPoint(x: x, y: y)
-    }
-
     override func draw(_ dirtyRect: NSRect) {
-        guard isActive else { return }
-        let p = CGFloat(max(0, min(1, (CACurrentMediaTime() - startTime) / max(0.05, duration))))
-        let alphaEnvelope = sin(p * .pi)
+        guard !beams.isEmpty else { return }
+        let now = CACurrentMediaTime()
 
-        if reduceMotionPulseOnly {
-            let r = 10 + 8 * p
-            let glowRect = NSRect(x: endPoint.x - r, y: endPoint.y - r, width: r * 2, height: r * 2)
-            accentColor.withAlphaComponent(0.55 * alphaEnvelope).setFill()
-            NSBezierPath(ovalIn: glowRect).fill()
-            NSColor.white.withAlphaComponent(0.85 * alphaEnvelope).setFill()
-            NSBezierPath(ovalIn: NSRect(x: endPoint.x - 4, y: endPoint.y - 4, width: 8, height: 8)).fill()
-            return
+        for beam in beams {
+            let p = CGFloat(max(0, min(1, (now - beam.startTime) / max(0.05, beam.duration))))
+            let alphaEnvelope = sin(p * .pi)
+            if alphaEnvelope <= 0.01 { continue }
+
+            if beam.reduceMotion {
+                let r = 10 + 8 * p
+                let glowRect = NSRect(x: beam.end.x - r, y: beam.end.y - r, width: r * 2, height: r * 2)
+                beam.accent.withAlphaComponent(0.55 * alphaEnvelope).setFill()
+                NSBezierPath(ovalIn: glowRect).fill()
+                NSColor.white.withAlphaComponent(0.85 * alphaEnvelope).setFill()
+                NSBezierPath(ovalIn: NSRect(x: beam.end.x - 4, y: beam.end.y - 4, width: 8, height: 8)).fill()
+                continue
+            }
+
+            // Eased head and trailing tail along quadratic Bezier
+            let head = min(1.0, p * 1.15)
+            let tail = max(0.0, head - 0.42)
+            let steps = 28
+
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = beam.accent.withAlphaComponent(0.85 * alphaEnvelope)
+            shadow.shadowBlurRadius = beam.glowRadius
+            shadow.shadowOffset = .zero
+            shadow.set()
+
+            for i in 0..<steps {
+                let f0 = CGFloat(i) / CGFloat(steps)
+                let f1 = CGFloat(i + 1) / CGFloat(steps)
+                let t0 = tail + (head - tail) * f0
+                let t1 = tail + (head - tail) * f1
+                guard t1 > t0 else { continue }
+
+                let taper = sin(f1 * .pi)
+                let segWidth = max(1.2, beam.peakWidth * pow(taper, 0.75))
+
+                let p0 = beam.bezierPoint(t0)
+                let p1 = beam.bezierPoint(t1)
+
+                let outer = NSBezierPath()
+                outer.lineCapStyle = .round
+                outer.lineWidth = segWidth
+                outer.move(to: p0)
+                outer.line(to: p1)
+                beam.accent.withAlphaComponent((0.35 + 0.60 * taper) * alphaEnvelope).setStroke()
+                outer.stroke()
+
+                let core = NSBezierPath()
+                core.lineCapStyle = .round
+                core.lineWidth = max(0.8, segWidth * 0.36)
+                core.move(to: p0)
+                core.line(to: p1)
+                NSColor.white.withAlphaComponent((0.45 + 0.55 * taper) * alphaEnvelope).setStroke()
+                core.stroke()
+            }
+            NSGraphicsContext.restoreGraphicsState()
         }
-
-        // Eased head and trailing tail along quadratic Bezier
-        let head = min(1.0, p * 1.15)
-        let tail = max(0.0, head - 0.42)
-        let steps = 28
-
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = accentColor.withAlphaComponent(0.85 * alphaEnvelope)
-        shadow.shadowBlurRadius = glowRadius
-        shadow.shadowOffset = .zero
-        shadow.set()
-
-        for i in 0..<steps {
-            let f0 = CGFloat(i) / CGFloat(steps)
-            let f1 = CGFloat(i + 1) / CGFloat(steps)
-            let t0 = tail + (head - tail) * f0
-            let t1 = tail + (head - tail) * f1
-            guard t1 > t0 else { continue }
-
-            // Tapered envelope: thin ends, brighter/wider mid-segment (f ~ 0.6)
-            let taper = sin(f1 * .pi)
-            let segWidth = max(1.2, peakWidth * pow(taper, 0.75))
-
-            let p0 = bezierPoint(t0)
-            let p1 = bezierPoint(t1)
-
-            let outer = NSBezierPath()
-            outer.lineCapStyle = .round
-            outer.lineWidth = segWidth
-            outer.move(to: p0)
-            outer.line(to: p1)
-            accentColor.withAlphaComponent((0.35 + 0.60 * taper) * alphaEnvelope).setStroke()
-            outer.stroke()
-
-            // Luminous white core
-            let core = NSBezierPath()
-            core.lineCapStyle = .round
-            core.lineWidth = max(0.8, segWidth * 0.36)
-            core.move(to: p0)
-            core.line(to: p1)
-            NSColor.white.withAlphaComponent((0.45 + 0.55 * taper) * alphaEnvelope).setStroke()
-            core.stroke()
-        }
-        NSGraphicsContext.restoreGraphicsState()
     }
 }
 
@@ -2314,8 +3496,31 @@ final class MimiWorkshopWindowController: NSWindowController {
 final class MimiSplitViewController: NSSplitViewController {
     var onSplitResized: (() -> Void)?
 
+    private func hideVerticalDividers() {
+        for sub in splitView.subviews {
+            let cls = NSStringFromClass(type(of: sub))
+            let isThinVerticalBar = sub.frame.height >= max(40, splitView.bounds.height - 4) && sub.frame.width > 0 && sub.frame.width <= 2.5
+            if cls.contains("Divider") || isThinVerticalBar {
+                sub.isHidden = true
+                sub.alphaValue = 0
+                sub.wantsLayer = true
+                sub.layer?.opacity = 0
+            }
+        }
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        hideVerticalDividers()
+    }
+
+    override func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool {
+        return super.splitView(splitView, shouldHideDividerAt: dividerIndex)
+    }
+
     override func splitViewDidResizeSubviews(_ notification: Notification) {
         super.splitViewDidResizeSubviews(notification)
+        hideVerticalDividers()
         onSplitResized?()
     }
 }
@@ -2508,8 +3713,28 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 [data-act="mic"],
                 .comp [data-act="stop-rec"][hidden],
                 .comp .rec,
-                .comp .recb {
+                .comp .recb,
+                :root[data-mimi-desktop-native="macos"] .helper-mode-bar,
+                :root[data-mimi-desktop-native="macos"] [data-helper-mode-bar] {
                   display: none !important;
+                }
+                :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .app > .sheet > .scroll {
+                  padding-top: 52px !important;
+                  scrollbar-width: none !important;
+                }
+                :root[data-mimi-desktop-native="macos"] html,
+                :root[data-mimi-desktop-native="macos"] body,
+                :root[data-mimi-desktop-native="macos"] *,
+                :root[data-workspace="workshop"] *,
+                :root[data-mimi-workspace="workshop"] * {
+                  scrollbar-width: none !important;
+                }
+                :root[data-mimi-desktop-native="macos"] *::-webkit-scrollbar,
+                :root[data-workspace="workshop"] *::-webkit-scrollbar,
+                :root[data-mimi-workspace="workshop"] *::-webkit-scrollbar {
+                  display: none !important;
+                  width: 0 !important;
+                  height: 0 !important;
                 }
                 :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .comp {
                   min-height: 48px;
@@ -2517,6 +3742,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                   gap: 9px;
                 }
                 :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .comp .add,
+                :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .comp .round,
                 :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .comp .round.send,
                 :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .comp .round.stop-gen {
                   width: 30px;
@@ -2524,27 +3750,45 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                   min-width: 30px;
                   min-height: 30px;
                 }
-                :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .scroll {
-                  scrollbar-width: none;
+                :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .comp .round.send .ico {
+                  width: 15px;
+                  height: 15px;
+                  transform: translate(-6.67%, 6.67%);
                 }
-                :root[data-mimi-desktop-native="macos"]:not([data-workspace="workshop"]) .scroll::-webkit-scrollbar {
-                  display: none;
+                :root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .sheet > .scroll,
+                :root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .sheet > .composer {
+                  display: none !important;
                 }
                 :root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today {
                   display: flex !important;
+                  flex-direction: column;
+                  align-items: center;
                   position: fixed;
                   inset: 0;
                   z-index: 40;
-                  background: var(--sheet);
-                  padding: 18px 24px 24px;
+                  background: var(--sheet) !important;
+                  padding: 58px 24px 28px;
                   overflow: auto;
                 }
                 :root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today > .today-in {
-                  width: min(700px, calc(100% - 44px));
+                  display: block !important;
+                  width: min(700px, calc(100% - 48px)) !important;
+                  max-width: 700px !important;
+                  min-width: 0;
                   margin: 0 auto;
-                  background: var(--sheet);
+                  background: var(--sheet) !important;
                   border: 0;
                   box-shadow: none;
+                }
+                :root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today > .today-in > .t-body {
+                  display: block !important;
+                  width: 100%;
+                }
+                :root[data-mimi-desktop-native="macos"][data-mimi-native-settings="open"] .app > .today .opt button.mini {
+                  flex: 0 0 auto !important;
+                  width: auto !important;
+                  min-width: 78px !important;
+                  padding: 0 16px !important;
                 }
               `;
               document.head.appendChild(st);
@@ -2591,9 +3835,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         window.title = "Mimi"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.minSize = NSSize(width: 680, height: 520)
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.delegate = self
+
+        applyNativeAppIcon()
 
         rootViewController = NSViewController()
         let rootView = NSView(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
@@ -2609,24 +3857,28 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         splitController = MimiSplitViewController()
         splitController.splitView.dividerStyle = .thin
 
-        sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarVC)
+        sidebarItem = NSSplitViewItem(viewController: sidebarVC)
         sidebarItem.canCollapse = true
+        sidebarItem.canCollapseFromWindowResize = true
         sidebarItem.minimumThickness = 200
         sidebarItem.maximumThickness = 320
         sidebarItem.preferredThicknessFraction = 232.0 / 1440.0
-        sidebarItem.holdingPriority = NSLayoutConstraint.Priority(215)
+        sidebarItem.holdingPriority = NSLayoutConstraint.Priority(265)
+        sidebarItem.titlebarSeparatorStyle = .none
 
         frontstageItem = NSSplitViewItem(viewController: frontstageVC)
         frontstageItem.canCollapse = false
         frontstageItem.minimumThickness = 420
-        frontstageItem.holdingPriority = NSLayoutConstraint.Priority(260)
+        frontstageItem.holdingPriority = NSLayoutConstraint.Priority(240)
+        frontstageItem.titlebarSeparatorStyle = .none
 
-        backstageItem = NSSplitViewItem(inspectorWithViewController: backstageVC)
+        backstageItem = NSSplitViewItem(viewController: backstageVC)
         backstageItem.canCollapse = true
         backstageItem.minimumThickness = 240
         backstageItem.maximumThickness = 320
         backstageItem.preferredThicknessFraction = 290.0 / 1440.0
-        backstageItem.holdingPriority = NSLayoutConstraint.Priority(200)
+        backstageItem.holdingPriority = NSLayoutConstraint.Priority(264)
+        backstageItem.titlebarSeparatorStyle = .none
         // B03: Collapsed by default when 0 tasks exist.
         backstageItem.isCollapsed = true
 
@@ -2643,7 +3895,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         restoreSidebarButton.isHidden = true
         beamOverlay = MimiNativeBeamOverlayView(frame: .zero)
 
-        rootView.addSubview(floatingToolbar)
         rootView.addSubview(restoreSidebarButton)
         rootView.addSubview(beamOverlay)
 
@@ -2658,11 +3909,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             splitController.view.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
             splitController.view.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
 
-            floatingToolbar.topAnchor.constraint(equalTo: rootView.topAnchor, constant: 10),
-            floatingToolbar.trailingAnchor.constraint(equalTo: rootView.trailingAnchor, constant: -14),
-
-            restoreSidebarButton.topAnchor.constraint(equalTo: rootView.topAnchor, constant: 10),
-            restoreSidebarButton.leadingAnchor.constraint(equalTo: rootView.leadingAnchor, constant: 78),
+            restoreSidebarButton.topAnchor.constraint(equalTo: rootView.topAnchor, constant: 18),
+            restoreSidebarButton.leadingAnchor.constraint(equalTo: rootView.leadingAnchor, constant: 82),
 
             beamOverlay.topAnchor.constraint(equalTo: rootView.topAnchor),
             beamOverlay.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
@@ -2673,6 +3921,22 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         window.contentViewController = rootViewController
         window.setContentSize(NSSize(width: 1440, height: 900))
         window.center()
+
+        if acceptanceConfigPath == nil && !CommandLine.arguments.contains("--r2-17scenes") && !CommandLine.arguments.contains("--macos-acceptance") {
+            let splash = MimiOpeningSplashView(
+                theme: themeState,
+                reduceMotion: effectiveReduceMotion,
+                reduceTransparency: effectiveReduceTransparency
+            )
+            rootView.addSubview(splash)
+            NSLayoutConstraint.activate([
+                splash.topAnchor.constraint(equalTo: rootView.topAnchor),
+                splash.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+                splash.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+                splash.trailingAnchor.constraint(equalTo: rootView.trailingAnchor)
+            ])
+            splash.playAndDismiss(reduceMotion: effectiveReduceMotion) {}
+        }
 
         detailPanel = MimiTaskDetailPanel()
         detailPanel.onTaskAction = { [weak self] act, task in
@@ -2692,7 +3956,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         wireNativeCallbacks()
         splitController.onSplitResized = { [weak self] in
             guard let self = self else { return }
-            if !self.isAdjustingSplitPanes, let win = self.window, win.contentLayoutRect.width >= 1100 {
+            if !self.isAdjustingSplitPanes,
+               self.splitController.splitView.inLiveResize,
+               let win = self.window, win.contentLayoutRect.width >= 1100 {
                 if !self.sidebarItem.isCollapsed {
                     let sw = self.sidebarVC.view.frame.width
                     if sw >= 200 && sw <= 320 { self.savedSidebarWidth = sw }
@@ -2737,6 +4003,24 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         sidebarVC.onShowMoreMenu = { [weak self] anchor in
             self?.presentMoreMenu(from: anchor)
         }
+        sidebarVC.onToggleSidebar = { [weak self] in
+            self?.toggleSidebarAction()
+        }
+        sidebarVC.onSearch = { [weak self] in
+            self?.dispatchToWeb(action: "navigate", payload: ["nav": "search"])
+        }
+        sidebarVC.onOpenOrg = { [weak self] in
+            self?.dispatchToWeb(action: "navigate", payload: ["nav": "organization"])
+        }
+        sidebarVC.onToggleDark = { [weak self] in
+            guard let s = self else { return }
+            let next: MimiAppearanceMode = s.themeState.isDark ? .light : .dark
+            s.applyTheme(brand: s.themeState.brand, mode: next, dispatchToJS: true)
+        }
+
+        frontstageVC.panelView.onToggleBackstage = { [weak self] in
+            self?.toggleBackstageAction(explicit: nil)
+        }
 
         backstageVC.onOpenWorkshop = { [weak self] in
             self?.openWorkshopWindow()
@@ -2748,22 +4032,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             } else {
                 self.dispatchToWeb(action: "task_\(action)", payload: ["id": task.id])
             }
-        }
-
-        floatingToolbar.onServicePicker = { [weak self] in
-            self?.dispatchToWeb(action: "open_service_picker", payload: [:])
-        }
-        floatingToolbar.onShowThemeMenu = { [weak self] anchor in
-            self?.presentThemeMenu(from: anchor)
-        }
-        floatingToolbar.onToggleBackstage = { [weak self] in
-            self?.toggleBackstageAction(explicit: nil)
-        }
-        floatingToolbar.onOpenWorkshop = { [weak self] in
-            self?.openWorkshopWindow()
-        }
-        floatingToolbar.onShowMoreMenu = { [weak self] anchor in
-            self?.presentMoreMenu(from: anchor)
         }
 
         restoreSidebarButton.onRestore = { [weak self] in
@@ -2832,6 +4100,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         guard w > 0 else { return }
         isAdjustingSplitPanes = true
         defer { isAdjustingSplitPanes = false }
+        window.contentView?.layoutSubtreeIfNeeded()
         if !sidebarItem.isCollapsed {
             let clampedSidebar = min(sidebarItem.maximumThickness, max(sidebarItem.minimumThickness, savedSidebarWidth))
             split.setPosition(clampedSidebar, ofDividerAt: 0)
@@ -2839,7 +4108,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if !backstageItem.isCollapsed && w >= 1100 {
             let maxAllowed = floor(w * 0.32)
             let clampedBackstage = min(maxAllowed, min(backstageItem.maximumThickness, max(backstageItem.minimumThickness, savedBackstageWidth)))
-            split.setPosition(max(420, w - clampedBackstage), ofDividerAt: 1)
+            split.setPosition(max(420, w - clampedBackstage - split.dividerThickness), ofDividerAt: 1)
         }
     }
 
@@ -2853,8 +4122,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
         if width < 1100 {
             if !backstageItem.isCollapsed {
-                let bw = backstageVC.view.frame.width
-                if bw >= 240 && bw <= 320 { savedBackstageWidth = bw }
                 autoCollapsedForNarrowWidth = true
                 isAdjustingSplitPanes = true
                 backstageItem.isCollapsed = true
@@ -2876,26 +4143,44 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             let bWidth = backstageVC.view.frame.width
             if bWidth >= width * 0.35 || bWidth > maxAllowed {
                 let targetBack = min(savedBackstageWidth, maxAllowed)
-                let dividerX = max(420, width - targetBack)
+                let dividerX = max(420, width - targetBack - split.dividerThickness)
                 isAdjustingSplitPanes = true
                 split.setPosition(dividerX, ofDividerAt: 1)
                 isAdjustingSplitPanes = false
             }
         }
         restoreSidebarButton.isHidden = !sidebarItem.isCollapsed
-        floatingToolbar.apply(
+        frontstageVC.panelView.apply(
             theme: themeState,
             candidates: labCandidates,
             reduceTransparency: effectiveReduceTransparency,
-            taskCount: shellState.tasks.count,
+            activeNav: shellState.activeNav,
+            sidebarCollapsed: sidebarItem.isCollapsed,
             backstageOpen: !backstageItem.isCollapsed
         )
     }
 
+    private func applyNativeAppIcon() {
+        let iconName = themeState.isDark ? "AppIcon-Dark" : "AppIcon"
+        if let icnsURL = Bundle.main.url(forResource: iconName, withExtension: "icns")
+            ?? Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let appIcon = NSImage(contentsOf: icnsURL) {
+            NSApp?.applicationIconImage = appIcon
+        }
+    }
+
     private func applyNativeThemeAndCandidates() {
         window?.appearance = NSAppearance(named: themeState.isDark ? .darkAqua : .aqua)
-        backdropView.apply(theme: themeState, reduceTransparency: effectiveReduceTransparency)
-        frontstageVC.panelView.apply(theme: themeState, candidates: labCandidates, reduceTransparency: effectiveReduceTransparency)
+        applyNativeAppIcon()
+        backdropView.apply(theme: themeState, reduceTransparency: effectiveReduceTransparency, staticCapture: acceptanceConfigPath != nil)
+        frontstageVC.panelView.apply(
+            theme: themeState,
+            candidates: labCandidates,
+            reduceTransparency: effectiveReduceTransparency,
+            activeNav: shellState.activeNav,
+            sidebarCollapsed: sidebarItem.isCollapsed,
+            backstageOpen: !backstageItem.isCollapsed
+        )
         sidebarVC.configureScrollEdge(for: sidebarItem, style: labCandidates.scrollEdgeStyle)
         backstageVC.configureScrollEdge(for: backstageItem, style: labCandidates.scrollEdgeStyle)
         refreshUIState()
@@ -2904,11 +4189,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     private func refreshUIState() {
         sidebarVC.update(state: shellState, theme: themeState, candidates: labCandidates)
         backstageVC.update(tasks: shellState.tasks, theme: themeState)
-        floatingToolbar.apply(
+        frontstageVC.panelView.apply(
             theme: themeState,
             candidates: labCandidates,
             reduceTransparency: effectiveReduceTransparency,
-            taskCount: shellState.tasks.count,
+            activeNav: shellState.activeNav,
+            sidebarCollapsed: sidebarItem.isCollapsed,
             backstageOpen: !backstageItem.isCollapsed
         )
         restoreSidebarButton.apply(theme: themeState, candidates: labCandidates, reduceTransparency: effectiveReduceTransparency)
@@ -3168,8 +4454,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
         rootView.addSubview(container)
         NSLayoutConstraint.activate([
-            container.topAnchor.constraint(equalTo: floatingToolbar.bottomAnchor, constant: 6),
-            container.trailingAnchor.constraint(equalTo: floatingToolbar.trailingAnchor)
+            container.topAnchor.constraint(equalTo: rootView.topAnchor, constant: 56),
+            container.trailingAnchor.constraint(equalTo: rootView.trailingAnchor, constant: -14)
         ])
         rootView.layoutSubtreeIfNeeded()
         return container
@@ -3222,7 +4508,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if !backstageItem.isCollapsed {
             endInOverlay = backstageVC.targetPoint(forTaskId: beam.taskId, in: beamOverlay)
         } else {
-            let tbRect = floatingToolbar.convert(floatingToolbar.bounds, to: beamOverlay)
+            let toggleCtrl = frontstageVC.panelView.backstageToggleControl
+            let tbRect = toggleCtrl.convert(toggleCtrl.bounds, to: beamOverlay)
             endInOverlay = NSPoint(x: tbRect.midX, y: tbRect.midY)
         }
         beamOverlay.fireBeam(
@@ -3835,7 +5122,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         let frontRect = frontstageVC.view.convert(frontstageVC.view.bounds, to: nil)
         let panelRect = frontstageVC.panelView.panelFrameInWindow
         let backRect = backstageItem.isCollapsed ? .zero : backstageVC.view.convert(backstageVC.view.bounds, to: nil)
-        let tbRect = floatingToolbar.convert(floatingToolbar.bounds, to: nil)
+        let toggleCtrl = frontstageVC.panelView.backstageToggleControl
+        let tbRect = toggleCtrl.convert(toggleCtrl.bounds, to: nil)
         let restoreRect = restoreSidebarButton.isHidden ? .zero : restoreSidebarButton.convert(restoreSidebarButton.bounds, to: nil)
 
         let totalW = max(1.0, Double(contentBounds.width))
@@ -4107,7 +5395,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     private func buildUnfrozenCandidatesMap(labShotRel: String, mainShotRel: String, activeShotRel: String, detailShotRel: String, notifShotRel: String, beamShotRel: String) -> [String: [String: Any]] {
-        let glassName = floatingToolbar.glassAPIUsed
+        let glassName = frontstageVC.panelView.glassAPIUsed
         let scrollName = sidebarVC.scrollEdgeAPIUsed
         return [
             "panel_radius_pt": ["candidate_value": Int(labCandidates.panelCornerRadius), "screenshot": labShotRel],
@@ -4426,7 +5714,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 }
 
                 workshopCheckGroup.notify(queue: .main) {
-                    let glassUsed = self.floatingToolbar.glassAPIUsed
+                    let glassUsed = self.frontstageVC.panelView.glassAPIUsed
                     let isGlass26 = glassUsed.contains("NSGlassEffectView")
                     let scrollEdgeStr = self.sidebarVC.scrollEdgeAPIUsed
                     let isScrollEdge26 = scrollEdgeStr.contains("NSSplitViewItemAccessoryViewController")
@@ -4441,7 +5729,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                         let btnCount = (r2Checks["composerVisibleButtonCount"] as? Int) ?? 0
 
                         telemetry["glass_api_used"] = glassUsed
-                        telemetry["effect_is_interactive_used"] = self.floatingToolbar.effectIsInteractiveUsed
+                        telemetry["effect_is_interactive_used"] = self.frontstageVC.panelView.effectIsInteractiveUsed
                         telemetry["sidebar_scroll_edge_api"] = scrollEdgeStr
                         telemetry["backstage_scroll_edge_api"] = self.backstageVC.scrollEdgeAPIUsed
                         telemetry["native_apis"] = [
@@ -4449,7 +5737,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                             "NSSplitViewController": true,
                             "NSGlassEffectView": isGlass26,
                             "NSGlassEffectContainerView": isGlass26,
-                            "effectIsInteractive": self.floatingToolbar.effectIsInteractiveUsed,
+                            "effectIsInteractive": self.frontstageVC.panelView.effectIsInteractiveUsed,
                             "NSPanel": true,
                             "NSMenu": true,
                             "NSScrollEdgeEffect": isScrollEdge26,
@@ -4604,9 +5892,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     recordCap("wide_1440x900_empty_tasks", window: self.window)
                 }
                 after(0.6) {
+                    self.savedSidebarWidth = 232
+                    self.savedBackstageWidth = 290
                     self.applySyncedShellState(activeTasksState)
-                    self.splitController.splitView.setPosition(1440 - 290, ofDividerAt: 1)
-                    self.splitController.splitView.setPosition(232, ofDividerAt: 0)
+                    self.restoreSavedPanePositions()
                     self.triggerNativeBeam(MimiBeamEvent(taskId: "R6", sourceRelX: 0.72, sourceRelY: 0.28, label: "acceptance_beam"))
                     normalBeamTelemetry = self.beamOverlay.lastBeamTelemetry
                     if let t = self.shellState.tasks.first {
@@ -4634,7 +5923,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     self.simulateReduceMotion = true
                     self.applyNativeThemeAndCandidates()
                     self.triggerNativeBeam(MimiBeamEvent(taskId: "R6", sourceRelX: 0.72, sourceRelY: 0.28, label: "reduce_motion_beam"))
-                    telemetry["reduce_transparency_api_used"] = self.floatingToolbar.glassAPIUsed
+                    telemetry["reduce_transparency_api_used"] = self.frontstageVC.panelView.glassAPIUsed
                     telemetry["reduce_motion_beam_telemetry"] = self.beamOverlay.lastBeamTelemetry
                     self.simulateReduceTransparency = nil
                     self.simulateReduceMotion = nil
@@ -4711,15 +6000,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                             // 2. Wide 1440x900 active tasks (~16%/64%/20%: 232pt / 918pt / 290pt)
                             self.web.evaluateJavaScript(dismissIntroJS + " window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(sampleSessionId)), view: 'mimi'});")
                             self.sidebarItem.minimumThickness = 232
+                            self.savedSidebarWidth = 232
+                            self.savedBackstageWidth = 290
                             self.applySyncedShellState(activeTasksState)
-                            self.splitController.splitView.setPosition(1440 - 290, ofDividerAt: 1)
-                            self.splitController.splitView.setPosition(232, ofDividerAt: 0)
+                            self.restoreSavedPanePositions()
                             waitForJS("Boolean(document.querySelector('#thread .mine')) && Boolean(document.querySelector('#thread .gu-card')) && Boolean(document.querySelector('#thread .approval-card'))", maxTries: 24, interval: 0.12) {
                                 self.web.evaluateJavaScript("{ const sc=document.getElementById('scroll'); if(sc) sc.scrollTop=0; }")
-                                self.splitController.splitView.setPosition(1440 - 290, ofDividerAt: 1)
-                                self.splitController.splitView.setPosition(232, ofDividerAt: 0)
+                                self.restoreSavedPanePositions()
                                 after(0.22) {
                                     self.web.evaluateJavaScript("{ const sc=document.getElementById('scroll'); if(sc) sc.scrollTop=0; }")
+                                    self.restoreSavedPanePositions()
                                     after(0.08) {
                                         self.window.contentView?.layoutSubtreeIfNeeded()
                                         geometryList.append(self.snapshotGeometry(label: "wide_1440x900_active_tasks"))
@@ -4819,7 +6109,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                                                         self.simulateReduceMotion = true
                                                                         self.applyNativeThemeAndCandidates()
                                                                         self.triggerNativeBeam(MimiBeamEvent(taskId: "R6", sourceRelX: 0.72, sourceRelY: 0.28, label: "reduce_motion_beam"))
-                                                                        telemetry["reduce_transparency_api_used"] = self.floatingToolbar.glassAPIUsed
+                                                                        telemetry["reduce_transparency_api_used"] = self.frontstageVC.panelView.glassAPIUsed
                                                                         telemetry["reduce_motion_beam_telemetry"] = self.beamOverlay.lastBeamTelemetry
                                                                         after(0.25) {
                                                                             self.window.contentView?.layoutSubtreeIfNeeded()
@@ -5057,16 +6347,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 id: "08_high_risk_confirmation",
                 setup: { done in
                     setMainThreePane(brand: .mistBlue, mode: .light, tasksState: r2TasksState, showBackstage: true)
-                    self.web.evaluateJavaScript("{ const sc=document.getElementById('scroll'); if(sc){ sc.style.scrollbarWidth='none'; sc.scrollTop=sc.scrollHeight; } document.activeElement?.blur?.(); }")
-                    let alert = NSAlert()
-                    alert.alertStyle = .warning
-                    alert.messageText = "高风险操作确认"
-                    alert.informativeText = "[High-Risk] Publish signed macOS desktop bundle (requires approval)\nRequest: req-mac-highrisk · Run: run-mac-apr-1"
-                    alert.addButton(withTitle: "确认执行")
-                    alert.addButton(withTitle: "取消")
-                    activeSheetAlert = alert
-                    alert.beginSheetModal(for: self.window) { _ in }
-                    after(0.60) { done() }
+                    self.web.evaluateJavaScript(dismissIntroJS + " window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(ordinarySessionId)), view: 'mimi'});")
+                    waitForJS(self.web, "Boolean(document.querySelector('#thread'))") {
+                        self.web.evaluateJavaScript("{ const sc=document.getElementById('scroll'); if(sc){ sc.style.scrollbarWidth='none'; sc.scrollTop=0; } document.activeElement?.blur?.(); }")
+                        let alert = NSAlert()
+                        alert.alertStyle = .warning
+                        alert.messageText = "高风险操作确认"
+                        alert.informativeText = "[High-Risk] Publish signed macOS desktop bundle (requires approval)\nRequest: req-mac-highrisk · Run: run-mac-apr-1"
+                        alert.addButton(withTitle: "确认执行")
+                        alert.addButton(withTitle: "取消")
+                        activeSheetAlert = alert
+                        alert.beginSheetModal(for: self.window) { _ in }
+                        after(0.60) { done() }
+                    }
                 },
                 target: { (self.window, self.web) },
                 cleanup: {
@@ -5080,11 +6373,29 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 id: "09_add_menu",
                 setup: { done in
                     setMainThreePane(brand: .mistBlue, mode: .light, tasksState: twoColState, showBackstage: false)
-                    self.web.evaluateJavaScript(dismissIntroJS + " window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(emptySessionId)), view: 'mimi'});")
-                    waitForJS(self.web, "Boolean(document.querySelector('#comp .add'))") {
-                        self.web.evaluateJavaScript("document.querySelector('#comp .add')?.click?.();")
-                        waitForJS(self.web, "Boolean(document.querySelector('#menu.open'))") {
-                            after(0.25) { done() }
+                    self.web.evaluateJavaScript(dismissIntroJS + " document.documentElement.classList.add('mimi-capture-static'); window.ui26?.ctx?.route?.('chat:open', {id: \(jsLit(emptySessionId)), view: 'mimi'});")
+                    waitForJS(self.web, "Boolean(document.querySelector('#comp .add, .comp .add')) && !document.querySelector('#thread .mine')", maxTries: 24, interval: 0.12) {
+                        after(0.32) {
+                            self.web.evaluateJavaScript("""
+                            (() => {
+                              const btn = document.querySelector('#comp .add, .comp .add');
+                              if (btn) {
+                                btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                              }
+                              const m = document.getElementById('menu');
+                              return Boolean(m && m.classList.contains('open') && m.getBoundingClientRect().height > 40);
+                            })()
+                            """) { res, _ in
+                                let opened = (res as? Bool) ?? false
+                                if opened {
+                                    after(0.28) { done() }
+                                } else {
+                                    self.web.evaluateJavaScript("window.ui26?.prototype?.action?.('mention-menu', { element: document.querySelector('#comp .add, .comp .add') });")
+                                    waitForJS(self.web, "Boolean(document.querySelector('#menu.open'))", maxTries: 16, interval: 0.12) {
+                                        after(0.28) { done() }
+                                    }
+                                }
+                            }
                         }
                     }
                 },
@@ -5099,6 +6410,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     setMainThreePane(brand: .mistBlue, mode: .light, tasksState: twoColState, showBackstage: false)
                     let js = """
                     (() => {
+                      document.documentElement.classList.add('mimi-capture-static');
                       const ta = document.getElementById('input');
                       const comp = document.getElementById('comp');
                       if (!ta || !comp) return false;
@@ -5111,7 +6423,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                     })()
                     """
                     self.web.evaluateJavaScript(js) { _, _ in
-                        after(0.25) { done() }
+                        after(0.42) { done() }
                     }
                 },
                 target: { (self.window, self.web) },
@@ -5293,6 +6605,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 win.contentView?.layoutSubtreeIfNeeded()
                 let nativeGeom = self.snapshotGeometry(label: step.id)
                 let winBounds = self.rectDict(win.contentView?.bounds ?? win.contentLayoutRect)
+                if let tw = targetWeb {
+                    if step.id == "09_add_menu" {
+                        tw.evaluateJavaScript("document.documentElement.classList.add('mimi-capture-static');")
+                    } else {
+                        tw.evaluateJavaScript("document.documentElement.classList.add('mimi-capture-static'); document.activeElement?.blur?.();")
+                    }
+                }
 
                 let handleMeasure: ([String: Any]) -> Void = { domMeasure in
                     let p1Retina = self.captureWindowImage(window: win, scenario: step.id, outputDir: outDir, enabled: captureScreens, subdir: "shots_retina")
@@ -5397,14 +6716,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                         "shots_retina/12_attachment.png"
                     ]
 
-                    let sequences: [(String, String, [String])] = [
-                        ("dispatch_beam_6stage", "recordings/dispatch_beam_6stage.mov", beamFrames),
-                        ("sidebar_collapse_independent", "recordings/sidebar_collapse_independent.mov", sbFrames),
-                        ("backstage_collapse_independent", "recordings/backstage_collapse_independent.mov", bgFrames),
-                        ("composer_interactions", "recordings/composer_interactions.mov", composerFrames)
-                    ]
+                    let finishRecordings: ([String]) -> Void = { splashFrames in
+                        var sequences: [(String, String, [String])] = [
+                            ("dispatch_beam_6stage", "recordings/dispatch_beam_6stage.mov", beamFrames),
+                            ("sidebar_collapse_independent", "recordings/sidebar_collapse_independent.mov", sbFrames),
+                            ("backstage_collapse_independent", "recordings/backstage_collapse_independent.mov", bgFrames),
+                            ("composer_interactions", "recordings/composer_interactions.mov", composerFrames)
+                        ]
+                        if !splashFrames.isEmpty {
+                            sequences.append(("opening_splash_mo05", "recordings/opening_splash_mo05.mov", splashFrames))
+                        }
 
-                    DispatchQueue.global(qos: .userInitiated).async {
+                        DispatchQueue.global(qos: .userInitiated).async {
                         var built: [[String: Any]] = []
                         for (recId, movRel, frames) in sequences {
                             let urls = frames.map { outDir.appendingPathComponent($0) }
@@ -5421,9 +6744,44 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                 "frame_count": frames.count
                             ])
                         }
-                        DispatchQueue.main.async {
-                            motionRecordings = built
-                            done()
+                            DispatchQueue.main.async {
+                                motionRecordings = built
+                                done()
+                            }
+                        }
+                    }
+
+                    guard captureScreens, let rootView = self.rootViewController?.view else {
+                        finishRecordings([])
+                        return
+                    }
+                    let splash = MimiOpeningSplashView(
+                        theme: self.themeState,
+                        reduceMotion: false,
+                        reduceTransparency: false,
+                        freezeAtSeconds: 0.36
+                    )
+                    rootView.addSubview(splash)
+                    NSLayoutConstraint.activate([
+                        splash.topAnchor.constraint(equalTo: rootView.topAnchor),
+                        splash.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+                        splash.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+                        splash.trailingAnchor.constraint(equalTo: rootView.trailingAnchor)
+                    ])
+                    rootView.layoutSubtreeIfNeeded()
+                    var splashFrames: [String] = []
+                    splash.renderFrame(at: 0.36) {
+                        _ = self.captureWindowImage(window: self.window, scenario: "00_splash_draw", outputDir: outDir, enabled: captureScreens, subdir: "shots_opening")
+                        splashFrames.append("shots_opening/00_splash_draw.png")
+                        splash.renderFrame(at: 0.78) {
+                            _ = self.captureWindowImage(window: self.window, scenario: "01_splash_bounce", outputDir: outDir, enabled: captureScreens, subdir: "shots_opening")
+                            splashFrames.append("shots_opening/01_splash_bounce.png")
+                            splash.renderFrame(at: 1.65) {
+                                _ = self.captureWindowImage(window: self.window, scenario: "02_splash_settled", outputDir: outDir, enabled: captureScreens, subdir: "shots_opening")
+                                splashFrames.append("shots_opening/02_splash_settled.png")
+                                splash.removeFromSuperview()
+                                finishRecordings(splashFrames)
+                            }
                         }
                     }
                 }
@@ -5438,7 +6796,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 runStep(0) {
                     captureMotionSequences {
                         let collapseAudit = self.verifyIndependentCollapseInvariant()
-                        let glassUsed = self.floatingToolbar.glassAPIUsed
+                        let glassUsed = self.frontstageVC.panelView.glassAPIUsed
                         let isGlass26 = glassUsed.contains("NSGlassEffectView")
                         let scrollEdgeStr = self.sidebarVC.scrollEdgeAPIUsed
                         let isScrollEdge26 = scrollEdgeStr.contains("NSSplitViewItemAccessoryViewController")
@@ -5465,7 +6823,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                                 "NSSplitViewController": true,
                                 "NSGlassEffectView": isGlass26,
                                 "NSGlassEffectContainerView": isGlass26,
-                                "effectIsInteractive": self.floatingToolbar.effectIsInteractiveUsed,
+                                "effectIsInteractive": self.frontstageVC.panelView.effectIsInteractiveUsed,
                                 "NSPanel": true,
                                 "NSMenu": true,
                                 "NSScrollEdgeEffect": isScrollEdge26,

@@ -671,6 +671,7 @@ class McpServerConfig:
     client_version: str = "1.0.0"
     protocol_version: str = DEFAULT_PROTOCOL_VERSION
     generation: int = 1
+    max_frame_bytes: int = MAX_MCP_FRAME_BYTES
 
     def __post_init__(self) -> None:
         normalized_transport = "streamable_http" if self.transport == "streamable-http" else self.transport

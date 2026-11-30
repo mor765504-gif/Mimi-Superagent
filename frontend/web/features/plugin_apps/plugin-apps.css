@@ -138,6 +138,39 @@
   overflow-wrap: anywhere;
 }
 
+.plugin-app-chip-demo {
+  background: rgba(245, 158, 11, 0.14);
+  color: #B45309;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+:root[data-theme="dark"] .plugin-app-chip-demo,
+[data-theme="dark"] .plugin-app-chip-demo {
+  background: rgba(245, 158, 11, 0.18);
+  color: #FBBF24;
+  border-color: rgba(245, 158, 11, 0.34);
+}
+
+.plugin-app-container.is-fullscreen {
+  position: fixed;
+  inset: 14px;
+  z-index: 1200;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+}
+
+.plugin-app-container.is-fullscreen .plugin-app-stage {
+  flex: 1 1 auto;
+  display: flex;
+}
+
+.plugin-app-container.is-fullscreen .plugin-app-iframe {
+  flex: 1 1 auto;
+  height: 100% !important;
+  min-height: 460px;
+}
+
 /* OLED Pure Black (#000000) Dark Theme Support */
 :root[data-theme="dark"] .plugin-app-container,
 [data-theme="dark"] .plugin-app-container {

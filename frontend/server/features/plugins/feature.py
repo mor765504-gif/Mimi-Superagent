@@ -426,3 +426,40 @@ def register(app):
             )
 
         return _dispatch(request, _run)
+
+    @app.route("POST", "/api/features/plugins/apps/resource")
+    def apps_resource(request):
+        def _run(gw, ident):
+            body = _require_json_object(request, ApiError)
+            return gw.read_ext_app_resource(
+                ident,
+                plugin_id=str(body.get("plugin_id") or ""),
+                uri=str(body.get("uri") or ""),
+                generation=body.get("generation"),
+                grant_id=body.get("grant_id"),
+            )
+
+        return _dispatch(request, _run)
+
+    @app.route("GET", "/api/features/plugins/ext-apps/catalog")
+    def ext_apps_catalog(request):
+        return _dispatch(request, lambda gw, ident: gw.list_ext_apps(ident))
+
+    @app.route("POST", "/api/features/plugins/ext-apps/open")
+    def ext_apps_open(request):
+        def _run(gw, ident):
+            body = _require_json_object(request, ApiError)
+            return gw.launch_ext_app(
+                ident,
+                app_id=str(body.get("app_id") or body.get("plugin_id") or ""),
+                grant_approved=bool(body.get("grant_approved", False)),
+                scopes=body.get("scopes"),
+                tool_name=body.get("tool_name"),
+                arguments=body.get("arguments"),
+                grant_id=body.get("grant_id"),
+                session_id=str(body.get("session_id") or "session-default"),
+                run_id=str(body.get("run_id") or "run-default"),
+                deadline_ms=int(body.get("deadline_ms", 30_000)),
+            )
+
+        return _dispatch(request, _run)

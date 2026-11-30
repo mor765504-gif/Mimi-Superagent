@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "mcp-apps-official",
+  "name": "Mimi Built-in Official MCP UI Extension Pack (15 Apps + 4 Skills)",
+  "version": "2.0.4",
+  "license": "MIT",
+  "upstream_repository": "https://github.com/modelcontextprotocol/ext-apps",
+  "bridge": {
+    "package": "@modelcontextprotocol/ext-apps",
+    "version": "2.0.4",
+    "export": "@modelcontextprotocol/ext-apps/app-bridge",
+    "vendor_bundle": "frontend/web/vendor/ext-apps/app-bridge.mjs",
+    "host_adapter": "frontend/web/shared/genui/artifacts/mcp-apps-bridge.js",
+    "genui_container": "frontend/web/features/plugin_apps/app-container.js",
+    "mgrs_gateway": "adapters/plugin_gateway/gateway.py"
+  },
+  "startup_policy": "on_demand",
+  "demo_data_policy": "explicit_disclosure_never_impersonate_business_data",
+  "skills": [
+    "skills/add-app-to-server/SKILL.md",
+    "skills/convert-web-app/SKILL.md",
+    "skills/create-mcp-app/SKILL.md",
+    "skills/migrate-oai-app/SKILL.md"
+  ],
+  "servers": [
+    {"id": "map", "category": "visualization", "runner": "npm", "spec": "@modelcontextprotocol/server-map@2.0.4"},
+    {"id": "threejs", "category": "visualization", "runner": "npm", "spec": "@modelcontextprotocol/server-threejs@2.0.4"},
+    {"id": "shadertoy", "category": "visualization", "runner": "npm", "spec": "@modelcontextprotocol/server-shadertoy@2.0.4"},
+    {"id": "cohort-heatmap", "category": "analytics", "runner": "npm", "spec": "@modelcontextprotocol/server-cohort-heatmap@2.0.4"},
+    {"id": "customer-segmentation", "category": "analytics", "runner": "npm", "spec": "@modelcontextprotocol/server-customer-segmentation@2.0.4"},
+    {"id": "scenario-modeler", "category": "analytics", "runner": "npm", "spec": "@modelcontextprotocol/server-scenario-modeler@2.0.4"},
+    {"id": "budget-allocator", "category": "analytics", "runner": "npm", "spec": "@modelcontextprotocol/server-budget-allocator@2.0.4"},
+    {"id": "wiki-explorer", "category": "knowledge", "runner": "npm", "spec": "@modelcontextprotocol/server-wiki-explorer@2.0.4"},
+    {"id": "pdf", "category": "knowledge", "runner": "npm", "spec": "@modelcontextprotocol/server-pdf@2.0.4"},
+    {"id": "sheet-music", "category": "multimedia", "runner": "npm", "spec": "@modelcontextprotocol/server-sheet-music@2.0.4"},
+    {"id": "video-resource", "category": "multimedia", "runner": "npm", "spec": "@modelcontextprotocol/server-video-resource@2.0.4"},
+    {"id": "say", "category": "multimedia", "runner": "uv", "script": "python/say-server/server.py"},
+    {"id": "transcript", "category": "multimedia", "runner": "npm", "spec": "@modelcontextprotocol/server-transcript@2.0.4"},
+    {"id": "qr", "category": "tools", "runner": "uv", "script": "python/qr-server/server.py"},
+    {"id": "system-monitor", "category": "tools", "runner": "npm", "spec": "@modelcontextprotocol/server-system-monitor@2.0.4"}
+  ]
+}
