@@ -15,6 +15,14 @@ import sys
 MAC = Path(__file__).resolve().parent
 FINDER_PATH = '/opt/homebrew/opt/node@22/bin:/usr/local/opt/node@22/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
 DEFAULT_HOME = Path.home()/'Library/Application Support/Mimi'
+# Host deployment aliases, never portable app resources. Targets are pinned too:
+# an unexpected link at a familiar path must not be silently discarded.
+HOST_ALIASES = {
+    'backend/vps/opt-assisthub/intelligence-production/current':
+        '/opt/assisthub/intelligence-production/releases/59b4a96bda207155',
+    'backend/vps/opt-assisthub/intelligence-v2/current':
+        '/opt/assisthub/intelligence-v2/releases/72ee25fc03747995',
+}
 
 
 def run(argv, env=None):
@@ -23,10 +31,11 @@ def run(argv, env=None):
     return p.stdout.strip()
 
 
-def digest_tree(root):
+def tree_entries(root):
     root = Path(root)
     result = []
-    for directory, dirs, files in os.walk(root, followlinks=False):
+    def fail(error): raise error
+    for directory, dirs, files in os.walk(root, followlinks=False, onerror=fail):
         dirs.sort(); files.sort()
         for name in dirs + files:
             p = Path(directory)/name; rel = p.relative_to(root).as_posix()
@@ -38,8 +47,87 @@ def digest_tree(root):
                     for chunk in iter(lambda: stream.read(1024*1024), b''): h.update(chunk)
                 result.append([rel, 'file', h.hexdigest()])
             else: raise ValueError('unsupported_source_file: '+rel)
-    raw = json.dumps(result, separators=(',', ':'), ensure_ascii=True).encode()
-    return hashlib.sha256(raw).hexdigest(), len(result)
+    return result
+
+
+def digest_entries(entries, canonical=False):
+    if canonical: entries = sorted(entries)
+    raw = json.dumps(entries, separators=(',', ':'), ensure_ascii=True).encode()
+    return hashlib.sha256(raw).hexdigest(), len(entries)
+
+
+def digest_tree(root):
+    return digest_entries(tree_entries(root))
+
+
+def source_export_plan(source):
+    source = Path(source).resolve(strict=True)
+    entries = tree_entries(source)
+    omitted = []
+    for entry in entries:
+        rel, kind, *value = entry
+        if '.git' in Path(rel).parts: raise ValueError('git_metadata_in_source')
+        if kind != 'link': continue
+        target = value[0]
+        if rel in HOST_ALIASES:
+            if target != HOST_ALIASES[rel]: raise ValueError('unexpected_host_alias: '+rel)
+            omitted.append(entry)
+            continue
+        try:
+            resolved = (source/rel).resolve(strict=True)
+        except (OSError, RuntimeError) as e:
+            raise ValueError('unsafe_source_link: '+rel) from e
+        if Path(target).is_absolute() or not resolved.is_relative_to(source):
+            raise ValueError('unsafe_source_link: '+rel)
+        # A portable link must not depend on an alias that will be removed.
+        cursor = source/rel
+        seen = set()
+        while cursor.is_symlink():
+            if cursor in seen: raise ValueError('unsafe_source_link: '+rel)
+            seen.add(cursor)
+            if cursor.relative_to(source).as_posix() in HOST_ALIASES:
+                raise ValueError('unsafe_source_link: '+rel)
+            cursor = Path(os.path.normpath(cursor.parent/os.readlink(cursor)))
+    exported = [entry for entry in entries if entry not in omitted]
+    return entries, exported, sorted(omitted)
+
+
+def export_source(source, output):
+    source = Path(source).resolve(strict=True); output = Path(output).absolute()
+    if output.exists() or output.is_symlink(): raise ValueError('output_already_exists')
+    if source == output or source in output.resolve().parents: raise ValueError('output_inside_source')
+    original, exported, omitted = source_export_plan(source)
+    output.mkdir(parents=True)
+    # Copy bytes/modes only: Finder/resource-fork metadata is not source identity.
+    # Never dereference links or copy host filesystem attributes into the bundle.
+    for rel, kind, *value in exported:
+        src = source/rel; dst = output/rel
+        if kind == 'directory': dst.mkdir()
+        elif kind == 'link': dst.symlink_to(value[0])
+        else:
+            shutil.copyfile(src, dst)
+            shutil.copymode(src, dst)
+    if tree_entries(source) != original or digest_entries(tree_entries(output), True) != digest_entries(exported, True):
+        raise ValueError('source_changed_during_export')
+    return {'policy':'mac-host-aliases-v1',
+            'input_tree_sha256':digest_entries(original, True)[0],
+            'input_entries':len(original), 'omitted_symlinks':omitted}
+
+
+def verify_derivation(source, derivation):
+    entries, _, omitted = source_export_plan(source)
+    if omitted: raise ValueError('packaged_host_alias')
+    if derivation is None: return  # Existing unfiltered manifests remain readable.
+    if not isinstance(derivation, dict) or derivation.get('policy') != 'mac-host-aliases-v1':
+        raise ValueError('source_derivation_mismatch')
+    removed = derivation.get('omitted_symlinks')
+    if not isinstance(removed, list) or any(e not in [[p, 'link', t] for p,t in HOST_ALIASES.items()] for e in removed):
+        raise ValueError('source_derivation_mismatch')
+    if removed != sorted(removed) or len({e[0] for e in removed}) != len(removed) or any((source/e[0]).exists() or (source/e[0]).is_symlink() for e in removed):
+        raise ValueError('source_derivation_mismatch')
+    digest, count = digest_entries(entries + removed, True)
+    if digest != derivation.get('input_tree_sha256') or count != derivation.get('input_entries'):
+        raise ValueError('source_derivation_mismatch')
 
 
 def kernel_commit(source):
@@ -79,6 +167,7 @@ def check_package(package):
     if manifest.get('kind') != 'paired-source-runtime-setup-required' or not (source/'backend/deploy/mimi_cli/mimi_harness.py').is_file() or not (source/'frontend/server/app.py').is_file() or not (source/'requirements-convergence.txt').is_file():
         raise ValueError('complete_paired_source_required')
     if manifest.get('kernel_commit') != kernel_commit(source) or manifest.get('requirements') != (source/'requirements-convergence.txt').read_text(): raise ValueError('package_runtime_metadata_mismatch')
+    verify_derivation(source, manifest.get('source_derivation'))
     digest,count=digest_tree(source)
     if digest != manifest.get('source_tree_sha256') or count != manifest.get('source_entries') or app_info(app) != manifest.get('app'):
         raise ValueError('packaged_source_or_binary_metadata_mismatch')
@@ -116,21 +205,25 @@ def prepare(source, output, test_home):
     pin=kernel_commit(source)
     if not isinstance(pin,str) or not re.fullmatch(r'[0-9a-f]{40}',pin): raise ValueError('kernel_pin_missing_or_invalid')
     original,count=digest_tree(source)
+    input_entries, exported, omitted = source_export_plan(source)
+    derivation = {'policy':'mac-host-aliases-v1', 'input_tree_sha256':digest_entries(input_entries, True)[0],
+                  'input_entries':count, 'omitted_symlinks':omitted}
     output.mkdir(parents=True)
     args=[str(MAC/'build.sh'),str(output),str(source)]
     if test_home:
         if not Path(test_home).is_absolute(): raise ValueError('test_home_must_be_absolute')
         args.append(test_home)
-    run(args)
+    env = dict(os.environ, MIMI_BUILD_PYTHON=sys.executable)
+    run(args, env=env)
     app=output/'Mimi.app'; packaged,packaged_count=digest_tree(app/'Contents/Resources/source')
-    if (original,count)!=(packaged,packaged_count): raise ValueError('source_changed_during_build')
+    if (original,count)!=digest_tree(source) or digest_entries(exported, True)!=digest_entries(tree_entries(app/'Contents/Resources/source'), True): raise ValueError('source_changed_during_build')
     tools_dir=output/'mac'; tools_dir.mkdir()
     for name in ('Mimi.swift','build.sh','install.py','setup_runtime.sh','release.py','tools.py','tool-help.html','verify_tools.py'):
         shutil.copy2(MAC/name,tools_dir/name)
     cua_mod = _cua_driver_bundle_module(source)
     cua_pin = cua_mod.dependency_inventory() if cua_mod is not None else None
     manifest={'kind':'paired-source-runtime-setup-required', 'source_review':'caller_must_confirm',
-              'source_tree_sha256':packaged,'source_entries':count,'kernel_commit':pin,
+              'source_tree_sha256':packaged,'source_entries':packaged_count,'source_derivation':derivation,'kernel_commit':pin,
               'source_version':'not_supplied_use_tree_sha256','app':app_info(app),
               'signing':'ad-hoc', 'notarized':False,'runtime_included':False,
               'python_requirement':'3.11 through 3.13; separate setup required',
@@ -227,12 +320,14 @@ print(json.dumps({'version':list(sys.version_info[:2]),'packages':out,'kernel_mi
 def main():
     parser=argparse.ArgumentParser(description=__doc__); sub=parser.add_subparsers(dest='command',required=True)
     p=sub.add_parser('prepare'); p.add_argument('--source',required=True); p.add_argument('--output',required=True); p.add_argument('--test-home')
+    e=sub.add_parser('export-source'); e.add_argument('--source',required=True); e.add_argument('--output',required=True)
     v=sub.add_parser('verify'); v.add_argument('--package',required=True); v.add_argument('--runtime')
     i=sub.add_parser('install'); i.add_argument('--package',required=True); i.add_argument('--apps',required=True); i.add_argument('--home',default=str(DEFAULT_HOME)); i.add_argument('--setup',action='store_true'); i.add_argument('--python',default='python3'); i.add_argument('--kernel-source',default=''); i.add_argument('--kernel-archive',default=''); i.add_argument('--cua-driver-archive',default='')
     b=sub.add_parser('rollback'); b.add_argument('--previous',required=True); b.add_argument('--apps',required=True); b.add_argument('--home',default=str(DEFAULT_HOME)); b.add_argument('--rollback-cua-driver',action='store_true')
     a=parser.parse_args()
     try:
         if a.command=='prepare': result=prepare(a.source,a.output,a.test_home)
+        elif a.command=='export-source': result=export_source(a.source,a.output)
         elif a.command=='verify': result={'package':check_package(a.package),'dependencies':dependency_report(a.runtime)}
         else:
             sys.path.insert(0,str(MAC)); import install

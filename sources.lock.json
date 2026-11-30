@@ -22,7 +22,7 @@
   },
   "release_mapping": {
     "repository": "mor765504-gif/assisthub",
-    "source_commit": "8d43383dee7e17a85fa4c460eb70d30255ca5bc1",
+    "source_commit": "540841fff579a4f9efb21132f94d062b0f6388e4",
     "layout": "paired",
     "visibility": "private",
     "path_mapping": {
@@ -34,8 +34,8 @@
     "scope": "private rebuild, tests, deploy, migrate and maintenance source; unrelated consolidated projects excluded",
     "integration_baseline": "5d06e86955171b6d4254a4aa046f183281f73ace",
     "production": "UNVERIFIED; source mapping is not deployment",
-    "previous_source_commit": "d650248906c660904df1b16e5181a105e6aff463",
-    "promotion": "exact accepted paired delta from assisthub V17R baseline e252817c3 to VNext18 8d43383de (integration/vnext18-20261128: T0=C0 unified GPT controller, 7x24 deterministic maintenance & W04 H01-H21 reliability, WPE/Lima/Selkies native guest, Vault/Passkey/Cookie & MGRS continuous delegation, dual themes/MO01-MO09/RR01-RR06 & remote HTTPS; Gate I4 local CI PASS, iOS signing/Linux-x64 external prerequisites preserved; twelve exclusions, six documentation overlays and independent release assets preserved)",
+    "previous_source_commit": "8d43383dee7e17a85fa4c460eb70d30255ca5bc1",
+    "promotion": "Private acceptance checkpoint for #481. Final release acceptance remains open.",
     "scope_policy": "docs/SOURCE-PROMOTION.md",
     "excluded_source_paths": [
       "docs/reports/2026-11-11-audit/repository-index.json",

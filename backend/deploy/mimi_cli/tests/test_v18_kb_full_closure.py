@@ -17,11 +17,15 @@ Covers:
 from __future__ import annotations
 
 import importlib.util
+import hashlib
+import os
+import subprocess
 import json
 from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 
 import pytest
@@ -45,6 +49,7 @@ from deploy.mimi_cli.mimi_maintenance_daemon import (  # noqa: E402
 from engineering.parallel_control.authority import (  # noqa: E402
     Authority,
     Grant,
+    HostClockSample,
     PrincipalBinding,
     RepoBinding,
 )
@@ -358,6 +363,8 @@ def test_dispatch_consumes_triage_and_populates_dynamic_acceptance_and_decision_
     principal = 't0:mimi:gpt-unified-e4'
     repo_id = 'mor765504-gif/assisthub'
     auth = Authority(
+        clock=lambda: HostClockSample(wall_time=time.time(), monotonic_time=time.monotonic(),
+                                     boot_id='explicit-local-test-clock'),
         repos=(RepoBinding(
             repo_id=repo_id,
             root=tmp_path,
@@ -561,10 +568,150 @@ def test_mgrs_runtime_health_probe_idle_zero_tokens_and_detects_violations(tmp_p
     assert c2['tokens_used'] == 0
 
 
-def test_kb_disposition_on_synthetic_temp_db_and_write_db_constraint(tmp_path: Path):
+# These receipts prove synthetic-record/local-product behavior only. They are never
+# written into the real KB or offered as verification of the 771 historical records.
+def _execution_source_hashes(nodeids):
+    source_paths = [n.split('::')[0] for n in nodeids] + [
+        'adapters/plugin_gateway/mcp/manager.py',
+        'deploy/hermes/plugins/mimi_orchestration/input_adapter.py',
+        'deploy/mimi_cli/level0_api.py',
+        'deploy/mimi_cli/kb_disposition.py',
+    ]
+    return {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in source_paths}
+
+
+@pytest.fixture(scope='session')
+def local_record_execution(tmp_path_factory):
+    runtime = tmp_path_factory.mktemp('record-execution')
+    nodeids = [
+        'adapters/plugin_gateway/tests/test_v18_w04_gateway_risks.py::test_h01_ensure_connected_closes_transport_on_tools_list_failure',
+        'deploy/hermes/plugins/mimi_orchestration/tests/test_input_adapter.py::test_omission_compression_response_and_stale_tool',
+        'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_inventory_omission_reproduction_fixture',
+        'deploy/mimi_cli/tests/test_v18_kb_full_closure.py::test_mcp_healthy_transport_clean_control',
+    ]
+    fixture_db = runtime / 'fixture.sqlite3'
+    _build_synthetic_full_archive_db(fixture_db)
+    candidate = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    with sqlite3.connect(fixture_db) as conn:
+        raw_hashes = {key: hashlib.sha256(raw.encode()).hexdigest()
+                      for key, raw in conn.execute('SELECT record_key, raw_json FROM evidence_record')}
+    bindings = {node: {'kb_record_key': key, 'kb_raw_sha256': raw_hashes[key],
+                       'kb_candidate_sha': candidate,
+                       'kb_sources_sha256': hashlib.sha256(kb_disposition._canonical_json(_execution_source_hashes(nodeids)).encode()).hexdigest(),
+                       'kb_stages': json.dumps(['reproduction', 'regression'] if node == nodeids[0] else ['clean_control'] if node == nodeids[3] else ['reproduction'] if key == 'C:HERMES-08' else ['reproduction', 'regression', 'clean_control'])}
+                for node, key in zip(nodeids, ('A:coding-021', 'B:oc65136', 'C:HERMES-08', 'A:coding-021'))}
+    (runtime / 'bindings.json').write_text(json.dumps(bindings))
+    (runtime / 'binding_probe.py').write_text(
+        'import json\nfrom pathlib import Path\n'
+        'def pytest_collection_modifyitems(items):\n'
+        '    bindings = json.loads((Path(__file__).parent / "bindings.json").read_text())\n'
+        '    for item in items:\n'
+        '        item.user_properties.extend(bindings.get(item.nodeid, {}).items())\n')
+    report = runtime / 'execution.xml'
+    command = [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-p', 'binding_probe',
+               '--basetemp=' + str(runtime / 'pytest'), '--junitxml=' + str(report), *nodeids]
+    run = subprocess.run(command, cwd=ROOT, env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1',
+                         'TMPDIR': str(runtime), 'PYTHONPATH': str(runtime) + os.pathsep + str(ROOT)}, capture_output=True, text=True, timeout=90)
+    assert run.returncode == 0, run.stdout + run.stderr
+    # Run a genuine red control in a separate process. Only that process mutates
+    # InputAdapter: dropping managed input preparation must fail the same oracle.
+    (runtime / 'fault_probe.py').write_text(
+        'def pytest_runtest_setup(item):\n'
+        '    item.module.InputAdapter.prepare_request = lambda self, child, messages: None\n')
+    red_command = [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-p', 'binding_probe', '-p', 'fault_probe',
+                   '--basetemp=' + str(runtime / 'red-pytest'),
+                   '--junitxml=' + str(runtime / 'failed.xml'), nodeids[1]]
+    red = subprocess.run(red_command, cwd=ROOT,
+                         env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', 'TMPDIR': str(runtime),
+                              'PYTHONPATH': str(runtime) + os.pathsep + str(ROOT)},
+                         capture_output=True, text=True, timeout=90)
+    assert red.returncode == 1, red.stdout + red.stderr
+    assert 'assert 0 == 1' in red.stdout, red.stdout
+    (runtime / 'red-output.txt').write_text(red.stdout + red.stderr)
+    return runtime, report, nodeids
+
+
+def bind_local_record_execution(db_path, execution):
+    runtime, report, nodeids = execution
+    # Fixed test candidate = repository commit plus observed source digests. No Git
+    # mutation or runtime archive baseline substitution is involved.
+    candidate = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    source_hashes = _execution_source_hashes(nodeids)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE metadata SET value=? WHERE key='baseline_sha'", (candidate,))
+        conn.execute('UPDATE applicability SET target_sha=?', (candidate,))
+        for key, node, stages in [
+            ('A:coding-021', nodeids[0], ('reproduction', 'regression', 'clean_control')),
+            ('B:oc65136', nodeids[1], ('reproduction', 'regression', 'clean_control')),
+            ('C:HERMES-08', nodeids[2], ('reproduction',)),
+        ]:
+            raw = conn.execute('SELECT raw_json FROM evidence_record WHERE record_key=?', (key,)).fetchone()[0]
+            ref = key.replace(':', '-') + '.json'
+            (runtime / ref).write_text(json.dumps({
+                'schema': 'v18-kb-record-execution/1', 'record_key': key,
+                'raw_sha256': hashlib.sha256(raw.encode()).hexdigest(),
+                'candidate_sha': candidate, 'source_sha256': source_hashes,
+                'junit_path': report.name,
+                'assertions': [{'nodeid': nodeids[3] if key == 'A:coding-021' and stage == 'clean_control' else node,
+                                'stage': stage} for stage in stages],
+            }))
+            conn.execute('INSERT OR REPLACE INTO receipt_index VALUES (?,?,?,?,?,?,?)',
+                         (ref, 'local-synthetic-product-check', key, None, None, candidate,
+                          hashlib.sha256(report.read_bytes()).hexdigest()))
+    return candidate
+
+
+def test_mcp_healthy_transport_clean_control(tmp_path):
+    """Healthy stdio MCP is retained, discovers its tool, and disposes cleanly."""
+    from adapters.plugin_gateway.mcp import CanonicalMcpManager, McpServerConfig
+    script = tmp_path / 'healthy.py'
+    script.write_text(
+        'import json, sys\n'
+        'for line in sys.stdin:\n'
+        '    request = json.loads(line)\n'
+        '    if "id" not in request: continue\n'
+        '    result = {"protocolVersion":"2025-03-26", "capabilities":{}, "serverInfo":{"name":"clean"}} if request["method"] == "initialize" else {"tools":[{"name":"probe", "inputSchema":{"type":"object"}}]}\n'
+        '    print(json.dumps({"jsonrpc":"2.0", "id":request["id"], "result":result}), flush=True)\n')
+    mgr = CanonicalMcpManager()
+    cfg = McpServerConfig(scope_key='fixture:clean', connection_key='clean', raw_provider_id='mcp',
+                          raw_server_id='clean', transport='stdio', command=(sys.executable, str(script)),
+                          cwd=str(tmp_path), request_timeout_s=2, close_timeout_s=0.5)
+    try:
+        mgr.register_server(cfg, auto_connect=False)
+        mgr.ensure_connected(cfg.owner_key)
+        entry = mgr._get_entry(cfg.owner_key)
+        assert entry.transport.is_connected
+        assert len(mgr.list_tools(cfg.owner_key)) == 1
+        assert entry.last_error is None
+    finally:
+        mgr.dispose()
+    assert entry.transport is None
+
+
+def test_inventory_omission_reproduction_fixture():
+    """Inject the legacy omitted-view fault; do not claim a live inventory defect.
+
+    Real local Level0 state is the independent oracle. No full cross-session
+    console/inventory closure is established by this reproduction fixture.
+    """
+    from deploy.mimi_cli.level0_api import Level0APIService
+    from deploy.mimi_cli.native_service_registry import NativeServiceRegistry
+    api = Level0APIService(NativeServiceRegistry())
+    session = api.create_session('fixture-owner', client_mode='hosted_api', allowed_services=['zhihu'])
+    sid = session['session_id']
+    task = api.create_task(sid, principal='fixture-owner', service_id='zhihu', discover_only=True)
+    actual = api.resume_session(sid, principal='fixture-owner')
+    assert task['task_id'] in {t['task_id'] for t in actual['tasks']}
+    omitted_console_view = {**actual, 'tasks': []}  # explicit fault injection
+    assert {t['task_id'] for t in actual['tasks']} - {t['task_id'] for t in omitted_console_view['tasks']} == {task['task_id']}
+
+
+def test_kb_disposition_on_synthetic_temp_db_and_write_db_constraint(tmp_path: Path, local_record_execution):
     full_db = tmp_path / 'full.sqlite3'
     keys = _build_synthetic_full_archive_db(full_db)
     out_json = tmp_path / 'receipts' / 'disp.json'
+    candidate = bind_local_record_execution(full_db, local_record_execution)
+    runtime = local_record_execution[0]
 
     # 1. Dry-run without write_db
     payload = kb_disposition.run_kb_disposition(
@@ -572,6 +719,7 @@ def test_kb_disposition_on_synthetic_temp_db_and_write_db_constraint(tmp_path: P
         output_path=out_json,
         write_db=False,
         expected_count=len(keys),
+        target_sha=candidate, runtime_dir=runtime,
     )
     assert out_json.is_file()
     assert payload['import_mode'] == 'FULL_ARCHIVE'
@@ -590,6 +738,16 @@ def test_kb_disposition_on_synthetic_temp_db_and_write_db_constraint(tmp_path: P
     assert by_key['A:RP36']['disposition'] == 'EXTERNAL_BLOCKED'
     assert by_key['C:NOVEL-01']['disposition'] == 'APPLICABLE_REPRO_PENDING'
 
+    unbound = kb_disposition.run_kb_disposition(
+        kb_path=full_db, output_path=tmp_path / 'unbound.json',
+        expected_count=len(keys), runtime_dir=runtime,
+    )
+    unbound_by_key = {r['record_key']: r for r in unbound['records']}
+    for key in ('A:coding-021', 'B:oc65136', 'C:HERMES-08'):
+        assert unbound_by_key[key]['disposition'] == 'APPLICABLE_REPRO_PENDING'
+        assert unbound_by_key[key]['test_proofs'] == []
+    assert unbound_by_key['C:NOVEL-01']['disposition'] == 'APPLICABLE_REPRO_PENDING'
+
     # Verify DB remained UNREVIEWED when write_db=False
     conn_ro = sqlite3.connect(full_db.as_uri() + '?mode=ro', uri=True)
     decisions_before = {r[0] for r in conn_ro.execute('SELECT DISTINCT decision FROM applicability').fetchall()}
@@ -602,6 +760,7 @@ def test_kb_disposition_on_synthetic_temp_db_and_write_db_constraint(tmp_path: P
         output_path=out_json,
         write_db=True,
         expected_count=len(keys),
+        target_sha=candidate, runtime_dir=runtime,
     )
     assert payload_written['db_applicability_rows_updated'] == len(keys)
 

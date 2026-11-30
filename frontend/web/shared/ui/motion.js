@@ -62,37 +62,57 @@ export function mountLoopMotion(root) {
   return watchMotion(root, '.role.busy,.av.mark:not([data-mood="idle"]):not([data-mood="done"]):not([data-mood="sleeping"]) .mark-dot,.conductor .orbit,.working i,.live .body,.segs i.now,.gu-pend,.lane .nd.now,.lane .sg.flow');
 }
 
+// Keep each bounded motion root in sync with live accessibility preferences.
+function watchMotionPreferences(root, sync) {
+  const doc = root.ownerDocument, view = doc.defaultView;
+  const media = view.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const mutations = view.MutationObserver ? new view.MutationObserver(sync) : null;
+  if (doc.documentElement) mutations?.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-presentation-mode', 'inert'] });
+  for (let el = root; el; el = el.parentElement) {
+    if (el === doc.documentElement) continue;
+    mutations?.observe(el, { attributes: true, attributeFilter: ['inert'] });
+  }
+  media?.addEventListener?.('change', sync);
+  doc.addEventListener?.('visibilitychange', sync);
+  return () => {
+    mutations?.disconnect();
+    media?.removeEventListener?.('change', sync);
+    doc.removeEventListener?.('visibilitychange', sync);
+  };
+}
+
 // MO01: Welcome/cover parallax only (never main chat thread messages)
 export function mountWelcomeParallax(root) {
   const doc = root?.ownerDocument, view = doc?.defaultView;
   if (!doc || !view) return () => {};
   const scroller = root.querySelector('#scroll') || root;
+  const selector = '.workspace-welcome [data-motion-parallax], .overview-hero [data-motion-parallax]';
   let raf = 0;
   const reset = () => {
-    for (const el of root.querySelectorAll('.workspace-welcome [data-motion-parallax], .overview-hero [data-motion-parallax]')) {
+    for (const el of root.querySelectorAll(selector)) {
       el.style?.removeProperty?.('--mo-parallax-y');
     }
   };
   const update = () => {
     raf = 0;
-    if (isMotionPaused(doc, view) || root.inert) { reset(); return; }
+    if (isMotionPaused(doc, view) || root.inert || root.closest?.('[inert]')) { reset(); return; }
     const scrollTop = Number(scroller.scrollTop) || 0;
     const shift = Math.max(-12, Math.min(12, Math.round(scrollTop * 0.12)));
-    for (const el of root.querySelectorAll('.workspace-welcome [data-motion-parallax]')) {
+    for (const el of root.querySelectorAll(selector)) {
       el.style?.setProperty?.('--mo-parallax-y', `${shift}px`);
     }
   };
   const onScroll = () => {
-    if (raf || isMotionPaused(doc, view)) return;
+    if (raf) return;
     raf = view.requestAnimationFrame ? view.requestAnimationFrame(update) : (update(), 0);
   };
-  const onVis = () => { if (isMotionPaused(doc, view)) reset(); };
   scroller.addEventListener?.('scroll', onScroll, { passive: true });
-  doc.addEventListener?.('visibilitychange', onVis);
+  const stopPreferences = watchMotionPreferences(root, onScroll);
+  onScroll();
   return () => {
     if (raf) view.cancelAnimationFrame?.(raf);
     scroller.removeEventListener?.('scroll', onScroll);
-    doc.removeEventListener?.('visibilitychange', onVis);
+    stopPreferences();
     reset();
   };
 }
@@ -111,24 +131,28 @@ export function mountScrollReveal(root, selector = '[data-motion-reveal]') {
   const observer = new view.IntersectionObserver(entries => {
     for (const entry of entries) {
       if (entry.isIntersecting && entry.intersectionRatio > 0) {
+        if (root.inert || root.closest?.('[inert]')) continue;
         reveal(entry.target);
         observer.unobserve(entry.target);
       }
     }
   });
   const scan = () => {
+    if (root.inert || root.closest?.('[inert]')) return;
     const paused = isMotionPaused(doc, view);
     for (const el of root.querySelectorAll(selector)) {
       if (revealed.has(el)) continue;
-      if (paused) { reveal(el); continue; }
+      if (paused) { reveal(el); observer.unobserve(el); continue; }
       observer.observe(el);
     }
   };
   const mutations = view.MutationObserver ? new view.MutationObserver(scan) : null;
   mutations?.observe(root, { subtree: true, childList: true });
+  const stopPreferences = watchMotionPreferences(root, scan);
   scan();
   return () => {
     mutations?.disconnect();
+    stopPreferences();
     observer.disconnect();
   };
 }
