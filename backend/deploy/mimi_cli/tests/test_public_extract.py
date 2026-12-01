@@ -257,11 +257,12 @@ print(json.dumps(origins, sort_keys=True))
             'adapters/search_evidence/site_icons.py',
             'adapters/personal_migration/destination_router.py',
             'adapters/android_phone_agent/policy.py',
+            'deploy/mimi_cli/desktop_window_grant.py',
         ):
             self.assertIn(v18_mod, PATHS)
-        self.assertEqual(len(PATHS), 791)
+        self.assertEqual(len(PATHS), 792)
         self.assertEqual(len(set(PATHS)), len(PATHS))
-        self.assertEqual(len(compiled), 798)
+        self.assertEqual(len(compiled), 799)
         self.assertEqual(compiled, expected_compiled)
         for name in PLUGIN_FILES:
             self.assertEqual(compiled[self.base/'install/profiles/synthetic/plugins/mimi_memory'/name],
