@@ -41,10 +41,41 @@
   font-size: 12px;
   font-weight: 600;
   line-height: 1;
+  cursor: pointer;
+}
+
+.brw-preview-root button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.today > nav[aria-label="企业领域"],
+.today > nav[aria-label="Enterprise domains"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 8px 8px;
+}
+
+.today > nav[aria-label="企业领域"] > button,
+.today > nav[aria-label="Enterprise domains"] > button {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
+}
+
+.today > nav[aria-label="企业领域"] > button[aria-pressed="true"],
+.today > nav[aria-label="Enterprise domains"] > button[aria-pressed="true"] {
+  background: var(--mist);
+  border-color: var(--accent, var(--line));
+  color: var(--ink);
 }
 
 .enterprise-surface .brw-preview-root button:not(.ghost):not(.iconbtn):hover:not(:disabled),

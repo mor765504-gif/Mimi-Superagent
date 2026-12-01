@@ -2055,6 +2055,7 @@ async function handleAction(e){
  if((e.target.closest?.('[data-open-capabilities]')||e.target.closest?.('[data-open-service-picker]'))&&menu.contains(e.target)){ closeMenu(); return; }
  const b=e.target.closest('[data-act]'); if(!b){ if(!menu.contains(e.target)) closeMenu(); return }
  const a=b.dataset.act, id=b.dataset.id; if(!['mention-menu','new-group','quote','desktop-more','mobile-more','panel','desktop-helper-mode','desktop-model-picker','desktop-env-picker'].includes(a)&&!menu.contains(b)) closeMenu();
+ if(a==='panel'&&isSmall()&&b?.id==='pbtn'&&!menu.contains(b)){ openMobileMoreMenu(b); return; }
  if(!DESKTOP_SHELL_ACTIONS.has(a) && await ctx.route(a,{id,value:b.dataset.v,element:b,event:e,dataset:{...b.dataset}})) return;
  switch(a){
   case 'desktop-more': {
