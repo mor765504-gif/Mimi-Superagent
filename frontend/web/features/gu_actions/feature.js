@@ -29,7 +29,7 @@ export default {
   const store=getRenderer(ctx);
   const getRecord=(sid,mid)=>store?store.snapshot(sid,mid):currentRecord(ctx,sid,mid);
   const getBlock=(sid,mid,bid)=>getRecord(sid,mid)?.blocks.find(b=>b.block_id===bid);
-  const value={controller:null,store,getRecord,queues:new Map(),ready:new Set(),intents:new Map(),cancellers:new Map(),controlReceipts:new Map(),feedbackNotesSent:new Set(),turnContexts:new Map(),epoch:0,disposed:false};
+  const value={controller:null,store,getRecord,queues:new Map(),ready:new Set(),intents:new Map(),cancellers:new Map(),controlReceipts:new Map(),feedbackNotesSent:new Set(),turnContexts:new Map(),actionReceipts:new Map(),statusLookups:new Map(),restoredSessions:new Set(),epoch:0,disposed:false};
   const enrichTurnEnvelope=body=>{
    if(!body||typeof body!=='object')return body;
    const cached=body.request_key?value.turnContexts.get(body.request_key):null;
@@ -91,10 +91,102 @@ export default {
   // U13's DOM morph preserves iframe browsing contexts. Cache accepted measured
   // heights on nodes and restore after thread/control patches; no srcdoc rewrites.
   const heights=new WeakMap();
+  const isEnglish=()=>ctx.root?.ownerDocument?.documentElement?.lang?.startsWith('en');
+  const receiptKey=(sid,mid,bid,k,rev)=>JSON.stringify([String(sid||''),String(mid||''),String(bid||''),String(k||''),Number(rev??0)]);
+  const badgeMeta=status=>{
+   const en=isEnglish();
+   if(status==='accepted')return {tone:'ok',label:en?'Completed':'已执行'};
+   if(status==='copied')return {tone:'ok',label:en?'Copied':'已复制'};
+   if(status==='sending'||status==='unknown')return {tone:'unverified',label:en?'Pending check':'待核实'};
+   return null;
+  };
+  const recordActionReceipt=receipt=>{
+   if(!receipt||typeof receipt!=='object'||!receipt.status||receipt.status==='not_found')return;
+   if(receipt.session_id&&receipt.message_id!=null&&receipt.block_id&&receipt.action_key!=null){
+    value.actionReceipts.set(receiptKey(receipt.session_id,receipt.message_id,receipt.block_id,receipt.action_key,receipt.state_revision),receipt);
+   }
+  };
+  const applyActionBadges=()=>{
+   const buttons=ctx.root?.querySelectorAll?.('[data-act="gu-btn"]');
+   if(!buttons)return;
+   const doc=ctx.root?.ownerDocument||globalThis.document;
+   for(const btn of buttons){
+    const d=btn.dataset||{};
+    const key=receiptKey(d.sessionId,d.messageId||d.mid,d.blockId,d.k,d.stateRevision);
+    const receipt=value.actionReceipts.get(key);
+    const meta=receipt?badgeMeta(receipt.status):null;
+    if(!meta)continue;
+    btn.dataset.actionStatus=receipt.status;
+    const parent=btn.parentElement;
+    if(!parent||!doc?.createElement)continue;
+    let badge=[...(parent.children||[])].find(el=>el?.getAttribute?.('data-gu-action-badge')==='true'&&el?.getAttribute?.('data-for-action-key')===String(d.k||''));
+    if(!badge){
+     badge=doc.createElement('span');
+     badge.className='gu-badge gu-action-badge';
+     badge.setAttribute('data-gu-action-badge','true');
+     badge.setAttribute('data-for-action-key',String(d.k||''));
+     if(typeof parent.insertBefore==='function')parent.insertBefore(badge,btn.nextSibling||null);
+     else parent.append?.(badge);
+    }
+    badge.setAttribute('data-action-status',receipt.status);
+    badge.setAttribute('data-tone',meta.tone);
+    badge.textContent=meta.label;
+   }
+  };
+  const preloadBlockAction=(sid,mid,bid,rev,actionKey)=>{
+   if(value.disposed||!sid||mid==null||!bid||!actionKey||!allowed(ctx,sid))return;
+   const stateRev=Number(rev??0);
+   if(!Number.isSafeInteger(stateRev)||stateRev<0)return;
+   const lookupKey=receiptKey(sid,mid,bid,actionKey,stateRev);
+   if(value.actionReceipts.has(lookupKey)||value.statusLookups.has(lookupKey))return;
+   const epoch=value.epoch;
+   value.statusLookups.set(lookupKey,epoch);
+   const reqKey=JSON.stringify([sid,String(mid),bid,stateRev,actionKey,'turn']);
+   void Promise.resolve(ctx.http('/api/features/gu_actions/status',{
+    method:'POST',
+    body:{kind:'turn',session_id:sid,message_id:String(mid),block_id:bid,state_revision:stateRev,action_key:actionKey,request_key:reqKey},
+   })).then(receipt=>{
+    if(value.disposed||value.epoch!==epoch)return;
+    if(receipt&&typeof receipt==='object'&&receipt.status&&receipt.status!=='not_found'){
+     const full={kind:'turn',session_id:sid,message_id:String(mid),block_id:bid,state_revision:stateRev,action_key:actionKey,request_key:reqKey,...receipt};
+     recordActionReceipt(full);
+     ctx.emit?.('genui:action-receipt',full);
+     applyActionBadges();
+    }
+   }).catch(()=>{});
+  };
+  const preloadRecordStatuses=record=>{
+   if(!record||value.disposed)return;
+   for(const b of record.blocks||[]){
+    if(!enabled(b)||!b.message_id||!b.session_id)continue;
+    for(const [actionKey,action] of Object.entries(b.actions||{})){
+     if(!action||action.turn==null||action.copy!=null)continue;
+     preloadBlockAction(b.session_id,b.message_id,b.block_id,b.state_revision,actionKey);
+    }
+   }
+  };
+  const onHistoryRestore=history=>{
+   const sid=history?.session_id||history?.messages?.[0]?.session_id;
+   if(!sid||!allowed(ctx,sid))return;
+   value.restoredSessions.add(sid);
+   if(typeof store?.all==='function'){
+    for(const rec of store.all())if(rec?.session_id===sid)preloadRecordStatuses(rec);
+   }
+   for(const m of history?.messages||[]){
+    const blocks=m?.ui?.blocks||m?.blocks||m?.ui?.record?.blocks;
+    if(Array.isArray(blocks))preloadRecordStatuses({session_id:m.session_id||sid,blocks});
+   }
+   for(const btn of ctx.root?.querySelectorAll?.('[data-act="gu-btn"]')||[]){
+    const d=btn.dataset||{};
+    if((d.sessionId||sid)===sid&&(d.messageId||d.mid)&&d.blockId&&d.k)preloadBlockAction(sid,d.messageId||d.mid,d.blockId,d.stateRevision??0,d.k);
+   }
+   applyActionBadges();
+  };
   const resize=event=>{if(resizeApp(event,ctx.root)){const f=[...ctx.root.querySelectorAll('iframe.gu-app')].find(f=>f.contentWindow===event.source);heights.set(f,f.style.height)}};
-  const restore=()=>{for(const f of ctx.root.querySelectorAll('iframe.gu-app'))if(heights.has(f))f.style.height=heights.get(f)};
-  const retire=()=>{value.epoch++;for(const cancel of value.cancellers.values())cancel(Object.assign(Error('UI 身份已变化'),{code:'AUTH_RETIRED'}));value.cancellers.clear();for(const q of value.queues.values())q.queue.dispose();value.queues.clear();value.ready.clear();value.controlReceipts.clear();value.feedbackNotesSent.clear();value.turnContexts.clear()};
+  const restore=()=>{for(const f of ctx.root.querySelectorAll('iframe.gu-app'))if(heights.has(f))f.style.height=heights.get(f);applyActionBadges();};
+  const retire=()=>{value.epoch++;for(const cancel of value.cancellers.values())cancel(Object.assign(Error('UI 身份已变化'),{code:'AUTH_RETIRED'}));value.cancellers.clear();for(const q of value.queues.values())q.queue.dispose();value.queues.clear();value.ready.clear();value.controlReceipts.clear();value.feedbackNotesSent.clear();value.turnContexts.clear();value.actionReceipts.clear();value.statusLookups.clear();value.restoredSessions.clear();};
   const migrate=record=>{
+   if(record?.session_id&&value.restoredSessions.has(record.session_id))preloadRecordStatuses(record);
    if(!draftEnabled(ctx,store))return;
    for(const b of record.blocks||[]){
     const d={sessionId:record.session_id,messageId:record.message_id,blockId:b.block_id},key=queueKey(d);
@@ -104,7 +196,8 @@ export default {
     try{persistDrafts(value,ctx,d,capture)}catch(error){ctx.ui.toast(error.message)}
    }
   };
-  const off=[ctx.on('genui:message',restore),ctx.on('genui:message',migrate),ctx.on('shell:render-thread',restore),ctx.on('auth:stale',retire),ctx.on('auth:retired',retire)];
+  const onActionReceipt=receipt=>{recordActionReceipt(receipt);applyActionBadges();};
+  const off=[ctx.on('chat:history',onHistoryRestore),ctx.on('genui:action-receipt',onActionReceipt),ctx.on('genui:message',restore),ctx.on('genui:message',migrate),ctx.on('shell:render-thread',restore),ctx.on('auth:stale',retire),ctx.on('auth:retired',retire)];
   const finishSlider=event=>{const element=event.target?.closest?.('[data-gu-slider]');if(!element)return;const d=element.dataset;const q=value.queues.get(queueKey(d));if(q)void q.queue.flush().catch(error=>ctx.ui.toast(error.message))};
   ctx.root.addEventListener?.('change',finishSlider);ctx.root.addEventListener?.('pointerup',finishSlider);
   globalThis.addEventListener?.('message',resize);

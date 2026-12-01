@@ -17,6 +17,8 @@ runtime / orchestration consumers and `UnifiedPluginGateway`:
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
@@ -69,6 +71,34 @@ def _is_grant_expired(grant: CapabilityGrant, now_dt: datetime) -> bool:
     return now_dt >= expires_dt
 
 
+_CHAT_APP_CAPTURE = ContextVar("mimi_plugin_chat_app_capture", default=None)
+_CHAT_APP_DISPATCH = ContextVar("mimi_plugin_chat_app_dispatch", default=None)
+
+
+def dispatch_current_chat_app(args):
+    """Narrow Hermes registration handler; authority comes only from the signed host context."""
+    dispatch = _CHAT_APP_DISPATCH.get()
+    if (dispatch is None or not isinstance(args, dict) or set(args) != {"tool_key", "arguments"}
+            or not isinstance(args["tool_key"], str) or not isinstance(args["arguments"], dict)):
+        return {"ok": False, "error": "chat_app_not_available"}
+    try:
+        return dispatch(args["tool_key"], args["arguments"])
+    except PluginContractError:
+        return {"ok": False, "error": "chat_app_not_available"}
+
+
+@contextmanager
+def mask_chat_app_capture():
+    """No outer signed native turn may supply receipts to a nested unsigned turn."""
+    reset = _CHAT_APP_CAPTURE.set(None)
+    reset_dispatch = _CHAT_APP_DISPATCH.set(None)
+    try:
+        yield
+    finally:
+        _CHAT_APP_DISPATCH.reset(reset_dispatch)
+        _CHAT_APP_CAPTURE.reset(reset)
+
+
 class PluginChatToolBridge:
     """Main-chat callable tool projection and fail-closed dispatch bridge over UnifiedPluginGateway."""
 
@@ -87,6 +117,7 @@ class PluginChatToolBridge:
         *,
         now_dt: datetime,
         required_scope: str = "tool.invoke",
+        additional_scopes: frozenset[str] = frozenset(),
     ) -> tuple[dict[tuple[str, str, str], CapabilityGrant], bool]:
         """Return (active_grants_by_raw_key, saw_expired_for_identity) for the exact caller identity."""
         matched: dict[tuple[str, str, str], CapabilityGrant] = {}
@@ -105,7 +136,7 @@ class PluginChatToolBridge:
                 continue
             if grant.host_identity != hi_ref:
                 continue
-            if required_scope not in grant.scopes:
+            if required_scope not in grant.scopes or not additional_scopes.issubset(grant.scopes):
                 continue
             if _is_grant_expired(grant, now_dt):
                 saw_expired = True
@@ -372,6 +403,70 @@ class PluginChatToolBridge:
 
         return entry, resolved_provider, resolved_server, eff_tool
 
+    @contextmanager
+    def capture_chat_apps(self, *, identity, session_id, run_id, current):
+        """Host side channel; the call, result and session memberships use the existing gateway."""
+        pending = []
+        active = True
+
+        def sink(bridge, host, session, run):
+            if ((bridge, session, run) != (self, session_id, run_id) or not active or not current()):
+                return None
+            _, pinned_identity = self.gateway._resolve_identity(identity)
+            if host != pinned_identity:
+                return None
+
+            def remember(receipt):
+                if active and len(pending) < 8:
+                    pending.append(receipt)
+            return remember
+
+        def finalize(link):
+            if (active or link.get("native_identity") != "verified" or link.get("role") != "assistant"
+                    or link.get("run_status") != "completed" or not pending
+                    or (link.get("session_id"), link.get("run_id")) != (session_id, run_id)
+                    or not current()):
+                return []
+            return [token for token in pending if self.gateway.bind_chat_app_receipt(
+                identity, receipt=token, session_id=session_id, run_id=run_id,
+                message_id=str(link["message_id"]),
+            )]
+
+        def dispatch(tool_key, arguments):
+            if not active or not current() or len(pending) >= 8:
+                return {"ok": False, "error": "chat_app_not_available"}
+            entry, provider, server, tool = self._resolve_target(
+                tool_key=tool_key, plugin_id=None, raw_provider_id=None, raw_server_id=None, raw_tool_name=None,
+            )
+            if entry.runtime_kind != "mcp":
+                return {"ok": False, "error": "chat_app_not_available"}
+            _, host = self.gateway._resolve_identity(identity)
+            # Host selects from existing exact grants. The model supplies neither a generation
+            # nor an authorization reference, and a readOnlyHint alone never qualifies.
+            grants = self._active_grants_for_entry(
+                entry, host, now_dt=datetime.now(timezone.utc), required_scope="ui.render",
+                additional_scopes=frozenset(("tool.invoke", "resource.read")),
+            )[0]
+            grant = grants.get((provider, server, tool))
+            if grant is None:
+                return {"ok": False, "error": "chat_app_not_available"}
+            invocation = self.dispatch_chat_tool(
+                identity, tool_key=tool_key, arguments=arguments, session_id=session_id, run_id=run_id,
+                grant_id=grant.grant_id, expected_generation=entry.generation, chat_app_only=True,
+            )
+            if invocation.get("chat_app_captured") is not True:
+                return {"ok": False, "error": "chat_app_not_available"}
+            return {"ok": True, "status": "captured"}
+
+        reset = _CHAT_APP_CAPTURE.set(sink)
+        reset_dispatch = _CHAT_APP_DISPATCH.set(dispatch)
+        try:
+            yield finalize
+        finally:
+            active = False
+            _CHAT_APP_DISPATCH.reset(reset_dispatch)
+            _CHAT_APP_CAPTURE.reset(reset)
+
     def dispatch_chat_tool(
         self,
         identity: Any,
@@ -389,11 +484,15 @@ class PluginChatToolBridge:
         expected_generation: int | None = None,
         request_id: str | None = None,
         deadline_ms: int = 30_000,
+        message_id: str | None = None,
+        chat_app_only: bool = False,
+        chat_app_receipt: str | None = None,
     ) -> dict[str, Any]:
         """Dispatch a main-chat plugin tool call strictly through `UnifiedPluginGateway.invoke(...)`.
 
         Enforces pre-transport identity, generation, readiness, grant, and revocation fencing
         so denied calls never touch transport (`requests_sent` delta == 0).
+        Message IDs supplied here must come from the host's native chat binding, not model arguments.
         """
         self.gateway.authority_adapter.assert_core_capabilities_untouched()
         _, hi_ref = self.gateway._resolve_identity(identity)
@@ -482,6 +581,16 @@ class PluginChatToolBridge:
             raise PluginContractError("E_GRANT_DENIED", f"Plugin {entry.plugin_id!r} has no active grant")
 
         # 4. Delegate strictly through UnifiedPluginGateway.invoke(...)
+        capture = _CHAT_APP_CAPTURE.get() if (message_id is None and chat_app_receipt is None) else None
+        sink = capture(self, hi_ref, session_id, run_id) if capture is not None else None
+        captured = False
+
+        def track(receipt):
+            nonlocal captured
+            if sink is not None:
+                sink(receipt)
+                captured = True
+
         invoked = self.gateway.invoke(
             identity,
             plugin_id=entry.plugin_id,
@@ -491,13 +600,27 @@ class PluginChatToolBridge:
             arguments=arguments,
             grant_id=grant_id,
             grant_ref=grant_ref,
+            expected_generation=expected_generation,
             session_id=session_id,
             run_id=run_id,
             deadline_ms=deadline_ms,
             request_id=request_id,
             raise_on_error=True,
+            chat_message_id=message_id,
+            chat_app_sink=track if sink is not None else None,
+            chat_app_only=chat_app_only,
+            chat_app_receipt=chat_app_receipt,
         )
         return {
             **invoked,
+            **({"chat_app_captured": True} if chat_app_only and captured else {}),
             "tool_key": make_chat_tool_key(entry.plugin_id, eff_provider, eff_server, eff_tool),
         }
+
+    def read_chat_app(
+        self, identity: Any, *, receipt: str, session_id: str, run_id: str, message_id: str,
+    ) -> dict[str, Any]:
+        """Explicit host-only readback; no tool arguments, URI, or grant supplied by the caller."""
+        return self.gateway.read_chat_app(
+            identity, receipt=receipt, session_id=session_id, run_id=run_id, message_id=message_id,
+        )

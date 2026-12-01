@@ -357,6 +357,22 @@ def register(app):
     def invoke(request):
         def _run(gw, ident):
             body = _require_json_object(request, ApiError)
+            raw_expected_gen = body.get("expected_generation")
+            if raw_expected_gen is None and body.get("generation") is not None:
+                raw_expected_gen = body.get("generation")
+            expected_gen = None
+            if raw_expected_gen is not None:
+                if isinstance(raw_expected_gen, bool) or not isinstance(raw_expected_gen, int):
+                    try:
+                        expected_gen = int(raw_expected_gen)
+                    except (TypeError, ValueError):
+                        raise ApiError(400, "E_BAD_MANIFEST", "expected_generation must be an integer")
+                else:
+                    expected_gen = raw_expected_gen
+            chat_msg_id = body.get("chat_message_id")
+            if chat_msg_id is None and body.get("message_id") is not None:
+                chat_msg_id = str(body.get("message_id"))
+            chat_receipt = body.get("chat_app_receipt") or body.get("receipt")
             return gw.invoke(
                 ident,
                 plugin_id=body.get("plugin_id"),
@@ -366,6 +382,7 @@ def register(app):
                 arguments=body.get("arguments"),
                 grant_id=body.get("grant_id"),
                 grant_ref=body.get("grant_ref"),
+                expected_generation=expected_gen,
                 session_id=str(body.get("session_id") or "session-default"),
                 run_id=str(body.get("run_id") or "run-default"),
                 activity_id=body.get("activity_id"),
@@ -373,6 +390,8 @@ def register(app):
                 request_id=body.get("request_id"),
                 required_scope=str(body.get("required_scope") or "tool.invoke"),
                 raise_on_error=True,
+                chat_message_id=chat_msg_id,
+                chat_app_receipt=chat_receipt,
             )
 
         return _dispatch(request, _run)
@@ -438,6 +457,42 @@ def register(app):
                 uri=str(body.get("uri") or ""),
                 generation=body.get("generation"),
                 grant_id=body.get("grant_id"),
+            )
+
+        return _dispatch(request, _run)
+
+    @app.route("POST", "/api/features/plugins/chat-apps/read")
+    def chat_apps_read(request):
+        def _run(gw, ident):
+            body = _require_json_object(request, ApiError)
+            session_id = body.get("session_id")
+            run_id = body.get("run_id")
+            message_id = body.get("message_id")
+            receipt = body.get("receipt") or body.get("chat_app_receipt")
+            if not isinstance(session_id, str) or not session_id.strip():
+                raise ApiError(400, "E_BAD_MANIFEST", "session_id is required")
+            if not isinstance(run_id, str) or not run_id.strip():
+                raise ApiError(400, "E_BAD_MANIFEST", "run_id is required")
+            if message_id is None or (isinstance(message_id, str) and not message_id.strip()):
+                raise ApiError(400, "E_BAD_MANIFEST", "message_id is required")
+            msg_id_str = str(message_id)
+            if receipt is None:
+                receipt = gw.chat_app_preview_receipt(
+                    ident,
+                    session_id=session_id,
+                    run_id=run_id,
+                    message_id=msg_id_str,
+                )
+                if not receipt:
+                    raise ApiError(404, "CHAT_APP_UNAVAILABLE", "No active chat app receipt for this message")
+            elif not isinstance(receipt, str) or not receipt.strip():
+                raise ApiError(400, "E_BAD_MANIFEST", "receipt must be a non-empty string")
+            return gw.read_chat_app(
+                ident,
+                receipt=receipt,
+                session_id=session_id,
+                run_id=run_id,
+                message_id=msg_id_str,
             )
 
         return _dispatch(request, _run)

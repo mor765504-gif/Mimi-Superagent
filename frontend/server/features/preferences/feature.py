@@ -281,7 +281,12 @@ def register(app):
             return store
         store = app.services.get('_privacy_gateway_settings')
         if not isinstance(store, PrivacyGatewaySettingsStore):
-            store = PrivacyGatewaySettingsStore(hook=app.services.get('privacy_gateway'))
+            state_root = app.services.get('v18_state_root')
+            state_path = (Path(state_root) / 'privacy-settings.json') if state_root else None
+            store = PrivacyGatewaySettingsStore(
+                hook=app.services.get('privacy_gateway'),
+                state_path=state_path,
+            )
             app.services['_privacy_gateway_settings'] = store
         return store
 

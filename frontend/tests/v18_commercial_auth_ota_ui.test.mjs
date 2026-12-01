@@ -13,9 +13,11 @@ import {
   createCommercialState,
   isCommercialSurfaceAllowed,
   mountFirstRunOnboarding,
+  refreshCommercialState,
   renderCommercialSettingsHTML,
   renderFirstRunServicePicker,
 } from '../web/features/commercial/feature.js';
+import { mountPluginAppContainer } from '../web/features/plugin_apps/app-container.js';
 import {
   AUTH_STATES,
   DOMESTIC_PROVIDERS,
@@ -858,4 +860,224 @@ test('F2 Honesty Regression: commercial onboarding API failure NEVER writes conf
   assert.notEqual(handle.getState().picker.status, 'ready');
   assert.equal(emitted.some(e => e.name === 'commercial:onboarding-selected'), false);
   handle.dispose();
+});
+
+test('WP-TOGGLE-HYGIENE: reload normalization with pure_enabled schema, fail-closed rollback on 503/network/missing http, and app-container revoke warning', async () => {
+  // 1. Reload normalization reads real backend { pure: { pure_enabled, installed, effective_flags } } schema
+  const env1 = createDomEnv();
+  const c1 = env1.document.createElement('div');
+  env1.body.append(c1);
+  const commState = createCommercialState();
+  await refreshCommercialState(
+    {
+      root: env1.body,
+      http: async () => ({
+        pure: {
+          plugin_id: 'mimi-pure',
+          pure_enabled: true,
+          installed: true,
+          effective_flags: { official_t0: true, cloud_referral: false, commercial_recommendations: false },
+        },
+        presentation: {
+          allowed: true,
+          effective_flags: { official_t0: true, cloud_referral: false, commercial_recommendations: false },
+        },
+      }),
+    },
+    commState,
+  );
+  assert.equal(commState.purePlugin.enabled, true);
+  assert.equal(commState.purePlugin.installed, true);
+  assert.equal(commState.flags.commercial_recommendations, false);
+  assert.equal(commState.flags.cloud_referral, false);
+
+  await refreshCommercialState(
+    {
+      root: env1.body,
+      http: async () => ({
+        pure: {
+          plugin_id: 'mimi-pure',
+          pure_enabled: false,
+          installed: true,
+          effective_flags: { official_t0: true, cloud_referral: true, commercial_recommendations: true },
+        },
+      }),
+    },
+    commState,
+  );
+  assert.equal(commState.purePlugin.enabled, false);
+  assert.equal(commState.purePlugin.installed, true);
+  assert.equal(commState.flags.commercial_recommendations, true);
+
+  // 2. 503 / network error / missing ctx.http rollback on toggle-commercial & pure-*
+  for (const errCase of [
+    { label: '503', http: async () => { throw Object.assign(new Error('Unavailable'), { status: 503 }); } },
+    { label: 'NETWORK_ERROR', http: async () => { throw Object.assign(new Error('Offline'), { code: 'NETWORK_ERROR' }); } },
+    { label: 'missing ctx.http', http: undefined },
+  ]) {
+    const env = createDomEnv();
+    const container = env.document.createElement('div');
+    env.body.append(container);
+    const st = createCommercialState({
+      flags: { official_t0: true, cloud_referral: true, commercial_recommendations: true },
+      purePlugin: { installed: false, enabled: false, version: '1.0.0', license: 'MIT' },
+    });
+    const render = () => {
+      container.innerHTML = renderCommercialSettingsHTML(st, { doc: env.document, surface: 'model_settings_balance' });
+    };
+    render();
+    const binding = bindCommercialActions(container, { root: env.body, http: errCase.http }, st, render);
+
+    env.dispatchClick(container.querySelector('[data-comm-act="toggle-commercial"]'));
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(st.flags.commercial_recommendations, true, `${errCase.label}: toggle-commercial must preserve true`);
+    assert.ok(st.actionError, `${errCase.label}: toggle-commercial must set actionError`);
+
+    env.dispatchClick(container.querySelector('[data-comm-act="pure-install"]'));
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(st.purePlugin.installed, false, `${errCase.label}: pure-install must preserve installed=false`);
+    assert.ok(st.actionError);
+
+    env.dispatchClick(container.querySelector('[data-comm-act="pure-enable"]'));
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(st.purePlugin.enabled, false, `${errCase.label}: pure-enable must preserve enabled=false`);
+    assert.equal(st.purePlugin.installed, false, `${errCase.label}: pure-enable must preserve installed=false`);
+    assert.equal(st.flags.commercial_recommendations, true);
+    assert.ok(st.actionError);
+
+    // Also test pure-disable & pure-uninstall when installed=true, enabled=true
+    st.purePlugin.installed = true;
+    st.purePlugin.enabled = true;
+    render();
+
+    env.dispatchClick(container.querySelector('[data-comm-act="pure-disable"]'));
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(st.purePlugin.enabled, true, `${errCase.label}: pure-disable must preserve enabled=true`);
+    assert.ok(st.actionError);
+
+    env.dispatchClick(container.querySelector('[data-comm-act="pure-uninstall"]'));
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(st.purePlugin.installed, true, `${errCase.label}: pure-uninstall must preserve installed=true`);
+    assert.equal(st.purePlugin.enabled, true, `${errCase.label}: pure-uninstall must preserve enabled=true`);
+    assert.ok(st.actionError);
+
+    binding.dispose();
+  }
+
+  // 3. 503 / network error / missing ctx.http rollback on OTA set-channel & toggle-auto-update
+  for (const errCase of [
+    { label: '503', http: async () => { throw Object.assign(new Error('Unavailable'), { status: 503 }); } },
+    { label: 'NETWORK_ERROR', http: async () => { throw Object.assign(new Error('Offline'), { code: 'NETWORK_ERROR' }); } },
+    { label: 'missing ctx.http', http: undefined },
+  ]) {
+    const env = createDomEnv();
+    const container = env.document.createElement('div');
+    env.body.append(container);
+    const otaState = createOtaState({ channel: 'stable', auto_update: true });
+    const render = () => {
+      container.innerHTML = renderOtaPanelHTML(otaState, { doc: env.document });
+    };
+    render();
+    const binding = bindOtaActions(container, { root: env.body, http: errCase.http }, otaState, render);
+
+    env.dispatchClick(container.querySelector('[data-ota-act="set-channel"][data-value="alpha"]'));
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(otaState.channel, 'stable', `${errCase.label}: set-channel must preserve stable`);
+    assert.ok(otaState.error, `${errCase.label}: set-channel must set error`);
+
+    env.dispatchClick(container.querySelector('[data-ota-act="toggle-auto-update"]'));
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(otaState.auto_update, true, `${errCase.label}: toggle-auto-update must preserve true`);
+    assert.ok(otaState.error, `${errCase.label}: toggle-auto-update must set error`);
+
+    binding.dispose();
+  }
+
+  // 4. 503 / 404 / network error / missing ctx.http fail-closed on passkey-login (never sets enrolled=true)
+  for (const errCase of [
+    { label: '404 unmounted', http: async () => { throw Object.assign(new Error('Not Found'), { status: 404 }); } },
+    { label: '503 unavailable', http: async () => { throw Object.assign(new Error('Unavailable'), { status: 503 }); } },
+    { label: 'missing ctx.http', http: undefined },
+  ]) {
+    const env = createDomEnv();
+    const container = env.document.createElement('div');
+    env.body.append(container);
+    const authState = createAuthState();
+    const render = () => {
+      container.innerHTML = renderAuthPanelHTML(authState, { doc: env.document });
+    };
+    render();
+    const binding = bindAuthActions(container, { root: env.body, http: errCase.http }, authState, render);
+
+    env.dispatchClick(container.querySelector('[data-auth-act="passkey-login"]'));
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(authState.passkey.enrolled, false, `${errCase.label}: passkey.enrolled must remain false`);
+    assert.notEqual(authState.status, 'callback_success');
+    assert.ok(authState.error, `${errCase.label}: passkey-login must set error`);
+    assert.ok(container.querySelector('[data-auth-error]'), `${errCase.label}: error banner must render`);
+
+    binding.dispose();
+  }
+
+  // 5. app-container.js keeps local iframe closed fail-closed AND surfaces visible warning + toast when /apps/revoke fails
+  const appEnv = createDomEnv();
+  const appHost = appEnv.document.createElement('div');
+  appEnv.body.append(appHost);
+  const toasts = [];
+  let revokeShouldFail = true;
+  let revokeCalls = 0;
+  const mounted = mountPluginAppContainer(appHost, {
+    bridgeGranted: true,
+    descriptor: {
+      type: 'mcp_app',
+      title: 'Budget Tool',
+      resource: { uri: 'ui://budget/app.html', mimeType: 'text/html;profile=mcp-app', text: '<div>App</div>' },
+    },
+    scope: {
+      session_id: 'sess-1',
+      run_id: 'run-1',
+      plugin_id: 'plugin.budget',
+      server_id: 'srv-1',
+      tool_name: 'budget_view',
+      generation: 1,
+    },
+    ctx: {
+      doc: appEnv.document,
+      ui: { toast: msg => toasts.push(msg) },
+      http: async url => {
+        if (url === '/api/features/plugins/apps/revoke') {
+          revokeCalls += 1;
+          if (revokeShouldFail) {
+            throw Object.assign(new Error('Revoke unavailable'), { status: 503 });
+          }
+          return { ok: true };
+        }
+        return {};
+      },
+    },
+    createContentWindow: () => ({ postMessage() {} }),
+  });
+
+  await mounted.revoke('user_revoked');
+  assert.equal(revokeCalls, 1);
+  assert.equal(mounted.bridge.revoked, true);
+  assert.equal(mounted.element.getAttribute('data-plugin-app-state'), 'revoked');
+  assert.equal(mounted.element.getAttribute('data-plugin-app-runnable'), 'false');
+  assert.equal(mounted.iframe.parentElement, null, 'iframe must remain detached fail-closed');
+  const notice = mounted.element.querySelector('[data-plugin-app-notice]');
+  assert.ok(notice);
+  assert.equal(notice.hidden, false);
+  assert.equal(notice.getAttribute('role'), 'alert');
+  assert.equal(notice.getAttribute('data-revoke-failed'), 'true');
+  assert.match(notice.textContent, /服务端授权撤销失败|server-side grant revocation failed/i);
+  assert.equal(toasts.length, 1);
+  const revokeBtn = mounted.element.querySelector('[data-plugin-app-act="revoke"]');
+  assert.equal(revokeBtn.disabled, false, 'Retry Revoke button must remain clickable after failure');
+
+  // Retry succeeds and clears data-revoke-failed
+  revokeShouldFail = false;
+  await mounted.revoke('user_revoked');
+  assert.equal(revokeCalls, 2);
+  assert.equal(notice.getAttribute('data-revoke-failed'), null);
+  assert.equal(revokeBtn.disabled, true);
 });

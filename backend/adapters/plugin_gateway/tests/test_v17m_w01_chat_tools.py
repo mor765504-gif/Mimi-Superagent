@@ -95,6 +95,8 @@ STDIO_MCP_SCRIPT = textwrap.dedent(
     import sys
 
     SERVER_TAG = os.environ.get("TEST_MCP_TAG", "w01-stdio")
+    APP_URI = "ui://w01-chat/result.html"
+    APP_MIME = "text/html;profile=mcp-app"
 
     def send(obj):
         sys.stdout.buffer.write((json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8"))
@@ -104,6 +106,8 @@ STDIO_MCP_SCRIPT = textwrap.dedent(
         {
             "name": "echo",
             "description": f"Echo text on {SERVER_TAG}",
+            "annotations": {"readOnlyHint": True},
+            "_meta": {"ui": {"resourceUri": APP_URI}},
             "inputSchema": {
                 "type": "object",
                 "properties": {"text": {"type": "string"}},
@@ -141,7 +145,7 @@ STDIO_MCP_SCRIPT = textwrap.dedent(
                 "result": {
                     "protocolVersion": params.get("protocolVersion", "2025-06-18"),
                     "serverInfo": {"name": SERVER_TAG, "version": "1.0.0"},
-                    "capabilities": {"tools": {}},
+                    "capabilities": {"tools": {}, "resources": {}},
                 },
             })
         elif method == "notifications/initialized":
@@ -149,7 +153,13 @@ STDIO_MCP_SCRIPT = textwrap.dedent(
         elif method == "tools/list":
             send({"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}})
         elif method == "resources/list":
-            send({"jsonrpc": "2.0", "id": req_id, "result": {"resources": []}})
+            send({"jsonrpc": "2.0", "id": req_id, "result": {"resources": [
+                {"uri": APP_URI, "name": "Chat result", "mimeType": APP_MIME}
+            ]}})
+        elif method == "resources/read":
+            send({"jsonrpc": "2.0", "id": req_id, "result": {"contents": [
+                {"uri": APP_URI, "mimeType": APP_MIME, "text": "<p>Rendered local MCP result</p>"}
+            ]}})
         elif method == "tools/call":
             tname = params.get("name")
             targs = params.get("arguments") or {}
@@ -163,6 +173,7 @@ STDIO_MCP_SCRIPT = textwrap.dedent(
                         "structuredContent": {
                             "tag": SERVER_TAG,
                             "echo": text,
+                            "resourceUri": "ui://model-input/not-the-resource",
                             "api_key": "sk-secret-stdio-must-not-leak-12345678",
                         },
                     },
@@ -359,6 +370,245 @@ class TestV17MW01ChatToolsAndCredentialUnification(unittest.TestCase):
             },
         )
         return script
+
+    def test_chat_app_reads_only_the_declared_resource_of_a_bound_tool_receipt(self) -> None:
+        gw = self._new_gateway()
+        bridge = PluginChatToolBridge(gw)
+        self._install_stdio_plugin(gw, self.alice_gen1)
+        grant_args = dict(plugin_id="mcp.stdio-chat", raw_provider_id="mcp",
+                          raw_server_id="stdio-chat", raw_tool_name="echo", grant_approved=True)
+        gw.grant(self.alice_gen1, scopes=("tool.invoke",), **grant_args)
+        gw.enable(self.alice_gen1, plugin_id=grant_args["plugin_id"], grant_approved=True)
+        self.assertTrue(gw.probe(self.alice_gen1, plugin_id=grant_args["plugin_id"])["ready"])
+        invoke = dict(plugin_id=grant_args["plugin_id"], raw_tool_name="echo",
+                      arguments={"text": "hello"}, session_id="chat-s1", run_id="chat-r1")
+        read_scope = dict(session_id="chat-s1", run_id="chat-r1", message_id="assistant-42")
+        denied = bridge.dispatch_chat_tool(self.alice_gen1, message_id="assistant-42", **invoke)
+        self.assertNotIn("chat_app_receipt", denied, "tool.invoke is not resource.read")
+        grant = gw.grant(self.alice_gen1, scopes=("tool.invoke", "resource.read"), **grant_args)
+        grant_id = grant["grants"][0]["grant_id"]
+        scoped = {**invoke, "grant_id": grant_id}
+        self.assertNotIn("chat_app_receipt", bridge.dispatch_chat_tool(self.alice_gen1, **scoped))
+
+        owner = gw._mcp_owner_keys[grant_args["plugin_id"]]
+        sent = lambda: gw.mcp_manager.get_stats(owner).requests_sent
+        before = sent()
+        completed = bridge.dispatch_chat_tool(self.alice_gen1, message_id="assistant-42", **scoped)
+        token = completed["chat_app_receipt"]
+        self.assertEqual(sent(), before + 1, "issuing a receipt must not read or replay")
+        for caller, scope, candidate in (
+            (self.bob_gen1, read_scope, token),
+            (self.alice_gen1, {**read_scope, "session_id": "other"}, token),
+            (self.alice_gen1, {**read_scope, "run_id": "other"}, token),
+            (self.alice_gen1, {**read_scope, "message_id": "other"}, token),
+            (self.alice_gen1, read_scope, "unknown"),
+        ):
+            with self.subTest(caller=caller["principal"], scope=scope, candidate=candidate):
+                with self.assertRaises(PluginContractError):
+                    bridge.read_chat_app(caller, receipt=candidate, **scope)
+        self.assertEqual(sent(), before + 1, "denied readback must not contact MCP transport")
+        response = bridge.read_chat_app(self.alice_gen1, receipt=token, **read_scope)
+        self.assertEqual(response["resource"]["uri"], "ui://w01-chat/result.html")
+        self.assertEqual(response["resource"]["text"], "<p>Rendered local MCP result</p>")
+        self.assertEqual(response["message_id"], "assistant-42")
+        self.assertNotIn(grant_id, json.dumps(response))
+        self.assertEqual(sent(), before + 2, "readback performs resources/read only")
+        again = bridge.read_chat_app(self.alice_gen1, receipt=token, **read_scope)
+        self.assertEqual(again["resource"], response["resource"])
+        self.assertEqual(sent(), before + 3, "reopen reads the resource, not the tool")
+
+        gw.revoke(self.alice_gen1, plugin_id=grant_args["plugin_id"], reason="user_revoked")
+        with self.assertRaises(PluginContractError):
+            bridge.read_chat_app(self.alice_gen1, receipt=token, **read_scope)
+        gw.shutdown()
+        fresh = self._new_gateway()
+        with self.assertRaises(PluginContractError):
+            PluginChatToolBridge(fresh).read_chat_app(self.alice_gen1, receipt=token, **read_scope)
+
+    def test_native_turn_binds_an_already_completed_app_only_to_the_saved_assistant(self) -> None:
+        from contextlib import closing, nullcontext
+        import sqlite3
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+
+        from deploy.hermes import ui26_message_identity as identity_source
+        from deploy.hermes.ui26_native_turn import NativeBinding, conversation
+
+        gw = self._new_gateway()
+        bridge = PluginChatToolBridge(gw)
+        self._install_stdio_plugin(gw, self.alice_gen1)
+        plugin = "mcp.stdio-chat"
+        gw.grant(self.alice_gen1, plugin_id=plugin, raw_provider_id="mcp", raw_server_id="stdio-chat",
+                 raw_tool_name="echo", scopes=("tool.invoke", "resource.read", "ui.render"), grant_approved=True)
+        gw.enable(self.alice_gen1, plugin_id=plugin, grant_approved=True)
+        self.assertTrue(gw.probe(self.alice_gen1, plugin_id=plugin)["ready"])
+        native_scope = self.alice_gen1["principal"], self.alice_gen1["profile"]
+        descriptor = {"effective_native_sid": "native-s1", "hermes_profile": "personal"}
+        def current_native(scope, action, *, operation_id):
+            if (scope, action, operation_id) != (native_scope, "validate", "op-verified"):
+                raise PermissionError("UNVERIFIED_NATIVE_TURN")
+            return descriptor
+        runner = SimpleNamespace(_mimi_plugin_chat_tool_bridge=bridge,
+                                 _mimi_plugin_chat_identity_for=lambda scope: self.alice_gen1 if scope == native_scope else None)
+        binding = NativeBinding(SimpleNamespace(call=current_native), native_scope, "op-verified", "alice", runner)
+        turn = SimpleNamespace(session_id="native-s1", source=SimpleNamespace(profile="personal"))
+
+        with closing(sqlite3.connect(":memory:")) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, active INTEGER, display_kind TEXT, display_metadata TEXT)")
+            conn.execute("INSERT INTO messages VALUES (42, 'native-s1', 'assistant', 1, 'normal', NULL)")
+            conn.commit()
+            def write(fn):
+                with conn:
+                    return fn(conn)
+            agent = SimpleNamespace(_session_db=SimpleNamespace(_execute_write=write), session_id="native-s1")
+            identity_source.bind_turn(agent, origin_session_id="native-s1", run_id="r-verified", stream_message_id="m-wire")
+            kwargs = dict(plugin_id=plugin, raw_tool_name="echo", arguments={"text": "hello"}, session_id="native-s1")
+            owner = gw._mcp_owner_keys[plugin]
+            sent = lambda: gw.mcp_manager.get_stats(owner).requests_sent
+            before = sent()
+            orchestration = ModuleType("mimi_orchestration.gateway")
+            orchestration.gateway_turn = lambda *_args: nullcontext()
+            with patch.dict(sys.modules, {"ui26_message_identity": identity_source,
+                                          "mimi_orchestration.gateway": orchestration}):
+                with conversation(binding, turn, agent):
+                    other = bridge.dispatch_chat_tool(self.alice_gen1, run_id="r-wrong", **kwargs)
+                    with conversation(None, turn, SimpleNamespace()):
+                        nested = bridge.dispatch_chat_tool(self.alice_gen1, run_id="r-verified", **kwargs)
+                    trusted = bridge.dispatch_chat_tool(self.alice_gen1, run_id="r-verified", **kwargs)
+            self.assertNotIn("chat_app_receipt", other)
+            self.assertNotIn("chat_app_receipt", nested)
+            self.assertNotIn("chat_app_receipt", trusted, "native capture must not expose receipt to model")
+            self.assertEqual(sent(), before + 3)
+
+            compressor = ModuleType("agent.context_compressor")
+            compressor._DB_PERSISTED_MARKER = "_saved"
+            agent._ui26_final_message = {"role": "assistant", "_saved": True, "_row_id": 42}
+            with patch.dict(sys.modules, {"agent.context_compressor": compressor}):
+                agent._ui26_identity_context["run_id"] = "r-wrong"
+                self.assertIn("assistant", identity_source.saved_identity(agent, run_status="completed"))
+                metadata = json.loads(conn.execute("SELECT display_metadata FROM messages WHERE id=42").fetchone()[0])
+                self.assertNotIn("ui26_chat_app_receipts_v1", metadata)
+                # Clear only the synthetic wrong-scope test row's metadata before the correct native commit.
+                conn.execute("UPDATE messages SET display_metadata=NULL WHERE id=42")
+                conn.commit()
+                agent._ui26_identity_context["run_id"] = "r-verified"
+                self.assertIn("assistant", identity_source.saved_identity(agent, run_status="completed"))
+                metadata = json.loads(conn.execute("SELECT display_metadata FROM messages WHERE id=42").fetchone()[0])
+                self.assertEqual(len(metadata["ui26_chat_app_receipts_v1"]), 1,
+                                 "neither wrong run nor nested unsigned call may bind")
+                receipt = metadata["ui26_chat_app_receipts_v1"][0]
+                self.assertIn("assistant", identity_source.saved_identity(agent, run_status="completed"))
+                self.assertEqual(json.loads(conn.execute("SELECT display_metadata FROM messages WHERE id=42").fetchone()[0]), metadata)
+            self.assertEqual(sent(), before + 3, "binding/reopening the row cannot call or read MCP")
+            match = dict(session_id="native-s1", run_id="r-verified", message_id="42")
+            with self.assertRaises(PluginContractError):
+                bridge.read_chat_app(self.alice_gen1, receipt=receipt, **{**match, "message_id": "43"})
+            self.assertEqual(sent(), before + 3)
+            self.assertEqual(bridge.read_chat_app(self.alice_gen1, receipt=receipt, **match)["message_id"], "42")
+            self.assertEqual(sent(), before + 4)
+
+            from server.features.target_role.feature import ChatService
+            record = {"id": 42, "role": "assistant", "session_id": "native-s1",
+                      **identity_source.project_identity({"id": 42, "role": "assistant", "session_id": "native-s1",
+                                                          "display_metadata": metadata})}
+            viewer = ChatService({"authorize_session": lambda caller, sid: caller == self.alice_gen1 and sid == "native-s1"},
+                                 SimpleNamespace(services={"plugin_gateway": gw}))
+            viewer.identity = lambda request: request.auth
+            viewer.client = lambda *a: SimpleNamespace(open=lambda *_: {"session_id": "native-s1", "data": [record]})
+            request = SimpleNamespace(auth=self.alice_gen1)
+            self.assertTrue(viewer.history(request, "native-s1")["data"][0]["chat_app_preview"])
+            self.assertEqual(sent(), before + 4, "restoring chat lists only a locator; it must not read the app")
+            actual = viewer.open_chat_app_preview(request, "native-s1", "42")
+            self.assertEqual(actual, {"nodes": [{"tag": "p", "children": [{"text": "Rendered local MCP result"}]}]})
+            self.assertEqual(sent(), before + 5)
+            with self.assertRaises(ApiError):
+                viewer.open_chat_app_preview(request, "native-s1", "43")
+            with self.assertRaises(ApiError):
+                viewer.open_chat_app_preview(SimpleNamespace(auth=self.bob_gen1), "native-s1", "42")
+            self.assertNotIn(receipt, json.dumps(viewer.history(request, "native-s1")))
+            self.assertEqual(sent(), before + 5, "wrong scope and history refresh must not contact transport")
+
+    def test_passive_chat_app_parser_rejects_active_and_navigation_elements(self):
+        from server.features.target_role.feature import _passive_chat_app_nodes
+        self.assertEqual(_passive_chat_app_nodes("<section><p>Local &amp; ready</p></section>"),
+                         [{"tag": "section", "children": [{"tag": "p", "children": [{"text": "Local & ready"}]}]}])
+        for rejected in ("<script></script>", "<a>Link</a>", "<form></form>", "<iframe></iframe>",
+                         "<img>", "<p class='theme'>Styled</p>", "<p>unfinished"):
+            with self.subTest(rejected=rejected), self.assertRaises(ValueError):
+                _passive_chat_app_nodes(rejected)
+
+    @unittest.skipUnless(os.environ.get("MIMI_PINNED_HERMES_TEST") == "1",
+                         "run through the independently verified pinned Hermes loader")
+    def test_pinned_hermes_loader_dispatches_only_an_already_approved_chat_app(self) -> None:
+        from contextlib import nullcontext
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        from deploy.hermes import ui26_message_identity as identity_source
+        from deploy.hermes.ui26_native_turn import NativeBinding, conversation
+        from hermes_cli.config import load_config_readonly
+        from hermes_cli.plugins import get_plugin_manager
+        from hermes_cli.tools_config import _get_platform_tools
+        from tools.registry import registry
+
+        self.assertIn("c07501ec411b5364e5b12b7258c25a6a4c758545", sys.modules["tools.registry"].__file__)
+        home = Path(os.environ["HERMES_HOME"]).resolve()
+        plugins = home / "plugins"
+        plugins.mkdir()
+        shutil.copytree(REPO_ROOT / "deploy/hermes/plugins/mimi_orchestration", plugins / "mimi_orchestration")
+        (home / "config.yaml").write_text("plugins:\n  enabled: [mimi_orchestration]\n")
+        manager = get_plugin_manager()
+        self.assertEqual(manager.scope_key, str(home))
+        manager.discover_and_load()
+        self.assertIn("mimi_orchestration", _get_platform_tools(load_config_readonly(), "api_server"))
+        entry = registry.get_entry("mimi_mcp_app_read", scope=str(home))
+        self.assertIsNotNone(entry, "actual pinned Hermes plugin loader did not register the tool")
+        self.assertEqual(entry.toolset, "mimi_orchestration")
+        self.assertEqual(registry.get_definitions({"mimi_mcp_app_read"})[0]["function"]["name"], "mimi_mcp_app_read")
+
+        gw = self._new_gateway()
+        bridge = PluginChatToolBridge(gw)
+        self._install_stdio_plugin(gw, self.alice_gen1)
+        plugin = "mcp.stdio-chat"
+        grant_args = dict(plugin_id=plugin, raw_provider_id="mcp", raw_server_id="stdio-chat",
+                          raw_tool_name="echo", grant_approved=True)
+        gw.grant(self.alice_gen1, scopes=("tool.invoke",), **grant_args)
+        gw.enable(self.alice_gen1, plugin_id=plugin, grant_approved=True)
+        self.assertTrue(gw.probe(self.alice_gen1, plugin_id=plugin)["ready"])
+        args = {"tool_key": make_chat_tool_key(plugin, "mcp", "stdio-chat", "echo"),
+                "arguments": {"text": "fixture"}}
+        owner = gw._mcp_owner_keys[plugin]
+        sent = lambda: gw.mcp_manager.get_stats(owner).requests_sent
+        before = sent()
+
+        def dispatch(payload=args):
+            result = registry.dispatch("mimi_mcp_app_read", payload, scope=str(home))
+            return json.loads(result) if isinstance(result, str) else result
+
+        self.assertFalse(dispatch()["ok"])
+        scope = self.alice_gen1["principal"], self.alice_gen1["profile"]
+        runner = SimpleNamespace(_mimi_plugin_chat_tool_bridge=bridge,
+                                 _mimi_plugin_chat_identity_for=lambda key: self.alice_gen1 if key == scope else None)
+        describe = lambda *_a, **_kw: {"effective_native_sid": "native-s1", "hermes_profile": "personal"}
+        binding = NativeBinding(SimpleNamespace(call=describe), scope, "op-verified", "alice", runner)
+        turn = SimpleNamespace(session_id="native-s1", source=SimpleNamespace(profile="personal"))
+        agent = SimpleNamespace(session_id="native-s1")
+        identity_source.bind_turn(agent, origin_session_id="native-s1", run_id="r-verified", stream_message_id="m-wire")
+        orchestration = ModuleType("mimi_orchestration.gateway")
+        orchestration.gateway_turn = lambda *_args: nullcontext()
+        with patch.dict(sys.modules, {"ui26_message_identity": identity_source,
+                                      "mimi_orchestration.gateway": orchestration}):
+            with conversation(binding, turn, agent):
+                self.assertFalse(dispatch()["ok"])
+                self.assertEqual(sent(), before)
+                gw.grant(self.alice_gen1, scopes=("tool.invoke", "resource.read", "ui.render"), **grant_args)
+                self.assertFalse(dispatch({"tool_key": args["tool_key"], "arguments": {},
+                                           "grant_id": "not-a-host-argument"})["ok"])
+                self.assertEqual(sent(), before)
+                self.assertEqual(dispatch(), {"ok": True, "status": "captured"})
+        self.assertEqual(sent(), before + 1)
+        self.assertFalse(dispatch()["ok"])
+        self.assertEqual(sent(), before + 1)
 
     def _install_http_plugin(
         self,
@@ -1222,6 +1472,436 @@ class TestV17MW01ChatToolsAndCredentialUnification(unittest.TestCase):
         self.assertEqual(inv.get_capability("mcp", "shared-srv", "search", plugin_id="plugin.alpha"), cap_a)
         self.assertEqual(inv.get_capability("mcp", "shared-srv", "search", plugin_id="plugin.beta"), cap_b)
         self.assertEqual(len(inv.find_capabilities_by_raw_key("mcp", "shared-srv", "search")), 2)
+
+    # ------------------------------------------------------------------
+    # 5. Cold-restart chat app receipt persistence, mutating grant support,
+    #    interaction_receipts, expected_generation, request_id dedup,
+    #    & POST /api/features/plugins/chat-apps/read
+    # ------------------------------------------------------------------
+
+    def _install_ext_app_stdio_plugin(
+        self,
+        gw: UnifiedPluginGateway,
+        identity: dict,
+        *,
+        counter_file: Path,
+        plugin_id: str = "mcp.ext-budget-chat",
+        raw_server_id: str = "ext-budget-chat",
+    ) -> None:
+        ext_script = textwrap.dedent(
+            r"""
+            import json
+            import os
+            import sys
+            from pathlib import Path
+
+            COUNTER_PATH = Path(os.environ["TEST_COUNTER_FILE"])
+            APP_URI = "ui://ext-budget/mcp-app.html"
+            APP_MIME = "text/html;profile=mcp-app"
+
+            def bump(kind):
+                data = {"tools_call": 0, "resources_read": 0}
+                if COUNTER_PATH.is_file():
+                    data = json.loads(COUNTER_PATH.read_text(encoding="utf-8"))
+                data[kind] = int(data.get(kind, 0)) + 1
+                COUNTER_PATH.write_text(json.dumps(data), encoding="utf-8")
+                return data[kind]
+
+            def send(obj):
+                sys.stdout.buffer.write((json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8"))
+                sys.stdout.buffer.flush()
+
+            TOOLS = [
+                {
+                    "name": "apply_budget",
+                    "description": "Apply budget allocation (mutating MCP App tool)",
+                    "annotations": {"readOnlyHint": False, "destructiveHint": False},
+                    "_meta": {"ui": {"resourceUri": APP_URI, "protocol": "ext-apps/2.0"}},
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"amount": {"type": "integer"}},
+                        "required": ["amount"],
+                        "additionalProperties": False,
+                    },
+                },
+            ]
+
+            while True:
+                line = sys.stdin.buffer.readline()
+                if not line:
+                    break
+                raw = line.strip()
+                if not raw:
+                    continue
+                msg = json.loads(raw.decode("utf-8"))
+                method = msg.get("method")
+                req_id = msg.get("id")
+                params = msg.get("params") or {}
+
+                if method == "initialize":
+                    send({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "protocolVersion": params.get("protocolVersion", "2025-06-18"),
+                            "serverInfo": {"name": "ext-budget-chat", "version": "2.0.4"},
+                            "capabilities": {"tools": {}, "resources": {}},
+                        },
+                    })
+                elif method == "notifications/initialized":
+                    continue
+                elif method == "tools/list":
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}})
+                elif method == "resources/list":
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"resources": [
+                        {"uri": APP_URI, "name": "Budget App", "mimeType": APP_MIME}
+                    ]}})
+                elif method == "resources/read":
+                    bump("resources_read")
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"contents": [
+                        {"uri": APP_URI, "mimeType": APP_MIME, "text": "<!doctype html><html><body><div id='app'>Budget</div></body></html>"}
+                    ]}})
+                elif method == "tools/call":
+                    count = bump("tools_call")
+                    targs = params.get("arguments") or {}
+                    amount = int(targs.get("amount", 0))
+                    send({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "content": [{"type": "text", "text": f"budget:{amount}:call#{count}"}],
+                            "structuredContent": {"amount": amount, "call_count": count},
+                        },
+                    })
+                else:
+                    send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "unknown"}})
+            """
+        )
+        script = self._tmp_root / f"{raw_server_id}.py"
+        script.write_text(ext_script, encoding="utf-8")
+        tgz = self._tmp_root / f"{raw_server_id}-2.0.4.tgz"
+        pkg_json = json.dumps({"name": raw_server_id, "version": "2.0.4"})
+        digest = _make_tgz({"package.json": pkg_json}, tgz)
+        plan = gw.plan(
+            identity,
+            operation="install",
+            plugin_id=plugin_id,
+            source_kind="local",
+            source_ref={"kind": "local", "path": str(tgz), "digest": digest},
+            target_version="2.0.4",
+            install_approved=True,
+        )
+        gw.apply(
+            identity,
+            plan=plan["plan"],
+            runtime_config={
+                "runtime_kind": "mcp",
+                "transport": "stdio",
+                "command": [sys.executable, str(script)],
+                "env": {"TEST_COUNTER_FILE": str(counter_file)},
+                "explicit_env_allowlist": ["TEST_COUNTER_FILE"],
+                "raw_provider_id": "mcp",
+                "raw_server_id": raw_server_id,
+            },
+        )
+
+    def test_05_cold_restart_non_revoked_chat_app_readback_zero_duplicate_tool_call(self) -> None:
+        import stat
+        counter_file = self._tmp_root / "counters_05.json"
+        counter_file.write_text(json.dumps({"tools_call": 0, "resources_read": 0}), encoding="utf-8")
+
+        gw = self._new_gateway()
+        bridge = PluginChatToolBridge(gw)
+        pid = "mcp.ext-budget-chat"
+        self._install_ext_app_stdio_plugin(gw, self.alice_gen1, counter_file=counter_file, plugin_id=pid)
+
+        # Grant WITHOUT ui.render first -> mutating tool executes, but MUST NOT issue chat_app_receipt
+        gw.grant(
+            self.alice_gen1,
+            plugin_id=pid,
+            raw_provider_id="mcp",
+            raw_server_id="ext-budget-chat",
+            raw_tool_name="apply_budget",
+            scopes=("tool.invoke", "resource.read"),
+            grant_approved=True,
+        )
+        gw.enable(self.alice_gen1, plugin_id=pid, grant_approved=True)
+        self.assertTrue(gw.probe(self.alice_gen1, plugin_id=pid)["ready"])
+        no_ui_res = bridge.dispatch_chat_tool(
+            self.alice_gen1,
+            plugin_id=pid,
+            raw_tool_name="apply_budget",
+            arguments={"amount": 50},
+            session_id="chat-s99",
+            run_id="chat-r99",
+            message_id="assistant-98",
+        )
+        self.assertNotIn("chat_app_receipt", no_ui_res)
+
+        # Explicitly grant all 3 scopes (tool.invoke, resource.read, ui.render) for mutating MCP App tool
+        grant_res = gw.grant(
+            self.alice_gen1,
+            plugin_id=pid,
+            raw_provider_id="mcp",
+            raw_server_id="ext-budget-chat",
+            raw_tool_name="apply_budget",
+            scopes=("tool.invoke", "resource.read", "ui.render"),
+            grant_approved=True,
+        )
+        grant_id = grant_res["grants"][0]["grant_id"]
+        completed = bridge.dispatch_chat_tool(
+            self.alice_gen1,
+            plugin_id=pid,
+            raw_tool_name="apply_budget",
+            arguments={"amount": 100},
+            grant_id=grant_id,
+            session_id="chat-s99",
+            run_id="chat-r99",
+            message_id="assistant-99",
+        )
+        token = completed.get("chat_app_receipt")
+        self.assertTrue(token, "Explicitly granted mutating MCP App tool must issue chat_app_receipt")
+
+        receipts_path = gw.store.layout.cache_entry("chat-app-receipts.json")
+        self.assertTrue(receipts_path.is_file())
+        self.assertEqual(stat.S_IMODE(receipts_path.stat().st_mode), 0o600)
+        persisted_raw = receipts_path.read_text(encoding="utf-8")
+        self.assertFalse(contains_secret_literal(persisted_raw))
+
+        counters_before_restart = json.loads(counter_file.read_text(encoding="utf-8"))
+        self.assertEqual(counters_before_restart["tools_call"], 2)
+        self.assertEqual(counters_before_restart["resources_read"], 0)
+
+        # Cold restart without revocation: fresh gateway loads persisted receipt
+        gw.shutdown()
+        gw2 = self._new_gateway()
+        bridge2 = PluginChatToolBridge(gw2)
+
+        # Before probe -> stopped -> read_chat_app MUST fail closed
+        with self.assertRaises(PluginContractError):
+            bridge2.read_chat_app(
+                self.alice_gen1,
+                receipt=token,
+                session_id="chat-s99",
+                run_id="chat-r99",
+                message_id="assistant-99",
+            )
+
+        # Re-authorize (enable + grant) and re-probe -> read_chat_app succeeds via resources/read ONLY (0 duplicate tools/call!)
+        gw2.enable(self.alice_gen1, plugin_id=pid, grant_approved=True)
+        grant2 = gw2.grant(
+            self.alice_gen1,
+            plugin_id=pid,
+            raw_provider_id="mcp",
+            raw_server_id="ext-budget-chat",
+            raw_tool_name="apply_budget",
+            scopes=("tool.invoke", "resource.read", "ui.render"),
+            grant_approved=True,
+        )
+        grant2_id = grant2["grants"][0]["grant_id"]
+        self.assertTrue(gw2.probe(self.alice_gen1, plugin_id=pid)["ready"])
+
+        readback = bridge2.read_chat_app(
+            self.alice_gen1,
+            receipt=token,
+            session_id="chat-s99",
+            run_id="chat-r99",
+            message_id="assistant-99",
+        )
+        self.assertEqual(readback["message_id"], "assistant-99")
+        self.assertEqual(readback["plugin_id"], pid)
+        self.assertEqual(readback["generation"], 3)
+        self.assertEqual(readback["tool_input"], {"amount": 100})
+        self.assertEqual(readback["tool_result"]["structuredContent"]["amount"], 100)
+        self.assertEqual(readback["interaction_receipts"], [])
+        self.assertIn("Budget", readback["resource"]["text"])
+        self.assertNotIn(grant_id, json.dumps(readback))
+        self.assertNotIn(grant2_id, json.dumps(readback))
+
+        counters_after_readback = json.loads(counter_file.read_text(encoding="utf-8"))
+        self.assertEqual(counters_after_readback["tools_call"], 2, "cold-restart readback must trigger 0 duplicate tools/call")
+        self.assertEqual(counters_after_readback["resources_read"], 1)
+
+    def test_06_interactive_receipt_recording_expected_generation_and_chat_apps_read_http(self) -> None:
+        from types import SimpleNamespace
+        from deploy.hermes import ui26_message_identity as identity_source
+        from server.features.target_role.feature import ChatService
+
+        counter_file = self._tmp_root / "counters_06.json"
+        counter_file.write_text(json.dumps({"tools_call": 0, "resources_read": 0}), encoding="utf-8")
+
+        gw = self._new_gateway()
+        bridge = PluginChatToolBridge(gw)
+        pid = "mcp.ext-budget-chat"
+        alice_app = {"authenticated": True, "principal": "alice", "profile": "personal"}
+        bob_app = {"authenticated": True, "principal": "bob", "profile": "personal"}
+        self._install_ext_app_stdio_plugin(gw, alice_app, counter_file=counter_file, plugin_id=pid)
+        gw.grant(
+            alice_app,
+            plugin_id=pid,
+            raw_provider_id="mcp",
+            raw_server_id="ext-budget-chat",
+            raw_tool_name="apply_budget",
+            scopes=("tool.invoke", "resource.read", "ui.render"),
+            grant_approved=True,
+        )
+        gw.enable(alice_app, plugin_id=pid, grant_approved=True)
+        self.assertTrue(gw.probe(alice_app, plugin_id=pid)["ready"])
+
+        app = App(root=FRONTEND_DIR, fixture=False, services={"plugin_gateway": gw})
+        app.set_auth_provider(lambda req: getattr(req, "auth_override", None) or alice_app)
+        register_plugins_feature(app)
+
+        completed = bridge.dispatch_chat_tool(
+            alice_app,
+            plugin_id=pid,
+            raw_tool_name="apply_budget",
+            arguments={"amount": 100},
+            session_id="chat-s1",
+            run_id="chat-r1",
+            message_id="42",
+        )
+        token = completed["chat_app_receipt"]
+        self.assertTrue(token)
+
+        # project_identity surfaces ui26_chat_app_receipts_v1 safely without grant_id or secrets;
+        # ChatService.history strips raw token strings while projecting chat_app_interactive + chat_app_descriptor
+        proj = identity_source.project_identity({
+            "id": 42,
+            "role": "assistant",
+            "session_id": "chat-s1",
+            "display_metadata": {
+                "ui26_chat_identity_v1": {
+                    "origin_session_id": "chat-s1",
+                    "session_id": "chat-s1",
+                    "run_id": "chat-r1",
+                    "stream_message_id": "wire-42",
+                    "message_id": 42,
+                    "native_identity": "verified",
+                    "role": "assistant",
+                    "run_status": "completed",
+                },
+                "ui26_chat_app_receipts_v1": [
+                    {"receipt": token, "protocol": "ext-apps/2.0", "grant_id": "secret-grant-999", "api_key": "sk-secret-123456789012"}
+                ],
+            },
+        })
+        projected_list = proj["display_metadata"]["ui26_chat_app_receipts_v1"]
+        self.assertEqual(len(projected_list), 1)
+        self.assertNotIn("grant_id", projected_list[0])
+        self.assertNotIn("api_key", projected_list[0])
+
+        record = {"id": 42, "role": "assistant", "session_id": "chat-s1", **proj}
+        viewer = ChatService(
+            {"authorize_session": lambda caller, sid: caller == alice_app and sid == "chat-s1"},
+            SimpleNamespace(services={"plugin_gateway": gw}),
+        )
+        viewer.identity = lambda req: req.auth
+        viewer.client = lambda *a: SimpleNamespace(open=lambda *_: {"session_id": "chat-s1", "data": [record]})
+        hist = viewer.history(SimpleNamespace(auth=alice_app), "chat-s1")
+        self.assertTrue(hist["data"][0]["chat_app_interactive"])
+        self.assertEqual(hist["data"][0]["chat_app_descriptor"]["protocol"], "ext-apps/2.0")
+        self.assertNotIn(token, json.dumps(hist))
+
+        # POST /api/features/plugins/invoke enforces expected_generation before transport
+        with self.assertRaises(ApiError) as ctx_stale:
+            app.handle(Request("POST", "/api/features/plugins/invoke", {}, {}, json={
+                "plugin_id": pid,
+                "raw_provider_id": "mcp",
+                "raw_server_id": "ext-budget-chat",
+                "raw_tool_name": "apply_budget",
+                "arguments": {"amount": 250},
+                "session_id": "chat-s1",
+                "run_id": "chat-r1",
+                "expected_generation": 999,
+                "request_id": "req-stale-gen",
+                "chat_app_receipt": token,
+                "message_id": "42",
+            }))
+        self.assertEqual(ctx_stale.exception.status, 409)
+        self.assertEqual(ctx_stale.exception.code, "E_STALE_GENERATION")
+
+        # Interactive invocation with deterministic request_id records receipt & deduplicates retries cleanly
+        invoke_body = {
+            "plugin_id": pid,
+            "raw_provider_id": "mcp",
+            "raw_server_id": "ext-budget-chat",
+            "raw_tool_name": "apply_budget",
+            "arguments": {"amount": 250},
+            "session_id": "chat-s1",
+            "run_id": "chat-r1",
+            "expected_generation": 2,
+            "request_id": "req-interactive-1",
+            "chat_app_receipt": token,
+            "message_id": "42",
+        }
+        st1, inv1 = app.handle(Request("POST", "/api/features/plugins/invoke", {}, {}, json=invoke_body))
+        self.assertEqual(st1, 200)
+        self.assertFalse(inv1.get("deduplicated", False))
+
+        st2, inv2 = app.handle(Request("POST", "/api/features/plugins/invoke", {}, {}, json=invoke_body))
+        self.assertEqual(st2, 200)
+        self.assertTrue(inv2["deduplicated"])
+        self.assertEqual(json.loads(counter_file.read_text(encoding="utf-8"))["tools_call"], 2)
+
+        # POST /api/features/plugins/chat-apps/read returns resource + initial input/result + 1 interaction_receipt (0 tools/call)
+        st_read, read_resp = app.handle(Request("POST", "/api/features/plugins/chat-apps/read", {}, {}, json={
+            "session_id": "chat-s1",
+            "run_id": "chat-r1",
+            "message_id": "42",
+            "receipt": token,
+        }))
+        self.assertEqual(st_read, 200)
+        self.assertEqual(read_resp["plugin_id"], pid)
+        self.assertEqual(read_resp["generation"], 2)
+        self.assertEqual(read_resp["tool_input"], {"amount": 100})
+        self.assertEqual(read_resp["tool_result"]["structuredContent"]["amount"], 100)
+        self.assertEqual(len(read_resp["interaction_receipts"]), 1)
+        self.assertEqual(read_resp["interaction_receipts"][0]["request_id"], "req-interactive-1")
+        self.assertEqual(read_resp["interaction_receipts"][0]["tool_input"], {"amount": 250})
+        self.assertEqual(json.loads(counter_file.read_text(encoding="utf-8"))["tools_call"], 2)
+        self.assertEqual(json.loads(counter_file.read_text(encoding="utf-8"))["resources_read"], 1)
+
+        # Also works without raw receipt via bound session/run/message_id lookup
+        st_read2, read_resp2 = app.handle(Request("POST", "/api/features/plugins/chat-apps/read", {}, {}, json={
+            "session_id": "chat-s1",
+            "run_id": "chat-r1",
+            "message_id": "42",
+        }))
+        self.assertEqual(st_read2, 200)
+        self.assertEqual(read_resp2["interaction_receipts"][0]["request_id"], "req-interactive-1")
+
+        # Cross-scope / invalid receipt fails closed 403/404
+        for bad_req in (
+            Request("POST", "/api/features/plugins/chat-apps/read", {}, {}, json={
+                "session_id": "chat-s1", "run_id": "chat-r1", "message_id": "42", "receipt": token,
+            }),
+            Request("POST", "/api/features/plugins/chat-apps/read", {}, {}, json={
+                "session_id": "other-s", "run_id": "chat-r1", "message_id": "42", "receipt": token,
+            }),
+            Request("POST", "/api/features/plugins/chat-apps/read", {}, {}, json={
+                "session_id": "chat-s1", "run_id": "chat-r1", "message_id": "42", "receipt": "forged-receipt",
+            }),
+        ):
+            if bad_req.json.get("session_id") == "chat-s1" and bad_req.json.get("receipt") == token:
+                bad_req.auth_override = bob_app
+            with self.assertRaises(ApiError) as ctx_bad:
+                app.handle(bad_req)
+            self.assertIn(ctx_bad.exception.status, (403, 404))
+
+        # Revoke purges persisted receipts immediately and across cold restart
+        gw.revoke(alice_app, plugin_id=pid, reason="user_revoked")
+        with self.assertRaises(ApiError) as ctx_rev:
+            app.handle(Request("POST", "/api/features/plugins/chat-apps/read", {}, {}, json={
+                "session_id": "chat-s1", "run_id": "chat-r1", "message_id": "42", "receipt": token,
+            }))
+        self.assertIn(ctx_rev.exception.status, (403, 404))
+        gw.shutdown()
+        fresh = self._new_gateway()
+        with self.assertRaises(PluginContractError):
+            PluginChatToolBridge(fresh).read_chat_app(
+                alice_app, receipt=token, session_id="chat-s1", run_id="chat-r1", message_id="42",
+            )
 
 
 if __name__ == "__main__":

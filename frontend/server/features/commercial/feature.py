@@ -723,10 +723,18 @@ def register(app):
         official: OfficialServicesConfigStore = svc["official_services"]
         ledger: AccountBillingLedger = svc["billing_ledger"]
         pure = svc["mimi_pure"]
-        bal = ledger.get_balance(account_id)
+        ledger.ensure_account(account_id)
+        bal = ledger.get_balance_summary(account_id)
+        pure_status = (
+            pure.status(official)
+            if hasattr(pure, "status")
+            else {"installed": False, "enabled": False, "pure_enabled": False}
+        )
+        official_snap = official.get_state_snapshot() if hasattr(official, "get_state_snapshot") else {}
         return {
             "surface": "model_settings_balance",
-            "pure_mode": pure.status() if hasattr(pure, "status") else {"enabled": False},
-            "official_services": official.get_public_snapshot() if hasattr(official, "get_public_snapshot") else {},
+            "pure": pure_status,
+            "pure_mode": pure_status,
+            "official_services": official_snap,
             "balance": bal,
         }

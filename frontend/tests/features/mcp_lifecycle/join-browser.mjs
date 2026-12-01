@@ -7,9 +7,29 @@ let diagnosticPhase='bootstrap',pointerStep=0;
 // emits fixed facts only and does not suppress Node's normal failure behavior.
 process.on('uncaughtExceptionMonitor',()=>console.error('MCP_JOIN_DIAGNOSTIC '+JSON.stringify({phase:diagnosticPhase,code:'UNCAUGHT_ERROR',step:pointerStep})));
 const page=(await(await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(x=>x.type==='page');
-const ws=new WebSocket(page.webSocketDebuggerUrl);await new Promise(r=>ws.addEventListener('open',r));let seq=0;const pending=new Map(),requests=[],bodies=[],diagnostics=[];
+if(!page?.webSocketDebuggerUrl)throw Object.assign(Error('CDP page target missing webSocketDebuggerUrl'),{joinDiagnosticCode:'CDP_ERROR'});
+const ws=new WebSocket(page.webSocketDebuggerUrl);let seq=0,wsFailure=null;const pending=new Map(),requests=[],bodies=[],diagnostics=[];
+const rejectPending=err=>{
+ const error=Object.assign(err instanceof Error?err:Error(String(err)),{joinDiagnosticCode:'CDP_ERROR'});
+ if(!wsFailure)wsFailure=error;
+ for(const [id,p] of pending){pending.delete(id);p.reject(wsFailure);}
+};
+ws.addEventListener('close',e=>rejectPending(Error(`CDP WebSocket closed unexpectedly (code=${e.code}, reason=${e.reason||'none'})`)));
+ws.addEventListener('error',e=>rejectPending(Error(`CDP WebSocket error: ${e?.message||e?.error?.message||'connection error'}`)));
+await new Promise((resolve,reject)=>{
+ if(wsFailure)return reject(wsFailure);
+ const onOpen=()=>{cleanup();resolve();};
+ const onClose=e=>{cleanup();reject(wsFailure||Error(`CDP WebSocket closed before open (code=${e.code}, reason=${e.reason||'none'})`));};
+ const onError=e=>{cleanup();reject(wsFailure||Error(`CDP WebSocket error before open: ${e?.message||e?.error?.message||'connection error'}`));};
+ const cleanup=()=>{ws.removeEventListener('open',onOpen);ws.removeEventListener('close',onClose);ws.removeEventListener('error',onError);};
+ ws.addEventListener('open',onOpen);ws.addEventListener('close',onClose);ws.addEventListener('error',onError);
+});
 ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.method==='Network.responseReceived')requests.push(m.params);if(m.method==='Network.loadingFinished')bodies.push(m.params);if(['Runtime.consoleAPICalled','Runtime.exceptionThrown','Network.loadingFailed'].includes(m.method))diagnostics.push(m);if(m.method==='Fetch.requestPaused')globalThis.pausedResponse=m.params;const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Object.assign(Error(JSON.stringify(m.error)),{joinDiagnosticCode:'CDP_ERROR'})):p.resolve(m.result);}});
-const call=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}));});
+const call=(method,params={})=>new Promise((resolve,reject)=>{
+ if(wsFailure||ws.readyState>=WebSocket.CLOSING){reject(wsFailure||Object.assign(Error(`CDP WebSocket not open (readyState=${ws.readyState})`),{joinDiagnosticCode:'CDP_ERROR'}));return;}
+ const id=++seq;pending.set(id,{resolve,reject});
+ try{ws.send(JSON.stringify({id,method,params}));}catch(err){pending.delete(id);reject(Object.assign(err,{joinDiagnosticCode:'CDP_ERROR'}));}
+});
 const ev=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails){const error=Error(JSON.stringify(r.exceptionDetails));error.joinDiagnosticCode='RUNTIME_ERROR';throw error;}return r.result.value;};
 const wait=async e=>{for(let i=0;i<750;i++){if(await ev(e))return;await pause(40);}throw Error('timeout '+e);};
 const assertionCodes = {"A private UI or auth survived subject retirement":"ASSERT_01","A private UI survived subject retirement":"ASSERT_02","A/B scope mismatch":"ASSERT_03","MCP receipt missing or replay differs":"ASSERT_04","actual Core receipt missing while away":"ASSERT_05","approval receipt missing":"ASSERT_06","away chat history missing":"ASSERT_07","chat readback missing":"ASSERT_08","denial not checked with finance open":"ASSERT_09","draft lost":"ASSERT_10","duplicate finance":"ASSERT_11","export not accepted":"ASSERT_12","late watch resurrected":"ASSERT_13","lazy A intent not held":"ASSERT_14","no accepted export response":"ASSERT_15","no answer before permission revoke":"ASSERT_16","no held old answer":"ASSERT_17","no in-flight native SSE":"ASSERT_18","notification delivery receipt missing":"ASSERT_19","notification not queued":"ASSERT_20","old answer published":"ASSERT_21","old auth or UI survived false context":"ASSERT_22","old runtime survived false context reload":"ASSERT_23","ordinary MCP write/read/receipt replay failed":"ASSERT_24","persisted pageshow did not reload":"ASSERT_25","queued A memory request ran under B":"ASSERT_26","revoked finance direct read admitted":"ASSERT_27","revoked late output published":"ASSERT_28","specialized home resource":"ASSERT_29","watch close was not exactly once":"ASSERT_30","watch creation not held":"ASSERT_31"};

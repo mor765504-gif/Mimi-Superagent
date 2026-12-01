@@ -142,7 +142,7 @@ class OwnedBrowser:
                 return dict(version='browser-ui/1', session_id=scope[2], availability='paused')
         return self.service.call(operation, payload, identity)
 
-    def exec_browser_action(self, principal, profile, session_id, operation, payload):
+    def exec_browser_action(self, principal, profile, session_id, operation, payload, *, action_id=None, idempotency_key=None):
         """Narrow agent API; all effects share the registered authority and fence."""
         if operation not in ('navigate', 'click', 'key', 'screenshot', 'observe'):
             raise BrowserHostError(400, 'BROWSER_BAD_REQUEST')
@@ -157,8 +157,16 @@ class OwnedBrowser:
                 raise BrowserHostError(503, 'BROWSER_UNAVAILABLE')
             self.service._attach(ticket, binding)
             current = await item[1].query()
-            return await self.service.agent_call(principal=principal, profile=profile,
-                session_id=session_id, reference=current['session'], operation=operation, payload=payload)
+            return await self.service.agent_call(
+                principal=principal,
+                profile=profile,
+                session_id=session_id,
+                reference=current['session'],
+                operation=operation,
+                payload=payload,
+                action_id=action_id,
+                idempotency_key=idempotency_key,
+            )
         future = asyncio.run_coroutine_threadsafe(perform(), self.loop)
         from concurrent.futures import TimeoutError
         try:

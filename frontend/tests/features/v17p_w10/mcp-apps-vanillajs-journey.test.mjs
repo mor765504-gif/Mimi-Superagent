@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import {
+import pluginAppsFeature, {
   MCP_APP_BROKER_ENDPOINT,
   MCP_APP_PROTOCOL_VERSION,
   PLUGIN_APPS_STYLESHEET_PATH,
@@ -422,5 +422,102 @@ test('P15 responsive desktop (1280px) & mobile (390px) and light/OLED dark CSS r
     assert.ok(inst.element.querySelector('[data-plugin-app-act="toggle"]'));
     assert.ok(inst.iframe.getAttribute('srcdoc').includes(`data-theme="${cfg.theme}"`));
     inst.dispose();
+  }
+});
+
+test('plugin_apps mountApp forwards initialToolInput, initialToolResult, interactionReceipts & chatAppReceipt without /ext-apps/open', async () => {
+  const { doc, win } = createTestDom({ theme: 'light', viewportWidth: 1280 });
+  const appHost = doc.createElement('div');
+  doc.body.append(appHost);
+  const bus = createEventBus();
+  const httpCalls = [];
+  const guestReceived = [];
+  const guestWin = { postMessage(msg) { guestReceived.push(msg); } };
+
+  const prevWin = globalThis.window;
+  globalThis.window = win;
+  try {
+    const cleanup = pluginAppsFeature.mount({
+      doc,
+      root: doc.body,
+      slots: { pluginApps: appHost },
+      on: bus.on,
+      emit: bus.emit,
+      async http(url, opts) {
+        httpCalls.push({ url, body: opts?.body });
+        return { capability_result: { status: 'ok', data: { content: [{ type: 'text', text: 'updated' }] } } };
+      },
+    });
+
+    const mounted = cleanup.mountApp({
+      descriptor: {
+        protocol: 'ext-apps/2.0',
+        name: 'Get Time Ext',
+        resource: { uri: 'ui://get-time/mcp-app.html', text: '<!doctype html><html><head></head><body>Time</body></html>' },
+      },
+      scope: {
+        session_id: 'sess-chat',
+        run_id: 'run-chat',
+        plugin_id: 'mcp.ext-get-time',
+        server_id: 'get-time',
+        tool_name: 'get-time',
+        generation: 2,
+        version: '2.0.4',
+        message_id: '88',
+        chat_app_receipt: 'rcpt-chat-88',
+      },
+      bridgeGranted: true,
+      initialToolInput: { tz: 'UTC' },
+      initialToolResult: { content: [{ type: 'text', text: '2026-12-01T10:00:00Z' }] },
+      interactionReceipts: [
+        { request_id: 'r-1', tool_input: { tz: 'Asia/Shanghai' }, tool_result: { content: [{ type: 'text', text: '2026-12-01T18:00:00+08:00' }] } },
+      ],
+      createContentWindow: () => guestWin,
+    });
+
+    await new Promise(r => setTimeout(r, 10));
+    win.dispatchEvent({
+      type: 'message',
+      data: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'ui/initialize',
+        params: { appInfo: { name: 'get-time', version: '2.0.4' }, appCapabilities: {}, protocolVersion: '2026-01-26' },
+      },
+      source: guestWin,
+    });
+    await new Promise(r => setTimeout(r, 15));
+    win.dispatchEvent({
+      type: 'message',
+      data: { jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} },
+      source: guestWin,
+    });
+    await new Promise(r => setTimeout(r, 20));
+
+    assert.equal(httpCalls.length, 0, 'mountApp hydration must make zero /ext-apps/open or tools/call requests');
+    assert.ok(guestReceived.some(m => m.method === 'ui/notifications/tool-input' && m.params?.arguments?.tz === 'UTC'));
+    assert.ok(guestReceived.some(m => m.method === 'ui/notifications/tool-result' && m.params?.content?.[0]?.text === '2026-12-01T18:00:00+08:00'));
+
+    win.dispatchEvent({
+      type: 'message',
+      data: {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'get-time', arguments: { tz: 'America/New_York' } },
+      },
+      source: guestWin,
+    });
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(httpCalls.length, 1);
+    assert.equal(httpCalls[0].url, '/api/features/plugins/invoke');
+    assert.equal(httpCalls[0].body.expected_generation, 2);
+    assert.equal(httpCalls[0].body.message_id, '88');
+    assert.equal(httpCalls[0].body.chat_app_receipt, 'rcpt-chat-88');
+
+    cleanup();
+  } finally {
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
   }
 });

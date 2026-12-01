@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
+import hashlib
+import inspect
 import json
 import threading
 from typing import Any, Callable
@@ -50,6 +52,8 @@ SCHEMA = {
             'key': {'type': 'string', 'maxLength': 128},
             'observation_id': {'type': 'string'},
             'environment_id': {'type': 'string'},
+            'action_id': {'type': 'string'},
+            'idempotency_key': {'type': 'string'},
         },
         'required': [],
         'additionalProperties': False,
@@ -79,6 +83,7 @@ class NativeBrowserBridge:
         self._environment_resolver = environment_resolver
         self._lock = threading.RLock()
         self._guards = {}
+        self._action_seq = 0
         self._closed = False
         service = getattr(self.browser, 'service', None)
         self._original_authorizer = service.authorizer
@@ -200,6 +205,13 @@ class NativeBrowserBridge:
                 raw_env = env_service(session_id)
             elif env_service is not None and callable(getattr(env_service, 'resolve', None)):
                 raw_env = env_service.resolve(session_id)
+            if raw_env is not None:
+                caps = (raw_env.get('capabilities') if isinstance(raw_env, dict)
+                        else getattr(raw_env, 'capabilities', None))
+                if isinstance(caps, (list, tuple, set, frozenset)) and 'browser' not in caps:
+                    # Ignore GUI-only environment identities (e.g. DesktopWindowGrant)
+                    # and fall through to the browser binding's own environment.
+                    raw_env = None
 
         service = getattr(self.browser, 'service', None)
         binding = None
@@ -639,16 +651,39 @@ class NativeBrowserBridge:
                       'key': {'key', 'observation_id'}}
             if type(operation) is not str or operation not in fields:
                 raise ValueError('invalid_arguments')
-            if set(args) - {'operation', 'environment_id'} != fields[operation]:
+            extra_allowed = {'operation', 'environment_id'}
+            if operation in ('click', 'navigate', 'key'):
+                extra_allowed |= {'action_id', 'idempotency_key'}
+            if not fields[operation].issubset(args) or not set(args).issubset(fields[operation] | extra_allowed):
                 raise ValueError('invalid_arguments')
             payload = {key: args[key] for key in fields[operation]}
             req_env_id = args.get('environment_id')
             if req_env_id is not None and (type(req_env_id) is not str or not req_env_id.strip()):
                 raise ValueError('invalid_arguments')
+            req_action_id = args.get('action_id') if operation in ('click', 'navigate', 'key') else None
+            req_idem_key = args.get('idempotency_key') if operation in ('click', 'navigate', 'key') else None
+            for val in (req_action_id, req_idem_key):
+                if val is not None and (type(val) is not str or val != val.strip() or not val or len(val) > 256 or '\x00' in val):
+                    raise ValueError('invalid_arguments')
             with self._lock:
                 if self._closed or self.app.services.get('browser_runtime') is not self.browser:
                     raise PermissionError('browser_unavailable')
                 scope, identity, descriptor, route, ref = self._binding()
+                action_id = req_action_id
+                idempotency_key = req_idem_key
+                if operation in ('click', 'navigate', 'key') and (action_id is None or idempotency_key is None):
+                    self._action_seq += 1
+                    seq = self._action_seq
+                    seed = json.dumps({'sid': scope[2], 'op': operation, 'payload': payload, 'seq': seq},
+                                      sort_keys=True, separators=(',', ':'))
+                    digest = hashlib.sha256(seed.encode('utf-8')).hexdigest()[:16]
+                    if action_id is None:
+                        action_id = (
+                            f'act-{hashlib.sha256(f"{scope[2]}:{operation}:{idempotency_key}".encode()).hexdigest()[:16]}'
+                            if idempotency_key is not None else f'act-{seq}-{digest}'
+                        )
+                    if idempotency_key is None:
+                        idempotency_key = f'idem-{action_id}' if req_action_id is not None else f'idem-{seq}-{digest}'
                 try:
                     resolved_env = self._resolve_environment(scope[2], requested_environment_id=req_env_id)
                 except EnvironmentTransportError as exc:
@@ -690,12 +725,50 @@ class NativeBrowserBridge:
                     self.browser.call('disconnect', {'handle': state['handle'], 'generation': state['generation']}, identity)
                     resolved_env = self._resolve_environment(scope[2], requested_environment_id=req_env_id)
                     environment_frozen[0] = True
-                    result, value = self.browser.exec_browser_action(*scope, operation, payload)
+                    exec_fn = self.browser.exec_browser_action
+                    exec_kwargs = {}
+                    if operation in ('click', 'navigate', 'key'):
+                        try:
+                            exec_params = inspect.signature(exec_fn).parameters.values()
+                        except (TypeError, ValueError):
+                            exec_params = ()
+                        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in exec_params)
+                        param_names = {p.name for p in exec_params}
+                        if has_varkw or 'action_id' in param_names:
+                            exec_kwargs['action_id'] = action_id
+                        if has_varkw or 'idempotency_key' in param_names:
+                            exec_kwargs['idempotency_key'] = idempotency_key
+                    result, value = exec_fn(*scope, operation, payload, **exec_kwargs)
                 finally:
                     self._guards.pop(scope, None)
             out = {'status': 'ok', 'engine_family': self.get_runtime_routing(scope[2])['engine_family']}
             if operation == 'observe':
                 out['observation'] = value
+            elif operation in ('click', 'navigate', 'key'):
+                base_receipt = dict(value) if isinstance(value, dict) else {}
+                receipt = {
+                    'action_id': base_receipt.get('action_id') or action_id,
+                    'idempotency_key': base_receipt.get('idempotency_key') or idempotency_key,
+                    'operation': base_receipt.get('operation') or operation,
+                    'before_url': base_receipt.get('before_url'),
+                    'after_url': base_receipt.get('after_url'),
+                    'before_frame_sha256': base_receipt.get('before_frame_sha256'),
+                    'after_frame_sha256': base_receipt.get('after_frame_sha256'),
+                    'scene_generation': base_receipt.get('scene_generation'),
+                    'confirmed': bool(base_receipt.get('confirmed', True)),
+                }
+                if resolved_env is not None:
+                    receipt['environment_id'] = resolved_env.environment_id
+                out['operation_receipt'] = receipt
+                try:
+                    self._dispatch_event({
+                        'contract': 'mimi-ui/1',
+                        'type': 'browser:action-receipt',
+                        'session_id': scope[2],
+                        'payload': deepcopy(receipt),
+                    })
+                except Exception:
+                    pass
             if resolved_env is not None:
                 out['environment_id'] = resolved_env.environment_id
                 out['handoff_dir'] = resolved_env.handoff_dir

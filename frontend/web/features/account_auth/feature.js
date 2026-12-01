@@ -496,20 +496,30 @@ export function bindAuthActions(container, ctx, state, onChange = () => {}) {
 
     if (act === 'passkey-login') {
       try {
+        if (typeof ctx?.http !== 'function') {
+          throw Object.assign(new Error('Host HTTP client unavailable'), { status: 503, code: 'NETWORK_ERROR' });
+        }
         const res = await ctx.http('/api/features/auth/passkey/verify', {
           method: 'POST',
           body: { offline_fallback: s.status === 'offline', request_key: makeKey('passkey') },
         });
-        normalizeAuthSnapshot(s, res);
-        s.passkey.enrolled = true;
-        s.status = 'callback_success';
-      } catch (err) {
-        if (isRouteUnavailable(err)) {
-          s.passkey.enrolled = true;
-          s.unavailableReason = t('已记录本地 Passkey 离线连续性偏好（需联网后与宿主同步）。', 'Local Passkey preference noted (syncs when host route is available).');
-        } else {
-          s.error = mapUserError(err, { doc });
+        if (!res || typeof res !== 'object' || res.ok === false || res.error) {
+          throw Object.assign(new Error(res?.error?.message || res?.message || 'Passkey verification failed'), {
+            status: Number(res?.status || 500),
+            code: res?.code || res?.error?.code || 'PASSKEY_VERIFY_FAILED',
+          });
         }
+        normalizeAuthSnapshot(s, res);
+        if (res.passkey?.enrolled === true || res.authenticated === true) {
+          s.passkey.enrolled = true;
+        }
+        if (res.authenticated === true || res.status === 'callback_success') {
+          s.status = 'callback_success';
+        }
+      } catch (err) {
+        s.error = isRouteUnavailable(err)
+          ? t('Passkey 验证接口当前未连接，尚未建立或验证凭证，请连接宿主后重试。', 'Passkey verification endpoint is unavailable; no credential was verified.')
+          : mapUserError(err, { doc });
       }
       onChange(s);
       return;

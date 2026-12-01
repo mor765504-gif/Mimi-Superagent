@@ -1,7 +1,10 @@
 """Focused meeting tests plus mandatory actual candidate text-browser proof."""
 import json,os,subprocess,sys
 from pathlib import Path
-here=Path(__file__).resolve();repo=here.parents[4]
+here=Path(__file__).resolve();repo=here.parents[4];frontend_root=str(here.parents[3])
+if frontend_root not in sys.path:sys.path.insert(0,frontend_root)
+py_path=os.environ.get('PYTHONPATH','')
+if frontend_root not in [p for p in py_path.split(os.pathsep) if p]:os.environ['PYTHONPATH']=os.pathsep.join([frontend_root,py_path]) if py_path else frontend_root
 sys.path.insert(0,str(repo/'frontend/tests/features/mcp_lifecycle'))
 from fixture_support import output_directory
 out=output_directory()

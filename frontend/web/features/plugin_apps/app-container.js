@@ -498,8 +498,38 @@ export function mountPluginAppContainer(
             reason,
           },
         });
+        revokeBtn.disabled = true;
+        revokeBtn.setAttribute('disabled', '');
+        revokeBtn.textContent = tr(doc, '撤销授权', 'Revoke');
+        noticeEl.className = 'gu-art-note gu-art-error plugin-app-notice';
+        noticeEl.setAttribute('role', 'status');
+        noticeEl.setAttribute('data-notice-kind', 'revoked');
+        noticeEl.removeAttribute?.('data-revoke-failed');
+        noticeEl.textContent = tr(
+          doc,
+          `已撤销该插件交互授权${reason ? `（${sanitizeBridgeMessage(reason)}）` : ''}。该应用已停止运行。`,
+          `Capability grant revoked${reason ? ` (${sanitizeBridgeMessage(reason)})` : ''}. This app has stopped.`,
+        );
+        noticeEl.hidden = false;
+        noticeEl.removeAttribute?.('hidden');
       } catch {
-        // Local bridge revocation remains fail-closed even if backend revoke endpoint is unreachable.
+        // Local bridge revocation remains fail-closed even if backend revoke endpoint fails.
+        const warningText = tr(
+          doc,
+          '本地运行已停止，但服务端授权撤销失败，请重试撤销授权。',
+          'Local app stopped, but server-side grant revocation failed. Please retry revoking.',
+        );
+        noticeEl.className = 'gu-art-note gu-art-error plugin-app-notice plugin-app-revoke-warning';
+        noticeEl.setAttribute('role', 'alert');
+        noticeEl.setAttribute('data-notice-kind', 'revoked');
+        noticeEl.setAttribute('data-revoke-failed', 'true');
+        noticeEl.textContent = warningText;
+        noticeEl.hidden = false;
+        noticeEl.removeAttribute?.('hidden');
+        revokeBtn.disabled = false;
+        revokeBtn.removeAttribute?.('disabled');
+        revokeBtn.textContent = tr(doc, '重试撤销授权', 'Retry Revoke');
+        ctx?.ui?.toast?.(warningText);
       }
     }
   };

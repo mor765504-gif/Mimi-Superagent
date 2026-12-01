@@ -28,17 +28,19 @@ export const MANUAL_FALLBACK_URLS = Object.freeze({
   wecom: 'mimi://settings/connections/wecom',
   tencent_docs: 'mimi://settings/connections/tencent_docs',
   tencent_cos: 'mimi://settings/connections/tencent_cos',
+  tencent_maps: 'mimi://settings/connections/tencent_maps',
   bilibili: 'mimi://settings/connections/bilibili',
   feishu: 'mimi://settings/connections/feishu',
   gmail: 'mimi://settings/connections/google',
   calendar: 'mimi://settings/connections/google',
   github: 'mimi://settings/connections/github',
   youtube: 'mimi://settings/connections/youtube',
+  google_maps: 'mimi://settings/connections/google_maps',
   zotero: 'mimi://settings/connections/zotero',
   web_search: 'mimi://settings/connections/web_search',
 });
 
-const TENCENT_IDS = new Set(['wecom', 'tencent_docs', 'tencent_cos']);
+const TENCENT_IDS = new Set(['wecom', 'tencent_docs', 'tencent_cos', 'tencent_maps']);
 
 export const DEFAULT_CAPABILITY_CATALOG = Object.freeze([
   // Domestic ('cn'): Tencent mature offerings prioritized first, alternatives retained.
@@ -94,6 +96,20 @@ export const DEFAULT_CAPABILITY_CATALOG = Object.freeze([
     priority_rank: 4,
     alternatives: Object.freeze(['youtube']),
     auth_mode: 'browser_handoff',
+    shared_auth_provider: null,
+    enabled: true,
+    availability: 'UNVERIFIED',
+  }),
+  Object.freeze({
+    id: 'tencent_maps',
+    name: 'Tencent Maps',
+    name_zh: '腾讯地图',
+    category: 'maps',
+    preset: 'cn',
+    official_mcp_verified: false,
+    priority_rank: 7,
+    alternatives: Object.freeze(['google_maps']),
+    auth_mode: 'api_key',
     shared_auth_provider: null,
     enabled: true,
     availability: 'UNVERIFIED',
@@ -164,6 +180,20 @@ export const DEFAULT_CAPABILITY_CATALOG = Object.freeze([
     official_mcp_verified: false,
     priority_rank: 4,
     alternatives: Object.freeze(['bilibili']),
+    auth_mode: 'api_key',
+    shared_auth_provider: null,
+    enabled: true,
+    availability: 'UNVERIFIED',
+  }),
+  Object.freeze({
+    id: 'google_maps',
+    name: 'Google Maps',
+    name_zh: 'Google 地图',
+    category: 'maps',
+    preset: 'global',
+    official_mcp_verified: false,
+    priority_rank: 7,
+    alternatives: Object.freeze(['tencent_maps']),
     auth_mode: 'api_key',
     shared_auth_provider: null,
     enabled: true,

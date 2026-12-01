@@ -763,7 +763,7 @@ class WPENativeDriver:
         )
         return await self.observe_perception(include_frame=True)
 
-    async def navigate(self, url: str) -> None:
+    async def navigate(self, url: str, *, action_id: str | None = None) -> None:
         self._require_confirmed()
         if not isinstance(url, str) or not url.strip():
             raise ValueError('invalid URL')
@@ -772,9 +772,21 @@ class WPENativeDriver:
             readback_url = await self._backend.current_url()
         except Exception as exc:
             self._unknown = True
+            self._pointer.mark_paused(
+                reason_state='paused',
+                clear_confirmed=True,
+                scene_generation=self._scene_generation,
+                window_generation=self._window_generation,
+            )
             raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'navigation unconfirmed: {exc}') from exc
         if readback_url != url and not (url.startswith('about:') and readback_url == url):
             self._unknown = True
+            self._pointer.mark_paused(
+                reason_state='paused',
+                clear_confirmed=True,
+                scene_generation=self._scene_generation,
+                window_generation=self._window_generation,
+            )
             raise EnvironmentTransportError(
                 503,
                 'COMMIT_UNKNOWN',
@@ -782,6 +794,18 @@ class WPENativeDriver:
             )
         self._scene_generation += 1
         self._window_generation += 1
+        snap_ptr = self._pointer.snapshot()['pointer']
+        self._pointer.record(
+            'stationary',
+            snap_ptr['x'],
+            snap_ptr['y'],
+            button_down=False,
+            drag_origin=None,
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
         if isinstance(res, Mapping):
             await self.observe_perception(include_frame=True)
 
@@ -980,7 +1004,7 @@ class WPENativeDriver:
     def pointer_state(self) -> dict[str, Any]:
         return self._pointer.snapshot()
 
-    async def key(self, key: str) -> None:
+    async def key(self, key: str, *, action_id: str | None = None) -> None:
         self._require_confirmed()
         if not isinstance(key, str) or not key or len(key) > 128 or '\x00' in key:
             raise ValueError('invalid key')
@@ -996,8 +1020,26 @@ class WPENativeDriver:
                 # Explicit pre-I/O rejection; execution errors use UNKNOWN.
                 raise
             self._unknown = True
+            self._pointer.mark_paused(
+                reason_state='paused',
+                clear_confirmed=True,
+                scene_generation=self._scene_generation,
+                window_generation=self._window_generation,
+            )
             raise EnvironmentTransportError(503, 'COMMIT_UNKNOWN', f'key unconfirmed: {exc}') from exc
         self._scene_generation += 1
+        snap_ptr = self._pointer.snapshot()['pointer']
+        self._pointer.record(
+            'stationary',
+            snap_ptr['x'],
+            snap_ptr['y'],
+            button_down=False,
+            drag_origin=None,
+            action_id=action_id,
+            confirmed=True,
+            scene_generation=self._scene_generation,
+            window_generation=self._window_generation,
+        )
 
     async def type_text(self, text: str) -> None:
         self._require_confirmed()

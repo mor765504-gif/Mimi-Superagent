@@ -23,10 +23,20 @@ export function mountBrowser(root,{port,onControlChange=null,pointerOptions={}})
    if(p.handle!==state.handle||p.generation!==state.generation||p.owner!=='agent'||!p.connected){pointerOverlay.clear(p.connected?'paused':'disconnected');return;}
    pointerOverlay.update(p,{expectedHandle:state.handle,expectedGeneration:state.generation});
    const sameSource=pointerFrameFence?.handle===p.handle&&pointerFrameFence.generation===p.generation;
-   const newEvent=sameSource&&p.event_seq>pointerFrameFence.seq;
-   if(!sameSource||newEvent)pointerFrameFence={handle:p.handle,generation:p.generation,seq:p.event_seq};
+   const sceneGen=Number.isSafeInteger(p.scene_generation)?p.scene_generation:null;
    // The first snapshot in a generation can contain history. Never replay it.
-   if(newEvent&&!busy&&p.pointer?.state==='click'&&p.pointer.confirmed===true){
+   if(!sameSource){
+    pointerFrameFence={handle:p.handle,generation:p.generation,seq:p.event_seq,scene:sceneGen};
+    return;
+   }
+   // Never advance fences while busy (e.g. during 10.5s renew); defer until next non-busy poll.
+   if(busy)return;
+   const newEvent=p.event_seq>pointerFrameFence.seq;
+   const sceneAdvanced=sceneGen!==null&&pointerFrameFence.scene!==null&&sceneGen>pointerFrameFence.scene;
+   if(newEvent||sceneAdvanced){
+    pointerFrameFence={handle:p.handle,generation:p.generation,seq:Math.max(pointerFrameFence.seq,p.event_seq),scene:sceneGen??pointerFrameFence.scene};
+   }
+   if(sceneAdvanced||(newEvent&&p.pointer?.state==='click'&&p.pointer.confirmed===true)){
     await frame(token,s,()=>!busy&&state?.status==='confirmed'&&state.control==='agent');
    }
 

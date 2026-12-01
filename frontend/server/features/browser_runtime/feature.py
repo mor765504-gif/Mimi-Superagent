@@ -1,6 +1,7 @@
 """Authenticated UI bridge to an explicitly injected browser host port."""
 import base64
 import binascii
+import inspect
 import math
 import struct
 import time
@@ -66,18 +67,36 @@ def _build_pointer_from_service(service, b, auth):
     if not state(st) or st['handle']!=b['handle']:
         raise ApiError(503,'BROWSER_UNKNOWN','Invalid browser service response')
     host_svc=getattr(service,'service',service)
-    handles=getattr(host_svc,'_handles',None)
-    row=handles.get(b['handle']) if isinstance(handles,dict) else None
-    binding=row.get('binding') if isinstance(row,dict) else None
-    scope=binding.get('scope') if isinstance(binding,dict) else None
-    sid=scope[2] if isinstance(scope,tuple) and len(scope)>=3 else None
-    streams=getattr(host_svc,'streams',None)
-    handoffs=getattr(host_svc,'handoffs',None)
-    stream=streams.get_stream(sid) if (streams is not None and sid and callable(getattr(streams,'get_stream',None))) else None
-    paused=bool(handoffs.is_session_paused(sid)) if (handoffs is not None and sid and callable(getattr(handoffs,'is_session_paused',None))) else False
-    bound=binding.get('bound') if isinstance(binding,dict) else None
-    engine=getattr(bound,'engine',None) if bound is not None else None
-    engine_snap=engine.pointer_state() if (engine is not None and callable(getattr(engine,'pointer_state',None))) else None
+    snap_fn=getattr(host_svc,'get_pointer_snapshot',None)
+    host_snap=None
+    if callable(snap_fn):
+        try:
+            params=inspect.signature(snap_fn).parameters
+        except (TypeError,ValueError):
+            params={}
+        if 'generation' in params or any(p.kind==inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            host_snap=snap_fn(b['handle'],generation=st['generation'],viewport=st['viewport'])
+        else:
+            host_snap=snap_fn(b['handle'])
+    if isinstance(host_snap,dict):
+        sid=host_snap.get('session_id')
+        stream=host_snap.get('stream') if isinstance(host_snap.get('stream'),dict) else None
+        paused=bool(host_snap.get('paused',False))
+        engine_snap=host_snap.get('engine_snap') if isinstance(host_snap.get('engine_snap'),dict) else None
+        stream_env=host_snap.get('stream_env') if isinstance(host_snap.get('stream_env'),dict) else None
+        host_scene_gen=host_snap.get('scene_generation') if type(host_snap.get('scene_generation')) is int else None
+        host_win_gen=host_snap.get('window_generation') if type(host_snap.get('window_generation')) is int else None
+        streams=getattr(host_svc,'streams',None)
+    else:
+        sid=None
+        streams=getattr(host_svc,'streams',None)
+        handoffs=getattr(host_svc,'handoffs',None)
+        stream=streams.get_stream(sid) if (streams is not None and sid and callable(getattr(streams,'get_stream',None))) else None
+        paused=bool(handoffs.is_session_paused(sid)) if (handoffs is not None and sid and callable(getattr(handoffs,'is_session_paused',None))) else False
+        engine_snap=None
+        stream_env=None
+        host_scene_gen=None
+        host_win_gen=None
 
     stream_connected=bool(stream.get('connected',True)) if isinstance(stream,dict) else True
     connected=(st['status']=='confirmed') and stream_connected
@@ -93,13 +112,11 @@ def _build_pointer_from_service(service, b, auth):
 
     stream_ptr=stream.get('pointer') if isinstance(stream,dict) and isinstance(stream.get('pointer'),dict) else None
     snap=engine_snap
-    if isinstance(stream,dict) and callable(getattr(streams,'pointer_state',None)) and sid:
+    if stream_env is None and isinstance(stream,dict) and callable(getattr(streams,'pointer_state',None)) and sid:
         try:
             stream_env=streams.pointer_state(sid,handle=b['handle'],generation=st['generation'],viewport=st['viewport'])
         except Exception:
             stream_env=None
-    else:
-        stream_env=None
 
     if isinstance(snap,dict) and isinstance(stream_env,dict):
         use_stream=stream_env['event_seq']>snap.get('event_seq',0)
@@ -110,14 +127,14 @@ def _build_pointer_from_service(service, b, auth):
     vp=st['viewport']
     if isinstance(src_snap,dict) and isinstance(src_snap.get('pointer'),dict):
         ptr=deepcopy(src_snap['pointer'])
-        scene_gen=int(src_snap.get('scene_generation',st['generation']))
-        win_gen=int(src_snap.get('window_generation',st['generation']))
+        scene_gen=int(src_snap.get('scene_generation',host_scene_gen if host_scene_gen is not None else st['generation']))
+        win_gen=int(src_snap.get('window_generation',host_win_gen if host_win_gen is not None else st['generation']))
         event_seq=int(src_snap.get('event_seq',0))
         ts_ms=int(src_snap.get('timestamp_ms',int(time.time()*1000)))
     elif stream_ptr is not None:
         ptr=deepcopy(stream_ptr)
-        scene_gen=int(stream.get('scene_generation',st['generation']))
-        win_gen=int(stream.get('window_generation',st['generation']))
+        scene_gen=int(stream.get('scene_generation',host_scene_gen if host_scene_gen is not None else st['generation']))
+        win_gen=int(stream.get('window_generation',host_win_gen if host_win_gen is not None else st['generation']))
         event_seq=0
         ts_ms=int(time.time()*1000)
     else:
@@ -130,8 +147,8 @@ def _build_pointer_from_service(service, b, auth):
             'action_id':None,
             'confirmed':False,
         }
-        scene_gen=st['generation']
-        win_gen=st['generation']
+        scene_gen=host_scene_gen if host_scene_gen is not None else st['generation']
+        win_gen=host_win_gen if host_win_gen is not None else st['generation']
         event_seq=0
         ts_ms=int(time.time()*1000)
 

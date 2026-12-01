@@ -58,7 +58,9 @@ export function mountCapabilityCenter(ctx) {
   let disposed = false;
   let preset = 'cn';
   let loading = false;
-  let catalogLoadedOnce = false;
+  let queuePrefsAvailable = false;
+  let pendingProvider = null;
+  let refreshAfterToggle = false;
   let loadError = null;
   let previousFocus = null;
   let returnBanner = null;
@@ -106,7 +108,6 @@ export function mountCapabilityCenter(ctx) {
     return buildCapabilityCatalog(preset, {
       runtimeVerifications,
       authStatuses,
-      disabledIds,
       customEntries: customEntriesByPreset[preset] || null,
     });
   }
@@ -117,7 +118,6 @@ export function mountCapabilityCenter(ctx) {
       for (const item of buildCapabilityCatalog(p, {
         runtimeVerifications,
         authStatuses,
-        disabledIds,
         customEntries: customEntriesByPreset[p] || null,
       })) {
         map.set(item.id, item);
@@ -127,8 +127,11 @@ export function mountCapabilityCenter(ctx) {
   }
 
   async function refreshFromHost() {
-    if (disposed || loading) return;
+    if (disposed) return;
+    if (pendingProvider) { refreshAfterToggle = true; return; }
+    if (loading) return;
     loading = true;
+    queuePrefsAvailable = false;
     loadError = null;
     render();
     const targetPreset = preset;
@@ -137,10 +140,18 @@ export function mountCapabilityCenter(ctx) {
         const res = await ctx.http(`/api/features/capabilities/catalog?preset=${encodeURIComponent(targetPreset)}`);
         if (res && Array.isArray(res.entries)) {
           customEntriesByPreset[targetPreset] = res.entries;
+          if (Array.isArray(res.disabled_provider_ids) &&
+              res.disabled_provider_ids.every(id => typeof id === 'string' && id.length > 0)) {
+            disabledIds.clear();
+            for (const id of res.disabled_provider_ids) {
+              disabledIds.add(id);
+              selectedIds.delete(id);
+            }
+            queuePrefsAvailable = true;
+          }
           for (const item of res.entries) {
             if (typeof item?.id === 'string') {
               runtimeVerifications[item.id] = item.official_mcp_verified === true;
-              if (item.enabled === false) disabledIds.add(item.id);
               if (item.connection && typeof item.connection === 'object') {
                 authStatuses[item.id] = { ...authStatuses[item.id], ...item.connection };
               }
@@ -162,11 +173,13 @@ export function mountCapabilityCenter(ctx) {
           if (!row?.source) continue;
           const state = row.full_ready === true
             ? 'AUTHORIZED'
-            : row.configured === false
-              ? 'UNCONFIGURED'
-              : row.authorized === false
-                ? 'AUTH_REQUIRED'
-                : 'UNCONFIGURED';
+            : (row.reason === 'binding_disabled' || (row.enabled === false && row.configured === true && row.authorized === true))
+              ? 'DISABLED'
+              : row.configured === false
+                ? 'UNCONFIGURED'
+                : row.authorized === false
+                  ? 'AUTH_REQUIRED'
+                  : 'UNCONFIGURED';
           // Preserve strict honesty: only mark runtime verified if host explicitly attests it.
           if (row.official_mcp_verified === true) runtimeVerifications[row.source] = true;
           authStatuses[row.source] = {
@@ -174,18 +187,19 @@ export function mountCapabilityCenter(ctx) {
             receipt_ref: row.binding_target || row.observed_target || null,
             reason: row.reason || null,
           };
-          if (row.enabled === false && row.configured === true) {
-            // Keep disabled state distinct only when explicitly disabled in capability center;
-            // Core binding disabled remains reconnectable via Authorize.
-          }
         }
       }
     } catch (err) {
       loadError = mapUserError(err, { lang: language(doc), fallbackZh: '目录暂不可用', fallbackEn: 'Catalog unavailable' });
     } finally {
-      catalogLoadedOnce = true;
+      if (!queuePrefsAvailable) {
+        disabledIds.clear();
+      }
       loading = false;
-      if (!disposed) render();
+      if (!disposed) {
+        render();
+        if (dialog.open && targetPreset !== preset) void refreshFromHost();
+      }
     }
   }
 
@@ -197,7 +211,7 @@ export function mountCapabilityCenter(ctx) {
 
     const items = currentCatalog();
     const entriesById = allEntriesMap();
-    const queue = buildAuthQueue(entriesById, selectedIds, authRequiredIds, authStatuses, disabledIds);
+    const queue = buildAuthQueue(entriesById, selectedIds, authRequiredIds, authStatuses, new Set());
 
     const theme = doc.documentElement?.getAttribute?.('data-theme') === 'dark' ? 'dark' : 'light';
 
@@ -208,6 +222,10 @@ export function mountCapabilityCenter(ctx) {
       const displayKey = availabilityDisplayKey(item.availability, connState);
       const availLabel = (AVAILABILITY_COPY[displayKey] || AVAILABILITY_COPY.UNVERIFIED)[en() ? 1 : 0];
       const selected = selectedIds.has(item.id);
+      const queueAllowed = !disabledIds.has(item.id);
+      const toggleLabel = queueAllowed
+        ? say('暂停授权排队', 'Pause setup queue')
+        : say('恢复授权排队', 'Resume setup queue');
       const iconHtml = renderIconHTML(item, { size: 20, theme });
       const alts = item.alternatives
         .map(altId => {
@@ -232,11 +250,11 @@ export function mountCapabilityCenter(ctx) {
         </div>
         ${alts ? `<div class="cap-card-alts"><span>${esc(say('可选替代：', 'Alternatives:'))}</span>${alts}</div>` : ''}
         <div class="cap-card-actions">
-          <button type="button" class="${selected ? 'primary' : ''}" data-cap-select="${esc(item.id)}" aria-pressed="${String(selected)}" ${!item.enabled ? 'disabled' : ''}>
+          <button type="button" class="${selected ? 'primary' : ''}" data-cap-select="${esc(item.id)}" aria-pressed="${String(selected)}" ${!item.enabled || !queueAllowed ? 'disabled' : ''}>
             ${esc(selected ? say('已选入队列', 'Selected') : say('快速点选', 'Select'))}
           </button>
-          <button type="button" data-cap-toggle-enable="${esc(item.id)}" aria-pressed="${String(item.enabled)}">
-            ${esc(item.enabled ? say('停用', 'Disable') : say('启用', 'Enable'))}
+          <button type="button" data-cap-toggle-enable="${esc(item.id)}" data-queue-enabled="${String(queueAllowed)}" aria-busy="${String(pendingProvider === item.id)}" ${!item.enabled || !queuePrefsAvailable || loading || pendingProvider ? 'disabled' : ''}>
+            ${esc(pendingProvider === item.id ? say('正在保存…', 'Saving…') : toggleLabel)}
           </button>
         </div>
       </article>`;
@@ -246,7 +264,9 @@ export function mountCapabilityCenter(ctx) {
       ? queue.map(q => {
           const qName = en() ? q.name : q.name_zh;
           const displayKey = availabilityDisplayKey(q.availability, q.state);
-          const availLabel = (AVAILABILITY_COPY[displayKey] || AVAILABILITY_COPY.UNVERIFIED)[en() ? 1 : 0];
+          const availLabel = disabledIds.has(q.id)
+            ? say('已暂停授权排队', 'Setup queue paused')
+            : (AVAILABILITY_COPY[displayKey] || AVAILABILITY_COPY.UNVERIFIED)[en() ? 1 : 0];
           const iconHtml = renderIconHTML(q, { size: 20, theme });
           const sharedNote = q.shared_auth_provider
             ? say(`官方共享认证 (${q.shared_auth_provider}) · 独立回执`, `Official shared auth (${q.shared_auth_provider}) · independent receipt`)
@@ -257,7 +277,7 @@ export function mountCapabilityCenter(ctx) {
           const reason = q.reason === 'provider_readback_unavailable'
             ? say('当前宿主未提供此连接器的核验数据', 'This host has no verification data for this connector')
             : q.reason;
-          return `<div class="cap-queue-item" data-cap-queue-row="${esc(q.id)}" data-availability="${esc(q.availability)}" data-connection-state="${esc(q.state)}">
+          return `<div class="cap-queue-item" data-cap-queue-row="${esc(q.id)}" data-availability="${esc(q.availability)}" data-connection-state="${esc(q.state)}" data-queue-paused="${String(disabledIds.has(q.id))}">
             <div class="cap-queue-ident">
               <span class="cap-icon-box" aria-hidden="true">${iconHtml}</span>
               <div class="cap-queue-meta">
@@ -273,7 +293,7 @@ export function mountCapabilityCenter(ctx) {
             </div>
           </div>`;
         }).join('')
-      : `<p class="ro">${esc(say('点选上方卡片加入认证队列；禁用项不会执行，未核验服务商不会标记为已就绪。', 'Select cards above to queue setup. Disabled items never execute; unverified providers never show as Ready.'))}</p>`;
+      : `<p class="ro">${esc(say('点选上方卡片加入认证队列；未核验服务商不会标记为已就绪。', 'Select cards above to queue setup. Unverified providers never show as Ready.'))}</p>`;
 
     const selectedInPresetCount = items.filter(item => selectedIds.has(item.id)).length;
     const batchBarHtml = `<div class="cap-batch-bar" data-cap-batch-bar>
@@ -294,7 +314,7 @@ export function mountCapabilityCenter(ctx) {
     dialog.innerHTML = `<header class="cap-head">
       <div class="cap-head-title">
         <b>${esc(say('能力中心 · 工具与连接', 'Capability Center · Tools & Connections'))}</b>
-        <span>${esc(loading ? say('正在同步状态…', 'Syncing status…') : loadError ? `${say('离线目录：', 'Offline catalog: ')}${loadError}` : say('按需启用你常用的工具；未核验的服务绝不标为已就绪', 'Enable only the tools you need; unverified services are never marked Ready'))}</span>
+        <span>${esc(loading ? say('正在同步状态…', 'Syncing status…') : loadError ? `${say('离线目录：', 'Offline catalog: ')}${loadError}` : say('管理工具连接、授权与核验状态', 'Manage tool connections, authorization, and verification'))}</span>
       </div>
       <div class="cap-head-controls">
         <div class="cap-presets" role="tablist" aria-label="${esc(say('生态预设', 'Ecosystem preset'))}">
@@ -309,8 +329,10 @@ export function mountCapabilityCenter(ctx) {
       ${returnBannerHtml}
       <div class="cap-pane" data-cap-capabilities-pane>
         <p class="cap-honesty-note" role="note">${esc(preset === 'cn'
-          ? say('国内目录提供常见协作、文档与云存储连接预设，支持按需启用或切换同类工具；所有服务都在实际核验与授权后才会标为「已就绪」。', 'Domestic preset covers common collaboration, docs, and cloud integrations on demand; services show as Ready only after verification and authorization.')
+          ? say('国内目录提供常见协作、文档与云存储连接预设，可选择连接或查看替代工具；所有服务都在实际核验与授权后才会标为「已就绪」。', 'Domestic preset covers common collaboration, docs, and cloud integrations on demand; services show as Ready only after verification and authorization.')
           : say('国际目录同一服务商（如 Google 的 Gmail 与 Calendar）仅在官方支持时合并授权，同时保留各自独立回执与手动配置入口。', 'International preset shares sign-in only where officially supported (e.g., Google for Gmail & Calendar), keeping separate receipts and manual fallback paths.'))}</p>
+        <p class="cap-honesty-note" role="note">${esc(say('暂停只影响能力中心的授权队列，不会撤销授权或改变运行权限。', 'Pausing only affects the Capability Center setup queue. It does not revoke authorization or change runtime access.'))}</p>
+        ${!loading && !queuePrefsAvailable ? `<p class="cap-honesty-note" role="status">${esc(say('无法读取授权队列偏好，请刷新状态。', 'Setup queue preferences are unavailable. Refresh to try again.'))}</p>` : ''}
         ${batchBarHtml}
         <div class="cap-grid cap-app-list" data-cap-grid data-capability-variant="A">${cardsHtml}</div>
         <section class="cap-queue" data-cap-auth-queue aria-label="${esc(say('认证与恢复队列', 'Authorization & recovery queue'))}">
@@ -398,7 +420,7 @@ export function mountCapabilityCenter(ctx) {
 
   async function startProviderAuth(providerId) {
     const entry = allEntriesMap().get(providerId);
-    if (!entry || !entry.enabled) return;
+    if (!entry?.enabled || disabledIds.has(providerId)) return;
     selectedIds.add(providerId);
     if (entry.auth_mode === 'browser_handoff') {
       ctx.emit('browser:handoff', {
@@ -484,18 +506,25 @@ export function mountCapabilityCenter(ctx) {
         method: 'POST',
         body: { provider_id: providerId },
       });
+      const thirdPartyRevoked = res?.third_party_authorization_revoked !== false;
+      const nextState = res?.connection?.state || (thirdPartyRevoked ? 'REVOKED' : 'DISABLED');
       authStatuses[providerId] = {
         ...(authStatuses[providerId] || {}),
         ...(res?.connection || {}),
-        state: 'REVOKED',
+        state: nextState,
       };
-      ctx.ui?.toast?.(say('已标记撤权；保留原回执供核查', 'Authorization revoked; receipt reference retained'));
+      ctx.ui?.toast?.(
+        thirdPartyRevoked
+          ? say('已标记撤权；保留原回执供核查', 'Authorization revoked; receipt reference retained')
+          : say('已停用此绑定；第三方授权保留', 'Binding disabled; third-party authorization remains'),
+      );
     } catch (err) {
       const rowId = CORE_SOURCE_TO_ROW[providerId];
+      let disconnectReceipt = null;
       let disconnected = false;
       if (rowId && [404, 501, 503].includes(err?.status)) {
         try {
-          await ctx.dispatch('connect', { id: rowId, operation: 'disconnect' });
+          disconnectReceipt = await ctx.dispatch('connect', { id: rowId, operation: 'disconnect' });
           disconnected = true;
         } catch (connErr) {
           ctx.ui?.toast?.(say('撤权失败：', 'Revoke failed: ') + mapUserError(connErr, { lang: language(doc), fallbackZh: '请重试或使用手动配置路径', fallbackEn: 'please retry or use manual fallback' }));
@@ -504,30 +533,68 @@ export function mountCapabilityCenter(ctx) {
         ctx.ui?.toast?.(say('撤权失败：', 'Revoke failed: ') + mapUserError(err, { lang: language(doc), fallbackZh: '请重试或使用手动配置路径', fallbackEn: 'please retry or use manual fallback' }));
       }
       if (disconnected) {
-        authStatuses[providerId] = { ...(authStatuses[providerId] || {}), state: 'REVOKED' };
-        ctx.ui?.toast?.(say('已标记撤权；保留原回执供核查', 'Authorization revoked; receipt reference retained'));
+        const current = disconnectReceipt?.current;
+        const thirdPartyRevoked = disconnectReceipt?.third_party_authorization_revoked === true;
+        const nextState = thirdPartyRevoked
+          ? 'REVOKED'
+          : current?.full_ready === true
+            ? 'AUTHORIZED'
+            : current?.reason === 'binding_disabled' || (current?.enabled === false && current?.configured === true && current?.authorized === true)
+              ? 'DISABLED'
+              : current?.authorized === false
+                ? 'AUTH_REQUIRED'
+                : 'DISABLED';
+        authStatuses[providerId] = {
+          ...(authStatuses[providerId] || {}),
+          ...(current?.binding_target ? { receipt_ref: current.binding_target } : {}),
+          ...(current?.reason ? { reason: current.reason } : {}),
+          state: nextState,
+        };
+        ctx.ui?.toast?.(
+          thirdPartyRevoked
+            ? say('已标记撤权；保留原回执供核查', 'Authorization revoked; receipt reference retained')
+            : say('已停用此绑定；第三方授权保留', 'Binding disabled; third-party authorization remains'),
+        );
       }
     }
     render();
   }
 
   async function toggleProviderEnabled(providerId) {
-    const willDisable = !disabledIds.has(providerId);
-    if (willDisable) {
-      disabledIds.add(providerId);
-      selectedIds.delete(providerId);
-    } else {
-      disabledIds.delete(providerId);
-    }
-    try {
-      await ctx.http('/api/features/capabilities/toggle', {
-        method: 'POST',
-        body: { provider_id: providerId, enabled: !willDisable },
-      });
-    } catch {
-      // Local UI projection still enforces disabled state honestly until host syncs.
-    }
+    if (disposed || loading || pendingProvider || !queuePrefsAvailable ||
+        !allEntriesMap().get(providerId)?.enabled) return false;
+    const enabled = disabledIds.has(providerId);
+    pendingProvider = providerId;
     render();
+    try {
+      const receipt = await ctx.http('/api/features/capabilities/toggle', {
+        method: 'POST',
+        body: { provider_id: providerId, enabled },
+      });
+      if (!receipt || receipt.provider_id !== providerId || receipt.enabled !== enabled) {
+        throw new Error('Invalid setup queue preference receipt');
+      }
+      if (disposed) return false;
+      if (enabled) disabledIds.delete(providerId);
+      else {
+        disabledIds.add(providerId);
+        selectedIds.delete(providerId);
+      }
+      return true;
+    } catch (err) {
+      if (!disposed) {
+        ctx.ui?.toast?.(say('没有确认保存。请刷新状态后重试。', 'Save was not confirmed. Refresh the status before trying again.'));
+      }
+      return false;
+    } finally {
+      pendingProvider = null;
+      const refresh = refreshAfterToggle;
+      refreshAfterToggle = false;
+      if (!disposed) {
+        render();
+        if (refresh && dialog.open) void refreshFromHost();
+      }
+    }
   }
 
   function openManualFallback(providerId, url) {
@@ -542,7 +609,7 @@ export function mountCapabilityCenter(ctx) {
     const id = String(payload.provider_id || '').trim();
     if (!id) return;
     authRequiredIds.add(id);
-    selectedIds.add(id);
+    if (!disabledIds.has(id)) selectedIds.add(id);
     authStatuses[id] = {
       ...(authStatuses[id] || {}),
       state: 'AUTH_REQUIRED',
@@ -598,7 +665,7 @@ export function mountCapabilityCenter(ctx) {
     const selectBtn = event.target.closest('[data-cap-select]');
     if (selectBtn) {
       const id = selectBtn.dataset.capSelect;
-      if (disabledIds.has(id)) return;
+      if (disabledIds.has(id) || !allEntriesMap().get(id)?.enabled) return;
       if (selectedIds.has(id)) selectedIds.delete(id);
       else selectedIds.add(id);
       render();
@@ -610,7 +677,7 @@ export function mountCapabilityCenter(ctx) {
       const fromId = swapBtn.dataset.from;
       const altId = swapBtn.dataset.capSwapAlt;
       if (fromId) selectedIds.delete(fromId);
-      if (altId && !disabledIds.has(altId)) {
+      if (altId && !disabledIds.has(altId) && allEntriesMap().get(altId)?.enabled) {
         selectedIds.add(altId);
         const altEntry = DEFAULT_CAPABILITY_CATALOG.find(d => d.id === altId);
         if (altEntry && altEntry.preset !== 'both' && altEntry.preset !== preset) {
@@ -682,7 +749,7 @@ export function mountCapabilityCenter(ctx) {
 
   function selectAllEnabled() {
     for (const item of currentCatalog()) {
-      if (item.enabled) selectedIds.add(item.id);
+      if (item.enabled && !disabledIds.has(item.id)) selectedIds.add(item.id);
     }
     render();
   }
@@ -702,7 +769,7 @@ export function mountCapabilityCenter(ctx) {
       render();
     },
     selectProvider(id) {
-      if (disabledIds.has(id)) return false;
+      if (disabledIds.has(id) || !allEntriesMap().get(id)?.enabled) return false;
       selectedIds.add(id);
       render();
       return true;
@@ -720,7 +787,8 @@ export function mountCapabilityCenter(ctx) {
     },
     snapshot() {
       const entries = currentCatalog();
-      const queue = buildAuthQueue(allEntriesMap(), selectedIds, authRequiredIds, authStatuses, disabledIds);
+      const queue = buildAuthQueue(allEntriesMap(), selectedIds, authRequiredIds, authStatuses, new Set())
+        .map(item => ({ ...item, queue_paused: disabledIds.has(item.id) }));
       return {
         preset,
         section: 'capabilities',

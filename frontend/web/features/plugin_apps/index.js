@@ -72,6 +72,7 @@ export {
   countRenderedSpinners,
   createMcpAppBridge,
   createPluginActivityBridge,
+  ensureStylesheet as ensurePluginAppsStylesheet,
   generateBridgeToken,
   isTerminalPluginUiStatus,
   mapPluginStatusToUiStatus,
@@ -114,9 +115,30 @@ export default {
     const mountApp = (options = {}) => {
       if (disposed) return null;
       const targetHost = options.host || ctx?.slots?.pluginApps || ctx?.root;
+      const baseCtx = options.ctx || ctx;
+      const initialToolInput = options.initialToolInput !== undefined ? options.initialToolInput : options.toolInput;
+      const initialToolResult = options.initialToolResult !== undefined ? options.initialToolResult : options.toolResult;
+      const interactionReceipts = Array.isArray(options.interactionReceipts) ? options.interactionReceipts : undefined;
+      const chatAppReceipt = options.chatAppReceipt ?? options.scope?.chat_app_receipt ?? null;
+      const messageId = options.messageId ?? options.scope?.message_id ?? null;
+      const scopedCtx = (initialToolInput !== undefined || initialToolResult !== undefined || interactionReceipts || chatAppReceipt || messageId != null)
+        ? {
+            ...baseCtx,
+            ...(initialToolInput !== undefined ? { initialToolInput } : {}),
+            ...(initialToolResult !== undefined ? { initialToolResult } : {}),
+            ...(interactionReceipts ? { interactionReceipts } : {}),
+            mcpAppScope: {
+              ...(baseCtx?.mcpAppScope || {}),
+              ...(messageId != null ? { message_id: String(messageId) } : {}),
+              ...(chatAppReceipt ? { chat_app_receipt: String(chatAppReceipt) } : {}),
+            },
+          }
+        : baseCtx;
       const instance = mountPluginAppContainer(targetHost, {
         ...options,
-        ctx,
+        ...(initialToolInput !== undefined ? { toolInput: initialToolInput } : {}),
+        ...(initialToolResult !== undefined ? { toolResult: initialToolResult } : {}),
+        ctx: scopedCtx,
         activityBridge,
       });
       activeContainers.add(instance);

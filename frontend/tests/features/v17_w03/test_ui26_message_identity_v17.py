@@ -31,7 +31,8 @@ class FakeSessionDB:
                 content TEXT,
                 display_metadata TEXT,
                 display_kind TEXT DEFAULT '',
-                active INTEGER NOT NULL DEFAULT 1
+                active INTEGER NOT NULL DEFAULT 1,
+                compacted INTEGER NOT NULL DEFAULT 0
             )
             """
         )

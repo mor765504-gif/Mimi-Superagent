@@ -9,6 +9,7 @@ import { mountFirstRunOnboarding } from '../features/commercial/feature.js';
 import { mountMotionSystem } from '../shared/ui/motion.js';
 import { mapUserError, sanitizeUserText, language, PRODUCT_NOTICES, isAppStoreChannel } from '../shared/i18n.js';
 import pluginAppsFeature from '../features/plugin_apps/index.js';
+import { mountPaymentSandbox } from '../features/payment_sandbox/feature.js';
 import { resolveIcon } from '../shared/icons/resolve.js';
 import { renderActivityGroup } from '../shared/activity/index.js';
 import { renderImage, renderMediaList, renderGallery, bindMediaInteractions } from '../shared/genui/media/index.js';
@@ -91,7 +92,7 @@ try {
   const runtime = createRuntime({ http, root, auth: freeze(context.auth), fixture: context.fixture === true, entries:featureEntries, hostFeatures:context.features || [], genuiFlags:context.genui_flags,
     onAuthRetired(){document.querySelector('#menu')?.replaceChildren();showRecovery('auth');},
     ui: { toast, openServicePicker: () => openServicePicker(), activityRenderer: { renderActivityGroup, resolveIcon }, genuiLeaves, refresh() { for (const name of ['renderList', 'renderHead', 'renderThread', 'renderPanel']) runtime.ctx.prototype.call(name); } } });
-  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, offFollowup = () => {}, offOnboarding = () => {}, onServicePickerClick = () => {}, stopPluginApps = null, capabilityCenter = null, servicePicker = null, browserHandoff = null;
+  let stopped = false, stopEnterprise = () => {}, stopSurface = () => {}, offScope = () => {}, offHandoffDemand = () => {}, offFollowup = () => {}, offOnboarding = () => {}, offBrowserReceipt = () => {}, onServicePickerClick = () => {}, stopPluginApps = null, paymentSandbox = null, capabilityCenter = null, servicePicker = null, browserHandoff = null;
   offFollowup = runtime.ctx.on('mimi:evidence-followup', detail => {
     if (stopped || !detail) return;
     const hint = typeof detail.prompt_hint === 'string' && detail.prompt_hint.trim()
@@ -104,8 +105,8 @@ try {
       inputEl.focus?.();
     }
   });
-  addEventListener('pagehide', () => { stopped = true; offScope(); offHandoffDemand(); offFollowup(); offOnboarding(); document.removeEventListener('click', onServicePickerClick); stopPluginApps?.(); capabilityCenter?.dispose?.(); servicePicker?.dispose?.(); browserHandoff?.dispose?.(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
-  runtime.ctx.on('auth:retired',()=>{stopped=true;offScope();offHandoffDemand();offFollowup();offOnboarding();document.removeEventListener('click', onServicePickerClick);stopPluginApps?.();capabilityCenter?.dispose?.();servicePicker?.dispose?.();browserHandoff?.dispose?.();stopEnterprise();stopSurface();});
+  addEventListener('pagehide', () => { stopped = true; offScope(); offHandoffDemand(); offFollowup(); offOnboarding(); offBrowserReceipt(); document.removeEventListener('click', onServicePickerClick); stopPluginApps?.(); paymentSandbox?.dispose?.(); capabilityCenter?.dispose?.(); servicePicker?.dispose?.(); browserHandoff?.dispose?.(); try { stopEnterprise(); } finally { try { runtime.dispose(); } finally { stopSurface(); } } }, { once: true });
+  runtime.ctx.on('auth:retired',()=>{stopped=true;offScope();offHandoffDemand();offFollowup();offOnboarding();offBrowserReceipt();document.removeEventListener('click', onServicePickerClick);stopPluginApps?.();paymentSandbox?.dispose?.();capabilityCenter?.dispose?.();servicePicker?.dispose?.();browserHandoff?.dispose?.();stopEnterprise();stopSurface();});
   runtime.ctx.on('auth:stale',()=>{
     let bar=document.querySelector('#authority-stale');if(bar)return;
     bar=document.createElement('div');bar.id='authority-stale';bar.className='authority-stale';bar.setAttribute('role','alert');
@@ -169,6 +170,22 @@ try {
     on: runtime.ctx.on,
     emit: runtime.ctx.emit,
     identity: context.auth,
+    slots: {
+      pluginApps: root.querySelector('#thread') || root,
+      pluginActivities: runtime.ctx.slots?.['p-body'] || null,
+    },
+  });
+  paymentSandbox = mountPaymentSandbox({
+    root,
+    doc: document,
+    http,
+    on: runtime.ctx.on,
+    emit: runtime.ctx.emit,
+  });
+  offBrowserReceipt = runtime.ctx.on('browser:action-receipt', () => {
+    if (stopped || demand === 'browser_runtime') return;
+    runtime.ctx.prototype?.call?.('openPanel');
+    void open('browser_runtime');
   });
   let browserHandoffPromise = null;
   const pendingHandoffs = [];

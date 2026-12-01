@@ -843,6 +843,7 @@ DISTRIBUTION_FILES = (INVOCATION_FILES + STUDENT_FILES + FOUNDATION_CORE_FILES +
     'engineering/parallel_control/endurance_harness.py',
     # VNext18 FINAL: site favicon resolution, migration routing/importers, MCP audit/ext-apps & narrow Android agent.
     'adapters/search_evidence/site_icons.py',
+    'deploy/mimi_cli/maps_routing.py',
     'adapters/personal_migration/conversation_parsers.py',
     'adapters/personal_migration/destination_router.py',
     'adapters/personal_migration/hermes_importers.py',

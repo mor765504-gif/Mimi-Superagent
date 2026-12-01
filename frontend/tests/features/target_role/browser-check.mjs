@@ -4,7 +4,7 @@ import {spawn} from 'node:child_process';
 import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:net';
-const evidenceRoot='tests/features/target_role/evidence';await mkdir(evidenceRoot,{recursive:true});
+const evidenceRoot=process.env.UI26_BROWSER_EVIDENCE||'tests/features/target_role/evidence';await mkdir(evidenceRoot,{recursive:true});
 const out=await mkdtemp(evidenceRoot+'/host-');console.log('Evidence: '+out);
 const processes=[],checks=[],exceptions=[];let ws;
 function stopCheck(){if(existsSync(homedir()+'/.control-plane/failover/STOP_REQUESTED'))throw Error('STOP_REQUESTED');}
@@ -42,8 +42,30 @@ try{
     if(!await evaluate("!document.querySelector('#mimi-overview').open && !document.querySelector('#app').inert"))throw Error('Overview did not release workspace');
   }
 
- await check('actual default feature mounts in native shell',`window.ui26.mounted.includes('target_role') && window.ui26.failed.length===0 && !!document.querySelector('#mimi-body')`);
+ const preview=process.env.MIMI_READONLY_CHAT_PREVIEW==='1';
+ await check('actual default feature mounts in native shell',preview
+  ? `window.ui26?.ready===true && window.ui26.mounted.includes('target_role') && !!document.querySelector('#thread')`
+  : `window.ui26?.mounted.includes('target_role') && window.ui26.failed.length===0 && !!document.querySelector('#mimi-body')`);
  await check('native history uses authoritative message IDs',`document.querySelector('[data-message-id="32"]')?.textContent.includes('全文')`);
+ if(preview){
+  const readCount=()=>evaluate("fetch('/api/features/target_role/test-read-only-preview-stats').then(r=>r.json()).then(x=>x.requests)");
+  await check('model text naming a preview never enables one',`document.querySelector('[data-message-id="32"]').textContent.includes('model-text-only') && !document.querySelector('[data-chat-app-preview]')`);
+  assert.equal(await readCount(),0);
+  await evaluate(`document.querySelector('[data-act="mention-menu"]').click();true`);
+  await check('normal composer selects an authorized local seat',`!!document.querySelector('#menu [data-id="seat-b"]')`);
+  await evaluate(`document.querySelector('#menu [data-id="seat-b"]').click();document.querySelector('#input').value='Open local read-only app';document.querySelector('#composer').requestSubmit();true`);
+  await check('new chat turn exposes a preview after automatic native history readback, before reload',`!!document.querySelector('[data-message-id="34"] [data-chat-app-preview] button') && !document.querySelector('[data-chat-app-frame]')`);
+  assert.equal(await readCount(),1);
+  await evaluate(`document.querySelector('[data-message-id="34"] [data-chat-app-preview] button').click()`);
+  await check('actual click opens scriptless isolated resource from real stdio MCP',`(()=>{const f=document.querySelector('[data-chat-app-frame]');return !!f&&f.getAttribute('sandbox')===''&&f.srcdoc.includes('Rendered local MCP result')})()`);
+  assert.equal(await readCount(),2);
+  await delay(4700);  // Allow the unrelated isolated-harness route warning to expire naturally.
+  await screenshot('read-only-chat-app.png');
+  await cdp('Page.reload');await delay(100);
+  await check('chat reload restores button but does not re-read or rerun MCP',`!!document.querySelector('[data-message-id="34"] [data-chat-app-preview] button') && !document.querySelector('[data-chat-app-frame]')`);
+  assert.equal(await readCount(),2);
+ }else{
+
  await evaluate(`document.querySelector('[data-act="mention-menu"]').click();true`);await delay(80);
  await check('same-name menu retains two distinct stable IDs',`document.querySelector('#menu [data-id="seat-a"]')?.textContent.includes('同名') && document.querySelector('#menu [data-id="seat-b"]')?.textContent.includes('同名')`);
  await evaluate(`document.querySelector('#menu [data-id="seat-b"]').click();document.querySelector('#input').value='browser target test';document.querySelector('#composer').requestSubmit();true`);
@@ -67,8 +89,9 @@ try{
  await check('empty native session list keeps creation visible',`window.ui26?.ready===true && document.querySelector('[data-chat-toolbar]')?.textContent.includes('请创建或选择会话') && !!document.querySelector('[data-act="chat:new"]')`);
  await evaluate(`document.querySelector('[data-act="chat:new"]').click();true`);
  await check('new-session action binds actual returned native ID',`document.querySelector('#ident small')?.textContent.includes('snew') && !document.querySelector('#thread').textContent.includes('导师')`);
+ }
  assert.deepEqual(exceptions,[]);checks.push({name:'no uncaught browser exceptions',status:'PASS'});
  await diagnostic();
- await writeFile(out+'/browser.json',JSON.stringify({status:'PASS',stage:'actual_I0_host_browser_with_Hermes_fixture_and_real_P1',checks,exceptions},null,2));console.log(JSON.stringify(checks,null,2));
+ await writeFile(out+'/browser.json',JSON.stringify({status:'PASS',stage:preview?'normal_chat_browser_to_real_local_MCP_passive_readback':'actual_I0_host_browser_with_Hermes_fixture_and_real_P1',checks,exceptions},null,2));console.log(JSON.stringify(checks,null,2));
 }catch(error){if(diagnostic)await diagnostic().catch(console.error);await writeFile(out+'/browser.json',JSON.stringify({status:'FAIL',checks,exceptions,error:error.stack},null,2));console.error(error);process.exitCode=1;}
 finally{ws?.close();for(const p of processes.reverse()){if(p.exitCode===null && p.signalCode===null && p.pid){const ended=new Promise(r=>p.once('exit',r));p.kill('SIGTERM');await Promise.race([ended,delay(4000)]);if(p.exitCode===null && p.signalCode===null){p.kill('SIGKILL');await ended;}}}if(hostLog)await writeFile(out+'/browser-host.log',hostLog.log());if(chromeLog)await writeFile(out+'/browser-chrome.log',chromeLog.log());}

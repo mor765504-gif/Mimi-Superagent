@@ -17,8 +17,10 @@ import {
   mapFinanceResult,
   mapMetricsCostResult,
   mapGithubResult,
+  mapMapRouteResult,
   mapToolResultToTemplate,
 } from './mappers.js';
+import { renderMapRouteBlock, projectMapRoutePlainText } from './map-route.js';
 
 export {
   TEMPLATE_IDS,
@@ -33,6 +35,7 @@ export {
   mapFinanceResult,
   mapMetricsCostResult,
   mapGithubResult,
+  mapMapRouteResult,
   mapToolResultToTemplate,
 };
 
@@ -1142,6 +1145,9 @@ export function renderToolTemplate(props = {}, ctx = {}) {
   }
 
   const d = model.data || {};
+  if (model.canonicalTemplate === 'map_route') {
+    return renderMapRouteBlock(d, ctx);
+  }
   const tone = normalizeStatusTone(model.status);
   const glyph = GLYPHS[model.canonicalTemplate] || GLYPHS.compute_table;
   const asOf = rawOptionalString(props?.as_of) || rawOptionalString(d.as_of);
@@ -1410,6 +1416,9 @@ export function toPlainText(props = {}, ctx = {}) {
       }
       break;
     }
+
+    case 'map_route':
+      return projectMapRoutePlainText(d, ctx);
 
     default:
       break;

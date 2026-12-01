@@ -572,6 +572,7 @@ export class ChatSession {
         run_id: old?.run_id ?? link?.run_id,
         origin_session_id: old?.origin_session_id ?? link?.origin_session_id ?? sid,
         status: old?.status || link?.run_status || 'unknown',
+        chat_app_preview: row.chat_app_preview === true,
         branch_id: rowBranch,
         parent_message_id: rowParent,
         edited_from_id: rowEditedFrom,

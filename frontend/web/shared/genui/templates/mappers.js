@@ -9,6 +9,7 @@ export const TEMPLATE_IDS = Object.freeze([
   'finance_metrics',
   'compute_table',
   'github_check_summary',
+  'map_route',
 ]);
 
 export const TEMPLATE_METADATA = Object.freeze({
@@ -112,6 +113,17 @@ export const TEMPLATE_METADATA = Object.freeze({
       'read_file',
     ]),
   }),
+  map_route: Object.freeze({
+    id: 'map_route',
+    family: 'workspace_records',
+    label_zh: '地图与路线',
+    label_en: 'Maps & Route',
+    tools: Object.freeze([
+      'map_route',
+      'tencent_maps',
+      'google_maps',
+    ]),
+  }),
 });
 
 const TEMPLATE_ALIASES = Object.freeze({
@@ -172,6 +184,10 @@ const TEMPLATE_ALIASES = Object.freeze({
   search_repositories: 'github_check_summary',
   read_repository: 'github_check_summary',
   read_file: 'github_check_summary',
+
+  map_route: 'map_route',
+  tencent_maps: 'map_route',
+  google_maps: 'map_route',
 });
 
 // Explicitly unwired external providers: NEVER claim support or fabricate values.
@@ -182,7 +198,6 @@ const UNWIRED_PROVIDER_TOOLS = new Set([
   'openweather',
   'map',
   'maps',
-  'google_maps',
   'apple_maps',
   'amap',
   'baidu_map',
@@ -1611,6 +1626,34 @@ export function mapGithubResult(toolName, rawResult) {
   };
 }
 
+export function mapMapRouteResult(toolName, result) {
+  const env = normalizeEnvelope(toolName, result);
+  const d = env.raw_data && isPlainObject(env.raw_data) ? env.raw_data : {};
+  const routedProvider = rawOptionalString(d.routed_provider || d.provider) || (
+    String(toolName || '').trim().toLowerCase() === 'tencent_maps' ? 'tencent_maps'
+      : (String(toolName || '').trim().toLowerCase() === 'google_maps' ? 'google_maps' : 'tencent_maps')
+  );
+  const authState = rawOptionalString(d.auth_state || d.status) || 'WAIT_AUTH';
+  const title = rawOptionalString(d.destination)
+    ? `${routedProvider === 'google_maps' ? 'Google Maps' : '腾讯地图'} · ${d.destination}`
+    : (routedProvider === 'google_maps' ? 'Google Maps' : '腾讯地图');
+  return {
+    template: 'map_route',
+    title,
+    status: authState.toLowerCase(),
+    tool: env.tool || routedProvider,
+    as_of: env.as_of || rawOptionalString(d.fetched_at),
+    error: env.error || rawOptionalString(d.error_code),
+    data: {
+      ...d,
+      __normalized: 'map_route',
+      routed_provider: routedProvider,
+      auth_state: authState,
+    },
+    actions: [],
+  };
+}
+
 /* ==========================================================================
  * Unified Dispatcher: `mapToolResultToTemplate(toolName, result)`
  * ========================================================================== */
@@ -1621,6 +1664,7 @@ function detectTemplateFromShape(result) {
   if (obj.version === 'c-f/1.0' || ('outcome' in obj && 'payload' in obj)) return 'finance_metrics';
   const d = isPlainObject(obj.data) ? obj.data : obj;
   if (!isPlainObject(d)) return null;
+  if (d.routed_provider === 'tencent_maps' || d.routed_provider === 'google_maps') return 'map_route';
   if ('commitments' in d || 'day_plans' in d || ('drift' in d && 'recovery' in d)) return 'schedule_itinerary';
   if (('overdue' in d && 'today' in d && 'undated' in d) || ('applied' in d && 'task' in d)) return 'task_board';
   if (('mail' in d && 'drive' in d) || Array.isArray(d.threads) || (Array.isArray(d.items) && 'unavailable_count' in d)) return 'inbox_digest';
@@ -1656,6 +1700,8 @@ export function mapToolResultToTemplate(toolName, result) {
       return mapMetricsCostResult(toolName, result);
     case 'github_check_summary':
       return mapGithubResult(toolName, result);
+    case 'map_route':
+      return mapMapRouteResult(toolName, result);
     default:
       return null;
   }

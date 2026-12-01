@@ -131,6 +131,7 @@ test('W09 SEAM-04 Capability Center lifecycle: zero startup fetches, on-demand o
       httpCalls.push({ path, opts });
       if (path.startsWith('/api/features/capabilities/catalog')) {
         return {
+          disabled_provider_ids: [],
           entries: buildCapabilityCatalog(path.includes('preset=global') ? 'global' : 'cn', {
             runtimeVerifications: { wecom: true, tencent_docs: false },
             authStatuses: { wecom: { state: 'AUTHORIZED', receipt_ref: 'wecom-1' } },
@@ -143,6 +144,7 @@ test('W09 SEAM-04 Capability Center lifecycle: zero startup fetches, on-demand o
       if (path === '/api/features/capabilities/auth/revoke') {
         return { connection: { state: 'REVOKED', receipt_ref: 'wecom-1' } };
       }
+      if (path.endsWith('/toggle')) return opts.body;
       return {};
     },
   };
@@ -179,9 +181,173 @@ test('W09 SEAM-04 Capability Center lifecycle: zero startup fetches, on-demand o
     assert.equal(wecomAfterRevoke.availability, 'AUTH_REQUIRED');
     assert.equal(wecomAfterRevoke.connection.receipt_ref, 'wecom-1');
 
-    // Disable immediately marks provider DISABLED
+    // The acknowledged preference does not claim to disable runtime access.
     await center.toggleProviderEnabled('tencent_docs');
-    assert.equal(center.snapshot().entries.find(e => e.id === 'tencent_docs').availability, 'DISABLED');
+    assert.deepEqual(center.snapshot().disabled, ['tencent_docs']);
+    assert.equal(center.snapshot().entries.find(e => e.id === 'tencent_docs').availability, 'READY');
+  } finally {
+    center.dispose();
+  }
+});
+
+test('Capability Center clears stale disabledIds when later catalog refresh fails and keeps Core disconnect honest as DISABLED', async () => {
+  const { root, doc } = createMinimalModalDom();
+  const toasts = [];
+  let catalogFails = false;
+  let revokeMode = 'core_endpoint';
+  const center = mountCapabilityCenter({
+    root,
+    ui: { toast: message => toasts.push(message) },
+    dispatch: async (_action, payload) => {
+      if (payload?.operation === 'disconnect') {
+        return {
+          status: 'PASS',
+          operation: 'disconnect',
+          third_party_authorization_revoked: false,
+          current: {
+            enabled: false,
+            configured: true,
+            authorized: true,
+            full_ready: false,
+            reason: 'binding_disabled',
+            binding_target: 'library:1',
+          },
+        };
+      }
+      return {};
+    },
+    http: async (path, opts) => {
+      if (path.startsWith('/api/features/capabilities/catalog')) {
+        if (catalogFails) {
+          const err = new Error('catalog unavailable');
+          err.status = 500;
+          throw err;
+        }
+        return {
+          disabled_provider_ids: ['wecom'],
+          entries: buildCapabilityCatalog(path.includes('preset=global') ? 'global' : 'cn', {
+            runtimeVerifications: { wecom: true, zotero: true },
+            authStatuses: {
+              wecom: { state: 'AUTHORIZED', receipt_ref: 'wecom-1' },
+              zotero: { state: 'AUTHORIZED', receipt_ref: 'library:1' },
+            },
+          }),
+        };
+      }
+      if (path === '/api/features/capabilities/auth/revoke') {
+        if (revokeMode === 'core_endpoint') {
+          return {
+            status: 'PASS',
+            operation: 'disconnect',
+            third_party_authorization_revoked: false,
+            connection: {
+              provider_id: opts.body.provider_id,
+              state: 'DISABLED',
+              receipt_ref: 'library:1',
+              reason: 'binding_disabled',
+            },
+          };
+        }
+        const err = new Error('not implemented');
+        err.status = 501;
+        throw err;
+      }
+      return {};
+    },
+  });
+  try {
+    center.open('cn');
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(center.snapshot().disabled, ['wecom']);
+
+    // Queue pause must not flip data-connection-state to DISABLED on auth queue rows.
+    center.enqueueAuthRequired({ provider_id: 'wecom', reason: 'AUTH_REQUIRED' });
+    const dialog = doc.body.children.find(n => n.id === 'mimi-capability-center');
+    assert.match(dialog.innerHTML, /data-cap-card="wecom"[^>]*data-connection-state="AUTH_REQUIRED"/);
+    assert.match(dialog.innerHTML, /data-cap-queue-row="wecom"[^>]*data-connection-state="AUTH_REQUIRED"[^>]*data-queue-paused="true"/);
+
+    // Core disconnect via auth/revoke endpoint projects DISABLED (never REVOKED) when third_party_authorization_revoked === false
+    center.selectProvider('zotero');
+    await center.revokeProvider('zotero');
+    assert.equal(center.snapshot().entries.find(e => e.id === 'zotero').connection.state, 'DISABLED');
+    assert.equal(toasts.some(t => /Authorization revoked|已标记撤权/.test(t)), false);
+    assert.equal(toasts.some(t => /Binding disabled|已停用此绑定/.test(t)), true);
+
+    // Core disconnect fallback (501 -> dispatch disconnect) also projects DISABLED (never REVOKED)
+    toasts.length = 0;
+    revokeMode = 'fallback_501';
+    center.setHostState({ statuses: { zotero: { state: 'AUTHORIZED', receipt_ref: 'library:1' } } });
+    await center.revokeProvider('zotero');
+    assert.equal(center.snapshot().entries.find(e => e.id === 'zotero').connection.state, 'DISABLED');
+    assert.equal(center.snapshot().entries.find(e => e.id === 'zotero').connection.receipt_ref, 'library:1');
+    assert.equal(toasts.some(t => /Authorization revoked|已标记撤权/.test(t)), false);
+    assert.equal(toasts.some(t => /Binding disabled|已停用此绑定/.test(t)), true);
+
+    // Failed later catalog refresh (!queuePrefsAvailable) clears stale disabledIds
+    catalogFails = true;
+    center.close();
+    center.open('global');
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(center.snapshot().disabled, []);
+  } finally {
+    center.dispose();
+  }
+});
+
+test('Capability Center only updates the setup-queue preference on committed host readback', async () => {
+  const { root, doc } = createMinimalModalDom();
+  const toasts = [];
+  let disabled = ['zotero'];
+  let save = 'malformed';
+  const center = mountCapabilityCenter({
+    root,
+    ui: { toast: message => toasts.push(message) },
+    http: async (path, opts) => {
+      if (path.includes('/catalog?')) return {
+        entries: buildCapabilityCatalog(path.includes('global') ? 'global' : 'cn'),
+        disabled_provider_ids: [...disabled],
+      };
+      if (path.endsWith('/toggle')) {
+        if (save === 'malformed') return { enabled: true };
+        if (save === 'denied') throw new Error('denied');
+        const { provider_id, enabled } = opts.body;
+        disabled = enabled ? [] : [provider_id];
+        return { provider_id, enabled };
+      }
+      return {};
+    },
+  });
+  try {
+    center.open('cn');
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(center.snapshot().disabled, ['zotero']);
+    assert.equal(center.snapshot().entries.find(x => x.id === 'zotero').availability, 'UNVERIFIED');
+    assert.equal(center.selectProvider('zotero'), false);
+    assert.match(doc.body.children.find(x => x.tagName === 'DIALOG').innerHTML, /不会撤销授权/);
+    await center.toggleProviderEnabled('zotero');
+    assert.deepEqual(center.snapshot().disabled, ['zotero']);
+    assert.ok(toasts.length > 0);
+    save = 'committed';
+    await center.toggleProviderEnabled('zotero');
+    assert.deepEqual(center.snapshot().disabled, []);
+    assert.equal(center.selectProvider('zotero'), true);
+    save = 'denied';
+    await center.toggleProviderEnabled('zotero');
+    assert.deepEqual(center.snapshot().disabled, []);
+    assert.equal(center.snapshot().selected.includes('zotero'), true);
+    disabled = ['zotero'];
+    center.close();
+    center.open('global');
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(center.snapshot().disabled, ['zotero']);
+    assert.equal(center.snapshot().selected.includes('zotero'), false);
+    // Another window restores the default; explicit host readback clears stale state.
+    disabled = [];
+    center.close();
+    center.open('cn');
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(center.snapshot().disabled, []);
+    assert.equal(center.selectProvider('zotero'), true);
   } finally {
     center.dispose();
   }

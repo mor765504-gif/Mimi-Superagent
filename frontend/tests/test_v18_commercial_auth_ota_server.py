@@ -405,6 +405,7 @@ class V18ServerIntegrationTests(unittest.TestCase):
     def test_unauthenticated_fail_closed_and_public_provider_readiness(self) -> None:
         protected = [
             ("GET", "/api/features/commercial/overview", None),
+            ("GET", "/api/features/commercial/summary", None),
             ("POST", "/api/features/commercial/onboarding", {"service_mode": "byok"}),
             ("POST", "/api/features/commercial/pure", {"action": "enable"}),
             ("POST", "/api/features/commercial/redeem", {"code": "X"}),
@@ -964,6 +965,89 @@ class V18ServerIntegrationTests(unittest.TestCase):
             conn = lazy_app.services.get("billing_conn")
             if conn is not None:
                 conn.close()
+
+    def test_commercial_summary_200_pure_install_restart_and_privacy_settings_persistence(self) -> None:
+        from deploy.mimi_cli.official_services import OfficialServicesConfigStore
+
+        opener_a, _ = self._login_user(sub="summary-user", name="Sum", email="sum@example.com")
+
+        # GET /api/features/commercial/summary returns HTTP 200 (not 500)
+        st, summary = self._request("GET", "/api/features/commercial/summary", opener=opener_a)
+        self.assertEqual(st, 200, summary)
+        self.assertEqual(summary["surface"], "model_settings_balance")
+        self.assertIn("balance", summary)
+        self.assertIn("paid_balance_micro", summary["balance"])
+        self.assertFalse(summary["pure"]["installed"])
+        self.assertFalse(summary["pure"]["enabled"])
+        self.assertFalse(summary["pure"]["pure_enabled"])
+        self.assertIn("effective_flags", summary["official_services"])
+
+        # Install -> Disable -> Enable -> Cold Restart -> Uninstall -> Cold Restart
+        st, inst = self._request("POST", "/api/features/commercial/pure", {"action": "install", "enable_immediately": False}, opener=opener_a)
+        self.assertEqual(st, 200, inst)
+        self.assertTrue(inst["pure"]["installed"])
+        self.assertFalse(inst["pure"]["enabled"])
+        self.assertFalse(inst["pure"]["pure_enabled"])
+
+        st, en = self._request("POST", "/api/features/commercial/pure", {"action": "enable"}, opener=opener_a)
+        self.assertEqual(st, 200, en)
+        self.assertTrue(en["pure"]["installed"])
+        self.assertTrue(en["pure"]["enabled"])
+        self.assertTrue(en["pure"]["pure_enabled"])
+
+        st, sum_en = self._request("GET", "/api/features/commercial/summary", opener=opener_a)
+        self.assertEqual(st, 200, sum_en)
+        self.assertTrue(sum_en["pure"]["installed"])
+        self.assertTrue(sum_en["pure"]["pure_enabled"])
+        self.assertFalse(sum_en["official_services"]["effective_flags"]["commercial_recommendations"])
+
+        cold_store = OfficialServicesConfigStore(self.state_root)
+        cold_snap = cold_store.get_state_snapshot()
+        self.assertTrue(cold_snap["pure_mode"]["installed"])
+        self.assertTrue(cold_snap["pure_mode"]["enabled"])
+
+        st, uninst = self._request("POST", "/api/features/commercial/pure", {"action": "uninstall"}, opener=opener_a)
+        self.assertEqual(st, 200, uninst)
+        self.assertFalse(uninst["pure"]["installed"])
+        self.assertFalse(uninst["pure"]["enabled"])
+        self.assertFalse(uninst["pure"]["pure_enabled"])
+
+        cold_store_after = OfficialServicesConfigStore(self.state_root)
+        cold_snap_after = cold_store_after.get_state_snapshot()
+        self.assertFalse(cold_snap_after["pure_mode"]["installed"])
+        self.assertFalse(cold_snap_after["pure_mode"]["enabled"])
+
+        # Preferences PrivacyGatewaySettingsStore lazy construction passes v18_state_root / privacy-settings.json
+        priv_root = self.base / "priv_state"
+        priv_root.mkdir(mode=0o700)
+        from server.app import Request as ServerRequest
+
+        app1 = App(services={"v18_state_root": priv_root})
+        app1.set_auth_provider(lambda _req: {"authenticated": True, "principal": "alice", "profile": "default"})
+        app1.register_features()
+        try:
+            st1, p1 = app1.handle(ServerRequest("PATCH", "/api/features/preferences/privacy", {}, {}, json={"enabled": False, "expected_version": 0}))
+            self.assertEqual(st1, 200, p1)
+            self.assertEqual(p1["version"], 1)
+            self.assertTrue((priv_root / "privacy-settings.json").is_file())
+        finally:
+            if app1.services.get("account_auth"):
+                app1.services["account_auth"].close()
+            if app1.services.get("billing_conn"):
+                app1.services["billing_conn"].close()
+
+        app2 = App(services={"v18_state_root": priv_root})
+        app2.set_auth_provider(lambda _req: {"authenticated": True, "principal": "alice", "profile": "default"})
+        app2.register_features()
+        try:
+            st2, p2 = app2.handle(ServerRequest("GET", "/api/features/preferences/privacy", {}, {}))
+            self.assertEqual(st2, 200, p2)
+            self.assertEqual(p2["version"], 1)
+        finally:
+            if app2.services.get("account_auth"):
+                app2.services["account_auth"].close()
+            if app2.services.get("billing_conn"):
+                app2.services["billing_conn"].close()
 
 
 if __name__ == "__main__":

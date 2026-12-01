@@ -290,6 +290,19 @@ VERTICAL_ACTION_CONTRACTS: dict[str, dict[str, Any]] = {
         },
         "unsupported_actions": (),
     },
+    "tencent_maps": {
+        "provenance": "official_mcp",
+        "is_official": True,
+        "auth_required": True,
+        "manual_fallback_url": "mimi://settings/connections/tencent_maps",
+        "actions": {
+            "search_poi": {"risk_tier": "E0", "auth_required": True, "required": ("keywords",), "optional": ("region", "city", "limit")},
+            "route_plan": {"risk_tier": "E0", "auth_required": True, "required": ("origin", "destination"), "optional": ("mode",)},
+            "geocode": {"risk_tier": "E0", "auth_required": True, "required": ("address",), "optional": ("region",)},
+            "weather_now": {"risk_tier": "E0", "auth_required": True, "required": ("city",), "optional": ()},
+        },
+        "unsupported_actions": (),
+    },
     "google_maps": {
         "provenance": "official_mcp",
         "is_official": True,

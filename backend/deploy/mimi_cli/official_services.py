@@ -237,6 +237,7 @@ class OfficialServicesConfigStore:
             "user_overrides": {k: None for k in DISTRIBUTION_FLAGS},
             "pure_mode": {
                 "enabled": False,
+                "installed": False,
                 "plugin_id": None,
                 "source": None,
                 "updated_at": None,
@@ -273,8 +274,12 @@ class OfficialServicesConfigStore:
                     state["user_overrides"][k] = v
         pure = loaded.get("pure_mode")
         if isinstance(pure, Mapping):
+            enabled_val = bool(pure.get("enabled", False))
+            installed_raw = pure.get("installed")
+            installed_val = bool(installed_raw) if isinstance(installed_raw, bool) else enabled_val
             state["pure_mode"] = {
-                "enabled": bool(pure.get("enabled", False)),
+                "enabled": enabled_val,
+                "installed": installed_val,
                 "plugin_id": pure.get("plugin_id"),
                 "source": pure.get("source"),
                 "updated_at": pure.get("updated_at"),
@@ -370,6 +375,7 @@ class OfficialServicesConfigStore:
                 if self._state["pure_mode"].get("enabled"):
                     self._state["pure_mode"] = {
                         "enabled": False,
+                        "installed": bool(self._state["pure_mode"].get("installed", False)),
                         "plugin_id": self._state["pure_mode"].get("plugin_id"),
                         "source": source.strip(),
                         "updated_at": _utc_now_iso(),
@@ -396,6 +402,29 @@ class OfficialServicesConfigStore:
             self._persist_locked()
             return self.get_state_snapshot()
 
+    def set_pure_installed(
+        self,
+        installed: bool,
+        *,
+        plugin_id: str = "mimi-pure",
+        source: str = "plugin:mimi-pure",
+    ) -> dict[str, Any]:
+        """Persist plugin installation state (`installed: bool`) in official_services.json."""
+        if type(installed) is not bool:
+            raise OfficialServicesError("E_INVALID_FLAG_VALUE", "installed must be bool")
+        with self._lock:
+            prev_enabled = bool(self._state["pure_mode"].get("enabled", False))
+            self._state["pure_mode"] = {
+                "enabled": prev_enabled if installed else False,
+                "installed": installed,
+                "plugin_id": plugin_id,
+                "source": source,
+                "updated_at": _utc_now_iso(),
+            }
+            self._state["last_toggle_source"] = source
+            self._persist_locked()
+            return self.get_state_snapshot()
+
     def set_pure_mode(
         self,
         enabled: bool,
@@ -403,6 +432,7 @@ class OfficialServicesConfigStore:
         plugin_id: str = "mimi-pure",
         source: str = "plugin:mimi-pure",
         restore_recommendations: bool = False,
+        installed: bool | None = None,
     ) -> dict[str, Any]:
         """Formal extension API entry used by Mimi Pure.
 
@@ -412,19 +442,26 @@ class OfficialServicesConfigStore:
         """
         if type(enabled) is not bool:
             raise OfficialServicesError("E_INVALID_FLAG_VALUE", "enabled must be bool")
+        if installed is not None and type(installed) is not bool:
+            raise OfficialServicesError("E_INVALID_FLAG_VALUE", "installed must be bool")
         with self._lock:
             if enabled:
+                next_installed = True if installed is None else installed
                 self._state["user_overrides"]["commercial_recommendations"] = False
                 self._state["user_overrides"]["cloud_referral"] = False
                 self._state["pure_mode"] = {
                     "enabled": True,
+                    "installed": next_installed,
                     "plugin_id": plugin_id,
                     "source": source,
                     "updated_at": _utc_now_iso(),
                 }
             else:
+                prev_installed = bool(self._state["pure_mode"].get("installed", False))
+                next_installed = prev_installed if installed is None else installed
                 self._state["pure_mode"] = {
                     "enabled": False,
+                    "installed": next_installed,
                     "plugin_id": plugin_id,
                     "source": source,
                     "updated_at": _utc_now_iso(),

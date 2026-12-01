@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory(prefix='mtg-',dir='/tmp') as temp:
      raw=self.rfile.read(int(self.headers.get('Content-Length','0')));import io;self.rfile=io.BytesIO(raw);requests.append(dict(path=self.path,body=json.loads(raw)))
     super().do_POST()
   http.RequestHandlerClass=Handler;threading.Thread(target=http.serve_forever,daemon=True).start()
-  chrome=subprocess.Popen([chrome_bin,'--headless=new','--no-first-run','--disable-background-networking','--no-proxy-server','--remote-debugging-port=0','--user-data-dir='+str(root/'chrome'),'about:blank'],stdout=(out/'chrome.log').open('w'),stderr=subprocess.STDOUT)
+  chrome=subprocess.Popen([chrome_bin,'--headless=new','--no-first-run','--disable-background-networking','--no-proxy-server','--password-store=basic','--use-mock-keychain','--remote-debugging-port=0','--user-data-dir='+str(root/'chrome'),'about:blank'],stdout=(out/'chrome.log').open('w'),stderr=subprocess.STDOUT)
   port=wait_devtools(chrome,root/'chrome/DevToolsActivePort');result=subprocess.run(['node',str(here.with_name('join-browser.mjs')),port,str(out),str(http.server_port)],capture_output=True,text=True,timeout=110);(out/'browser.log').write_text(result.stdout+result.stderr);print(result.stdout,end='');print(result.stderr,end='',file=sys.stderr);result.check_returncode();(out/'core-readback.json').write_text(json.dumps(snapshot(),indent=2))
  finally:
   if chrome and chrome.poll() is None:chrome.terminate();chrome.wait(timeout=10)

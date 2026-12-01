@@ -69,7 +69,7 @@ function validateControlValue(node,type,value,X,state,{allowEmptyDraft=false,abs
  }
  throw new Error('Not a local control');
 }
-export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false,authoritative= !onDirty,observe=()=>{},leaves=null,resolveRef=null,catalog=null,emit:emitHook=null,onFlushDraft=null}={}) {
+export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false,authoritative= !onDirty,observe=()=>{},leaves=null,resolveRef=null,catalog=null,emit:emitHook=null,onFlushDraft=null,secretKey=undefined,hostOrders=undefined,trustedHandoff=false}={}) {
   const internal=new WeakMap();let authEpoch=0,authorized=true,eventSeq=0,compileSeq=0,renderRev=0;
   let currentLeaves=leaves?{...leaves}:null;
   let customResolveRef=typeof resolveRef==='function'?resolveRef:null;
@@ -185,7 +185,12 @@ export function createBlockStore({onChange=()=>{},onDirty,localInteraction=false
     m.text=extracted.text;
     const nextBlocks=[];
     const revToken=currentRenderRevision();
-    const compileOpts={leaves:currentLeaves,resolveRef:resolveScopedRef,catalog,refVersion:revToken,emit:emitHook};
+    const compileOpts={
+      leaves:currentLeaves,resolveRef:resolveScopedRef,catalog,refVersion:revToken,emit:emitHook,
+      ...(typeof secretKey==='string'&&secretKey?{secretKey}:{}),
+      ...(hostOrders&&typeof hostOrders==='object'?{hostOrders}:{}),
+      ...(trustedHandoff===true?{trustedHandoff:true}:{}),
+    };
     for(const b of extracted.blocks){
       yield;
       const prior=old.get(b.block_id);

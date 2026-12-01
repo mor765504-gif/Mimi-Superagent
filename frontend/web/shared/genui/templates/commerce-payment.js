@@ -4,6 +4,7 @@
 // and strict sensitive-field redaction (PAN/CVV/PIN/secrets never in model/logs/GenUI state).
 
 import { safeHref, safeMediaUrl } from '../markdown.js';
+import { language } from '../../i18n.js';
 import { parseMarkup, redactSecrets, isSecretKey } from '../plain-projector.js';
 
 export const COMMERCE_PAYMENT_EXTENSION_VERSION = 'mimi-ui-ext/v18-commerce-1';
@@ -43,6 +44,9 @@ export const COMMERCE_PAYMENT_TAGS = freeze({
       quote_expires_at: 's',
       sandbox_mode: 'b',
       status: 's',
+      card_brand: 's',
+      payment_method_last4: 's',
+      supported_brands: 's',
       host_signature: 's',
       signature_alg: 's',
       items: 's',
@@ -63,6 +67,9 @@ export const COMMERCE_PAYMENT_TAGS = freeze({
       pause_observation: 'b',
       mgrs_policy: 's',
       sandbox_mode: 'b',
+      card_brand: 's',
+      payment_method_last4: 's',
+      supported_brands: 's',
       host_signature: 's',
       signature_alg: 's',
     },
@@ -83,6 +90,8 @@ export const COMMERCE_PAYMENT_TAGS = freeze({
       provider_status: ['succeeded', 'refunded', 'cancelled'],
       issued_at: 's',
       sandbox_mode: 'b',
+      card_brand: 's',
+      payment_method_last4: 's',
       host_signature: 's',
       signature_alg: 's',
     },
@@ -138,6 +147,7 @@ const SENSITIVE_PAYMENT_KEY_RE = /^(?:pan|card[_-]?number|cc[_-]?number|cvv2?|cv
 const SAFE_REF_KEYS = new Set([
   'order_ref', 'quote_ref', 'product_ref', 'receipt_ref',
   'credential_ref', 'token_ref', 'hosted_field_session_ref',
+  'payment_method_last4',
 ]);
 const PAN_SEQ_RE = /(?<!\d)(?:\d[ -]?){13,19}(?!\d)/g;
 const CVV_KV_RE = /\b(cvv2?|cvc|pin|pan|card_number|pay_password)\s*[:=]\s*['"]?([A-Za-z0-9*-]{3,24})['"]?/gi;
@@ -524,6 +534,33 @@ export function validateCommercePaymentBlock(block, deps = {}) {
   };
 }
 
+function formatCardBrandLabel(brand) {
+  const b = String(brand || '').trim().toLowerCase();
+  if (b === 'visa') return 'Visa';
+  if (b === 'mastercard') return 'Mastercard';
+  if (b === 'unionpay') return language() === 'en' ? 'UnionPay' : '银联 UnionPay';
+  return String(brand || '').trim();
+}
+
+function formatPaymentMethodDisplay(brand, last4) {
+  const label = formatCardBrandLabel(brand);
+  const digits = String(last4 || '').trim();
+  if (label && digits) return `${label} •••• ${digits}`;
+  if (digits) return `•••• ${digits}`;
+  return label;
+}
+
+function resolveHostOrderForBlock(orderRef, deps) {
+  if (!orderRef || !deps || typeof deps !== 'object') return null;
+  if (deps.hostOrders && typeof deps.hostOrders === 'object' && Object.prototype.hasOwnProperty.call(deps.hostOrders, orderRef)) {
+    return deps.hostOrders[orderRef];
+  }
+  if (typeof deps.resolveRef === 'function') {
+    return deps.resolveRef(orderRef);
+  }
+  return null;
+}
+
 function renderSingleCommerceNode(block, deps = {}) {
   const tag = block.type || block.tag;
   const safe = redactSensitivePaymentFields(block);
@@ -545,25 +582,47 @@ function renderSingleCommerceNode(block, deps = {}) {
     const itemsHtml = items.length
       ? `<ul class="gu-checkout-items">${items.map(it => `<li><span>${esc(it.title || it.sku)}</span> × ${esc(it.quantity)}</li>`).join('')}</ul>`
       : '';
-    return `<section class="gu-commerce-card gu-checkout-summary" data-commerce-tag="CheckoutSummary" data-order-ref="${esc(safe.order_ref)}" data-provider="${esc(safe.provider || '')}" data-sandbox="${safe.sandbox_mode !== false ? 'true' : 'false'}">` +
+    const brandsAttr = Array.isArray(safe.supported_brands) && safe.supported_brands.length
+      ? ` data-supported-brands="${esc(safe.supported_brands.join(','))}"`
+      : '';
+    const methodText = formatPaymentMethodDisplay(safe.card_brand, safe.payment_method_last4);
+    return `<section class="gu-commerce-card gu-checkout-summary" data-commerce-tag="CheckoutSummary" data-order-ref="${esc(safe.order_ref)}" data-provider="${esc(safe.provider || '')}" data-sandbox="${safe.sandbox_mode !== false ? 'true' : 'false'}"${brandsAttr}${safe.card_brand ? ` data-card-brand="${esc(safe.card_brand)}"` : ''}${safe.payment_method_last4 ? ` data-last4="${esc(safe.payment_method_last4)}"` : ''}>` +
       `<header><b>${esc(safe.merchant_name)}</b><span class="gu-checkout-total">${esc(amt)}</span></header>` +
-      `${itemsHtml}<footer class="gu-checkout-meta"><span>订单 ${esc(safe.order_ref)}</span>${safe.quote_expires_at ? `<small>报价有效期 ${esc(safe.quote_expires_at)}</small>` : ''}</footer></section>`;
+      `${itemsHtml}<footer class="gu-checkout-meta"><span>订单 ${esc(safe.order_ref)}</span>${methodText ? `<small>${esc(methodText)}</small>` : ''}${safe.quote_expires_at ? `<small>报价有效期 ${esc(safe.quote_expires_at)}</small>` : ''}</footer></section>`;
   }
 
   if (tag === 'UserTakeoverGate') {
     const amt = formatSandboxAmount(safe.amount_minor, safe.currency);
-    const checkoutUrl = safeHref(safe.checkout_url || '') || '';
-    return `<section class="gu-commerce-card gu-takeover-gate" role="region" aria-label="用户最终支付接管" data-commerce-tag="UserTakeoverGate" data-host-takeover="true" data-pause-agent-observation="true" data-sensitive-input-isolated="true" data-order-ref="${esc(safe.order_ref)}" data-takeover-nonce="${esc(safe.takeover_nonce)}" data-mgrs-policy="E3_G12">` +
-      `<header><b>请本人确认并完成支付</b><span>${esc(amt)}</span></header>` +
-      `<p class="gu-text">商户：${esc(safe.merchant_name || safe.merchant_id || '')} · 渠道：${esc(safe.provider || '')}（输入敏感支付信息期间已暂停 Agent 画面观察）</p>` +
-      `<div class="gu-acts"><button type="button" class="gu-btn primary" data-host-takeover-confirm="true" data-order-ref="${esc(safe.order_ref)}" data-takeover-nonce="${esc(safe.takeover_nonce)}"${checkoutUrl ? ` data-checkout-url="${esc(checkoutUrl)}"` : ''}>本人接管并确认付款</button></div></section>`;
+    const en = language() === 'en';
+    const merchant = safe.merchant_name || safe.merchant_id || '';
+    if (!deps?.trustedHandoff) {
+      // No authenticated payment handoff is mounted. Quote identity is not checkout authority.
+      return `<section class="gu-commerce-card gu-takeover-gate" role="status" data-commerce-tag="UserTakeoverGate" data-takeover-state="unavailable">` +
+        `<header><b>${en ? 'Payment handoff unavailable' : '支付接管暂不可用'}</b><span>${esc(amt)}</span></header>` +
+        `<p class="gu-text">${esc([merchant, safe.provider].filter(Boolean).join(' · '))}</p>` +
+        `<p class="gu-text">${en ? 'This card did not initiate a payment. Do not enter payment information here.' : '此卡片未发起付款，请勿在这里输入支付信息。'}</p></section>`;
+    }
+
+    const brands = Array.isArray(safe.supported_brands) && safe.supported_brands.length
+      ? safe.supported_brands
+      : ['visa', 'mastercard', 'unionpay'];
+    const methodText = formatPaymentMethodDisplay(safe.card_brand, safe.payment_method_last4) ||
+      brands.map(b => formatCardBrandLabel(b)).join(' / ');
+    return `<section class="gu-commerce-card gu-takeover-gate" data-commerce-tag="UserTakeoverGate" data-takeover-state="pending" data-order-ref="${esc(safe.order_ref)}" data-takeover-nonce="${esc(safe.takeover_nonce)}" data-pause-agent-observation="true" data-supported-brands="${esc(brands.join(','))}"${safe.card_brand ? ` data-card-brand="${esc(safe.card_brand)}"` : ''}>` +
+      `<header><b>${en ? 'Sandbox Payment · User Takeover' : '沙盒支付 · 本人接管'}</b><span>${esc(amt)}</span></header>` +
+      `<p class="gu-text">${esc([merchant, safe.provider].filter(Boolean).join(' · '))}</p>` +
+      `<p class="gu-text">${esc(methodText)}</p>` +
+      `<div class="gu-acts"><button type="button" class="gu-btn gu-btn-primary" data-host-takeover-confirm="true" data-order-ref="${esc(safe.order_ref)}" data-takeover-nonce="${esc(safe.takeover_nonce)}" data-pause-agent-observation="true" data-merchant-name="${esc(merchant)}" data-amount-display="${esc(amt)}" data-supported-brands="${esc(brands.join(','))}"${safe.card_brand ? ` data-card-brand="${esc(safe.card_brand)}"` : ''}>${en ? 'Enter Sandbox Card & Pay' : '本人接管并填写沙盒卡支付'}</button></div></section>`;
   }
 
   if (tag === 'PaymentReceipt') {
     const amt = formatSandboxAmount(safe.amount_minor, safe.currency);
-    return `<section class="gu-commerce-card gu-payment-receipt" data-commerce-tag="PaymentReceipt" data-receipt-id="${esc(safe.receipt_id)}" data-order-ref="${esc(safe.order_ref)}" data-effect-id="${esc(safe.effect_id)}" data-provider-status="${esc(safe.provider_status)}">` +
+    const methodDisplay = formatPaymentMethodDisplay(safe.card_brand, safe.payment_method_last4);
+    const brandAttr = safe.card_brand ? ` data-card-brand="${esc(safe.card_brand)}"` : '';
+    const last4Attr = safe.payment_method_last4 ? ` data-last4="${esc(safe.payment_method_last4)}"` : '';
+    return `<section class="gu-commerce-card gu-payment-receipt" data-commerce-tag="PaymentReceipt" data-receipt-id="${esc(safe.receipt_id)}" data-order-ref="${esc(safe.order_ref)}" data-effect-id="${esc(safe.effect_id)}" data-provider-status="${esc(safe.provider_status)}"${brandAttr}${last4Attr}>` +
       `<header><b>支付回执 · ${esc(safe.provider_status)}</b><span>${esc(amt)}</span></header>` +
-      `<dl class="gu-tool-kv"><dt>回执号</dt><dd>${esc(safe.receipt_id)}</dd><dt>订单号</dt><dd>${esc(safe.order_ref)}</dd><dt>幂等凭证</dt><dd>${esc(safe.effect_id)}</dd></dl></section>`;
+      `<dl class="gu-tool-kv"><dt>回执号</dt><dd>${esc(safe.receipt_id)}</dd><dt>订单号</dt><dd>${esc(safe.order_ref)}</dd><dt>幂等凭证</dt><dd>${esc(safe.effect_id)}</dd>${methodDisplay ? `<dt>支付方式</dt><dd>${esc(methodDisplay)}</dd>` : ''}</dl></section>`;
   }
 
   if (tag === 'PriceChangeAlert') {
@@ -592,13 +651,21 @@ function formatSandboxAmount(minor, currency) {
   return `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, '0')} ${code}`;
 }
 
-function projectCommercePlainText(blocks) {
+function projectCommercePlainText(blocks, deps = {}) {
   return blocks.map(b => {
     const tag = b.type || b.tag;
     if (tag === 'ProductCard') return `[商品] ${b.title} · ${b.price} ${b.currency} (${b.merchant})`;
     if (tag === 'CheckoutSummary') return `[结算单] ${b.merchant_name} · ${formatSandboxAmount(b.amount_minor, b.currency)} (order: ${b.order_ref})`;
-    if (tag === 'UserTakeoverGate') return `[待用户接管付款] ${b.order_ref} · ${formatSandboxAmount(b.amount_minor, b.currency)} (MGRS E3/G12)`;
-    if (tag === 'PaymentReceipt') return `[支付回执] ${b.receipt_id} · ${b.provider_status} · ${formatSandboxAmount(b.amount_minor, b.currency)}`;
+    if (tag === 'UserTakeoverGate') {
+      const state = deps?.trustedHandoff
+        ? (language() === 'en' ? 'User payment takeover required' : '沙盒支付 · 等待本人接管')
+        : (language() === 'en' ? 'Payment handoff unavailable' : '支付接管暂不可用');
+      return `[${state}] ${b.order_ref} · ${formatSandboxAmount(b.amount_minor, b.currency)}`;
+    }
+    if (tag === 'PaymentReceipt') {
+      const method = formatPaymentMethodDisplay(b.card_brand, b.payment_method_last4);
+      return `[支付回执] ${b.receipt_id} · ${b.provider_status} · ${formatSandboxAmount(b.amount_minor, b.currency)}${method ? ` · ${method}` : ''}`;
+    }
     if (tag === 'PriceChangeAlert') return `[价格变动提醒] ${b.order_ref}：${formatSandboxAmount(b.previous_amount_minor, b.currency)} -> ${formatSandboxAmount(b.current_amount_minor, b.currency)}`;
     if (tag === 'PaymentUnknownReconcile') return `[支付待对账] ${b.order_ref} · effect=${b.effect_id} (禁止重复扣款)`;
     return '';
@@ -619,14 +686,54 @@ export function renderCommercePaymentBlock(block, deps = {}) {
       blocks: [],
     };
   }
-  const nodes = Array.isArray(validation.blocks) ? validation.blocks : [validation.redacted];
-  const html = `<div class="gu-commerce-wrap" data-commerce-valid="true">${nodes.map(n => renderSingleCommerceNode(n, deps)).join('')}</div>`;
+  const rawNodes = Array.isArray(validation.blocks) ? validation.blocks : [validation.redacted];
+  const nodes = [];
+  for (const node of rawNodes) {
+    const tag = node.type || node.tag;
+    if (safeDeps.trustedHandoff && tag === 'UserTakeoverGate') {
+      const hostOrder = resolveHostOrderForBlock(node.order_ref, safeDeps);
+      if (hostOrder && String(hostOrder.status || '').toUpperCase() === 'SUCCEEDED') {
+        const receiptCandidate = hostOrder.payment_receipt ||
+          (hostOrder.genui_block && (hostOrder.genui_block.type === 'PaymentReceipt' || hostOrder.genui_block.tag === 'PaymentReceipt')
+            ? hostOrder.genui_block
+            : null);
+        if (!receiptCandidate) {
+          return {
+            valid: false,
+            actions_enabled: false,
+            diagnostics: ['payment_receipt_missing_or_unverified'],
+            html: `<div class="gu-err gu-pay-rejected" role="alert" data-commerce-valid="false">支付/商品卡片未通过安全核验：payment_receipt_missing_or_unverified</div>`,
+            plain_text: '支付/商品卡片已拦截：payment_receipt_missing_or_unverified',
+            blocks: [],
+          };
+        }
+        const receiptCheck = validateCommercePaymentBlock(receiptCandidate, safeDeps);
+        if (!receiptCheck.valid) {
+          const diagText = receiptCheck.diagnostics.join('；');
+          return {
+            valid: false,
+            actions_enabled: false,
+            diagnostics: receiptCheck.diagnostics,
+            html: `<div class="gu-err gu-pay-rejected" role="alert" data-commerce-valid="false">支付/商品卡片未通过安全核验：${esc(redactSensitiveText(diagText))}</div>`,
+            plain_text: `支付/商品卡片已拦截：${redactSensitiveText(diagText)}`,
+            blocks: [],
+          };
+        }
+        nodes.push(receiptCheck.redacted);
+        continue;
+      }
+    }
+    nodes.push(node);
+  }
+  const html = `<div class="gu-commerce-wrap" data-commerce-valid="true">${nodes.map(n => renderSingleCommerceNode(n, safeDeps)).join('')}</div>`;
+  const hasUnavailableTakeover = !safeDeps.trustedHandoff && nodes.some(n => (n.type || n.tag) === 'UserTakeoverGate');
   return {
     valid: true,
-    actions_enabled: block?.status === undefined || block.status === 'complete',
+    actions_enabled: !hasUnavailableTakeover &&
+      (block?.status === undefined || block.status === 'complete'),
     diagnostics: [],
     html,
-    plain_text: redactSensitiveText(projectCommercePlainText(nodes)),
+    plain_text: redactSensitiveText(projectCommercePlainText(nodes, safeDeps)),
     blocks: nodes,
   };
 }

@@ -14,6 +14,7 @@ MARK = '# ui26-chat-identity-v1'
 META = 'ui26_chat_identity_v1'
 TREE_META = 'ui26_message_tree_v1'
 MEDIA_META = 'mimi_media_evidence_v1'
+CHAT_APP_META = 'ui26_chat_app_receipts_v1'
 
 
 def _normalize_id(value):
@@ -40,6 +41,7 @@ def bind_turn(agent, *, origin_session_id, run_id, stream_message_id,
     if norm_edited is not None:
         tree_ctx['edited_from_id'] = norm_edited
     agent._ui26_tree_context = tree_ctx or None
+    agent._ui26_chat_app_finalize = None
     agent._ui26_final_message = None
     agent._ui26_user_message = None
 
@@ -213,6 +215,12 @@ def saved_identity(agent, *, run_status=None):
             if previous is not None and previous != link:
                 continue
             meta[META] = link
+            finalize_chat_app = getattr(agent, '_ui26_chat_app_finalize', None)
+            if role == 'assistant' and run_status == 'completed' and CHAT_APP_META not in meta and callable(finalize_chat_app):
+                receipts = finalize_chat_app(link)
+                if receipts:
+                    # Opaque and process-local. Never copy app bytes, a grant, or a tool result into history.
+                    meta[CHAT_APP_META] = receipts
             if isinstance(tree_context, dict) and tree_context:
                 tree_link = {
                     'session_id': sid,
@@ -246,6 +254,80 @@ def saved_identity(agent, *, run_status=None):
             '_row_id': rebound_user['row']['id'],
         }
     return result
+
+
+_CHAT_APP_SECRET_KEYS = frozenset({
+    'grant_id', 'grant_ref', 'access_token', 'refresh_token', 'id_token', 'session_token',
+    'secret', 'password', 'passwd', 'pwd', 'api_key', 'apikey', 'private_key', 'client_secret',
+    'credentials', 'credential', 'headers', 'env', 'bearer', 'authorization', 'cookie', 'cookies',
+    'raw_secret', 'raw_token', 'secret_value',
+})
+_CHAT_APP_SECRET_RE = re.compile(
+    r'(?:\bBearer\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{10,})\b|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b)',
+    re.IGNORECASE,
+)
+_CHAT_APP_DESCRIPTOR_KEYS = frozenset({
+    'token', 'receipt', 'plugin_id', 'server_id', 'tool_name', 'resource_uri', 'protocol',
+    'generation', 'version', 'title', 'name', 'session_id', 'run_id', 'message_id',
+    'mutating', 'ext_app_meta',
+})
+
+
+def _sanitize_chat_app_value(val, *, depth=0):
+    if depth > 4:
+        return None
+    if val is None or isinstance(val, (bool, int)):
+        return val
+    if isinstance(val, float):
+        return val if val == val else None
+    if isinstance(val, str):
+        s = val.strip()
+        if not s or len(s) > 512 or any(ord(c) < 32 or ord(c) == 127 for c in s):
+            return None
+        if _CHAT_APP_SECRET_RE.search(s):
+            return None
+        return s
+    if isinstance(val, dict):
+        cleaned = {}
+        for k, v in val.items():
+            if not isinstance(k, str) or k.lower() in _CHAT_APP_SECRET_KEYS:
+                continue
+            sv = _sanitize_chat_app_value(v, depth=depth + 1)
+            if sv is not None:
+                cleaned[k] = sv
+        return cleaned
+    if isinstance(val, (list, tuple)):
+        out = []
+        for item in val[:16]:
+            sv = _sanitize_chat_app_value(item, depth=depth + 1)
+            if sv is not None:
+                out.append(sv)
+        return out
+    return None
+
+
+def _sanitize_chat_app_receipts(raw_receipts):
+    if not isinstance(raw_receipts, (list, tuple)):
+        return []
+    safe = []
+    for item in raw_receipts[:8]:
+        if isinstance(item, str):
+            tok = item.strip()
+            if tok and len(tok) <= 256 and not any(ord(c) < 32 or ord(c) == 127 for c in tok) and not _CHAT_APP_SECRET_RE.search(tok):
+                safe.append(tok)
+        elif isinstance(item, dict):
+            entry = {}
+            for key in _CHAT_APP_DESCRIPTOR_KEYS:
+                if key not in item or key.lower() in _CHAT_APP_SECRET_KEYS:
+                    continue
+                val = _sanitize_chat_app_value(item[key])
+                if val is not None:
+                    if key in ('token', 'receipt') and isinstance(val, str):
+                        val = val[:256]
+                    entry[key] = val
+            if entry:
+                safe.append(entry)
+    return safe
 
 
 def project_identity(message):
@@ -293,6 +375,12 @@ def project_identity(message):
         scope_sid = scope.get('session_id') if isinstance(scope, dict) else None
         if scope_sid is None or scope_sid == message.get('session_id'):
             out['display_metadata'] = {MEDIA_META: dict(media)}
+
+    if (out.get('native_message_identity') and message.get('role') == 'assistant'
+            and out['native_message_identity'].get('run_status') in (None, 'completed')):
+        safe_receipts = _sanitize_chat_app_receipts(meta.get(CHAT_APP_META))
+        if safe_receipts:
+            out.setdefault('display_metadata', {})[CHAT_APP_META] = safe_receipts
 
     return out
 

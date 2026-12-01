@@ -323,6 +323,16 @@ class App:
             register_site_icons(self)
             self.features.append('site_icons')
 
+        if 'maps_router' in self.services or 'v18_state_root' in self.services:
+            from server.features.maps.feature import register as register_maps
+            register_maps(self)
+            self.features.append('maps')
+
+        if 'payment_sandbox' in self.services or 'v18_state_root' in self.services:
+            from server.features.payment_sandbox.feature import register as register_payment_sandbox
+            register_payment_sandbox(self)
+            self.features.append('payment_sandbox')
+
     @staticmethod
     def _extract_remote_token(headers):
         auth_header = headers.get('Authorization') or headers.get('authorization') or ''

@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory(prefix='mcp-life-',dir='/tmp') as tmp:
     else:super().do_GET()
    def do_POST(self):counts[self.path]=counts.get(self.path,0)+1;super().do_POST()
   server.RequestHandlerClass=Handler;threading.Thread(target=server.serve_forever,daemon=True).start()
-  chrome=subprocess.Popen([chrome_executable,'--headless=new','--no-first-run','--disable-background-networking','--no-proxy-server','--remote-debugging-port=0','--user-data-dir='+str(root/'chrome'),'about:blank'],stdout=(out/'chrome.log').open('w'),stderr=subprocess.STDOUT)
+  chrome=subprocess.Popen([chrome_executable,'--headless=new','--no-first-run','--disable-background-networking','--no-proxy-server','--password-store=basic','--use-mock-keychain','--remote-debugging-port=0','--user-data-dir='+str(root/'chrome'),'about:blank'],stdout=(out/'chrome.log').open('w'),stderr=subprocess.STDOUT)
   port=root/'chrome/DevToolsActivePort'
   debugging_port=wait_devtools(chrome,port)
   subprocess.run(['node',str(here.with_name('join-browser.mjs')),debugging_port,str(out),str(server.server_port),phase],check=True,timeout=150)

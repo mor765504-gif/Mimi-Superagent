@@ -259,6 +259,66 @@ class BZ04MimiPurePluginTests(unittest.TestCase):
             self.assertFalse(deact["pure_enabled"])
             self.assertTrue(deact["commercial_recommendations"])
 
+    def test_pure_installed_persists_across_install_enable_disable_uninstall_and_restart(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "state"
+            store = OfficialServicesConfigStore(root)
+            plugin = MimiPurePlugin()
+
+            init_status = plugin.status(store)
+            self.assertFalse(init_status["installed"])
+            self.assertFalse(init_status["enabled"])
+            self.assertFalse(init_status["pure_enabled"])
+
+            # Install without enabling immediately persists installed=True, enabled=False
+            inst_res = plugin.install(store, enable_immediately=False)
+            self.assertTrue(inst_res["installed"])
+            self.assertFalse(inst_res["pure_enabled"])
+            self.assertEqual(stat.S_IMODE(store.config_path.stat().st_mode), 0o600)
+
+            restarted1 = OfficialServicesConfigStore(root)
+            st1 = plugin.status(restarted1)
+            self.assertTrue(st1["installed"])
+            self.assertFalse(st1["enabled"])
+            self.assertFalse(st1["pure_enabled"])
+
+            # Enable sets both installed=True and enabled=True
+            en_res = plugin.enable(restarted1)
+            self.assertTrue(en_res["installed"])
+            self.assertTrue(en_res["enabled"])
+            self.assertTrue(en_res["pure_enabled"])
+
+            restarted2 = OfficialServicesConfigStore(root)
+            st2 = plugin.status(restarted2)
+            self.assertTrue(st2["installed"])
+            self.assertTrue(st2["enabled"])
+            self.assertTrue(st2["pure_enabled"])
+
+            # Disable keeps installed=True, sets enabled=False
+            dis_res = plugin.disable(restarted2)
+            self.assertTrue(dis_res["installed"])
+            self.assertFalse(dis_res["enabled"])
+            self.assertFalse(dis_res["pure_enabled"])
+
+            restarted3 = OfficialServicesConfigStore(root)
+            st3 = plugin.status(restarted3)
+            self.assertTrue(st3["installed"])
+            self.assertFalse(st3["enabled"])
+            self.assertFalse(st3["pure_enabled"])
+
+            # Uninstall persists installed=False and enabled=False across restart
+            uninst_res = plugin.uninstall(restarted3)
+            self.assertFalse(uninst_res["installed"])
+            self.assertTrue(uninst_res["uninstalled"])
+            self.assertFalse(uninst_res["pure_enabled"])
+
+            restarted4 = OfficialServicesConfigStore(root)
+            st4 = plugin.status(restarted4)
+            self.assertFalse(st4["installed"])
+            self.assertFalse(st4["enabled"])
+            self.assertFalse(st4["pure_enabled"])
+            self.assertEqual(stat.S_IMODE(restarted4.config_path.stat().st_mode), 0o600)
+
     def test_esm_index_mjs_runs_via_formal_extension_api_without_network_or_dom(self):
         node_bin = shutil.which("node")
         if not node_bin:

@@ -162,20 +162,34 @@ function normalizeCommercialSnapshot(state, data) {
   if (activeRoute && typeof activeRoute === 'object') {
     state.activeRoute = { ...state.activeRoute, ...activeRoute };
   }
-  const effFlags = data.effective_flags || data.presentation?.effective_flags || data.result?.effective_flags;
+  const effFlags = data.effective_flags || data.presentation?.effective_flags || data.result?.effective_flags || data.pure?.effective_flags;
   if (effFlags && typeof effFlags === 'object') {
     state.flags = { ...state.flags, ...effFlags };
   }
   if (data.pure && typeof data.pure === 'object') {
-    state.purePlugin = { ...state.purePlugin, ...data.pure };
-    if (data.pure.enabled) {
+    const pureEnabled = Boolean(data.pure.pure_enabled ?? data.pure.enabled);
+    const pureInstalled = Boolean(data.pure.installed ?? data.pure.pure_enabled ?? data.pure.enabled);
+    state.purePlugin = {
+      ...state.purePlugin,
+      ...data.pure,
+      enabled: pureEnabled,
+      installed: pureInstalled,
+    };
+    if (pureEnabled) {
       state.flags.commercial_recommendations = false;
       state.flags.cloud_referral = false;
     }
   }
   if (data.pure_mode && typeof data.pure_mode === 'object') {
-    state.purePlugin.enabled = Boolean(data.pure_mode.enabled);
-    if (data.pure_mode.installed !== undefined) state.purePlugin.installed = Boolean(data.pure_mode.installed);
+    const pureEnabled = Boolean(data.pure_mode.pure_enabled ?? data.pure_mode.enabled);
+    state.purePlugin.enabled = pureEnabled;
+    if (data.pure_mode.installed !== undefined || data.pure_mode.pure_enabled !== undefined || data.pure_mode.enabled !== undefined) {
+      state.purePlugin.installed = Boolean(data.pure_mode.installed ?? data.pure_mode.pure_enabled ?? data.pure_mode.enabled);
+    }
+    if (pureEnabled) {
+      state.flags.commercial_recommendations = false;
+      state.flags.cloud_referral = false;
+    }
   }
   if (data.pure_plugin && typeof data.pure_plugin === 'object') {
     state.purePlugin = { ...state.purePlugin, ...data.pure_plugin };
@@ -652,22 +666,28 @@ export function bindCommercialActions(container, ctx, state, onChange = () => {}
     if (act === 'toggle-commercial') {
       const next = !(s.flags?.commercial_recommendations !== false);
       try {
-        if (typeof ctx?.http === 'function') {
-          const res = await ctx.http('/api/features/commercial/pure', {
-            method: 'POST',
-            body: { action: 'set_commercial_recommendations', enabled: next },
-          });
-          normalizeCommercialSnapshot(s, res);
+        if (typeof ctx?.http !== 'function') {
+          throw Object.assign(new Error('Host HTTP client unavailable'), { status: 503, code: 'NETWORK_ERROR' });
         }
-        s.flags.commercial_recommendations = next;
-        if (next && s.purePlugin.enabled) s.purePlugin.enabled = false;
-      } catch (err) {
-        if (isRouteUnavailable(err)) {
+        const res = await ctx.http('/api/features/commercial/pure', {
+          method: 'POST',
+          body: { action: 'set_commercial_recommendations', enabled: next },
+        });
+        if (!res || typeof res !== 'object' || res.ok === false || res.error) {
+          throw Object.assign(new Error(res?.error?.message || res?.message || 'Commercial toggle failed'), {
+            status: Number(res?.status || 500),
+            code: res?.code || res?.error?.code || 'COMMERCIAL_TOGGLE_FAILED',
+          });
+        }
+        normalizeCommercialSnapshot(s, res);
+        if (res.effective_flags === undefined && res.result?.effective_flags === undefined && res.pure?.effective_flags === undefined) {
           s.flags.commercial_recommendations = next;
           if (next && s.purePlugin.enabled) s.purePlugin.enabled = false;
-        } else {
-          s.actionError = mapUserError(err, { doc });
         }
+      } catch (err) {
+        s.actionError = isRouteUnavailable(err)
+          ? t('商业设置服务暂不可用，未保存更改，请检查宿主连接后重试。', 'Commercial settings service is unavailable; changes were not saved.')
+          : mapUserError(err, { doc });
       }
       onChange(s);
       return;
@@ -675,27 +695,21 @@ export function bindCommercialActions(container, ctx, state, onChange = () => {}
     if (act === 'pure-install' || act === 'pure-enable' || act === 'pure-disable' || act === 'pure-uninstall') {
       const op = act.replace('pure-', '');
       try {
-        if (typeof ctx?.http === 'function') {
-          const res = await ctx.http('/api/features/commercial/pure', {
-            method: 'POST',
-            body: { action: op },
+        if (typeof ctx?.http !== 'function') {
+          throw Object.assign(new Error('Host HTTP client unavailable'), { status: 503, code: 'NETWORK_ERROR' });
+        }
+        const res = await ctx.http('/api/features/commercial/pure', {
+          method: 'POST',
+          body: { action: op },
+        });
+        if (!res || typeof res !== 'object' || res.ok === false || res.error) {
+          throw Object.assign(new Error(res?.error?.message || res?.message || 'Mimi Pure action failed'), {
+            status: Number(res?.status || 500),
+            code: res?.code || res?.error?.code || 'PURE_ACTION_FAILED',
           });
-          normalizeCommercialSnapshot(s, res);
         }
-        if (op === 'install') s.purePlugin.installed = true;
-        if (op === 'enable') {
-          s.purePlugin.installed = true;
-          s.purePlugin.enabled = true;
-          s.flags.commercial_recommendations = false;
-          s.flags.cloud_referral = false;
-        }
-        if (op === 'disable') s.purePlugin.enabled = false;
-        if (op === 'uninstall') {
-          s.purePlugin.installed = false;
-          s.purePlugin.enabled = false;
-        }
-      } catch (err) {
-        if (isRouteUnavailable(err)) {
+        normalizeCommercialSnapshot(s, res);
+        if (!res.pure && !res.pure_mode && !res.pure_plugin) {
           if (op === 'install') s.purePlugin.installed = true;
           if (op === 'enable') {
             s.purePlugin.installed = true;
@@ -708,9 +722,11 @@ export function bindCommercialActions(container, ctx, state, onChange = () => {}
             s.purePlugin.installed = false;
             s.purePlugin.enabled = false;
           }
-        } else {
-          s.actionError = mapUserError(err, { doc });
         }
+      } catch (err) {
+        s.actionError = isRouteUnavailable(err)
+          ? t('纯净模式服务暂不可用，未保存更改，请检查宿主连接后重试。', 'Mimi Pure service is unavailable; changes were not saved.')
+          : mapUserError(err, { doc });
       }
       onChange(s);
       return;

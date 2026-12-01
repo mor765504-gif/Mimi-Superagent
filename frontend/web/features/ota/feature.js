@@ -306,20 +306,24 @@ export function bindOtaActions(container, ctx, state, onChange = () => {}) {
       const next = btn.dataset?.value || btn.getAttribute?.('data-value');
       if (!OTA_CHANNELS.includes(next)) return;
       try {
-        if (typeof ctx?.http === 'function') {
-          const res = await ctx.http('/api/features/ota/config', {
-            method: 'PATCH',
-            body: { channel: next },
+        if (typeof ctx?.http !== 'function') {
+          throw Object.assign(new Error('Host HTTP client unavailable'), { status: 503, code: 'NETWORK_ERROR' });
+        }
+        const res = await ctx.http('/api/features/ota/config', {
+          method: 'PATCH',
+          body: { channel: next },
+        });
+        if (!res || typeof res !== 'object' || res.ok === false || res.error) {
+          throw Object.assign(new Error(res?.error?.message || res?.message || 'OTA config update failed'), {
+            status: Number(res?.status || 500),
+            code: res?.code || res?.error?.code || 'OTA_CONFIG_FAILED',
           });
-          normalizeOtaSnapshot(s, res);
         }
-        s.channel = next;
+        normalizeOtaSnapshot(s, res);
       } catch (err) {
-        if (isRouteUnavailable(err)) {
-          s.channel = next;
-        } else {
-          s.error = mapUserError(err, { doc });
-        }
+        s.error = isRouteUnavailable(err)
+          ? t('更新配置服务暂不可用，未保存更改，请检查宿主连接后重试。', 'Update configuration service is unavailable; changes were not saved.')
+          : mapUserError(err, { doc });
       }
       onChange(s);
       return;
@@ -328,20 +332,24 @@ export function bindOtaActions(container, ctx, state, onChange = () => {}) {
     if (act === 'toggle-auto-update') {
       const next = !s.auto_update;
       try {
-        if (typeof ctx?.http === 'function') {
-          const res = await ctx.http('/api/features/ota/config', {
-            method: 'PATCH',
-            body: { auto_update: next },
+        if (typeof ctx?.http !== 'function') {
+          throw Object.assign(new Error('Host HTTP client unavailable'), { status: 503, code: 'NETWORK_ERROR' });
+        }
+        const res = await ctx.http('/api/features/ota/config', {
+          method: 'PATCH',
+          body: { auto_update: next },
+        });
+        if (!res || typeof res !== 'object' || res.ok === false || res.error) {
+          throw Object.assign(new Error(res?.error?.message || res?.message || 'OTA config update failed'), {
+            status: Number(res?.status || 500),
+            code: res?.code || res?.error?.code || 'OTA_CONFIG_FAILED',
           });
-          normalizeOtaSnapshot(s, res);
         }
-        s.auto_update = next;
+        normalizeOtaSnapshot(s, res);
       } catch (err) {
-        if (isRouteUnavailable(err)) {
-          s.auto_update = next;
-        } else {
-          s.error = mapUserError(err, { doc });
-        }
+        s.error = isRouteUnavailable(err)
+          ? t('更新配置服务暂不可用，未保存更改，请检查宿主连接后重试。', 'Update configuration service is unavailable; changes were not saved.')
+          : mapUserError(err, { doc });
       }
       onChange(s);
       return;

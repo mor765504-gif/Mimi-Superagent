@@ -82,9 +82,10 @@ describe('VNext16 W10 · Native Tool Templates (SEAM-V16 S3/S4)', () => {
       'finance_metrics',
       'compute_table',
       'github_check_summary',
+      'map_route',
     ]);
 
-    for (const unwired of ['weather', 'get_weather', 'map', 'maps', 'google_maps', 'flight_status']) {
+    for (const unwired of ['weather', 'get_weather', 'map', 'maps', 'apple_maps', 'flight_status']) {
       expect(templates.includes(unwired)).toBe(false);
       expect(supportedTools().includes(unwired)).toBe(false);
       expect(mapToolResultToTemplate(unwired, { temp: 26, city: 'Hong Kong' })).toBeNull();

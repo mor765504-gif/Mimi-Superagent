@@ -9,3 +9,4 @@ provides_tools:
   - mimi_resume_task
   - mimi_status
   - mimi_list_tasks
+  - mimi_mcp_app_read

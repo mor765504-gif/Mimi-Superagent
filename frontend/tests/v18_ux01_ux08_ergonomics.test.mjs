@@ -672,10 +672,10 @@ test('RC06/UX05 GenUI payment validation fails closed without verifySignature or
     const staticLint = validateCommercePaymentBlock(block, { allowStaticSchemaOnly: true });
     assert.equal(staticLint.valid, true, staticLint.diagnostics.join('; '));
 
-    // 5. Real verifier succeeds
+    // 5. Real verifier succeeds, but a valid takeover block is not a mounted handoff.
     const realPass = renderCommercePaymentBlock(block, { secretKey });
     assert.equal(realPass.valid, true, realPass.diagnostics.join('; '));
-    assert.equal(realPass.actions_enabled, true);
+    assert.equal(realPass.actions_enabled, block.type !== 'UserTakeoverGate');
   }
 
   // validate.mjs CLI fails closed without secret_key unless allow_static_schema_only: true

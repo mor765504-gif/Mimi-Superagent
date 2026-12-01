@@ -14,6 +14,52 @@ export const EXT_APPS_SDK_VERSION = '2.0.4';
 export const STANDARD_MCP_APP_INVOKE_ENDPOINT = '/api/features/plugins/invoke';
 export const STANDARD_MCP_APP_RESOURCE_ENDPOINT = '/api/features/plugins/apps/resource';
 
+function stableJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(v => (v === undefined ? 'null' : stableJson(v))).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  const parts = [];
+  for (const k of keys) {
+    if (value[k] === undefined) continue;
+    parts.push(`${JSON.stringify(k)}:${stableJson(value[k])}`);
+  }
+  return `{${parts.join(',')}}`;
+}
+
+function hashHex64(input) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5 ^ 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= (ch + i) & 0xff;
+    h2 = Math.imul(h2, 0x01000193) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+export function buildStandardAppRequestId({
+  pluginId = '',
+  toolName = '',
+  sessionId = 'session-default',
+  runId = 'run-default',
+  generation = 1,
+  seq = 1,
+  args = {},
+} = {}) {
+  const canonical = stableJson([
+    String(pluginId || ''),
+    String(toolName || ''),
+    String(sessionId || 'session-default'),
+    String(runId || 'run-default'),
+    Number(generation || 1),
+    Number(seq || 1),
+    args && typeof args === 'object' ? args : {},
+  ]);
+  return `mcp-req-${hashHex64(canonical)}`;
+}
+
 export {
   AppBridge,
   PostMessageTransport,
@@ -119,6 +165,9 @@ export function mountStandardMcpAppBridge({
   scope = {},
   toolInput = {},
   toolResult = null,
+  initialToolInput,
+  initialToolResult,
+  interactionReceipts,
   resource = {},
   callbacks = {},
 } = {}) {
@@ -128,6 +177,21 @@ export function mountStandardMcpAppBridge({
   let revoked = false;
   let initialized = false;
   let displayMode = 'inline';
+  let actionSeq = 0;
+  let lastCallSig = null;
+  let lastRequestId = null;
+
+  const resolvedInitialToolInput = initialToolInput !== undefined
+    ? initialToolInput
+    : (ctx?.initialToolInput !== undefined ? ctx.initialToolInput : toolInput);
+  const resolvedInitialToolResult = initialToolResult !== undefined
+    ? initialToolResult
+    : (ctx?.initialToolResult !== undefined ? ctx.initialToolResult : toolResult);
+  const resolvedInteractionReceipts = Array.isArray(interactionReceipts)
+    ? interactionReceipts
+    : (Array.isArray(ctx?.interactionReceipts) ? ctx.interactionReceipts : []);
+  const effectiveMessageId = scope?.message_id ?? ctx?.mcpAppScope?.message_id ?? null;
+  const effectiveChatAppReceipt = scope?.chat_app_receipt ?? ctx?.mcpAppScope?.chat_app_receipt ?? null;
 
   const invokeEndpoint = ctx?.invokeEndpoint || STANDARD_MCP_APP_INVOKE_ENDPOINT;
   const resourceEndpoint = ctx?.resourceEndpoint || STANDARD_MCP_APP_RESOURCE_ENDPOINT;
@@ -167,6 +231,42 @@ export function mountStandardMcpAppBridge({
     if (typeof ctx?.http !== 'function' || !isSafeApiUrl(invokeEndpoint)) {
       throw new Error('E_TRANSPORT_FAILURE: MGRS gateway HTTP client unavailable');
     }
+    const normalizedArgs = params?.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+    const argsHash = hashHex64(stableJson(normalizedArgs));
+    const callSig = `${rawTool}:${argsHash}`;
+    let requestId = typeof params?.request_id === 'string' && params.request_id.trim()
+      ? params.request_id.trim()
+      : (typeof params?._meta?.request_id === 'string' && params._meta.request_id.trim()
+        ? params._meta.request_id.trim()
+        : null);
+    if (!requestId) {
+      if (params?.action_seq != null && Number.isFinite(Number(params.action_seq))) {
+        requestId = buildStandardAppRequestId({
+          pluginId: scope.plugin_id,
+          toolName: rawTool,
+          sessionId: scope.session_id || 'session-default',
+          runId: scope.run_id || 'run-default',
+          generation: scope.generation,
+          seq: Number(params.action_seq),
+          args: normalizedArgs,
+        });
+      } else if (lastCallSig === callSig && lastRequestId) {
+        requestId = lastRequestId;
+      } else {
+        actionSeq += 1;
+        requestId = buildStandardAppRequestId({
+          pluginId: scope.plugin_id,
+          toolName: rawTool,
+          sessionId: scope.session_id || 'session-default',
+          runId: scope.run_id || 'run-default',
+          generation: scope.generation,
+          seq: actionSeq,
+          args: normalizedArgs,
+        });
+        lastCallSig = callSig;
+        lastRequestId = requestId;
+      }
+    }
     callbacks.onStateChange?.({ state: 'busy' });
     try {
       const resp = await ctx.http(invokeEndpoint, {
@@ -176,11 +276,14 @@ export function mountStandardMcpAppBridge({
           raw_provider_id: 'mcp',
           raw_server_id: scope.server_id,
           raw_tool_name: rawTool,
-          arguments: params?.arguments && typeof params.arguments === 'object' ? params.arguments : {},
+          arguments: normalizedArgs,
           session_id: scope.session_id || 'session-default',
           run_id: scope.run_id || 'run-default',
           expected_generation: scope.generation,
+          request_id: requestId,
           required_scope: 'tool.invoke',
+          ...(effectiveMessageId != null ? { message_id: String(effectiveMessageId) } : {}),
+          ...(effectiveChatAppReceipt ? { chat_app_receipt: String(effectiveChatAppReceipt) } : {}),
         },
       });
       callbacks.onStateChange?.({ state: 'ready' });
@@ -269,9 +372,16 @@ export function mountStandardMcpAppBridge({
     if (disposed || revoked) return;
     initialized = true;
     callbacks.onStateChange?.({ state: 'ready', initialized: true });
-    void bridge.sendToolInput({ arguments: toolInput || {} }).catch(() => {});
-    if (toolResult) {
-      void bridge.sendToolResult(toolResult).catch(() => {});
+    void bridge.sendToolInput({ arguments: resolvedInitialToolInput || {} }).catch(() => {});
+    if (resolvedInitialToolResult) {
+      void bridge.sendToolResult(resolvedInitialToolResult).catch(() => {});
+    }
+    for (const receipt of resolvedInteractionReceipts) {
+      if (!receipt || typeof receipt !== 'object') continue;
+      const recResult = receipt.tool_result ?? receipt.result;
+      if (recResult && typeof recResult === 'object') {
+        void bridge.sendToolResult(recResult).catch(() => {});
+      }
     }
   };
 

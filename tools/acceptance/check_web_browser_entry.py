@@ -264,6 +264,13 @@ class ObservationProjection:
             except (KeyError, ValueError, TypeError):
                 frame['sha256'] = None
             return {'state': self.state(value.get('state')), 'frame': frame}
+        if path.endswith('/pointer') and isinstance(value, dict):
+            projected = self.fields(value, (
+                'version', 'handle', 'generation', 'scene_generation',
+                'window_generation', 'owner', 'connected', 'mode', 'event_seq',
+            )) or {}
+            projected['pointer'] = self.fields(value.get('pointer'), ('x', 'y', 'state', 'action_id', 'confirmed'))
+            return projected
         if path.endswith('/disconnect'):
             return self.fields(value, ('released',))
         return self.state(value)
@@ -331,10 +338,12 @@ class HostClient:
 
 class ControlledTarget:
     """Target-side observations, independent of browser action acknowledgments."""
-    def __init__(self, bind, port, advertised):
+    def __init__(self, bind, port, advertised, *, enable_agent_button=False):
         self.nonce = secrets.token_hex(16)
+        self.enable_agent_button = bool(enable_agent_button)
         self.lock = threading.Lock()
         self.loaded = threading.Event()
+        self.agent_clicked = threading.Event()
         self.submitted = threading.Event()
         self.events = []
         target = self
@@ -347,17 +356,29 @@ class ControlledTarget:
                 if self.path != '/' + target.nonce:
                     self.send_error(404)
                     return
+                agent_btn = ''
+                agent_js = ''
+                if target.enable_agent_button:
+                    agent_btn = '<button id="agent-btn" style="left:240px;top:80px;width:200px;height:40px">AgentClick</button>'
+                    agent_js = (
+                        "document.querySelector('#agent-btn').onclick=async e=>{"
+                        "if(!e.isTrusted)return;"
+                        "await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},"
+                        "body:JSON.stringify({challenge:location.pathname.slice(1),agent_click:true})});"
+                        "document.body.style.background='#0a2e1a';"
+                        "document.querySelector('#agent-btn').textContent='AgentClicked';};"
+                    )
                 # No expected input value is embedded in the page. Only real UI
                 # click + key input can populate the field and submit its value.
                 page = ('''<!doctype html><meta charset="utf-8"><style>
                 input{position:absolute;left:20px;top:20px;width:300px;height:40px}
                 button{position:absolute;left:20px;top:80px;width:200px;height:40px}
-                </style><input id="value" autocomplete="off"><button id="submit">Submit</button>
+                </style><input id="value" autocomplete="off"><button id="submit">Submit</button>''' + agent_btn + '''
                 <script>document.querySelector('#submit').onclick=async e=>{
                 if(!e.isTrusted)return;
                 await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},
                 body:JSON.stringify({challenge:location.pathname.slice(1),value:document.querySelector('#value').value})});
-                document.body.dataset.submitted='yes';};</script>''').encode()
+                document.body.dataset.submitted='yes';};''' + agent_js + '''</script>''').encode()
                 with target.lock:
                     target.events.append({'method': 'GET', 'path': self.path, 'status': 200})
                 self.send_response(200)
@@ -374,7 +395,17 @@ class ControlledTarget:
                     if not 0 < size < 4096 or self.path != '/' + target.nonce:
                         raise ValueError('invalid_target_request')
                     body = json.loads(self.rfile.read(size))
-                    if set(body) != {'challenge', 'value'} or body['challenge'] != target.nonce or type(body['value']) is not str:
+                    if body.get('challenge') != target.nonce:
+                        raise ValueError('invalid_target_body')
+                    if target.enable_agent_button and set(body) == {'challenge', 'agent_click'} and body['agent_click'] is True:
+                        with target.lock:
+                            target.events.append({'method': 'POST', 'path': self.path, 'status': 200, 'body': body})
+                        self.send_response(200)
+                        self.send_header('Content-Length', '0')
+                        self.end_headers()
+                        target.agent_clicked.set()
+                        return
+                    if set(body) != {'challenge', 'value'} or type(body['value']) is not str:
                         raise ValueError('invalid_target_body')
                 except (ValueError, TypeError):
                     self.send_error(400)
@@ -419,8 +450,19 @@ def check_observations(obs):
     assert any(e['path'] == context and e['authenticated'] and e['status'] == 200 and
                e['response'] == {'version': 'browser-ui/1', 'session_id': sid, 'availability': 'available'} for e in events), 'authenticated_context_missing'
     chat_path = '/api/features/target_role/sessions/' + sid + '/chat/stream'
-    chat_index = next(i for i, e in enumerate(events) if e['path'] == chat_path and e['status'] == 200 and e['authenticated'] and obs['target_url'] in e['request']['message'])
-    browser = [e for e in events[chat_index + 1:] if e['path'].startswith('/api/features/browser_runtime/')]
+    chat_indices = [i for i, e in enumerate(events) if e['path'] == chat_path and e['status'] == 200 and e['authenticated']]
+    chat_index = next(i for i in chat_indices if obs['target_url'] in events[i]['request']['message'])
+    if obs.get('exercise_agent_click'):
+        agent_info = obs.get('agent_click') or {}
+        assert agent_info.get('before_frame_sha256') and agent_info.get('after_frame_sha256'), 'agent_frame_missing'
+        assert agent_info['before_frame_sha256'] != agent_info['after_frame_sha256'], 'agent_click_frame_unchanged'
+        assert agent_info['after_event_seq'] > agent_info['before_event_seq'], 'agent_pointer_seq_not_advanced'
+        assert agent_info['after_scene_generation'] > agent_info['before_scene_generation'], 'agent_scene_generation_not_advanced'
+        takeover_idx = next(i for i in range(chat_index + 1, len(events)) if events[i]['path'].endswith('/takeover'))
+        open_idx = max(i for i in range(chat_index + 1, takeover_idx) if events[i]['path'].endswith('/open'))
+        browser = [e for e in events[open_idx:] if e['path'].startswith('/api/features/browser_runtime/')]
+    else:
+        browser = [e for e in events[chat_index + 1:] if e['path'].startswith('/api/features/browser_runtime/')]
     def event(op):
         return next(e for e in browser if e['path'].endswith('/' + op) and e['authenticated'] and e['status'] == 200)
     opened, taken = event('open')['response'], event('takeover')
@@ -444,9 +486,16 @@ def check_observations(obs):
         assert e['response']['status'] == 'confirmed' and e['response']['control'] == 'self'
     targets = obs['target_events']
     assert targets[0] == {'method': 'GET', 'path': '/' + nonce, 'status': 200}, 'navigation_not_observed'
-    assert len(targets) == 2 and targets[1] == {
-        'method': 'POST', 'path': '/' + nonce, 'status': 200,
-        'body': {'challenge': nonce, 'value': value}}, 'target_value_not_observed'
+    if obs.get('exercise_agent_click'):
+        assert {'method': 'POST', 'path': '/' + nonce, 'status': 200,
+                'body': {'challenge': nonce, 'agent_click': True}} in targets, 'agent_click_not_observed'
+        assert targets[-1] == {
+            'method': 'POST', 'path': '/' + nonce, 'status': 200,
+            'body': {'challenge': nonce, 'value': value}}, 'target_value_not_observed'
+    else:
+        assert len(targets) == 2 and targets[1] == {
+            'method': 'POST', 'path': '/' + nonce, 'status': 200,
+            'body': {'challenge': nonce, 'value': value}}, 'target_value_not_observed'
     assert obs['target_url'].endswith('/' + nonce)
     released, disconnected = event('release'), event('disconnect')
     assert released['request'] == {'handle': handle, 'generation': generation}
@@ -490,6 +539,8 @@ def validate_evidence(doc, *, expected_sha, receipt_dir, repo_root=ROOT):
             return result
         check_observations(obs)
         frames = [e for e in obs['host_events'] if e['path'].endswith('/frame')]
+        if obs.get('exercise_agent_click'):
+            frames = frames[-2:]
         inputs = [e for e in obs['host_events'] if e['path'].endswith('/input')]
         for name, event in zip(('before.png', 'after.png'), frames):
             response = event['response']
@@ -539,8 +590,11 @@ def run(args):
             if not cookie or '\n' in cookie or '\r' in cookie:
                 raise ValueError('invalid_cookie_file')
             client = HostClient(args.host_url, cookie, args.timeout)
-            with ControlledTarget(args.bind, args.port, args.target_origin) as target:
+            with ControlledTarget(args.bind, args.port, args.target_origin,
+                                  enable_agent_button=getattr(args, 'exercise_agent_click', False)) as target:
                 obs.update(challenge=target.nonce, target_url=target.url)
+                if getattr(args, 'exercise_agent_click', False):
+                    obs['exercise_agent_click'] = True
                 try:
                     client.call('/')
                     try:
@@ -553,6 +607,44 @@ def run(args):
                     client.call('/api/features/target_role/sessions/' + args.session_id + '/chat/stream',
                                 {'message': 'Use mimi_browser_navigate to open exactly ' + target.url + '. Do not type or click. This is a controlled browser acceptance page.'}, stream=True)
                     assert target.loaded.wait(args.timeout), 'target_navigation_timeout'
+                    if getattr(args, 'exercise_agent_click', False):
+                        state = client.call('/api/features/browser_runtime/open', {'session_id': args.session_id})
+                        def agent_call_host(op):
+                            return client.call('/api/features/browser_runtime/' + op,
+                                               {'handle': state['handle'], 'generation': state['generation']})
+                        ptr_before = agent_call_host('pointer')
+                        before_raw = base64.b64decode(agent_call_host('frame')['frame']['data_base64'], validate=True)
+                        assert png(before_raw), 'invalid_host_frame'
+                        (args.output_dir / 'agent_before.png').write_bytes(before_raw)
+                        client.call('/api/features/target_role/sessions/' + args.session_id + '/chat/stream',
+                                    {'message': 'Use mimi_browser_navigate to observe the current page and click the AgentClick button once. Do not touch #submit.'}, stream=True)
+                        assert target.agent_clicked.wait(args.timeout), 'agent_click_timeout'
+                        deadline = time.monotonic() + args.timeout
+                        ptr_after = ptr_before
+                        while time.monotonic() < deadline:
+                            ptr_after = agent_call_host('pointer')
+                            if (ptr_after['event_seq'] > ptr_before['event_seq']
+                                    and ptr_after['scene_generation'] > ptr_before['scene_generation']):
+                                break
+                            time.sleep(0.05)
+                        assert ptr_after['event_seq'] > ptr_before['event_seq'], 'agent_pointer_seq_not_advanced'
+                        assert ptr_after['scene_generation'] > ptr_before['scene_generation'], 'agent_scene_generation_not_advanced'
+                        assert ptr_after['owner'] == 'agent' and ptr_after['connected'] is True, 'agent_pointer_owner_invalid'
+                        after_raw = base64.b64decode(agent_call_host('frame')['frame']['data_base64'], validate=True)
+                        assert png(after_raw), 'invalid_host_frame'
+                        assert digest(after_raw) != digest(before_raw), 'agent_click_frame_unchanged'
+                        (args.output_dir / 'agent_after.png').write_bytes(after_raw)
+                        obs['agent_click'] = {
+                            'before_frame_sha256': digest(before_raw),
+                            'after_frame_sha256': digest(after_raw),
+                            'before_event_seq': ptr_before['event_seq'],
+                            'after_event_seq': ptr_after['event_seq'],
+                            'before_scene_generation': ptr_before['scene_generation'],
+                            'after_scene_generation': ptr_after['scene_generation'],
+                            'action_id': ptr_after['pointer'].get('action_id'),
+                        }
+                        agent_call_host('disconnect')
+                        state = None
                     obs['expected_value'] = secrets.token_hex(12)
                     state = client.call('/api/features/browser_runtime/open', {'session_id': args.session_id})
                     def call(op, **extra):
@@ -590,7 +682,10 @@ def run(args):
                          else 'UNVERIFIED')
         # Arbitrary transport exceptions can include HTTP headers. Never persist them.
         allowed = {'unauthenticated_context_not_denied', 'browser_not_available',
-                   'target_navigation_timeout', 'invalid_host_frame', 'target_input_timeout'}
+                   'target_navigation_timeout', 'invalid_host_frame', 'target_input_timeout',
+                   'agent_click_timeout', 'agent_pointer_seq_not_advanced',
+                   'agent_scene_generation_not_advanced', 'agent_pointer_owner_invalid',
+                   'agent_click_frame_unchanged'}
         build_errors = {'local_release_requires_macos', 'checkout_head_mismatch',
                         'checkout_not_pristine', 'checkout_content_mismatch', 'checkout_changed_during_probe',
                         'listener_not_unique_owned_loopback', 'listener_checkout_mismatch',
@@ -613,7 +708,7 @@ def run(args):
                     obs['cleanup'] = 'disconnect_unconfirmed; host lease expires automatically'
             obs['host_events'] = client.events
         (args.output_dir / 'observations.json').write_text(json.dumps(obs, indent=2) + '\n')
-        for name in ('observations.json', 'before.png', 'after.png'):
+        for name in ('observations.json', 'before.png', 'after.png', 'agent_before.png', 'agent_after.png'):
             path = args.output_dir / name
             if path.exists():
                 doc['artifact_digests'][name] = {'sha256': digest(path.read_bytes()), 'exists': True}
@@ -665,6 +760,7 @@ Only aggregate source/build identity is retained; argv/config/cookie are never e
     parser.add_argument('--bind', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=0)
     parser.add_argument('--timeout', type=float, default=60)
+    parser.add_argument('--exercise-agent-click', action='store_true')
     parser.add_argument('--output-dir', type=Path, required=True)
     args = parser.parse_args(argv)
     if not __debug__:

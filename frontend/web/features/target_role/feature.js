@@ -19,6 +19,7 @@ import {createDrafts} from './drafts.js';
 import {COMPOSER_CONTROL_CSS, createComposerControl} from './composer-control.js';
 import {createMaterialPresentation} from './material-presentation.js';
 import {createActivityPanel, setActivityRenderer, getActivityPanel, FALLBACK_ACTIVITY_CSS} from './activity-panel.js';
+import {mountPluginAppContainer, PLUGIN_APPS_STYLESHEET_PATH} from '../plugin_apps/index.js';
 export {setActivityRenderer, getActivityPanel};
 const mounted = new WeakMap();
 const mountKey = ctx => ctx?.runtimeKey ?? ctx?.root ?? ctx;
@@ -130,7 +131,8 @@ export function displayableMessage(m) {
   const content=m.ui?.record?.text ?? m.content;
   const blocks=m.ui?.record?.blocks;
   const hasActivities=Array.isArray(m.activities) && m.activities.some(a=>a.type!=='generic' || a.status!=='completed');
-  return Boolean((typeof content==='string' ? content.trim() : content!=null && JSON.stringify(content)!=='[]') || (Array.isArray(blocks) && blocks.length) || (Array.isArray(m.tool_calls) && m.tool_calls.length) || hasActivities);
+  const hasInteractiveApp=m.role==='assistant' && Boolean(m.chat_app_interactive===true || extractInteractiveChatAppDescriptor(m));
+  return Boolean((m.role==='assistant' && m.chat_app_preview===true) || hasInteractiveApp || (typeof content==='string' ? content.trim() : content!=null && JSON.stringify(content)!=='[]') || (Array.isArray(blocks) && blocks.length) || (Array.isArray(m.tool_calls) && m.tool_calls.length) || hasActivities);
 }
 export function toolActivityParts(message,rows) {
   const calls=Array.isArray(message.tool_calls)?message.tool_calls:[];
@@ -212,6 +214,241 @@ function toolActivity(node,message,rows) {
     rawTitle.textContent=words('原始工具记录','Raw tool records');pre.textContent=JSON.stringify(stripSecrets({call:part.call,...(part.record?{result:part.record}:{})}),null,2);raw.append(rawTitle,pre);detail.append(raw);
   }
 }
+const PASSIVE_APP_TAGS = new Set(('main section article header footer div span p h1 h2 h3 h4 strong em b i ul ol li dl dt dd table thead tbody tr th td pre code br hr').split(' '));
+const escapePassive = value => value.replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+
+export function passiveChatAppDocument(nodes) {
+  if(!Array.isArray(nodes))throw new Error('Invalid passive app');
+  let count=0, chars=0;
+  const render=(item,depth)=>{
+    if(!item || typeof item!=='object' || Array.isArray(item) || ++count>512 || depth>24)throw new Error('Invalid passive app');
+    const keys=Object.keys(item);
+    if(keys.length===1 && typeof item.text==='string'){
+      chars+=item.text.length;if(chars>65536)throw new Error('Oversized passive app');
+      return escapePassive(item.text);
+    }
+    if(keys.length!==2 || !PASSIVE_APP_TAGS.has(item.tag) || !Array.isArray(item.children))throw new Error('Invalid passive app element');
+    if(item.tag==='br'||item.tag==='hr'){
+      if(item.children.length)throw new Error('Invalid passive app element');
+      return '<'+item.tag+'>';
+    }
+    return '<'+item.tag+'>'+item.children.map(child=>render(child,depth+1)).join('')+'</'+item.tag+'>';
+  };
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'"><meta name="referrer" content="no-referrer"><style>:root{color-scheme:light dark}body{font:14px/1.5 system-ui;margin:1rem;overflow-wrap:anywhere}table{border-collapse:collapse}td,th{border:1px solid currentColor;padding:.25rem}</style><body>`+nodes.map(item=>render(item,1)).join('')+'</body>';
+}
+
+function extractInteractiveChatAppDescriptor(message) {
+  if (!message || message.role !== 'assistant') return null;
+  const link = message.native_message_identity;
+  if (
+    link?.native_identity !== 'verified' ||
+    link?.role !== 'assistant' ||
+    link?.run_status !== 'completed' ||
+    link.session_id !== message.session_id ||
+    String(link.message_id) !== String(message.message_id) ||
+    typeof link.origin_session_id !== 'string'
+  ) {
+    return null;
+  }
+  const receipts = message.display_metadata?.ui26_chat_app_receipts_v1;
+  const receiptObj = Array.isArray(receipts)
+    ? receipts.find(item => item && typeof item === 'object' && item.protocol === 'ext-apps/2.0')
+    : null;
+  const receiptTokenFromMeta = Array.isArray(receipts)
+    ? (receipts.find(item => typeof item === 'string' && item.trim()) || receiptObj?.receipt || receiptObj?.token || null)
+    : null;
+  const explicitReceiptObj = message.chat_app_receipt && typeof message.chat_app_receipt === 'object' && message.chat_app_receipt.protocol === 'ext-apps/2.0'
+    ? message.chat_app_receipt
+    : null;
+  const explicitReceiptToken = typeof message.chat_app_receipt === 'string' && message.chat_app_receipt.trim()
+    ? message.chat_app_receipt.trim()
+    : (explicitReceiptObj?.receipt || explicitReceiptObj?.token || null);
+  const desc = (message.chat_app_interactive === true && message.chat_app_descriptor?.protocol === 'ext-apps/2.0')
+    ? message.chat_app_descriptor
+    : (message.chat_app_descriptor?.protocol === 'ext-apps/2.0'
+      ? message.chat_app_descriptor
+      : (receiptObj || explicitReceiptObj));
+  if (!desc || desc.protocol !== 'ext-apps/2.0') return null;
+  return {
+    ...desc,
+    receipt: explicitReceiptToken || receiptTokenFromMeta || desc.receipt || desc.token || null,
+  };
+}
+
+function ensurePluginAppsStylesheetForChat(doc) {
+  if (!doc?.head || !doc?.createElement || typeof doc.querySelector !== 'function') return;
+  if (doc.querySelector(`link[href="${PLUGIN_APPS_STYLESHEET_PATH}"], link[data-plugin-apps-css]`)) return;
+  const link = doc.createElement('link');
+  link.setAttribute('rel', 'stylesheet');
+  link.setAttribute('href', PLUGIN_APPS_STYLESHEET_PATH);
+  link.setAttribute('data-plugin-apps-css', 'true');
+  doc.head.append?.(link);
+}
+
+function mountInteractiveChatApp(ctx, node, message, s, current) {
+  let section = node.children
+    ? [...node.children].find(c => c?.getAttribute?.('data-chat-interactive-app') === 'true' || c?.dataset?.chatInteractiveApp === 'true') || null
+    : node.querySelector(':scope > [data-chat-interactive-app]');
+  const desc = extractInteractiveChatAppDescriptor(message);
+  if (!desc) {
+    if (section) {
+      const oldSel = section.getAttribute?.('data-selector') || section.dataset?.selector;
+      if (oldSel && s?.interactiveChatApps?.has(oldSel)) {
+        try { s.interactiveChatApps.get(oldSel)?.dispose?.('unmounted'); } catch {}
+        s.interactiveChatApps.delete(oldSel);
+      }
+      section.remove?.();
+    }
+    return false;
+  }
+  const link = message.native_message_identity;
+  const selector = JSON.stringify([link.origin_session_id, link.run_id, String(message.message_id), desc.plugin_id || '', desc.generation ?? '']);
+  if ((section?.getAttribute?.('data-selector') || section?.dataset?.selector) === selector) return true;
+  if (section) {
+    const oldSel = section.getAttribute?.('data-selector') || section.dataset?.selector;
+    if (oldSel && s?.interactiveChatApps?.has(oldSel)) {
+      try { s.interactiveChatApps.get(oldSel)?.dispose?.('replaced'); } catch {}
+      s.interactiveChatApps.delete(oldSel);
+    }
+    section.remove?.();
+  }
+  const doc = node.ownerDocument || ctx.root?.ownerDocument || globalThis.document;
+  ensurePluginAppsStylesheetForChat(doc);
+  section = doc.createElement('section');
+  section.setAttribute?.('data-chat-interactive-app', 'true');
+  section.setAttribute?.('data-selector', selector);
+  if (section.dataset) {
+    section.dataset.chatInteractiveApp = 'true';
+    section.dataset.selector = selector;
+  }
+  const statusEl = doc.createElement('small');
+  statusEl.setAttribute('role', 'status');
+  statusEl.textContent = words('正在加载交互应用…', 'Loading interactive app…');
+  section.append(statusEl);
+  node.append(section);
+
+  const receiptToken = desc.receipt || null;
+  const mountFromData = data => {
+    if (!current() || !section.isConnected || s?.disposed) return;
+    statusEl.remove?.();
+    const initialToolInput = data?.tool_input ?? desc.initialToolInput ?? desc.tool_input ?? {};
+    const initialToolResult = data?.tool_result ?? desc.initialToolResult ?? desc.tool_result ?? null;
+    const interactionReceipts = Array.isArray(data?.interaction_receipts)
+      ? data.interaction_receipts
+      : (Array.isArray(desc.interactionReceipts) ? desc.interactionReceipts : []);
+    const pluginId = data?.plugin_id || desc.plugin_id || '';
+    const generation = data?.generation ?? desc.generation ?? 1;
+    const resource = data?.resource || desc.resource || {};
+    const scopedCtx = {
+      ...ctx,
+      doc,
+      initialToolInput,
+      initialToolResult,
+      interactionReceipts,
+      mcpAppScope: {
+        message_id: String(message.message_id),
+        ...(receiptToken ? { chat_app_receipt: String(receiptToken) } : {}),
+      },
+    };
+    const inst = mountPluginAppContainer(section, {
+      descriptor: {
+        protocol: 'ext-apps/2.0',
+        name: desc.title || desc.name || desc.tool_name || pluginId || 'MCP App',
+        title: desc.title || desc.name || desc.tool_name || pluginId || 'MCP App',
+        resource,
+      },
+      scope: {
+        session_id: link.session_id,
+        run_id: link.run_id,
+        plugin_id: pluginId,
+        server_id: desc.server_id || pluginId,
+        tool_name: desc.tool_name || '',
+        generation,
+        version: desc.version || '2.0.4',
+        resource_uri: resource?.uri || desc.resource_uri || '',
+        message_id: String(message.message_id),
+        ...(receiptToken ? { chat_app_receipt: String(receiptToken) } : {}),
+      },
+      bridgeGranted: true,
+      ctx: scopedCtx,
+      toolInput: initialToolInput,
+      toolResult: initialToolResult,
+      extAppMeta: desc.ext_app_meta || null,
+      createContentWindow: ctx?.createChatAppContentWindow || null,
+    });
+    s?.interactiveChatApps?.set(selector, inst);
+  };
+
+  if (desc.resource && typeof desc.resource === 'object' && typeof desc.resource.text === 'string' && desc.resource.text.trim()) {
+    mountFromData(desc);
+    return true;
+  }
+
+  void ctx.http('/api/features/plugins/chat-apps/read', {
+    method: 'POST',
+    body: {
+      session_id: link.session_id,
+      run_id: link.run_id,
+      message_id: String(message.message_id),
+      ...(receiptToken ? { receipt: receiptToken } : {}),
+    },
+  }).then(readResp => {
+    mountFromData(readResp);
+  }).catch(() => {
+    if (current() && section.isConnected && !s?.disposed) {
+      section.dataset.chatInteractiveAppStatus = 'unavailable';
+      statusEl.textContent = words(
+        '此交互应用当前不可用（请检查插件授权或运行状态）。',
+        'This interactive app is currently unavailable (check plugin grant or runtime status).',
+      );
+    }
+  });
+  return true;
+}
+
+function mountChatAppPreview(ctx,node,message,current) {
+  let section=node.querySelector(':scope > [data-chat-app-preview]');
+  const link=message.native_message_identity;
+  if(message.role!=='assistant'||message.chat_app_preview!==true||extractInteractiveChatAppDescriptor(message)||link?.native_identity!=='verified'||link?.role!=='assistant'||
+     link?.run_status!=='completed'||link.session_id!==message.session_id||String(link.message_id)!==String(message.message_id)||
+     typeof link.origin_session_id!=='string') {section?.remove();return;}
+  const selector=JSON.stringify([link.origin_session_id,link.run_id,message.message_id]);
+  if(section?.dataset.selector===selector)return;
+  section?.remove();
+  const doc=node.ownerDocument;
+  section=doc.createElement('section');section.dataset.chatAppPreview='';section.dataset.selector=selector;
+  const button=doc.createElement('button');button.type='button';button.className='gu-art-btn';
+  button.textContent=words('打开只读预览','Open read-only preview');
+  const status=doc.createElement('small');status.setAttribute('role','status');
+  let frame=null;
+  button.addEventListener('click',async()=>{
+    if(!current()||button.disabled)return;
+    if(frame){frame.remove();frame=null;button.textContent=words('打开只读预览','Open read-only preview');return;}
+    button.disabled=true;status.textContent=words('正在打开预览…','Opening preview…');
+    try {
+      const data=await ctx.http(CHAT_BASE+'/sessions/'+encodeURIComponent(link.origin_session_id)+'/messages/'+encodeURIComponent(message.message_id)+'/app-preview',{method:'POST'});
+      if(!current()||!section.isConnected)return;
+      const safeDoc=passiveChatAppDocument(data?.nodes);
+      frame=doc.createElement('iframe');frame.className='gu-app';frame.dataset.chatAppFrame='';
+      frame.title=words('只读应用预览','Read-only app preview');
+      frame.setAttribute('sandbox','');frame.setAttribute('referrerpolicy','no-referrer');
+      frame.srcdoc=safeDoc;section.append(frame);
+      status.textContent='';button.textContent=words('关闭只读预览','Close read-only preview');
+    } catch {
+      if(current()&&section.isConnected)status.textContent=words('此应用暂时不能以只读方式打开。','This app is unavailable as a read-only preview.');
+    } finally {button.disabled=false;}
+  });
+  section.append(button,status);node.append(section);
+}
+
+function clearChatAppPreviews(ctx,s) {
+  for(const session of s.sender.sessions.values())for(const message of session.messages){message.chat_app_preview=false;message.chat_app_interactive=false;delete message.chat_app_descriptor;}
+  for(const section of ctx.slots.thread?.querySelectorAll?.('[data-chat-app-preview]')||[])section.remove();
+  for(const inst of s.interactiveChatApps?.values()||[]){try{inst?.revoke?.('auth_stale');}catch{}}
+  s.interactiveChatApps?.clear();
+  for(const section of ctx.slots.thread?.querySelectorAll?.('[data-chat-interactive-app]')||[])section.remove();
+}
+
 function project(ctx, session, redraw = false) {
   const s = state(ctx); if (!s || s.disposed) return;
   const threads = ctx.prototype.get('THREADS');
@@ -270,6 +507,19 @@ function project(ctx, session, redraw = false) {
       // U09's quote action consumes a canonical selector; the row/menu UI key stays stable.
       node.querySelectorAll('[data-act="m-quote"]').forEach(button=>{button.dataset.id=String(m.message_id ?? m.presentation_key);});
       node.dataset.chatStatus=m.status || session.status;
+      mountInteractiveChatApp(ctx,node,m,s,()=>{
+        const latest=s.bindings.get(view);
+        const current=session.messages.find(row=>row.presentation_key===m.presentation_key);
+        return !s.disposed && getView(ctx)===view && latest && s.sender.get(latest.session_id)===session &&
+          current?.message_id===m.message_id && current?.session_id===m.session_id &&
+          Boolean(current?.chat_app_interactive===true || extractInteractiveChatAppDescriptor(current));
+      });
+      mountChatAppPreview(ctx,node,m,()=>{
+        const latest=s.bindings.get(view);
+        const current=session.messages.find(row=>row.presentation_key===m.presentation_key);
+        return !s.disposed && getView(ctx)===view && latest && s.sender.get(latest.session_id)===session &&
+          current?.chat_app_preview===true && current.message_id===m.message_id && current.session_id===m.session_id;
+      });
       // U13 owns its markup, but native tool activity remains U01's responsibility.
       if(m.ui?.record){
         node.querySelector(':scope > [data-chat-text]')?.remove();
@@ -1136,7 +1386,7 @@ export default {
   if(!ctx.fixture){ctx.prototype.set('GROUPS',[]);ctx.prototype.set('SIDES',[]);ctx.prototype.call('renderList');}
   const style=ctx.root.ownerDocument?.createElement?.('style');
   if(style){style.textContent=`[data-chat-tool-activity]{font-size:13px;white-space:normal;max-width:100%;color:var(--ink-2)}[data-chat-tool-activity] summary{cursor:pointer;font-weight:600}[data-chat-tool-activity] pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;font:inherit;margin:4px 0 8px}${FALLBACK_ACTIVITY_CSS}${COMPOSER_CONTROL_CSS}`;ctx.root.ownerDocument.head?.append(style);}
-  const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),mappingStatus:'loading',sessionList:[],initialPending:true,selectionGeneration:0,publishingSelection:null,pendingSeatOpen:null,restoreFlight:null,outgoing:new Map(),queuedIncoming:new Map(),stagedAttachments:new Map(),composerObjects:new Map(),dismissedControls:new Map(),turnModes:new Map(),turnErrors:new Map(),followupDedupe:new Map(),followupHadObjects:new Map(),unreadCounts:new Map(),handoffInbox:new Map(),windowFlags:new Map(),genuiPort:null,feedbackQueue:createFeedbackTurnQueue(),disposed:false};mounted.set(ctx,s);mounted.set(mountKey(ctx),s);
+  const s={targets:[],version:null,bindings:new Map(),selected:new Map(),groups:new Map(),mappingStatus:'loading',sessionList:[],initialPending:true,selectionGeneration:0,publishingSelection:null,pendingSeatOpen:null,restoreFlight:null,outgoing:new Map(),queuedIncoming:new Map(),stagedAttachments:new Map(),composerObjects:new Map(),dismissedControls:new Map(),turnModes:new Map(),turnErrors:new Map(),followupDedupe:new Map(),followupHadObjects:new Map(),unreadCounts:new Map(),handoffInbox:new Map(),windowFlags:new Map(),interactiveChatApps:new Map(),genuiPort:null,feedbackQueue:createFeedbackTurnQueue(),disposed:false};mounted.set(ctx,s);mounted.set(mountKey(ctx),s);
   s.presentMaterials=createMaterialPresentation(ctx);
   s.draftStore=createDrafts(ctx.root.ownerDocument?.defaultView?.sessionStorage,ctx.auth);
   const safely=fn=>Promise.resolve().then(fn).catch(e=>{ctx.ui.toast(e.message);ctx.emit('chat:error',{error:e});});
@@ -1262,8 +1512,9 @@ export default {
    ctx.on('browser:handoff',p=>{const sid=p?.origin_session_id || p?.session_id;if(!sid)return;const x=s.sender.get(sid);if(x.observeUiEvent({name:'browser:handoff',payload:p}))project(ctx,x);}),
    ctx.on('browser:handoff-resumed',p=>{const sid=p?.origin_session_id || p?.session_id;if(!sid)return;const x=s.sender.get(sid);if(x.observeUiEvent({name:'browser:handoff-resumed',payload:p}))project(ctx,x);}),
    ctx.on('browser:handoff-cancelled',p=>{const sid=p?.origin_session_id || p?.session_id;if(!sid)return;const x=s.sender.get(sid);if(x.observeUiEvent({name:'browser:handoff-cancelled',payload:p}))project(ctx,x);}),
-   ctx.on('auth:stale',()=>{s.feedbackQueue.clear();for(const x of s.sender.sessions.values())x.activityProjector.settleAllRunning('unknown');const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));}),
-   ctx.on('auth:retired',()=>{s.targets=[];s.selected.clear();s.feedbackQueue.clear();s.queue.clear();s.stagedAttachments.clear();s.composerObjects.clear();s.dismissedControls.clear();s.turnErrors.clear();for(const x of s.sender.sessions.values())x.activityProjector.settleAllRunning('unknown');s.activityPanel.clearAll();s.composerControl.sync(null);}),
+   ctx.on('plugin:revoked',payload=>{const pid=payload?.plugin_id;for(const [sel,inst] of [...s.interactiveChatApps.entries()]){if(!pid||inst?.bridge?.scope?.plugin_id===pid||inst?.assessment?.scope?.plugin_id===pid){try{void inst?.revoke?.(payload?.reason||'plugin_revoked');}catch{} s.interactiveChatApps.delete(sel);}}}),
+   ctx.on('auth:stale',()=>{clearChatAppPreviews(ctx,s);s.feedbackQueue.clear();for(const x of s.sender.sessions.values())x.activityProjector.settleAllRunning('unknown');const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));}),
+   ctx.on('auth:retired',()=>{clearChatAppPreviews(ctx,s);s.targets=[];s.selected.clear();s.feedbackQueue.clear();s.queue.clear();s.stagedAttachments.clear();s.composerObjects.clear();s.dismissedControls.clear();s.turnErrors.clear();for(const x of s.sender.sessions.values())x.activityProjector.settleAllRunning('unknown');s.activityPanel.clearAll();s.composerControl.sync(null);}),
    ctx.on('shell:ready',()=>{s.booted=true;const view=getView(ctx),b=s.bindings.get(view);if(b)ctx.emit('chat:session',{view,session_id:s.sender.get(b.session_id).session_id});})];
   try{
    s.profileMode=ctx.hostFeatures?.includes('mimi_profiles')===true;
@@ -1279,7 +1530,7 @@ export default {
   ctx.root.addEventListener?.('mimi:evidence-followup',onDomFollowup);
   const onLanguage=()=>{const b=s.bindings.get(getView(ctx));if(b)project(ctx,s.sender.get(b.session_id));else {s.activityPanel.clearAll();s.composerControl.sync(null);ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();emptyComposer(ctx);} composerTarget(ctx,getView(ctx));};
   ctx.root.ownerDocument?.addEventListener?.('mimi:language',onLanguage);
-  return()=>{style?.remove?.();ctx.root.removeEventListener?.('click',focusComposer);ctx.root.removeEventListener?.('mimi:evidence-followup',onDomFollowup);ctx.root.ownerDocument?.removeEventListener?.('mimi:language',onLanguage);edited();input(ctx).removeEventListener('input',edited);s.disposed=true;s.composerControl.dispose();s.queue.clear();s.activityPanel.dispose();ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);if(mounted.get(mountKey(ctx))===s)mounted.delete(mountKey(ctx));};
+  return()=>{style?.remove?.();ctx.root.removeEventListener?.('click',focusComposer);ctx.root.removeEventListener?.('mimi:evidence-followup',onDomFollowup);ctx.root.ownerDocument?.removeEventListener?.('mimi:language',onLanguage);edited();input(ctx).removeEventListener('input',edited);s.disposed=true;for(const inst of s.interactiveChatApps.values()){try{inst?.dispose?.('feature_unmounted');}catch{}}s.interactiveChatApps.clear();s.composerControl.dispose();s.queue.clear();s.activityPanel.dispose();ctx.slots.thread?.parentElement?.querySelector(':scope > [data-chat-toolbar]')?.remove();off.forEach(fn=>fn());mounted.delete(ctx);if(mounted.get(mountKey(ctx))===s)mounted.delete(mountKey(ctx));};
  },
  actions:{
   'chat:draft-capture':(_,ctx)=>{

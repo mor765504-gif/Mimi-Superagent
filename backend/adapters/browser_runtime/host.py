@@ -3,6 +3,7 @@ import asyncio
 import base64
 from concurrent.futures import TimeoutError as FutureTimeout
 from copy import deepcopy
+import hashlib
 import inspect
 import json
 import math
@@ -187,6 +188,91 @@ class BrowserHostService:
             raise _error(503,'BROWSER_UNKNOWN') from None
         except BrowserHostError:raise
         except Exception:raise _error(503,'BROWSER_UNKNOWN') from None
+
+    def _collect_pointer_snapshot(self, handle, *, generation=None, viewport=None):
+        row = self._handles.get(handle)
+        if row is None:
+            return None
+        binding = row['binding']
+        scope = binding['scope']
+        sid = scope[2] if isinstance(scope, tuple) and len(scope) >= 3 else None
+        bound = binding.get('bound')
+        engine = getattr(bound, 'engine', None) if bound is not None else None
+        engine_snap = engine.pointer_state() if (engine is not None and callable(getattr(engine, 'pointer_state', None))) else None
+        engine_scene = getattr(engine, 'scene_generation', None)
+        engine_window = getattr(engine, 'window_generation', None)
+        stream = self.streams.get_stream(sid) if (self.streams is not None and sid and callable(getattr(self.streams, 'get_stream', None))) else None
+        paused = bool(self.handoffs.is_session_paused(sid)) if (self.handoffs is not None and sid and callable(getattr(self.handoffs, 'is_session_paused', None))) else False
+        stream_env = None
+        if isinstance(stream, dict) and callable(getattr(self.streams, 'pointer_state', None)) and sid and type(generation) is int and isinstance(viewport, dict):
+            try:
+                stream_env = self.streams.pointer_state(sid, handle=handle, generation=generation, viewport=viewport)
+            except Exception:
+                stream_env = None
+        return {
+            'session_id': sid,
+            'paused': paused,
+            'stream': deepcopy(stream) if isinstance(stream, dict) else None,
+            'engine_snap': deepcopy(engine_snap) if isinstance(engine_snap, dict) else None,
+            'stream_env': deepcopy(stream_env) if isinstance(stream_env, dict) else None,
+            'scene_generation': engine_scene if type(engine_scene) is int else None,
+            'window_generation': engine_window if type(engine_window) is int else None,
+        }
+
+    async def _owner_pointer_snapshot(self, handle, *, generation=None, viewport=None):
+        return self._collect_pointer_snapshot(handle, generation=generation, viewport=viewport)
+
+    def get_pointer_snapshot(self, handle, *, generation=None, viewport=None):
+        """Thread-safe owner-loop snapshot of pointer, stream, and handoff state for a handle."""
+        if type(handle) is not str or len(handle) != 32 or any(x not in '0123456789abcdef' for x in handle):
+            raise _error(400, 'BROWSER_BAD_REQUEST')
+        if self._owner_loop():
+            return self._collect_pointer_snapshot(handle, generation=generation, viewport=viewport)
+        if self._closed or not self.loop.is_running() or self.loop.is_closed():
+            raise _error(503, 'BROWSER_UNAVAILABLE')
+        future = asyncio.run_coroutine_threadsafe(
+            self._owner_pointer_snapshot(handle, generation=generation, viewport=viewport),
+            self.loop,
+        )
+        try:
+            return future.result(self.timeout)
+        except FutureTimeout:
+            raise _error(503, 'BROWSER_UNKNOWN') from None
+        except BrowserHostError:
+            raise
+        except Exception:
+            raise _error(503, 'BROWSER_UNKNOWN') from None
+
+    @staticmethod
+    def _accepts_action_id(fn):
+        try:
+            params = inspect.signature(fn).parameters.values()
+        except (TypeError, ValueError):
+            return False
+        return any(p.name == 'action_id' or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
+
+    @staticmethod
+    async def _probe_engine_state(engine, *, allow_screenshot=True):
+        url = None
+        frame_sha256 = None
+        url_fn = getattr(engine, 'current_url', None)
+        if callable(url_fn):
+            try:
+                res_url = await url_fn()
+                if isinstance(res_url, str):
+                    url = res_url[:2048]
+            except Exception:
+                url = None
+        if allow_screenshot:
+            shot_fn = getattr(engine, 'screenshot', None)
+            if callable(shot_fn):
+                try:
+                    raw = await shot_fn()
+                    if isinstance(raw, (bytes, bytearray)) and raw:
+                        frame_sha256 = hashlib.sha256(bytes(raw)).hexdigest()
+                except Exception:
+                    frame_sha256 = None
+        return url, frame_sha256
 
     def _identity(self, identity):
         if type(identity) is not dict or identity.get('authenticated') is not True or not _text(identity.get('principal')) or not _text(identity.get('profile')):
@@ -679,7 +765,7 @@ class BrowserHostService:
             raise _error(503, 'BROWSER_UNAVAILABLE')
         return value
 
-    async def agent_call(self, *, principal, profile, session_id, reference, operation, payload, environment_id=None):
+    async def agent_call(self, *, principal, profile, session_id, reference, operation, payload, environment_id=None, action_id=None, idempotency_key=None):
         if not self._owner_loop():raise RuntimeError('owner_loop_required')
         scope=(principal,profile,session_id);binding=self._bindings.get(scope)
         if binding is None:raise _error(503,'BROWSER_UNAVAILABLE')
@@ -698,6 +784,10 @@ class BrowserHostService:
                 raise _error(403, 'BROWSER_DENIED')
             if getattr(binding['bound'].engine, 'commit_status', None) == 'UNKNOWN':
                 raise _error(503, 'BROWSER_UNKNOWN')
+            if action_id is not None and not _text(action_id):
+                raise _error(400, 'BROWSER_BAD_REQUEST')
+            if idempotency_key is not None and not _text(idempotency_key):
+                raise _error(400, 'BROWSER_BAD_REQUEST')
             if operation in ('click', 'key'):
                 if type(payload) is not dict:
                     raise _error(400, 'BROWSER_BAD_REQUEST')
@@ -709,6 +799,20 @@ class BrowserHostService:
                         self.clock() >= observation['deadline']):
                     raise _error(409, 'BROWSER_STALE')
                 payload = {k: v for k, v in payload.items() if k != 'observation_id'}
+            resolved_action_id = action_id
+            resolved_idem_key = idempotency_key
+            if operation in ('click', 'navigate', 'key') and (resolved_action_id is None or resolved_idem_key is None):
+                seq = binding.get('action_seq', 0) + 1
+                binding['action_seq'] = seq
+                seed = json.dumps({'sid': session_id, 'op': operation, 'payload': payload, 'seq': seq}, sort_keys=True, separators=(',', ':'))
+                digest = hashlib.sha256(seed.encode('utf-8')).hexdigest()[:16]
+                if resolved_action_id is None:
+                    resolved_action_id = (
+                        f'act-{hashlib.sha256(f"{session_id}:{operation}:{resolved_idem_key}".encode()).hexdigest()[:16]}'
+                        if resolved_idem_key is not None else f'act-{seq}-{digest}'
+                    )
+                if resolved_idem_key is None:
+                    resolved_idem_key = f'idem-{resolved_action_id}' if action_id is not None else f'idem-{seq}-{digest}'
             if operation == 'observe' and type(payload) is dict and not payload:
                 observe = getattr(binding['bound'].engine, 'observe_perception', None)
                 if not callable(observe):
@@ -720,13 +824,25 @@ class BrowserHostService:
             elif operation=='navigate' and type(payload) is dict and set(payload)=={'url'} and _text(payload['url']):
                 if urlsplit(payload['url']).scheme not in ('http', 'https', 'file') and payload['url'] != 'about:blank':
                     raise _error(400, 'BROWSER_BAD_REQUEST')
-                effect=lambda:binding['bound'].engine.navigate(payload['url'])
+                nav_fn = binding['bound'].engine.navigate
+                if self._accepts_action_id(nav_fn):
+                    effect=lambda:nav_fn(payload['url'], action_id=resolved_action_id)
+                else:
+                    effect=lambda:nav_fn(payload['url'])
             elif operation=='key' and type(payload) is dict and set(payload)=={'key'} and type(payload['key']) is str and payload['key'] and len(payload['key'])<=128 and '\x00' not in payload['key']:
-                effect=lambda:binding['bound'].engine.key(payload['key'])
+                key_fn = binding['bound'].engine.key
+                if self._accepts_action_id(key_fn):
+                    effect=lambda:key_fn(payload['key'], action_id=resolved_action_id)
+                else:
+                    effect=lambda:key_fn(payload['key'])
             elif operation=='click' and type(payload) is dict and set(payload)=={'x','y'}:
                 x,y=payload['x'],payload['y'];v=binding['viewport']
                 if any(type(n) not in (int,float) or not math.isfinite(n) for n in (x,y)) or not 0<=x<v['width'] or not 0<=y<v['height']:raise _error(400,'BROWSER_BAD_REQUEST')
-                effect=lambda:binding['bound'].engine.click(x,y)
+                click_fn = binding['bound'].engine.click
+                if self._accepts_action_id(click_fn):
+                    effect=lambda:click_fn(x,y,action_id=resolved_action_id)
+                else:
+                    effect=lambda:click_fn(x,y)
             elif operation=='download' and type(payload) is dict:
                 if 'trigger' in payload and callable(payload['trigger']):
                     async def _do_trigger_download():
@@ -754,6 +870,8 @@ class BrowserHostService:
             else:raise _error(400,'BROWSER_BAD_REQUEST')
             denied=[False]
             paused=[False]
+            receipt_probe = {'before_url': None, 'before_frame_sha256': None}
+            track_receipt = operation in ('click', 'navigate', 'key')
             async def guarded():
                 if self._unknown(binding):raise _error(503,'BROWSER_UNKNOWN')
                 if self.handoffs.is_session_paused(session_id):
@@ -769,6 +887,11 @@ class BrowserHostService:
                         observation['environment'] != binding.get('environment') or
                         self.clock() >= observation['deadline']):
                     raise _error(409, 'BROWSER_STALE')
+                if track_receipt:
+                    receipt_probe['before_url'], receipt_probe['before_frame_sha256'] = await self._probe_engine_state(
+                        binding['bound'].engine,
+                        allow_screenshot=not self.handoffs.is_screenshot_blocked(session_id),
+                    )
                 return await effect()
             binding.pop('agent_observation', None)
             observing = operation in ('observe', 'screenshot')
@@ -803,6 +926,23 @@ class BrowserHostService:
                     scene=self._agent_scene(binding), environment=binding.get('environment'),
                     deadline=self.clock() + 30)
                 value['observation_id'] = token
+            elif track_receipt:
+                after_url, after_frame_sha256 = await self._probe_engine_state(
+                    binding['bound'].engine,
+                    allow_screenshot=not self.handoffs.is_screenshot_blocked(session_id),
+                )
+                scene_gen = getattr(binding['bound'].engine, 'scene_generation', None)
+                value = {
+                    'action_id': resolved_action_id,
+                    'idempotency_key': resolved_idem_key,
+                    'operation': operation,
+                    'before_url': receipt_probe['before_url'],
+                    'after_url': after_url,
+                    'before_frame_sha256': receipt_probe['before_frame_sha256'],
+                    'after_frame_sha256': after_frame_sha256,
+                    'scene_generation': scene_gen if type(scene_gen) is int else None,
+                    'confirmed': True,
+                }
             return result,value
 
     async def unregister(self, *, principal, profile, session_id):

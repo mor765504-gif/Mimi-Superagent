@@ -80,6 +80,7 @@ export function* compileBlockWork(block, parsed, options = {}) {
       verifySignature: options?.verifySignature,
       resolveRef: options?.resolveRef,
       hostOrders: options?.hostOrders,
+      trustedHandoff: Boolean(options?.trustedHandoff),
     });
     const diagnostics = [...(rendered.diagnostics || [])];
     if (!isStructured) {
@@ -89,7 +90,7 @@ export function* compileBlockWork(block, parsed, options = {}) {
     const valid = diagnostics.length === 0 && rendered.valid;
     const identityReady = cleanBlock.native_identity === undefined || (cleanBlock.native_identity === 'verified' && cleanBlock.message_id != null);
     const statusVal = cleanBlock.status || (isStructured ? 'complete' : 'incomplete');
-    const enabled = valid && statusVal === 'complete' && identityReady && cleanBlock.core_confirmed !== false;
+    const enabled = valid && rendered.actions_enabled && statusVal === 'complete' && identityReady && cleanBlock.core_confirmed !== false;
     return {
       ...cleanBlock,
       state,

@@ -77,7 +77,11 @@ try {
    }));
   }
  } else {
-  const store=createBlockStore();
+  const store=createBlockStore({
+   ...(typeof req.secret_key==='string'&&req.secret_key?{secretKey:req.secret_key}:{}),
+   ...(req.host_orders&&typeof req.host_orders==='object'?{hostOrders:req.host_orders}:{}),
+   ...(req.trusted_handoff===true?{trustedHandoff:true}:{}),
+  });
   if(req.record) store.restore(req.record,{provenance:'core'});
   if(req.operation==='event') {
    if(req.event.name==='chat:identity')store.bindIdentity(req.event.payload);

@@ -20,7 +20,7 @@ Security & lifecycle guarantees:
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -28,6 +28,7 @@ from pathlib import Path
 import secrets
 import sys
 import threading
+import time
 import uuid
 from typing import Any
 
@@ -56,7 +57,8 @@ from adapters.plugin_gateway.contracts import (
     validate_plugin_descriptor,
     validate_plugin_id,
 )
-from adapters.plugin_gateway.contracts.manifest import CREDENTIAL_REF_ID_RE
+from adapters.plugin_gateway.contracts.errors import has_path_traversal
+from adapters.plugin_gateway.contracts.manifest import CREDENTIAL_REF_ID_RE, UI_RESOURCE_URI_RE
 from adapters.plugin_gateway.inventory import (
     CatalogCapabilityEntry,
     CatalogPluginEntry,
@@ -241,6 +243,32 @@ class _McpAppSession:
     disposed: bool = False
 
 
+@dataclass(frozen=True)
+class _ChatAppReceipt:
+    binding: PluginCapabilityBinding
+    grant_id: str
+    owner_key: OwnerKey
+    session_id: str
+    run_id: str
+    message_id: str | None
+    resource_uri: str
+    expires_at: float
+    request_id: str = ""
+    mutating: bool = False
+    allow_non_readonly: bool = False
+    tool_input: dict[str, Any] = field(default_factory=dict)
+    tool_result: Any = None
+    interaction_receipts: tuple[dict[str, Any], ...] = ()
+    expires_at_wall: float = 0.0
+    cold_restarted: bool = False
+
+
+_CHAT_APP_RECEIPT_LIMIT = 512
+_CHAT_APP_INTERACTION_LIMIT = 64
+_CHAT_APP_RECEIPT_TTL_SECONDS = 10 * 60
+_CHAT_APP_TOOL_SCOPES = frozenset(("tool.invoke", "resource.read", "ui.render"))
+
+
 class UnifiedPluginGateway:
     """Unified control-plane gateway coordinating all Mimi plugin hosts."""
 
@@ -316,6 +344,7 @@ class UnifiedPluginGateway:
         self._native_adapters: dict[str, tuple[str, Any]] = {}
         self._active_calls: dict[str, _ActiveCallControl] = {}
         self._app_sessions: dict[tuple[str, str, str, str], _McpAppSession] = {}
+        self._chat_app_receipts: dict[str, _ChatAppReceipt] = {}
         self._mutating_request_receipts: dict[str, dict[str, Any]] = {}
         self._receipt_store_corrupted: bool = False
         self._receipt_store_error: str | None = None
@@ -433,6 +462,9 @@ class UnifiedPluginGateway:
 
     def _request_receipts_path(self) -> Path:
         return self.store.layout.cache_entry("request-receipts.json")
+
+    def _chat_app_receipts_path(self) -> Path:
+        return self.store.layout.cache_entry("chat-app-receipts.json")
 
     @staticmethod
     def _receipt_scope_key(hi_ref: HostIdentityRef, request_id: str) -> str:
@@ -633,6 +665,147 @@ class UnifiedPluginGateway:
                 descriptor=desc or None,
             )
             self.inventory.upsert_plugin(entry)
+        self._load_chat_app_receipts()
+
+    def _serialize_chat_app_receipt(self, token: str, rec: _ChatAppReceipt) -> dict[str, Any]:
+        return {
+            "receipt": token,
+            "binding": rec.binding.to_dict(),
+            "grant_id": rec.grant_id,
+            "owner_key": {
+                "scope_key": rec.owner_key.scope_key,
+                "connection_key": rec.owner_key.connection_key,
+            },
+            "session_id": rec.session_id,
+            "run_id": rec.run_id,
+            "message_id": rec.message_id,
+            "resource_uri": rec.resource_uri,
+            "request_id": rec.request_id,
+            "mutating": bool(rec.mutating),
+            "allow_non_readonly": bool(rec.allow_non_readonly),
+            "tool_input": self.credential_broker.sanitize_payload(dict(rec.tool_input or {})),
+            "tool_result": self.credential_broker.sanitize_payload(rec.tool_result),
+            "interaction_receipts": [
+                self.credential_broker.sanitize_payload(dict(item))
+                for item in rec.interaction_receipts
+            ],
+            "expires_at_wall": float(rec.expires_at_wall),
+        }
+
+    def _save_chat_app_receipts_locked(self) -> None:
+        now_wall = time.time()
+        live_receipts: dict[str, dict[str, Any]] = {}
+        for token, rec in list(self._chat_app_receipts.items()):
+            if rec.expires_at_wall <= now_wall:
+                del self._chat_app_receipts[token]
+                continue
+            live_receipts[token] = self._serialize_chat_app_receipt(token, rec)
+        doc = {
+            "schema_version": "v18-chat-app-receipts/1",
+            "updated_at": utc_now_iso(),
+            "receipts": live_receipts,
+        }
+        assert_no_secrets_in_payload(doc, "$.chat_app_receipts")
+        _write_json_atomic(self._chat_app_receipts_path(), doc, mode=0o600)
+
+    def _load_chat_app_receipts(self) -> None:
+        path = self._chat_app_receipts_path()
+        if not path.is_file():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(raw, dict) or not isinstance(raw.get("receipts"), dict):
+            return
+        now_wall = time.time()
+        revoked_grant_ids = {
+            str(g.get("grant_id") or "")
+            for g in self.store.list_grant_refs()
+            if g.get("revoked") is True
+        }
+        pruned = False
+        loaded: dict[str, _ChatAppReceipt] = {}
+        for token, item in raw["receipts"].items():
+            if not isinstance(token, str) or not token.strip() or not isinstance(item, Mapping):
+                pruned = True
+                continue
+            try:
+                expires_wall = float(item.get("expires_at_wall", 0.0))
+                if expires_wall <= now_wall:
+                    pruned = True
+                    continue
+                binding = PluginCapabilityBinding.from_dict(item.get("binding"), "$.binding")
+                grant_id = str(item.get("grant_id") or "").strip()
+                ok_map = item.get("owner_key")
+                if not grant_id or not isinstance(ok_map, Mapping):
+                    pruned = True
+                    continue
+                owner_key = OwnerKey(
+                    scope_key=str(ok_map.get("scope_key") or ""),
+                    connection_key=str(ok_map.get("connection_key") or ""),
+                )
+                session_id = str(item.get("session_id") or "")
+                run_id = str(item.get("run_id") or "")
+                raw_mid = item.get("message_id")
+                message_id = str(raw_mid) if raw_mid is not None else None
+                resource_uri = str(item.get("resource_uri") or "")
+                if not session_id or not run_id or not resource_uri:
+                    pruned = True
+                    continue
+                entry = self.inventory.get_plugin(binding.plugin_id)
+                if (
+                    entry is None
+                    or "revoked" in entry.projection_flags
+                    or self.revocation_fence.is_plugin_disabled(binding.plugin_id)
+                    or self.revocation_fence.is_grant_revoked(grant_id)
+                    or grant_id in self.authority_adapter._retired_grant_ids
+                    or grant_id in revoked_grant_ids
+                    or binding.generation < entry.generation
+                ):
+                    pruned = True
+                    continue
+                tool_input = dict(item.get("tool_input") or {}) if isinstance(item.get("tool_input"), Mapping) else {}
+                tool_result = item.get("tool_result")
+                raw_ir = item.get("interaction_receipts") or ()
+                ir_tuple = tuple(dict(r) for r in raw_ir if isinstance(r, Mapping))[-_CHAT_APP_INTERACTION_LIMIT:]
+                loaded[token] = _ChatAppReceipt(
+                    binding=binding,
+                    grant_id=grant_id,
+                    owner_key=owner_key,
+                    session_id=session_id,
+                    run_id=run_id,
+                    message_id=message_id,
+                    resource_uri=resource_uri,
+                    expires_at=expires_wall,
+                    request_id=str(item.get("request_id") or ""),
+                    mutating=bool(item.get("mutating", False)),
+                    allow_non_readonly=bool(item.get("allow_non_readonly", False)),
+                    tool_input=tool_input,
+                    tool_result=tool_result,
+                    interaction_receipts=ir_tuple,
+                    expires_at_wall=expires_wall,
+                    cold_restarted=True,
+                )
+            except Exception:
+                pruned = True
+                continue
+        with self._global_lock:
+            self._chat_app_receipts.update(loaded)
+            if pruned:
+                self._save_chat_app_receipts_locked()
+
+    def _purge_persisted_chat_app_receipts_locked(self, *, plugin_id: str | None = None) -> None:
+        if plugin_id is not None:
+            stale = [
+                token for token, record in self._chat_app_receipts.items()
+                if record.binding.plugin_id == plugin_id
+            ]
+            for token in stale:
+                del self._chat_app_receipts[token]
+        path = self._chat_app_receipts_path()
+        if path.is_file() or self._chat_app_receipts:
+            self._save_chat_app_receipts_locked()
 
     @staticmethod
     def _default_compat_class(runtime_kind: str) -> str:
@@ -1548,6 +1721,26 @@ class UnifiedPluginGateway:
                 entry.runtime_state = "stopped"
             self.inventory.upsert_plugin(entry)
 
+            # Promote non-revoked cold-restarted chat app receipts across host restart re-authorization
+            if not was_auth_enabled and not was_ever_revoked:
+                with self._global_lock:
+                    promoted_receipts = False
+                    for tok, cap_rec in list(self._chat_app_receipts.items()):
+                        if (
+                            cap_rec.cold_restarted
+                            and cap_rec.binding.plugin_id == pid
+                            and cap_rec.binding.installation_id == inst_id
+                            and cap_rec.binding.generation == pre_enable_gen
+                        ):
+                            self._chat_app_receipts[tok] = replace(
+                                cap_rec,
+                                binding=replace(cap_rec.binding, generation=new_gen),
+                                cold_restarted=False,
+                            )
+                            promoted_receipts = True
+                    if promoted_receipts:
+                        self._save_chat_app_receipts_locked()
+
             if pid in self._mcp_owner_keys:
                 self.mcp_manager.set_server_policy(
                     self._mcp_owner_keys[pid],
@@ -2439,10 +2632,20 @@ class UnifiedPluginGateway:
         request_id: str | None = None,
         required_scope: str = "tool.invoke",
         raise_on_error: bool = True,
+        chat_message_id: str | None = None,
+        chat_app_sink: Callable[[str], None] | None = None,
+        chat_app_only: bool = False,
+        chat_app_receipt: str | None = None,
     ) -> dict[str, Any]:
         """Invoke a plugin capability with strict pre-transport gating, schema validation, and event projection."""
         self.authority_adapter.assert_core_capabilities_untouched()
         host_ref, hi_ref = self._resolve_identity(identity)
+
+        if chat_message_id is not None and any(
+            not isinstance(value, str) or not value.strip() or len(value) > 256
+            for value in (session_id, run_id, chat_message_id)
+        ):
+            raise PluginContractError("E_BAD_MANIFEST", "A bound chat session, run, and message are required")
 
         raw_args = dict(arguments) if arguments is not None else {}
         # 1. Fail closed on model-supplied authority claims BEFORE anything else
@@ -2517,6 +2720,34 @@ class UnifiedPluginGateway:
             model_args=clean_args,
             required_scope=required_scope,
         )
+
+        if chat_app_receipt is not None:
+            if not isinstance(chat_app_receipt, str) or not chat_app_receipt.strip():
+                raise PluginContractError("E_GRANT_DENIED", "Invalid chat_app_receipt")
+            with self._global_lock:
+                bound_rec = self._chat_app_receipts.get(chat_app_receipt)
+            if (
+                bound_rec is None
+                or bound_rec.expires_at_wall <= time.time()
+                or bound_rec.binding.host_identity != hi_ref
+                or bound_rec.binding.plugin_id != entry.plugin_id
+                or bound_rec.binding.generation != entry.generation
+                or (bound_rec.session_id, bound_rec.run_id) != (session_id, run_id)
+                or (chat_message_id is not None and bound_rec.message_id != chat_message_id)
+            ):
+                raise PluginContractError("E_GRANT_DENIED", "Chat app receipt is invalid or out of scope")
+
+        if chat_app_only:
+            owner_key = self._mcp_owner_keys.get(entry.plugin_id)
+            has_app_scopes = _CHAT_APP_TOOL_SCOPES.issubset(authorized.grant.scopes)
+            if (
+                chat_app_sink is None
+                or entry.runtime_kind != "mcp"
+                or not has_app_scopes
+                or owner_key is None
+                or self._chat_app_declared_uri(owner_key, binding, allow_non_readonly=True) is None
+            ):
+                raise PluginContractError("E_GRANT_DENIED", "No approved chat app capability")
 
         req_id = request_id or f"req-{uuid.uuid4().hex[:16]}"
         act_id = activity_id or f"act-{uuid.uuid4().hex[:16]}"
@@ -2655,12 +2886,31 @@ class UnifiedPluginGateway:
                     error=None,
                     sanitizer=self.credential_broker.sanitize_payload,
                 )
+                cached_cap_result = inv_result.to_capability_result().to_dict()
+                if chat_app_receipt is not None or (chat_message_id is not None and chat_app_sink is None):
+                    self._record_chat_app_interaction(
+                        receipt=chat_app_receipt,
+                        hi_ref=hi_ref,
+                        plugin_id=entry.plugin_id,
+                        generation=entry.generation,
+                        session_id=session_id,
+                        run_id=run_id,
+                        message_id=chat_message_id,
+                        request_id=req_id,
+                        raw_provider_id=eff_provider,
+                        raw_server_id=eff_server,
+                        raw_tool_name=raw_tool_name,
+                        mutating=bool(cap.mutating),
+                        deduplicated=True,
+                        tool_input=clean_args,
+                        tool_result=cached_cap_result.get("data"),
+                    )
                 return {
                     "request_id": req_id,
                     "activity_id": act_id,
                     "deduplicated": True,
                     "result": inv_result.to_dict(),
-                    "capability_result": inv_result.to_capability_result().to_dict(),
+                    "capability_result": cached_cap_result,
                     "events": [],
                 }
 
@@ -2917,13 +3167,72 @@ class UnifiedPluginGateway:
         if caught_err is not None and raise_on_error:
             raise caught_err
 
-        return {
+        output = {
             "request_id": req_id,
             "activity_id": act_id,
             "result": inv_result.to_dict(),
             "capability_result": cap_result,
             "events": emitted_events,
         }
+        if caught_err is None and cap_result.get("status") == "ok" and entry.runtime_kind == "mcp":
+            has_all_app_scopes = _CHAT_APP_TOOL_SCOPES.issubset(authorized.grant.scopes)
+            if chat_app_receipt is not None:
+                self._record_chat_app_interaction(
+                    receipt=chat_app_receipt,
+                    hi_ref=hi_ref,
+                    plugin_id=entry.plugin_id,
+                    generation=entry.generation,
+                    session_id=session_id,
+                    run_id=run_id,
+                    message_id=chat_message_id,
+                    request_id=req_id,
+                    raw_provider_id=eff_provider,
+                    raw_server_id=eff_server,
+                    raw_tool_name=raw_tool_name,
+                    mutating=bool(cap.mutating),
+                    deduplicated=False,
+                    tool_input=clean_args,
+                    tool_result=cap_result.get("data"),
+                )
+            elif (chat_message_id is not None or chat_app_sink is not None) and required_scope == "tool.invoke":
+                issued_receipt: str | None = None
+                if has_all_app_scopes or (not cap.mutating and "resource.read" in authorized.grant.scopes):
+                    issued_receipt = self._issue_chat_app_receipt(
+                        binding,
+                        authorized.grant.grant_id,
+                        session_id,
+                        run_id,
+                        chat_message_id,
+                        request_id=req_id,
+                        mutating=bool(cap.mutating),
+                        allow_non_readonly=has_all_app_scopes,
+                        tool_input=clean_args,
+                        tool_result=cap_result.get("data"),
+                    )
+                if issued_receipt is not None:
+                    if chat_app_sink is None:
+                        output["chat_app_receipt"] = issued_receipt
+                    else:
+                        chat_app_sink(issued_receipt)
+                elif chat_message_id is not None and chat_app_sink is None:
+                    self._record_chat_app_interaction(
+                        receipt=None,
+                        hi_ref=hi_ref,
+                        plugin_id=entry.plugin_id,
+                        generation=entry.generation,
+                        session_id=session_id,
+                        run_id=run_id,
+                        message_id=chat_message_id,
+                        request_id=req_id,
+                        raw_provider_id=eff_provider,
+                        raw_server_id=eff_server,
+                        raw_tool_name=raw_tool_name,
+                        mutating=bool(cap.mutating),
+                        deduplicated=False,
+                        tool_input=clean_args,
+                        tool_result=cap_result.get("data"),
+                    )
+        return output
 
     def cancel(
         self,
@@ -2998,8 +3307,406 @@ class UnifiedPluginGateway:
     # MCP Apps Broker (`v17p-mcp-app/1`)
     # ------------------------------------------------------------------
 
+    def _chat_app_declared_uri(
+        self,
+        owner_key: OwnerKey,
+        binding: PluginCapabilityBinding,
+        *,
+        allow_non_readonly: bool = False,
+    ) -> str | None:
+        """Find a UI resource declared by this exact tool in this owner's cached discovery."""
+        raw_key = (binding.raw_provider_id, binding.raw_server_id, binding.raw_tool_name)
+        tools = [tool for tool in self.mcp_manager.list_tools(owner_key) if tool.raw_key() == raw_key]
+        if len(tools) != 1:
+            return None
+        if not allow_non_readonly:
+            if tools[0].mutating or (tools[0].annotations or {}).get("readOnlyHint") is not True:
+                return None
+        meta = tools[0].meta or {}
+        ui = meta.get("ui")
+        current = ui.get("resourceUri") if isinstance(ui, Mapping) else None
+        legacy = meta.get("ui/resourceUri")
+        if current is not None and legacy is not None and current != legacy:
+            return None
+        uri = current if current is not None else legacy
+        if (not isinstance(uri, str) or len(uri) > 512 or has_path_traversal(uri)
+                or not UI_RESOURCE_URI_RE.fullmatch(uri)):
+            return None
+        resources = [
+            item for item in self.mcp_manager.list_resources(owner_key)
+            if item.uri == uri and item.is_mcp_app
+            and (item.raw_provider_id, item.raw_server_id) == raw_key[:2]
+        ]
+        return uri if len(resources) == 1 else None
+
+    def _issue_chat_app_receipt(
+        self,
+        binding: PluginCapabilityBinding,
+        grant_id: str,
+        session_id: str,
+        run_id: str,
+        message_id: str | None,
+        *,
+        request_id: str = "",
+        mutating: bool = False,
+        allow_non_readonly: bool = False,
+        tool_input: Mapping[str, Any] | None = None,
+        tool_result: Any = None,
+    ) -> str | None:
+        """Associate metadata with a completed invocation; never contact transport here."""
+        with self._plugin_lock(binding.plugin_id):
+            owner_key = self._mcp_owner_keys.get(binding.plugin_id)
+            if owner_key is None or self.revocation_fence.is_plugin_disabled(binding.plugin_id):
+                return None
+            try:
+                uri = self._chat_app_declared_uri(
+                    owner_key,
+                    binding,
+                    allow_non_readonly=allow_non_readonly,
+                )
+            except PluginContractError:
+                return None
+            if uri is None:
+                return None
+            token = secrets.token_urlsafe(24)
+            expires_wall = time.time() + _CHAT_APP_RECEIPT_TTL_SECONDS
+            clean_input = self.credential_broker.sanitize_payload(dict(tool_input or {}))
+            if not isinstance(clean_input, dict):
+                clean_input = {}
+            clean_result = self.credential_broker.sanitize_payload(tool_result)
+            rec = _ChatAppReceipt(
+                binding=binding,
+                grant_id=grant_id,
+                owner_key=owner_key,
+                session_id=session_id,
+                run_id=run_id,
+                message_id=message_id,
+                resource_uri=uri,
+                expires_at=expires_wall,
+                request_id=request_id,
+                mutating=bool(mutating),
+                allow_non_readonly=bool(allow_non_readonly),
+                tool_input=clean_input,
+                tool_result=clean_result,
+                interaction_receipts=(),
+                expires_at_wall=expires_wall,
+            )
+            with self._global_lock:
+                while len(self._chat_app_receipts) >= _CHAT_APP_RECEIPT_LIMIT:
+                    del self._chat_app_receipts[next(iter(self._chat_app_receipts))]
+                self._chat_app_receipts[token] = rec
+                self._save_chat_app_receipts_locked()
+            return token
+
+    def _record_chat_app_interaction(
+        self,
+        *,
+        receipt: str | None,
+        hi_ref: HostIdentityRef,
+        plugin_id: str,
+        generation: int,
+        session_id: str,
+        run_id: str,
+        message_id: str | None,
+        request_id: str,
+        raw_provider_id: str,
+        raw_server_id: str,
+        raw_tool_name: str,
+        mutating: bool,
+        deduplicated: bool,
+        tool_input: Mapping[str, Any] | None,
+        tool_result: Any,
+    ) -> bool:
+        clean_input = self.credential_broker.sanitize_payload(dict(tool_input or {}))
+        if not isinstance(clean_input, dict):
+            clean_input = {}
+        clean_result = self.credential_broker.sanitize_payload(tool_result)
+        ir_entry = self.credential_broker.sanitize_payload({
+            "request_id": request_id,
+            "plugin_id": plugin_id,
+            "raw_provider_id": raw_provider_id,
+            "raw_server_id": raw_server_id,
+            "raw_tool_name": raw_tool_name,
+            "generation": generation,
+            "status": "ok",
+            "mutating": bool(mutating),
+            "deduplicated": bool(deduplicated),
+            "tool_input": clean_input,
+            "tool_result": clean_result,
+            "recorded_at": utc_now_iso(),
+        })
+        now_wall = time.time()
+        with self._global_lock:
+            target_token: str | None = None
+            target_rec: _ChatAppReceipt | None = None
+            if receipt is not None:
+                cand = self._chat_app_receipts.get(receipt)
+                if (
+                    cand is not None
+                    and cand.expires_at_wall > now_wall
+                    and cand.binding.host_identity == hi_ref
+                    and cand.binding.plugin_id == plugin_id
+                    and cand.binding.generation == generation
+                    and (cand.session_id, cand.run_id) == (session_id, run_id)
+                    and (message_id is None or cand.message_id == message_id)
+                ):
+                    target_token = receipt
+                    target_rec = cand
+            elif message_id is not None:
+                for tok, cand in reversed(list(self._chat_app_receipts.items())):
+                    if (
+                        cand.expires_at_wall > now_wall
+                        and cand.binding.host_identity == hi_ref
+                        and cand.binding.plugin_id == plugin_id
+                        and cand.binding.generation == generation
+                        and (cand.session_id, cand.run_id, cand.message_id) == (session_id, run_id, message_id)
+                    ):
+                        target_token = tok
+                        target_rec = cand
+                        break
+            if target_token is None or target_rec is None:
+                return False
+            existing = list(target_rec.interaction_receipts)
+            if any(isinstance(item, Mapping) and item.get("request_id") == request_id for item in existing):
+                return True
+            existing.append(dict(ir_entry))
+            if len(existing) > _CHAT_APP_INTERACTION_LIMIT:
+                existing = existing[-_CHAT_APP_INTERACTION_LIMIT:]
+            self._chat_app_receipts[target_token] = replace(
+                target_rec,
+                interaction_receipts=tuple(existing),
+            )
+            self._save_chat_app_receipts_locked()
+            return True
+
+    def _resolve_chat_app_grant_id(
+        self,
+        record: _ChatAppReceipt,
+        entry: CatalogPluginEntry,
+        hi_ref: HostIdentityRef,
+        *,
+        required_scopes: frozenset[str],
+    ) -> str:
+        if (
+            self.revocation_fence.is_grant_revoked(record.grant_id)
+            or record.grant_id in self.authority_adapter._retired_grant_ids
+        ):
+            return record.grant_id
+        for g_ref in self.store.list_grant_refs(entry.plugin_id):
+            if g_ref.get("grant_id") == record.grant_id and g_ref.get("revoked") is True:
+                return record.grant_id
+        if record.grant_id in self._active_grants:
+            return record.grant_id
+        for g in self._active_grants.values():
+            if (
+                g.plugin_id == entry.plugin_id
+                and g.installation_id == entry.installation_id
+                and g.generation == entry.generation
+                and g.raw_provider_id == record.binding.raw_provider_id
+                and g.raw_server_id == record.binding.raw_server_id
+                and g.raw_tool_name == record.binding.raw_tool_name
+                and g.host_identity == hi_ref
+                and not g.revoked
+                and not self.revocation_fence.is_grant_revoked(g.grant_id)
+                and required_scopes.issubset(g.scopes)
+            ):
+                return g.grant_id
+        return record.grant_id
+
+    def bind_chat_app_receipt(
+        self, identity: Any, *, receipt: str, session_id: str, run_id: str, message_id: str,
+    ) -> bool:
+        """Bind a pending host-only receipt after the native saved row is identified."""
+        if not isinstance(message_id, str) or not message_id.strip() or len(message_id) > 256:
+            return False
+        _, hi_ref = self._resolve_identity(identity)
+        with self._global_lock:
+            record = self._chat_app_receipts.get(receipt)
+            if (record is None or record.expires_at_wall <= time.time()
+                    or hi_ref != record.binding.host_identity
+                    or (session_id, run_id) != (record.session_id, record.run_id)):
+                return False
+            if record.message_id is None:
+                self._chat_app_receipts[receipt] = replace(record, message_id=message_id)
+                self._save_chat_app_receipts_locked()
+                return True
+            return record.message_id == message_id
+
+    def chat_app_preview_receipt(self, identity, *, session_id, run_id, message_id):
+        """Find a currently renderable receipt bound to an already verified native message."""
+        host_ref, hi_ref = self._resolve_identity(identity)
+        with self._global_lock:
+            candidates = list(reversed(self._chat_app_receipts.items()))
+        now_wall = time.time()
+        for token, record in candidates:
+            if (record.expires_at_wall <= now_wall or record.binding.host_identity != hi_ref
+                    or (record.session_id, record.run_id, record.message_id) != (session_id, run_id, message_id)):
+                continue
+            entry = self.inventory.get_plugin(record.binding.plugin_id)
+            if entry is None or entry.runtime_state != "ready" or entry.generation != record.binding.generation:
+                continue
+            auth_grant_id = self._resolve_chat_app_grant_id(
+                record,
+                entry,
+                hi_ref,
+                required_scopes=_CHAT_APP_TOOL_SCOPES,
+            )
+            try:
+                approved = self.authority_adapter.authorize_capability_call(
+                    host_ref, record.binding, grant_id=auth_grant_id, required_scope="ui.render",
+                )
+                if _CHAT_APP_TOOL_SCOPES.issubset(approved.grant.scopes):
+                    return token
+            except PluginContractError:
+                continue
+        return None
+
+    def chat_app_descriptor(self, identity, *, session_id, run_id, message_id) -> dict[str, Any] | None:
+        """Return non-secret interactive ext-apps/2.0 descriptor for a bound verified message (0 transport)."""
+        host_ref, hi_ref = self._resolve_identity(identity)
+        with self._global_lock:
+            candidates = list(reversed(self._chat_app_receipts.items()))
+        now_wall = time.time()
+        for _token, record in candidates:
+            if (record.expires_at_wall <= now_wall or record.binding.host_identity != hi_ref
+                    or (record.session_id, record.run_id, record.message_id) != (session_id, run_id, message_id)):
+                continue
+            entry = self.inventory.get_plugin(record.binding.plugin_id)
+            if entry is None or entry.runtime_state != "ready" or entry.generation != record.binding.generation:
+                continue
+            auth_grant_id = self._resolve_chat_app_grant_id(
+                record,
+                entry,
+                hi_ref,
+                required_scopes=_CHAT_APP_TOOL_SCOPES,
+            )
+            try:
+                approved = self.authority_adapter.authorize_capability_call(
+                    host_ref, record.binding, grant_id=auth_grant_id, required_scope="ui.render",
+                )
+                if not _CHAT_APP_TOOL_SCOPES.issubset(approved.grant.scopes):
+                    continue
+            except PluginContractError:
+                continue
+            spec = resolve_ext_app_spec(record.binding.plugin_id)
+            desc_proto = (entry.descriptor or {}).get("protocol") if isinstance(entry.descriptor, Mapping) else None
+            owner_key = self._mcp_owner_keys.get(record.binding.plugin_id)
+            tool_proto = None
+            if owner_key is not None:
+                raw_key = (record.binding.raw_provider_id, record.binding.raw_server_id, record.binding.raw_tool_name)
+                for tool in self.mcp_manager.list_tools(owner_key):
+                    if tool.raw_key() == raw_key and isinstance(tool.meta, Mapping):
+                        ui_meta = tool.meta.get("ui")
+                        if isinstance(ui_meta, Mapping):
+                            tool_proto = ui_meta.get("protocol")
+                        break
+            if spec is None and desc_proto != "ext-apps/2.0" and tool_proto != "ext-apps/2.0":
+                return None
+            out: dict[str, Any] = {
+                "protocol": "ext-apps/2.0",
+                "plugin_id": record.binding.plugin_id,
+                "server_id": record.binding.raw_server_id,
+                "tool_name": record.binding.raw_tool_name,
+                "resource_uri": record.resource_uri,
+                "generation": entry.generation,
+                "version": record.binding.version,
+                "title": (
+                    spec.name_zh
+                    if spec is not None
+                    else (
+                        (entry.descriptor or {}).get("title")
+                        or (entry.descriptor or {}).get("name")
+                        or record.binding.raw_tool_name
+                    )
+                ),
+                "session_id": session_id,
+                "run_id": run_id,
+                "message_id": str(message_id),
+            }
+            if spec is not None:
+                out["ext_app_meta"] = spec.to_dict()
+            elif isinstance(entry.descriptor, Mapping) and isinstance(entry.descriptor.get("ext_app_meta"), Mapping):
+                out["ext_app_meta"] = dict(entry.descriptor["ext_app_meta"])
+            return out
+        return None
+
+    def read_chat_app(
+        self, identity: Any, *, receipt: str, session_id: str, run_id: str, message_id: str,
+    ) -> dict[str, Any]:
+        """Read, never reinvoke, an explicitly requested chat app from a matched host receipt."""
+        host_ref, hi_ref = self._resolve_identity(identity)
+        with self._global_lock:
+            record = self._chat_app_receipts.get(receipt) if isinstance(receipt, str) else None
+        now_wall = time.time()
+        if (record is None or record.message_id is None or record.expires_at_wall <= now_wall
+                or hi_ref != record.binding.host_identity
+                or (session_id, run_id, message_id) != (record.session_id, record.run_id, record.message_id)):
+            raise PluginContractError("E_GRANT_DENIED", "No active chat app receipt for this message")
+        binding = record.binding
+        with self._plugin_lock(binding.plugin_id):
+            with self._global_lock:
+                current = self._chat_app_receipts.get(receipt)
+            if current is not record or record.expires_at_wall <= time.time():
+                raise PluginContractError("E_GRANT_DENIED", "Chat app receipt is no longer active")
+            entry = self.inventory.get_plugin(binding.plugin_id)
+            if (
+                entry is None
+                or entry.generation != binding.generation
+                or entry.runtime_state != "ready"
+                or self._mcp_owner_keys.get(binding.plugin_id) != record.owner_key
+            ):
+                raise PluginContractError("E_STALE_GENERATION", "Chat app resource is no longer available")
+            required_scopes = _CHAT_APP_TOOL_SCOPES if record.mutating else frozenset(("resource.read",))
+            auth_grant_id = self._resolve_chat_app_grant_id(
+                record,
+                entry,
+                hi_ref,
+                required_scopes=required_scopes,
+            )
+            authorization = self.authority_adapter.authorize_capability_call(
+                host_ref, binding, grant_id=auth_grant_id, required_scope="resource.read",
+            )
+            has_all_app_scopes = _CHAT_APP_TOOL_SCOPES.issubset(authorization.grant.scopes)
+            if record.mutating and not has_all_app_scopes:
+                raise PluginContractError("E_GRANT_DENIED", "Mutating chat app requires ui.render, tool.invoke, and resource.read")
+            allow_non_ro = bool(record.mutating or record.allow_non_readonly or has_all_app_scopes)
+            if self._chat_app_declared_uri(record.owner_key, binding, allow_non_readonly=allow_non_ro) != record.resource_uri:
+                raise PluginContractError("E_STALE_GENERATION", "Chat app resource is no longer available")
+            contents = self.mcp_manager.read_resource(
+                record.owner_key, record.resource_uri, timeout_s=10.0,
+                invocation_context=McpInvocationContext(
+                    binding=binding, grant=authorization.grant, current_host_identity=hi_ref,
+                    current_installation_generation=entry.generation, required_scope="resource.read",
+                    session_id=session_id, run_id=run_id, mutating=False,
+                ),
+            )
+            # Do not release bytes after an in-flight grant expiry or host generation change.
+            self.authority_adapter.authorize_capability_call(
+                host_ref, binding, grant_id=auth_grant_id, required_scope="resource.read",
+            )
+            matches = [item for item in contents if item.uri == record.resource_uri
+                       and item.is_mcp_app and item.text and not item.blob]
+            if len(matches) != 1:
+                raise PluginContractError("E_UNSUPPORTED", "Chat app resource did not return one matching HTML document")
+            clean_input = self.credential_broker.sanitize_payload(dict(record.tool_input or {}))
+            clean_result = self.credential_broker.sanitize_payload(record.tool_result)
+            clean_interactions = [
+                self.credential_broker.sanitize_payload(dict(ir))
+                for ir in record.interaction_receipts
+            ]
+            return {
+                "message_id": message_id,
+                "plugin_id": binding.plugin_id,
+                "generation": entry.generation,
+                "resource": matches[0].to_dict(),
+                "tool_input": clean_input if isinstance(clean_input, dict) else {},
+                "tool_result": clean_result,
+                "interaction_receipts": clean_interactions,
+            }
+
     def _dispose_app_sessions_for_plugin(self, plugin_id: str) -> None:
         with self._global_lock:
+            self._purge_persisted_chat_app_receipts_locked(plugin_id=plugin_id)
             for sess in self._app_sessions.values():
                 if sess.plugin_id == plugin_id:
                     sess.disposed = True
@@ -3479,6 +4186,7 @@ class UnifiedPluginGateway:
             bridges = list(self._cordis_bridges.values())
             self._cordis_bridges.clear()
             self._mcp_owner_keys.clear()
+            self._chat_app_receipts.clear()
             for sess in self._app_sessions.values():
                 sess.disposed = True
         for bridge in bridges:

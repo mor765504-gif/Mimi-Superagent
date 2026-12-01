@@ -73,12 +73,18 @@ class MimiPurePlugin:
     def install(self, api: CommercialSettingsAPI, *, enable_immediately: bool = True) -> dict[str, Any]:
         """Install plugin and optionally enable Pure mode immediately."""
         if enable_immediately:
-            return self.enable(api)
-        snap = dict(api.get_state_snapshot())
+            res = self.enable(api)
+            res["installed"] = True
+            return res
+        if hasattr(api, "set_pure_installed"):
+            snap = dict(api.set_pure_installed(True, plugin_id=self.plugin_id, source=f"plugin:{self.plugin_id}"))
+        else:
+            snap = dict(api.get_state_snapshot())
+        pure_mode = snap.get("pure_mode") if isinstance(snap.get("pure_mode"), Mapping) else {}
         return {
             "plugin_id": self.plugin_id,
             "installed": True,
-            "pure_enabled": bool(snap.get("pure_mode", {}).get("enabled", False)),
+            "pure_enabled": bool(pure_mode.get("enabled", False)),
             "state": snap,
         }
 
@@ -98,6 +104,8 @@ class MimiPurePlugin:
             raise TypeError("api must expose set_pure_mode or set_commercial_recommendations")
         return {
             "plugin_id": self.plugin_id,
+            "installed": bool(state.get("pure_mode", {}).get("installed", True)),
+            "enabled": True,
             "pure_enabled": True,
             "commercial_recommendations": bool(state.get("effective_flags", {}).get("commercial_recommendations", False)),
             "cloud_referral": bool(state.get("effective_flags", {}).get("cloud_referral", False)),
@@ -131,6 +139,8 @@ class MimiPurePlugin:
             raise TypeError("api must expose set_pure_mode or set_commercial_recommendations")
         return {
             "plugin_id": self.plugin_id,
+            "installed": bool(state.get("pure_mode", {}).get("installed", False)),
+            "enabled": False,
             "pure_enabled": False,
             "restore_recommendations": bool(restore_recommendations),
             "commercial_recommendations": bool(state.get("effective_flags", {}).get("commercial_recommendations", False)),
@@ -145,16 +155,27 @@ class MimiPurePlugin:
     ) -> dict[str, Any]:
         """Cleanly uninstall without deleting balances, invoices, orders, or user data."""
         res = self.disable(api, restore_recommendations=restore_recommendations)
+        if hasattr(api, "set_pure_installed"):
+            res["state"] = dict(
+                api.set_pure_installed(False, plugin_id=self.plugin_id, source=f"plugin:{self.plugin_id}")
+            )
+        res["installed"] = False
         res["uninstalled"] = True
         return res
 
     def status(self, api: CommercialSettingsAPI) -> dict[str, Any]:
         snap = dict(api.get_state_snapshot())
+        pure_mode = snap.get("pure_mode") if isinstance(snap.get("pure_mode"), Mapping) else {}
+        pure_enabled = bool(pure_mode.get("enabled", False))
+        installed_raw = pure_mode.get("installed")
+        installed = bool(installed_raw) if isinstance(installed_raw, bool) else pure_enabled
         return {
             "plugin_id": self.plugin_id,
             "manifest_version": self.manifest["version"],
             "permissions": list(self.manifest["permissions"]),
-            "pure_enabled": bool(snap.get("pure_mode", {}).get("enabled", False)),
+            "installed": installed,
+            "enabled": pure_enabled,
+            "pure_enabled": pure_enabled,
             "effective_flags": dict(snap.get("effective_flags", {})),
         }
 

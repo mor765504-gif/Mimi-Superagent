@@ -1,4 +1,5 @@
 """mount-v1 thin chat/seat adapter; domain authority remains Hermes/P1/Core."""
+from html.parser import HTMLParser
 import importlib.util
 import json
 from pathlib import Path
@@ -56,6 +57,87 @@ BASE='/api/features/target_role'
 
 def escaped(value):
     return quote(str(value),safe='')
+
+
+_PASSIVE_CHAT_APP_TAGS = frozenset((
+    'main', 'section', 'article', 'header', 'footer', 'div', 'span', 'p',
+    'h1', 'h2', 'h3', 'h4', 'strong', 'em', 'b', 'i', 'ul', 'ol', 'li',
+    'dl', 'dt', 'dd', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'pre', 'code', 'br', 'hr',
+))
+
+
+class _PassiveChatApp(HTMLParser):
+    """An inert markup decoder. Never hand resource HTML, URLs or attributes to the browser."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = []
+        self.stack = [('', self.root)]
+        self.count = 0
+
+    def _push(self, node):
+        self.count += 1
+        if self.count > 512 or len(self.stack) > 24:
+            raise ValueError('preview too complex')
+        self.stack[-1][1].append(node)
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in _PASSIVE_CHAT_APP_TAGS or attrs:
+            raise ValueError('not passive markup')
+        node = {'tag': tag, 'children': []}
+        self._push(node)
+        if tag not in {'br', 'hr'}:
+            self.stack.append((tag, node['children']))
+
+    def handle_startendtag(self, tag, attrs):
+        if tag not in {'br', 'hr'}:
+            raise ValueError('unexpected empty tag')
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if self.stack[-1][0] != tag or len(self.stack) == 1:
+            raise ValueError('unbalanced markup')
+        self.stack.pop()
+
+    def handle_data(self, data):
+        if data:
+            self._push({'text': data})
+
+    def handle_decl(self, decl):
+        if decl.lower() != 'doctype html':
+            raise ValueError('unexpected document declaration')
+
+    def handle_pi(self, data):
+        raise ValueError('unexpected processing instruction')
+
+    def unknown_decl(self, data):
+        raise ValueError('unexpected declaration')
+
+
+def _passive_chat_app_nodes(html):
+    if not isinstance(html, str) or len(html.encode('utf-8')) > 64 * 1024:
+        raise ValueError('unsupported preview size')
+    parser = _PassiveChatApp()
+    parser.feed(html)
+    parser.close()
+    if len(parser.stack) != 1 or not parser.root:
+        raise ValueError('empty or unbalanced preview')
+    return parser.root
+
+
+def _chat_app_selector(row, origin_sid):
+    if not isinstance(row, dict) or row.get('role') != 'assistant' or row.get('display_kind') == 'hidden':
+        return None
+    link = row.get('native_message_identity')
+    if (not isinstance(link, dict) or link.get('native_identity') != 'verified'
+            or link.get('role') != 'assistant' or link.get('run_status') != 'completed'
+            or link.get('origin_session_id') != origin_sid or link.get('session_id') != row.get('session_id')
+            or link.get('message_id') != row.get('id')):
+        return None
+    if not all(isinstance(link.get(k), str) and link[k] for k in ('session_id', 'run_id')):
+        return None
+    if type(row.get('id')) is not int and not isinstance(row.get('id'), str):
+        return None
+    return dict(session_id=link['session_id'], run_id=link['run_id'], message_id=str(row['id']))
 
 
 class ChatService:
@@ -222,6 +304,73 @@ class ChatService:
             seats.append(entry)
         return {'version':registry['version'],'seats':seats,'source':registry.get('source')}
 
+    def _chat_app_gateway(self):
+        gateway = self.app.services.get('plugin_gateway') if self.app is not None else None
+        return gateway if callable(getattr(gateway, 'chat_app_preview_receipt', None)) else None
+
+    def _project_chat_app_previews(self, result, auth, sid):
+        from adapters.plugin_gateway.contracts import PluginContractError
+        gateway = self._chat_app_gateway()
+        if not isinstance(result, dict) or not isinstance(result.get('data'), list):
+            return result
+        rows = []
+        for row in result['data']:
+            if not isinstance(row, dict):
+                rows.append(row)
+                continue
+            view = {
+                k: v for k, v in row.items()
+                if k not in ('chat_app_preview', 'chat_app_interactive', 'chat_app_descriptor')
+            }
+            if isinstance(view.get('display_metadata'), dict) and 'ui26_chat_app_receipts_v1' in view['display_metadata']:
+                clean_meta = {
+                    k: v for k, v in view['display_metadata'].items()
+                    if k != 'ui26_chat_app_receipts_v1'
+                }
+                if clean_meta:
+                    view['display_metadata'] = clean_meta
+                else:
+                    view.pop('display_metadata', None)
+            selector = _chat_app_selector(view, sid) if gateway is not None else None
+            if selector is not None:
+                try:
+                    if gateway.chat_app_preview_receipt(auth, **selector):
+                        desc_fn = getattr(gateway, 'chat_app_descriptor', None)
+                        desc = desc_fn(auth, **selector) if callable(desc_fn) else None
+                        if isinstance(desc, dict) and desc.get('protocol') == 'ext-apps/2.0':
+                            view['chat_app_interactive'] = True
+                            view['chat_app_descriptor'] = desc
+                        else:
+                            view['chat_app_preview'] = True
+                except PluginContractError:
+                    pass
+            rows.append(view)
+        return {**result, 'data': rows}
+
+    def open_chat_app_preview(self, request, sid, message_id):
+        from adapters.plugin_gateway.contracts import PluginContractError
+        auth = self.session(request, sid)
+        gateway = self._chat_app_gateway()
+        if gateway is None:
+            raise ApiError(404, 'CHAT_APP_UNAVAILABLE', 'Chat app preview is unavailable')
+        result = self.client(auth).open('GET', '/api/sessions/'+escaped(sid)+'/messages')
+        selectors = [_chat_app_selector(row, sid) for row in result.get('data', ())]
+        matches = [row for row in selectors if row is not None and row['message_id'] == message_id]
+        if len(matches) != 1:
+            raise ApiError(404, 'CHAT_APP_UNAVAILABLE', 'Chat app preview is unavailable')
+        selector = matches[0]
+        try:
+            token = gateway.chat_app_preview_receipt(auth, **selector)
+            if not token:
+                raise ApiError(404, 'CHAT_APP_UNAVAILABLE', 'Chat app preview is unavailable')
+            result = gateway.read_chat_app(auth, receipt=token, **selector)
+        except PluginContractError:
+            raise ApiError(404, 'CHAT_APP_UNAVAILABLE', 'Chat app preview is unavailable') from None
+        try:
+            return {'nodes': _passive_chat_app_nodes(result['resource']['text'])}
+        except (ValueError, UnicodeError):
+            raise ApiError(422, 'CHAT_APP_NOT_PASSIVE', 'This app needs a different host and cannot be previewed here') from None
+
     def history(self,request,sid):
         auth=self.session(request,sid)
         # Native messages return effective (possibly rotated) session identity.
@@ -233,7 +382,7 @@ class ChatService:
         privacy_ctrl=self._privacy_controller()
         if privacy_ctrl is not None:
             projected=privacy_ctrl.restore_history_response(auth,sid,projected)
-        return projected
+        return self._project_chat_app_previews(projected, auth, sid)
 
     def run(self,request,sid,rid):
         auth=self.session(request,sid);client=self.client(auth,sid)
@@ -990,6 +1139,11 @@ def register(app):
         return 201,result
     @app.route('GET',BASE+'/sessions/<session_id>/messages')
     def history(request):return service.history(request,request.params['session_id'])
+    @app.route('POST',BASE+'/sessions/<session_id>/messages/<message_id>/app-preview')
+    def open_chat_app_preview(request):
+        if request.json not in (None, {}):
+            raise ApiError(400, 'CHAT_APP_PREVIEW_INVALID', 'Preview takes no input or authorization fields')
+        return service.open_chat_app_preview(request, request.params['session_id'], request.params['message_id'])
     @app.route('GET',BASE+'/sessions/<session_id>/runs/<run_id>')
     def run(request):return service.run(request,request.params['session_id'],request.params['run_id'])
     @app.route('POST',BASE+'/sessions/<session_id>/runs/<run_id>/stop')

@@ -478,6 +478,13 @@ class ProductRuntime:
                 if isinstance(allowed, list) and session_id not in allowed:
                     return None
                 return workspace
+            from deploy.mimi_cli.maps_routing import MapsRoutingService
+            from deploy.mimi_cli.payment_sandbox import PaymentSandboxService
+            self.maps_router = MapsRoutingService(state_db_path=v18_state_root / 'maps_state.sqlite3')
+            self.payment_sandbox = PaymentSandboxService(
+                state_db_path=v18_state_root / 'payment_sandbox.sqlite3',
+                signing_key_path=v18_state_root / 'payment_sandbox_hmac.key',
+            )
             options['services']['v18_state_root'] = v18_state_root
             options['services']['workspace_roots'] = _workspace_root_for_session
             options['services']['plugin_gateway'] = self.plugin_gateway
@@ -486,12 +493,23 @@ class ProductRuntime:
             options['services']['privacy_gateway'] = self.privacy_hook
             options['services']['privacy_gateway_settings'] = self.privacy_settings
             options['services']['privacy_controller'] = self.privacy_controller
+            options['services']['maps_router'] = self.maps_router
+            options['services']['payment_sandbox'] = self.payment_sandbox
             app, self.ui_cleanup = build(self.core.services, self.frontend, root, config=cfg,
                 application_options=options, application_options_factory=personal_options, current_identity=live_identity)
+            if getattr(self.kernel, 'runner', None) is not None:
+                def native_plugin_chat_identity(native_scope):
+                    # Signed native validation already proves the turn/session. Resolve
+                    # plugin subject from the same live host source as the browser routes.
+                    if not self.alive or native_scope != scope:
+                        return None
+                    resolver = app.services.get('ui26.identity_for')
+                    return resolver('live-owner') if callable(resolver) else None
+                self.kernel.runner._mimi_plugin_chat_identity_for = native_plugin_chat_identity
             if self.ui_cleanup is not None:
                 _v18_prior_cleanup = self.ui_cleanup
                 def _cleanup_v18_stores():
-                    for _svc_name in ('providers_store', 'environments_store', 'account_auth', 'ota_client'):
+                    for _svc_name in ('providers_store', 'environments_store', 'account_auth', 'ota_client', 'maps_router', 'payment_sandbox'):
                         _svc_obj = app.services.get(_svc_name)
                         _closer = getattr(_svc_obj, 'close', None)
                         if callable(_closer):
@@ -504,6 +522,27 @@ class ProductRuntime:
             if app.services.get('approval') is not None and getattr(self.plugin_gateway, 'revocation_fence', None) is not None:
                 app.services['approval'].revocation_fence = self.plugin_gateway.revocation_fence
             self.genui_repository = app.services['gu_renderer']
+            if self.genui_repository is not None and self.payment_sandbox is not None:
+                def _commerce_verifier(identity):
+                    auth_principal = str((identity or {}).get('principal') or '').strip()
+                    orders = {}
+                    if auth_principal:
+                        with self.payment_sandbox._lock:
+                            oids = [
+                                oid for oid, order in self.payment_sandbox._orders.items()
+                                if order.principal == auth_principal
+                            ]
+                        for oid in oids:
+                            try:
+                                orders[oid] = self.payment_sandbox.get_order_readback(oid, principal=auth_principal)
+                            except Exception:
+                                pass
+                    return {
+                        'secret_key': self.payment_sandbox.signing_key,
+                        'host_orders': orders,
+                        'trusted_handoff': True,
+                    }
+                self.genui_repository.commerce_verifier = _commerce_verifier
             if personal_cleanup is not None:
                 prior_cleanup = self.ui_cleanup
                 def cleanup_personal():
@@ -834,6 +873,13 @@ class ProductRuntime:
                 browser_prior_cleanup()
             self.ui_cleanup = cleanup_browser
             from .native_browser_bridge import mount as mount_native_browser
+            receipt_log = []
+            app.services.setdefault('browser_action_receipts', receipt_log)
+            def _emit_browser_ui(event):
+                receipt_log.append(event)
+                if len(receipt_log) > 256:
+                    del receipt_log[:-256]
+            app.services.setdefault('mimi_ui.emit', _emit_browser_ui)
             native_browser = mount_native_browser(app, self.kernel, selector='live-owner')
             self.native_browser_bridge = native_browser
             browser_cleanup = self.ui_cleanup
@@ -964,6 +1010,7 @@ class ProductRuntime:
             self.monitor_cleanup(); self.monitor_cleanup = None
         if getattr(self.kernel, 'runner', None) is not None:
             self.kernel.runner._mimi_plugin_chat_tool_bridge = None
+            self.kernel.runner._mimi_plugin_chat_identity_for = None
         self.personal_migration = None
         self.plugin_chat_tools = None
         if self.plugin_gateway is not None:

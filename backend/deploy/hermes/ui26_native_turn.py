@@ -144,6 +144,65 @@ def executor_context(binding, profile, db=None):
 
 
 @contextmanager
+def chat_app_capture(binding, turn, agent):
+    """Feed the existing signed native conversation into the host-only MCP receipt callback."""
+    from adapters.plugin_gateway.chat_tools import mask_chat_app_capture
+    with mask_chat_app_capture(), _verified_chat_app_capture(binding, turn, agent):
+        yield
+
+
+@contextmanager
+def _verified_chat_app_capture(binding, turn, agent):
+    agent._ui26_chat_app_finalize = None
+    if type(binding) is not NativeBinding or not binding.is_current():
+        yield
+        return
+    bridge = getattr(binding.runner, '_mimi_plugin_chat_tool_bridge', None)
+    identity_for = getattr(binding.runner, '_mimi_plugin_chat_identity_for', None)
+    context = getattr(agent, '_ui26_identity_context', None)
+    method = getattr(bridge, 'capture_chat_apps', None)
+    if not callable(method) or not callable(identity_for) or not isinstance(context, dict):
+        yield
+        return
+    session = getattr(turn, 'session_id', None)
+    profile = getattr(getattr(turn, 'source', None), 'profile', None)
+    run = context.get('run_id')
+    if not all(isinstance(value, str) and value for value in (session, profile, run)):
+        yield
+        return
+
+    def resolve_identity():
+        fresh = binding.validate()
+        if (not isinstance(fresh, dict)
+                or (fresh.get('effective_native_sid'), fresh.get('hermes_profile')) != (session, profile)
+                or getattr(agent, 'session_id', None) != session):
+            return None
+        ident = identity_for(binding.scope)
+        if (isinstance(ident, dict) and ident.get('authenticated') is True
+                and (ident.get('principal'), ident.get('profile')) == binding.scope):
+            return ident
+        return None
+
+    try:
+        identity = resolve_identity()
+    except (ProfileError, PermissionError):
+        identity = None
+    if identity is None:
+        yield
+        return
+
+    def current():
+        try:
+            return resolve_identity() == identity
+        except (ProfileError, PermissionError):
+            return False
+
+    with method(identity=identity, session_id=session, run_id=run, current=current) as finalize:
+        agent._ui26_chat_app_finalize = finalize
+        yield
+
+
+@contextmanager
 def conversation(binding, turn, agent):
     from ui26_message_identity import memory_evidence_scope
     from contextlib import nullcontext
@@ -176,7 +235,7 @@ def conversation(binding, turn, agent):
     if binding is None or desktop is None:
         agent._mimi_window_tool_guard = None
     desktop_cm = desktop.turn(binding, turn, agent) if binding is not None and desktop is not None else bind_turn_gui_context(None)
-    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm:
+    with operation_scope(binding), memory_evidence_scope(agent, binding), _media_cm, desktop_cm, chat_app_capture(binding, turn, agent):
         if binding is None:
             yield
             return

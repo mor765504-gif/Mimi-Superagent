@@ -527,6 +527,9 @@ export default {
     const reduced=win.matchMedia?.('(prefers-reduced-motion: reduce)').matches||perfMode;
     yield* guMorphWork(slot,target,ops,detail=>observe({...detail,...correlation}));
     bindLeavesToSlot(slot,record);
+    if(slot.querySelector?.('[data-commerce-tag],[data-order-ref]')){
+      ctx.emit('payment_sandbox:hydrate',{session_id:record.session_id,message_id:record.message_id});
+    }
     const source=node.querySelector?.('[data-act="m-src"]');
     if(source){
       const hidden=!m.ui.done;

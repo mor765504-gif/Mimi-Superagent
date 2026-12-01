@@ -10,6 +10,7 @@ import {
   createMimiHostStyles,
   mountStandardMcpAppBridge,
   prepareStandardMcpAppHtml,
+  buildStandardAppRequestId,
   EXT_APPS_SDK_VERSION,
 } from '../web/shared/genui/artifacts/standard-app-bridge.js';
 import { McpUiHostContextSchema } from '../web/vendor/ext-apps/app-with-deps.mjs';
@@ -295,4 +296,128 @@ test('Standard MCP App nested frames are blocked unless the declared origin is h
   });
   assert.match(approved, /frame-src https:\/\/maps\.example;/);
   assert.doesNotMatch(approved, /other\.example|unused\.example/);
+});
+
+test('Standard AppBridge oncalltool sends deterministic request_id, expected_generation & chat_app_receipt; double-clicks deduplicate with side-effect count == 1', async () => {
+  const { doc, win, restore } = makeMiniDOM();
+  try {
+    const iframe = doc.createElement('iframe');
+    const guestReceived = [];
+    const guestWin = { postMessage(msg) { guestReceived.push(msg); } };
+    iframe.contentWindow = guestWin;
+
+    const seenRequests = new Map();
+    let sideEffectCount = 0;
+    const invokeCalls = [];
+
+    const ctx = {
+      doc,
+      async http(url, opts) {
+        assert.equal(url, '/api/features/plugins/invoke');
+        invokeCalls.push(opts.body);
+        const rid = opts.body.request_id;
+        assert.ok(typeof rid === 'string' && rid.startsWith('mcp-req-'));
+        assert.equal(opts.body.expected_generation, 7);
+        assert.equal(opts.body.message_id, '42');
+        assert.equal(opts.body.chat_app_receipt, 'rcpt-xyz');
+        if (seenRequests.has(rid)) {
+          return { deduplicated: true, capability_result: { status: 'ok', data: seenRequests.get(rid) } };
+        }
+        sideEffectCount += 1;
+        const resultData = { content: [{ type: 'text', text: `applied:${opts.body.arguments.amount}` }], structuredContent: { count: sideEffectCount } };
+        seenRequests.set(rid, resultData);
+        return { deduplicated: false, capability_result: { status: 'ok', data: resultData } };
+      },
+    };
+
+    const mounted = mountStandardMcpAppBridge({
+      iframe,
+      win,
+      doc,
+      ctx,
+      scope: {
+        plugin_id: 'mcp.ext-budget',
+        server_id: 'ext-budget',
+        tool_name: 'apply_budget',
+        session_id: 's-chat',
+        run_id: 'r-chat',
+        generation: 7,
+        message_id: '42',
+        chat_app_receipt: 'rcpt-xyz',
+      },
+      initialToolInput: { amount: 100 },
+      initialToolResult: { content: [{ type: 'text', text: 'initial:100' }] },
+      interactionReceipts: [
+        { request_id: 'req-prev', tool_input: { amount: 150 }, tool_result: { content: [{ type: 'text', text: 'replayed:150' }] } },
+      ],
+      resource: { text: '<!doctype html><html><head></head><body>OK</body></html>' },
+    });
+
+    await new Promise(r => setTimeout(r, 10));
+    win.dispatchMessage({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'ui/initialize',
+      params: { appInfo: { name: 'ext-budget', version: '2.0.4' }, appCapabilities: {}, protocolVersion: '2026-01-26' },
+    }, guestWin);
+    await new Promise(r => setTimeout(r, 15));
+    win.dispatchMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, guestWin);
+    await new Promise(r => setTimeout(r, 20));
+
+    // Hydration sends initialToolInput, initialToolResult, and interactionReceipts with 0 tools/call
+    assert.equal(invokeCalls.length, 0);
+    const toolInputs = guestReceived.filter(m => m.method === 'ui/notifications/tool-input');
+    const toolResults = guestReceived.filter(m => m.method === 'ui/notifications/tool-result');
+    assert.equal(toolInputs.length, 1);
+    assert.deepEqual(toolInputs[0].params.arguments, { amount: 100 });
+    assert.equal(toolResults.length, 2);
+    assert.equal(toolResults[0].params.content[0].text, 'initial:100');
+    assert.equal(toolResults[1].params.content[0].text, 'replayed:150');
+
+    // Double-click / retry with identical args emits identical deterministic request_id
+    win.dispatchMessage({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'apply_budget', arguments: { amount: 250 } },
+    }, guestWin);
+    win.dispatchMessage({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'apply_budget', arguments: { amount: 250 } },
+    }, guestWin);
+    await new Promise(r => setTimeout(r, 25));
+
+    assert.equal(invokeCalls.length, 2);
+    assert.equal(invokeCalls[0].request_id, invokeCalls[1].request_id);
+    assert.equal(sideEffectCount, 1, 'double-click deduplicates to side-effect count == 1');
+
+    // Distinct args produce a distinct deterministic request_id
+    win.dispatchMessage({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'apply_budget', arguments: { amount: 500 } },
+    }, guestWin);
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(invokeCalls.length, 3);
+    assert.notEqual(invokeCalls[2].request_id, invokeCalls[0].request_id);
+    assert.equal(sideEffectCount, 2);
+
+    const directReqId = buildStandardAppRequestId({
+      pluginId: 'mcp.ext-budget',
+      toolName: 'apply_budget',
+      sessionId: 's-chat',
+      runId: 'r-chat',
+      generation: 7,
+      seq: 1,
+      args: { amount: 250 },
+    });
+    assert.equal(invokeCalls[0].request_id, directReqId);
+
+    mounted.dispose();
+  } finally {
+    restore();
+  }
 });

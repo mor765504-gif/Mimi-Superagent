@@ -501,3 +501,100 @@ test('agent click fetches one new preview frame without polling screenshots or c
     assert.equal(frames, 3, 'no agent captures during human takeover');
   } finally { dispose(); }
 });
+
+test('busy-collision with 10.5s renew defers refresh without dropping confirmed click or scene advance', async () => {
+  const f = makeOverlayFixture();
+  let state = { version: 'browser-ui/1', handle: 'h-busy', generation: 1, control: 'agent', status: 'confirmed', viewport: { width: 1280, height: 800 } };
+  let pointer = makePointerPayload({ handle: state.handle, generation: 1, scene_generation: 1, event_seq: 1, state: 'idle', confirmed: false, x: 100, y: 100 });
+  let frames = 0;
+  let captures = 0;
+  let finishRenew;
+  let finishPointer;
+  let holdPointer = false;
+  f.win.URL.createObjectURL = () => 'blob:busy-frame-' + (++captures);
+  const dispose = mountBrowser(f.root, { port: {
+    open: async () => state,
+    pointer: async () => {
+      if (holdPointer) {
+        await new Promise(resolve => { finishPointer = resolve; });
+      }
+      return pointer;
+    },
+    frame: async () => ({ state, bytes: new Uint8Array([++frames]) }),
+    renew: () => new Promise(resolve => { finishRenew = () => resolve(state); }),
+    takeover: async () => (state = { ...state, generation: 2, control: 'self' }),
+    disconnect: async () => ({}),
+  }});
+  const runRenewTimer = () => [...f.timers.values()][0]();
+  const poll = async () => { [...f.timers.values()].at(-1)(); await tick(); await tick(); };
+  try {
+    f.root.children[1].click(); await tick(); await tick();
+    assert.equal(f.root.children[9].src, 'blob:busy-frame-1');
+    assert.equal(frames, 1);
+
+    // Start a pointer poll, then have the 10.5s renew timer set busy=true before pointer resolves.
+    holdPointer = true;
+    const pointerPollPromise = poll();
+    await tick();
+    runRenewTimer();
+    await tick();
+
+    pointer = makePointerPayload({ handle: state.handle, generation: 1, scene_generation: 2, event_seq: 2, state: 'click', action_id: 'ck-during-renew', confirmed: true, x: 240, y: 180 });
+    holdPointer = false;
+    finishPointer();
+    await pointerPollPromise;
+    assert.equal(frames, 1, 'must defer frame refresh while busy=true during renew');
+
+    // Once renew finishes and clears busy, the deferred refresh must fire without losing the click.
+    finishRenew();
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(frames, 2, 'deferred frame refresh must execute after renew clears busy');
+    assert.equal(f.root.children[9].src, 'blob:busy-frame-2');
+  } finally { dispose(); }
+});
+
+test('scene_generation advance triggers single frame refresh for navigate/key while skipping initial mount history and human takeover', async () => {
+  const f = makeOverlayFixture();
+  let state = { version: 'browser-ui/1', handle: 'h-scene', generation: 1, control: 'agent', status: 'confirmed', viewport: { width: 1280, height: 800 } };
+  // Initial mount snapshot already has historical scene_generation=5 and click state: must NOT replay.
+  let pointer = makePointerPayload({ handle: state.handle, generation: 1, scene_generation: 5, event_seq: 9, state: 'click', action_id: 'hist-1', confirmed: true, x: 300, y: 220 });
+  let frames = 0;
+  let captures = 0;
+  f.win.URL.createObjectURL = () => 'blob:scene-frame-' + (++captures);
+  const dispose = mountBrowser(f.root, { port: {
+    open: async () => state,
+    pointer: async () => pointer,
+    frame: async () => ({ state, bytes: new Uint8Array([++frames]) }),
+    takeover: async () => (state = { ...state, generation: 2, control: 'self' }),
+    disconnect: async () => ({}),
+  }});
+  const poll = async () => { [...f.timers.values()].at(-1)(); await tick(); await tick(); };
+  try {
+    f.root.children[1].click(); await tick(); await tick();
+    assert.equal(frames, 1, 'initial mount snapshot must not trigger duplicate replay frame');
+    assert.equal(f.root.children[9].src, 'blob:scene-frame-1');
+
+    // Navigate/key advances scene_generation without click state -> triggers exactly one frame refresh.
+    pointer = makePointerPayload({ handle: state.handle, generation: 1, scene_generation: 6, event_seq: 10, state: 'stationary', action_id: 'nav-1', confirmed: true, x: 300, y: 220 });
+    await poll();
+    assert.equal(frames, 2, 'scene_generation advance must fetch new frame');
+    assert.equal(f.root.children[9].src, 'blob:scene-frame-2');
+
+    await poll();
+    assert.equal(frames, 2, 'steady poll must not refetch frame');
+
+    // Another scene_generation advance (e.g., key) triggers one more refresh.
+    pointer = makePointerPayload({ handle: state.handle, generation: 1, scene_generation: 7, event_seq: 11, state: 'stationary', action_id: 'key-1', confirmed: true, x: 300, y: 220 });
+    await poll();
+    assert.equal(frames, 3);
+    assert.equal(f.root.children[9].src, 'blob:scene-frame-3');
+
+    // Human takeover suppresses all subsequent pointer-driven frame refreshes.
+    f.root.children[4].click(); await tick(); await tick();
+    pointer = makePointerPayload({ handle: state.handle, generation: 2, scene_generation: 8, event_seq: 12, owner: 'human', state: 'paused', confirmed: false, x: 300, y: 220 });
+    await poll();
+    assert.equal(frames, 3, 'human takeover must suppress scene-driven agent frame refresh');
+  } finally { dispose(); }
+});

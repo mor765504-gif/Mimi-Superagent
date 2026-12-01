@@ -258,10 +258,29 @@ async function togglePrivacyProtection(ctx, targetEnabled) {
     });
     applyPrivacySnapshot(s, data);
   } catch (err) {
+    if (err?.details && typeof err.details === 'object' && typeof err.details.enabled === 'boolean') {
+      applyPrivacySnapshot(s, err.details);
+    } else if (typeof ctx?.http === 'function') {
+      try {
+        const fresh = await ctx.http('/api/features/preferences/privacy');
+        applyPrivacySnapshot(s, fresh);
+      } catch (readErr) {
+        const status = Number(readErr?.status || err?.status || 0);
+        if (status === 404 || status === 501 || status === 503 || err?.code === 'PRIVACY_ENGINE_UNAVAILABLE') {
+          s.privacyState.enabled = false;
+          s.privacyState.status = 'unavailable';
+          s.privacyState.unavailableReason = readErr?.code || err?.code || `HTTP_${status || 503}`;
+        }
+        s.privacyState.last_failure = err?.code || err?.message || 'PRIVACY_UPDATE_FAILED';
+      }
+    } else if (err?.code === 'PRIVACY_ENGINE_UNAVAILABLE') {
+      s.privacyState.enabled = false;
+      s.privacyState.status = 'unavailable';
+      s.privacyState.last_failure = err.code;
+    } else {
+      s.privacyState.last_failure = err?.code || err?.message || 'PRIVACY_UPDATE_FAILED';
+    }
     s.privacyState.error = err;
-    s.privacyState.enabled = false;
-    s.privacyState.status = err?.code === 'PRIVACY_ENGINE_UNAVAILABLE' ? 'unavailable' : 'failed';
-    s.privacyState.last_failure = err?.code || err?.message || 'PRIVACY_UPDATE_FAILED';
     ctx.ui?.toast?.(mapUserError(err, { lang: language(documentOf(ctx)) }));
   } finally {
     s.privacyState.pending = false;

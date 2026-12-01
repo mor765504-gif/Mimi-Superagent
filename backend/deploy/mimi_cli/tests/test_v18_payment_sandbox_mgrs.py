@@ -4,7 +4,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+import sqlite3
+import stat
 import subprocess
+import tempfile
 import unittest
 
 from deploy.mimi_cli.payment_sandbox import (
@@ -13,9 +16,11 @@ from deploy.mimi_cli.payment_sandbox import (
     DoubleChargePreventedError,
     MGRSE3G12Violation,
     PAYMENT_PROVIDERS,
+    PaymentSandboxError,
     PaymentSandboxService,
     PriceChangeReconfirmRequiredError,
     QuoteExpiredError,
+    SANDBOX_CARD_BRANDS,
     SensitiveDataLeakageError,
     ServerAuthoritativeAmountMismatch,
     contains_sensitive_payment_fields,
@@ -71,6 +76,17 @@ class PaymentSandboxMGRSTests(unittest.TestCase):
         summary = self.svc.build_checkout_summary_block(order.order_id, principal="user-1")
         self.assertTrue(verify_commerce_block(summary, secret_key=self.svc.signing_key))
         self.assertEqual(summary["amount_minor"], 9900)
+
+    def test_takeover_gate_does_not_invent_checkout_url(self):
+        order = self.svc.create_order(
+            "user-1", merchant_id="m-1", merchant_name="KeyShop",
+            items=self.items, currency="USD", provider="stripe",
+        )
+        _, gate = self.svc.request_user_takeover(order.order_id, principal="user-1")
+        self.assertTrue(verify_commerce_block(gate, secret_key=self.svc.signing_key))
+        self.assertNotIn("checkout_url", gate)
+        self.assertEqual(order.status, "TAKEOVER_PENDING")
+        self.assertIsNone(order.active_approval)
 
     def test_mgrs_e3_g12_mandatory_user_takeover_and_cross_user_isolation(self):
         order = self.svc.create_order(
@@ -331,6 +347,223 @@ class PaymentSandboxMGRSTests(unittest.TestCase):
         out_bad = json.loads(proc_bad.stdout)
         self.assertFalse(out_bad["valid"])
         self.assertIn("payment_block_signature_invalid", out_bad["diagnostics"])
+
+    def test_sandbox_mode_false_denied_fail_closed(self):
+        with self.assertRaises(PaymentSandboxError) as ctx_init:
+            PaymentSandboxService(sandbox_mode=False)
+        self.assertEqual(ctx_init.exception.code, "SANDBOX_ONLY_MODE")
+
+        with self.assertRaises(PaymentSandboxError) as ctx_order:
+            self.svc.create_order(
+                "user-1",
+                merchant_id="m-1",
+                merchant_name="KeyShop",
+                items=self.items,
+                currency="USD",
+                sandbox_mode=False,
+            )
+        self.assertEqual(ctx_order.exception.code, "SANDBOX_ONLY_MODE")
+
+    def test_sandbox_card_brands_luhn_prefix_expiry_cvv_validation(self):
+        self.assertEqual(SANDBOX_CARD_BRANDS, ("visa", "mastercard", "unionpay"))
+
+        valid_cards = [
+            ("visa", "4111 1111 1111 0006", "11/29", "739", "0006"),
+            ("mastercard", "5500-0000-0000-0004", "08/30", "842", "0004"),
+            ("mastercard", "2221000000000009", "09/29", "9142", "0009"),
+            ("unionpay", "6200000000000005", "12/28", "651", "0005"),
+            ("unionpay", "6221260000000000001", "05/31", "4821", "0001"),
+        ]
+        for idx, (brand, pan, exp, cvv, last4) in enumerate(valid_cards):
+            with self.subTest(brand=brand, idx=idx):
+                order = self.svc.create_order(
+                    "user-1",
+                    merchant_id="m-1",
+                    merchant_name="KeyShop",
+                    items=self.items,
+                    currency="CNY" if brand == "unionpay" else "USD",
+                    provider="stripe",
+                )
+                selected = self.svc.select_card_brand(order.order_id, principal="user-1", card_brand=brand)
+                self.assertEqual(selected.card_brand, brand)
+                summary = self.svc.build_checkout_summary_block(order.order_id, principal="user-1")
+                self.assertEqual(summary["card_brand"], brand)
+                self.assertEqual(summary["supported_brands"], ["visa", "mastercard", "unionpay"])
+
+                ch, gate = self.svc.request_user_takeover(order.order_id, principal="user-1")
+                self.assertTrue(verify_commerce_block(gate, secret_key=self.svc.signing_key))
+                self.assertEqual(gate["supported_brands"], ["visa", "mastercard", "unionpay"])
+
+                res = self.svc.submit_sandbox_takeover(
+                    order.order_id,
+                    principal="user-1",
+                    takeover_nonce=ch.takeover_nonce,
+                    card_brand=brand,
+                    card_number=pan,
+                    expiry=exp,
+                    cvv=cvv,
+                    cardholder="Zhang San",
+                    idempotency_key=f"idem-brand-{idx}",
+                )
+                self.assertEqual(res["status"], "SUCCEEDED")
+                self.assertEqual(res["card_brand"], brand)
+                self.assertEqual(res["payment_method_last4"], last4)
+                self.assertEqual(res["charge_count"], 1)
+                self.assertFalse(res["deduplicated"])
+                self.assertTrue(verify_commerce_block(res["genui_block"], secret_key=self.svc.signing_key))
+                self.assertEqual(res["genui_block"]["card_brand"], brand)
+                self.assertEqual(res["genui_block"]["payment_method_last4"], last4)
+
+        # Reject invalid Luhn, mismatched brand prefix, expired date, bad CVV, empty cardholder
+        bad_cases = [
+            ("visa", "4111111111110007", "11/29", "739", "Alice", "INVALID_CARD_NUMBER"),  # bad Luhn
+            ("visa", "5500000000000004", "11/29", "739", "Alice", "INVALID_CARD_NUMBER"),  # MC PAN for Visa
+            ("mastercard", "4111111111110006", "11/29", "739", "Alice", "INVALID_CARD_NUMBER"),  # Visa PAN for MC
+            ("unionpay", "4111111111110006", "11/29", "739", "Alice", "INVALID_CARD_NUMBER"),  # Visa PAN for UnionPay
+            ("unionpay", "620000000000005", "11/29", "739", "Alice", "INVALID_CARD_NUMBER"),  # 15 digits too short
+            ("visa", "4111111111110006", "01/25", "739", "Alice", "INVALID_CARD_EXPIRY"),  # expired
+            ("visa", "4111111111110006", "13/29", "739", "Alice", "INVALID_CARD_EXPIRY"),  # invalid month
+            ("visa", "4111111111110006", "11/29", "12", "Alice", "INVALID_CVV"),  # short CVV
+            ("visa", "4111111111110006", "11/29", "739", "   ", "INVALID_CARDHOLDER"),  # empty holder
+        ]
+        order_err = self.svc.create_order(
+            "user-1", merchant_id="m-1", merchant_name="KeyShop", items=self.items, currency="USD",
+        )
+        ch_err, _ = self.svc.request_user_takeover(order_err.order_id, principal="user-1")
+        for brand, pan, exp, cvv, holder, expected_code in bad_cases:
+            with self.subTest(expected_code=expected_code, brand=brand, pan_prefix=pan[:4]):
+                with self.assertRaises(PaymentSandboxError) as exc_ctx:
+                    self.svc.submit_sandbox_takeover(
+                        order_err.order_id,
+                        principal="user-1",
+                        takeover_nonce=ch_err.takeover_nonce,
+                        card_brand=brand,
+                        card_number=pan,
+                        expiry=exp,
+                        cvv=cvv,
+                        cardholder=holder,
+                        idempotency_key="idem-bad",
+                    )
+                self.assertEqual(exc_ctx.exception.code, expected_code)
+        # Challenge remains unconsumed after card validation failure
+        self.assertEqual(self.svc.get_order_readback(order_err.order_id, principal="user-1")["status"], "TAKEOVER_PENDING")
+
+    def test_cold_sqlite_restart_readback_idempotent_replay_and_zero_pan_cvv_leak(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "payment_sandbox.sqlite3"
+            key_path = Path(td) / "payment_sandbox_hmac.key"
+
+            svc1 = PaymentSandboxService(
+                state_db_path=db_path,
+                signing_key_path=key_path,
+                clock=self.clock,
+            )
+            try:
+                self.assertEqual(stat.S_IMODE(db_path.stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE(key_path.stat().st_mode), 0o600)
+                conn = sqlite3.connect(str(db_path))
+                try:
+                    mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+                    self.assertEqual(str(mode).lower(), "wal")
+                finally:
+                    conn.close()
+
+                order = svc1.create_order(
+                    "user-1",
+                    merchant_id="m-union",
+                    merchant_name="UnionShop",
+                    items=self.items,
+                    currency="CNY",
+                    provider="alipay_ai_pay",
+                )
+                svc1.select_card_brand(order.order_id, principal="user-1", card_brand="unionpay")
+                ch, _ = svc1.request_user_takeover(order.order_id, principal="user-1")
+
+                pending_rb = svc1.get_order_readback(order.order_id, principal="user-1")
+                self.assertEqual(pending_rb["status"], "TAKEOVER_PENDING")
+                self.assertEqual(pending_rb["genui_block"]["type"], "UserTakeoverGate")
+                self.assertEqual(pending_rb["charge_count"], 0)
+
+                secret_pan = "6221260000000000001"
+                secret_cvv = "9472"
+                secret_exp = "11/29"
+                secret_holder = "Li Si"
+
+                res1 = svc1.submit_sandbox_takeover(
+                    order.order_id,
+                    principal="user-1",
+                    takeover_nonce=ch.takeover_nonce,
+                    card_brand="unionpay",
+                    card_number=secret_pan,
+                    expiry=secret_exp,
+                    cvv=secret_cvv,
+                    cardholder=secret_holder,
+                    idempotency_key="idem-cold-1",
+                )
+                self.assertEqual(res1["status"], "SUCCEEDED")
+                self.assertEqual(res1["charge_count"], 1)
+                self.assertFalse(res1["deduplicated"])
+                self.assertEqual(res1["card_brand"], "unionpay")
+                self.assertEqual(res1["payment_method_last4"], "0001")
+            finally:
+                svc1.close()
+
+            # Cold restart with fresh PaymentSandboxService pointing to same SQLite & HMAC key files
+            svc2 = PaymentSandboxService(
+                state_db_path=db_path,
+                signing_key_path=key_path,
+                clock=self.clock,
+            )
+            try:
+                rb2 = svc2.get_order_readback(order.order_id, principal="user-1")
+                self.assertEqual(rb2["status"], "SUCCEEDED")
+                self.assertEqual(rb2["card_brand"], "unionpay")
+                self.assertEqual(rb2["payment_method_last4"], "0001")
+                self.assertEqual(rb2["charge_count"], 1)
+                self.assertEqual(rb2["receipt_id"], res1["receipt_id"])
+                self.assertEqual(rb2["effect_id"], res1["effect_id"])
+                self.assertEqual(rb2["genui_block"]["type"], "PaymentReceipt")
+                self.assertTrue(verify_commerce_block(rb2["genui_block"], secret_key=svc2.signing_key))
+
+                # Idempotent replay after cold restart MUST NOT double-charge
+                replay = svc2.submit_sandbox_takeover(
+                    order.order_id,
+                    principal="user-1",
+                    takeover_nonce=ch.takeover_nonce,
+                    card_brand="unionpay",
+                    card_number=secret_pan,
+                    expiry=secret_exp,
+                    cvv=secret_cvv,
+                    cardholder=secret_holder,
+                    idempotency_key="idem-cold-1",
+                )
+                self.assertTrue(replay["deduplicated"])
+                self.assertTrue(replay["idempotent_replay"])
+                self.assertEqual(replay["charge_count"], 1)
+                self.assertEqual(replay["receipt_id"], res1["receipt_id"])
+                self.assertEqual(replay["effect_id"], res1["effect_id"])
+
+                # Audit logs must never contain PAN, CVV, expiry, or cardholder
+                audit_dump = json.dumps(svc2.get_audit_logs(), ensure_ascii=False)
+                for forbidden in (secret_pan, "622126", secret_cvv, secret_exp, secret_holder):
+                    self.assertNotIn(forbidden, audit_dump)
+            finally:
+                svc2.close()
+
+            # Raw-byte scan of SQLite DB + WAL/SHM files must show ZERO PAN/CVV/expiry strings
+            hex_tokens = {
+                res1["effect_id"].encode("ascii"),
+                res1["genui_block"]["host_signature"].encode("ascii"),
+                ch.takeover_nonce.encode("ascii"),
+            }
+            for candidate in (db_path, Path(str(db_path) + "-wal"), Path(str(db_path) + "-shm")):
+                if candidate.exists():
+                    raw_bytes = candidate.read_bytes()
+                    scrubbed = raw_bytes
+                    for tok in hex_tokens:
+                        scrubbed = scrubbed.replace(tok, b"<HEX>")
+                    for secret in (b"6221260000000000001", b"622126", b"9472", b"11/29", b"Li Si"):
+                        self.assertNotIn(secret, scrubbed, f"Sensitive bytes {secret!r} leaked in {candidate.name}")
 
 
 if __name__ == "__main__":

@@ -445,6 +445,25 @@ class ConnectionService:
                     allowed_sessions=list(identity.get('allowed_sessions') or []),
                     allowed_seats=list(identity.get('allowed_seats') or [])))
 
+    def capability_preferences(self, identity):
+        from assisthub_core.preferences import PreferencesService
+        principal, profile = self._scope(identity)
+        return {'disabled_provider_ids': PreferencesService(self.store, self.clock)
+                .capability_queue_disabled(principal, profile)}
+
+    def update_capability_preference(self, identity, payload):
+        from assisthub_core.preferences import PreferencesService
+        from deploy.mimi_cli.capabilities import DEFAULT_CAPABILITY_CATALOG
+        principal, profile = self._scope(identity)
+        if (not isinstance(payload, dict) or set(payload) != {'provider_id', 'enabled'}
+                or not isinstance(payload['provider_id'], str) or type(payload['enabled']) is not bool):
+            raise ConnectionError('invalid_capability_preference', 400)
+        provider_id = payload['provider_id']
+        if not any(row['id'] == provider_id and row['enabled'] for row in DEFAULT_CAPABILITY_CATALOG):
+            raise ConnectionError('unknown_capability_preference_provider', 404)
+        return PreferencesService(self.store, self.clock).set_capability_queue_enabled(
+            principal, profile, provider_id, payload['enabled'])
+
     def action(self, identity, payload):
         from contextlib import nullcontext
         fence=getattr(self.store,'notification_fence',None)
@@ -580,6 +599,12 @@ def observed_connection_state(status):
         return 'REVOKED'
     if 'expired' in reason:
         return 'EXPIRED'
+    if reason == 'binding_disabled' or (
+        status.get('enabled') is False
+        and status.get('configured') is True
+        and status.get('authorized') is True
+    ):
+        return 'DISABLED'
     if status.get('configured') is not True:
         return 'UNCONFIGURED'
     if status.get('authorized') is not True:

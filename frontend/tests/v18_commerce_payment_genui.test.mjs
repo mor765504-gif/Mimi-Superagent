@@ -28,6 +28,11 @@ import {
   renderCommercePaymentBlock,
   redactSensitivePaymentFields,
 } from '../web/shared/genui/templates/commerce-payment.js';
+import {
+  SANDBOX_CARD_BRANDS,
+  mountPaymentSandbox,
+  validateSandboxCardInput,
+} from '../web/features/payment_sandbox/feature.js';
 
 const SECRET_KEY = 'node-test-host-hmac-secret';
 
@@ -122,7 +127,7 @@ test('PAY02 exports all 6 commerce/payment tags cleanly in catalog.js and valida
   assert.ok(parsed.commerce_tags.UserTakeoverGate);
 });
 
-test('PAY02 renders signed commerce & payment blocks cleanly with UserTakeoverGate pause-observation attributes', () => {
+test('PAY02 renders signed commerce & payment blocks with an honest read-only takeover status', () => {
   const product = {
     type: 'ProductCard',
     product_id: 'sku-99',
@@ -202,8 +207,9 @@ test('PAY02 renders signed commerce & payment blocks cleanly with UserTakeoverGa
   assert.match(rendered.html, /data-commerce-tag="ProductCard"/);
   assert.match(rendered.html, /data-commerce-tag="CheckoutSummary"/);
   assert.match(rendered.html, /data-commerce-tag="UserTakeoverGate"/);
-  assert.match(rendered.html, /data-host-takeover="true"/);
-  assert.match(rendered.html, /data-pause-agent-observation="true"/);
+  assert.match(rendered.html, /data-takeover-state="unavailable"/);
+  assert.doesNotMatch(rendered.html, /sandbox\.mimi\.local|data-pause-agent-observation="true"/);
+  assert.equal(rendered.actions_enabled, false);
   assert.match(rendered.html, /data-commerce-tag="PaymentReceipt"/);
   assert.match(rendered.html, /data-commerce-tag="PriceChangeAlert"/);
   assert.match(rendered.html, /data-commerce-tag="PaymentUnknownReconcile"/);
@@ -223,6 +229,37 @@ test('PAY02 renders signed commerce & payment blocks cleanly with UserTakeoverGa
   assert.equal(compiled.valid, true, compiled.diagnostics.join('; '));
   assert.equal(compiled.actions_enabled, true);
   assert.match(compiled.plain_text, /rcpt-500/);
+});
+
+test('PAY02 signed takeover remains read-only when no trusted host handoff is installed', () => {
+  const payload = signCommercePayload({
+    type: 'UserTakeoverGate', order_ref: 'ord-unavailable', merchant_name: 'KeyShop',
+    provider: 'stripe', currency: 'USD', amount_minor: 5000, sandbox_mode: true,
+    takeover_nonce: 'nonce-not-for-the-dom', pause_observation: true,
+    checkout_url: 'https://not-a-trusted-payment-host.example/ignored',
+  }, SECRET_KEY);
+  const envelope = {
+    kind: 'commerce_payment', commerce_block: payload, status: 'complete',
+    native_identity: 'verified', session_id: 's1', message_id: 'm1', block_id: 'ui_0',
+  };
+  const rendered = renderCommercePaymentBlock(payload, { secretKey: SECRET_KEY });
+  const compiled = compileBlock(envelope, undefined, { secretKey: SECRET_KEY });
+  for (const result of [rendered, compiled]) {
+    assert.equal(result.valid, true, result.diagnostics.join('; '));
+    assert.match(result.html, /role="status".*支付接管暂不可用/);
+    assert.match(result.html, /此卡片未发起付款/);
+    assert.match(result.plain_text, /支付接管暂不可用/);
+    assert.match(result.html, /50.00 USD/);
+    assert.doesNotMatch(result.html, /<button|href=|data-checkout-url|takeover-nonce|not-a-trusted-payment-host|nonce-not-for-the-dom|data-pause-agent-observation|data-sensitive-input-isolated/);
+    assert.equal(result.actions_enabled, false);
+  }
+  assert.equal(compiled.action_ready, false);
+
+  const withoutVerifier = compileBlock(envelope);
+  assert.equal(withoutVerifier.valid, false);
+  assert.equal(withoutVerifier.actions_enabled, false);
+  assert.ok(withoutVerifier.diagnostics.includes('payment_signature_verifier_missing_fail_closed'));
+  assert.doesNotMatch(withoutVerifier.html, /<button|href=|not-a-trusted-payment-host/);
 });
 
 test('PAY02 validate.mjs and renderCommercePaymentBlock REJECT forged, unsigned, self-approved, mismatched, and PAN/CVV blocks', () => {
@@ -342,4 +379,369 @@ test('verified sandbox receipt digest is not mistaken for card data', () => {
   assert.equal(validateCommercePaymentBlock(receipt).valid, false);
   assert.equal(validateCommercePaymentBlock(signed({ ...base, card_number: '4111111111111111' }), deps).valid, false);
   assert.equal(validateCommercePaymentBlock(signed({ ...base, effect_id: '4111111111111111' }), deps).valid, false);
+});
+
+function createPaymentTestDom(lang = 'zh-CN') {
+  function matchesSimple(el, part) {
+    if (!el || el.nodeType !== 1) return false;
+    let rest = part.trim();
+    const tagMatch = rest.match(/^[a-zA-Z0-9_-]+/);
+    if (tagMatch) {
+      if (el.tagName !== tagMatch[0].toUpperCase()) return false;
+      rest = rest.slice(tagMatch[0].length);
+    }
+    for (const m of rest.matchAll(/\[([^\]=]+)(?:="([^"]*)")?\]/g)) {
+      if (m[2] !== undefined) {
+        if (el.getAttribute(m[1]) !== m[2]) return false;
+      } else if (!el.hasAttribute(m[1])) return false;
+    }
+    rest = rest.replace(/\[[^\]]+\]/g, '');
+    for (const m of rest.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+      if (!el._classSet.has(m[1])) return false;
+    }
+    return true;
+  }
+
+  function matchesSelector(el, sel) {
+    const parts = sel.trim().split(/\s+/);
+    if (!matchesSimple(el, parts[parts.length - 1])) return false;
+    let cur = el.parentElement;
+    for (let i = parts.length - 2; i >= 0; i--) {
+      while (cur && !matchesSimple(cur, parts[i])) cur = cur.parentElement;
+      if (!cur) return false;
+      cur = cur.parentElement;
+    }
+    return true;
+  }
+
+  class MiniClassList {
+    constructor(el) { this.el = el; }
+    add(...cls) { cls.forEach(c => c && this.el._classSet.add(c)); }
+    remove(...cls) { cls.forEach(c => this.el._classSet.delete(c)); }
+    contains(c) { return this.el._classSet.has(c); }
+  }
+
+  class MiniNode extends EventTarget {
+    constructor(tagName = 'div') {
+      super();
+      this.tagName = tagName.toUpperCase();
+      this.nodeType = 1;
+      this.ownerDocument = doc;
+      this.children = [];
+      this.parentElement = null;
+      this._attrs = new Map();
+      this._classSet = new Set();
+      this.classList = new MiniClassList(this);
+      this._textContent = '';
+      this._innerHTML = '';
+      this.value = '';
+      this.hidden = false;
+    }
+    get className() { return [...this._classSet].join(' '); }
+    set className(v) {
+      this._classSet = new Set(String(v || '').split(/\s+/).filter(Boolean));
+      this._attrs.set('class', this.className);
+    }
+    get textContent() { return this._textContent + this.children.map(c => c.textContent).join(''); }
+    set textContent(v) { this._textContent = String(v ?? ''); this.children = []; }
+    get firstElementChild() { return this.children[0] || null; }
+    hasAttribute(k) { return this._attrs.has(k); }
+    getAttribute(k) { return this._attrs.has(k) ? this._attrs.get(k) : null; }
+    setAttribute(k, v) {
+      if (k === 'class') this._classSet = new Set(String(v || '').split(/\s+/).filter(Boolean));
+      this._attrs.set(k, String(v));
+    }
+    removeAttribute(k) {
+      if (k === 'class') this._classSet.clear();
+      this._attrs.delete(k);
+    }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (!n || typeof n === 'string') continue;
+        if (n.parentElement) n.remove();
+        n.parentElement = this;
+        this.children.push(n);
+      }
+    }
+    remove() {
+      if (!this.parentElement) return;
+      const idx = this.parentElement.children.indexOf(this);
+      if (idx >= 0) this.parentElement.children.splice(idx, 1);
+      this.parentElement = null;
+    }
+    replaceWith(node) {
+      if (!this.parentElement) return;
+      const idx = this.parentElement.children.indexOf(this);
+      node.parentElement = this.parentElement;
+      if (idx >= 0) this.parentElement.children.splice(idx, 1, node);
+      this.parentElement = null;
+    }
+    set innerHTML(html) {
+      this._innerHTML = String(html || '');
+      this._textContent = '';
+      this.children = [];
+      const stack = [this];
+      const tokenRe = /<(\/?)([a-zA-Z0-9_-]+)([^>]*)>|([^<]+)/g;
+      let m;
+      while ((m = tokenRe.exec(this._innerHTML))) {
+        const parent = stack[stack.length - 1];
+        if (m[4]) { parent._textContent += m[4]; continue; }
+        const closing = m[1] === '/';
+        const tag = m[2].toLowerCase();
+        const attrStr = m[3] || '';
+        const selfClosing = attrStr.endsWith('/') || ['input', 'img', 'br', 'hr', 'meta', 'link'].includes(tag);
+        if (closing) {
+          for (let i = stack.length - 1; i > 0; i--) {
+            if (stack[i].tagName.toLowerCase() === tag) { stack.length = i; break; }
+          }
+          continue;
+        }
+        const el = new MiniNode(tag);
+        const attrRe = /([a-zA-Z0-9_:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g;
+        let am;
+        while ((am = attrRe.exec(attrStr.endsWith('/') ? attrStr.slice(0, -1) : attrStr))) {
+          el.setAttribute(am[1], am[2] ?? am[3] ?? '');
+        }
+        parent.append(el);
+        if (!selfClosing) stack.push(el);
+      }
+    }
+    get innerHTML() {
+      const ser = n => {
+        const attrs = [...n._attrs.entries()].map(([k, v]) => ` ${k}="${v}"`).join('');
+        const inner = n._textContent + n.children.map(ser).join('');
+        return `<${n.tagName.toLowerCase()}${attrs}>${inner}</${n.tagName.toLowerCase()}>`;
+      };
+      return this.children.map(ser).join('') + this._textContent;
+    }
+    querySelectorAll(sel) {
+      const selectors = sel.split(',').map(s => s.trim()).filter(Boolean);
+      const out = [];
+      const visit = node => {
+        for (const ch of node.children) {
+          if (selectors.some(s => matchesSelector(ch, s))) out.push(ch);
+          visit(ch);
+        }
+      };
+      visit(this);
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    closest(sel) {
+      const selectors = sel.split(',').map(s => s.trim()).filter(Boolean);
+      let cur = this;
+      while (cur) {
+        if (selectors.some(s => matchesSelector(cur, s))) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+    click() {
+      const ev = new Event('click');
+      Object.defineProperty(ev, 'target', { value: this });
+      let cur = this;
+      while (cur) {
+        cur.dispatchEvent(ev);
+        cur = cur.parentElement;
+      }
+    }
+    submit() {
+      const ev = new Event('submit', { cancelable: true });
+      Object.defineProperty(ev, 'target', { value: this });
+      this.dispatchEvent(ev);
+    }
+  }
+
+  const doc = new EventTarget();
+  doc.documentElement = new MiniNode('html');
+  doc.documentElement.lang = lang;
+  doc.body = new MiniNode('body');
+  doc.createElement = tag => new MiniNode(tag);
+  return doc;
+}
+
+test('PAY02 trustedHandoff renders Visa/Mastercard/UnionPay takeover trigger, isolates sensitive inputs, submits -> PaymentReceipt, and hydrates F5 reload without duplicate POST', async () => {
+  assert.deepEqual([...SANDBOX_CARD_BRANDS], ['visa', 'mastercard', 'unionpay']);
+
+  const cards = [
+    ['visa', '4111111111110006', '11/29', '739', '0006', 'Visa'],
+    ['mastercard', '5500000000000004', '08/30', '842', '0004', 'Mastercard'],
+    ['unionpay', '6221260000000000001', '05/31', '9472', '0001', '银联 UnionPay'],
+  ];
+
+  for (const [brand, pan, expiry, cvv, last4, brandLabel] of cards) {
+    assert.equal(validateSandboxCardInput({
+      card_brand: brand, card_number: pan, expiry, cvv, cardholder: 'Test User',
+    }).valid, true);
+
+    const doc = createPaymentTestDom('zh-CN');
+    const root = doc.createElement('div');
+    doc.body.append(root);
+
+    const orderId = `ord-${brand}-1`;
+    const nonce = `nonce-${brand}-abcdef0123456789`;
+    const gate = signCommercePayload({
+      type: 'UserTakeoverGate',
+      order_ref: orderId,
+      provider: 'stripe',
+      merchant_id: 'm-1',
+      merchant_name: 'KeyShop',
+      amount_minor: 9900,
+      currency: 'CNY',
+      takeover_nonce: nonce,
+      supported_brands: ['visa', 'mastercard', 'unionpay'],
+      pause_observation: true,
+      mgrs_policy: 'E3_G12_USER_FINAL_TAKEOVER',
+      sandbox_mode: true,
+    }, SECRET_KEY);
+
+    // 1. With trustedHandoff: true -> renders interactive takeover trigger
+    const initial = renderCommercePaymentBlock(gate, { secretKey: SECRET_KEY, trustedHandoff: true });
+    assert.equal(initial.valid, true);
+    assert.equal(initial.actions_enabled, true);
+    assert.match(initial.html, /data-host-takeover-confirm="true"/);
+    assert.match(initial.html, /data-pause-agent-observation="true"/);
+    assert.match(initial.html, new RegExp(`data-order-ref="${orderId}"`));
+    assert.match(initial.html, new RegExp(`data-takeover-nonce="${nonce}"`));
+
+    root.innerHTML = initial.html;
+
+    const calls = [];
+    const emitted = [];
+    let currentReadback = {
+      order_id: orderId,
+      order_ref: orderId,
+      status: 'TAKEOVER_PENDING',
+      card_brand: null,
+      payment_method_last4: null,
+      charge_count: 0,
+      genui_block: gate,
+    };
+
+    const http = async (url, opts = {}) => {
+      calls.push({ url, method: opts.method || 'GET', body: opts.body });
+      if (url.endsWith('/select-method')) {
+        currentReadback = { ...currentReadback, card_brand: opts.body.card_brand };
+        return currentReadback;
+      }
+      if (url.endsWith('/submit')) {
+        assert.ok(opts.body.idempotency_key.includes(orderId));
+        assert.equal(opts.body.card_brand, brand);
+        const receipt = signCommercePayload({
+          type: 'PaymentReceipt',
+          receipt_id: `rcpt-${brand}-1`,
+          order_ref: orderId,
+          effect_id: 'ab12cd34ef56ab12cd34ef56',
+          provider: 'stripe',
+          merchant_name: 'KeyShop',
+          amount_minor: 9900,
+          currency: 'CNY',
+          provider_status: 'succeeded',
+          card_brand: brand,
+          payment_method_last4: last4,
+          sandbox_mode: true,
+        }, SECRET_KEY);
+        currentReadback = {
+          order_id: orderId,
+          order_ref: orderId,
+          status: 'SUCCEEDED',
+          card_brand: brand,
+          payment_method_last4: last4,
+          charge_count: 1,
+          receipt_id: receipt.receipt_id,
+          effect_id: receipt.effect_id,
+          genui_block: receipt,
+          payment_receipt: receipt,
+        };
+        return currentReadback;
+      }
+      if (url.endsWith(`/orders/${orderId}`) && (!opts.method || opts.method === 'GET')) {
+        return currentReadback;
+      }
+      throw new Error(`Unexpected HTTP call: ${url}`);
+    };
+
+    const controller = mountPaymentSandbox({
+      root,
+      doc,
+      http,
+      emit: (name, detail) => emitted.push({ name, detail }),
+      secretKey: SECRET_KEY,
+    });
+
+    try {
+      const triggerBtn = root.querySelector('[data-host-takeover-confirm="true"]');
+      assert.ok(triggerBtn, 'Expected takeover trigger button');
+      triggerBtn.click();
+
+      const modal = doc.body.querySelector('[data-payment-sandbox-modal="true"]');
+      assert.ok(modal, 'Expected isolated payment sandbox modal');
+      assert.equal(modal.getAttribute('data-sensitive-input-isolated'), 'true');
+      assert.equal(modal.getAttribute('data-pause-agent-observation'), 'true');
+
+      // Select brand (Visa / Mastercard / 银联 UnionPay)
+      const brandBtn = modal.querySelector(`[data-brand-option="${brand}"]`);
+      assert.ok(brandBtn, `Missing brand option ${brand}`);
+      brandBtn.click();
+      await new Promise(r => setTimeout(r, 0));
+
+      const panInput = modal.querySelector('input[name="card_number"]');
+      const expInput = modal.querySelector('input[name="expiry"]');
+      const cvvInput = modal.querySelector('input[name="cvv"]');
+      const holderInput = modal.querySelector('input[name="cardholder"]');
+      panInput.value = pan;
+      expInput.value = expiry;
+      cvvInput.value = cvv;
+      holderInput.value = 'Test User';
+
+      modal.querySelector('[data-payment-sandbox-form="true"]').submit();
+      await new Promise(r => setTimeout(r, 0));
+
+      // Inputs immediately cleared in DOM
+      assert.equal(panInput.value, '');
+      assert.equal(expInput.value, '');
+      assert.equal(cvvInput.value, '');
+      assert.equal(holderInput.value, '');
+
+      // Modal closed & card updated in-place to signed PaymentReceipt with ZERO submit button
+      assert.equal(doc.body.querySelector('[data-payment-sandbox-modal="true"]'), null);
+      const receiptEl = root.querySelector('[data-commerce-tag="PaymentReceipt"]');
+      assert.ok(receiptEl, 'Expected in-place PaymentReceipt');
+      assert.equal(receiptEl.getAttribute('data-card-brand'), brand);
+      assert.equal(receiptEl.getAttribute('data-last4'), last4);
+      assert.ok(root.innerHTML.includes(`${brandLabel} •••• ${last4}`), root.innerHTML);
+      assert.doesNotMatch(root.innerHTML, /<button|<input|data-host-takeover-confirm/);
+      assert.doesNotMatch(root.innerHTML, new RegExp(pan.slice(0, 8)));
+
+      // Emitted event contains zero PAN/CVV/expiry
+      assert.equal(emitted.length, 1);
+      assert.equal(emitted[0].name, 'payment_sandbox:succeeded');
+      const emittedJson = JSON.stringify(emitted[0].detail);
+      assert.ok(!emittedJson.includes(pan.slice(0, 8)));
+      assert.ok(!emittedJson.includes(cvv));
+      assert.ok(!emittedJson.includes(expiry));
+
+      // 2. Simulate F5 reload: renderCommercePaymentBlock with SUCCEEDED readback OR hydrateAll()
+      const reloadRender = renderCommercePaymentBlock(gate, {
+        secretKey: SECRET_KEY,
+        trustedHandoff: true,
+        hostOrders: { [orderId]: currentReadback },
+      });
+      assert.equal(reloadRender.valid, true);
+      assert.match(reloadRender.html, /data-commerce-tag="PaymentReceipt"/);
+      assert.ok(reloadRender.html.includes(`•••• ${last4}`));
+      assert.doesNotMatch(reloadRender.html, /<button|<input|data-host-takeover-confirm/);
+
+      // Also verify mountPaymentSandbox.hydrateAll() fetches GET readback and hydrates to PaymentReceipt with zero POST
+      const postCallsBeforeReload = calls.filter(c => c.method === 'POST').length;
+      root.innerHTML = initial.html; // simulate stale takeover markup before hydration
+      await controller.hydrateAll();
+      const postCallsAfterReload = calls.filter(c => c.method === 'POST').length;
+      assert.equal(postCallsAfterReload, postCallsBeforeReload, 'F5 reload hydration must not send duplicate POST');
+      assert.ok(root.querySelector('[data-commerce-tag="PaymentReceipt"]'));
+      assert.doesNotMatch(root.innerHTML, /<button|<input|data-host-takeover-confirm/);
+    } finally {
+      controller.dispose();
+    }
+  }
 });

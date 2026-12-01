@@ -30,3 +30,9 @@ class CoreConnections:
     def action(self, identity, payload):
         # Core's action whitelist checks all fields; no owner is copied from it.
         return self._call(identity, 'action', payload)
+
+    def capability_preferences(self, identity):
+        return self._call(identity, 'capability_preferences', {})
+
+    def update_capability_preference(self, identity, payload):
+        return self._call(identity, 'update_capability_preference', payload)

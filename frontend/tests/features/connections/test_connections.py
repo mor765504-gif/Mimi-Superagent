@@ -291,6 +291,89 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(result['reason'], 'host_stop_denied')
         row = next(s for s in self.service.list(IDENTITY)['sources'] if s['source'] == 'bilibili')
         self.assertEqual(row['last_action_error'], 'host_stop_denied')
+    def test_capability_queue_preference_loopback_restart_and_scope(self):
+        from contextlib import contextmanager
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+        sys.path.insert(0, str(ROOT))
+        from server.app import App, create_server
+        from server.features.connections.feature import register
+
+        @contextmanager
+        def serve(store):
+            sources = compose(store, sources={}, grants={}, clock=lambda: NOW)
+            identities = {
+                'alice': IDENTITY,
+                'alice-work': dict(IDENTITY, profile='work'),
+                'bob': dict(IDENTITY, principal='bob'),
+            }
+            app = App(root=ROOT, services={'connections': sources,
+                'connections_auth': lambda request: identities.get(request.headers.get('X-Test-Session'))})
+            register(app)
+            server = create_server(app, port=0)
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                yield f'http://127.0.0.1:{server.server_port}'
+            finally:
+                server.shutdown()
+                server.server_close()
+                worker.join(timeout=3)
+
+        def request(base, path, body=None, session='alice'):
+            headers = {'X-Test-Session': session, 'Origin': base, 'Content-Type': 'application/json'}
+            data = json.dumps(body).encode() if body is not None else None
+            req = Request(base + '/api/features/capabilities/' + path, data=data, headers=headers)
+            try:
+                with urlopen(req, timeout=3) as response:
+                    return response.status, json.load(response)
+            except HTTPError as error:
+                return error.code, json.load(error)
+
+        def zotero(catalog):
+            return next(entry for entry in catalog['entries'] if entry['id'] == 'zotero')
+
+        preference = {'provider_id': 'zotero', 'enabled': False}
+        with serve(self.store) as base:
+            _, catalog = request(base, 'catalog?preset=cn')
+            original = zotero(catalog)
+            status, result = request(base, 'toggle', preference)
+            self.assertEqual(status, 200, result)
+            self.assertEqual(result, preference)
+            _, actual = request(base, 'catalog?preset=global')
+            self.assertEqual(actual['disabled_provider_ids'], ['zotero'])
+            self.assertEqual(zotero(actual), original, 'queue choice is not runtime/auth readiness')
+            for session in ('alice-work', 'bob'):
+                self.assertEqual(request(base, 'catalog', session=session)[1]['disabled_provider_ids'], [])
+            for body, session, status in [
+                (preference, '', 401),
+                ({**preference, 'profile': 'work'}, 'alice', 400),
+                ({**preference, 'enabled': 1}, 'alice', 400),
+                ({**preference, 'provider_id': 'unlisted'}, 'alice', 404),
+            ]:
+                self.assertEqual(request(base, 'toggle', body, session)[0], status)
+
+        # Open a fresh Core Store after shutting down the host; no browser or
+        # connection-service in-memory state survives.
+        from assisthub_core.preferences import PreferencesService
+        profile = {'timezone': 'UTC'}
+        prefs = PreferencesService(self.store, lambda: NOW)
+        prefs.save('alice', profile, {'off_peak_browsing_enabled': False}, expected_version=0, request_key='habit-1')
+        self.assertEqual(prefs.get('alice', profile)['values'], dict(
+            off_peak_browsing_enabled=False, auto_collect_follow_enabled=True, proactive_suggestions_enabled=False))
+        self.store.close()
+        restarted = Store(self.path / 'core.db', self.path / 'blobs')
+        try:
+            with serve(restarted) as base:
+                self.assertEqual(request(base, 'catalog')[1]['disabled_provider_ids'], ['zotero'])
+                enabled = {**preference, 'enabled': True}
+                self.assertEqual(request(base, 'toggle', enabled), (200, enabled))
+                self.assertEqual(request(base, 'catalog')[1]['disabled_provider_ids'], [])
+                self.assertEqual(zotero(request(base, 'catalog')[1]), original)
+            self.assertFalse(PreferencesService(restarted, lambda: NOW).get('alice', profile)['values']['off_peak_browsing_enabled'])
+        finally:
+            restarted.close()
+
     def test_real_I0_application_boundary_and_ipc_adapter(self):
         i0 = Path(os.environ.get('UI26_I0_ROOT', ROOT if (ROOT/'server/app.py').is_file() else ROOT.parent/'I0')).resolve()
         sys.path.insert(0, str(i0))
@@ -300,13 +383,15 @@ class ConnectionTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('connection_ipc', ROOT / 'server/features/connections/core_client.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        host = ConnectionHost(self.service, {'selector-opaque': IDENTITY})
+        bad_identity = dict(IDENTITY, principal='   ')
+        bad_scope = ('   ', 'private')
+        host = ConnectionHost(self.service, {'selector-opaque': IDENTITY, 'selector-whitespace': bad_identity})
         class ClientFixture:
             def call(_self, op, args):
                 self.assertEqual(op, 'ui26_connections')
                 self.assertNotIn('principal', args)
                 return host.call(args, privileged=True)
-        bridge = module.CoreConnections(ClientFixture(), {SCOPE: 'selector-opaque'})
+        bridge = module.CoreConnections(ClientFixture(), {SCOPE: 'selector-opaque', bad_scope: 'selector-whitespace'})
         spec = importlib.util.spec_from_file_location('connections_feature', ROOT / 'server/features/connections/feature.py')
         feature = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(feature)
@@ -332,14 +417,96 @@ class ConnectionTests(unittest.TestCase):
             self.assertEqual(result['connection']['reason'], 'provider_readback_unavailable')
             self.assertFalse(result['official_mcp_verified'])
             self.assertIsNone(result['connection']['receipt_ref'])
+            for auth_path in ('auth/start', 'auth/revoke'):
+                auth_status, auth_payload = app.handle(Request(
+                    'POST', '/api/features/capabilities/' + auth_path, {}, {}, {'provider_id': sample}))
+                self.assertEqual(auth_status, 501)
+                self.assertEqual(auth_payload, {
+                    'error': 'PROVIDER_AUTH_FLOW_UNAVAILABLE',
+                    'status': 'WAIT_AUTH',
+                    'provider_id': sample,
+                })
+        # IPC preference roundtrip and PreferenceError propagation through ConnectionHost
+        self.assertEqual(bridge.capability_preferences(IDENTITY), {'disabled_provider_ids': []})
+        self.assertEqual(bridge.update_capability_preference(IDENTITY, {'provider_id': 'zotero', 'enabled': False}),
+                         {'provider_id': 'zotero', 'enabled': False})
+        self.assertEqual(bridge.capability_preferences(IDENTITY), {'disabled_provider_ids': ['zotero']})
+        self.assertEqual(bridge.update_capability_preference(IDENTITY, {'provider_id': 'zotero', 'enabled': True}),
+                         {'provider_id': 'zotero', 'enabled': True})
+        ipc_pref_err = host.call({'selector': 'selector-whitespace', 'operation': 'capability_preferences', 'args': {}},
+                                 privileged=True)
+        self.assertEqual(ipc_pref_err['connection_error']['code'], 'INVALID_INPUT')
+        self.assertEqual(ipc_pref_err['connection_error']['status'], 400)
+        with self.assertRaises(ApiError) as pref_api_err:
+            bridge.capability_preferences(bad_identity)
+        self.assertEqual(pref_api_err.exception.status, 400)
+        self.assertEqual(pref_api_err.exception.code, 'INVALID_INPUT')
+        with self.assertRaises(ApiError) as update_pref_api_err:
+            bridge.update_capability_preference(bad_identity, {'provider_id': 'zotero', 'enabled': False})
+        self.assertEqual(update_pref_api_err.exception.status, 400)
+        self.assertEqual(update_pref_api_err.exception.code, 'INVALID_INPUT')
+
+        _, before = app.handle(Request('GET', '/api/features/capabilities/catalog', {}, {}))
+        self.assertEqual(before['disabled_provider_ids'], [])
+        zotero_before = next(row for row in before['entries'] if row['id'] == 'zotero')
+        self.assertEqual(zotero_before['connection']['state'], 'AUTHORIZED')
+        self.assertEqual(zotero_before['connection']['receipt_ref'], 'library:1')
+        paused = {'provider_id': 'zotero', 'enabled': False}
+        self.assertEqual(app.handle(Request('POST', '/api/features/capabilities/toggle', {}, {}, paused)), (200, paused))
+        _, after = app.handle(Request('GET', '/api/features/capabilities/catalog', {}, {}))
+        self.assertEqual(after['disabled_provider_ids'], ['zotero'])
+        self.assertEqual(after['entries'], before['entries'])
         _, zotero = app.handle(Request('POST', '/api/features/capabilities/auth/resume',
                                        {}, {}, {'provider_id': 'zotero'}))
         self.assertEqual(zotero['connection']['state'], 'AUTHORIZED')
+        self.assertEqual(zotero['connection']['receipt_ref'], 'library:1')
         self.assertFalse(zotero['official_mcp_verified'])
+
+        # Core disconnect via auth/revoke is honest: third_party_authorization_revoked=False and state=DISABLED
+        revoke_status, revoked_zotero = app.handle(
+            Request('POST', '/api/features/capabilities/auth/revoke', {}, {}, {'provider_id': 'zotero'}))
+        self.assertEqual(revoke_status, 200)
+        self.assertIs(revoked_zotero['third_party_authorization_revoked'], False)
+        self.assertEqual(revoked_zotero['operation'], 'disconnect')
+        self.assertEqual(revoked_zotero['status'], 'PASS')
+        self.assertEqual(revoked_zotero['connection']['state'], 'DISABLED')
+        self.assertEqual(revoked_zotero['connection']['reason'], 'binding_disabled')
+        self.assertEqual(revoked_zotero['connection']['receipt_ref'], 'library:1')
+        _, disabled_catalog = app.handle(Request('GET', '/api/features/capabilities/catalog', {}, {}))
+        zotero_disabled = next(row for row in disabled_catalog['entries'] if row['id'] == 'zotero')
+        self.assertEqual(zotero_disabled['connection']['state'], 'DISABLED')
+        self.assertEqual(zotero_disabled['connection']['receipt_ref'], 'library:1')
+        _, zotero_resume_disabled = app.handle(
+            Request('POST', '/api/features/capabilities/auth/resume', {}, {}, {'provider_id': 'zotero'}))
+        self.assertEqual(zotero_resume_disabled['connection']['state'], 'DISABLED')
+        self.assertEqual(zotero_resume_disabled['connection']['receipt_ref'], 'library:1')
+
+        # Re-connect via auth/start restores AUTHORIZED
+        start_status, restarted_zotero = app.handle(
+            Request('POST', '/api/features/capabilities/auth/start', {}, {}, {'provider_id': 'zotero'}))
+        self.assertEqual(start_status, 200)
+        self.assertEqual(restarted_zotero['operation'], 'connect')
+        self.assertEqual(restarted_zotero['status'], 'PASS')
+        self.assertEqual(restarted_zotero['connection']['state'], 'AUTHORIZED')
+        self.assertEqual(restarted_zotero['connection']['receipt_ref'], 'library:1')
+
+        # Direct Core disconnect action (reason='binding_disabled') also resolves to DISABLED, not ERROR
+        self.assertEqual(app.handle(Request('POST', '/api/features/connections/action', {}, {},
+            dict(source='zotero', operation='disconnect', request_key='route-disconnect-1', expected_version=3)))[1]['status'], 'PASS')
+        _, zotero_after_action_disconnect = app.handle(
+            Request('POST', '/api/features/capabilities/auth/resume', {}, {}, {'provider_id': 'zotero'}))
+        self.assertEqual(zotero_after_action_disconnect['connection']['state'], 'DISABLED')
+        self.assertEqual(zotero_after_action_disconnect['connection']['reason'], 'binding_disabled')
+        self.assertEqual(zotero_after_action_disconnect['connection']['receipt_ref'], 'library:1')
+
         for path, method, query, body, expected in [
             ('catalog', 'GET', {'preset': ['unknown']}, None, 400),
             ('auth/resume', 'POST', {}, {'provider_id': 'unlisted'}, 404),
             ('auth/resume', 'POST', {}, {'provider_id': 'github', 'principal': 'other'}, 400),
+            ('auth/start', 'POST', {}, {'provider_id': 'unlisted'}, 404),
+            ('auth/start', 'POST', {}, {'provider_id': 'github', 'principal': 'other'}, 400),
+            ('auth/revoke', 'POST', {}, {'provider_id': 'unlisted'}, 404),
+            ('auth/revoke', 'POST', {}, {'provider_id': 'github', 'principal': 'other'}, 400),
         ]:
             with self.assertRaises(ApiError) as invalid:
                 app.handle(Request(method, '/api/features/capabilities/' + path, query, {}, body))
