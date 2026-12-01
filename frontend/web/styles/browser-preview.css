@@ -50,16 +50,20 @@
   justify-content: center;
 }
 
-.today > nav[aria-label="企业领域"],
-.today > nav[aria-label="Enterprise domains"] {
+.today-in > nav[aria-label="企业领域"]:not([hidden]),
+.today-in > nav[aria-label="Enterprise domains"]:not([hidden]),
+#panel > nav[aria-label="企业领域"]:not([hidden]),
+#panel > nav[aria-label="Enterprise domains"]:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   padding: 0 8px 8px;
 }
 
-.today > nav[aria-label="企业领域"] > button,
-.today > nav[aria-label="Enterprise domains"] > button {
+.today-in > nav[aria-label="企业领域"] > button,
+.today-in > nav[aria-label="Enterprise domains"] > button,
+#panel > nav[aria-label="企业领域"] > button,
+#panel > nav[aria-label="Enterprise domains"] > button {
   min-height: 28px;
   padding: 0 10px;
   border-radius: 999px;
@@ -71,8 +75,10 @@
   cursor: pointer;
 }
 
-.today > nav[aria-label="企业领域"] > button[aria-pressed="true"],
-.today > nav[aria-label="Enterprise domains"] > button[aria-pressed="true"] {
+.today-in > nav[aria-label="企业领域"] > button[aria-pressed="true"],
+.today-in > nav[aria-label="Enterprise domains"] > button[aria-pressed="true"],
+#panel > nav[aria-label="企业领域"] > button[aria-pressed="true"],
+#panel > nav[aria-label="Enterprise domains"] > button[aria-pressed="true"] {
   background: var(--mist);
   border-color: var(--accent, var(--line));
   color: var(--ink);
@@ -89,22 +95,31 @@
 }
 
 /* Contextual primary action (order: 2) */
+.enterprise-surface .brw-preview-root .brw-btn-open,
+.enterprise-surface .brw-preview-root .brw-btn-take,
+.enterprise-surface .brw-preview-root .brw-btn-release,
 .brw-preview-root .brw-btn-open,
 .brw-preview-root .brw-btn-take,
 .brw-preview-root .brw-btn-release {
   order: 2;
 }
 
+.enterprise-surface .brw-preview-root[data-brw-state="closed"] .brw-btn-take,
+.enterprise-surface .brw-preview-root[data-brw-state="closed"] .brw-btn-release,
 .brw-preview-root[data-brw-state="closed"] .brw-btn-take,
 .brw-preview-root[data-brw-state="closed"] .brw-btn-release {
   display: none;
 }
 
+.enterprise-surface .brw-preview-root[data-brw-state="agent"] .brw-btn-open,
+.enterprise-surface .brw-preview-root[data-brw-state="agent"] .brw-btn-release,
 .brw-preview-root[data-brw-state="agent"] .brw-btn-open,
 .brw-preview-root[data-brw-state="agent"] .brw-btn-release {
   display: none;
 }
 
+.enterprise-surface .brw-preview-root[data-brw-state="self"] .brw-btn-open,
+.enterprise-surface .brw-preview-root[data-brw-state="self"] .brw-btn-take,
 .brw-preview-root[data-brw-state="self"] .brw-btn-open,
 .brw-preview-root[data-brw-state="self"] .brw-btn-take {
   display: none;
@@ -120,6 +135,9 @@
 }
 
 /* Secondary actions hidden unless overflow expanded */
+.enterprise-surface .brw-preview-root .brw-btn-close:not(.ghost),
+.enterprise-surface .brw-preview-root .brw-btn-refresh:not(.ghost),
+.enterprise-surface .brw-preview-root .brw-btn-check:not(.ghost),
 .brw-preview-root .brw-btn-close,
 .brw-preview-root .brw-btn-refresh,
 .brw-preview-root .brw-btn-check {
@@ -127,6 +145,9 @@
   order: 4;
 }
 
+.enterprise-surface .brw-preview-root[data-brw-more="true"] .brw-btn-close:not(.ghost),
+.enterprise-surface .brw-preview-root[data-brw-more="true"] .brw-btn-refresh:not(.ghost),
+.enterprise-surface .brw-preview-root[data-brw-more="true"] .brw-btn-check:not(.ghost),
 .brw-preview-root[data-brw-more="true"] .brw-btn-close,
 .brw-preview-root[data-brw-more="true"] .brw-btn-refresh,
 .brw-preview-root[data-brw-more="true"] .brw-btn-check {
@@ -134,12 +155,15 @@
 }
 
 /* Key input row hidden unless self control + overflow expanded */
+.enterprise-surface .brw-preview-root .brw-key-input,
+.enterprise-surface .brw-preview-root .brw-btn-key:not(.ghost),
 .brw-preview-root .brw-key-input,
 .brw-preview-root .brw-btn-key {
   display: none;
   order: 5;
 }
 
+.enterprise-surface .brw-preview-root[data-brw-state="self"][data-brw-more="true"] .brw-key-input,
 .brw-preview-root[data-brw-state="self"][data-brw-more="true"] .brw-key-input {
   display: block;
   flex: 1 1 140px;
@@ -153,6 +177,7 @@
   font-size: 12px;
 }
 
+.enterprise-surface .brw-preview-root[data-brw-state="self"][data-brw-more="true"] .brw-btn-key:not(.ghost),
 .brw-preview-root[data-brw-state="self"][data-brw-more="true"] .brw-btn-key {
   display: inline-flex;
   flex: 0 0 auto;
